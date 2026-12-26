@@ -97,3 +97,18 @@ async def test_controlled_membership_and_project_access():
     offline = PermissionResource(kind="chapter", tenant_id="A", project_id="offline", resource_id="c")
     with pytest.raises(PermissionUnavailable):
         await policy.allows(reader, "read", offline)
+
+
+async def test_library_generation_binds_the_actual_tenant_admin():
+    from app.api.permissions import get_permission_policy
+    from app.core.permissions import PermissionResource
+
+    policy = get_permission_policy()
+    admin = await get_identity_provider().current()
+    library = PermissionResource(kind="asset_library", tenant_id="default")
+    with pytest.raises(ValueError):
+        PermissionResource(kind="asset_library", tenant_id="default", project_id="p")
+    for action in ("create", "execute"):
+        assert await policy.allows(admin, action, library)
+        assert not await policy.allows(member("default", "invented", True), action, library)
+        assert not await policy.allows(member("another", "admin", True), action, library)

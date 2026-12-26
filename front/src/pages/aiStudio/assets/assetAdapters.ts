@@ -94,19 +94,7 @@ export const assetAdapters = {
     listImages: async (id: string) => {
       return await readResourceImages('character', id)
     },
-    renderPrompt: async (id: string, imageId: number, options?: AssetImagePromptRenderBody) => {
-      return renderAssetImagePrompt('character', id, imageId, options)
-    },
-    createGenerationTask: async (id: string, imageId: number, payload: ImageGenerationPayload) => {
-      const res = await StudioGenerationTasksService.submitCharacterImageGenerationTaskApiV1StudioGenerationTasksCharactersCharacterIdSlotsSlotIdTasksPost({
-        characterId: id,
-        slotId: imageId,
-        idempotencyKey: `image-slot-${imageId}`,
-        requestBody: createImageGenerationRequest(payload),
-      })
-      return res.data?.task_id ?? null
-    },
-  } satisfies AdapterConfig,
+  } satisfies Omit<AdapterConfig, 'renderPrompt' | 'createGenerationTask'>,
   actor: {
     missingAssetIdText: '缺少 actor_id',
     backTo: '/assets?tab=actor',
@@ -114,19 +102,7 @@ export const assetAdapters = {
     listImages: async (id: string) => {
       return await readResourceImages('actor', id)
     },
-    renderPrompt: async (id: string, imageId: number, options?: AssetImagePromptRenderBody) => {
-      return renderAssetImagePrompt('actor', id, imageId, options)
-    },
-    createGenerationTask: async (id: string, imageId: number, payload: ImageGenerationPayload) => {
-      const res = await StudioGenerationTasksService.submitActorImageGenerationTaskApiV1StudioGenerationTasksActorsActorIdSlotsSlotIdTasksPost({
-        actorId: id,
-        slotId: imageId,
-        idempotencyKey: `image-slot-${imageId}`,
-        requestBody: createImageGenerationRequest(payload),
-      })
-      return res.data?.task_id ?? null
-    },
-  } satisfies AdapterConfig,
+  } satisfies Omit<AdapterConfig, 'renderPrompt' | 'createGenerationTask'>,
   scene: {
     missingAssetIdText: '缺少 scene_id',
     backTo: '/assets?tab=scene',

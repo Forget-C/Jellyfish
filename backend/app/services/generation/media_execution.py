@@ -13,16 +13,17 @@ from typing import cast, get_args
 
 import anyio
 import httpx
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import storage
 from app.core.contracts.file_service import GeneratedOutputSource, InvalidGeneratedOutput
-from app.core.contracts.generation import FrozenGenerationConfig, GenerationTargetKind, ResolvedGenerationSnapshot
+from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS, FrozenGenerationConfig, GenerationTargetKind, ResolvedGenerationSnapshot
 from app.core.contracts.media import ImageMediaInput, VideoMediaInput
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.provider import ProviderConfig, ProviderKey
-from app.core.contracts.storage import StorageBackend, StorageFailure
+from app.core.contracts.storage import StorageBackend, StorageFailure, StoredFileMissing
 from app.core.tenant_access import TenantAccess
 from app.core.contracts.provider_media import CanvasProviderVideoInput, MediaResult, ProviderImageInput, ProviderImageReference, ProviderVideoFrames, ProviderVideoInput, ProviderVideoSubject
 from app.core.integrations.media_provider import ProviderDataError
@@ -37,7 +38,7 @@ from app.services.generation.task_snapshot import restore_snapshot
 from app.services.generation.publishers import AssetImagePublisher
 from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
 from app.services.studio.file_access import file_condition
-from app.services.studio.files import build_file_service
+from app.services.studio.files import build_file_service, read_appearance_output
 from app.services.studio.file_scope import project_private_file_ids, requires_private_file_filter
 
 
@@ -85,8 +86,12 @@ async def restore_media_config(
     return ProviderConfig(provider=provider, api_key=config.api_key, base_url=config.base_url, api_secret=config.api_secret)
 
 
-async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGenerationSnapshot, dict[str, FileItem]]:
+async def load_media_inputs(db: AsyncSession, task: Task, *, archiving: bool = False) -> tuple[ResolvedGenerationSnapshot, dict[str, FileItem]]:
     """在首次执行或显式重试前校验输入文件，并重建完整生成输入。"""
+    if task.target_type == "actor_portrait" and not archiving:
+        from app.services.studio.portrait_delivery import portrait_input_available
+        if not await portrait_input_available(db, task):
+            raise ProviderDataError("portrait_target_unavailable")
     relations = list(await db.scalars(select(TaskInput).where(TaskInput.task_id == task.id)))
     file_ids = {item.file_id for item in relations}
     # MCP 受理后的关联可能已改变，实际取材和每次签发前重查。
@@ -100,6 +105,13 @@ async def load_media_inputs(db: AsyncSession, task: Task) -> tuple[ResolvedGener
         raise ProviderDataError("input_file_missing")
     if any(file.deleted_at is not None or file.delete_requested_at is not None for file in files):
         raise ProviderDataError("input_file_deleted")
+    if task.target_type in APPEARANCE_IMAGE_TARGETS:
+        from app.services.studio.asset_access import require_candidate_reference
+        for file_id in sorted(file_ids):
+            try:
+                await require_candidate_reference(db, task.project_id, file_id)
+            except HTTPException as exc:
+                raise ProviderDataError("input_file_missing") from exc
     snapshot = restore_snapshot(task, [(item, by_id[item.file_id]) for item in relations])
     return snapshot, by_id
 
@@ -200,7 +212,9 @@ async def build_media_input(
             prompt=snapshot.execution_prompt, model=model_name, n=operation.count,
             target_ratio=operation.target_ratio, resolution_profile=operation.resolution_profile,
             size=operation.size, seed=operation.seed, watermark=operation.watermark,
-            purpose="asset_image" if snapshot.canonical_target.kind == GenerationTargetKind.asset_image_slot else "video_reference",
+            purpose="asset_image" if snapshot.canonical_target.kind in (
+                GenerationTargetKind.asset_image_slot, *APPEARANCE_IMAGE_TARGETS,
+            ) else "video_reference",
             images=[ProviderImageReference(image_url=urls[ref.file_id]) for ref in sorted(media.references, key=lambda ref: ref.ordinal)] if media else [],
         )
         if snapshot.execution_config:
@@ -241,6 +255,18 @@ async def build_media_input(
         effective = require_media_operation(config.provider_key, model_name, video_profile, "video_generation")
         validate_video_declaration(config.provider_key, video, effective.video_modes, canvas_submission=canvas_submission)
     return video
+
+
+async def retained_appearance(storage_backend: StorageBackend, task_id: str) -> MediaResult | None:
+    """上传已完成但登记前中断时，核实同租户、原任务第一个输出的留存字节。"""
+    key = f"generated/{task_id}/0"
+    try:
+        info = await storage_backend.get_file_info(key=key)
+        data = await read_appearance_output(storage_backend, key, info.size, info.sha256)
+    except (StoredFileMissing, InvalidGeneratedOutput):
+        # 仅跳过已确认缺失或损坏的留存，权限和存储故障仍向上传递。
+        return None
+    return MediaResult(b64_json=base64.b64encode(data).decode("ascii"))
 
 
 @asynccontextmanager
@@ -302,7 +328,7 @@ async def store_media_output(
         raise ProviderDataError(str(error)) from error
 
 
-async def _look_files(db, task_id, *, lock):
+async def _portrait_files(db, task_id, *, lock):
     """收取和发布分别读取同一任务的不可变文件身份。"""
     from app.services.studio.files import require_available_file
 
@@ -314,9 +340,8 @@ async def _look_files(db, task_id, *, lock):
             for file_id in [result.file_id, *sorted(inputs)]]
 
 
-async def prepare_look_delivery(access: TenantAccess, task_id: str):
+async def prepare_portrait_delivery(access: TenantAccess, task_id: str):
     """归档完成后释放读取事务，再检查存储和解码。交付时仅复核登记与版本。"""
-    from fastapi import HTTPException
     from app.services.studio.character_looks import verify_image_storage
     from app.services.studio.image_upload import image_format
 
@@ -324,7 +349,7 @@ async def prepare_look_delivery(access: TenantAccess, task_id: str):
         return [(item.id, item.storage_key, item.size_bytes, item.content_hash) for item in files]
 
     async with access.session() as db:
-        archived = await _look_files(db, task_id, lock=False)
+        archived = await _portrait_files(db, task_id, lock=False)
         expected = versions(archived)
     output, *references = archived
     inputs_available = True
@@ -341,7 +366,7 @@ async def prepare_look_delivery(access: TenantAccess, task_id: str):
     await anyio.to_thread.run_sync(image_format, data)
 
     async def publish(db, task):
-        if task.id != task_id or versions(await _look_files(db, task.id, lock=True)) != expected:
+        if task.id != task_id or versions(await _portrait_files(db, task.id, lock=True)) != expected:
             raise ProviderDataError("stored_output_changed")
         if not inputs_available:
             # 提供方已有结果。与成员失效一样保留归档，只拒绝写入造型。
@@ -350,7 +375,11 @@ async def prepare_look_delivery(access: TenantAccess, task_id: str):
                 artifact.delivery_status = "conflicted"
                 artifact.delivery_reason = "reference_unavailable"
             return
-        await deliver_media(db, task)
+        if task.target_type == "actor_portrait":
+            from app.services.studio.portrait_delivery import publish_portrait
+            await publish_portrait(db, task, await db.get(TaskOutput, (task.id, 0)))
+        else:
+            await deliver_media(db, task)
 
     return publish
 
@@ -389,6 +418,14 @@ async def deliver_media(db: AsyncSession, task: Task) -> None:
                 usage_kind="directing_reference", source_ref="image-task:" + task.id)
             output.delivery_status = "published"
             output.delivery_reason = "candidate_reference"
+        return
+    if snapshot.canonical_target.kind in (
+        GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
+    ):
+        # 归档由任务输出关系保证，明确采用前不发布到演员。
+        for output in outputs:
+            output.delivery_status = "skipped"
+            output.delivery_reason = "appearance_candidate"
         return
     publishers = {
         GenerationTargetKind.asset_image_slot: AssetImagePublisher,

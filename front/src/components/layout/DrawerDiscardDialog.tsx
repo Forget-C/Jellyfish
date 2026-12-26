@@ -7,9 +7,10 @@ type Props = {
   drawerId: string
   onContinue: () => void
   onDiscard: () => void
+  onKeep?: () => void
 }
 
-export function DrawerDiscardDialog({ open, drawerId, onContinue, onDiscard }: Props) {
+export function DrawerDiscardDialog({ open, drawerId, onContinue, onDiscard, onKeep }: Props) {
   const uiText = useUiText()
   const stay = useRef<HTMLButtonElement>(null)
 
@@ -26,9 +27,10 @@ export function DrawerDiscardDialog({ open, drawerId, onContinue, onDiscard }: P
       }}
       footer={<Space wrap>
         <Button danger onClick={onDiscard}>{uiText("放弃修改")}</Button>
+        {onKeep && <Button onClick={onKeep}>{uiText("保留本机稿并离开")}</Button>}
         <Button type="primary" ref={stay} onClick={onContinue}>{uiText("继续编辑")}</Button>
       </Space>}>
-      <Typography.Text type="secondary">{uiText("离开后，本次填写的内容将丢失。")}</Typography.Text>
+      <Typography.Text type="secondary">{onKeep ? uiText("放弃仅清除本机输入，不取消任务或删除成果。") : uiText("离开后，本次填写的内容将丢失。")}</Typography.Text>
     </Modal>
   )
 }

@@ -1,3 +1,10 @@
+import { PortraitDelivery } from '../assets/components/PortraitDelivery'
+import { CandidateRegeneration } from '../assets/components/CandidateRegeneration'
+import { CandidateProgress } from './CandidateProgress'
+import { PortraitChanges } from '../assets/components/PortraitChanges'
+import { portraitViewNames } from '../assets/components/CandidateViews'
+import { CandidateReferences } from '../assets/components/CandidateReferences'
+import { CandidateDestinations } from './CandidateDestinations'
 import { FileDeletionProgress } from '../files/components/FileDeletionProgress'
 import { Alert, Descriptions, Empty, Modal, Spin, Typography } from 'antd'
 import { useEffect, useState } from 'react'
@@ -26,7 +33,7 @@ function fieldValue(value: unknown, path: string): unknown {
   }, value)
 }
 
-function renderResultSection(section: TaskDisplaySection, result: TaskResultRead) {
+function renderResultSection(section: TaskDisplaySection, result: TaskResultRead, refresh: () => void) {
   const value = result.status === 'succeeded' ? fieldValue(result.result, section.field) : undefined
   const title = uiText(section.label)
   const description = section.description ? <Typography.Text type="secondary">{uiText(section.description)}</Typography.Text> : null
@@ -38,6 +45,10 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
       <ol className="space-y-2 pl-5">
         {[...result.outputs].sort((left, right) => left.ordinal - right.ordinal).map((output) => <li key={output.ordinal}>
           {output.deleted ? <FileDeletionProgress key={output.file_id} fileId={output.file_id} /> : <MediaPreview fileId={output.file_id} type={output.media_type} />}
+          <CandidateProgress result={result} output={output} />
+          {result.metadata?.appearance_candidate && !output.deleted && <CandidateDestinations key={output.file_id} fileId={output.file_id}
+              deliveredTo={output.delivery_status === 'published' ? result.metadata.appearance_candidate?.portrait_actor_id : undefined} />}
+          <PortraitDelivery key={result.task_id} result={result} output={output} refresh={refresh} />
         </li>)}
       </ol>
     </section>
@@ -113,9 +124,12 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
   simplification?: { current: string; basis: string | null }
 }) {
   const uiText = useUiText()
+  const [revision, setRevision] = useState(0)
   const [result, setResult] = useState<TaskResultRead>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
+    setFailed(false)
+    setResult(undefined)
     const request = FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
     let active = true
     void request.then((response) => {
@@ -126,8 +140,9 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
       if (active) setFailed(true)
     })
     return () => { active = false; request.cancel() }
-  }, [taskId])
-  const sections = result?.presentation?.sections.map((section) => renderResultSection(section, result)).filter(Boolean) ?? []
+  }, [taskId, revision])
+  const candidate = result?.metadata?.appearance_candidate
+  const sections = result?.presentation?.sections.map((section) => renderResultSection(section, result, () => setRevision(value => value + 1))).filter(Boolean) ?? []
   return <Modal title={uiText("任务结果")} open={open} onCancel={onClose} footer={null} centered width={660} zIndex={1400}>
     {failed ? <Alert type="error" showIcon message={uiText("任务结果加载失败")} /> : null}
     {!failed && !result ? <Spin /> : null}
@@ -140,7 +155,26 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
         {result.decision_user_id ? <Descriptions.Item label={uiText('决定人')}>{result.decision_user_id}</Descriptions.Item> : null}
         {result.operation_source ? <Descriptions.Item label={uiText('执行来源')}>{uiText(sourceLabels[result.operation_source] ?? result.operation_source)}</Descriptions.Item> : null}
       </Descriptions> : null}
-      {result.error ? <Alert className="mb-4" type="error" showIcon message={result.error} /> : null}
+      {candidate ? <Descriptions className="my-3 whitespace-pre-wrap [overflow-wrap:anywhere]" size="small" column={1}>
+        {candidate.actor && <Descriptions.Item label={candidate.portrait_actor_id ? uiText('补入演员档案') : uiText('参考演员')}>{candidate.actor.name} · {candidate.actor.id}</Descriptions.Item>}
+        {candidate.edit_source?.task_id && <Descriptions.Item label={uiText('原图任务')}>{candidate.edit_source.task_id}</Descriptions.Item>}
+        {candidate.edit_source?.image_id && <Descriptions.Item label={uiText('原图')}>#{candidate.edit_source.image_id}</Descriptions.Item>}
+        <Descriptions.Item label={candidate.edit_source ? uiText('修改要求') : uiText("外貌要求")}>{candidate.appearance}</Descriptions.Item>
+        <Descriptions.Item label={uiText("最终提示词")}>{candidate.execution_prompt}</Descriptions.Item>
+        {candidate.view && <Descriptions.Item label={uiText('视角')}>
+          {candidate.view.position}/{candidate.view.total} · {uiText(portraitViewNames[candidate.view.angle as keyof typeof portraitViewNames])}
+        </Descriptions.Item>}
+        <Descriptions.Item label={uiText("图片模型")}>{candidate.model_name}</Descriptions.Item>
+        <Descriptions.Item label={uiText("生成参数")}>{uiText("目标比例 {{ratio}} · {{count}} 张", {
+          ratio: candidate.target_ratio, count: candidate.count,
+        })}</Descriptions.Item>
+      </Descriptions> : null}
+      <PortraitChanges changes={candidate?.portrait_changes} />
+      {candidate?.references && <CandidateReferences value={candidate.references} />}
+      {candidate?.direction && result.status === 'succeeded' && <CandidateRegeneration key={result.task_id} taskId={result.task_id} />}
+      {!candidate && result.stage === 'submission_unknown' && <Alert type="warning" showIcon
+        message={uiText('外发受理未知，请先核实原任务。再次生成可能重复消耗。')} />}
+      {result.error ? <Alert className="mb-4" type="error" showIcon message={candidate ? uiText(result.error) : result.error} /> : null}
       {result.partial_result ? <section>
         <Typography.Title level={5}>{uiText("未完成正文")}</Typography.Title>
         <Typography.Paragraph className="whitespace-pre-wrap">{result.partial_result.text}</Typography.Paragraph>
@@ -151,6 +185,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
       {result.usage ? <UsageReceipt usage={result.usage} /> : null}
       {simplification && result.operation_key === 'script_simplify' && typeof result.result?.simplified_script_text === 'string' &&
         <GenerationComparison targetId={taskId} subject={uiText('精简结果')} {...simplification} result={result.result.simplified_script_text} />}
+      {!result.outputs?.length && <CandidateProgress result={result} />}
       {sections}
       {!sections.length && !result.partial_result && !result.usage ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("暂无可读结果")} /> : null}
     </div> : null}

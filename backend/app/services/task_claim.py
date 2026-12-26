@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import LargeBinary, cast, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS
 from app.core.contracts.task import OperationSource
 from app.core.identity import (
     IdentityProvider, IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser,
@@ -63,8 +64,10 @@ async def _execution_target(db, task_id):
         if not project or project.created_at > task.created_at:
             return False
     kind = task.target_type
-    if kind in ASSET_TASK_TARGETS or kind == "experiment_session":
-        # require_task_access 已逐项核实槽位、父资产、实验室及创建时间。
+    if kind in ASSET_TASK_TARGETS or kind in {
+        "experiment_session", *APPEARANCE_IMAGE_TARGETS, "appearance_text", "library_appearance_text",
+    }:
+        # require_task_access 已逐项核实槽位、父资产、实验室或候选的实际项目。
         return True
     if kind in {"storyboard_clues", "storyboard_notes", "storyboard_note_extraction", "storyboard_organization"}:
         return bool(await db.scalar(select(StoryboardDraft.id).join(Chapter).where(

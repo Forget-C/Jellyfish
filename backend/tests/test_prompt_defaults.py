@@ -2,11 +2,13 @@
 import asyncio
 import base64
 import json
+from io import BytesIO
 from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import Request
+from PIL import Image, PngImagePlugin
 
 from app.api.tenant import get_tenant_db
 from app.api.permissions import get_permission_policy
@@ -67,36 +69,51 @@ async def test_seeded_template_reaches_image_provider(baseline_client, image_sto
     model = uuid4().hex
     await data(client.post(LLM + '/providers', json={'id': model, 'provider_key': 'openai', 'name': model,
         'base_url': 'https://image.test/v1', 'api_key': 'stub', 'status': 'active'}), 201)
-    await data(client.post(LLM + '/models', json={'id': model, 'name': 'image-' + model,
+    await data(client.post(LLM + '/models', json={'id': model, 'name': 'gpt-image-1',
         'category': 'image', 'provider_id': model}), 201)
 
+    settings_path = LLM + '/model-settings'
+    previous = (await data(client.get(settings_path)))['default_image_model_id']
+    await data(client.put(settings_path, json={'default_image_model_id': model}))
     received = []
+    originals = {}
 
     def record(request):
-        prompt = json.loads(request.content)['prompt'].encode()
-        received.append(prompt.decode())
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(prompt).decode()}]})
+        prompt = json.loads(request.content)['prompt']
+        received.append(prompt)
+        # Return a decodable original while retaining the exact prompt for each task.
+        metadata = PngImagePlugin.PngInfo()
+        metadata.add_itxt('prompt', prompt)
+        image = BytesIO()
+        Image.new('RGB', (16, 16), 'teal').save(image, 'PNG', pnginfo=metadata)
+        originals[prompt] = image.getvalue()
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(originals[prompt]).decode()}]})
 
     async def slot(kind, angle, **fields):
         asset = uuid4().hex
-        await data(client.post(f'{STUDIO}/entities/{kind}', json={
-            'id': asset, 'name': '主体' + asset, 'project_id': project, **fields,
-        }), 201)
+        resource = {'id': asset, 'name': '主体' + asset, 'project_id': project, **fields}
+        await data(client.post(f'{STUDIO}/entities/{kind}', json=resource), 201)
+        if kind == 'actor':
+            return kind, asset, resource
         image = await data(client.post(f'{STUDIO}/entities/{kind}/{asset}/images', json={'view_angle': angle}), 201)
         return kind, asset, image['id']
 
-    async def new_view(target):
-        kind, asset, _ = target
-        row = await data(client.post(f'{STUDIO}/entities/{kind}/{asset}/images', json={'view_angle': 'FRONT'}), 201)
-        return kind, asset, row['id']
-
     async def render(target):
         kind, asset, image = target
+        if kind == 'actor':
+            return await data(client.post(f'{STUDIO}/generation-prompts/assets/draft/render', json={
+                'asset_type': kind, 'view_angle': 'FRONT', 'resource': image,
+            }))
         return await data(client.post(f'{STUDIO}/generation-prompts/assets/{kind}/{asset}/slots/{image}/render', json={}))
 
     async def submit(target, snapshot):
         kind, asset, image = target
-        prefix = f'{kind}s' if kind in ('actor', 'character') else f'assets/{kind}'
+        if kind == 'actor':
+            result = await data(client.post(f'{STUDIO}/generation-tasks/projects/{project}/appearance-candidates', json={
+                'source_actor_id': asset, 'appearance': snapshot['execution_prompt'],
+            }), 201)
+            return result['task_id']
+        prefix = f'assets/{kind}'
         audit = {k: snapshot[k] for k in ('render_id', 'execution_prompt', 'template_id', 'template_version')}
         audit.update(variables=snapshot['variables_snapshot'], reference_file_ids=[])
         result = await data(client.post(f'{STUDIO}/generation-tasks/{prefix}/{asset}/slots/{image}/tasks', json={
@@ -145,7 +162,6 @@ async def test_seeded_template_reaches_image_provider(baseline_client, image_sto
             custom = await data(client.post(path, json={'name': marker, 'content': marker + system['content'],
                 'category': 'actor_image', 'is_default': True}), 201)
             choices.append(custom)
-            actor = await new_view(actor)
             shot = await render(actor)
             assert shot['template_id'] == custom['id'] and marker in shot['execution_prompt']
             assert shot['render_id'] != original['render_id']
@@ -154,7 +170,6 @@ async def test_seeded_template_reaches_image_provider(baseline_client, image_sto
         await seed()
         denied = await client.patch(path + '/' + choices[-1]['id'], json={'is_default': False})
         assert denied.status_code == 409
-        actor = await new_view(actor)
         after = await render(actor)
         assert after['template_id'] == choices[-1]['id']
         assert after['execution_prompt'] == shot['execution_prompt']
@@ -168,11 +183,11 @@ async def test_seeded_template_reaches_image_provider(baseline_client, image_sto
             defaults = await data(client.get(path, params={'category': 'actor_image', 'is_default': True}))
             winner, = defaults['items']
             assert winner['id'] == last['id']
-            actor = await new_view(actor)
             next_shot = await render(actor)
             assert next_shot['template_id'] == last['id'] and last['name'] in next_shot['execution_prompt']
             jobs.append((await submit(actor, next_shot), next_shot['execution_prompt']))
     finally:
+        await data(client.put(settings_path, json={'default_image_model_id': previous}))
         await data(client.patch(system_path, json={'is_default': True}))
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(record)) as external:
@@ -182,7 +197,10 @@ async def test_seeded_template_reaches_image_provider(baseline_client, image_sto
                 result = await finish_task(client, worker, task_id)
                 file_id = result['outputs'][0]['file_id']
                 response = await client.get(f'{STUDIO}/files/{file_id}/download')
-                assert response.status_code == 200 and response.content == prompt.encode()
+                assert response.status_code == 200 and response.content == originals[prompt]
+                with Image.open(BytesIO(response.content)) as original_image:
+                    original_image.load()
+                    assert original_image.info['prompt'] == prompt
         finally:
             worker.text_pool.shutdown(wait=True)
     assert sorted(received) == sorted(prompt for _, prompt in jobs)

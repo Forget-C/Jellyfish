@@ -5,7 +5,7 @@ from sqlalchemy import and_, literal, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.task import OperationSource
-from app.models.studio import FileItem, FileUsage
+from app.models.studio import Actor, ActorImage, FileItem, FileUsage
 from app.models.task import Task, TaskOutput
 from app.services.studio.entity_specs import entity_spec
 
@@ -52,3 +52,15 @@ async def project_private_file_ids(db: AsyncSession, file_ids: Collection[str]) 
         return set()
     private = project_private_file_query(file_ids)
     return set(await db.scalars(select(private.c.file_id)))
+
+
+async def private_library_candidate(db: AsyncSession, file_id: str) -> bool:
+    """库候选成为正式库档案照之前，管理者能读原件也不能把它直接公开到项目。"""
+    adopted = select(ActorImage.id).join(Actor, Actor.id == ActorImage.actor_id).where(
+        ActorImage.file_id == file_id, Actor.project_id.is_(None),
+    ).exists()
+    candidate = select(TaskOutput.task_id).join(Task, Task.id == TaskOutput.task_id).where(
+        TaskOutput.file_id == file_id, Task.project_id.is_(None),
+        Task.target_type.in_(("library_appearance_candidate", "actor_portrait")), ~adopted,
+    )
+    return await db.scalar(candidate.limit(1)) is not None

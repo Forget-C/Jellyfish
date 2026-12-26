@@ -33,9 +33,19 @@ class GenerationTargetKind(str, Enum):
 
     canvas_node = "canvas_node"
     experiment_session = "experiment_session"
+    actor_portrait = "actor_portrait"
+    appearance_candidate = "appearance_candidate"
+    library_appearance_candidate = "library_appearance_candidate"
     asset_image_slot = "asset_image_slot"
     directing_unit = "directing_unit"
     directing_image = "directing_image"
+
+
+# 外貌试验与指定演员补图共享图片执行边界，交付与可见范围仍按具体目标核对。
+APPEARANCE_IMAGE_TARGETS = frozenset({
+    GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
+    GenerationTargetKind.actor_portrait,
+})
 
 
 class GenerationOperation(str, Enum):
@@ -127,6 +137,56 @@ class GenerationSubmitRequest(BaseModel):
         return self
 
 
+class CandidateEditSource(BaseModel, extra="forbid"):
+    """局改只取原候选中明确指定的一张，不依据当前界面位置重新选择。"""
+
+    task_id: str = Field(min_length=1, max_length=64)
+    ordinal: int = Field(ge=0, strict=True)
+    file_id: str = Field(min_length=1, max_length=64)
+
+
+PortraitAngle = Literal["UNKNOWN", "FRONT", "LEFT", "TOP", "BACK", "RIGHT", "THREE_QUARTER", "DETAIL"]
+
+
+class PortraitEditSource(BaseModel, extra="forbid"):
+    """档案照局改固定提交前核对的成员、原件与视角。"""
+
+    image_id: int = Field(gt=0, strict=True)
+    file_id: str = Field(min_length=1, max_length=64)
+    view_angle: PortraitAngle
+
+
+class CandidateDirection(BaseModel):
+    """只保留本次确认的分项文字，主动再生时不反解提示词。"""
+
+    actor_features: str
+    performance: str
+    style: str
+    portrait_template: str
+    suggestion: str
+
+
+class CandidateView(BaseModel):
+    """一项明确请求的视角，按用户提交顺序定位，与供应商返回先后无关。"""
+
+    creation_id: str
+    direction: CandidateDirection | None = None
+    edit_source: CandidateEditSource | PortraitEditSource | None = None
+    submitted_ns: int
+    batch_id: str
+    position: int
+    total: int
+    angle: PortraitAngle
+
+
+class CandidateActor(BaseModel):
+    """提交时的参考演员及按图片顺序核实的成员，仅作历史依据。"""
+
+    id: str
+    name: str
+    image_ids: list[int | None]
+
+
 class GenerationCommand(BaseModel):
     """Binder 交给 Submitter 的完整内部命令。"""
 
@@ -137,6 +197,11 @@ class GenerationCommand(BaseModel):
     delivery: GenerationDelivery
     target: GenerationTarget
     request: GenerationSubmitRequest
+    source_character_id: str | None = None
+    candidate_actor: CandidateActor | None = None
+    candidate_appearance: str | None = None
+    candidate_view: CandidateView | None = None
+    candidate_purposes: list[str] = Field(default_factory=list)
 
 
 class FrozenGenerationConfig(BaseModel):

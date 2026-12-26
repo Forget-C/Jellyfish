@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.contracts.generation import GenerationCommand, GenerationDelivery, ResolvedGenerationSnapshot
+from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS, GenerationCommand, GenerationDelivery, ResolvedGenerationSnapshot
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD
 from app.core.contracts.task import OperationSource, TaskExecutionMode, TaskStatus
 from app.core.contracts.generation import GenerationTargetKind
@@ -84,7 +84,9 @@ class GenerationSubmitter:
                 validate_media_parameters(
                     frozen, snapshot.operation_input, snapshot.media, snapshot.execution_prompt,
                     canvas_submission=snapshot.canonical_target.kind == GenerationTargetKind.canvas_node,
-                    image_purpose="asset_image" if snapshot.canonical_target.kind == GenerationTargetKind.asset_image_slot else "video_reference",
+                    image_purpose="asset_image" if snapshot.canonical_target.kind in (
+                        GenerationTargetKind.asset_image_slot, *APPEARANCE_IMAGE_TARGETS,
+                    ) else "video_reference",
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -95,17 +97,34 @@ class GenerationSubmitter:
             mode = TaskExecutionMode.remote
         data, target_type, target_id, inputs = split_snapshot(snapshot)
         data.update(model_name=model_name, provider_key=provider_key)
+        if command.candidate_appearance is not None:
+            # 继续调整只带回外貌，不把本次建议当作下一次的外貌要求。
+            data["candidate_appearance"] = command.candidate_appearance
+            if command.candidate_actor:
+                data["candidate_actor"] = command.candidate_actor.model_dump()
+            if command.candidate_view:
+                data["candidate_view"] = command.candidate_view.model_dump()
+            if command.candidate_purposes:
+                data["candidate_purposes"] = command.candidate_purposes
         if receipt is not None:
             data["asset_image_request"] = receipt
         kind = command.operation.value
         public_text_field = (TEXT_CHAT_PUBLIC_FIELD if kind == "text_chat" and target_type == "canvas_node"
                              and frozen and frozen.text_response_mode == "streaming" else None)
-        if snapshot.canonical_target.kind == GenerationTargetKind.asset_image_slot:
+        if snapshot.canonical_target.kind == GenerationTargetKind.appearance_candidate:
+            project_id = target_id
+            # 出处只供历史回查，角色后来移除不影响执行和归档。
+            if command.source_character_id:
+                data["source_character_id"] = command.source_character_id
+        elif snapshot.canonical_target.kind in (GenerationTargetKind.asset_image_slot, GenerationTargetKind.actor_portrait):
             # 导航可省略项目。受理依据是已锁定的实际资产。
             from app.services.studio.entity_specs import entity_spec
-            spec = entity_spec(command.target.asset_type)
+            spec = entity_spec("actor" if command.target.kind == GenerationTargetKind.actor_portrait else command.target.asset_type)
             asset = await db.get(spec.model, command.target.entity_id)
             project_id = asset.project_id
+            if target_type == "actor_portrait":
+                from app.services.studio.portrait_comparison import portrait_basis
+                data["portrait_basis"] = await portrait_basis(db, asset)
         else:
             source = (await resolve_task_sources(db, [SimpleNamespace(
                 id="submission", target_type=target_type, target_id=target_id,

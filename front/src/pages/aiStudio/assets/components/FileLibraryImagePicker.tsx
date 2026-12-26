@@ -18,9 +18,10 @@ function FilePickerThumbnail({ file }: { file: FileRead }) {
     : <img src={source} loading="lazy" alt="" onError={() => setFailedSource(source)} />
 }
 
-export function FileLibraryImagePicker({ onSelect, disabled, autoFocus, canvas, projectId, selectedId }: {
+export function FileLibraryImagePicker({ onSelect, disabled, autoFocus, canvas, projectId, selectedId, currentScopeOnly }: {
   onSelect: (id: string) => void; disabled: boolean; autoFocus?: boolean; canvas?: boolean; projectId?: string
   selectedId?: string | null
+  currentScopeOnly?: boolean
 }) {
   const uiText = useUiText()
   const [query, setQuery] = useState('')
@@ -29,7 +30,7 @@ export function FileLibraryImagePicker({ onSelect, disabled, autoFocus, canvas, 
   const [loaded, setLoaded] = useState<{ scope: string; page: number; rows: FileRead[]; total: number }>()
   const [failed, setFailed] = useState(false)
   const pageSize = 12
-  const scope = JSON.stringify([projectId, query])
+  const scope = JSON.stringify([projectId, query, currentScopeOnly])
   const pageSet = loaded?.scope === scope ? loaded : undefined
   const result = pageSet?.page === page ? pageSet : undefined
 
@@ -37,7 +38,7 @@ export function FileLibraryImagePicker({ onSelect, disabled, autoFocus, canvas, 
     let active = true
     setFailed(false)
     const request = StudioFilesService.listFilesApiApiV1StudioFilesGet({
-      projectId, q: query || undefined, fileType: 'image', page, pageSize, order: 'updated_at', isDesc: true,
+      projectId, sharedOnly: currentScopeOnly && !projectId, q: query || undefined, fileType: 'image', page, pageSize, order: 'updated_at', isDesc: true,
     })
     void request.then(({ data }) => {
       if (!data || !Array.isArray(data.items)) throw new Error(uiText("图片列表响应无效"))
@@ -47,12 +48,12 @@ export function FileLibraryImagePicker({ onSelect, disabled, autoFocus, canvas, 
       else setLoaded({ scope, page, rows: data.items, total: data.pagination.total })
     }).catch(() => { if (active) setFailed(true) })
     return () => { active = false; request.cancel() }
-  }, [uiText, page, projectId, query, scope, retry])
+  }, [uiText, page, currentScopeOnly, projectId, query, scope, retry])
 
   return <div className="file-library-image-picker" data-canvas={canvas || undefined}>
     <div className="file-library-image-picker-toolbar">
       <Input.Search allowClear={canvas} autoFocus={autoFocus} aria-label={uiText("搜索图片")} placeholder={uiText("搜索图片名称")} onSearch={value => { setQuery(value.trim()); setPage(1) }} />
-      {projectId && <PickerJoin projectId={projectId} type="image" disabled={disabled} onJoined={() => { setPage(1); setRetry(value => value + 1) }} />}
+      {projectId && !currentScopeOnly && <PickerJoin projectId={projectId} type="image" disabled={disabled} onJoined={() => { setPage(1); setRetry(value => value + 1) }} />}
       {canvas && projectId && <Button onClick={() => setRetry(value => value + 1)}>{uiText("刷新项目文件")}</Button>}
     </div>
     {failed && <Alert type="error" message={uiText("图片列表加载失败")}

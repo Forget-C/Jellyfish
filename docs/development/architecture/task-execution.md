@@ -39,7 +39,37 @@ Vidu 的 `created`、`queueing`、`processing` 均属于远端处理中，继续
 
 业务图片槽位、镜头视频引用、file_usages、供应商配置、实验室会话及消息继续保留。它们不再复制一套可独立更新的任务生命周期。Run、Attempt、TaskLink、ProviderOperation、Blob 和 outbox 不属于当前执行模型。
 
+已有演员的[直接补图](asset-image-management.md)按 `actor_portrait` 绑定演员编号，复用下述图片参数、视角和有序参考。任务持有独立的项目或库归属，原演员失效时不能向其他演员发布。试验外貌仍按候选受理。
+
+项目外貌候选经 `POST /studio/generation-tasks/projects/{project_id}/appearance-candidates` 受理。`appearance_candidate` 的目标编号和项目归属均为实际项目。提交时校验项目创建与执行资格，Worker 按原发起人复核。默认图片模型接收本次确认的最终提示词。图片随任务输出登记到项目文件，未采用时仅保留任务成果，交付标记为 `skipped / appearance_candidate`，不会预建演员、角色或相册成员。见 [ADR 0113](../adr/0113-appearance-candidate-tasks.md)。
+
 新媒体任务在受理时冻结所选模型、供应商配置、按操作解析的有效服务地址及生成参数。运行时从当前供应商配置读取凭据。首次执行核对原型号、模型归属和有效地址，校验输入文件并重建生成输入。获得远端任务 ID 后，轮询和取消使用原供应商配置、有效服务地址及该 ID 跟踪。适配器的查询路径由 Worker 当前运行的代码决定，模型配置及输入保持冻结。成功后的业务交付仍按需读取输入关系。
+
+智能创建按入口提供可编辑的角色、项目或资产库默认风格及外貌模板。项目和库均以 `appearance` 记录外貌要求，可另传演员基础特征 `actor_features`、角色表现要求 `performance`、风格 `style`、外貌模板正文 `portrait_template` 和本次建议 `suggestion`。按此顺序将非空内容拼入最终提示词。演员特征由用户主动取用，服务端不从当前档案或模板补写内容。继续调整时沿用原外貌要求，重新给出入口建议，不自动带入上次试验的妆造或发色。
+
+项目与库候选请求可传有序的 `references` 列表，每项包含 `file_id` 和 `purpose`。外貌、角色要求、造型、服装道具和其他参考依次对应 `appearance`、`role`、`look`、`costume_prop`、`other`。提示词末尾按从 1 开始的序号逐项列明用途。文件通过 `task_inputs` 的 `references` 关系和从零开始的顺序保存，快照独立保留对应用途。提交时核对范围并读取原件，Worker 取材时复核原文件。发起人从 `metadata.appearance_candidate.references` 按原顺序回查。预览、排序和移除不建立正式成员。
+
+候选局部修改使用同一创建的 `creation_id` 和 `edit_source`（原任务 `task_id`、输出位置 `ordinal` 和原件 `file_id`）。`appearance` 此时只填写修改要求。服务端逐项核实原任务读取资格和具体原件，要求模型支持 `edit`，拒绝附加参考、视角或模板。只向提供方发送这一张原图和修改要求。独立任务在 `metadata.appearance_candidate.edit_source` 留下依据，原图与正式使用不变。失败后从任务核对原图再主动提交，重新校验同一来源。
+
+智能创建通过 `GET /llm/image-generation-options` 的 `effective_image_modes` 核对默认模型在纯文字和带参考图时的有效上限。项目和库候选请求的 `expected_model_id`、`expected_model_name` 与预览一致，默认模型变更时拒绝该次提交。候选使用 1:1 目标比例，有序的 `views` 每项对应一次独立单图请求，允许重复视角。默认一项 `UNKNOWN` 不追加视角提示，`FRONT`、`LEFT`、`TOP`、`BACK` 分别追加正面、侧面、俯视、背面。发送前显示请求次数与各自的最终提示词，整组按当前模式的图片上限预检。
+
+受理时在同一事务内创建独立统一任务，回执 `task_id` 保留首项，`task_ids` 按确认顺序列出全部任务。多图或明确角度的任务在 `metadata.appearance_candidate.view` 投影本次提交的 `batch_id`、从 1 开始的 `position`、`total` 及 `angle`。每项按自己的任务编号和输出序号取图，先归档的图片可立即查看。批次编号仅供核对，不能授予读取或写入资格。
+
+项目与库候选、演员补图及其局改在发送图片请求前登记 `submission_in_flight`。同步生成响应丢失，或异步回执没有可用的远端号时，任务保留 `running / submission_unknown`。创建区与任务历史提示先核实原任务及重复消耗风险。重启、接管和同号重放不再发起创建，只有已登记有效远端号的任务可按原号轮询。同步图片已经进入 `saving` 后的存储错误按归档环节处理。
+
+普通候选与指定演员补图可通过 `POST /studio/generation-tasks/appearance-tasks/{task_id}/retry` 重试单张图片。仅原发起人可对提交明确被拒（`generation_rejected`）或远端明确失败（`provider_failed` 且远端状态为 `failed`）的无输出终态发起。局改仍从原件核对入口办理。受理与执行重新核权，冻结的模型、原件、提示词、视角、位置与实际目标保持不变。受理未知、在途、取消、已成功或归档失败均不能走此入口。
+
+同一失败任务只允许一个重试后继，重复请求返回同一回执。若后继也明确失败，需对该后继重新确认。后继以 `retry_of_task_id` 指向原任务，原任务结果在获准时通过 `metadata.appearance_candidate.retry_task_id` 给出后继。原生成回执仍列首次受理的任务。创建区重开批次时包含重试记录，查看或选择不触发重发。
+
+已生成但尚未登记原件的单张失败任务可由原发起人明确请求 `POST /studio/generation-tasks/appearance-tasks/{task_id}/archive`。服务核实远端成功和原编号，或同步任务已提交的 `saving` 事件。保留原失败记录，以同批、同位置的归档任务返回唯一后继。后继的 `metadata.appearance_candidate.archive_source` 标明最初任务，`retry_of_task_id` 标明直接前序。每次取回、登记和交付重核原任务、输入和当前资格。
+
+外貌候选和演员补图在登记输出前读取已存原件，核对大小、可用的摘要和图片解码结果。即使远端成功返回 HTTP 200，损坏的文件也不会登记。归档任务只由 Worker 收取已有图片。先用同一规则检查同租户该次未登记的存储对象。留存缺失或已确认损坏时，仅可用原服务地址和远端编号查询原图。权限不足或存储暂时不可用时停止本次取回。同步响应中的图片正文、签名地址和请求头均不持久化。无留存和远端号时报告 `archive_missing`，取回返回 HTTP 410 时报告 `archive_expired`，不会自动重新生成。仅有存储对象时不能采用，原对象继续按未登记对象的清理规则处理。重新归档成功后只有后继登记正式文件，补图仍按最初提交的演员和视角交付。
+
+智能创建可主动提取基础外貌或优化外貌提示词。项目与资产库分别向 `/studio/generation-tasks/projects/{project_id}/appearance-assistance` 和 `/studio/generation-tasks/library/appearance-assistance` 提交 POST 请求，以 `action` 指定 `extract` 或 `optimize`，`text` 仅包含外貌要求框内的文字。每次操作创建独立的 `text_chat` 任务，目标分别为 `appearance_text` 和 `library_appearance_text`，按与候选相同的创建范围核权。Worker 使用冻结的默认文字模型配置，要求支持非流式文字输入输出。获准的发起人可读取 `result.text`。使用建议只替换当前编辑中的外貌要求，生成候选需另行确认。直接生图不检查文字模型。
+
+从制作角色选角发起时，项目请求可带 `source_character_id`。受理时核对项目读取资格、角色编号和实际项目。该编号只记录出处，未保存角色仅提交确认的文字。结果中的 `metadata.appearance_candidate.source_character_name` 来自当前可回查的同项目角色。角色移除后不再显示跳转，原项目任务与归档原件仍可独立使用。生成不保存角色或更改选角。
+
+资产库外貌候选经 `POST /studio/generation-tasks/library/appearance-candidates` 受理。目标类型为 `library_appearance_candidate`，目标编号取自当前主体的租户，项目为空。受理和执行分别核对库管理、创建及执行资格。任务输入、回查与操作仍归原发起人。未采用的库输出只允许原发起人和本租户获准的管理员读取，正式演员成员按库访问规则读取。项目和库候选的输入与输出保留任务使用依据，执行结束后仍在文件锁内阻止删除。
 
 服务端私有 `execution_config` 复用 `FrozenGenerationConfig`，任务列表、状态、结果和业务历史使用公开投影。媒体任务通过冻结的模型与供应商依据获取当前凭据。已获远端任务 ID 的轮询继续校验供应商与服务地址。开发库的旧密钥快照与未固定模型依据的分镜任务可通过 `app.scripts.retire_legacy_task_snapshots` 清理，已采用的画布结果和分镜修订保留。画布仍按单卡冻结已采用的输入与模型配置，画布检查和复核在执行时取得凭据。文件通过 ID 引用，活动任务输入文件继续受删除保护。[一次性 Agent 与后台任务协议](../adr/0028-one-shot-agent-task-protocol.md)
 
@@ -114,6 +144,8 @@ Worker 启动时：
 任务中心展示通用任务信息、历史筛选和回跳入口。来源删除后保留任务历史并隐藏回跳。历史窗口位于任务浮层上方，表格内部滚动以保持筛选与翻页入口可见；刷新失败保留上次结果。场次及角色有明确项目归属；共享资产和全局实验室不猜测项目。前端缓存是显示投影，不能覆盖服务端终态。
 
 任务历史可只读打开任务结果。任务受理时冻结展示声明，结果接口返回当时的字段说明和枚举含义。早期任务按已知的历史结果格式展示。界面按声明选择正文或已完成的结构化字段，媒体按输出序号使用现有文件预览。
+
+项目外貌候选在排队和运行期间也能从历史只读查看。任务来源为实际项目，获准的原发起人从结果的 `metadata.appearance_candidate` 核对受理时的外貌要求、最终提示词、模型名称、目标比例和数量。仅提交外貌要求时，外貌要求与最终提示词相同。早期没有单存外貌要求的任务沿用原提示词。历史回跳用任务编号定位，智能创建按当前项目和目标类型分页查找。两处都要重读任务结果，核对该字段中的 `project_id` 与当前项目一致，再展示已提交的输入和归档输出。采用去处取自文件详情中当前可见的演员档案照成员。原件下载独立核权，暂时不可读时不替换图片或发起生成。
 
 实验消息通过 task_id 在读取时派生状态和结果，并校验任务所属会话；不通过消息表维护另一套任务状态。同步或流式文本入口按各自请求和消息协议展示。文本实验室的流式运行通过会话绑定接口查看和取消，其内部运行不在通用任务中心展示。
 

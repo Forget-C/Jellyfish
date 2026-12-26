@@ -161,12 +161,17 @@ try {
   // 独立任务对照，仅受理，确保 Worker 不会取得该请求。
   await send(controls, { pause_worker: true })
   const slot = (await send(actor(local) + '/images')).items.find(row => !row.file_id)
-  const path = studio + '/generation-tasks/actors/' + local.id + '/slots/' + slot.id + '/tasks'
+  const retired = studio + '/generation-tasks/actors/' + local.id + '/slots/' + slot.id + '/tasks'
   const request = {
     headers: { 'Idempotency-Key': crypto.randomUUID() },
     data: { model_id: 'story-image-model', execution_prompt: '私有输入',
       operation_input: { kind: 'image_generation', size: '1024x1024' } },
   }
+  await reject(page.request.post(retired, request), 409)
+  // 演员槽位停写后，仍以合法的共用资产槽位核对可见进度与私有输入的边界。
+  const prop = await send(studio + '/entities/prop', { id: crypto.randomUUID(), name: '书包', project_id: project.id })
+  const image = (await send(studio + '/entities/prop/' + prop.id + '/images')).items[0]
+  const path = studio + '/generation-tasks/assets/prop/' + prop.id + '/slots/' + image.id + '/tasks'
   const accepted = await page.request.post(path, request)
   assert.equal(accepted.status(), 201, await accepted.text())
   const { task_id } = (await accepted.json()).data

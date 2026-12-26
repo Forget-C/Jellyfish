@@ -31,6 +31,7 @@ from app.services.chat.turn_recovery import abandoned, restore_access
 from app.services.chat.laboratory import recover_turn
 from app.core.db import async_session_maker, close_db
 from app.core.dev_runtime import process_identity
+from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS
 from app.core.contracts.provider_media import REMOTE_TASK_ACCESS_STATUSES, RemoteTaskReference
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_execution import ModelExecutionBasis
@@ -76,7 +77,7 @@ from app.schemas.generation_canvas import CanvasDocument
 from app.schemas.interaction import ChatToolCall
 from app.services.directing.store import DirectingStore, ContinuityNotReady, RevisionConflict
 from app.services.generation.media_execution import (
-    MediaPreparationFailed, MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, prepare_look_delivery, restore_media_config, store_media_output,
+    MediaPreparationFailed, MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, prepare_portrait_delivery, restore_media_config, retained_appearance, store_media_output,
 )
 from app.services.generation_canvas.approved_edits import advance_approved_canvas_edits
 from app.services.generation_canvas.approved_generation import (
@@ -90,6 +91,7 @@ from app.services.llm.task_dispatch import DispatchDenied, text_dispatch, verify
 from app.services.llm.task_execution import freeze_model_execution, ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
 from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.script_processing_worker import generate_script_result
+from app.services.studio.appearance_receipts import archive_basis
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD, TextChatOutput
 from app.services.task_text import public_text_batches
@@ -408,26 +410,32 @@ class TaskWorker:
                     else:
                         await self._text(task)
                     return
+                if "archive_source" in task.input_snapshot:
+                    await self._recover_appearance(task)
+                    return
                 if task.target_type == "character_image_slot":
                     raise DispatchDenied("character_profile_retired", "角色档案照已停写，未提交生成")
                 await restore_media_config(self.sessions, task)
-                access = await verify_execution(self, task)
-                async with access.session() as db:
-                    snapshot, files = await load_media_inputs(db, task)
+                async def read_inputs(db):
+                    # 文件用途核权也可能暂不可用。只重读原任务依据，不重新提交生成。
+                    return db.access, await load_media_inputs(db, task)
+
+                access, (snapshot, files) = await verify_execution(self, task, read_inputs)
+
+                async def compare_inputs(db):
+                    await restore_media_config(db.access.sessions(), task)
+                    if task.target_type == "directing_unit":
+                        await DirectingStore(db, task.project_id).validate_task_continuity(task)
+                    actual, current_files = await load_media_inputs(db, task)
+                    if actual != snapshot or current_files.keys() != files.keys() or any(
+                        (current_files[key].storage_key, current_files[key].content_hash)
+                        != (file.storage_key, file.content_hash) for key, file in files.items()
+                    ):
+                        raise DispatchDenied("task_basis_changed", "原始素材已变化")
 
                 async def verify_media():
                     """传输副本和签名可能耗时，每次都按本次用途重读原输入。"""
-                    current_access = await verify_execution(self, task)
-                    await restore_media_config(current_access.sessions(), task)
-                    async with current_access.session() as current_db:
-                        if task.target_type == "directing_unit":
-                            await DirectingStore(current_db, task.project_id).validate_task_continuity(task)
-                        actual, current_files = await load_media_inputs(current_db, task)
-                        if actual != snapshot or current_files.keys() != files.keys() or any(
-                            (current_files[key].storage_key, current_files[key].content_hash)
-                            != (file.storage_key, file.content_hash) for key, file in files.items()
-                        ):
-                            raise DispatchDenied("task_basis_changed", "原始素材已变化")
+                    await verify_execution(self, task, compare_inputs)
 
                 inp = await build_media_input(task, snapshot, files, access=access, authorize=verify_media)
                 if await self._load(task_id) is None:
@@ -445,8 +453,7 @@ class TaskWorker:
                 await verify_media()
                 cfg = await restore_media_config(self.sessions, task)
                 provider = bind_media_provider(cfg, client=self.client)
-                result = (await provider.invoke(inp, external_task_id=task_id) if tracks_external_id
-                          else await provider.invoke(inp))
+                result = await self._invoke_media(task, provider, inp, tracks_external_id)
                 if isinstance(result, RemoteTaskReference):
                     async with self.sessions() as db:
                         if result.omni and task.target_type == "canvas_node":
@@ -462,7 +469,7 @@ class TaskWorker:
                                 node.execution_snapshot = {**(node.execution_snapshot or {}), "provider_receipt": receipt}
                         await TaskService(db).record_submission(task_id, provider_task_id=result.task_id, tracking_seconds=self.limits.tracking_seconds)
                         await db.commit()
-                else:
+                elif result is not None:
                     await self._save(task, result)
         except asyncio.CancelledError:
             async with self.sessions() as db:
@@ -522,6 +529,59 @@ class TaskWorker:
                 active_budget.reset(token)
             active_editor_usage.reset(usage_token)
 
+    async def _recover_appearance(self, task: Task) -> None:
+        """只向原提供方查询已完成的一张图。查询和取回失败均不得回落到创建。"""
+        try:
+            original = await verify_execution(self, task, lambda db: archive_basis(db, task))
+            access = await verify_execution(self, task)
+            # 已上传未登记的字节优先复用。上一次归档自身也可能在上传回执处中断。
+            for key in dict.fromkeys((task.retry_of_task_id, original.id)):
+                if retained := await retained_appearance(access.storage, key):
+                    await self._save(task, [retained])
+                    return
+            if not original.provider_task_id:
+                await self._fail(task.id, "archive_missing", "没有可用的留存图片或远端编号。未重新生成。")
+                return
+            config = await restore_media_config(self.sessions, original, tracking=True)
+            provider = bind_media_provider(config, client=self.client)
+            await verify_execution(self, task, lambda db: archive_basis(db, task))
+            observed = await provider.poll(RemoteTaskReference(original.kind, original.provider_task_id, strict_task_id=True))
+            if observed.status != "succeeded" or len(observed.outputs) != 1:
+                raise ProviderDataError("无法取回原图，请核实提供方是否仍保留这张图片")
+            await self._save(task, observed.outputs)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 410:
+                await self._fail(task.id, "archive_expired", "原图已过期，无法取回。未重新生成。")
+            else:
+                await self._fail(task.id, "result_failed", self._error_message(error))
+        except (httpx.HTTPError, ProviderDataError, StorageFailure, HTTPException) as error:
+            await self._fail(task.id, "result_failed", self._error_message(error))
+
+    async def _invoke_media(self, task, provider, inp, tracks_external_id):
+        """仅在创建调用处区分明确拒绝和回执不明，后续下载、保存错误仍按对应阶段处理。"""
+        appearance = task.target_type in APPEARANCE_IMAGE_TARGETS
+        # 同步图片没有远端号。外发前持久化边界，断线或进程退出后不能推断为未提交。
+        if appearance and task.execution_mode == TaskExecutionMode.direct:
+            async with self.sessions.begin() as db:
+                if not await TaskService(db).begin_provider_submission(task.id, worker_id=self.worker_id):
+                    return None
+        try:
+            result = (await provider.invoke(inp, external_task_id=task.id) if tracks_external_id
+                      else await provider.invoke(inp))
+        except (ProviderDataError, httpx.HTTPStatusError) as error:
+            if not appearance:
+                raise
+            if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in {400, 401, 403, 404, 405, 413, 415, 422}:
+                await self._fail(task.id, "generation_rejected", self._error_message(error))
+            else:
+                await self._preserve_unknown_submission(task.id)
+            return None
+        if appearance and isinstance(result, RemoteTaskReference) and len(result.task_id) > 255:
+            # 超出统一任务可持久化的长度，不能截断后按另一个编号查询。
+            await self._preserve_unknown_submission(task.id)
+            return None
+        return result
+
     async def _stop_chapter_budget(self, task_id, reason):
         """保留最近一次已提交的阶段成果，追加执行前不开放交付。"""
         async with self.sessions.begin() as db:
@@ -546,7 +606,7 @@ class TaskWorker:
             task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
             if task and (task.storyboard_interaction or {}).get('request_state') == 'pending':
                 return await TaskService(db).requeue_storyboard(task_id, worker_id=self.worker_id)
-            if task is None or task.execution_mode != "remote":
+            if task is None or (task.execution_mode != "remote" and task.target_type not in APPEARANCE_IMAGE_TARGETS):
                 return False
             return bool(task.provider_task_id) or await TaskService(db).mark_provider_submission_unknown(task_id)
 
@@ -652,7 +712,9 @@ class TaskWorker:
             raise ProviderDataError("provider_output_count_mismatch")
         async def current_inputs(db):
             # 远端成功只证明生成完成，仍需核实当前可用的输入依据。
-            await load_media_inputs(db, task)
+            if "archive_source" in task.input_snapshot:
+                await archive_basis(db, task)
+            await load_media_inputs(db, task, archiving=True)
             return db.access
 
         async def authorize():
@@ -670,9 +732,9 @@ class TaskWorker:
                 await store_media_output(access.sessions(), self.client, task_id=task.id, ordinal=ordinal,
                                          kind=task.kind, output=output, authorize=authorize)
             deliver = deliver_media
-            if task.target_type == "character_look_image_slot":
+            if task.target_type in {"character_look_image_slot", "actor_portrait"}:
                 access = await verify_execution(self, task, current_inputs)
-                deliver = await prepare_look_delivery(access, task.id)
+                deliver = await prepare_portrait_delivery(access, task.id)
         access = await verify_execution(self, task, current_inputs)
         async with access.session() as db:
             await TaskService(db).finish(task.id, deliver=deliver)
@@ -683,8 +745,8 @@ class TaskWorker:
         if task.kind == "canvas_check":
             await self._canvas_check(task)
             return
-        if task.target_type == "canvas_node":
-            await self._canvas_text(task)
+        if task.target_type in {"canvas_node", "appearance_text", "library_appearance_text"}:
+            await self._generated_text(task)
             return
         stopped = Event()
         interactive = (task.kind == 'directing_storyboard' and
@@ -1912,7 +1974,7 @@ class TaskWorker:
         reply = await model.ainvoke(messages)
         return parse_product_video(observation, reply.content, sequence)
 
-    async def _canvas_text(self, task: Task) -> None:
+    async def _generated_text(self, task: Task) -> None:
         """Deliver an incremental stream or publish one full result from the admitted mode."""
         response_mode = task.input_snapshot['execution_config'].get('text_response_mode')
         streaming = response_mode == 'streaming' if response_mode else None

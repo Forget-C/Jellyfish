@@ -7,7 +7,7 @@ from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.task import Task
-from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.asset_access import require_asset_scope, require_library_candidate
 from app.services.studio.entity_specs import entity_spec
 
 ANALYSIS_TARGETS = {
@@ -76,12 +76,29 @@ async def verified_task_project(db: TenantAsyncSession, task_id: str, project_id
         raise HTTPException(404, "Task not found")
     if row.target_removed:
         raise HTTPException(404 if action == "read" else 409, "任务原目标已删除")
+    if row.target_type in {"library_appearance_candidate", "library_appearance_text"}:
+        if project_id is not None:
+            raise HTTPException(404, "Task not found")
+        await require_library_candidate(db, row.target_id, action)
+        return None
+    if row.target_type in {"appearance_candidate", "appearance_text"}:
+        if not project_id or row.target_id != project_id:
+            raise HTTPException(404, "Task not found")
+        await require_asset_scope(db, project_id, "create" if action == "execute" else "read")
+        return project_id
     if row.target_type == "experiment_session":
         from app.services.studio.experiment_access import require_experiment
         session = await require_experiment(db, row.target_id)
         if session.created_at > row.created_at:
             raise HTTPException(404, "Task not found")
         return project_id
+    if row.target_type == "actor_portrait":
+        # 原演员消失后仍按原范围核实取回、归档权限。发送和写入各自检查演员。
+        from app.services.studio.asset_access import require_portrait_access
+        if action == "execute":
+            await require_portrait_access(db, project_id)
+        elif project_id is None:
+            await require_library_candidate(db, db.access.principal.membership.tenant_id, action)
     if row.target_type not in ASSET_TASK_TARGETS:
         return project_id
     asset = await _asset_for_task(db, row)

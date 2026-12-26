@@ -13,11 +13,13 @@ import type { ApiResponse_CastRemoval_ } from '../models/ApiResponse_CastRemoval
 import type { ApiResponse_CharacterImageRead_ } from '../models/ApiResponse_CharacterImageRead_';
 import type { ApiResponse_dict_str__Any__ } from '../models/ApiResponse_dict_str__Any__';
 import type { ApiResponse_EntityNameExistenceCheckResponse_ } from '../models/ApiResponse_EntityNameExistenceCheckResponse_';
+import type { ApiResponse_list_ActorImageRead__ } from '../models/ApiResponse_list_ActorImageRead__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_dict_str__Any___ } from '../models/ApiResponse_PaginatedData_dict_str__Any___';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_Union_str__NoneType__ } from '../models/ApiResponse_Union_str__NoneType__';
 import type { AssetAnalysisRequest } from '../models/AssetAnalysisRequest';
+import type { CandidateAdoption } from '../models/CandidateAdoption';
 import type { CharacterCreate } from '../models/CharacterCreate';
 import type { CharacterUpdate } from '../models/CharacterUpdate';
 import type { CostumeCreate } from '../models/CostumeCreate';
@@ -190,6 +192,32 @@ export class StudioEntitiesService {
             mediaType: 'application/json',
             errors: {
                 409: `角色档案照已停写或请求与已有记录冲突`,
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Adopt Candidate Photos
+     * 将同范围候选或其他演员的归档结果整组补入指定演员，仅补空缺选择。同一请求重放只读原成员。
+     * @returns ApiResponse_list_ActorImageRead__ Successful Response
+     * @throws ApiError
+     */
+    public static adoptCandidatePhotos({
+        entityId,
+        requestBody,
+    }: {
+        entityId: string,
+        requestBody: CandidateAdoption,
+    }): CancelablePromise<ApiResponse_list_ActorImageRead__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/actor/{entity_id}/candidate-photos',
+            path: {
+                'entity_id': entityId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
                 422: `Validation Error`,
             },
         });

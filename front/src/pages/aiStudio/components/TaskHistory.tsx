@@ -117,14 +117,15 @@ export function TaskHistory({ open, onClose }: { open: boolean; onClose: () => v
       {error ? <Alert type="error" showIcon message={uiText("历史加载失败，请重试")} className="mb-2" /> : null}
       <Table<TaskUiItem> rowKey="taskId" dataSource={resolved} loading={loading} pagination={false} size="small"
         scroll={{ x: 640, y: 'max(120px, calc(100vh - 330px))' }} columns={[
-          { title: uiText("任务"), dataIndex: 'title', ellipsis: true, render: (title, item) => item.taskKind && TASK_KIND_TITLE_MAP[item.taskKind] === title ? uiText(title) : title },
+          { title: uiText("任务"), dataIndex: 'title', ellipsis: true, render: (title, item) => ['appearance_candidate', 'library_appearance_candidate'].includes(item.relationType ?? '')
+            ? uiText("外貌候选") : item.relationType === 'actor_portrait' ? uiText('演员补图') : item.taskKind && TASK_KIND_TITLE_MAP[item.taskKind] === title ? uiText(title) : title },
           { title: uiText("来源"), dataIndex: 'sourceLabel', ellipsis: true, render: (value) => value || '—' },
           { title: uiText("状态"), width: 95, render: (_, item) => <Tag>{item.cancelRequested && ['queued', 'running'].includes(item.status) ? uiText("取消中") : uiText(STATUS_LABELS[item.status])}</Tag> },
           { title: uiText("进度"), width: 75, render: (_, item) => { const progress = byId.get(item.taskId)?.progress; return progress === null || progress === undefined ? '—' : `${progress}%` } },
           { title: uiText("创建时间"), width: 170, render: (_, item) => new Date((byId.get(item.taskId)?.created_at_ts ?? 0) * 1000).toLocaleString(currentLanguage(), { hour12: false }) },
           { title: uiText("操作"), width: 185, render: (_, item) => <Space>
             {item.onNavigate ? <Button type="link" size="small" onClick={() => { item.onNavigate?.(); onClose() }}>{uiText("查看")}</Button> : null}
-            {!['queued', 'running'].includes(item.status) ? <Button type="link" size="small"
+            {item.stage === 'submission_unknown' || ['appearance_candidate', 'library_appearance_candidate', 'actor_portrait'].includes(item.relationType ?? '') || !['queued', 'running'].includes(item.status) ? <Button type="link" size="small"
               onClick={() => setResultTaskId(item.taskId)}>{uiText("查看结果")}</Button> : null}
             {['queued', 'running'].includes(item.status) ? <Button type="link" danger size="small" disabled={item.cancelRequested}
               onClick={() => { void cancelTask(item.taskId).then(() => setRevision((value) => value + 1)) }}>{uiText("取消")}</Button> : null}

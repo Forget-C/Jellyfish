@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -23,6 +24,7 @@ from app.core.contracts.file_service import (
     FileNotFound, FilePatch, FileRecord, FileService, FileStorageInfo, FileUpload, FileUploadError,
     FileUsageRecord, FileUsageUpdate, FileView, GeneratedOutputSource, InvalidFileRange, InvalidGeneratedOutput,
 )
+from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS
 from app.core.contracts.storage import StorageBackend, StoredFileMissing
 from app.core.tenant_access import TenantAsyncSession, TenantSession
 from app.core.tenant_storage import TenantStorageBackend
@@ -35,6 +37,24 @@ from app.services.task_service import utcnow
 
 
 logger = logging.getLogger(__name__)
+
+
+async def read_appearance_output(storage_backend: StorageBackend, key: str, size: int | None, digest: str | None) -> bytes:
+    """按登记依据校验外貌原件。存储访问故障须与已确认损坏分开处理。"""
+    from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
+
+    data = await storage_backend.download_file(key=key, max_bytes=MAX_IMAGE_BYTES + 1)
+    if not data or len(data) > MAX_IMAGE_BYTES or size != len(data) or (
+            digest and hashlib.sha256(data).hexdigest() != digest):
+        raise InvalidGeneratedOutput("stored_output_incomplete")
+    try:
+        await asyncio.to_thread(image_format, data)
+    except HTTPException as exc:
+        if exc.status_code != 422:
+            raise
+        raise InvalidGeneratedOutput(str(exc.detail)) from exc
+    return data
+
 
 def detect_file_type(filename: str) -> FileType:
     _, ext = os.path.splitext(filename.lower())
@@ -102,10 +122,11 @@ class StudioFileService:
     ) -> None:
         """收取产物的存储 I/O 与登记分为独立阶段，重试优先复用已有对象。"""
         async with self._transaction():
-            registered, measure_duration = await self._metadata.generated_output_state(task_id, ordinal)
+            registered, target_type = await self._metadata.generated_output_state(task_id, ordinal)
         if registered:
             return
 
+        measure_duration = target_type == "directing_unit"
         file_id = uuid.uuid5(uuid.NAMESPACE_URL, f"jellyfish:{task_id}:{ordinal}").hex
         key = f"generated/{task_id}/{ordinal}"
         file_type = FileType.image if kind == "image_generation" else FileType.video
@@ -137,6 +158,10 @@ class StudioFileService:
                 await self._storage.upload_file(
                     key=key, data=source.data, content_type=content_type, sha256=content_hash,
                 )
+
+        if target_type in APPEARANCE_IMAGE_TARGETS:
+            await authorize()
+            await read_appearance_output(self._storage, key, size, content_hash)
 
         # 上传或复用存储对象都可能跨越取消、接管或撤权。未登记字节由原租户清理。
         await authorize()

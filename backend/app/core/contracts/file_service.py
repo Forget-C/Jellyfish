@@ -185,8 +185,8 @@ class PendingFileDeletion:
 class FileMetadataRepository(Protocol):
     """仓储使用调用方的事务。"""
 
-    async def generated_output_state(self, task_id: str, ordinal: int) -> tuple[bool, bool]:
-        """返回是否已经登记输出，以及是否需要测量时长。"""
+    async def generated_output_state(self, task_id: str, ordinal: int) -> tuple[bool, str | None]:
+        """返回是否已登记输出及待登记任务的实际目标类型。"""
 
     async def register_generated_output(self, task_id: str, ordinal: int, file_id: str) -> None:
         """委托任务服务登记已保存文件，失去执行资格则回滚当前登记。"""

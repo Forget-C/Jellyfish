@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.task import Task
 
 from app.core.contracts.generation import (
+    APPEARANCE_IMAGE_TARGETS,
     FrozenGenerationConfig,
     GenerationCommand,
     GenerationModality,
@@ -66,6 +67,15 @@ class GenerationEntityGate:
             asset = await db.get(entity_spec(command.target.asset_type).model, command.target.entity_id)
             for reference in _iter_media(command.request.media):
                 await require_asset_image(db, asset.project_id, reference.file_id)
+        elif command.target.kind in APPEARANCE_IMAGE_TARGETS and command.request.media:
+            from app.services.studio.asset_access import require_candidate_reference
+            from app.services.studio.image_upload import require_readable_image
+            project_id = command.target.entity_id if command.target.kind == GenerationTargetKind.appearance_candidate else None
+            if command.target.kind == GenerationTargetKind.actor_portrait:
+                project_id = (await db.get(entity_spec("actor").model, command.target.entity_id)).project_id
+            for file_id in sorted({ref.file_id for ref in _iter_media(command.request.media)}):
+                file = await require_candidate_reference(db, project_id, file_id)
+                await require_readable_image(db.access.storage, file, "参考图")
         elif command.target.kind == GenerationTargetKind.experiment_session and command.request.media:
             ids = {ref.file_id for ref in _iter_media(command.request.media)}
             visible = await db.scalars(select(FileItem.id).where(FileItem.id.in_(ids), await file_condition(db)))
@@ -141,6 +151,26 @@ class GenerationEntityGate:
             from app.models.generation_canvas import CanvasRunNode
             node = await db.get(CanvasRunNode, target.entity_id)
             exists = node is not None and node.status == "queued"
+        elif target.kind == GenerationTargetKind.actor_portrait:
+            from app.services.studio.asset_access import require_portrait_access
+            actor = await db.get(entity_spec("actor").model, target.entity_id, with_for_update=True)
+            if not actor or actor.id != target.entity_id or not command.candidate_actor or command.candidate_actor.id != actor.id:
+                raise HTTPException(404, "找不到补图演员")
+            await require_portrait_access(db, actor.project_id)
+            return
+        elif target.kind == GenerationTargetKind.library_appearance_candidate:
+            from app.services.studio.asset_access import require_library_candidate
+            await require_library_candidate(db, target.entity_id, "execute")
+            return
+        elif target.kind == GenerationTargetKind.appearance_candidate:
+            from app.services.studio.project_access import require_project
+            await require_project(db, target.entity_id, "create", lock=True)
+            if command.source_character_id is not None:
+                await require_project(db, target.entity_id, "read")
+                source = await db.get(entity_spec("character").model, command.source_character_id, with_for_update=True)
+                if source is None or source.id != command.source_character_id or source.project_id != target.entity_id:
+                    raise HTTPException(404, "本项目中未找到来源角色")
+            return
         elif target.kind == GenerationTargetKind.experiment_session:
             session = await db.get(ExperimentSession, target.entity_id, with_for_update=True)
             exists = session is not None
@@ -170,6 +200,8 @@ class GenerationEntityGate:
                 require_image_writable(target.asset_type)
                 if getattr(command.request.operation_input, "save_as_candidate", False):
                     raise HTTPException(422, "对象生成直接新增图片，不支持新的候选生成")
+                if target.asset_type == "actor":
+                    raise HTTPException(409, "演员图片槽位已停写，请选择试验外貌或直接补图")
                 spec = entity_spec(target.asset_type)
                 row = await db.get(spec.image_model, int(target.slot_id))
                 previous = await db.scalar(select(Task.id).where(

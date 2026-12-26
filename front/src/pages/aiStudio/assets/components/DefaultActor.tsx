@@ -4,25 +4,28 @@ import { useUiText } from '../../../../uiText'
 import { ApiError, StudioEntitiesService } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { receiptUncertain } from './useAppearanceRequest'
+import { AppearanceCandidateDrawer } from './AppearanceCandidateDrawer'
 import { LibraryImportDrawer } from './ResourceCreateButton'
 import { ActorDerivation } from './ActorDerivation'
 import type { Resource } from './ResourceEditorDrawer'
 import { readResourceImages, type ResourcePicture } from '../resourceImages'
 import { buildFileDownloadUrl } from '../utils'
 
-type Actor = { id: string; name: string }
+type Actor = { id: string; name: string; description?: string }
 
-type ActorPickerProps = { preset?: Actor; onCancelPreset?: () => void; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
+type ActorPickerProps = { characterStyle?: string; characterDescription?: string; preset?: Actor; onCancelPreset?: () => void; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
   | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
   | { actorId: null; batch?: never; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
 )
 
 /** 复用项目演员检索。补记定妆照时不提供导入、改选或解除默认选角。 */
-export function DefaultActor({ preset, onCancelPreset, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
+export function DefaultActor({ characterStyle, characterDescription, preset, onCancelPreset, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
+  const [creating, setCreating] = useState(false)
+  const [created, setCreated] = useState<'only' | Actor>()
   const [importing, setImporting] = useState(false)
   const [derivation, setDerivation] = useState<{ source: Resource; pictures: ResourcePicture[] }>()
-  const [created, setCreated] = useState<Actor>()
   const [missing, setMissing] = useState(false)
   const [photos, setPhotos] = useState<string[] | null>()
   const [current, setCurrent] = useState<Actor & { failed?: boolean }>()
@@ -60,7 +63,6 @@ export function DefaultActor({ preset, onCancelPreset, onManage, onConfirmed, pr
   useEffect(() => {
     if (!open) return
     setLoading(true)
-    setError('')
     const request = StudioEntitiesApi.list('actor', { projectId, q: query, page, pageSize: 8, order: 'created_at', isDesc: true })
     request.then(({ data }) => {
       setActors(data?.items as Actor[] ?? [])
@@ -110,11 +112,11 @@ export function DefaultActor({ preset, onCancelPreset, onManage, onConfirmed, pr
       setSaving(false)
     }
   }
-  const save = async () => {
+  const save = async (selection = choice) => {
     if (awaitingReview) return
     setSaving(true)
     try {
-      const id = choice?.id ?? null
+      const id = selection?.id ?? null
       if (onRecord) {
         if (!id) return
         await onRecord(id)
@@ -126,8 +128,9 @@ export function DefaultActor({ preset, onCancelPreset, onManage, onConfirmed, pr
       onSaved(saved)
       setExpected(saved)
       setConflict(false)
-      if (!characterId || choiceRef.current === choice) setOpen(false)
+      if (!characterId || choiceRef.current === selection) setOpen(false)
     } catch (reason) {
+      setOpen(true)
       if (characterId && reason instanceof ApiError && reason.status === 409) {
         try {
           const { data } = await StudioEntitiesApi.get('character', characterId)
@@ -143,7 +146,9 @@ export function DefaultActor({ preset, onCancelPreset, onManage, onConfirmed, pr
           return
         }
       }
-      setError(t(apiErrorMessage(reason)))
+      setError(characterId && pending.current && receiptUncertain(reason)
+        ? t('未收到选角回执。保持人选不变再次保存，可核对原操作和当前选角。')
+        : t(apiErrorMessage(reason)))
     } finally {
       setSaving(false)
     }
@@ -154,6 +159,8 @@ export function DefaultActor({ preset, onCancelPreset, onManage, onConfirmed, pr
       pending.current = null
       setCreated(undefined)
       setPage(1)
+      setCreated(undefined)
+      setError('')
       setQuery('')
       setExpected(actorId)
       setConflict(false)
@@ -177,17 +184,50 @@ export function DefaultActor({ preset, onCancelPreset, onManage, onConfirmed, pr
         <Button block className="!h-auto whitespace-normal break-all" disabled={disabled} onClick={() => onManage(actorId)}>{t('管理{{name}}的档案照', { name })}</Button>
       </>}
     </div>}
+    {creating && <AppearanceCandidateDrawer projectId={projectId}
+      character={{ id: characterId, name: characterName, description: characterDescription ?? '',
+        style: characterStyle, actor: current?.id === actorId && !current?.failed ? current : undefined }}
+      casting={!characterId ? {
+        current: name,
+        onCast: async actor => {
+          // 新角色只更新本机待选，正式关系由创建角色的事务核实。
+          onConfirmed?.()
+          onSaved?.(actor.id)
+        },
+      } : !actorId || current && !current.failed ? {
+        character: characterName ?? characterId, current: name,
+        onCast: async actor => {
+          // 保留进入选角时的原人选。建档已经完成，后续仅用选角回执补办。
+          setCreated(actor)
+          choiceRef.current = actor
+          setChoice(actor)
+          await save(actor)
+        },
+      } : undefined}
+      onAppended={() => setCreating(false)} onCreated={() => {
+        if (!characterId) onConfirmed?.()
+        setCreated('only')
+      }} onClose={() => setCreating(false)} />}
+    {created && !open && <Alert type="info" message={created === 'only' ? t('演员已创建，请在选角时另行选择。') :
+      actorId === created.id ? t('演员「{{name}}」已建档并选用。', { name: created.name }) :
+        t('演员「{{name}}」已建档，请核对选角结果。', { name: created.name })} />}
     <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => { if (!saving) { setOpen(false); onCancelPreset?.() } }}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
-      okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={save}
+      okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={() => save()}
       okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading || awaitingReview || !!preset && !!actorId && (!current || current.failed) }}>
       <Space direction="vertical" className="w-full">
         {characterId && <div className="break-all">{t('为「{{character}}」选角，当前默认演员为「{{current}}」。', { character: characterName ?? characterId, current: name })}</div>}
-        {created && <Alert type="success" message={t('已建档「{{name}}」，尚未保存选角。取消选角仍保留演员。', { name: created.name })} />}
+        {created && created !== 'only' && <Alert type="success" message={t('已建档「{{name}}」，尚未保存选角。取消选角仍保留演员。', { name: created.name })} />}
         {!characterId && !batch && !onRecord && <Alert type="info" message={t('演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。')} />}
         {characterId && !preset && <Button disabled={saving || !choice} onClick={derive}>{t('衍生所选演员')}</Button>}
         {onRecord && <div>{t('记录后保留当时的演员信息，不会更改默认选角。')}</div>}
         {characterId && !preset && <Button disabled={saving} onClick={() => { setOpen(false); setImporting(true) }}>{t('从资产库导入演员')}</Button>}
+        {characterDescription !== undefined && <Button disabled={saving || awaitingReview} onClick={() => {
+          setOpen(false)
+          setError('')
+          setConflict(false)
+          setCreating(true)
+        }}>{t('智能创建演员')}</Button>}
         <Input allowClear placeholder={t('搜索名称或描述')} disabled={saving} value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} />
         {conflict && <Alert type="warning" message={t('当前选角已变化，请核对后重试。')} description={t('默认演员 · {{name}}', { name })} />}
         {error && <Alert type="error" message={error} />}

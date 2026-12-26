@@ -15,6 +15,7 @@ import { ActorCardSummary, type ActorCardInfo, ResourceCardMetadata } from '../.
 import { DefaultActor } from '../../../assets/components/DefaultActor'
 import { ResourceSelectionDrawer } from '../../../assets/components/ResourceSelectionDrawer'
 import { LibraryImportDrawer, ResourceCreateButton } from '../../../assets/components/ResourceCreateButton'
+import { AppearanceCandidateDrawer } from '../../../assets/components/AppearanceCandidateDrawer'
 import { ResourceEditorDrawer } from '../../../assets/components/ResourceEditorDrawer'
 import { resolveAssetUrl } from '../../../assets/utils'
 import { ProjectContentToolbar } from '../ProjectContentToolbar'
@@ -110,6 +111,7 @@ export function ProjectResourcesTab({ projectId, projectName, kind, resultCache 
   const uiText = useUiText()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
+  const candidateTask = kind === 'actor' && params.get('candidateTask')
   const role = kind === 'character'
   const label = uiText(labels[kind])
   const storageKey = `jellyfish:project-resources:${projectId}:${kind}`
@@ -323,6 +325,12 @@ export function ProjectResourcesTab({ projectId, projectName, kind, resultCache 
       onClose={() => { setCasting(false); createTrigger.current?.focus() }}
       onSaved={() => { setCasting(false); message.success(uiText('选角已保存')); void load() }}
       onCreate={actor => { setCasting(false); setSeed({ actorId: actor.id, name: actor.name, description: '' }); setCreateOpen(true) }} />}
+    {candidateTask && <AppearanceCandidateDrawer key={projectId + ':' + candidateTask} projectId={projectId}
+      initialTaskId={candidateTask} onCreated={onCreated} onClose={() => {
+        const next = new URLSearchParams(params)
+        next.delete('candidateTask')
+        setParams(next, { replace: true })
+      }} />}
     <ResourceEditorDrawer open={createOpen} kind={kind} projectId={projectId} seed={seed}
       onClose={() => { setCreateOpen(false); setSeed(undefined) }} onSaved={resource => onCreated(resource.id)} />
     <Modal className="project-resource-dialog" title={deleteTarget ? uiText("{{action}}「{{name}}」？", { action: role ? uiText("删除角色") : uiText("删除项目对象"), name: deleteTarget.name }) : undefined}

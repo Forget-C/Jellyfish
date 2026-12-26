@@ -12,9 +12,11 @@ from sqlalchemy import and_, case, or_, select
 
 from app.core.permissions import PermissionUnavailable
 from app.core.tenant_access import TenantAsyncSession
+from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS
 from app.core.contracts.task import TASK_MEDIA_OUTPUT_EVENT, TASK_STATUS_EVENT, TASK_TEXT_DELTA_EVENT, TASK_TRACKING_INTERRUPTED, TERMINAL_TASK_STATUSES
 from app.core.contracts.task_presentation import default_task_presentation
 from app.core.contracts.generation_delivery import DeliveredArtifact, GenerationDeliveryResult
+from app.models.studio import Character
 from app.models.task import Task, TaskEvent, TaskInput, TaskOutput
 from app.schemas.studio.files import FileTaskLocation
 from app.services.chapters.analysis_order import analysis_order
@@ -260,10 +262,17 @@ class TaskQueries:
             raise HTTPException(status_code=404, detail="Asset image not found")
         if not image.file_id:
             return None
+        source = and_(Task.target_type == f"{entity_type}_image_slot",
+                      Task.input_snapshot["target_parent_id"].as_string() == entity_id)
+        if entity_type == "actor":
+            # 候选可早于演员存在，补图也可另行采用。按当前成员的原件及范围查回，再核原任务私有读取权。
+            candidate_type = "appearance_candidate" if asset.project_id else "library_appearance_candidate"
+            source = or_(source, and_(Task.project_id == asset.project_id, or_(
+                and_(Task.target_type == "actor_portrait", Task.status.in_(TERMINAL_TASK_STATUSES)),
+                Task.target_type == candidate_type,
+            )))
         task = await self.db.scalar(select(Task).join(TaskOutput, TaskOutput.task_id == Task.id).where(
-            TaskOutput.file_id == image.file_id, Task.kind == "image_generation",
-            Task.target_type == f"{entity_type}_image_slot",
-            Task.input_snapshot["target_parent_id"].as_string() == entity_id,
+            TaskOutput.file_id == image.file_id, Task.kind == "image_generation", source,
         ).order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
         if task is None:
             return None
@@ -271,6 +280,14 @@ class TaskQueries:
         if reads.get(task.id) != TaskRead.PRIVATE:
             return None
         snapshot = task.input_snapshot or {}
+        if task.target_type in APPEARANCE_IMAGE_TARGETS:
+            view = snapshot.get("candidate_view") or {}
+            prompt = snapshot["execution_prompt"]
+            return ActorImageParametersRead(
+                task_id=task.id, created_at_ts=timestamp(task.created_at), model_name=snapshot.get("model_name"),
+                view_angle=view.get("angle"), reference_count=len(snapshot.get("candidate_purposes") or []),
+                execution_prompt=prompt, parameters={"edit_instruction": prompt} if view.get("edit_source") else {},
+            )
         audit = snapshot.get("asset_prompt_audit")
         audit = audit if isinstance(audit, dict) else {}
         variables = audit.get("variables")
@@ -419,6 +436,88 @@ class TaskQueries:
             partial = {task_id: TaskPartialResultRead(field=interrupted[task_id], text="".join(text))
                        for task_id, text in pieces.items()}
         results = {task.id: _result_view(task, grouped.get(task.id, []), partial.get(task.id)) for task in tasks}
+        # 只为获准查看原输入的发起人投影业务字段，不返回执行配置或凭据。
+        candidate_ids = [task.id for task in tasks if task.target_type in APPEARANCE_IMAGE_TARGETS]
+        if candidate_ids:
+            # 同步图片在收到生成结果后才进入 saving。终态会覆盖 stage，失败码也可能与提交失败共用。
+            missing = [key for key in candidate_ids if not grouped.get(key) and results[key].status in TERMINAL_TASK_STATUSES]
+            saving = set(await self.db.scalars(select(TaskEvent.task_id).where(
+                TaskEvent.task_id.in_(missing), TaskEvent.type == TASK_STATUS_EVENT,
+                TaskEvent.payload["stage"].as_string() == "saving",
+            ))) if missing else set()
+            retries = (await self.db.execute(select(*TARGET_COLUMNS, Task.retry_of_task_id).where(
+                Task.retry_of_task_id.in_(missing),
+            ))).all() if missing else []
+            retry_reads = await task_reads(self.db, retries) if retries else {}
+            children = {item.retry_of_task_id: item.id for item in retries if retry_reads.get(item.id) == TaskRead.PRIVATE}
+            candidate_inputs: dict[str, list] = {}
+            for item in await self.db.execute(select(TaskInput.task_id, TaskInput.ordinal, TaskInput.file_id).where(
+                    TaskInput.task_id.in_(candidate_ids), TaskInput.role_path == "references").order_by(TaskInput.ordinal)):
+                candidate_inputs.setdefault(item.task_id, []).append(item)
+            basis = (await self.db.execute(select(
+                Task.provider_task_id, Task.remote_status, Task.input_snapshot["archive_source"].as_string().label("archive_source"),
+                Task.input_snapshot["portrait_basis"].label("portrait_basis"),
+                Task.input_snapshot["model_id"].as_string().label("model_id"),
+                Task.input_snapshot["candidate_actor"].label("candidate_actor"),
+                Task.input_snapshot["candidate_view"].label("candidate_view"),
+                Task.input_snapshot["candidate_purposes"].label("purposes"),
+                Task.id, Task.project_id, Task.target_type, Task.target_id, Task.input_snapshot["execution_prompt"].as_string().label("prompt"),
+                Task.input_snapshot["model_name"].as_string().label("model_name"),
+                Task.input_snapshot["operation_input"].label("parameters"),
+                Task.input_snapshot["candidate_appearance"].as_string().label("appearance"),
+                Task.input_snapshot["source_character_id"].as_string().label("source_id"), Task.created_at,
+            ).where(Task.id.in_(candidate_ids)))).all()
+            # 仅向可查看原输入的用户提示仍属于本项目、且在任务创建时已存在的角色。
+            source_ids = {row.source_id for row in basis if row.source_id}
+            sources = {item.id: item for item in await self.db.execute(select(
+                Character.id, Character.project_id, Character.created_at, Character.name,
+            ).where(Character.id.in_(source_ids)))} if source_ids else {}
+            from app.services.studio.portrait_comparison import portrait_changes
+            changes = await portrait_changes(self.db, basis)
+            for row in basis:
+                source = sources.get(row.source_id)
+                available = source and source.project_id == row.project_id and source.created_at <= row.created_at
+                view = dict(row.candidate_view or {})
+                direction = view.pop("direction", None)
+                edit_source = view.pop("edit_source", None)
+                creation = view.pop("creation_id", None)
+                view.pop("submitted_ns", None)
+                portrait = {}
+                if row.target_type == "actor_portrait":
+                    from app.services.studio.portrait_delivery import portrait_request_id
+                    portrait["portrait_actor_id"] = row.target_id
+                    if row.id in changes:
+                        portrait["portrait_changes"] = changes[row.id]
+                    for output in results[row.id].outputs:
+                        if output.delivery_status == "published":
+                            portrait["portrait_request_id"] = str(portrait_request_id(row.id, output.ordinal))
+                external = None
+                if row.archive_source:
+                    external = "succeeded"
+                elif row.remote_status in {"succeeded", "failed"}:
+                    external = row.remote_status
+                elif row.id in saving:
+                    external = "succeeded"
+                elif row.provider_task_id:
+                    external = "accepted"
+                results[row.id].metadata = {"appearance_candidate": {
+                    **({"external_status": external} if external else {}),
+                    **({"archive_source": row.archive_source} if row.archive_source else {}),
+                    **({"can_retrieve": True} if row.archive_source or row.provider_task_id and external == "succeeded" else {}),
+                    **({"retry_task_id": children[row.id]} if row.id in children else {}),
+                    **portrait,
+                    **({"direction": direction, "model_id": row.model_id} if direction else {}),
+                    **({"edit_source": edit_source} if edit_source else {}),
+                    **({"creation_id": creation, "batch_id": view["batch_id"]} if creation else {}),
+                    **({"actor": row.candidate_actor} if row.candidate_actor else {}),
+                    **({"view": view} if view and (view["total"] > 1 or view["angle"] != "UNKNOWN") else {}),
+                    "source_character_id": row.source_id, "source_character_name": source.name if available else None,
+                    "project_id": row.project_id, "appearance": row.appearance or row.prompt,
+                    "execution_prompt": row.prompt, "model_name": row.model_name,
+                    "references": [{"file_id": item.file_id, "purpose": row.purposes[item.ordinal]}
+                                   for item in candidate_inputs.get(row.id, []) if row.purposes and item.ordinal < len(row.purposes)],
+                    "target_ratio": row.parameters.get("target_ratio"), "count": row.parameters["count"],
+                }}
         for row in summaries:
             results[row.id] = TaskResultRead(
                 **self._status(row, reads).model_dump(), initiator_user_id=row.initiator_user_id,

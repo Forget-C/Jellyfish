@@ -56,7 +56,7 @@ async def image_path(client, kind, project_id):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["actor", "scene", "prop", "costume"])
+@pytest.mark.parametrize("kind", ["scene", "prop", "costume"])
 async def test_slot_without_navigation_uses_actual_project(asset_api, kind):
     client, policy, _ = asset_api
     path = await image_path(client, kind, "home")
@@ -152,7 +152,7 @@ async def test_missing_or_contradictory_target_never_becomes_library_task(asset_
 @pytest.mark.asyncio
 async def test_center_hides_restricted_items_before_pagination(asset_api):
     client, policy, _ = asset_api
-    path = await image_path(client, "actor", "home")
+    path = await image_path(client, "prop", "home")
     accepted = await client.post(path, json=BODY, headers=KEY)
     task_id = accepted.json()["data"]["task_id"]
     center = "/api/v1/film/tasks"
@@ -271,3 +271,16 @@ async def test_look_generation_needs_original_character_and_execution_access(ass
     assert (await client.post(route, json=request)).status_code == 403
     policy.level = ProjectAccess.NONE
     assert (await client.get(status)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_actor_slot_cannot_create_new_appearance_task(asset_api):
+    client, policy, _ = asset_api
+    path = await image_path(client, "actor", "home")
+    for headers in ({}, KEY, KEY):
+        response = await client.post(path, json=BODY, headers=headers)
+        assert response.status_code == 409, response.text
+        assert "直接补图" in response.text
+    assert (await client.get("/api/v1/film/tasks")).json()["data"]["items"] == []
+    policy.level = ProjectAccess.READ
+    assert (await client.post(path, json=BODY, headers=KEY)).status_code == 403

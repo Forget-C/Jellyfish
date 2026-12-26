@@ -60,16 +60,24 @@ async def list_entity_images_paginated(
     return payload, total
 
 
-async def checked_asset_file_id(db, kind, project_id, file_id, *, attaching=False):
+async def checked_asset_file_id(db, kind, project_id, file_id):
     """归档类型来自扩展名。演员入档还须核对实际文件和可读图片内容。"""
     item = await require_asset_image(db, project_id, file_id)
     if kind == "actor":
-        if attaching and project_id and await db.scalar(select(ActorImage.id).join(
-                Actor, Actor.id == ActorImage.actor_id).where(
-                Actor.project_id.is_(None), ActorImage.file_id == file_id).limit(1)):
-            raise HTTPException(403, "请通过独立复制使用库演员档案照")
         await require_readable_image(db.access.storage, item, "档案照")
     return item.id
+
+
+async def checked_new_asset_file_id(db, kind, project_id, file_id):
+    """只限制新增绑定，不使既有成员或合法参考失效。库演员入项目必须独立复制。"""
+    canonical_id = await checked_asset_file_id(db, kind, project_id, file_id)
+    if kind == "actor" and project_id is not None:
+        library_photo = select(ActorImage.id).join(Actor, Actor.id == ActorImage.actor_id).where(
+            ActorImage.file_id == canonical_id, Actor.project_id.is_(None),
+        )
+        if await db.scalar(library_photo.limit(1)) is not None:
+            raise HTTPException(403, "库演员档案照须通过独立导入加入项目")
+    return canonical_id
 
 
 def require_image_writable(entity_type: str) -> None:
@@ -100,17 +108,32 @@ async def create_entity_image(
     if parsed.get("view_angle") == "UNKNOWN" and parsed.get("is_view_default"):
         raise HTTPException(422, "角度未定的档案照不能设为视角默认图")
     if parsed.get("file_id") is not None:
-        parsed["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, parsed["file_id"], attaching=True)
+        parsed["file_id"] = await checked_new_asset_file_id(db, entity_type_norm, parent.project_id, parsed["file_id"])
+    return await _insert_image(db, spec, entity_id, parsed)
+
+
+async def append_archived_portrait(db, actor, file_id, angle, request_id):
+    """交付已在存储层核验且锁定原件的任务输出。持有原演员锁，事务内不再读存储。"""
+    spec = entity_spec("actor")
+    await require_asset_scope(db, actor.project_id, "update")
+    item = await require_asset_image(db, actor.project_id, file_id)
+    parsed = spec.image_create_model(file_id=item.id, view_angle=angle, request_id=request_id).model_dump()
+    return await _insert_image(db, spec, actor.id, parsed, preserve_defaults=True)
+
+
+async def _insert_image(db, spec, entity_id, parsed, *, preserve_defaults=False):
+    """普通追加和任务交付共用成员、回执和缺省选择，调用方已核实父对象和原件。"""
+    actor = spec.id_field == "actor_id"
     request_id = parsed.pop("request_id", None)
     receipt = None
-    if entity_type_norm == "actor" and request_id:
+    if actor and request_id:
         receipt, replay = await claim_person_request(db, str(request_id), "portrait", entity_id, parsed)
         if replay:
             member = await db.get(spec.image_model, receipt.member_id)
             if member is None or member.actor_id != entity_id or member.file_id != parsed["file_id"]:
                 raise HTTPException(409, "原档案照已移除或变更，请重新核对")
             return spec.image_read_model.model_validate(member).model_dump()
-    if entity_type_norm == "actor":
+    if actor:
         # 追加只补空缺，改选须单独提交预览时看到的原选择。
         parsed.update(is_primary=False, is_view_default=False)
     obj = spec.image_model(**{spec.id_field: entity_id, **parsed})
@@ -121,7 +144,7 @@ async def create_entity_image(
         receipt.member_id = obj.id
 
     await maintain_primary_image(db, spec, entity_id, obj)
-    await maintain_view_defaults(db, spec, entity_id, obj)
+    await maintain_view_defaults(db, spec, entity_id, obj, preserve_defaults=preserve_defaults)
 
     return spec.image_read_model.model_validate(obj).model_dump()
 
@@ -210,7 +233,8 @@ async def update_entity_image(
     if entity_type_norm == "actor" and obj.file_id and update_data.get("file_id", obj.file_id) != obj.file_id:
         raise HTTPException(409, "已入档原件不能替换或清空，请先核对移除范围")
     if update_data.get("file_id") is not None:
-        update_data["file_id"] = await checked_asset_file_id(db, entity_type_norm, parent.project_id, update_data["file_id"], attaching=True)
+        check_file = checked_new_asset_file_id if not obj.file_id else checked_asset_file_id
+        update_data["file_id"] = await check_file(db, entity_type_norm, parent.project_id, update_data["file_id"])
     if obj.file_id and "file_id" in update_data and update_data["file_id"] != obj.file_id:
         await require_no_saved_references(db, {"source_kind": normalize_entity_type(entity_type), "source_id": getattr(obj, spec.id_field), "source_image_id": image_id},
                                           label="来源图片")
@@ -278,7 +302,7 @@ async def maintain_primary_image(db, spec, entity_id, image=None):
         existing = await db.scalar(select(model.id).where(
             owner == entity_id, model.is_primary.is_(True), model.id != image.id,
             model.file_id.is_not(None),
-        ))
+        ).with_for_update())
         if existing is None:
             image.is_primary = True
     if image.is_primary:
@@ -297,11 +321,19 @@ def _parse_image_body(schema, body):
         raise HTTPException(422, details) from error
 
 
-async def maintain_view_defaults(db, spec, entity_id, image=None, *, angles=None):
+async def maintain_view_defaults(db, spec, entity_id, image=None, *, angles=None, preserve_defaults=False):
     """在父对象锁内维护每个视角的默认图；仅首次入图或明确设置时改变选择。"""
     model = spec.image_model
     owner = getattr(model, spec.id_field)
     query = select(model).where(owner == entity_id)
+    if preserve_defaults:
+        # 补图不重选既有默认。锁定读取以看见并行交付在等待演员锁时提交的选择。
+        if image.view_angle != "UNKNOWN":
+            existing = await db.scalar(query.where(model.view_angle == image.view_angle,
+                                                   model.is_view_default.is_(True)).with_for_update())
+            image.is_view_default = existing is None
+            await db.flush()
+        return
     if angles is None and image is not None and spec.id_field == "actor_id":
         angles = [image.view_angle]
     if angles:

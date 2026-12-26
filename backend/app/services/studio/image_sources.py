@@ -12,9 +12,10 @@ from app.schemas.studio.profile_images import ReviewedProfileImage
 from app.schemas.studio.asset_fields import ActorFields
 from app.schemas.studio.cast import ActorCopyFields
 from app.models.studio import FileItem, FileUsage
+from app.models.task import Task, TaskOutput
 from app.services.studio.asset_access import require_asset_scope, verify_actor_member
 from app.services.studio.file_scope import project_private_file_ids
-from app.services.studio.entity_images import checked_asset_file_id, require_image_writable
+from app.services.studio.entity_images import checked_asset_file_id, checked_new_asset_file_id, require_image_writable
 from app.services.studio.entity_specs import entity_spec, normalize_entity_type, LINK_MODEL_BY_ENTITY
 from app.services.studio.entity_crud import direct_import_filter, flush_resource, get_entity
 from app.services.studio.files import require_available_file
@@ -71,7 +72,7 @@ async def derive_actor_images(db, spec, source, target, expected):
     require_image_writable("actor")
     rows = check_reviewed_images(await source_images(db, spec, source.id), expected, partial=True)
     for index, image in enumerate(rows):
-        file_id = await checked_asset_file_id(db, "actor", target.project_id, image.file_id, attaching=True)
+        file_id = await checked_new_asset_file_id(db, "actor", target.project_id, image.file_id)
         _add_member(db, spec, target.id, file_id, rows, index)
     await db.flush()
 
@@ -119,6 +120,22 @@ async def read_retry(db, spec, kind, request_id, fingerprint):
     if existing.source_request_hash != fingerprint:
         raise HTTPException(409, "该创建请求已用于其他内容")
     return await get_entity(db, entity_type=kind, entity_id=existing.id)
+
+
+async def image_source_origin(db, entity_type, request):
+    """由同范围候选建档是自主创建，照片出处仍由原件和任务输出追溯。"""
+    if request.source_id:
+        return "library"
+    if entity_type == "actor" and request.images:
+        target = "appearance_candidate" if request.project_id else "library_appearance_candidate"
+        files = {image.file_id for image in request.images}
+        candidates = await db.scalars(select(TaskOutput.file_id).join(Task, Task.id == TaskOutput.task_id).where(
+            Task.project_id == request.project_id, Task.target_type == target,
+            Task.target_removed.is_(False), TaskOutput.file_id.in_(files),
+        ))
+        if files == set(candidates):
+            return "created"
+    return "upload"
 
 
 async def create_image_source(db, *, entity_type, request):
@@ -196,10 +213,10 @@ async def create_image_source(db, *, entity_type, request):
     if request.source_id and not rows and not fields:
         raise HTTPException(422, "来源没有有效图片")
     if not request.source_id:
-        for image in request.images:
+        for position, image in enumerate(request.images, 1):
             try:
                 if entity_type == "actor":
-                    await checked_asset_file_id(db, entity_type, request.project_id, image.file_id, attaching=True)
+                    await checked_new_asset_file_id(db, entity_type, request.project_id, image.file_id)
                     continue
                 await require_available_file(db, file_id=image.file_id, expected_type="image")
                 if not request.project_id and await project_private_file_ids(db, [image.file_id]):
@@ -207,10 +224,13 @@ async def create_image_source(db, *, entity_type, request):
                 if request.project_id and not await db.scalar(select(FileUsage.id).where(
                         FileUsage.file_id == image.file_id, FileUsage.project_id == request.project_id).limit(1)):
                     raise HTTPException(422, "上传图片不属于当前项目")
-            except HTTPException:
+            except HTTPException as exc:
                 previous = await read_retry(db, spec, entity_type, request.id, fingerprint)
                 if previous is not None:
                     return previous
+                if entity_type == "actor" and len(request.images) > 1:
+                    # 仅回显本次提交中的位置，不能暴露其他范围的文件信息。
+                    raise HTTPException(exc.status_code, f"档案照 {position} 无法采用，本次未建档。{exc.detail}") from exc
                 raise
     # 相同请求可能在来源或文件锁上等待，取得锁后必须读取前一事务的结果。
     previous = await read_retry(db, spec, entity_type, request.id, fingerprint)
@@ -224,7 +244,7 @@ async def create_image_source(db, *, entity_type, request):
         ).limit(1).with_for_update()):
             raise HTTPException(409, "本项目已有该演员的副本，请查看已有演员或确认再次导入。")
     target = spec.model(id=request.id, name=request.name, project_id=request.project_id,
-        origin="library" if request.source_id else "upload", source_kind=entity_type if request.source_id else None,
+        origin=await image_source_origin(db, entity_type, request), source_kind=entity_type if request.source_id else None,
         source_id=request.source_id, source_request_hash=fingerprint, **fields)
     # 经核对的演员副本可独立编辑，包括只选择档案照的情况。
     if review is not None or photos is not None:

@@ -219,7 +219,10 @@ class MediaProvider:
             state = task.get("status")
             if state == "failed":
                 operation = "Image 3.0" if image else "Omni"
-                raise ProviderDataError(kling_omni.failure_reason(self.config, state, task.get("message"), operation=operation))
+                reason = kling_omni.failure_reason(self.config, state, task.get("message"), operation=operation)
+                if image:
+                    return PollObservation("failed", failure_message=reason)
+                raise ProviderDataError(reason)
         elif cfg.provider == "kling":
             rows = data.get("data")
             if isinstance(rows, list):

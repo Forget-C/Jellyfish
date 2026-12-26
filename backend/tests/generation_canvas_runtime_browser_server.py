@@ -1321,6 +1321,14 @@ async def set_control(body: dict = Body(...)):
         # 暂停应答前等待当前领取轮次结束，避免随后提交的任务被这轮取走。不等待已启动的执行任务。
         async with worker_tick:
             control['pause_worker'] = body['pause_worker']
+    if portrait_fixture and body.get('hold_first_poll'):
+        control['late_worker_done'] = False
+        control['hold_poll_start'] = len(control['media_calls'])
+    if portrait_fixture and 'hold_execution' in body:
+        if control.get('hold_execution') != body['hold_execution']:
+            control['execution_checks'] = 0
+        control['hold_execution'] = body['hold_execution']
+        control['allow_checks'] = body.get('allow_checks', 0)
     if os.getenv('CHAPTER_IDENTITY_TEST') and 'subject' in body:
         control['subject'] = body['subject']
         control['denied_projects'] = body.get('denied_projects', [])
@@ -1328,6 +1336,7 @@ async def set_control(body: dict = Body(...)):
         control['read_only'] = body.get('read_only', False)
         control['membership_invalid'] = body.get('membership_invalid', False)
         control['denied_actions'] = body.get('denied_actions', [])
+        control['unavailable_actions'] = body.get('unavailable_actions', [])
     if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
         control['denied_story_project'] = body['denied_story_project']
     if os.getenv('STORY_ACCESS_TEST') and 'denied_production_project' in body:
@@ -1351,7 +1360,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_hold', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
+        for key in ('media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1494,7 +1503,8 @@ def controlled_model(**params):
 
 @asynccontextmanager
 async def lifespan(_app):
-    worker_module.build_langchain_chat = controlled_model
+    if not (portrait_fixture and os.getenv("PORTRAIT_TEXT_HTTP")):
+        worker_module.build_langchain_chat = controlled_model
     from app.services.directing import storyboard_confirmation_feedback
     storyboard_confirmation_feedback.build_langchain_chat = lambda **_: ConfirmationFeedbackProvider()
     original_script = worker_module.generate_script_result
@@ -1532,9 +1542,38 @@ async def lifespan(_app):
 
                 if cutover:
                     assert request.url.host == 'fixture.test'
+                    if cutover == 'vidu' and request.url.path.endswith('/cancel'):
+                        remote = request.url.path.split('/')[-2]
+                        assert request.method == 'POST' and json.loads(request.content) == {'id': remote}
+                        reply = control['media_cancel_reply']
+                        control['media_calls'].append({'cancel': remote, 'reply': reply})
+                        if reply == 'lost':
+                            raise httpx.ReadError('controlled cancellation response loss', request=request)
+                        if reply == 'accepted':
+                            return httpx.Response(202)
+                        return httpx.Response(200, json={'state': 'cancelled'})
                     if request.method == 'POST':
-                        remote = 'remote-' + str(len(control['media_calls']))
-                        control['media_calls'].append({'submit': remote})
+                        # 跨进程切换服务时，由旅程提供旧提供方的编号起点，避免重复编号和图片。
+                        remote = 'remote-' + str(int(os.getenv('PORTRAIT_REMOTE_OFFSET', '0')) + len(control['media_calls']))
+                        call = {'submit': remote}
+                        if cutover == 'kling' or (cutover == 'resume' and os.getenv('PORTRAIT_TAKEOVER')):
+                            call['body'] = json.loads(request.content)
+                        control['media_calls'].append(call)
+                        if reply := control.pop('media_submit_reply', None):
+                            call.update(reply=reply, body=json.loads(request.content))
+                            if reply == 'lost':
+                                raise httpx.ReadError('controlled submission response loss', request=request)
+                            if reply == 'missing':
+                                return httpx.Response(200, json={'code': 0, 'data': {}})
+                            if reply == 'malformed':
+                                return httpx.Response(200, json={'task_id': {'invalid': True}})
+                            if reply == 'long':
+                                return httpx.Response(200, json={'task_id': 'a' * 256})
+                            if reply == 'reject':
+                                return httpx.Response(400, json={'message': 'controlled refusal'})
+                        if cutover == 'vidu':
+                            assert request.url.path.endswith('/ent/v2/reference2image')
+                            return httpx.Response(200, json={'task_id': remote})
                         if control.pop('media_fail_next', False):
                             return httpx.Response(200, json={'code': 0, 'data': {}})
                         return httpx.Response(200, json={'code': 0, 'data': {'id': remote}})
@@ -1543,25 +1582,74 @@ async def lifespan(_app):
                         image = BytesIO()
                         Image.new('RGB', (80 + int(request.url.path.split('-')[1][:-4]), 96), 'teal').save(image, 'PNG')
                         control['media_calls'].append({'download': request.url.path, 'digest': sha256(image.getvalue()).hexdigest()})
+                        if reply := control.pop('media_download_reply', None):
+                            control['media_calls'][-1]['reply'] = reply
+                            if reply == 'lost':
+                                raise httpx.ReadError('controlled download interruption', request=request)
+                            if reply == 'truncated':
+                                return httpx.Response(200, content=image.getvalue()[:36], headers={'content-type': 'image/png'})
+                            return httpx.Response(410)
                         return httpx.Response(200, content=image.getvalue(), headers={'content-type': 'image/png'})
+                    if cutover == 'vidu':
+                        remote = request.url.path.split('/')[-2]
+                        assert request.url.path.endswith('/creations')
+                        control['media_calls'].append({'poll': remote, 'ready': not control['media_hold']})
+                        if control['media_hold']:
+                            return httpx.Response(200, json={'state': 'processing'})
+                        return httpx.Response(200, json={'state': 'success', 'creations': [
+                            {'url': f'https://fixture.test/{remote}.png'}]})
                     remote = request.url.params['task_ids']
-                    control['media_calls'].append({'poll': remote})
+                    call = {'poll': remote}
+                    control['media_calls'].append(call)
+                    if control.get('hold_first_poll') and not any(c.get('held') for c in control['media_calls'][control.get('hold_poll_start', 0):]):
+                        # 只延迟旧执行者的一次 HTTP 响应，新执行者仍能按同一远端号查询。
+                        call['held'] = True
+                        while control['hold_first_poll']:
+                            await asyncio.sleep(.02)
+                        call['returned'] = True
                     job = {'id': remote, 'status': 'processing'}
-                    if not control['media_hold']:
+                    if reply := control.pop('media_poll_reply', None):
+                        call['reply'] = reply
+                        job.update(status='failed', message='controlled generation failure')
+                        if reply == 'mismatched':
+                            job['id'] = 'different-remote'
+                    elif not control['media_hold']:
                         job.update(status='succeeded', outputs=[{'type': 'image', 'url': f'https://fixture.test/{remote}.png'}])
                     return httpx.Response(200, json={'data': [job]})
                 assert request.method == 'POST' and request.url.host == 'fixture.test'
                 payload = json.loads(request.content)
+                if os.getenv("PORTRAIT_TEXT_HTTP") and request.url.path.endswith("/chat/completions"):
+                    control["calls"].append(payload)
+                    if control["fail_next"]:
+                        control["fail_next"] = False
+                        return httpx.Response(400, json={"error": {"message": "controlled text failure"}})
+                    extract = "提取基础外貌" in payload["messages"][0]["content"]
+                    message = {"role": "assistant", "content": "清瘦，短发" if extract else "清瘦，利落短发"}
+                    return httpx.Response(200, json={"id": "controlled", "model": payload["model"],
+                        "choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})
                 control['media_calls'].append({'path': request.url.path, 'body': payload})
+                if control.pop('media_submit_reply', None) == 'lost':
+                    raise httpx.ReadError('controlled submission response loss', request=request)
                 if control['media_fail_next']:
                     control['media_fail_next'] = False
                     return httpx.Response(400, json={'error': {'message': 'controlled image failure'}})
-                while control['media_hold']:
+                views = os.environ.get('CANDIDATE_VIEWS') == '1'
+                front = payload.get('prompt', '').endswith('视角：正面')
+                back = os.getenv('CANDIDATE_PARTIAL') and payload.get('prompt', '').endswith('视角：背面')
+                if back and sum(
+                    call['body'].get('prompt') == payload['prompt'] for call in control['media_calls']
+                ) == 1:
+                    return httpx.Response(400, json={'error': {'message': 'controlled back refusal'}})
+                # 同角度并发时按实收顺序区分原件，按所选提示词独立放行。
+                ordinal = len(control['media_calls'])
+                while ((control['media_hold'] and (not views or front))
+                       or payload.get('prompt') in control.get('media_hold_prompts', [])):
                     await asyncio.sleep(.02)
                 result = BytesIO()
                 look = '雪夜' in payload.get('prompt', '')
-                if os.environ.get('LOOK_ANGLE_FIXTURE') == '1':
-                    ordinal = len(control['media_calls'])
+                if views:
+                    Image.new('RGB', (91 if front else 93 if back else 92, 96), 'navy' if front else 'teal').save(result, 'PNG')
+                elif os.environ.get('LOOK_ANGLE_FIXTURE') == '1':
                     Image.new('RGB', (80 + ordinal, 96), (0, ordinal * 40, 80)).save(result, 'PNG')
                 else:
                     Image.new('RGB', (72 if look else 64, 96), 'navy' if look else 'teal').save(result, 'PNG')
@@ -1614,6 +1702,8 @@ async def lifespan(_app):
             control.update(interrupt_received=False, restart_worker=True, pause_worker=True)
             worker.jobs[task_id].cancel()
 
+    late_jobs = []
+
     async def tick():
         nonlocal worker
         while True:
@@ -1628,9 +1718,15 @@ async def lifespan(_app):
                         job.cancel()
                     await dispatch
                 jobs = list(worker.jobs.values())
-                for job in jobs:
-                    job.cancel()
-                await asyncio.gather(*jobs, return_exceptions=True)
+                if restart == 'takeover':
+                    # 停止旧 Worker 的调度，保留其尚未返回的轮询直到新 Worker 交付。
+                    assert len(jobs) == 1 and list(worker.phases.values()) == ['poll']
+                    late_jobs.extend(jobs)
+                    jobs[0].add_done_callback(lambda _: control.update(late_worker_done=True))
+                else:
+                    for job in jobs:
+                        job.cancel()
+                    await asyncio.gather(*jobs, return_exceptions=True)
                 worker.text_pool.shutdown(wait=False)
                 worker = create_worker()
                 async with sessions.begin() as db:
@@ -1651,9 +1747,10 @@ async def lifespan(_app):
         yield
     finally:
         runner.cancel()
-        for job in worker.jobs.values():
+        pending = [*worker.jobs.values(), *late_jobs]
+        for job in pending:
             job.cancel()
-        await asyncio.gather(runner, *list(worker.jobs.values()), return_exceptions=True)
+        await asyncio.gather(runner, *pending, return_exceptions=True)
         worker.text_pool.shutdown(wait=False)
         if client is not None:
             await client.aclose()
@@ -1751,11 +1848,14 @@ async def prepare():
             if portrait_fixture or os.environ.get('CANVAS_BROWSER_SCENE_STORYBOARD') == '1':
                 image_model = 'story-image-model'
                 if cutover:
-                    db.add(Provider(tenant_id='default', id='local-image', provider_key='kling', name='Local',
+                    db.add(Provider(tenant_id='default', id='local-image', provider_key='vidu' if cutover == 'vidu' else 'kling', name='Local',
                                     api_key='fixture', base_url='https://fixture.test/v1'))
                     await db.flush()
-                db.add(Model(id=image_model, name='kling-v3' if cutover else 'gpt-image-1',
-                             provider_id='local-image' if cutover else provider_id, category='image'))
+                db.add(Model(id=image_model, name='viduq2' if cutover == 'vidu' else 'kling-v3' if cutover else 'gpt-image-1',
+                             provider_id='local-image' if cutover else provider_id, category='image',
+                             capability_profile={'image_modes': {'text_to_image': {'max_outputs': 3 if os.getenv('CANDIDATE_PARTIAL') else 2},
+                                                                  'edit': {'max_outputs': 1}}}
+                             if os.getenv('CANDIDATE_VIEWS') == '1' else None))
                 await db.flush()
             if os.environ.get('CANVAS_BROWSER_STORYBOARD_SCOPE') == '1':
                 db.add(Provider(tenant_id="default", id='scope-browser-vidu', provider_key='vidu', name='Scope video', api_key='fixture', base_url='https://fixture.test/v1'))
@@ -1802,6 +1902,8 @@ if __name__ == '__main__':
             path = object_path(key)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data if isinstance(data, bytes) else data.read())
+            if key.startswith('generated/') and control.pop('media_upload_loss', False):
+                raise TimeoutError("controlled loss of storage acknowledgement")
 
         def readable_path(key, operation):
             path = object_path(key)
@@ -1853,7 +1955,7 @@ if __name__ == '__main__':
                     raise IdentityUnavailable
                 tenant, user = subject
                 return Principal(user=UserIdentity(user_id=user, display_name=user.title()),
-                                 membership=TenantMembership(tenant_id=tenant, is_tenant_admin=user == "admin"))
+                                 membership=TenantMembership(tenant_id=tenant, is_tenant_admin=user in {"admin", "library-manager"}))
 
             async def resolve(self, *, tenant_id, user_id):
                 principal = await self.current()
@@ -1862,10 +1964,19 @@ if __name__ == '__main__':
                 return principal
 
         from app.api.permissions import get_permission_policy
-        from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+        from app.core.permissions import PermissionUnavailable, ProjectAccess, ProjectPermissionPolicy
 
         class BrowserPolicy(ProjectPermissionPolicy):
             async def allows(self, principal, action, resource):
+                # 仅阻塞指定任务的执行授权，允许浏览器独立查看和取消，再返回迟到的授权结果。
+                if action == "execute" and resource.kind == "task" and resource.resource_id == control.get("hold_execution"):
+                    control["execution_checks"] = control.get("execution_checks", 0) + 1
+                    async with asyncio.timeout(60):
+                        while resource.resource_id == control.get("hold_execution") and control["execution_checks"] > control["allow_checks"]:
+                            await asyncio.sleep(.05)
+                if action in control.get("unavailable_actions", []):
+                    control['unavailable_checks'] = control.get('unavailable_checks', 0) + 1
+                    raise PermissionUnavailable
                 if action in control.get("denied_actions", []):
                     return False
                 return await super().allows(principal, action, resource)
