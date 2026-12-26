@@ -1,3 +1,4 @@
+import { reopenAnalysis } from './reopenAnalysis.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import { chromium } from 'playwright'
@@ -32,6 +33,8 @@ try {
     assert.equal(response.status(), 201)
     const task = (await response.json()).data.task_id
     console.log(JSON.stringify({task, body}))
+    await page.getByText('待核对 0', { exact: true }).waitFor()
+    await reopenAnalysis(page, response, task)
     await page.getByText('待核对 0', { exact: true }).waitFor()
     const automatic = await read(chapter)
     assert.equal(automatic.understanding_unsaved, true)
