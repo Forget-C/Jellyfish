@@ -33,7 +33,7 @@ def reply(request, case):
     elif data.get('script_text') == SCENES[1]['excerpt']:
         result = dict(scenes=SCENES[1:])
     else:
-        result = dict(scenes=SCENES[:1] if 'gap' in case else SCENES)
+        result = dict(scenes=SCENES[:1] if case in ('draft-gap', 'bench-gap') else SCENES)
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -59,19 +59,38 @@ def stream_provider(receipts, case):
     return Provider
 
 
-def submit(client, get, case):
-    if case.startswith('actor'):
+def classify(case):
+    if case in ('actor', 'actor-fallback'):
+        return 'actor'
+    if case in ('library', 'projects/project'):
+        return 'appearance'
+    if case in ('draft', 'draft-gap', 'draft-unlocatable'):
+        return 'draft'
+    if case in ('bench', 'bench-gap'):
+        return 'bench'
+    if case == 'check':
+        return 'check'
+    raise ValueError(f'未知回放样本 {case}')
+
+
+def submit(client, get, case, kind):
+    """按已分类样本准备合成资料并经公开 API 提交，不启动 Worker。
+
+    准备耗时不计入等待。返回提交前单调时钟读数、任务号和重开路径。
+    演员和外貌样本仅重读任务结果。
+    """
+    if kind == 'actor':
         actors = '/api/v1/studio/entities/actor'
         client.post(actors, json=dict(id='asset', project_id='project', name='人物')).raise_for_status()
         url = actors + '/asset/analysis/tasks'
         body = dict(request_id='asset', description=TEXT, context='当前资产')
-    elif case in ('library', 'projects/project'):
+    elif kind == 'appearance':
         url = f'/api/v1/studio/generation-tasks/{case}/appearance-assistance'
         body = dict(action='extract', text=TEXT)
     else:
         client.patch(CHAPTER, json=dict(raw_text=SOURCE,
                      expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
-        if case.startswith('draft'):
+        if kind == 'draft':
             url = DRAFT
             body = dict(stage='division', revision=0, scenes=[], source_version=sha256(SOURCE.encode()).hexdigest())
         else:
@@ -86,9 +105,9 @@ def submit(client, get, case):
     if not response.is_success:
         print(response.status_code, response.text)
     task = response.raise_for_status().json()['data']['task_id']
-    if case.startswith('draft'):
+    if kind == 'draft':
         read = DRAFT
-    elif case.startswith('bench'):
+    elif kind == 'bench':
         read = DIRECTING + '/division/analyses/' + task
     elif case == 'check':
         read = DIRECTING + '/shooting-checks/' + task
@@ -105,14 +124,20 @@ def rss(pid):
 
 
 def measure(case, tight=False):
+    """在临时库、回环提供方与独立 API、Worker 下回放一次合成样本。
+
+    tight 仅用于画布划分的两次请求上限。等待从提交前至终态重开后，含冷启与轮询。
+    只统计任务更新，RSS 为重开后快照。返回任务回执、重开数据和按序实收记录。
+    """
+    kind = classify(case)
     if (BACKEND / '.env').exists():
         raise RuntimeError('需要无 backend/.env 的隔离工作树')
     handler = provider
-    if case.startswith('actor'):
+    if kind == 'actor':
         suggestion = dict(field='hair', value='黑色短发', source='explicit', evidence='黑色短发')
         answer = json.dumps(dict(suggestions=[suggestion], issues=[]), ensure_ascii=False)
         answers = iter([('', 400), (answer, 'stop')]) if case == 'actor-fallback' else repeat((answer, 'stop'))
-    elif case in ('library', 'projects/project'):
+    elif kind == 'appearance':
         answers = repeat((TEXT, 'stop'))
     else:
         handler, answers = stream_provider, case
@@ -128,7 +153,7 @@ def measure(case, tight=False):
                                               length(cast(new.storyboard_interaction AS blob)));
                 END;
             """)
-            start, task, read = submit(client, get, case)
+            start, task, read = submit(client, get, case, kind)
             worker = launch(interrupt='division-two' if tight else None)
             path = '/api/v1/film/tasks/' + task
             wait_for(worker, lambda: get(path + '/status')['status'] in {'succeeded', 'failed', 'cancelled'})

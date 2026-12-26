@@ -58,7 +58,23 @@ def test_asset_analysis(case):
     assert [row['http'] for row in receipts] == ([400, 200] if case == 'actor-fallback' else [200])
 
 
-def test_unlocatable_excerpt_exhausts_recheck():
+def test_unlocatable_excerpt_fails_after_full_recheck():
     result, opened, receipts = measure('draft-unlocatable')
     assert result['status'] == 'failed' and not opened['candidates']
-    assert len(receipts) == 3
+    assert result['error'] == '任务处理失败：ValueError'
+    assert [row['http'] for row in receipts] == [200, 200, 200]
+    classification, first, retry = [json.loads(row['request']['messages'][-1]['content']) for row in receipts]
+    assert classification['raw_text'] == '前厅点灯。次日，后院下雨。'
+    assert first['script_text'] == retry['script_text'] == classification['raw_text']
+    assert first['instruction'] != retry['instruction']
+    for row in receipts[1:]:
+        assert json.loads(row['response'])['scenes'][0]['excerpt'] == '海边落雪。'
+
+
+def test_unknown_case_rejected_before_launch(monkeypatch):
+    def unexpected_launch(*args, **kwargs):
+        pytest.fail('未知样本不应启动服务')
+
+    monkeypatch.setattr('tests.agent_validation.shooting_baseline.workload', unexpected_launch)
+    with pytest.raises(ValueError, match='bench-typo'):
+        measure('bench-typo')
