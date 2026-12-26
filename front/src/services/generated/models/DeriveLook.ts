@@ -20,4 +20,5 @@ export type DeriveLook = {
     target_character_id?: (string | null);
     images: Array<DeriveImage>;
     expected_source?: (LookRemoval | null);
+    remake_actor_id?: (string | null);
 };

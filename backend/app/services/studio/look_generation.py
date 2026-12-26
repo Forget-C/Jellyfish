@@ -12,12 +12,12 @@ from app.core.contracts.generation import (
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import FileUsage
 from app.models.task import Task, TaskOutput
-from app.schemas.studio.character_looks import CharacterLookRead, LookGenerationRead, LookTaskRead
+from app.schemas.studio.character_looks import LookGenerationRead, LookTaskRead
 from app.schemas.task import TaskCreatedRead
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
 from app.services.studio.asset_access import require_asset_scope
-from app.services.studio.character_looks import list_looks, look_actor_snapshot, require_character
+from app.services.studio.character_looks import list_looks, look_actor_snapshot, read_look, require_character
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.files import require_available_file
 from app.services.studio.generation.asset_image.draft_preview import render_draft_preview
@@ -48,7 +48,7 @@ async def generation_looks(db, character_id):
     pending = await db.scalars(select(CharacterLook).where(
         CharacterLook.character_id == character_id, CharacterLook.awaiting_first_image.is_(True)))
     for look in pending:
-        looks[look.id] = CharacterLookRead(id=look.id, name=look.name, character_id=character_id, images=[])
+        looks[look.id] = read_look(look)
     if looks:
         rows = await db.execute(select(
             *TARGET_COLUMNS, Task.status, Task.input_snapshot["look_angle"].as_string().label("angle"),
@@ -149,6 +149,13 @@ async def submit_look(db, character_id, look_id, body):
         if existing.target_id != look.id or existing.input_snapshot["asset_image_request"]["digest"] != digest:
             raise HTTPException(409, "任务请求已变化，请重新核对")
         return TaskCreatedRead(task_id=existing.id, status=existing.status, reused=True)
+    # 仅约束新人重制的首图，交付后恢复普通补图和局改规则。
+    remake = (look.derived_from or {}).get("remake_actor_id") if look.awaiting_first_image else None
+    if remake:
+        identity = [ref for ref in body.references or [] if ref.role == "identity"]
+        if body.actual_actor_id != remake or not identity or any(
+                ref.source_kind != "actor" or ref.source_id != remake or not ref.source_image_id for ref in identity):
+            raise HTTPException(422, "请确认新人及其档案照")
     await _check_supplement(db, look, body)
     resource = {key: getattr(role, key) for key in ("id", "name", "description", "style", "visual_style", "project_id")
                 if getattr(role, key) is not None}

@@ -24,11 +24,11 @@ export function DeriveLookForm({ projectId, characterName, source, value, onChan
   const t = useUiText()
   const [choosing, setChoosing] = useState(false)
   const [targetName, setTargetName] = useState(characterName)
-  const groups = useMemo(() => source.references?.map(ref => [ref]), [source.references])
+  const groups = useMemo(() => source.references?.filter(ref => !value.remake_actor_id || ['costume', 'prop'].includes(ref.role)).map(ref => [ref]), [source.references, value.remake_actor_id])
   const { images, references = [] } = value
   return <Space direction="vertical" className="w-full break-all">
     <p>{t('衍生自')} · {source.name} <small>{source.id}</small></p>
-    {projectId && <>
+    {projectId && !value.remake_actor_id && <>
       <div>{t('目标角色')} · {targetName} <small>{value.target_character_id ?? source.character_id}</small></div>
       <Button disabled={disabled} onClick={() => setChoosing(!choosing)}>{t(choosing ? '取消选择' : '选择目标角色')}</Button>
       {choosing && <ProjectRolePicker projectId={projectId} disabled={disabled} placeholder={t('搜索目标角色')}
@@ -40,6 +40,7 @@ export function DeriveLookForm({ projectId, characterName, source, value, onChan
     </>}
     <label>{t('新套名称')}<Input autoFocus maxLength={255} disabled={disabled} value={value.name}
       onChange={event => onChange({ ...value, name: event.target.value })} /></label>
+    {value.remake_actor_id ? <p>{t('衍生新套')} · {t('待制作')}</p> : <>
     <p>{t('至少选择一张图片。新套独立维护，共用所选文件。')}</p>
     {source.images.map((image, index) => {
       const choice = images.find(item => item.image_id === image.id)
@@ -55,6 +56,7 @@ export function DeriveLookForm({ projectId, characterName, source, value, onChan
         <Tag>{image.actual_actor ? t('实际演员 · {{name}}', { name: image.actual_actor.name }) : t('实际演员未记录')}</Tag>
       </div>
     })}
+    </>}
     {notes.map(([field, label]) => <div key={field}>
       <Checkbox disabled={disabled} checked={typeof value[field] === 'string'}
         onChange={event => onChange({ ...value, [field]: event.target.checked ? source[field] ?? '' : undefined })}>

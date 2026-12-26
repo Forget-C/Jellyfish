@@ -30,6 +30,15 @@ async def require_character(db: TenantAsyncSession, character_id: str, *, write:
     return role
 
 
+def read_look(look: CharacterLook) -> CharacterLookRead:
+    """已交付套别与待制作套共用同一份设计与来源。"""
+    return CharacterLookRead(
+        id=look.id, character_id=look.character_id, name=look.name, preferred=look.preferred, images=[], derived_from=look.derived_from,
+        references=look.references or [], description=look.description, hair_makeup=look.hair_makeup,
+        costume=look.costume, props=look.props, requirements=look.requirements,
+    )
+
+
 async def list_looks(db: TenantAsyncSession, character_id: str) -> list[CharacterLookRead]:
     """沿角色父链核权，档案成员始终不参与套内选择。"""
     await require_character(db, character_id, write=False)
@@ -42,11 +51,7 @@ async def list_looks(db: TenantAsyncSession, character_id: str) -> list[Characte
     result = {}
     for look, image in rows:
         if look.id not in result:
-            result[look.id] = CharacterLookRead(
-                id=look.id, character_id=character_id, name=look.name, preferred=look.preferred, images=[], derived_from=look.derived_from,
-                references=look.references or [], description=look.description, hair_makeup=look.hair_makeup,
-                costume=look.costume, props=look.props, requirements=look.requirements,
-            )
+            result[look.id] = read_look(look)
         result[look.id].images.append(LookImageRead.model_validate(image))
     return list(result.values())
 

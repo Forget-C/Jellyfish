@@ -161,6 +161,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [modelName, setModelName] = useState<{ name: string } | '读取中' | '尚未配置' | '读取失败' | '模型名称不可用'>('读取中')
   const [modelRetry, setModelRetry] = useState(0)
   const [newLook, setNewLook] = useState(false)
+  const [remakeImages, setRemakeImages] = useState<CharacterLookRead['images']>([])
   const [loans, setLoans] = useState<BorrowedLookRead[]>([])
   const loanCharacter = generationLook?.character_id
   useEffect(() => {
@@ -178,6 +179,10 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [appearance, setAppearance] = useState('')
   const [supplementSources, setSupplementSources] = useState<CharacterLookRead['images']>()
   const [actorDecided, setActorDecided] = useState(false)
+  const remakeActor = generationLook && !generationLook.images.length && generationLook.derived_from?.remake_actor_id
+  const identities = editingGeneration.references?.filter(ref => ref.role === 'identity')
+  const missingProfile = !!remakeActor && (batchActor !== remakeActor || !identities?.length ||
+    identities.some(ref => ref.source_kind !== 'actor' || ref.source_id !== remakeActor || !ref.source_image_id))
   const needsDecision = !!supplementSources && !actorDecided
   const generationInputs = useMemo(() => {
     const ordered = [
@@ -723,7 +728,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     return () => { active = false; window.clearInterval(timer) }
   }, [open, activeTaskKey, reloadImages, loadCandidates])
   const generate = async (requested?: Angle[], config = generation) => {
-    if (needsDecision || generationLock.current || analysisBusy || kind === 'actor' || (kind === 'character' && !generationLook)) return
+    if (needsDecision || missingProfile || generationLock.current || analysisBusy || kind === 'actor' || (kind === 'character' && !generationLook)) return
     generationLock.current = true; setGenerating(true); setError('')
     try {
       if ((!resource || dirty || followupPending) && !await save()) return
@@ -1063,13 +1068,17 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
             <Tooltip title={uiText("恢复默认参考")}><Button type="text" aria-label={uiText("重置")} icon={<ReloadOutlined />} disabled={disabled || resetDisabled} onClick={() => setEditingGeneration(value => ({ ...value, references: defaults }))}>{uiText("重置")}</Button></Tooltip>
           </Space>
         </div>
-        {generationLook && (loans.length > 0 || references.length > 0) && <Space wrap>
-          <strong>{uiText("长期参考")}</strong>
-          {[...references.map(ref => ({ ref, purpose: '', name: referenceNames[ref.source_kind + ':' + ref.source_id] ?? uiText("长期参考") })),
+        {generationLook && (remakeImages.length > 0 || loans.length > 0 || references.length > 0) && <Space wrap>
+          <strong>{uiText(remakeImages.length ? "可选参考" : "长期参考")}</strong>
+          {[...references.map(ref => ({ ref, purpose: '', label: '', name: referenceNames[ref.source_kind + ':' + ref.source_id] ?? uiText("长期参考") })),
+            ...remakeImages.map(image => ({
+              ref: { file_id: image.file_id, role: 'design' as const, view_angle: image.view_angle === 'UNKNOWN' ? undefined : image.view_angle },
+              name: image.actual_actor?.name ?? '', label: uiText('仅作造型参考'), purpose: '仅参考造型，不沿用原演员外貌',
+            })),
             ...loans.map(item => ({
               ref: { file_id: item.file_id, role: 'design' as const, view_angle: item.view_angle === 'UNKNOWN' ? undefined : item.view_angle },
-              name: item.source_name + ' · ' + item.look_name, purpose: item.purpose,
-            }))].map(({ ref, name, purpose }, index) => {
+              name: item.source_name + ' · ' + item.look_name, label: item.purpose, purpose: item.purpose,
+            }))].map(({ ref, name, purpose, label }, index) => {
             const selected = current.find(item => item.file_id === ref.file_id && item.role === ref.role)
             return <Space key={index}>
               <Image width={48} src={buildFileDownloadUrl(ref.file_id)} alt={name} />
@@ -1080,7 +1089,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
                 }
                 setEditingGeneration(value => ({ ...value, references: selected
                   ? current.filter(item => item !== selected) : [...current, ref] }))
-              }}>{name} {purpose}</Checkbox>
+              }}>{name} {label}</Checkbox>
             </Space>
           })}
         </Space>}
@@ -1210,17 +1219,18 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           {needsDecision && <Alert type="warning" message={uiText('请选择补图来源或明确本次演员')}
             action={<Button onClick={() => setActorDecided(true)}>{uiText('本次留空')}</Button>} />}
         </section>}
+        {missingProfile && !profileBusy && <Alert type="warning" message={uiText("请确认新人及其档案照")} />}
         {differentCast && <div>{uiText('沿用整套演员 · 当前选角为{{name}}', {
           name: referenceNames['actor:' + differentCast] ?? differentCast,
         })}</div>}
         {generationLook && editingGeneration.mode !== 'edit' && resource?.project_id && <DefaultActor projectId={resource.project_id} batch
-          onBorrow={newLook ? photo => {
+          onBorrow={newLook && !remakeActor ? photo => {
             setBatchActor(null)
             setAppearance('')
             setEditingGeneration(value => ({ ...value, references: [photo, ...(value.references ?? []).filter(ref =>
               ['costume', 'prop', 'style'].includes(ref.role))] }))
           } : undefined}
-          actorId={batchActor} disabled={busy || generating}
+          actorId={batchActor} disabled={busy || generating || !!remakeActor}
           appearance={appearance} onAppearance={recommendProfile ? setAppearance : undefined}
           onSaved={next => {
             setActorDecided(true)
@@ -1278,8 +1288,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         {!fullDetail && <p>{uiText("默认图片模型：")}{typeof modelName === 'object' ? modelName.name : uiText(modelName)}{uiText("。生成设置在关闭对象后恢复默认。")}{modelName === '读取失败' && <Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型信息")}</Button>}</p>}
 
       </div>
-  const openGeneration = (look?: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number]) => {
+  const openGeneration = (look?: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number], originalLook?: CharacterLookRead) => {
     if (source?.view_angle === 'UNKNOWN') return
+    const remake = !look?.images.length && look?.derived_from?.remake_actor_id
+    setRemakeImages(remake ? originalLook?.images.filter(image =>
+      image.actual_actor && image.actual_actor.id !== remake) ?? [] : [])
     const changed = look?.id !== generationLook?.id
     setError('')
     const firstImage = !!look && !look.images.length && !retry && !source
@@ -1302,7 +1315,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       setBatchActor(source.actual_actor?.id ?? null)
     } else if (reset || retry || mixed) {
       setAppearance('')
-      setBatchActor(firstImage ? resource?.default_actor_id ?? null : original ?? retry?.generation?.actual_actor?.id ?? null)
+      setBatchActor(firstImage ? look.derived_from?.remake_actor_id ?? resource?.default_actor_id ?? null : original ?? retry?.generation?.actual_actor?.id ?? null)
     }
     setGenerationLook(look)
     if (changed) setShowPreview(false)
@@ -1571,7 +1584,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       }} />}
     {fullDetail && <Modal title={uiText("智能检测")} forceRender open={analysisOpen} onCancel={() => setAnalysisOpen(false)} footer={<Button aria-label={uiText("完成")} onClick={() => setAnalysisOpen(false)}>{uiText("完成")}</Button>}>{analysis}</Modal>}
     {fullDetail && <AssetGenerationDialog label={labels[kind]} referencePurpose={purpose} referenceUploading={referenceUploading || referencePreview || (savingReference && busy)} references={page === 'references'} editing={editingGeneration.mode === 'edit'} open={page === 'generation' || page === 'references'} generating={generating} dirty={dirty}
-      disabled={needsDecision || profileBusy || (!!generationLook && !editingAngles.length) || (showPreview && (previewBusy || !!previewError)) || (imageBased && !editingGeneration.references?.some(reference => !['costume', 'prop', 'style'].includes(reference.role))) || busy || analysisBusy || loadFailed || !selectedModel || !imageModels.some(model => model.id === selectedModel) || !!activeTasks.length}
+      disabled={needsDecision || missingProfile || profileBusy || (!!generationLook && !editingAngles.length) || (showPreview && (previewBusy || !!previewError)) || (imageBased && !editingGeneration.references?.some(reference => !['costume', 'prop', 'style'].includes(reference.role))) || busy || analysisBusy || loadFailed || !selectedModel || !imageModels.some(model => model.id === selectedModel) || !!activeTasks.length}
       error={generationLook ? error : error && uiText("生成提交失败，请核对详情后重试")} onCancel={() => setPage(page === 'references' ? pickerReturn : 'editor')} onGenerate={() => { void generate(editingAngles, generationInputs) }}>
       {error && <Alert type="error" message={error} />}{page === 'references' ? referencePicker : generationPanel}
       {Object.entries(tasks).filter(([, task]) => task?.status === 'failed').map(([angle, task]) => <Alert key={angle} type="error" message={`${angleLabel(angle)}：${task?.error}`} />)}

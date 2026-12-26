@@ -139,6 +139,7 @@ class LookOrigin(BaseModel):
     character_name: str
     look_id: str
     look_name: str
+    remake_actor_id: str | None = None
     source_images: dict[str, str]  # 新成员到原成员
 
 
@@ -173,8 +174,21 @@ class DeriveLook(LookNotes, PrepareLook):
     """按确认顺序衍生独立成员。提供原套快照时允许编辑新套说明。"""
 
     target_character_id: str | None = Field(default=None, min_length=1, max_length=64)
-    images: list[DeriveImage] = Field(min_length=1)
+    images: list[DeriveImage]
     expected_source: LookRemoval | None = None
+    remake_actor_id: str | None = Field(None, min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def check_remake(self):
+        """重制只沿用设计，不把旧人成员复制到新套。"""
+        if self.remake_actor_id:
+            if self.images or not self.expected_source or self.target_character_id:
+                raise ValueError("重制须核对原套，不能复制图片或更换角色")
+            if any(ref.role not in {"costume", "prop"} for ref in self.references):
+                raise ValueError("重制只可沿用服装和道具参考")
+        elif not self.images:
+            raise ValueError("请选择衍生图片")
+        return self
 
 
 class CharacterLookRead(LookRemoval):

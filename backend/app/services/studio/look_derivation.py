@@ -9,7 +9,7 @@ from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import FileUsage
 from app.schemas.studio.character_looks import CharacterLookRead, DeriveLook, LookNotes, LookOrigin, LookRemoval
-from app.services.studio.character_looks import list_looks, require_character, require_look_file, validate_look_references
+from app.services.studio.character_looks import list_looks, read_look, require_character, require_look_file, validate_look_references
 
 
 async def _selected_images(db, role, source, choices):
@@ -76,6 +76,8 @@ async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, b
     exclude = {"target_character_id"} if owner == role else set()
     if body.expected_source is None:
         exclude.add("expected_source")
+    if not body.remake_actor_id:
+        exclude.add("remake_actor_id")
     payload = body.model_dump_json(exclude=exclude)
     fingerprint = sha256(f"derive:{look_id}:{payload}".encode()).hexdigest()
     request_id = str(body.request_id)
@@ -87,6 +89,8 @@ async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, b
     ))
     if existing:
         looks = {item.id: item for item in await list_looks(db, owner.id)}
+        if existing.awaiting_first_image and existing.character_id == owner.id:
+            looks[existing.id] = read_look(existing)
         if (existing.fingerprint != fingerprint or existing.id not in looks
                 or (existing.derived_from or {}).get("character_id") != character_id):
             raise HTTPException(409, "建套请求内容已变更或原套已不可用，请重新核对")
@@ -96,15 +100,21 @@ async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, b
     source = next((item for item in await list_looks(db, role.id) if item.id == look_id), None)
     if not source:
         raise HTTPException(404, "定妆照不存在")
+    if body.remake_actor_id and (role.default_actor_id != body.remake_actor_id or not any(
+            image.actual_actor and image.actual_actor.id != body.remake_actor_id for image in source.images)):
+        raise HTTPException(409, "选角差异已变化，请重新核对")
     images = await _selected_images(db, role, source, body.images)
     notes = await _selected_notes(db, role, source, body)
     members = {str(uuid4()): image.id for image in images}
     origin = LookOrigin(character_id=role.id, character_name=role.name, look_id=source.id,
-                        look_name=source.name, source_images=members)
+                        look_name=source.name, source_images=members, remake_actor_id=body.remake_actor_id)
     target = CharacterLook(id=str(uuid4()), character_id=owner.id, name=body.name, **notes,
-                           request_id=request_id, fingerprint=fingerprint, derived_from=origin.model_dump())
+                           awaiting_first_image=not images, request_id=request_id, fingerprint=fingerprint,
+                           derived_from=origin.model_dump(exclude_none=True))
     db.add(target)
     await db.flush()
+    if not images:
+        return read_look(target)
     primary = next((image for image in images if image.is_primary), images[0])
     defaults = {image.view_angle: image for image in images if image.is_view_default}
     for image_id, image in zip(members, images, strict=True):
