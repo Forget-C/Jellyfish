@@ -409,8 +409,11 @@ async def compact(db, session_id, *, conversation_generation=0) -> bool:
                                        configure=chat_parameters(caps, profile, not caps.non_streaming))
     await db.rollback()
     summary = await summarize_conversation(client, previous.get('summary'), turns, max_input_tokens=caps.max_input_tokens)
-    await authorize(None)
     session = await session_for(db, session_id, lock=True)
+    # 等待会话锁时许可可能撤回。摘要提交前重核原授权，引用文件保持锁定至事务结束。
+    await authorize(None)
+    if references and set(await resolve_assistant_media(db, None, sorted(references), lock=True)) != references:
+        raise HTTPException(403, 'LAB_ATTACHMENT_UNAVAILABLE')
     if not await _same_history(db, session, original, binding.model_id):
         raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
     if session.active_turn:
