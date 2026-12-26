@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
+from .corrections import Correction
 from .tokens import TokenRequest, TokenUsage
 from .budget import ExecutionBudget, reserve_budget
 
@@ -25,6 +26,7 @@ class CallRecord:
     status: str = "reserved"
     usage: TokenUsage = field(default_factory=TokenUsage)
     settled: dict[str, int] = field(default_factory=dict)
+    correction: Correction | None = None
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,7 @@ class CallLedger:
 
     budget: ExecutionBudget
     calls: dict[str, CallRecord] = field(default_factory=dict)
+    rounds: dict[str, Correction] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -44,7 +47,10 @@ class CallDecision:
 
 
 def _save(ledger, budget, record):
-    return CallDecision(record.status, CallLedger(budget, ledger.calls | {record.ref.call_id: record}))
+    rounds = ledger.rounds
+    if "corrections" in record.settled:
+        rounds = rounds | {record.correction.diagnosis_id: record.correction}
+    return CallDecision(record.status, CallLedger(budget, ledger.calls | {record.ref.call_id: record}, rounds))
 
 
 def _account(budget, released, charged):
@@ -67,9 +73,9 @@ MODEL_RESULTS = frozenset(("rejected", "failed", "rate_limited", "timeout", "suc
 def record_call(
     ledger: CallLedger, ref: CallRef, event: str, *, approved: bool = False,
     tokens: TokenRequest | None = None, step: str | None = None,
-    usage: TokenUsage | None = None,
+    usage: TokenUsage | None = None, correction: Correction | None = None,
 ) -> CallDecision:
-    """只接受本次尝试的核准，回执只能更新原调用。"""
+    """仅定向处理申请附诊断，独立核验、正常分批和技术重发按普通调用计量。"""
     if ref.kind not in ("model", "tool") or not all(
         isinstance(value, str) and value.strip() for value in (ref.call_id, ref.owner)
     ):
@@ -79,7 +85,7 @@ def record_call(
     if event in unmetered or (event == "blocked" and not record):
         return CallDecision("unmetered", ledger)
     if event == "reserve" and not record:
-        return _reserve(ledger, ref, approved, tokens, step)
+        return _reserve(ledger, ref, approved, tokens, step, correction)
     if not record or record.ref != ref:
         return CallDecision("unmatched", ledger)
     decision = _receipt(ledger, record, event)
@@ -88,7 +94,7 @@ def record_call(
     return _usage(decision, ref, usage)
 
 
-def _reserve(ledger, ref, approved, tokens, step):
+def _reserve(ledger, ref, approved, tokens, step, correction):
     if approved is not True:
         return CallDecision("not_approved", ledger)
     required = {"requests" if ref.kind == "model" else "tools": 1}
@@ -101,10 +107,27 @@ def _reserve(ledger, ref, approved, tokens, step):
         if ref.kind != "model":
             raise ValueError("仅模型请求可预占 Token")
         required.update(tokens.required())
+    if correction is not None:
+        reason = _correction_reason(ledger, correction)
+        if reason == "start":
+            required["corrections"] = 1
+        elif reason != "continue":
+            return CallDecision(reason, ledger)
     decision = reserve_budget(ledger.budget, required, step=step)
     if decision.reason != "allow":
         return CallDecision(decision.reason, ledger)
-    return _save(ledger, decision.budget, CallRecord(ref, required))
+    return _save(ledger, decision.budget, CallRecord(ref, required, correction=correction))
+
+
+def _correction_reason(ledger, correction):
+    existing = ledger.rounds.get(correction.diagnosis_id)
+    if existing:
+        return "continue" if existing == correction else "conflict"
+    for record in ledger.calls.values():
+        if ("corrections" in record.reserved
+                and record.correction.diagnosis_id == correction.diagnosis_id):
+            return "verify" if record.correction == correction else "conflict"
+    return "start"
 
 
 def _usage(decision, ref, usage):
@@ -146,6 +169,8 @@ def _settle(ledger, record, event):
     confirmed = MODEL_RESULTS | {"sent"} if ref.kind == "model" else {"executed"}
     if event in confirmed:
         charged = {"requests" if ref.kind == "model" else "tools": 1}
+        if "corrections" in record.reserved:
+            charged["corrections"] = 1
         budget = _account(ledger.budget, charged, charged)
         pending = {key: value for key, value in record.reserved.items() if key not in charged}
         return _save(ledger, budget, replace(record, reserved=pending, status=event, settled=charged))
