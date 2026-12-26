@@ -147,6 +147,15 @@ class LookTaskBasis(LookGenerationRead):
     reference_file_ids: list[str]
 
 
+class AdoptLookOutput(BaseModel):
+    """改投仅接受用户明确核对的另一套和原任务图片。"""
+
+    model_config = ConfigDict(extra="forbid")
+    file_id: str
+    target_look_id: str
+    request_id: UUID
+
+
 class LookTaskRead(BaseModel):
     """套别下可恢复的任务进度。"""
 
@@ -154,6 +163,11 @@ class LookTaskRead(BaseModel):
     view_angle: AssetViewAngle
     status: str
     delivery_status: str | None = None
+    archive_action: Literal["retrieve", "check_storage", "unavailable"] | None = None
+    archive_source: str | None = None
+    archive_successor: str | None = None
+    submission_unknown: bool = False
+    archived_file_id: str | None = None
     error: str | None = None
     generation: LookGenerationRead | None = None
 
@@ -284,3 +298,19 @@ class CastingDifference(BaseModel):
     actor_id: str
     actor_name: str
     retained: bool
+
+
+class LookProfile(DeriveImage):
+    """以一张已核对的造型图建立项目演员或补入已有演员档案。"""
+
+    request_id: UUID
+    name: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"\S")
+    target_actor_id: str | None = Field(default=None, min_length=1, max_length=64)
+    view_angle: LookViewAngle
+
+    @model_validator(mode="after")
+    def one_target(self):
+        """新演员名称和已有演员必须二选一。"""
+        if bool(self.name) == bool(self.target_actor_id):
+            raise ValueError("请选择已有演员或填写新演员名称")
+        return self

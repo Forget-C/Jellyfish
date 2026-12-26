@@ -96,19 +96,29 @@ try {
   await commit(page, 200, '核对后保存')
   assert.deepEqual(writes, [['PUT', new URL(role).pathname + '/default-actor']])
   assert.equal(await field(page, '角色设定').inputValue(), '短发')
-  const save = async (tab, path) => {
+  const save = async (tab, path, description, status = 200) => {
     const result = tab.waitForResponse(r => new URL(r.url()).pathname === new URL(path).pathname && r.request().method() === 'PATCH')
     await button(tab, '保存设定').click()
     const response = await result
-    assert.equal(response.status(), 200)
-    if (path === role) {
-      assert.equal((await response.json()).data.description, '短发')
-      assert.equal((await read(role)).description, '短发')
+    assert.equal(response.status(), status, await response.text())
+    if (path === role) console.log('角色字段', response.request().postDataJSON(), status)
+    if (path === role && status === 200) {
+      assert.equal((await response.json()).data.description, description)
+      assert.equal((await read(role)).description, description)
     }
   }
   assert.deepEqual((await read(actor(b) + '/removal')).roles, ['林渡'])
   assert.deepEqual((await read(actor(a) + '/removal')).roles, [])
-  await save(page, role)
+  const verifyCast = async winner => {
+    for (const get of [send, read]) {
+      assert.equal((await get(role)).default_actor_id, winner?.id ?? null)
+      for (const person of [a, b]) {
+        assert.deepEqual((await get(actor(person) + '/removal')).roles, person === winner ? ['林渡'] : [])
+      }
+    }
+    console.log('双方重读与出演一致', winner?.name ?? '未选角')
+  }
+  await save(page, role, '短发')
   await open(page, b.name)
   await choose(page, b.name, '解除选角')
   await other.goto(url + '?tab=actors')
@@ -121,6 +131,7 @@ try {
   await commit(page, 409)
   await page.getByRole('alert').getByText('默认演员 · 江涛').waitFor()
   assert.equal((await read(role)).default_actor_id, a.id)
+  await verifyCast(a)
   await commit(page, 200, '核对后保存')
   assert.equal((await read(role)).description, '短发')
   await open(page, '未选角')
@@ -131,8 +142,51 @@ try {
   assert.deepEqual(current.references, [])
   assert.deepEqual(await read(role + '/looks'), [])
   for (const person of [a, b]) assert.deepEqual((await read(actor(person) + '/removal')).roles, [])
-  await page.goto(url + '?tab=actors')
-  await button(page, b.name).click()
+  // 交换胜出窗口，再用解除先于换角的顺序复验。
+  await open(other, '未选角')
+  await choose(page, '未选角', b.name)
+  await choose(other, '未选角', a.name)
+  await commit(page, 200)
+  await commit(other, 409)
+  await other.getByRole('alert').getByText('默认演员 · 张晨').waitFor()
+  await verifyCast(b)
+  await Promise.all([page, other].map(tab => open(tab, b.name)))
+  await choose(page, b.name, '解除选角')
+  await choose(other, b.name, a.name)
+  await commit(page, 200)
+  await commit(other, 409)
+  await other.getByRole('alert').getByText('默认演员 · 未选角').waitFor()
+  await verifyCast(null)
+  await commit(other, 200, '核对后保存')
+  for (const [currentActor, next, text, castFirst] of [
+    [a, b, '卷发', true], [b, a, '长发', false],
+  ]) {
+    await Promise.all([page, other].map(tab => open(tab, currentActor.name)))
+    await field(page, '角色设定').fill(text)
+    await choose(other, currentActor.name, next.name)
+    if (castFirst) await commit(other, 200)
+    await save(page, role, text)
+    if (!castFirst) await commit(other, 200)
+    await verifyCast(next)
+    assert.equal((await send(role)).description, text)
+  }
+  await Promise.all([page, other].map(tab => open(tab, a.name)))
+  await field(page, '角色设定').fill('本机保留')
+  await field(other, '角色设定').fill('对端已保存')
+  await save(other, role, '对端已保存')
+  await save(page, role, '本机保留', 409)
+  await page.getByRole('alert').filter({ hasText: '对端已保存' }).waitFor()
+  assert.equal(await field(page, '角色设定').inputValue(), '本机保留')
+  assert.equal((await send(role)).description, '对端已保存')
+  await verifyCast(a)
+  const checkAppearance = async (tab, person, expected) => {
+    await tab.goto(url + '?tab=actors')
+    await button(tab, person.name).click()
+    const list = tab.getByRole('region', { name: '当前出演' })
+    await list.getByText(expected ? '林渡' : '暂无出演角色', { exact: true }).waitFor()
+    assert.deepEqual(await list.getByRole('button').allTextContents(), expected ? ['林渡'] : [])
+  }
+  await Promise.all([checkAppearance(other, a, true), checkAppearance(page, b, false)])
   await page.locator('input[value="三十岁"]').waitFor()
   assert.equal((await read(actor(b))).age_appearance, '三十岁')
   const list = async kind => (await read(entities + kind + '?project_id=' + id)).items.map(row => row.name).sort()

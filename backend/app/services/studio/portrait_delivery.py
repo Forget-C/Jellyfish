@@ -1,4 +1,4 @@
-"""补图只向冻结的原演员交付。目标失效时保留归档供核实。"""
+"""档案与定妆补图只向原目标交付。目标失效时保留归档供核实。"""
 
 from uuid import UUID, uuid5
 
@@ -80,34 +80,37 @@ async def publish_portrait(db, task, output):
     output.delivery_reason = "actor_portrait"
 
 
-async def _delivery_basis(db, task_id, *, lock):
+async def portrait_delivery_basis(db, task_id, *, lock, look):
     """核对原任务归属和本次操作权。补交不重启任务，也不会读取后来编辑的生成参数。"""
     from app.services.task_service import require_task_access
     from app.services.task_visibility import TaskRead, task_read
 
     task = await db.get(Task, task_id, with_for_update=lock, populate_existing=True)
-    if (not task or task.id != task_id or task.target_type != "actor_portrait"
+    kind = "character_look_image_slot" if look else "actor_portrait"
+    if (not task or task.id != task_id or task.target_type != kind
             or await task_read(db, task_id) != TaskRead.PRIVATE):
         raise HTTPException(404, "找不到对应的补图任务")
+    if look and (task.input_snapshot["target_parent_id"], task.target_id) != look[:2]:
+        raise HTTPException(404, "找不到对应的定妆照任务")
     await require_task_access(db, task.project_id, task_id=task_id)
     if task.status not in {"succeeded", "failed"} or task.cancel_requested_at:
         raise HTTPException(409, "当前任务不能恢复交付")
     output = await db.get(TaskOutput, (task_id, 0), with_for_update=lock, populate_existing=True)
-    if not output or output.delivery_status == "skipped":
+    if not output or output.delivery_status == "skipped" or (look and output.file_id != look[2]):
         raise HTTPException(409, "没有可补交的归档图片")
     return task, output
 
 
-async def recover_portrait(db, task_id: str) -> TaskOutputRead:
+async def recover_portrait(db, task_id: str, *, look: tuple[str, str, str] | None = None) -> TaskOutputRead:
     """先在无写锁时检查原件，持有任务锁后再核权和发布。同一输出只允许成功一次。"""
     from app.services.generation.media_execution import load_media_inputs, prepare_portrait_delivery
     from app.services.studio.appearance_receipts import archive_basis
 
     async with db.access.session() as reader:
-        await _delivery_basis(reader, task_id, lock=False)
+        await portrait_delivery_basis(reader, task_id, lock=False, look=look)
     try:
         publish = await prepare_portrait_delivery(db.access, task_id)
-        task, output = await _delivery_basis(db, task_id, lock=True)
+        task, output = await portrait_delivery_basis(db, task_id, lock=True, look=look)
         if task.input_snapshot.get("archive_source"):
             await archive_basis(db, task)
         await load_media_inputs(db, task)

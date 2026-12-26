@@ -12,6 +12,11 @@ export type LookTaskRead = {
     view_angle: AssetViewAngle;
     status: string;
     delivery_status?: (string | null);
+    archive_action?: ('retrieve' | 'check_storage' | 'unavailable' | null);
+    archive_source?: (string | null);
+    archive_successor?: (string | null);
+    submission_unknown?: boolean;
+    archived_file_id?: (string | null);
     error?: (string | null);
     generation?: (LookGenerationRead | null);
 };

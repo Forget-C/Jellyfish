@@ -9,9 +9,10 @@ from app.core.contracts.asset_prompts import AssetPromptAudit, AssetPromptOption
 from app.core.contracts.generation import (
     GenerationCommand, GenerationSubmitRequest, GenerationTarget, ImageGenerationOperationInput,
 )
+from app.core.contracts.task import TASK_STATUS_EVENT
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import FileUsage
-from app.models.task import Task, TaskOutput
+from app.models.task import Task, TaskEvent, TaskOutput
 from app.schemas.studio.character_looks import LookGenerationRead, LookTaskBasis, LookTaskRead
 from app.schemas.task import TaskCreatedRead
 from app.services.generation.gate import GenerationEntityGate
@@ -23,7 +24,7 @@ from app.services.studio.files import require_available_file
 from app.services.studio.generation.asset_image.draft_preview import render_draft_preview
 from app.services.studio.resource_references import validate_resource_references
 from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
-from app.services.task_service import require_task_access, require_task_initiator
+from app.services.task_service import SUBMISSION_UNKNOWN, require_task_access, require_task_initiator
 
 
 def _generation_inputs(snapshot, file_id=None):
@@ -54,6 +55,18 @@ async def private_look_bases(db, task_ids):
         )
 
 
+def _archive_action(row, saving, successors):
+    if row.status != "failed" or row.file_id or row.cancel_requested_at or row.id in successors:
+        return None
+    if row.error_code in {"archive_expired", "archive_missing"}:
+        return "unavailable"
+    if row.id in saving:
+        return "check_storage"
+    if row.input_snapshot.get("archive_source") or (row.remote_status == "succeeded" and row.provider_task_id):
+        return "retrieve"
+    return None
+
+
 async def generation_looks(db, character_id):
     """管理列表额外返回准备中的套和任务回执。默认查询仍只返回可用图片。"""
     role = await require_character(db, character_id, write=False)
@@ -65,6 +78,7 @@ async def generation_looks(db, character_id):
     if looks:
         rows = await db.execute(select(
             *TARGET_COLUMNS, Task.status, Task.input_snapshot["look_angle"].as_string().label("angle"),
+            Task.remote_status, Task.provider_task_id, Task.error_code, Task.cancel_requested_at, Task.retry_of_task_id,
             TaskOutput.delivery_status, TaskOutput.file_id, Task.error_message, Task.input_snapshot,
         ).outerjoin(TaskOutput, (TaskOutput.task_id == Task.id) & (TaskOutput.ordinal == 0)).where(
             Task.target_type == "character_look_image_slot", Task.target_id.in_(looks),
@@ -73,6 +87,14 @@ async def generation_looks(db, character_id):
         ).order_by(Task.created_at.desc(), Task.id.desc()))
         history = rows.all()
         reads = await task_reads(db, history)
+        # 同步回复没有远端号，仅在进入保存阶段后才允许尝试查找留存原件。
+        direct = [row.id for row in history if row.status == "failed" and not row.provider_task_id]
+        saving = set(await db.scalars(select(TaskEvent.task_id).where(
+            TaskEvent.task_id.in_(direct), TaskEvent.type == TASK_STATUS_EVENT,
+            TaskEvent.payload["stage"].as_string() == "saving",
+        ))) if direct else set()
+        successors = {row.retry_of_task_id: row.id for row in history
+                      if row.input_snapshot.get("archive_source") and reads.get(row.id) == TaskRead.PRIVATE}
         for row in history:
             if row.id not in reads:
                 continue
@@ -81,6 +103,12 @@ async def generation_looks(db, character_id):
             file_id = row.file_id if delivery == "published" else None
             looks[row.target_id].tasks.append(LookTaskRead(
                 task_id=row.id, view_angle=row.angle, status=status, delivery_status=delivery,
+                archived_file_id=row.file_id if private and not row.cancel_requested_at
+                and status in {"succeeded", "failed"} and delivery != "skipped" else None,
+                submission_unknown=private and row.error_code == SUBMISSION_UNKNOWN,
+                archive_successor=successors.get(row.id) if private else None,
+                archive_source=row.input_snapshot.get("archive_source") if private else None,
+                archive_action=_archive_action(row, saving, successors) if private else None,
                 error=row.error_message if private else None,
                 generation=_generation_inputs(row.input_snapshot, file_id) if private else None))
     return list(looks.values())
@@ -154,7 +182,7 @@ async def submit_look(db, character_id, look_id, body):
     digest = sha256(body.model_dump_json().encode()).hexdigest()
     # 角色锁已串行化建单。只读回执，避免与先锁任务再交付的 Worker 反向取锁。
     existing = await db.scalar(select(Task).where(
-        Task.target_type == "character_look_image_slot", Task.project_id == role.project_id,
+        Task.target_type == "character_look_image_slot", Task.project_id == role.project_id, Task.retry_of_task_id.is_(None),
         Task.input_snapshot["target_parent_id"].as_string() == role.id,
         Task.input_snapshot["asset_image_request"]["id"].as_string() == str(body.request_id),
     ))
@@ -230,7 +258,7 @@ async def _validate_look_inputs(db, role, snapshot):
     await validate_resource_references(db, "character", role.project_id, refs, saving=True, for_look=True)
 
 
-async def publish_look_image(db, snapshot, file_id):
+async def publish_look_image(db, snapshot, file_id, *, adoption=None):
     """验证实际文件后新增成员，锁内只补空缺选择。"""
     target = snapshot.canonical_target
     actor = snapshot.asset_prompt_audit.actual_actor if snapshot.asset_prompt_audit else None
@@ -241,14 +269,53 @@ async def publish_look_image(db, snapshot, file_id):
         if exc.status_code not in (400, 404, 409, 410, 422):
             raise
         return False
+    if adoption:
+        if adoption.target_look_id == target.slot_id:
+            raise HTTPException(409, "请选择另一套定妆照")
+        role, look = await require_generation_look(db, role.id, adoption.target_look_id)
+        if look.awaiting_first_image and (look.derived_from or {}).get("remake_actor_id"):
+            raise HTTPException(409, "请先完成新人重制")
     file = await require_available_file(db, file_id=file_id, expected_type="image")
     images = (await db.scalars(select(CharacterLookImage).where(
         CharacterLookImage.look_id == look.id).with_for_update())).all()
+    if adoption and any(image.file_id == file.id for image in images):
+        raise HTTPException(409, "该套已使用这张图片")
     member = CharacterLookImage(id=str(uuid4()), look_id=look.id, file_id=file.id, view_angle=target.look_angle,
-        actual_actor=actor.model_dump() if actor else None, source="generation", is_primary=not any(row.is_primary for row in images),
+        actual_actor=actor.model_dump() if actor else None, source="adopted" if adoption else "generation",
+        is_primary=not any(row.is_primary for row in images),
         is_view_default=not any(row.is_view_default and row.view_angle == target.look_angle for row in images))
     look.awaiting_first_image = False
     db.add(member)
     db.add(FileUsage(file_id=file.id, project_id=role.project_id, usage_kind="character_look", source_ref=member.id))
     await db.flush()
     return True
+
+
+async def adopt_look_output(db, character_id, look_id, task_id, body):
+    """持有原任务锁后重新核对原件与两套权限，仅追加新成员及其文件使用。"""
+    from app.core.contracts.storage import StorageFailure
+    from app.core.integrations.media_provider import ProviderDataError
+    from app.services.generation.media_execution import load_media_inputs, prepare_portrait_files
+    from app.services.studio.appearance_receipts import archive_basis
+    from app.services.studio.person_receipts import claim_person_request
+    from app.services.studio.portrait_delivery import portrait_delivery_basis
+
+    basis = (character_id, look_id, body.file_id)
+    async with db.access.session() as reader:
+        await portrait_delivery_basis(reader, task_id, lock=False, look=basis)
+    try:
+        verify = await prepare_portrait_files(db.access, task_id)
+        task, output = await portrait_delivery_basis(db, task_id, lock=True, look=basis)
+        if task.input_snapshot.get("archive_source"):
+            await archive_basis(db, task)
+        snapshot, _ = await load_media_inputs(db, task)
+        if not await verify(db, task):
+            raise HTTPException(409, "原参考图不可用")
+        _, replay = await claim_person_request(db, f"look-adopt:{body.request_id}", task_id, basis, body.target_look_id)
+        if replay:
+            await require_generation_look(db, character_id, body.target_look_id)
+            return
+        if not await publish_look_image(db, snapshot, output.file_id, adoption=body):
+            raise HTTPException(409, "原目标或参考图不可用，请重新核对")
+    except (ProviderDataError, StorageFailure) as error:
+        raise HTTPException(409, "原目标、参考图或归档图片不可用，请重新核对") from error

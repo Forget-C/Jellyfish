@@ -1,3 +1,6 @@
+import { AppearanceCandidateDrawer } from './AppearanceCandidateDrawer'
+import { LookProfileDialog } from './LookProfileDialog'
+import { LookDelivery } from './LookDelivery'
 import { readResourceImages } from '../resourceImages'
 import { personDraftScope } from './personDraft'
 import { readWorkDraft, removeWorkDraft, workDraftKeys, writeWorkDraft } from '../../../../store/workDraft'
@@ -8,7 +11,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Alert, message, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
-import { ApiError, StudioFilesService, StudioCharacterLooksService, type LookAngleCorrection, type LookImageRead, type CastingDifference, type DeriveLook, type AssetViewAngle, type LookEditValues, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
+import { ApiError, StudioGenerationTasksService, StudioFilesService, StudioCharacterLooksService, type LookAngleCorrection, type LookImageRead, type CastingDifference, type DeriveLook, type AssetViewAngle, type LookEditValues, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
 import { ResourceComparison } from '../../../../components/ResourceComparison'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
@@ -46,6 +49,12 @@ function LookPerformers({ images, compact }: Pick<CharacterLookRead, 'images'> &
 }
 
 function lookTaskLabel(task: LookTaskRead) {
+  if (task.submission_unknown) return '外发受理未知，请先核实原任务。再次生成可能重复消耗。'
+  if (task.archive_successor) return '已尝试取回，请查看归档任务'
+  if (task.archived_file_id && task.delivery_status !== 'published') return '已归档，未写入套别'
+  if (task.delivery_status === 'published') return '生成成功'
+  if (task.archive_action === 'unavailable') return '原图无法取回'
+  if (task.archive_action) return '已成图，未归档'
   return ({
     queued: '排队中', running: '生成中', succeeded: task.delivery_status === 'published' ? '生成成功' : '生成成功，结果未写入', failed: '生成失败', cancelled: '已取消',
   } as Record<string, string>)[task.status] ?? task.status
@@ -157,7 +166,7 @@ function LookComparison({ looks, pair, onChange }: {
 }) {
   const t = useUiText()
   const sources: Record<string, string> = {
-    upload: '上传', generation: '生成', file: '文件管理', profile: '档案照', derived: '衍生',
+    adopted: '另行采用', upload: '上传', generation: '生成', file: '文件管理', profile: '档案照', derived: '衍生',
   }
   const options = looks.flatMap(look => look.images.map((image, index) => ({
     image,
@@ -232,7 +241,7 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
   const missing = locating && looks && !targetImage && !targetReference
   const [taskId, setTaskId] = useState<string>()
   const [recordId, setRecordId] = useState<string>()
-  const record = selected?.tasks?.find(task => task.task_id === recordId)
+  const record = recordId ? looks?.flatMap(item => item.tasks ?? []).find(task => task.task_id === recordId) : undefined
   const generation = record?.generation
   const [editor, setEditor] = useState<
     | { kind: 'derive'; value: DeriveLook }
@@ -611,6 +620,7 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
       setSaving(false)
     }
   }
+  const [profileReference, setProfileReference] = useState<string>()
   const switcher = looks && looks.length > 0 && <LookSwitcher key={selected ? 'active' : 'missing'}
     looks={looks} selected={selected} disabled={saving} onSelect={requestLeave} />
   const empty = selectedId ? <Alert type="warning" message={t('当前套已失效，请重新选择')} /> : t('暂无定妆照')
@@ -642,7 +652,9 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
         onOpen()
       }}>{t('新建定妆照')}</Button>
     </section>, panel)}
-    <Modal centered title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={() => requestLeave()}
+    {open && profileReference && <AppearanceCandidateDrawer projectId={projectId} initialLookFile={profileReference}
+      onCreated={() => setProfileReference(undefined)} onClose={() => setProfileReference(undefined)} />}
+    <Modal centered title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open && !profileReference} onCancel={() => requestLeave()}
       modalRender={node => <div onKeyDown={event => {
         // 取消浏览器刷新后，焦点仍在编辑区时由本层处理退出，避免被其他浮层截走。
         if (!draft || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing
@@ -774,8 +786,17 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
           <p><LookPerformers images={selected.images} /></p>
           {!selected.images.length && <p>{t('尚无可用图片')}</p>}
           {selected.tasks?.map(task => <div key={task.task_id} className="mb-2 break-all" role="status">
-            {t(views.find(([value]) => value === task.view_angle)?.[1] ?? task.view_angle)} · <Tag>{t(lookTaskLabel(task))}</Tag>{task.error} {task.task_id}
-            {task.status === 'failed' && task.generation && selected.tasks?.find(item => item.view_angle === task.view_angle) === task &&
+            {t(views.find(([value]) => value === task.view_angle)?.[1] ?? task.view_angle)} · <Tag>{t(lookTaskLabel(task))}</Tag>{!task.submission_unknown && task.error} {task.task_id}
+            <LookDelivery task={task} look={selected} looks={looks ?? []} busy={saving} setBusy={setSaving} onCommitted={onCommitted} />
+            {task.archive_source && <span>{t('原任务')} · {task.archive_source}</span>}
+            {task.archive_action && task.archive_action !== 'unavailable' &&
+              <Button size="small" disabled={saving} onClick={async () => {
+                setSaving(true)
+                try { await StudioGenerationTasksService.recoverAppearanceArchive({ taskId: task.task_id }) }
+                catch (e) { setError(apiErrorMessage(e)) }
+                finally { setSaving(false) }
+              }}>{t(task.archive_action === 'retrieve' ? '取回原图并重新归档' : '检查留存并重新归档')}</Button>}
+            {task.status === 'failed' && !task.archive_action && !task.archive_successor && !task.archived_file_id && task.generation && selected.tasks?.find(item => item.view_angle === task.view_angle) === task &&
               <Button size="small" disabled={saving || generationDisabled} onClick={() => {
                 const sourceId = task.generation?.look_image_id
                 const source = selected.images.find(image => image.id === sourceId)
@@ -804,7 +825,9 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
           }}>
             {selected.images.map((image, index) => {
               const difference = differences.find(row => row.image_id === image.id)
-              const batch = image.source === 'generation' && selected.tasks?.find(task => task.generation?.file_id === image.file_id)
+              const batch = image.source === 'adopted'
+                ? looks?.flatMap(item => item.tasks ?? []).find(task => task.archived_file_id === image.file_id)
+                : image.source === 'generation' && selected.tasks?.find(task => task.generation?.file_id === image.file_id)
               const label = t(angleLabels[image.view_angle])
               const member = t('{{label}}图片 {{value2}}', { label, value2: index + 1 })
               return <div key={image.id} role="group" aria-label={member}
@@ -818,7 +841,10 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
                   onClose()
                   onGenerate(selected, undefined, image)
                 }}>{t('局部修改')}</Button>
+                {projectId && <LookProfileDialog projectId={projectId} characterId={characterId} characterName={characterName}
+                  lookName={selected.name} image={image} onReference={() => setProfileReference(image.file_id)} disabled={saving || !!selectionDisabled} />}
                 {batch && <Button onClick={() => setRecordId(batch.task_id)}>{t('本图生成记录')}</Button>}
+                {image.source === 'adopted' && <Tag>{t('另行采用')}</Tag>}
                 {image.source === 'derived' && <Tag>{t('衍生')}</Tag>}
                 {image.source === 'profile' && <Tag>{t('档案照 #{{id}}', { id: image.actual_actor?.profile_image_id })}</Tag>}
                 {image.source === 'file' && <Tag>{t('文件管理')}</Tag>}

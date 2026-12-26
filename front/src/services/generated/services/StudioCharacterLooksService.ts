@@ -2,6 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AdoptLookOutput } from '../models/AdoptLookOutput';
+import type { ApiResponse_ActorImageRead_ } from '../models/ApiResponse_ActorImageRead_';
 import type { ApiResponse_bool_ } from '../models/ApiResponse_bool_';
 import type { ApiResponse_CastingDifference_ } from '../models/ApiResponse_CastingDifference_';
 import type { ApiResponse_CharacterLookRead_ } from '../models/ApiResponse_CharacterLookRead_';
@@ -10,6 +12,7 @@ import type { ApiResponse_list_CastingDifference__ } from '../models/ApiResponse
 import type { ApiResponse_list_CharacterLookRead__ } from '../models/ApiResponse_list_CharacterLookRead__';
 import type { ApiResponse_LookImageRead_ } from '../models/ApiResponse_LookImageRead_';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
+import type { ApiResponse_TaskOutputRead_ } from '../models/ApiResponse_TaskOutputRead_';
 import type { ApiResponse_UUID_ } from '../models/ApiResponse_UUID_';
 import type { Body_create_character_look } from '../models/Body_create_character_look';
 import type { Body_stage_character_look_upload } from '../models/Body_stage_character_look_upload';
@@ -20,6 +23,7 @@ import type { DeriveLook } from '../models/DeriveLook';
 import type { GenerateLook } from '../models/GenerateLook';
 import type { LookActorChoice } from '../models/LookActorChoice';
 import type { LookAngleCorrection } from '../models/LookAngleCorrection';
+import type { LookProfile } from '../models/LookProfile';
 import type { LookRemoval } from '../models/LookRemoval';
 import type { LookUploadBatch } from '../models/LookUploadBatch';
 import type { PreferredLookChoice } from '../models/PreferredLookChoice';
@@ -629,6 +633,100 @@ export class StudioCharacterLooksService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/remove',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Recover Look Delivery
+     * 核对原角色、套别与归档原件，仅补交同一张图。
+     * @returns ApiResponse_TaskOutputRead_ Successful Response
+     * @throws ApiError
+     */
+    public static recoverLookDelivery({
+        characterId,
+        lookId,
+        taskId,
+        fileId,
+    }: {
+        characterId: string,
+        lookId: string,
+        taskId: string,
+        fileId: string,
+    }): CancelablePromise<ApiResponse_TaskOutputRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/tasks/{task_id}/delivery',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+                'task_id': taskId,
+            },
+            query: {
+                'file_id': fileId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Adopt Output
+     * 将原图另行采用到该角色其他套别，不改原任务交付记录。
+     * @returns ApiResponse_bool_ Successful Response
+     * @throws ApiError
+     */
+    public static adoptLookOutput({
+        characterId,
+        lookId,
+        taskId,
+        requestBody,
+    }: {
+        characterId: string,
+        lookId: string,
+        taskId: string,
+        requestBody: AdoptLookOutput,
+    }): CancelablePromise<ApiResponse_bool_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/tasks/{task_id}/adopt',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+                'task_id': taskId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * To Profile
+     * 仅采用所选成员作为项目演员档案照，保留原套和选角。
+     * @returns ApiResponse_ActorImageRead_ Successful Response
+     * @throws ApiError
+     */
+    public static adoptLookProfile({
+        characterId,
+        lookId,
+        requestBody,
+    }: {
+        characterId: string,
+        lookId: string,
+        requestBody: LookProfile,
+    }): CancelablePromise<ApiResponse_ActorImageRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/profile',
             path: {
                 'character_id': characterId,
                 'look_id': lookId,
