@@ -7,12 +7,14 @@ from fastapi import APIRouter, Depends, Form, UploadFile
 
 from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
-from app.schemas.studio.character_looks import AdoptLookOutput, LookProfile, LookAngleCorrection, LookViewAngle, LookImageSelection
+from app.schemas.studio.character_looks import (
+    ConfirmLookRegeneration, LookRegenerationPreview, AdoptLookOutput, LookProfile, LookAngleCorrection, LookViewAngle, LookImageSelection,
+)
 from app.schemas.studio.cast_images import ActorImageRead
 from app.schemas.task import TaskCreatedRead, TaskOutputRead
 from app.services.studio.portrait_delivery import recover_portrait
 from app.schemas.studio.character_looks import CastingDifference, DeriveLook, GenerateLook, LookRemoval, PreferredLookChoice, PrepareLook, ProfileLook
-from app.services.studio.look_generation import adopt_look_output, generation_looks, prepare_look, submit_look
+from app.services.studio.look_generation import regenerate_look, adopt_look_output, generation_looks, prepare_look, submit_look
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.character_looks import (
     BorrowedLookRead, BorrowLookImage, CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
@@ -249,3 +251,21 @@ async def to_profile(
 ) -> ApiResponse[ActorImageRead]:
     """仅采用所选成员作为项目演员档案照，保留原套和选角。"""
     return success_response(await adopt_profile(db, character_id, look_id, body))
+
+
+@router.post("/{look_id}/tasks/{task_id}/regeneration/preview", operation_id="preview_look_regeneration")
+async def preview_regeneration(
+    character_id: str, look_id: str, task_id: str, mode: Literal["original", "latest"],
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[LookRegenerationPreview]:
+    """核对新任务的目标、参数与实际参考，不发起生成。"""
+    return success_response(await regenerate_look(db, character_id, look_id, task_id, mode))
+
+
+@router.post("/{look_id}/tasks/{task_id}/regeneration", operation_id="submit_look_regeneration")
+async def confirm_regeneration(
+    character_id: str, look_id: str, task_id: str, mode: Literal["original", "latest"], body: ConfirmLookRegeneration,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """重新核权并校验预览，独立提交一个视角。"""
+    return success_response(await regenerate_look(db, character_id, look_id, task_id, mode, body))

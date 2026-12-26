@@ -13,7 +13,7 @@ from app.core.contracts.task import TASK_STATUS_EVENT
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import FileUsage
 from app.models.task import Task, TaskEvent, TaskOutput
-from app.schemas.studio.character_looks import LookGenerationRead, LookTaskBasis, LookTaskRead
+from app.schemas.studio.character_looks import GenerateLook, LookRegenerationPreview, LookGenerationRead, LookTaskBasis, LookTaskRead
 from app.schemas.task import TaskCreatedRead
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
@@ -21,10 +21,10 @@ from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.character_looks import list_looks, look_actor_snapshot, read_look, require_character
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.files import require_available_file
-from app.services.studio.generation.asset_image.draft_preview import render_draft_preview
+from app.services.studio.generation.asset_image.draft_preview import render_draft_preview, validate_preview_model
 from app.services.studio.person_receipts import claim_person_request
 from app.services.studio.resource_references import validate_resource_references
-from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
+from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_read, task_reads
 from app.services.task_service import SUBMISSION_UNKNOWN, require_task_access, require_task_initiator
 
 
@@ -180,10 +180,56 @@ async def _generation_actor(db, role, body):
     return source.actual_actor
 
 
-async def submit_look(db, character_id, look_id, body):
-    """重试先找回原任务；新请求只从已保存角色和套别重新渲染。"""
+async def regenerate_look(db, character_id, look_id, task_id, mode, confirmation=None):
+    """从私有任务重建固定输入。没有确认回执时只预览，不进入任务写入。"""
+    task = await db.get(Task, task_id)
+    if (not task or task.id != task_id or task.target_type != "character_look_image_slot"
+            or await task_read(db, task_id) != TaskRead.PRIVATE):
+        raise HTTPException(404, "找不到对应的定妆照任务")
+    if task.target_id != look_id or task.input_snapshot["target_parent_id"] != character_id:
+        raise HTTPException(404, "找不到对应的定妆照任务")
+    await require_task_access(db, task.project_id, task_id=task_id)
+    snapshot = task.input_snapshot
+    receipt = snapshot.get("asset_image_request") or {}
+    if task.status != "succeeded" or task.target_removed or "instructions" not in receipt:
+        raise HTTPException(409, "请先查回原结果或重新选择制作依据")
+    audit = AssetPromptAudit.model_validate(snapshot["asset_prompt_audit"])
+    # 本次演员、角色和造型建议合存于附加要求，不从原文猜测最新设定。
+    instructions = dict(receipt["instructions"])
+    if mode == "latest":
+        for key in ("style", "visual_style", "additional_instruction"):
+            instructions.pop(key, None)
+    body = GenerateLook(
+        **instructions, request_id=confirmation.request_id if confirmation else uuid4(),
+        expected_render_id=confirmation.render_id if confirmation else None,
+        model_id=snapshot["model_id"], view_angle=snapshot["look_angle"],
+        actual_actor_id=audit.actual_actor.id if audit.actual_actor else None,
+        mode="edit" if audit.look_image_id else "generate", look_image_id=audit.look_image_id,
+        references=snapshot.get("asset_references") or [], supplement_sources=receipt.get("supplement_sources", []),
+        in_place_trial=receipt.get("action") == "trial")
+    return await submit_look(db, character_id, look_id, body, source=task, mode=mode)
+
+
+async def _regeneration_audit(db, source, body, media, current):
+    """保留原文字及模板版本。按当前资格核对每个文件、用途和模型，禁止替代。"""
+    snapshot = source.input_snapshot
+    audit = current or AssetPromptAudit.model_validate(snapshot["asset_prompt_audit"])
+    config = await validate_preview_model(db, body.model_id, media, audit.execution_prompt,
+                                          look_angle=body.view_angle, references=body.references)
+    if (config["model_name"] != snapshot["model_name"] or config["provider_id"] != source.provider_id
+            or any(config[key] != (snapshot.get("execution_config") or {}).get(key)
+                   for key in ("model_params", "provider_key", "runtime_model_id"))
+            or audit.reference_file_ids != [ref.file_id for ref in media.references]
+            or ImageGenerationOperationInput.model_validate(snapshot["operation_input"]) != ImageGenerationOperationInput()):
+        raise HTTPException(409, "原模型、参数或参考图已变化，请重新选择")
+    return audit
+
+
+async def submit_look(db, character_id, look_id, body, *, source=None, mode=None):
+    """重放先找回原任务。再生和普通提交共用授权、来源核验与入队。"""
     role, look = await require_generation_look(db, character_id, look_id)
-    digest = sha256(body.model_dump_json().encode()).hexdigest()
+    regeneration_key = f"{source.id}:{mode}:" if source else ""
+    digest = sha256((regeneration_key + body.model_dump_json()).encode()).hexdigest()
     # 角色锁已串行化建单。只读回执，避免与先锁任务再交付的 Worker 反向取锁。
     existing = await db.scalar(select(Task).where(
         Task.target_type == "character_look_image_slot", Task.project_id == role.project_id, Task.retry_of_task_id.is_(None),
@@ -213,36 +259,52 @@ async def submit_look(db, character_id, look_id, body):
     options = AssetPromptOptions.model_validate(body.model_dump(include=set(AssetPromptOptions.model_fields)))
     preview = await render_draft_preview(db, entity_type="character", resource=resource, view_angle=body.view_angle,
                                          look_id=look.id, look_image_id=body.look_image_id, model_id=body.model_id, options=options)
-    if body.expected_render_id and body.expected_render_id != preview.render_id:
+    if not source and body.expected_render_id and body.expected_render_id != preview.render_id:
         raise HTTPException(409, "生成输入已变化，请重新预览并核对")
     media = preview.recommended_media
     actor = await _generation_actor(db, role, body)
     audit = AssetPromptAudit(look_image_id=body.look_image_id, actual_actor=actor, render_id=preview.render_id, template_id=preview.template_id,
         template_version=preview.template_version, variables=preview.variables_snapshot,
         execution_prompt=preview.execution_prompt, reference_file_ids=[ref.file_id for ref in media.references])
+    if source:
+        audit = await _regeneration_audit(db, source, body, media, audit if mode == "latest" else None)
     command = GenerationCommand(modality="image", operation="image_generation", delivery="async_polling",
         target=GenerationTarget(kind="asset_image_slot", asset_type="character", entity_id=role.id,
                                 slot_id=look.id, look_angle=body.view_angle),
-        request=GenerationSubmitRequest(model_id=body.model_id, execution_prompt=preview.execution_prompt,
+        request=GenerationSubmitRequest(model_id=body.model_id, execution_prompt=audit.execution_prompt,
             media=media, operation_input=ImageGenerationOperationInput(), asset_prompt_audit=audit,
             asset_references=options.references))
     # 名称只供任务私有历史展示，不接受客户端填写，不参与去重和来源授权。
     names = {}
     for kind, source_id in sorted({(ref.source_kind, ref.source_id) for ref in options.references or [] if ref.source_kind}):
-        source = await db.get(entity_spec(kind).model, source_id, with_for_update=True, populate_existing=True)
-        if source is None:
+        resource_row = await db.get(entity_spec(kind).model, source_id, with_for_update=True, populate_existing=True)
+        if resource_row is None:
             raise HTTPException(409, "参考来源对象不存在")
-        names[f"{kind}:{source_id}"] = source.name
+        names[f"{kind}:{source_id}"] = resource_row.name
     action = "create" if look.awaiting_first_image else "append"
     if remake:
         action = "trial" if body.in_place_trial else "remake"
     elif body.mode == "edit":
         action = "edit"
     instructions = options.model_dump(mode="json", exclude={"references", "mode"}, exclude_none=True)
+    instructions = {key: text for key, text in instructions.items() if text}
+    if source:
+        basis = LookTaskBasis(
+            character_id=role.id, look_id=look.id, character_name=role.name, look_name=look.name,
+            actual_actor=audit.actual_actor, action=action, view_angle=body.view_angle, look_image_id=body.look_image_id,
+            references=options.references, reference_names=names, supplement_sources=body.supplement_sources,
+            execution_prompt=audit.execution_prompt, reference_file_ids=audit.reference_file_ids,
+            model_name=source.input_snapshot["model_name"], count=1,
+            instructions=instructions)
+        render_id = sha256((regeneration_key + preview.render_id + basis.model_dump_json()).encode()).hexdigest()
+        if not body.expected_render_id:
+            return LookRegenerationPreview(basis=basis, render_id=render_id)
+        if render_id != body.expected_render_id:
+            raise HTTPException(409, "生成输入已变化，请重新预览并核对")
     accepted = await GenerationSubmitter(entity_gate=GenerationEntityGate()).submit_async(
         db, command, receipt={"id": str(body.request_id), "digest": digest, "reference_names": names,
                               "character_name": role.name, "look_name": look.name, "action": action,
-                              "instructions": {key: text for key, text in instructions.items() if text},
+                              "instructions": instructions,
                               "supplement_sources": [item.model_dump() for item in body.supplement_sources]})
     return TaskCreatedRead(task_id=accepted.task_id, status=accepted.status)
 
