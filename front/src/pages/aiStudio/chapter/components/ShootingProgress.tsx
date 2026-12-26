@@ -12,7 +12,7 @@ type Props = {
   directionTask?: string
   disabled: boolean
   latestTask?: string
-  review: (task: TaskResultRead) => void
+  review?: (task: TaskResultRead) => void
   locate: (focus: DesignFocus) => void
 }
 
@@ -149,7 +149,7 @@ function ProgressRows({ plan, work, directionTask, disabled, latestTask, review,
         <b>{labels[part]} · {state}</b> {positions.get(target)} · {text}{' '}
         <Button size="small" disabled={disabled} onClick={() => locate({ part, target })}>{t('定位{{part}}', { part: labels[part] })}</Button>
         {task?.result?.parts && task !== selected && items.findIndex(row => row.task === task) === i &&
-          <Button size="small" disabled={disabled} onClick={() => review(task)}>{t('核对这次协作')}</Button>}
+          <Button size="small" disabled={disabled || !review} onClick={() => review?.(task)}>{t('核对这次协作')}</Button>}
       </p>)}
     </div>
   })
@@ -162,7 +162,7 @@ function ProgressRows({ plan, work, directionTask, disabled, latestTask, review,
         ...Object.keys(selected.metadata?.design_targets ?? {}).map(key => labels[key]), selected.result?.excerpt || selected.error].filter(Boolean).join(' · ')
         : t('读取任务失败')}
         {selected?.result?.parts && selectedScene && order.includes(selectedScene.id) &&
-          <Button size="small" disabled={disabled} onClick={() => review(selected)}>{t('核对这次协作')}</Button>}
+          <Button size="small" disabled={disabled || !review} onClick={() => review?.(selected)}>{t('核对这次协作')}</Button>}
       </p>}
       {(direction?.statement || overall) && <p>{t('导演阐述')} · {direction?.statement ? t('已复用') : overall?.status === 'queued'
         ? t('已排队') : overall?.status === 'running' ? t('正在执行') : overall?.status === 'failed' ? t('失败') : t('待核对')}

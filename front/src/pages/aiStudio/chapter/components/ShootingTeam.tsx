@@ -174,8 +174,8 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
   const canAdopt = result && Object.keys(result.parts).some(key => usable(key) && result.parts[key].status === 'candidate')
   const disabled = busy || running
   return <>
-  {plan && <ShootingProgress locate={locate} latestTask={latestTask} plan={plan} work={work} directionTask={directionTask} disabled={disabled || !!pending}
-    review={task => void generate(undefined, task)} />}
+  {plan && <ShootingProgress locate={locate} latestTask={latestTask} plan={plan} work={work} directionTask={directionTask} disabled={disabled}
+    review={pending ? undefined : task => void generate(undefined, task)} />}
   <section aria-label={t('专业协作')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>
       <strong>{t('专业协作')}</strong>
