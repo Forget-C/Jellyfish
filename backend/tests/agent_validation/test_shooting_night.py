@@ -5,6 +5,7 @@ from time import monotonic
 from uuid import uuid4
 
 from tests.simplification_baseline import BACKEND, workload
+from .shooting_comparison import split_parts, summary
 from .controlled import CHAPTER
 from .test_admission import execute
 from .test_script_batches import setup_script
@@ -44,6 +45,10 @@ def initial_plan(client, worker):
 
 
 def test_factory_night():
+    factory_night(None)
+
+
+def factory_night(route):
     assert not (BACKEND / '.env').exists()
     replies = Replies()
     person = dict(unit=1, name='林渡', excerpt='林渡夜入工厂', reason='直接出现', attributes=dict(kind='person'))
@@ -52,10 +57,10 @@ def test_factory_night():
                   provider_handler=observe) as (client, _, receipts, launch):
         worker = launch()
         initial = initial_plan(client, worker)
-        for role in TARGETS:
+        for role in (TARGETS if route is None else []):
             run(client, worker, initial, replies, receipts, [role])
         final = run(client, worker, initial, replies, receipts,
-                    ['combined', 'performance', 'blocking', 'editing', 'redo', 'conflict'])
+                    ['combined', 'performance', 'blocking', 'editing', 'redo', 'conflict'], route)
         assert final['revision'] == 7 and final['design_reviews'] == {}
         direction = final['direction']
         assert direction['cues'] == initial['direction']['cues']
@@ -63,11 +68,12 @@ def test_factory_night():
         assert direction['decisions'] == initial['direction']['decisions']
         assert set(direction['sound']) == {'knock'} and set(direction['blocking']) == {'turn'}
         assert '低机位' in final['direction']['camera']['mill']['text']
-        assert not replies.queue and len(receipts) == 25
-        assert replies.paths == ['/v1/chat/completions'] * 25
+        count = 25 if route is None else 13 if route == 'combined' else 17
+        assert not replies.queue and len(receipts) == count
+        assert replies.paths == ['/v1/chat/completions'] * count
 
 
-def run(client, worker, initial, replies, receipts, steps):
+def run(client, worker, initial, replies, receipts, steps, route=None):
     path = CHAPTER + '/shooting-plans/' + str(uuid4())
     save = dict(initial, edit_token=str(uuid4()))
     data(client.put(path, json=dict(save, revision=0)))
@@ -83,12 +89,14 @@ def run(client, worker, initial, replies, receipts, steps):
                 placements[0]['start'] = 3.25
             assert client.put(path, json=dict(save, revision=1, direction=invalid)).status_code == 422
         assert data(client.get(path)) == before
+    initial_count = len(receipts)
+    split = route in ('split', 'adaptive')
     previous = {}
     for index, role in enumerate(steps, 1):
-        replies.queue.extend([(lookup, 'tool_calls'), (propose, 'stop')])
+        replies.queue.extend([(lookup, 'tool_calls'), (propose, 'stop')] * (3 if split and role == 'combined' else 1))
         selection = dict(art_place='') if role == 'art' else {role: True}
         if role == 'combined':
-            selection = dict(collaboration='combined')
+            selection = dict(collaboration='split' if split else 'combined')
         if role in ('redo', 'conflict'):
             selection = dict(camera=True, redo=True, reveal_check=True,
                              suggestion='低机位' if role == 'redo' else '提前清晰露脸')
@@ -102,49 +110,58 @@ def run(client, worker, initial, replies, receipts, steps):
         assert task['task_id'] == data(accepted)['task_id'] and task['operation_key'] == 'shooting_direction'
         assert task['status'] == 'succeeded', task['error']
         total = task['usage']['plan']
-        assert total['requests'] == 2 * index and total['tools'] == index
+        summary(route, receipts[initial_count:], task, monotonic() - start, 16)
+        pairs = index + (2 if split else 0)
+        assert total['requests'] == 2 * pairs and total['tools'] == pairs
         usage = {key: value - previous.get(key, 0) for key, value in total.items() if value is not None}
         previous = total
         assert sum(stage['requests'] for stage in task['usage']['stages'].values()) == usage['requests']
         print(role, task['task_id'], usage, round((monotonic() - start) * 1000), flush=True)
-        assert usage['requests'] == 2 and usage['tools'] == 1 and usage['corrections'] == 0
-        first, second = receipts[count:]
-        assert first['http'] == second['http'] == 200
-        call, = first['response']['choices'][0]['message']['tool_calls']
-        assert call['function'] == dict(name='read_direction_scope', arguments='{}')
-        feedback = second['request']['messages'][-1]
-        assert feedback['role'] == 'tool' and feedback['tool_call_id'] == call['id']
-        scope = json.loads(feedback['content'])
-        proposal = json.loads(second['response']['choices'][0]['message']['content'])
-        assert data(client.get(path)) == before
-        direction = dict(before['direction'])
-        result = task['result']
-        roles = {'art', 'sound', 'camera'} if role == 'combined' else {role}
-        instruction = first['request']['messages'][0]['content']
-        if role in ('redo', 'conflict'):
-            roles = {'camera'}
-            camera = scope['camera']
-            assert scope['redo'] and camera['previous'] == direction['camera']['mill']
-            assert camera['blocking'] == direction['blocking']
-            assert camera['environment'] == direction['art']['mill']['text']
-            assert camera['reveal'] == dict(sound=direction['sound'], editing=direction['editing']['mill'])
-            assert result['reveal'] == proposal['reveal']
-            proposal = proposal['camera']
-        assert {k for k in (*TARGETS, 'objects', 'direction') if k + '：' in instruction} == roles
-        assert '海浪' not in json.dumps(second['request'], ensure_ascii=False)
-        if role == 'conflict':
-            assert result['status'] == 'blocked' and result['reveal']['requires'] == ['reveal']
-            invalid = dict(direction, camera=dict(direction['camera'], mill=dict(video_ratio='', text=result['text'])))
-            attempt = dict(save, revision=before['revision'], direction=invalid, direction_task_id=task['task_id'])
-            assert client.put(path, json=attempt).status_code == 409
+        if split and role == 'combined':
+            scopes, proposals = split_parts(receipts[count:], task['result'], {'art', 'camera', 'sound'})
             assert data(client.get(path)) == before
-            continue
-        if role == 'combined':
-            assert set(scope['parts']) == set(result['parts']) == set(proposal) == roles
-            for key in roles:
-                apply(direction, key, scope['parts'][key], result['parts'][key], proposal[key])
+            direction = dict(before['direction'])
+            for key, scope in scopes.items():
+                apply(direction, key, scope, task['result']['parts'][key], proposals[key])
         else:
-            apply(direction, next(iter(roles)), scope, result, proposal)
+            assert usage['requests'] == 2 and usage['tools'] == 1 and usage['corrections'] == 0
+            first, second = receipts[count:]
+            assert first['http'] == second['http'] == 200
+            call, = first['response']['choices'][0]['message']['tool_calls']
+            assert call['function'] == dict(name='read_direction_scope', arguments='{}')
+            feedback = second['request']['messages'][-1]
+            assert feedback['role'] == 'tool' and feedback['tool_call_id'] == call['id']
+            scope = json.loads(feedback['content'])
+            proposal = json.loads(second['response']['choices'][0]['message']['content'])
+            assert data(client.get(path)) == before
+            direction = dict(before['direction'])
+            result = task['result']
+            roles = {'art', 'sound', 'camera'} if role == 'combined' else {role}
+            instruction = first['request']['messages'][0]['content']
+            if role in ('redo', 'conflict'):
+                roles = {'camera'}
+                camera = scope['camera']
+                assert scope['redo'] and camera['previous'] == direction['camera']['mill']
+                assert camera['blocking'] == direction['blocking']
+                assert camera['environment'] == direction['art']['mill']['text']
+                assert camera['reveal'] == dict(sound=direction['sound'], editing=direction['editing']['mill'])
+                assert result['reveal'] == proposal['reveal']
+                proposal = proposal['camera']
+            assert {k for k in (*TARGETS, 'objects', 'direction') if k + '：' in instruction} == roles
+            assert '海浪' not in json.dumps(second['request'], ensure_ascii=False)
+            if role == 'conflict':
+                assert result['status'] == 'blocked' and result['reveal']['requires'] == ['reveal']
+                invalid = dict(direction, camera=dict(direction['camera'], mill=dict(video_ratio='', text=result['text'])))
+                attempt = dict(save, revision=before['revision'], direction=invalid, direction_task_id=task['task_id'])
+                assert client.put(path, json=attempt).status_code == 409
+                assert data(client.get(path)) == before
+                continue
+            if role == 'combined':
+                assert set(scope['parts']) == set(result['parts']) == set(proposal) == roles
+                for key in roles:
+                    apply(direction, key, scope['parts'][key], result['parts'][key], proposal[key])
+            else:
+                apply(direction, next(iter(roles)), scope, result, proposal)
         adopt = dict(save, revision=before['revision'], direction=direction, direction_task_id=task['task_id'])
         if role == 'redo':
             assert before['design_reviews'] == {'camera': {'mill': ['spaces']}}
