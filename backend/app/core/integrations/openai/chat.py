@@ -74,7 +74,7 @@ class OpenAIConnection:
         finally:
             await response.aclose()
         if response.is_error:
-            await receipt("rate_limited" if response.status_code == 429 else "failed")
+            await receipt({429: "rate_limited", 503: "unavailable"}.get(response.status_code, "failed"))
         elif not response.is_success:
             await receipt("sent")
         return response

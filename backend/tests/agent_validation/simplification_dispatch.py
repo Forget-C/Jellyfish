@@ -8,7 +8,7 @@ import sqlite3
 from tests.simplification_baseline import RESULT, TEXT, wait_for, workload
 
 
-def run(mode="default", *, receipt="success", verify=None, failure=None):
+def run(mode="default", *, receipt="success", verify=None, failure=None, paired=None):
     arrivals = []
 
     def progress():
@@ -18,7 +18,7 @@ def run(mode="default", *, receipt="success", verify=None, failure=None):
 
     def respond(_):
         arrivals.append(progress())
-        return "success" if failure and len(arrivals) > 1 else receipt
+        return "success" if (failure or paired) and len(arrivals) > 1 else receipt
 
     with workload(respond) as (client, database, requests, launch):
         def read(path):
@@ -39,6 +39,12 @@ def run(mode="default", *, receipt="success", verify=None, failure=None):
         assert client.post(submit, json={**body, "script_text": "异稿"}).status_code == 409
         task = f"/api/v1/film/tasks/{task_id}"
         with closing(sqlite3.connect(database)) as db, db:
+            if mode in {"cancel_retry", "revoke_retry"}:
+                change = ("UPDATE tasks SET cancel_requested_at=CURRENT_TIMESTAMP WHERE id=NEW.id"
+                          if mode == "cancel_retry" else "UPDATE providers SET status='disabled'")
+                db.execute(f"""CREATE TRIGGER interrupt_retry AFTER UPDATE OF execution_progress ON tasks
+                               WHEN json_extract(NEW.execution_progress,'$.layers.task.settled.requests')=1
+                               BEGIN {change}; END""")
             if mode == "save_failure":
                 db.execute("""CREATE TRIGGER reject_success BEFORE UPDATE OF execution_progress ON tasks
                               WHEN EXISTS (SELECT 1 FROM json_each(NEW.execution_progress, '$.calls')
@@ -51,7 +57,7 @@ def run(mode="default", *, receipt="success", verify=None, failure=None):
                               WHEN json_extract(NEW.execution_progress,'$.calls') IS NOT NULL
                               BEGIN SELECT RAISE(ABORT, 'synthetic reservation failure'); END""")
         worker = launch()
-        wait_for(worker, lambda: read(task + "/status")["status"] in {"succeeded", "failed"})
+        wait_for(worker, lambda: read(task + "/status")["status"] in {"succeeded", "failed", "cancelled"})
         result = read(task + "/result")
         assert read(task + "/result") == result
         assert source() == before
@@ -64,6 +70,9 @@ def run(mode="default", *, receipt="success", verify=None, failure=None):
         if mode == "last":
             assert final["layers"]["task"]["limits"]["requests"] == 1
 
+        if paired:
+            paired(requests, arrivals, final, result)
+            return
         assert len(requests) == len(arrivals) == 1
         assert TEXT in json.dumps(requests[0], ensure_ascii=False)
         call, = arrivals[0]["calls"].values()

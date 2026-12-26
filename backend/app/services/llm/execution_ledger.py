@@ -112,7 +112,7 @@ def _finish_reason(response):
     return choice.finish_reason or "incomplete"
 
 
-async def settle_model(access, task_id, ref, response):
+async def settle_model(access, task_id, ref, response, *, assess=None):
     """在 Worker 循环重读原调用，只有该调用可结算本次响应。"""
     async with access.session() as db, db.begin():
         task = await db.get(Task, task_id, with_for_update=True)
@@ -122,7 +122,7 @@ async def settle_model(access, task_id, ref, response):
         active = task.worker_instance_id == ref.owner and task.status == "running" and not task.cancel_requested_at
         reason = _finish_reason(response)
         if isinstance(response, str):
-            result = record_call(ledger, ref, response)
+            result = record_call(ledger, ref, "failed" if response == "unavailable" else response)
         else:
             usage = response_usage(response, state["requests"][ref.call_id])
             event = {"stop": "success", "refusal": "rejected", "content_filter": "rejected",
@@ -131,7 +131,11 @@ async def settle_model(access, task_id, ref, response):
         if result.reason in ("conflict", "unmatched"):
             raise ProviderDataError(result.reason)
         state["requests"][ref.call_id]["finish_reason"] = reason
+        validation = failure = None
+        if active and assess and reason == "stop":
+            validation, failure = assess(response)
+            state["requests"][ref.call_id]["validation"] = validation
         save_ledger(task, result.ledger)
     if not active:
         raise ProviderDataError("claim_expired")
-    return reason
+    return reason, validation, failure

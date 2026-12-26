@@ -156,7 +156,14 @@ class AssetAnalysisRequest(AssetAnalysisInput):
 
 
 def _simplify(llm: BaseChatModel, inputs: SimplificationInput) -> ScriptSimplificationResult:
-    return ScriptSimplifierAgent(llm).extract(script_text=inputs.script_text)
+    from app.services.llm.task_dispatch import RetryDispatch
+    agent = ScriptSimplifierAgent(llm)
+    try:
+        return agent.extract(script_text=inputs.script_text)
+    except RetryDispatch as retry:
+        if retry.reason == "technical_retry":
+            return agent.extract(script_text=inputs.script_text)
+        return agent.format_output(agent.run(script_text=inputs.script_text))
 
 
 def _check_consistency(llm: BaseChatModel, inputs: ChapterConsistencyInput) -> ScriptConsistencyCheckResult:
