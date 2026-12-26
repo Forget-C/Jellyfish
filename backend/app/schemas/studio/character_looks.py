@@ -225,10 +225,11 @@ class CharacterLookRead(LookRemoval):
 
 
 class LookUploadChoice(BaseModel):
-    """仅接收该角色下的上传回执，保留原列表位置。"""
+    """上传使用暂存回执，项目文件使用本次选图标识并附原文件编号。"""
 
     model_config = ConfigDict(extra="forbid")
     upload_id: UUID
+    file_id: str | None = Field(None, min_length=1, max_length=64)
     actual_actor_id: str | None = Field(None, min_length=1, max_length=64)
     view_angle: LookViewAngle
 
