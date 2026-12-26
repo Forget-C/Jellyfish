@@ -227,6 +227,7 @@ async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inferenc
         question = HumanQuestion(problem, 'artifact_choice', resumable=checkpoint)
         ledger, facts = turn_tool_ledger(state, decision, turn.owner, value=value)
         reply_reservation(state, basis, question=question)(decision, ledger, facts, None)
+        save_reply(row, root, state)
         return
     if media_kind:
         # 仅新生成使用本轮的媒体选择。历史修订沿用原任务的模型。
@@ -307,7 +308,7 @@ def reply_reservation(state, model, *, nested=None, draft=None, question=None):
 
         control = ExecutionControl(rules.check, decide, receipt)
         if question:
-            if control.check({'tools': 1}) != 'allow' or control.decide().action != 'wait':
+            if control.check({'tools': 1, 'seconds': 1}) != 'allow' or control.decide().action != 'wait':
                 raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
             return result
         if draft:

@@ -48,6 +48,7 @@ class LaboratoryMediaTools:
         self.file_ids = set(file_ids)
         self.references = references
         self._recovered_tool_starts: dict[str, datetime] = {}
+        self._continued_waits: set[str] = set()
 
     async def require_active(self, db):
         await verify_member(db.access)
@@ -103,13 +104,19 @@ class LaboratoryMediaTools:
         if previous is None:
             previous = await self._latest_tool(db, update.id)
         if live and update.state == 'started' and previous and previous.state == 'started' and previous.active_since:
-            # The replacement worker is still waiting on the original execution.
+            # 使用原开始事件匹配后续回执，中断期间是否持续等待还要核对正式任务。
             self._recovered_tool_starts[update.id] = previous.active_since
             return
-        if update.state in ('completed', 'failed') and (recovered := self._recovered_tool_starts.pop(update.id, None)):
-            elapsed = max(0, round((datetime.now(UTC) - recovered).total_seconds() * 1000))
-            update = update.model_copy(update={'started_at': recovered, 'duration_ms': elapsed})
+        recovered = self._recovered_tool_starts.pop(update.id, None)
+        if recovered:
+            update = update.model_copy(update={'started_at': recovered})
         if call := advance_tool_call(previous, update, live=live):
+            if recovered:
+                # 普通工具中断后无法证明旧段耗时，不能把停机空档显示成工具工作。
+                duration = None
+                if update.id in self._continued_waits:
+                    duration = (previous.duration_ms or 0) + max(0, round((datetime.now(UTC) - recovered).total_seconds() * 1000))
+                call = call.model_copy(update={'duration_ms': duration})
             await append_session_event(db, self.session_id, self.turn_id, f'tool.{call.state}', {
                 **call.model_dump(mode='json'),
                 'occurred_at': datetime.now(UTC).isoformat(),
@@ -163,6 +170,8 @@ class LaboratoryMediaTools:
                     if receipt.status in ('failed', 'cancelled'):
                         return ToolMessage(content=json.dumps(public), name=name, tool_call_id=call_id, status='error')
                     return public
+            if call_id in self._recovered_tool_starts:
+                self._continued_waits.add(call_id)
             await asyncio.sleep(0.3)
 
     def image(self):

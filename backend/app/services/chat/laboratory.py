@@ -26,7 +26,7 @@ from app.schemas.canvas_assistant import CanvasAssistantSkillLoad
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
-from app.services.chat.lab_operations import link_reply, original_command
+from app.services.chat.lab_operations import checkpoint_time, link_reply, original_command
 from app.services.chat.lab_access import (
     admit_turn_tool, chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, reply_reservation,
     shortcut_guidance, text_binding, verify_member,
@@ -569,6 +569,9 @@ async def _reference_notice(db, session_id, turn_id):
 
 async def finish(db, session_id, turn_id, status, text='', owner=None, error_code=None):
     """A late model response cannot overwrite a stopped or superseded turn."""
+    session = await lock_experiment_session(db, session_id)
+    if session and session.active_turn == turn_id and (owner is None or (session.chat_execution or {}).get('owner') == owner):
+        await checkpoint_time(db, session)
     matching = [ExperimentSession.id == session_id, ExperimentSession.active_turn == turn_id]
     if owner is not None:
         matching.append(ExperimentSession.chat_execution['owner'].as_string() == owner)
@@ -805,7 +808,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
             agent = build_chat_agent(reply.client, tools=tools, middleware=middleware,
                                      system_prompt=prompt, on_tool=media.report_tool,
                                      tool_result_middleware=capture_lab_tool_results(media, max_input_tokens),
-                                     tool_control_flow=(ArtifactQuestionPending, ChatTurnStopped))
+                                     tool_control_flow=(ArtifactQuestionPending, ChatTurnStopped, SQLAlchemyError))
             if reply.capabilities.native_streaming:
                 async with aclosing(agent.astream({'messages': conversation}, stream_mode='messages')) as stream:
                     async with aclosing(_reply_segments(stream, not reference_only)) as segments:
