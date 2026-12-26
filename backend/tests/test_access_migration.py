@@ -45,13 +45,18 @@ def test_upgrade_requires_known_origin_and_preserves_original_records(legacy):
         db.execute("""INSERT INTO approval_requests VALUES
             ('r','s','v','key','digest','canvas-operator','ref','[]','{}',NULL)""")
     assert CONFIRM in run(MIGRATE, success=False)
-    task = db.execute("SELECT * FROM tasks").fetchone()
+    cursor = db.execute("SELECT * FROM tasks")
+    original_columns = ", ".join(column[0] for column in cursor.description)
+    task = cursor.fetchone()
     approval = db.execute("SELECT * FROM approval_requests").fetchone()
     warnings = run(MIGRATE, CONFIRM)
     assert "old" in warnings
     assert "approval_subjects" in warnings
     run(MIGRATE)
-    assert db.execute("SELECT * FROM tasks").fetchone() == (*task, "default", "admin", 1, None, 0)
+    assert db.execute(f"SELECT {original_columns} FROM tasks").fetchone() == task
+    assert db.execute("SELECT tenant_id, initiator_user_id, is_legacy, operation_source, target_removed "
+                      "FROM tasks").fetchone() == ("default", "admin", 1, None, 0)
+    assert db.execute("SELECT execution_progress IS NULL FROM tasks").fetchone() == (1,)
     assert db.execute("SELECT * FROM approval_requests").fetchone() == (*approval, "admin")
     assert db.execute("SELECT tenant_id FROM approval_subjects").fetchone() == ("default",)
     with pytest.raises(sqlite3.IntegrityError, match="tenant_id"), db:

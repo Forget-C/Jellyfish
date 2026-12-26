@@ -431,7 +431,10 @@ async def test_native_text_stream_publishes_real_model_chunks(canvas_client, mon
 async def test_chat_model_submits_requested_image_and_receives_task_receipt(canvas_client, monkeypatch, action):
     import asyncio
     from app.task_worker import TaskWorker
-    windows = {'oversized': 4096, 'fallback': 512}
+    windows = {'oversized': 4096, 'fallback': 4096}
+    if action == 'fallback':
+        # 保留原 512 窗口的单条结果配额，整轮越限另由 lab_safety 验证。
+        monkeypatch.setattr('app.services.chat.tool_results.MAX_TOOL_RESULT_TOKENS', 128)
     async with canvas_client.canvas_sessions.begin() as db:
         (await db.get(Provider, 'canvas-provider')).api_key = 'local'
         (await db.get(Model, 'canvas-text')).capability_profile = {
@@ -461,7 +464,7 @@ async def test_chat_model_submits_requested_image_and_receives_task_receipt(canv
         else:
             answer = {'role': 'assistant', 'tool_calls': [{'id': 'rain-one', 'type': 'function',
                 'function': {'name': 'generate_image', 'arguments': json.dumps({
-                    'prompt': 'rain' * (2000 if action in windows else 1),
+                    'prompt': 'rain' * (520 if action in windows else 1),
                     'reference_file_ids': ['missing'] if action == 'invalid' else [], 'submit_only': submit_only,
                 })}}]}
         return httpx.Response(200, request=request, json={'choices': [{'index': 0,

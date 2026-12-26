@@ -1,6 +1,5 @@
 """Historical revisions are observable through session, task and provider receipts."""
 import asyncio
-from datetime import timedelta
 from io import BytesIO
 import json
 from uuid import uuid4
@@ -279,7 +278,9 @@ async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, mo
     last_observation = '最后一条精确观察。'
     result_messages = []
     inspections = []
-    interrupted, release = asyncio.Event(), asyncio.Event()
+    from tests.lab_interruption import interrupt_next_request
+
+    resume = interrupt_next_request(canvas_client, 2) if recover else None
 
     async def language(client, request, **kwargs):
         if request.url.host != 'example.test':
@@ -290,9 +291,6 @@ async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, mo
             answer = {'role': 'assistant', 'content': analysis}
         elif body['messages'][-1]['role'] == 'tool':
             result_messages.append(body['messages'][-1])
-            if recover and len(result_messages) == 1:
-                interrupted.set()
-                await release.wait()
             answer = {'role': 'assistant', 'content': '读图结束'}
         elif body['messages'][-1]['content'] == '取回精确观察的原文':
             answer = {'role': 'assistant', 'tool_calls': [{'id': 'read-detail', 'type': 'function', 'function': {
@@ -316,30 +314,22 @@ async def test_lab_model_receives_original_or_bounded_analysis(canvas_client, mo
     accepted = await canvas_client.post(url + '/turns', json={'request_id': 'look', 'text': '分析参考图'})
     assert accepted.status_code == 202, accepted.text
     if recover:
-        from app.services.chat import turn_recovery
-        from app.task_worker import TaskWorker
+        from tests.test_lab_stream_execution import take_over
 
-        await asyncio.wait_for(interrupted.wait(), 5)
-        clock = turn_recovery.now
-        monkeypatch.setattr(turn_recovery, 'now', lambda: clock() + timedelta(seconds=61))
-        async with httpx.AsyncClient() as client:
-            worker = TaskWorker(canvas_client.canvas_sessions, client=client)
-            observed = asyncio.create_task(wait_for_chat_event(canvas_client, url, 'look', 'turn.completed', 'turn.failed'))
-            try:
-                while not observed.done():
-                    await worker.tick()
-                    await asyncio.sleep(.03)
-                event = await observed
-            finally:
-                release.set()
-                worker.text_pool.shutdown(wait=True)
-        before, after = result_messages
-        assert before == after and len(inspections) == 1
-    else:
-        event = await wait_for_chat_event(canvas_client, url, 'look', 'turn.completed', 'turn.failed')
+        await resume()
+        assert not result_messages and len(inspections) == 1
+        from app.services.chat.artifact_revisions import user_turn
+        async with canvas_client.canvas_sessions() as db:
+            turn = await user_turn(db, sid, 'look')
+            before = turn.payload['_chat_tool_results']['inspect']['content']
+        await take_over(canvas_client, monkeypatch)
+    event = await wait_for_chat_event(canvas_client, url, 'look', 'turn.completed', 'turn.failed')
+    assert len(result_messages) == len(inspections) == 1
     assert event['type'] == 'turn.completed', event
     result = result_messages[0]
     assert result['tool_call_id'] == 'inspect'
+    if recover:
+        assert result['content'] == before
     if large:
         summary = json.loads(result['content'])
         assert summary['status'] == 'succeeded'

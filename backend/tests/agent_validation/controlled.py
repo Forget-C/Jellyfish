@@ -50,7 +50,7 @@ def provider(receipts, case, *, usage=None):
             if callable(content):
                 content = content(request)
             message = dict(role="assistant", content=content)
-            if delivery == 'tool_calls':
+            if delivery == 'tool_calls' or (delivery in ('length', 'refusal', 'content_filter') and isinstance(content, list)):
                 # 分项取材时允许同一回复携带上一职责的阶段输出。
                 draft, calls = content if isinstance(content, tuple) else (None, content)
                 message = dict(role='assistant', content=draft, tool_calls=calls)

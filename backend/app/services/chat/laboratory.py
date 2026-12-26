@@ -2,6 +2,7 @@
 import asyncio
 import json
 from contextlib import aclosing
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from time import time
@@ -21,7 +22,7 @@ from app.models.llm import ModelCategoryKey, ModelSettings
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
-from app.services.chat.lab_access import chat_parameters, text_binding, verify_member, reply_decision
+from app.services.chat.lab_access import chat_parameters, text_binding, verify_member, reply_decision, nested_response
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
 from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
@@ -200,22 +201,31 @@ def _compaction_turn(user, assistant, artifacts):
             'file_ids': user.payload.get('file_ids', []), 'tool_results': tool_results, 'artifacts': artifacts}
 
 
-async def _same_history(db, session, generation, watermark, previous, model_id):
-    if not session or session.conversation_generation != generation or (session.compaction or {}) != previous:
+@dataclass(frozen=True)
+class _CompactionHistory:
+    """手动压缩从预占到提交必须匹配的原历史。"""
+
+    generation: int
+    watermark: int
+    previous: dict
+
+
+async def _same_history(db, session, history, model_id):
+    if not session or session.conversation_generation != history.generation or (session.compaction or {}) != history.previous:
         return False
     current = await db.scalar(select(func.max(ExperimentMessage.sequence)).where(
         ExperimentMessage.session_id == session.id, ExperimentMessage.role == 'user'))
-    return current == watermark and (await model_choices(db, session)).text == model_id
+    return current == history.watermark and (await model_choices(db, session)).text == model_id
 
 
-def _compaction_dispatch(access, session_id, generation, watermark, previous, turn_id, profile, digest):
+def _compaction_dispatch(access, session_id, history, turn_id, profile, digest):
     """首个待压缩轮次承载本次手动操作。逐段重读累计，重试和新增历史不刷新余额。"""
     principal = access.principal
     owner = uuid4().hex
-    scope = f'compact:{session_id}:{generation}:{turn_id}'
+    scope = f'compact:{session_id}:{history.generation}:{turn_id}'
 
     async def reserve(reader, session, row, body, estimate, basis):
-        if not row or not await _same_history(reader, session, generation, watermark, previous, basis.model_id):
+        if not row or not await _same_history(reader, session, history, basis.model_id):
             raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
         state = row.payload.get(LAB_COMPACTION_KEY)
         if state is None:
@@ -246,10 +256,10 @@ def _compaction_dispatch(access, session_id, generation, watermark, previous, tu
         async def receive(response):
             async with access.session() as db, db.begin():
                 locked = await lock_experiment_session(db, session_id)
-                if not locked or locked.conversation_generation != generation:
+                if not locked or locked.conversation_generation != history.generation:
                     raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
                 origin = await user_turn(db, session_id, turn_id)
-                active = await _same_history(db, locked, generation, watermark, previous, basis.model_id)
+                active = await _same_history(db, locked, history, basis.model_id)
                 updated, reason = settle_request(origin.payload[LAB_COMPACTION_KEY], ref, response, active)
                 if not active or reason != 'stop':
                     updated.pop('until', None)
@@ -294,8 +304,8 @@ async def compact(db, session_id, *, conversation_generation=0) -> bool:
         references.update(item['file_id'] for item in turn['tool_results'] if item.get('file_id'))
     turn_id = turns[0]['turn_id']
     digest = sha256(json.dumps([previous, turns], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    reserve, owner = _compaction_dispatch(db.access, session_id, conversation_generation, watermark, previous,
-                                   turn_id, profile, digest)
+    original = _CompactionHistory(conversation_generation, watermark, previous)
+    reserve, owner = _compaction_dispatch(db.access, session_id, original, turn_id, profile, digest)
     authorize, binding = text_binding(db.access, session_id, model, provider, generation=conversation_generation,
                                 file_ids=references, turn_id=turn_id, reply_caps=profile, compact=reserve)
     client = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
@@ -304,7 +314,7 @@ async def compact(db, session_id, *, conversation_generation=0) -> bool:
     summary = await summarize_conversation(client, previous.get('summary'), turns, max_input_tokens=caps.max_input_tokens)
     await authorize(None)
     session = await session_for(db, session_id, lock=True)
-    if not await _same_history(db, session, conversation_generation, watermark, previous, binding.model_id):
+    if not await _same_history(db, session, original, binding.model_id):
         raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
     if session.active_turn:
         raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
@@ -356,7 +366,7 @@ async def _clear_history(db, session) -> None:
                                    {'conversation_generation': session.conversation_generation})
 
 
-async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids):
+async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids, nested=None):
     model, provider, caps = await _chat_model(db, model_id)
     parts = body.text.split(maxsplit=1)
     if not parts:
@@ -379,7 +389,7 @@ async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids):
     streaming = caps.native_streaming
     profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
     authorize, basis = text_binding(db.access, session_id, model, provider, file_ids=file_ids,
-                                    turn_id=turn_id, owner=owner, reply_caps=profile)
+                                    turn_id=turn_id, owner=owner, reply_caps=profile, nested=nested)
 
     client = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
                                        configure=chat_parameters(caps, profile, streaming))
@@ -388,21 +398,26 @@ async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids):
 
 def inspection_tool(media, artifacts):
     """Let the selected model read a historical file only through its effective media capabilities."""
-    from langchain.tools import tool
+    from langchain.tools import ToolRuntime, tool
 
     @tool
-    async def inspect_artifact(file_id: str, question: str):
+    async def inspect_artifact(runtime: ToolRuntime, file_id: str, question: str):
         """Inspect visible content of a named historical output using the current chat model."""
         if file_id not in {artifact.file_id for artifact in artifacts}:
             raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
         body = LabChatCommand(request_id=media.turn_id, text=question, file_ids=[file_id])
         async with media.sessions.begin() as reader:
-            await media.require_active(reader)
+            session = await media.require_active(reader)
+            nested = ('inspect_artifact', runtime.tool_call_id)
+            row = await user_turn(reader, media.session_id, media.turn_id)
+            saved = nested_response(session, row.payload[LAB_PROGRESS_KEY], nested)
             model, content, streaming, _, _, reference_only, _, _, _ = await prepare(
                 reader, media.models.text, body, session_id=media.session_id, turn_id=media.turn_id,
-                owner=media.owner, file_ids=body.file_ids)
+                owner=media.owner, file_ids=body.file_ids, nested=nested)
         if reference_only:
             raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
+        if saved:
+            return saved['text']
         messages = [HumanMessage(content=content)]
         if streaming:
             return ''.join([chunk.text async for chunk in model.astream(messages)])

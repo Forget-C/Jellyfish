@@ -57,6 +57,7 @@ CANVAS_MEDIA_PROCESSING = 'canvas_media_processing'
 AUTO_CHECK_DISPATCH = 'canvas_auto_check'
 SUBMISSION_IN_FLIGHT = 'submission_in_flight'
 SUBMISSION_UNKNOWN = 'submission_unknown'
+RECOVERING_SIMPLIFICATION = "recovering_simplification"
 REMOTE_CANCEL_SENT = {"cancel_sending", "cancel_accepted"}
 TASK_KINDS = frozenset({
     "text_chat", "canvas_check", CANVAS_MEDIA_PROCESSING, "image_generation", "video_generation",
@@ -424,9 +425,9 @@ class TaskService:
                 Task.cancel_requested_at.is_(None),
                 or_(Task.deadline_at.is_(None), Task.deadline_at > now),
             ).values(status=TaskStatus.running, worker_instance_id=worker_id,
-                     stage=case((Task.stage == "recovering_simplification", Task.stage), else_="submitting"),
+                     stage=case((Task.stage == RECOVERING_SIMPLIFICATION, Task.stage), else_="submitting"),
                      started_at=now, deadline_at=case(
-                         (Task.stage == "recovering_simplification", Task.deadline_at),
+                         (Task.stage == RECOVERING_SIMPLIFICATION, Task.deadline_at),
                          else_=now + timedelta(seconds=timeout_seconds)), progress=0)
         )
         if result.rowcount:
@@ -1315,7 +1316,7 @@ class TaskService:
                 if current.cancel_requested_at:
                     await self.finish(current.id, cancelled=True)
                     continue
-                current.status, current.stage = TaskStatus.queued, "recovering_simplification"
+                current.status, current.stage = TaskStatus.queued, RECOVERING_SIMPLIFICATION
                 current.worker_instance_id = None
                 self._publish_status(current)
                 continue

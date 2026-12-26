@@ -167,3 +167,63 @@ async def test_pending_tool_receipt_not_resent(lab, local_agent, monkeypatch, in
         assert requests[1]['request']['model'] == 'canvas-image'
     assert progress['layers']['operation']['settled']['requests'] == (3 if inspect else 2)
     assert '迟到的回复' not in (await client.get(url + '/snapshot')).text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('reason', ['length', 'refusal', 'content_filter'])
+async def test_incomplete_tool_instruction_has_no_effect(lab, local_agent, reason):
+    client, url = lab
+    _, requests, cases, endpoint = local_agent
+    await setup(client, endpoint)
+    cases.append((tool('generate_image', prompt='rain', submit_only=True), reason))
+    body = {'request_id': 'cut', 'text': '提交图片任务'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    assert await failed(client, url, body) == ('LAB_REPLY_INCOMPLETE', [])
+    progress = await state(client, url, body)
+    assert len(requests) == len(progress['calls']) == 1
+    receipt, = progress['requests'].values()
+    assert receipt['finish_reason'] == reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('inspect', [True, False])
+@pytest.mark.parametrize('before_save', [False, True])
+async def test_takeover_after_nested_result(lab, local_agent, monkeypatch, inspect, before_save):
+    from tests.lab_interruption import interrupt_next_request
+
+    client, url = lab
+    _, requests, cases, endpoint = local_agent
+    await setup(client, endpoint, image_inputs=True)
+    if inspect:
+        file_id = await archived_image(client, url, monkeypatch)
+        call = tool('inspect_artifact', file_id=file_id, question='颜色')
+        inner = '红色'
+    else:
+        call = tool('simplify_script', script_text='天亮时雨停了。')
+        inner = json.dumps({'simplified_script_text': '雨停。', 'simplification_summary': '保留转折。'})
+
+
+    def structured(request):
+        return tool(request['tools'][0]['function']['name'], **json.loads(inner))
+
+    cases.extend([(call, 'tool_calls'), (inner, 'stop') if inspect else (structured, 'tool_calls'),
+                  ('外层答复', 'stop')])
+    resume = interrupt_next_request(client, 2, before_save=before_save)
+    body = {'request_id': 'recover', 'text': '请分析'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    await resume()
+    assert len(requests) == 2
+    await take_over(client, monkeypatch)
+    end = await wait_for_chat_event(client, url, 'recover', 'turn.completed', 'turn.failed')
+    assert end['type'] == 'turn.completed' and end['payload']['text'] == '外层答复'
+    assert len(requests) == 3
+    last = requests[-1]['request']['messages'][-1]
+    assert last['role'] == 'tool' and last['tool_call_id'] == 'rain-one'
+    if inspect:
+        assert last['content'] == inner
+    else:
+        assert json.loads(last['content']) == json.loads(inner)
+        progress = await state(client, url, body)
+        assert progress['layers']['operation']['settled']['tools'] == 1

@@ -418,12 +418,12 @@ async def test_interleaved_sessions_with_same_turn_id(lab, segments, exit_kind, 
     operations = set()
     for url, limit in [(first, 1024), (second, 512)]:
         session_id = url.rsplit('/', 1)[1]
-        state = payload(tmp_path / 'canvas.db', session_id, 'shared')['_execution_progress']
+        state = (await asyncio.to_thread(payload, tmp_path / 'canvas.db', session_id, 'shared'))['_execution_progress']
         for _ in range(100):
             if all(entry['status'] != 'reserved' for entry in state['calls'].values()):
                 break
             await asyncio.sleep(.02)
-            state = payload(tmp_path / 'canvas.db', session_id, 'shared')['_execution_progress']
+            state = (await asyncio.to_thread(payload, tmp_path / 'canvas.db', session_id, 'shared'))['_execution_progress']
         operations.add(state['operation_id'])
         request, = state['requests'].values()
         assert request['operation'] == state['operation_id'] and request['output'] == limit
@@ -445,5 +445,5 @@ async def test_interleaved_sessions_with_same_turn_id(lab, segments, exit_kind, 
     followup = requests[-1]
     assert '晴天' in str(followup) and '甲的天气' not in str(followup)
     assert followup['model'] == 'other-text' and followup['max_tokens'] == 512 and not followup.get('tools')
-    fresh = payload(tmp_path / 'canvas.db', second.rsplit('/', 1)[1], 'again')['_execution_progress']
+    fresh = (await asyncio.to_thread(payload, tmp_path / 'canvas.db', second.rsplit('/', 1)[1], 'again'))['_execution_progress']
     assert fresh['operation_id'] not in operations and fresh['layers']['operation']['settled']['requests'] == 1

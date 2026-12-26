@@ -14,7 +14,13 @@ DeliveryFailure = Literal["unsent", "unknown", "partial", "sent", "failed", "rat
 
 @dataclass(frozen=True, slots=True)
 class ModelProviderConfig:
-    """绑定适配器所用的服务地址和凭据。"""
+    """绑定适配器所用的服务地址、凭据和逐次发送授权。
+
+    authorize 接收最终请求体，抛错时禁止发送。返回 None 表示只校验资格，
+    返回异步回执函数表示本次已预占，禁止自动重试，须交回响应或投递状态。
+    仅能证明请求未发出时报告 unsent，无法判定是否送达时报告 unknown。
+    结算失败或状态未知须保留待核实调用，不得自行重发。
+    """
 
     provider: str
     api_key: str = field(repr=False)

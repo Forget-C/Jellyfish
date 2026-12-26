@@ -44,11 +44,16 @@ router = APIRouter()
     response_model=ApiResponse[TaskCreatedRead],
     status_code=status.HTTP_201_CREATED,
     operation_id="retry_chapter_simplification_task",
+    responses={409: {"description": "重试条件不满足。原执行依据缺失或外发尚未核实时，请勿重复提交。"}},
 )
 async def retry_chapter_simplification_task(
     chapter_id: str, task_id: str, body: TaskRetryRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskCreatedRead]:
-    """沿用原先受理的章节精简输入创建新任务。"""
+    """沿用原先受理的章节精简输入创建新任务。
+
+    409 task_retry_basis_unavailable 表示原执行依据不可用，请核对当前原文后另行发起。
+    409 dispatch_pending 表示仍有外发未核实，请先查询原任务并等待确认，避免重复计费。
+    """
     return created_response(await chapter_tasks.retry_chapter_simplification_task(db, chapter_id, task_id, body))
 
 

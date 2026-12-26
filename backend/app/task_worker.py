@@ -100,7 +100,7 @@ from app.services.studio.experiment_messages import ExperimentMessageDraft, appe
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD, TextChatOutput
 from app.services.task_text import public_text_batches
 from app.services.task_service import (
-    REMOTE_CANCEL_SENT,
+    RECOVERING_SIMPLIFICATION, REMOTE_CANCEL_SENT,
     CANVAS_MEDIA_PROCESSING, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, WAITING_TASK_STAGES, TaskService, utcnow,
 )
 
@@ -382,7 +382,7 @@ class TaskWorker:
                     async with self.sessions() as db:
                         source_admission(task, db.access.principal)
                 if task.kind not in MEDIA_KINDS:
-                    if task.kind == "script_simplify" and task.stage == "recovering_simplification":
+                    if task.kind == "script_simplify" and task.stage == RECOVERING_SIMPLIFICATION:
                         await self._recover_simplification(task)
                     elif task.kind == CANVAS_MEDIA_PROCESSING:
                         from app.services.generation_canvas.media_processing import execute_processing

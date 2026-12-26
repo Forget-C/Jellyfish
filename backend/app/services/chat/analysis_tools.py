@@ -8,10 +8,11 @@ from fastapi import HTTPException
 from langchain.tools import ToolRuntime, tool
 from pydantic import ValidationError
 
+from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
 from app.models.llm import ModelCategoryKey
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.services.chat.artifact_revisions import user_turn
-from app.services.chat.lab_access import admit_task_tool, authorize_reply, chat_parameters, text_binding
+from app.services.chat.lab_access import admit_task_tool, authorize_reply, chat_parameters, text_binding, nested_response
 from app.services.llm.execution_ledger import execute_turn_tool
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.studio.experiment_messages import LAB_PROGRESS_KEY
@@ -32,7 +33,7 @@ def laboratory_analysis_tools(turn):
     """Only this scenario authorizes simplification of the text provided to the tool."""
 
     @tool
-    async def simplify_script(script_text: str) -> dict:
+    async def simplify_script(runtime: ToolRuntime, script_text: str) -> dict:
         """Condense the supplied text now. Use when the user needs a result in this reply."""
         inputs = _input(script_text)
         async with turn.sessions.begin() as db:
@@ -43,13 +44,22 @@ def laboratory_analysis_tools(turn):
             caps = effective_chat_capabilities(model, provider, profile)
             if not (caps.non_streaming and caps.tool_results):
                 raise HTTPException(422, 'ASSISTANT_TEXT_CAPABILITY_REQUIRED')
+            nested = ('simplify_script', runtime.tool_call_id)
             authorize, basis = text_binding(db.access, turn.session_id, model, provider, turn_id=turn.turn_id,
-                                            owner=turn.owner, file_ids=turn.references, reply_caps=profile, nested=True)
+                                            owner=turn.owner, file_ids=turn.references, reply_caps=profile, nested=nested)
             llm = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
                                              configure=chat_parameters(caps, profile, False))
             row = await user_turn(db, turn.session_id, turn.turn_id)
             state = row.payload[LAB_PROGRESS_KEY]
             decision = authorize_reply(db.access.principal, state, session, turn.turn_id, turn.owner, basis, profile)
+            if saved := nested_response(session, state, nested):
+                raw = saved['text']
+                if saved['calls']:
+                    call, = saved['calls']
+                    if call['function']['name'] != SCRIPT_SIMPLIFICATION.output_type.__name__:
+                        raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
+                    raw = call['function']['arguments']
+                return ScriptSimplifierAgent(llm).format_output(raw).model_dump(mode='json')
             progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='inference')
             row.payload = {**row.payload, LAB_PROGRESS_KEY: progress}
         result = await asyncio.to_thread(SCRIPT_SIMPLIFICATION.invoke, llm, inputs.model_dump(mode='json'))

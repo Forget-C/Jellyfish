@@ -41,7 +41,7 @@ def text_authorization(access, session_id, model, provider, *, kind='chat', file
 
 
 def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(),
-                 generation=None, turn_id=None, owner=None, reply_caps=None, compact=None, nested=False):
+                 generation=None, turn_id=None, owner=None, reply_caps=None, compact=None, nested=None):
     """同一次解析提供外发核验和不含凭据的可持久化依据。"""
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
@@ -127,6 +127,15 @@ def reply_decision(principal, progress, owner, supports_tools):
     return decision
 
 
+def nested_response(session, progress, nested):
+    """只复用当前轮次相同工具、相同指令已成功结算的模型回包。"""
+    tool, identity = nested
+    saved = session.chat_execution.get('nested', {}).get(identity)
+    if saved and (saved['tool'] != tool or progress['calls'][saved['call_id']]['status'] != 'success'):
+        raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
+    return saved
+
+
 def reply_receipt(access, session_id, turn_id, ref, *, nested):
     """外部等待结束后才重取会话锁。迟到用量仅结算原调用。"""
     async def receive(response):
@@ -145,7 +154,17 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested):
                       and (session.chat_execution or {}).get('owner') == ref.owner)
             state, reason = settle_request(row.payload[LAB_PROGRESS_KEY], ref, response, active)
             row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
-            if active and not nested and reason == 'stop':
+            if active and nested and reason in ('stop', 'tool_calls'):
+                # 工具尚未完成业务校验。原始回包随结算保存，避免接管时再次推理。
+                tool, identity = nested
+                execution = session.chat_execution
+                choice = response.choices[0]
+                session.chat_execution = {**execution, 'nested': {
+                    **execution.get('nested', {}), identity: {
+                        'tool': tool, 'call_id': ref.call_id, 'text': choice.text, 'calls': choice.tool_calls,
+                    },
+                }}
+            elif active and reason == 'stop':
                 # 与原调用结算同事务保存，最终消息和事件成功写入时一起清除。
                 session.chat_execution = {**session.chat_execution, 'received': {
                     'call_id': ref.call_id, 'text': response.choices[0].text,

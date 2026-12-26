@@ -1,6 +1,7 @@
 """受控 V2。仅在 workload 的独立 SQLite 观察已提交的调用预占与结算。"""
 
 from contextlib import closing
+from functools import partial
 from hashlib import sha256
 import json
 import sqlite3
@@ -38,6 +39,13 @@ def payload(database, session, index):
         return json.loads(row[0])
 
 
+def profile(database, **limits):
+    with closing(sqlite3.connect(database)) as db:
+        caps = {'native_streaming': {'declaration': 'unsupported'}, **limits}
+        db.execute("UPDATE models SET capability_profile=?", (json.dumps(caps),))
+        db.commit()
+
+
 @pytest.mark.parametrize('segments', [1, 3])
 def test_compaction_usage(segments):
     observations, usage, cases = [], {}, []
@@ -48,17 +56,8 @@ def test_compaction_usage(segments):
         usage.update([{'prompt_tokens': 110, 'completion_tokens': 12}, {'completion_tokens': 11}, {}][len(observations)-1])
         return '尚需决定蓝色'
 
-    def handler(receipts, scenario):
-        return provider(receipts, scenario, usage=usage)
-
-    with workload(iter(cases), provider_handler=handler) as (client, database, receipts, _):
-        def profile(**limits):
-            with closing(sqlite3.connect(database)) as db:
-                caps = {'native_streaming': {'declaration': 'unsupported'}, **limits}
-                db.execute("UPDATE models SET capability_profile=?", (json.dumps(caps),))
-                db.commit()
-
-        profile()
+    with workload(iter(cases), provider_handler=partial(provider, usage=usage)) as (client, database, receipts, _):
+        profile(database)
         base = '/api/v1/studio'
         def create():
             return client.post(base + '/experiment-sessions', json={'lab_type': 'chat'}).json()['data']['id']
@@ -73,7 +72,7 @@ def test_compaction_usage(segments):
             cases.append(('答复' + text, 'stop'))
             ask(client, url, i, text)
         if segments > 1:
-            profile(max_input_tokens=560)
+            profile(database, max_input_tokens=560)
         cases.extend([(record, 'stop')] * segments)
         result = client.post(url + '/compact')
         assert result.json()['data'] is True, result.text
@@ -102,7 +101,7 @@ def test_compaction_usage(segments):
         assert total['requests'] == segments
         assert total['input'] == 110 + sum(o['layers']['operation']['reserved']['input'] for o in observations[1:])
         assert total['output'] == (12 if segments == 1 else 23 + len('尚需决定蓝色'.encode()))
-        profile()
+        profile(database)
         cases.append(('请确认颜色', 'stop'))
         ask(client, url, 10, '下一步')
         request = receipts[-1]['request']
@@ -124,17 +123,8 @@ def test_compaction_failure_preserves_history(fault):
 
     usage = {}
 
-    def handler(receipts, scenario):
-        return provider(receipts, scenario, usage=usage)
-
-    with workload(iter(cases), provider_handler=handler) as (client, database, receipts, _):
-        def profile(**limits):
-            with closing(sqlite3.connect(database)) as db:
-                caps = {'native_streaming': {'declaration': 'unsupported'}, **limits}
-                db.execute("UPDATE models SET capability_profile=?", (json.dumps(caps),))
-                db.commit()
-
-        profile()
+    with workload(iter(cases), provider_handler=partial(provider, usage=usage)) as (client, database, receipts, _):
+        profile(database)
         base = '/api/v1/studio'
         session = client.post(base + '/experiment-sessions', json={'lab_type': 'chat'}).json()['data']['id']
         url = base + '/chat/sessions/chat/' + session
@@ -143,7 +133,7 @@ def test_compaction_failure_preserves_history(fault):
             cases.append(('答复' + text, 'stop'))
             ask(client, url, i, text)
         before = client.get(url + '/snapshot').json()['data']['history']
-        profile(max_input_tokens=560)
+        profile(database, max_input_tokens=560)
         if fault == 'budget':
             # 16 次主动重试，每次实报用满获准输出。第 17 次不应送达。
             usage['completion_tokens'] = 65536
@@ -178,7 +168,7 @@ def test_compaction_failure_preserves_history(fault):
             current.pop('updated_at', None)
             original.pop('updated_at', None)
         assert after == before
-        profile()
+        profile(database)
         cases.append(('请确认颜色', 'stop'))
         ask(client, url, 10, '下一步')
         request = str(receipts[-1]['request'])

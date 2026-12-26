@@ -173,7 +173,7 @@ def _finish_reason(response):
     if len(response.choices) != 1:
         return "invalid_response"
     choice = response.choices[0]
-    if choice.tool_calls:
+    if choice.tool_calls and choice.finish_reason in ("stop", "tool_calls"):
         return "tool_calls"
     return choice.finish_reason or "incomplete"
 
