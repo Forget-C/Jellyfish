@@ -65,16 +65,8 @@ async def verify_turn_member(access, session_id, turn_id, owner):
                 raise
 
 
-def text_authorization(access, session_id, model, provider, *, kind='chat', file_ids=(),
-                       generation=None, turn_id=None, owner=None):
-    """冻结实际选定的模型，工具线程的异步数据库检查仍在原事件循环进行。"""
-    authorize, _ = text_binding(access, session_id, model, provider, kind=kind, file_ids=file_ids,
-                                generation=generation, turn_id=turn_id, owner=owner)
-    return authorize
-
-
 def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(),
-                 generation=None, turn_id=None, owner=None, reply_caps=None, compact=None, nested=None):
+                 generation=None, turn_id=None, owner=None, reply_caps=None, compact=None, nested=None, trial=None):
     """同一次解析提供外发核验和不含凭据的可持久化依据。"""
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
@@ -83,7 +75,7 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
         await verify_turn_member(access, session_id, turn_id, owner)
         async with access.session() as reader:
             dispatch = body is not None and reply_caps is not None
-            if dispatch:
+            if dispatch or trial:
                 await lock_experiment_session(reader, session_id)
             session = await require_experiment(reader, session_id, kind)
             if generation is not None and session.conversation_generation != generation:
@@ -100,6 +92,8 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
             if file_ids and set(await resolve_assistant_media(reader, None, list(file_ids))) != set(file_ids):
                 raise HTTPException(403, 'LAB_ATTACHMENT_UNAVAILABLE')
 
+            if trial:
+                return await trial(reader, body, basis)
             if dispatch:
                 row = await user_turn(reader, session_id, turn_id)
                 estimate = None

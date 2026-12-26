@@ -178,8 +178,9 @@ async def build_laboratory_chat(
         raise HTTPException(422, "Model does not support non-streaming text")
     timeout = params.get("timeout", params.get("request_timeout", 30.0))
     try:
+        authorize = authorization_factory(model, provider, effective, profile, params)
         return bind_text_provider(
-            ModelProviderConfig(provider_key, params["api_key"], params.get("base_url"), authorization_factory(model, provider)),
+            ModelProviderConfig(provider_key, params["api_key"], params.get("base_url"), authorize),
             model.name, params, client_factory=lambda: httpx.AsyncClient(timeout=timeout),
         )
     except ModelProviderConfigurationError as exc:
