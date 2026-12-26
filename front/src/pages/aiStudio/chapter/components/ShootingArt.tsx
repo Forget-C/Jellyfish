@@ -19,7 +19,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
   plan?: PlanRead | null
   busy: boolean
   changed: boolean
-  start: (target: string, requestId: string, redo: boolean, options: { coordinateFrom?: string; artPlace?: string; camera?: boolean; performance?: boolean; suggestion?: string }) =>
+  start: (target: string, requestId: string, redo: boolean, options: { revealCheck?: boolean; coordinateFrom?: string; artPlace?: string; camera?: boolean; performance?: boolean; suggestion?: string }) =>
     Promise<{ taskId: string; revision: number } | null | undefined>
   adopt: (direction: PlanDirection, taskId?: string) => Promise<boolean>
   reportRisk: (value: boolean) => void
@@ -33,6 +33,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   const [running, setRunning] = useState(false)
   const [blocked, setBlocked] = useState<{ taskId: string; suggestion: string; problem: string }>()
+  const [reveal, setReveal] = useState<{ conflict: string; risk: string; hint: string; reference: string; impact: string }>()
   const [review, setReview] = useState<{ staging: string; director: string; impact: string; alternative: string; recommendation: string; excerpt: string; problem: string }>()
   const [candidate, setCandidate] = useState<{ taskId: string; revision: number; text: string; alternatives?: string[] }>()
   const busy = saving || running
@@ -70,6 +71,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
     if (dirty && !window.confirm((acting ? t('放弃此人未采用的表演决定？') : camera ? t('放弃本场未采用的摄影方向？') : t('放弃本场未采用的美术决定？')))) return
     setRequestId(crypto.randomUUID())
     setCandidate(undefined)
+    setReveal(undefined)
     setReview(undefined)
     setBlocked(undefined)
     if (!key) advice.reset()
@@ -99,14 +101,15 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
     return () => { active = false }
   }, [needPlaces, projectId, t])
   const selected = places.find(row => row.id === place)
-  const generate = async (coordinateFrom?: string) => {
+  const generate = async (coordinateFrom?: string, revealCheck = false) => {
     setRunning(true)
+    setReveal(undefined)
     if (!coordinateFrom) {
       setBlocked(undefined)
       setNotice('')
     }
     try {
-      const job = await start(target, requestId, !!current, { ...(acting ? { performance: true } : camera ? { camera: true, coordinateFrom } : { artPlace: place }), suggestion: advice.text })
+      const job = await start(target, requestId, !!current, { ...(acting ? { performance: true } : camera ? { camera: true, coordinateFrom, revealCheck } : { artPlace: place }), suggestion: advice.text })
       if (!job) throw new Error((acting ? t('启动表演任务失败') : camera ? t('启动摄影任务失败') : t('启动美术任务失败')))
       advice.remember()
       for (;;) {
@@ -118,13 +121,14 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
         }
         setRequestId(crypto.randomUUID())
         if (data.status === 'succeeded') {
-          setBlocked(camera && !coordinateFrom && data.result?.status === 'blocked' &&
+          setReveal(data.result?.reveal)
+          setBlocked(camera && !revealCheck && !coordinateFrom && data.result?.status === 'blocked' &&
             scene?.items.some(item => direction?.blocking?.[item.id]) ? { taskId: job.taskId, suggestion: advice.text, problem: data.result.text } : undefined)
           setReview(data.result?.review ? { ...data.result.review, excerpt: data.result.excerpt, problem: blocked?.problem } : undefined)
         }
         if (data.status !== 'succeeded') setNotice(data.error || (acting ? t('表演任务未完成') : camera ? t('摄影任务未完成') : t('美术任务未完成')))
         else if (data.result?.status === 'candidate' && data.result.target === target) {
-          if (!coordinateFrom) setText(data.result.text)
+          if (!coordinateFrom && !revealCheck) setText(data.result.text)
           setCandidate({ ...job, text: data.result.text, alternatives: data.result.alternatives })
           reportRisk(true)
           setNotice((acting ? t('表演候选待核对') : camera ? t('摄影候选待核对') : t('美术候选待核对')))
@@ -146,6 +150,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
     if (await adopt({ statement: '', decisions: {}, ...direction, ...next }, text === candidate?.text ? candidate.taskId : undefined)) {
       reportRisk(false)
       setCandidate(undefined)
+      setReveal(undefined)
       setReview(undefined)
       setBlocked(undefined)
       advice.reset()
@@ -184,14 +189,27 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
       {selected?.description && <span>{selected.description}</span>}
       {camera && <span>{[ratio, plan?.requirements?.cinematography_requirements].filter(Boolean).join(' · ')}</span>}
       <Input.TextArea aria-label={acting ? t('本场表演决定') : camera ? t('本场摄影方向') : t('本场美术决定')} value={text} autoSize={{ minRows: 3, maxRows: 10 }}
-        readOnly={!!review} placeholder={acting ? t('写下人物当时所知、目标、阻碍和临场反应') : camera ? t('写下构图、机位、运动、焦点、光影和限制') : t('写下陈设、材质、光源位置、本场变化和待核实项')} disabled={busy}
+        readOnly={!!review || !!reveal} placeholder={acting ? t('写下人物当时所知、目标、阻碍和临场反应') : camera ? t('写下构图、机位、运动、焦点、光影和限制') : t('写下陈设、材质、光源位置、本场变化和待核实项')} disabled={busy}
         onChange={e => { setText(e.target.value); reportRisk(e.target.value !== (current?.text ?? '') || place !== originalPlace) }} />
-      {(camera || acting ? !dirty : !current && !text) && !candidate && !review && <>
+      {(camera || acting ? !dirty : !current && !text) && !candidate && !review && !reveal && <>
         <p>{acting ? t('只查本场剧本、导演决定、表演要求、节奏和已采用的美术与共享空间文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成媒体。') : camera ? t('只查本场剧本、导演决定、画幅与摄影要求、风格、对象及已采用的美术、走位与共享空间文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成图片或视频。') : t('只查本场剧本、导演决定、方案风格、制作对象和选定场所文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成图片或视频。')}</p>
         {advice.field}
         <Button loading={running} disabled={busy || changed || !active || (!!place && !selected)}
           onClick={() => void generate()}>{acting ? current ? t('授权重做人物表演') : t('授权生成人物表演') : camera ? current ? t('授权重做本场摄影') : t('授权生成本场摄影') : t('授权生成本场美术')}</Button>
+        {camera && <>
+          <p>{t('核对揭示时另读本场声音、剪辑和参考用途文字，不发送图片。只可采用摄影调整。')}</p>
+          <Button disabled={busy || changed || !active} loading={running}
+            onClick={() => void generate(undefined, true)}>{t('授权跨专业揭示核对')}</Button>
+        </>}
       </>}
+      {reveal && <div style={{ overflowWrap: 'anywhere' }}>
+        <strong>{t('仅核对计划，实际效果未知')}</strong>
+        <p>{t('明确冲突')} · {reveal.conflict}</p>
+        <p>{t('潜在风险')} · {reveal.risk}</p>
+        <p>{t('有意暗示')} · {reveal.hint}</p>
+        <p>{t('参考用途')} · {reveal.reference}</p>
+        <p>{t('影响')} · {reveal.impact}</p>
+      </div>}
       {blocked && !dirty && blocked.suggestion === advice.text && <>
         <p>{t('仅核对本场冲突、已试办法和有效依据。追加最多两次文本请求，费用未知。')}</p>
         <Button disabled={busy || changed || !active} loading={running}
@@ -206,6 +224,8 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
         <p>{t('其他办法')} · {review.alternative}</p>
         <p>{t('推荐')} · {review.recommendation}</p>
         <p>{t('仅可采用本场摄影。剧情、揭示、演员、人工决定与额外费用需另行确认。')}</p>
+      </div>}
+      {(review || reveal) && <div style={{ overflowWrap: 'anywhere' }}>
         {candidate && <TextComparison compact title={t('摄影取舍')} beforeLabel={t('当前')} afterLabel={t('候选')}
           state={{ before: current?.text ?? '', after: candidate.text }} />}
         <Space wrap>
@@ -217,7 +237,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
       {notice && <span role="status">{stale ? t('依据已变化，仅可比较') : notice}</span>}
       <Space wrap>
         <Button disabled={busy} onClick={() => choose('')}>{t('取消编辑')}</Button>
-        <Button type="primary" disabled={busy || stale || (!!review && !dirty) || ((camera || acting) && changed) || (!dirty && !ratioChanged(target)) || !text.trim() || !active || (!!place && !selected)}
+        <Button type="primary" disabled={busy || stale || ((!!review || !!reveal) && !dirty) || ((camera || acting) && changed) || (!dirty && !ratioChanged(target)) || !text.trim() || !active || (!!place && !selected)}
           onClick={() => void submit()}>{acting ? t('采用表演决定') : camera ? t('采用摄影方向') : t('采用美术决定')}</Button>
       </Space>
     </Space>}

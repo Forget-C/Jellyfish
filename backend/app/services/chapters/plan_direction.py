@@ -25,6 +25,7 @@ class DirectionRequest(BaseModel):
     coordinate_from: str | None = Field(None, min_length=1, max_length=64, description="另授权调度与导演核对本场受阻的摄影任务，只可提出摄影候选")
     collaboration: Literal["combined", "split"] | None = Field(None, description="以本条所属场次补缺美术、摄影及本条声音")
     sound: bool = Field(False, description='仅为指定剧本条目生成声音候选')
+    reveal_check: bool = Field(False, description="摄影单项另授权核对本场声音、剪辑和参考用途文字，不发送图片")
     camera: bool = Field(False, description="为指定场次单独生成摄影方向")
     art_place: str | None = Field(None, max_length=64, description='美术任务传项目场所编号或空串表示仅用文字，与摄影、声音和表演互斥')
     suggestion: str = Field(default='', max_length=2000, description='只指导本次所选专业和位置的判断')
@@ -162,7 +163,7 @@ async def adopted_space(db, project_id, direction, target):
     return None
 
 
-async def requested_scope(db, project_id, plan, target, redo, art_place, suggestion, *, camera=False, sound=False, performance=False, blocking=False, editing=False):
+async def requested_scope(db, project_id, plan, target, redo, art_place, suggestion, *, reveal_check=False, camera=False, sound=False, performance=False, blocking=False, editing=False):
     """按专业限制外发内容。声音只读所选条目、导演决定和相关要求。"""
     scope = direction_scope(plan, target, redo, art=art_place is not None, camera=camera, sound=sound, performance=performance, blocking=blocking, editing=editing)
     scope.suggestion = suggestion
@@ -189,8 +190,10 @@ async def requested_scope(db, project_id, plan, target, redo, art_place, suggest
         uses = [row.model_dump(mode="json", exclude_defaults=True) for row in obj.uses if row.scene_id == target]
         if uses:
             objects.append(dict(id=obj.id, name=obj.name, source=obj.source, uses=uses))
-    # 美术和摄影任务仅收到文字制作安排。方案参考图及其用途没有外发授权。
+    # 仅在单独核对揭示时授权读取用途文字，始终排除参考文件。
     fields = {'scene_id', 'object_id', 'purposes', 'total', 'members', 'relations', 'look_id', 'variation', 'choice'}
+    if reveal_check:
+        fields.add('reference_note')
     designs = [{key: value for key, value in row.items() if key in fields}
                for row in plan.object_designs or [] if row['scene_id'] == target]
     look_ids = {row.get('look_id') for row in designs}
@@ -201,6 +204,11 @@ async def requested_scope(db, project_id, plan, target, redo, art_place, suggest
         scope.camera = dict(objects=objects, designs=designs, looks=looks,
                             environment=direction.get('art', {}).get(target, {}).get('text'),
                             previous=direction.get('camera', {}).get(target))
+        if reveal_check:
+            sounds = direction.get('sound', {})
+            scope.camera['reveal'] = dict(
+                sound={item['id']: sounds[item['id']] for item in scope.scenes[0]['items'] if item['id'] in sounds},
+                editing=direction.get('editing', {}).get(target))
         # 只读投影当前场的已采用走位。反向观察不改变人物编号、位置或行动。
         moves = direction.get('blocking', {})
         adopted = {item['id']: moves[item['id']] for item in scope.scenes[0]['items'] if item['id'] in moves}
@@ -305,13 +313,15 @@ async def submit_direction(db, chapter, plan_id, body):
     require_editor(db, plan, body.edit_token)
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
+    if body.reveal_check and (not body.camera or body.coordinate_from):
+        raise HTTPException(422, '揭示核对只适用于单项摄影')
     if body.collaboration:
         if any((body.blocking, body.editing, body.performance, body.camera, body.sound, body.art_place is not None, body.redo, body.suggestion)):
             raise HTTPException(422, '协作任务不可混合单项授权')
         scope = await collaboration_scope(db, chapter.project_id, plan, body.target, body.collaboration == 'split')
     else:
         scope = await requested_scope(db, chapter.project_id, plan, body.target, body.redo, body.art_place,
-                                      body.suggestion, camera=body.camera, sound=body.sound, performance=body.performance, blocking=body.blocking, editing=body.editing)
+                                      body.suggestion, reveal_check=body.reveal_check, camera=body.camera, sound=body.sound, performance=body.performance, blocking=body.blocking, editing=body.editing)
     if body.coordinate_from:
         await _coordinate(db, chapter, plan, scope, body.coordinate_from)
     await _require_independent(db, plan.id, scope)
@@ -324,7 +334,7 @@ async def submit_direction(db, chapter, plan_id, body):
         metadata.update(place_id=body.art_place, place_version=place_version(scope.art['place']))
     return await create_one_shot_task(
         db, **request, inputs=scope, project_id=chapter.project_id, reject_active=False,
-        title='专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
+        title='跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
 
 
 async def verify_direction(db, project_id, plan_id, metadata, *, recording_result=False):
@@ -373,6 +383,7 @@ async def check_choice(db, chapter, plan, task_id, direction, exclude_story_chan
         return
     art_place = (scope.art['place'] or {}).get('id', '') if scope.art else None
     actual = await requested_scope(db, chapter.project_id, plan, target, scope.redo, art_place, scope.suggestion,
+                                   reveal_check='reveal' in (scope.camera or {}),
                                    camera=bool(scope.camera), sound=scope.sound, performance=bool(scope.performance), blocking=bool(scope.blocking), editing=scope.editing)
     # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
     actual.problem = scope.problem
