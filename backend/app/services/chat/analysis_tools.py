@@ -17,7 +17,7 @@ from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.lab_operations import load_reply, save_reply
 from app.services.chat.turn_recovery import record_acceptance
-from app.services.chat.lab_access import admit_task_tool, authorize_reply, chat_parameters, text_binding, nested_response, reply_reservation
+from app.services.chat.lab_access import NestedCall, admit_turn_tool, authorize_reply, chat_parameters, text_binding, nested_response, reply_reservation
 from app.services.llm.execution_ledger import execute_turn_tool
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
@@ -54,10 +54,26 @@ def _simplify(llm, inputs):
 def laboratory_analysis_tools(turn, user_sources):
     """Only this scenario authorizes simplification of the text provided to the tool."""
 
-    @tool
-    async def simplify_script(runtime: ToolRuntime, script_text: str) -> dict:
-        """Condense the supplied text now. Use when the user needs a result in this reply."""
+    def authorized_input(script_text, previous_reference):
         inputs = _input(script_text)
+        # 只核对本轮可用的用户原文。摘要、模型回答和工具输出不能自行授权新任务。
+        source = script_text.replace('\r\n', '\n')
+        current, previous = user_sources
+        if previous_reference is not None:
+            if (not previous_reference.strip() or previous_reference not in current
+                    or not previous or source != previous.replace('\r\n', '\n')):
+                raise HTTPException(422, '请核对上一轮原文或重新提供需要精简的原文')
+        elif source not in current.replace('\r\n', '\n'):
+            raise HTTPException(422, '请提供需要精简的原文')
+        return inputs
+
+    @tool
+    async def simplify_script(runtime: ToolRuntime, script_text: str, previous_reference: str | None = None) -> dict:
+        """Condense the supplied text now. Use when the user needs a result in this reply.
+
+        For the complete previous user text, quote the current request’s explicit reference in previous_reference.
+        """
+        inputs = authorized_input(script_text, previous_reference)
         async with turn.sessions.begin() as db:
             session = await turn.require_active(db)
             model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=turn.models.text)
@@ -66,7 +82,7 @@ def laboratory_analysis_tools(turn, user_sources):
             caps = effective_chat_capabilities(model, provider, profile)
             if not (caps.non_streaming and caps.tool_results):
                 raise HTTPException(422, 'ASSISTANT_TEXT_CAPABILITY_REQUIRED')
-            nested = ('simplify_script', runtime.tool_call_id)
+            nested = NestedCall(tool='simplify_script', identity=runtime.tool_call_id)
             authorize, basis = text_binding(db.access, turn.session_id, model, provider, turn_id=turn.turn_id,
                                             owner=turn.owner, file_ids=turn.references, reply_caps=profile, nested=nested)
             llm = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
@@ -112,16 +128,7 @@ def laboratory_analysis_tools(turn, user_sources):
         Only if the user explicitly refers to the previous user message, copy that reference verbatim
         from this request into previous_reference and supply the complete previous text. Ask if unclear.
         """
-        inputs = _input(script_text)
-        # 只核对本轮可用的用户原文。摘要、模型回答和工具输出不能自行授权新任务。
-        source = script_text.replace('\r\n', '\n')
-        current, previous = user_sources
-        if previous_reference is not None:
-            if (not previous_reference.strip() or previous_reference not in current
-                    or not previous or source != previous.replace('\r\n', '\n')):
-                raise HTTPException(422, '请核对上一轮原文或重新提供需要后台精简的原文')
-        elif source not in current.replace('\r\n', '\n'):
-            raise HTTPException(422, '请提供需要后台精简的原文')
+        inputs = authorized_input(script_text, previous_reference)
         call_id = runtime.tool_call_id
         key = sha256(json.dumps([turn.turn_id, call_id]).encode()).hexdigest()
         async with turn.sessions.begin() as db:
@@ -136,7 +143,7 @@ def laboratory_analysis_tools(turn, user_sources):
                 if not replay or not accepted or replay.task_id != accepted['task_id']:
                     raise HTTPException(409, 'LAB_CHECKPOINT_CONFLICT')
                 return {**accepted['receipt'], 'operation': operation}
-            await admit_task_tool(db, session, turn)
+            await admit_turn_tool(db, session, turn, value='effect')
             receipt = await create_one_shot_task(
                 db, operation=SCRIPT_SIMPLIFICATION, request_id=key, inputs=inputs,
                 target_type='experiment_session', target_id=turn.session_id, project_id=None,

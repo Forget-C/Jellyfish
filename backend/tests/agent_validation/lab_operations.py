@@ -34,8 +34,14 @@ def test_linked_turn_keeps_the_original_total_and_its_own_consumption():
         send({'request_id': '1', 'text': '继续'})
         ordinary = payload(database, session, 1)['_execution_progress']
         assert ordinary['operation_id'] != first['operation_id']
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("""UPDATE experiment_messages SET payload=json_set(payload,
+                       '$._execution_progress.layers.operation.limits.requests', 2)
+                       WHERE role='user' AND json_extract(payload,'$.turn_id')='0'""")
+            db.commit()
         linked = {**original, 'request_id': '2', 'operation_link': {'turn_id': '0', 'intent': 'continue'}}
         linked_receipt = send(linked)
+        assert '最后一次' in str(receipts[-1]['request']['messages'])
         state = payload(database, session, 2)['_execution_progress']
         assert any(message.get('role') == 'assistant' and message.get('content') == '雨'
                    for message in receipts[-1]['request']['messages'])

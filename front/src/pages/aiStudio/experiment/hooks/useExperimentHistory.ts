@@ -93,6 +93,7 @@ export function useExperimentHistory(
   const pagingVersionRef = useRef(0)
   const historySessionIdRef = useRef(sessionId)
   const historyPageRef = useRef(1)
+  const pendingPageRef = useRef<number>()
   const currentSessionIdRef = useRef(sessionId)
   currentSessionIdRef.current = sessionId
 
@@ -177,7 +178,7 @@ export function useExperimentHistory(
       setActiveTurnIds(response.meta?.activeTurnIds ?? undefined)
       const adopted = adoptedMessagesBySession.get(sessionId) ?? []
       // 刷新第一页时保留已分页读取的更早消息，避免读者失去当前位置。
-      const preserveEarlier = items.length === pageSize && historyPageRef.current > 1
+      const preserveEarlier = items.length === pageSize && (historyPageRef.current > 1 || pendingPageRef.current === pagingVersionRef.current)
       const earliest = preserveEarlier ? Math.min(...items.map((item) => item.sequence)) : undefined
       setMessages((current) => mergeExperimentMessages(
         earliest === undefined ? [] : current.filter((item) => item.sequence < earliest),
@@ -206,6 +207,7 @@ export function useExperimentHistory(
     const nextPage = historyPage + 1
     // 重连会刷新第一页，仅切换或清空会话才作废在途的历史分页。
     const requestVersion = pagingVersionRef.current
+    pendingPageRef.current = requestVersion
     setLoadingMore(true)
     setErrorOnLoadMore(false)
     setError(null)
@@ -224,7 +226,10 @@ export function useExperimentHistory(
       setErrorOnLoadMore(true)
       setError(reason instanceof Error ? reason : new Error(uiText("加载更早实验室历史失败")))
     } finally {
-      if (sessionId === currentSessionIdRef.current && requestVersion === pagingVersionRef.current) setLoadingMore(false)
+      if (sessionId === currentSessionIdRef.current && requestVersion === pagingVersionRef.current) {
+        pendingPageRef.current = undefined
+        setLoadingMore(false)
+      }
     }
   }, [uiText, hasMoreHistory, historyPage, loading, loadingMore, pageSize, requestPage, sessionId])
 

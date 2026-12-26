@@ -1,7 +1,7 @@
 """实验室短事务在每次实际发送前按原受理身份重查模型、会话及文件。"""
 
 import asyncio
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -107,6 +107,14 @@ async def verify_turn_member(access, session_id, turn_id, owner):
                 raise
 
 
+@dataclass(frozen=True, kw_only=True)
+class NestedCall:
+    """调用名和模型给出的调用编号共同绑定一次内层推理。"""
+
+    tool: str
+    identity: str
+
+
 class LastRequest(Exception):
     """主请求已用尽。将独立受理结果和未决范围交回原轮次。"""
 
@@ -117,27 +125,28 @@ class LastRequest(Exception):
         super().__init__(notice)
 
 
-async def last_batch(db, session, turn, reply, *, reviewing=False):
+async def remaining_requests(db, session, turn, reply, *, reviewing=False):
     """只读核对是否还能继续主推理。接管时须先重放既有步骤。"""
     row = await user_turn(db, session.id, turn.turn_id)
     state, _ = await load_reply(db, session, row)
     decision = authorize_reply(db.access.principal, state, session, turn.turn_id, turn.owner,
                                reply.basis, reply.capabilities)
     ledger, facts = turn_tool_ledger(state, decision, turn.owner, value='effect')
-    if ExecutionRules(decision, ledger).check({'requests': 1}).reason != 'exhausted':
-        if reviewing:
+    capacity = ExecutionRules(decision, ledger).check({'requests': 1})
+    if capacity.reason != 'exhausted':
+        if reviewing and session.chat_execution['steps']:
             check_batch_progress(state, row.payload.get(LAB_TOOL_RESULTS_KEY, {}), session.chat_execution['steps'])
-        return False
+        return min(check.remaining for check in capacity.checks.values())
     if not reviewing:
-        return True
+        return 0
     execution = session.chat_execution
     cards = list(await db.scalars(select(ExperimentMessage).where(
         ExperimentMessage.session_id == session.id, ExperimentMessage.role == 'task',
         ExperimentMessage.payload['turn_id'].as_string() == session.active_turn)))
     if not await matches_checkpoint(db, session, cards, row):
         raise HTTPException(409, 'LAB_CHECKPOINT_CONFLICT')
-    # 只确认独立受理。等待归档或依赖下游的目标不能用任务号代替。
-    calls = execution['steps'][-1]['tool_calls']
+    # 最终消息只交付任务号，不能据此认定前批取得的稿件、查证或观察已交付。
+    calls = [call for step in execution['steps'] for call in step['tool_calls']]
     results = row.payload.get(LAB_TOOL_RESULTS_KEY, {})
     submissions = {m.payload['tool_call_id']: m.task_id for m in cards
                    if m.payload.get('modality') == 'analysis' or m.payload.get('submit_only') is True}
@@ -157,7 +166,7 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
 
-    draft = SimplificationDispatch(nested[1]) if nested and nested[0] == 'simplify_script' else None
+    draft = SimplificationDispatch(nested.identity) if nested and nested.tool == 'simplify_script' else None
 
     async def verify(body):
         await verify_turn_member(access, session_id, turn_id, owner)
@@ -256,11 +265,6 @@ async def media_bindings(db, choices):
             continue
         bindings[category.value] = freeze_model_execution(model, provider, config).model_dump(mode='json')
     return bindings
-
-
-async def admit_task_tool(db, session, turn, *, media_kind=None):
-    """在会话锁内核对当前资格和原模型，将提交动作与独立任务同事务记账。"""
-    await admit_turn_tool(db, session, turn, value='effect', media_kind=media_kind)
 
 
 async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inference=None, question_id=None, lookup=None):
@@ -426,9 +430,8 @@ def reply_decision(principal, progress, owner, supports_tools, *, compact=False)
 
 def nested_response(session, progress, nested):
     """只复用当前轮次相同工具、相同指令已成功结算的模型回包。"""
-    tool, identity = nested
-    saved = session.chat_execution.get('nested', {}).get(identity)
-    if saved and (saved['tool'] != tool or progress['calls'][saved['call_id']]['status'] != 'success'):
+    saved = session.chat_execution.get('nested', {}).get(nested.identity)
+    if saved and (saved['tool'] != nested.tool or progress['calls'][saved['call_id']]['status'] != 'success'):
         raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
     return saved
 
@@ -523,12 +526,11 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs, draft=No
                     reason = 'invalid_summary'
             elif active and nested and not followup and reason in ('stop', 'tool_calls'):
                 # 工具尚未完成业务校验。原始回包随结算保存，避免接管时再次推理。
-                tool, identity = nested
                 execution = session.chat_execution
                 choice = response.choices[0]
                 session.chat_execution = {**execution, 'nested': {
-                    **execution.get('nested', {}), identity: {
-                        'tool': tool, 'call_id': ref.call_id, 'text': choice.text, 'calls': choice.tool_calls,
+                    **execution.get('nested', {}), nested.identity: {
+                        'tool': nested.tool, 'call_id': ref.call_id, 'text': choice.text, 'calls': choice.tool_calls,
                     },
                 }}
             elif active and not nested and reason == 'tool_calls':

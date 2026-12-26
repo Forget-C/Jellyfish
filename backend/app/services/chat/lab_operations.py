@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from app.schemas.studio.lab_chat import LabChatCommand
 from app.services.chat.admission import command_digest
-from app.services.chat.lab_activity import account_activity
+from app.services.chat.lab_activity import account_activity, split_operation
 from app.services.chat.artifact_revisions import user_turn
 from app.services.llm.execution_ledger import has_pending_dispatch
 from app.services.studio.experiment_messages import LAB_PROGRESS_KEY
@@ -130,11 +130,6 @@ async def _load_layers(db, session, row):
 def save_reply(row, root, state):
     """原轮次只更新操作累计，原调用回执、消息及载体消耗不变。"""
     if root is not row:
-        old = root.payload[LAB_PROGRESS_KEY]
-        layers = {**old['layers'], 'operation': state['layers']['operation']}
-        if 'operation_active_ms' in state:
-            state = dict(state)
-            old = {**old, 'operation_active_ms': state.pop('operation_active_ms')}
-        root.payload = {**root.payload, LAB_PROGRESS_KEY: {**old, 'layers': layers}}
-        state = {**state, 'layers': {'task': state['layers']['task']}}
+        state, original = split_operation(state, root.payload[LAB_PROGRESS_KEY])
+        root.payload = {**root.payload, LAB_PROGRESS_KEY: original}
     row.payload = {**row.payload, LAB_PROGRESS_KEY: state}

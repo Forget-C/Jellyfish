@@ -143,10 +143,10 @@ try {
         await refreshed.promise
       }
       const messages = Array.from({ length: 50 }, (_, index) => {
-        const sequence = (earlier ? 50 : 100) - index
+        const sequence = (earlier ? 50 : stopped ? 101 : 100) - index
         return item('long-' + sequence, 'text-long', 'assistant', `第 ${sequence} 条历史`, sequence)
       })
-      if (!earlier) messages[0] = item('long-100', 'text-long', 'user', '本轮提示', 100,
+      if (!earlier) messages[stopped ? 1 : 0] = item('long-100', 'text-long', 'user', '本轮提示', 100,
         {payload: {interaction_run_id: 'live'}})
       const snapshot = boundTrialSnapshot(url, messages, earlier ? 99 : stopped ? 11 : 10)
       snapshot.history.active_turn_ids = stopped ? [] : ['live']

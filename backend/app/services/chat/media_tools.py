@@ -30,7 +30,7 @@ from app.services.task_queries import TaskQueries
 
 from app.services.chat.artifact_revisions import historical_artifacts, user_turn, verify_inspected_outputs, verify_revision_source
 from app.services.chat.turn_recovery import record_acceptance
-from app.services.chat.lab_access import admit_task_tool, admit_turn_tool, verify_member
+from app.services.chat.lab_access import admit_turn_tool, verify_member
 from app.services.studio.experiment_access import require_experiment
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
 
@@ -196,7 +196,7 @@ class LaboratoryMediaTools:
                     frame_id = request.media.frames.first.file_id
                     if frame_id not in self.direct_attachments:
                         await _verify_frame(db, session, frame_id, self.artifacts)
-                await admit_task_tool(db, session, self, media_kind=None if source else modality.value)
+                await admit_turn_tool(db, session, self, value='effect', media_kind=None if source else modality.value)
                 args = GenerationCommand(
                     modality=modality, operation=GenerationOperation(request.operation_input.kind),
                     delivery=GenerationDelivery.async_polling,

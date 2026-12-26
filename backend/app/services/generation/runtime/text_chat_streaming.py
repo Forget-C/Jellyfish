@@ -37,7 +37,7 @@ from app.services.llm.resolver import build_laboratory_chat
 from app.services.studio.session_events import append_session_event
 from app.schemas.studio.text_lab import TextLabRunRequest
 from app.services.studio.experiment_interaction import (
-    find_text_request, interaction_request_payload, require_current_trial_key, text_stream_origin, text_stream_result,
+    check_trial_dispatch, find_text_request, interaction_request_payload, require_current_trial_key, text_stream_origin, text_stream_result,
 )
 from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, ExperimentMessageDraft, append_experiment_messages, epoch_ms, experiment_user_message, turn_timing
 
@@ -137,6 +137,7 @@ async def admit_text_interaction(db, session_id, body: TextLabRunRequest, reques
                 return TextInteractionAdmission(task_id, False, _recovered_text_events(previous, None, task_id, deltas))
             return TextInteractionAdmission(task_id, False, _recovered_text_events(previous, result, task_id))
         return TextInteractionAdmission(task_id, False)
+    await check_trial_dispatch(db, session, body)
     task_id, _ = await create_text_stream_run(
         db, session_id=session_id, model_id=body.model_id, content=body.content, request_id=request_id, publish_events=True,
     )

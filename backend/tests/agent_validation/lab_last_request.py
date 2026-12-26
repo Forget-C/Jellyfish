@@ -140,3 +140,46 @@ def test_recheck_and_independent_submission_share_last_request(limit):
         assert delivered['id'] == task['id'] and delivered['payload']['result'] == RESULT
         assert len(receipts) == (7 if complete else 6)
         assert saved_turn()['_execution_progress'] == row['_execution_progress']
+
+
+def test_last_submission_does_not_hide_missing_lookup():
+    def first(_request):
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("""UPDATE experiment_messages SET payload=json_set(payload,
+                       '$._execution_progress.layers.operation.limits.requests', 2) WHERE role='user'""")
+            db.commit()
+        return read('missing', turn_id='0', tool_call_id='unknown')
+
+    with workload(iter([(first, 'tool_calls'), (_submit(TEXT), 'tool_calls')]),
+                  provider_handler=provider) as (client, database, receipts, _):
+        profile(database, tool_calling={'declaration': 'supported'})
+        _, url = _chat(client)
+        body = {'request_id': '0', 'text': '查证原结果，另提交后台精简。\n' + TEXT}
+        assert client.post(url + '/turns', json=body).status_code == 202
+        end = _finished(client, url)[-1]
+        task, = [m for m in _history(client, url)['messages'] if m['role'] == 'task']
+        assert len(receipts) == 2 and task['task_id'] in end['payload']['text']
+        assert end['type'] == 'turn.failed' and end['payload']['error_code'] == 'LAB_REQUEST_LIMIT'
+        assert '最后一次' in str(receipts[-1]['request']['messages'])
+
+
+def test_last_submission_does_not_replace_unpublished_draft():
+    def first(_request):
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("""UPDATE experiment_messages SET payload=json_set(payload,
+                       '$._execution_progress.layers.operation.limits.requests', 3) WHERE role='user'""")
+            db.commit()
+        return [{'id': 'draft', 'type': 'function', 'function': {
+            'name': 'simplify_script', 'arguments': json.dumps({'script_text': TEXT}),
+        }}]
+
+    cases = [(first, 'tool_calls'), (json.dumps(RESULT), 'stop'), (_submit(TEXT), 'tool_calls')]
+    with workload(iter(cases), provider_handler=provider) as (client, database, receipts, _):
+        profile(database, tool_calling={'declaration': 'supported'})
+        _, url = _chat(client)
+        body = {'request_id': '0', 'text': '立即返回精简稿，另提交后台精简。\n' + TEXT}
+        assert client.post(url + '/turns', json=body).status_code == 202
+        end = _finished(client, url)[-1]
+        task, = [m for m in _history(client, url)['messages'] if m['role'] == 'task']
+        assert len(receipts) == 3 and task['task_id'] in end['payload']['text']
+        assert end['type'] == 'turn.failed' and end['payload']['error_code'] == 'LAB_REQUEST_LIMIT'

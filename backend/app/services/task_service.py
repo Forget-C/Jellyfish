@@ -46,7 +46,7 @@ from app.services.chapters.source_execution import (
     chapter_entry, finish_source, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
     track_source, transfer_exploration,
 )
-from app.services.chat.lab_activity import analysis_activity, start_analysis
+from app.services.chat.lab_activity import analysis_activity, split_operation, start_analysis
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
 WAITING_EXTRACTIONS = 'waiting_extractions'
@@ -611,17 +611,12 @@ class TaskService:
     def _save_model_state(task, root, state):
         """关联重试只在首任务保存操作层，避免多份累计出现分歧。"""
         if root is not task:
-            original = root.execution_progress
-            if 'operation_active_ms' in state:
-                original = {**original, 'operation_active_ms': state.pop('operation_active_ms')}
+            state, original = split_operation(state, root.execution_progress)
             pending = set(original.get("pending_tasks", []))
             pending.discard(task.id)
             if has_pending_dispatch(state):
                 pending.add(task.id)
-            root.execution_progress = {
-                **original, "pending_tasks": sorted(pending),
-                "layers": {**original.get("layers", {}), "operation": state["layers"].pop("operation")},
-            }
+            root.execution_progress = {**original, "pending_tasks": sorted(pending)}
         task.execution_progress = state
 
     async def reserve_model_request(self, task, reserve, body, retry):

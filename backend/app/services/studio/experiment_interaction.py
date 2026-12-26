@@ -9,7 +9,8 @@ from app.models.experiment_sessions import ExperimentMessage
 from app.schemas.media_task import MediaTaskReceipt
 from app.schemas.studio.experiment_sessions import ExperimentMessageRead, ExperimentTaskCreated
 from app.services.chat.admission import command_digest
-from app.services.studio.experiment_messages import read_experiment_messages, task_message_display_payload
+from app.services.llm.execution_ledger import has_pending_dispatch
+from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, read_experiment_messages, task_message_display_payload
 
 _REQUEST_KEY = '_interaction_request'
 _DIGEST_KEY = '_interaction_digest'
@@ -48,6 +49,20 @@ async def find_text_request(db, session_id: str, request_id: str, body):
     if user_message and user_message.payload[_DIGEST_KEY] != interaction_request_payload(request_id, body)[_DIGEST_KEY]:
         raise HTTPException(409, 'Laboratory request identity already belongs to different input')
     return user_message
+
+
+async def check_trial_dispatch(db, session, body):
+    """受理锁内按原模型与正文核实未决请求，换键或清空都不提供重复外发许可。"""
+    digest = command_digest(body)
+    current = await db.scalars(select(ExperimentMessage.payload[LAB_PROGRESS_KEY]).where(
+        ExperimentMessage.session_id == session.id, ExperimentMessage.role == 'user',
+        ExperimentMessage.payload[_DIGEST_KEY].as_string() == digest,
+    ))
+    if any(has_pending_dispatch(state) for state in current):
+        raise HTTPException(409, 'TEXT_LAB_STREAM_RESULT_UNKNOWN')
+    for state in (session.compaction or {}).get('retired', {}).values():
+        if state.get('trial_digest') == digest and has_pending_dispatch(state):
+            raise HTTPException(409, 'TEXT_LAB_STREAM_RESULT_UNKNOWN')
 
 
 async def text_stream_origin(db, session_id: str, task_id: str):

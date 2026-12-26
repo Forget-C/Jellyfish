@@ -13,7 +13,7 @@ from sqlalchemy import select
 from app.agent_execution import BudgetLayer, ExecutionBudget, check_budget
 from app.models.experiment_sessions import ExperimentMessage
 from app.models.task import Task, TaskInput, TaskOutput
-from app.services.chat.artifact_revisions import user_turn
+from app.services.chat.artifact_revisions import historical_artifacts, user_turn
 from app.services.chat.lab_access import admit_turn_tool
 from app.services.chat.lab_findings import ReadStalled, lookup, read_feedback
 from app.services.chat.lab_operations import load_reply
@@ -47,6 +47,8 @@ async def _save_tool_result(media, call_id, record, raw):
             remaining.pop(call_id)
             session.chat_execution = {**session.chat_execution, 'nested': remaining}
         turn = await user_turn(db, media.session_id, media.turn_id)
+        if record['tool'] == 'inspect_artifact' and record['status'] == 'success':
+            record['archive'] = session.chat_execution['inspected_outputs'][record['file_id']]
         if record.get('summarized') and (task_id := record.get('task_id')):
             recorded = await recorded_media_task_receipt(
                 db, media.session_id, media.turn_id, task_id, status=record.get('receipt_status'),
@@ -324,7 +326,17 @@ async def _visible_records(db, media, payloads, file_id, call_id=None):
     files = {record['file_id'] for _, _, record in records if record.get('file_id')}
     files.update(item for group in links.values() for item in group)
     visible = set(await resolve_assistant_media(db, None, list(files)))
+    archives = {}
     for turn_id, key, record in records:
+        if record['tool'] == 'inspect_artifact':
+            source = record.get('file_id')
+            if not source or source not in visible or (file_id and source != file_id):
+                continue
+            if source not in archives:
+                current = await historical_artifacts(db, media.session_id, media.turn_id, selected_file=source)
+                archives[source] = [[item.task_id, item.ordinal, item.modality] for item in current]
+            if record.get('archive') not in archives[source]:
+                continue
         task_id = record.get('task_id')
         if task_id:
             owner = owners.get(task_id, {})
@@ -376,7 +388,7 @@ async def _references(db, media, turn_id, file_id, offset, max_input_tokens):
         page = query.where(sequence < rows[-1][0])
 
 
-async def _read_result(db, media, turn_id, result, view):
+async def _read_result(db, media, session, turn_id, result, view):
     task_id = result.get('task_id')
     if view == 'current':
         tasks = await TaskQueries(db).results([task_id]) if task_id else {}
@@ -388,6 +400,11 @@ async def _read_result(db, media, turn_id, result, view):
             ))
         receipts = await media_task_receipts(db, tasks)
         return _json(receipts[task_id].model_dump(mode='json')) if task_id in receipts else None
+    if result['tool'] == 'inspect_artifact':
+        # 历史观察成为本轮依据，后续实发、接管与正文采用均复核原归档。
+        execution = session.chat_execution
+        outputs = {**execution.get('inspected_outputs', {}), result['file_id']: result['archive']}
+        session.chat_execution = {**execution, 'inspected_outputs': outputs}
     if not result.get('summarized') or 'original' in result:
         return result.get('original', result['content'])
     if cursor := result.get('receipt_cursor'):
@@ -439,7 +456,7 @@ def lab_result_reader(media, budget):
                     turn = await user_turn(db, media.session_id, turn_id) if turn_id else None
                     records = _visible_records(db, media, [turn.payload] if turn else [], file_id, tool_call_id)
                     match = await anext(records, None)
-                    raw = await _read_result(db, media, turn_id, match[2], view) if match else None
+                    raw = await _read_result(db, media, session, turn_id, match[2], view) if match else None
                     if raw is None:
                         page = _json({'status': 'unavailable', 'reason': '此会话没有可读取的匹配结果。'})
                     else:

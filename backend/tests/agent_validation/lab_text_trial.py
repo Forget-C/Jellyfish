@@ -252,6 +252,10 @@ def test_text_trial_requires_complete_result():
             assert event['type'] == ('turn.failed' if code else 'turn.completed'), case
             message = event['payload']['message']
             assert message['payload'].get('error', {}).get('code') == code
+            if code == 'stream_result_unknown':
+                retry = client.post(url + '/turns', headers={'Idempotency-Key': case + '-again'},
+                                    json={'model_id': 'model', 'content': case})
+                assert retry.status_code == 409
             assert 'private' not in json.dumps(event)
             history = client.get(url + '/snapshot').json()['data']['history']
             saved = history['messages'][-1]
@@ -267,6 +271,10 @@ def test_text_trial_requires_complete_result():
             assert [next(iter(state['requests'].values()))['finish_reason'] for state in progress] == [
                 'length', 'content_filter', 'refusal', 'stop', 'failed', 'partial', 'partial', 'stop']
             assert progress[-1]['layers']['operation']['settled']['output'] == 6
+        assert client.delete('/api/v1/studio/experiment-sessions/' + session + '/messages').is_success
+        retry = client.post(url + '/turns', headers={'Idempotency-Key': 'cleared'},
+                            json={'model_id': 'model', 'content': 'disconnect'})
+        assert retry.status_code == 409 and len(requests) == len(cases)
 
 
 def test_text_trial_stop_precedes_late_provider_error():

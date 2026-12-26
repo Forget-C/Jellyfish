@@ -218,7 +218,7 @@ async def test_takeover_after_nested_result(lab, local_agent, monkeypatch, inspe
                   ('外层答复', 'stop')])
     completed = 1 if boundary == 'instruction' else 2
     resume = interrupt_next_request(client, completed, before_save=boundary == 'before_save')
-    body = {'request_id': 'recover', 'text': '请分析'}
+    body = {'request_id': 'recover', 'text': '请分析' if inspect else '请分析天亮时雨停了。'}
     assert (await client.post(url + '/turns', json=body)).status_code == 202
     await resume()
     assert len(requests) == completed

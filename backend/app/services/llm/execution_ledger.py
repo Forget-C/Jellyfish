@@ -206,7 +206,7 @@ def turn_tool_ledger(state, admission, claim, *, value):
     """按同一轮次和最新操作累计复核工具，读取本身不产生调用。"""
     context = admission.context
     budget = admission.policy.bound(ExecutionBudget(_LAYERS.validate_python(state["layers"])))
-    ledger = CallLedger(budget, _CALLS.validate_python(state["calls"]))
+    ledger = CallLedger(budget, _CALLS.validate_python(state.get("calls", {})))
     facts = Eligibility(principal=context.principal, operation_id=context.operation_id, scope=context.scope,
                         current_claim=claim, access=True, approved=True, edit=value == "effect")
     return ledger, facts

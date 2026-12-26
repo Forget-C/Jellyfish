@@ -60,7 +60,7 @@ async def test_lab_simplification_can_deliver_now_or_finish_a_durable_task(canva
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
     session = await canvas_client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'chat'})
     url = '/api/v1/studio/chat/sessions/chat/' + session.json()['data']['id']
-    for turn_id, text in [('analysis-now', '直接精简原文'), ('analysis-background', '后台精简这份原文\n' + source)]:
+    for turn_id, text in [('analysis-now', '直接精简原文' + source), ('analysis-background', '后台精简这份原文\n' + source)]:
         body = {'request_id': turn_id, 'text': text}
         response = await canvas_client.post(url + '/turns', json=body)
         assert response.status_code == 202

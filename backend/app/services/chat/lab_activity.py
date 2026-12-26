@@ -45,3 +45,13 @@ def analysis_activity(state, root):
     result = account_activity(combined, state['active_since_ms'])
     result.pop('limits')
     return result
+
+
+def split_operation(state, original):
+    """关联载体只保留本地层。操作层和操作计时一并归还原载体。"""
+    local = {**state, 'layers': {'task': state['layers']['task']}}
+    layers = {**original.get('layers', {}), 'operation': state['layers']['operation']}
+    root = {**original, 'layers': layers}
+    if 'operation_active_ms' in local:
+        root['operation_active_ms'] = local.pop('operation_active_ms')
+    return local, root

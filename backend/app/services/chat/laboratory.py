@@ -31,7 +31,7 @@ from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
 from app.services.chat.lab_operations import checkpoint_time, link_reply, load_reply, original_command, reply_input_digest
 from app.services.chat.lab_access import (
-    LastRequest, admit_turn_tool, last_batch, chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, reply_reservation,
+    LastRequest, NestedCall, admit_turn_tool, remaining_requests, chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, reply_reservation,
     read_input_limit, shortcut_guidance, text_binding, verify_member,
 )
 from app.services.execution_limits import OPERATION_LIMITS
@@ -96,9 +96,14 @@ def laboratory_tools(tools, media, read_budget, reply):
                                                      turn_id=media.turn_id, owner=media.owner, file_ids=media.references)
                 if current != basis:
                     raise HTTPException(409, 'LAB_MODEL_CHANGED')
-                if checkpoint.position == len(session.chat_execution['steps']):
-                    await last_batch(db, session, media, reply, reviewing=True)
                 request = request.override(model=client)
+            if (checkpoint.position == len(session.chat_execution['steps'])
+                    and await remaining_requests(db, session, media, reply, reviewing=True) == 1):
+                notice = (
+                    '\n这是本轮最后一次模型请求。请直接答复，或仅提交不需后续推理的独立任务。'
+                    '无法完成的部分请说明，不再调用需要解读、精简或回读后再答复的工具。')
+                request = request.override(system_message=request.system_message.model_copy(
+                    update={'content': request.system_message.text + notice}))
         exposed = [entry for entry in request.tools if getattr(entry, 'name', '') in allowed]
         request = request.override(tools=exposed, tool_choice=None)
         read_budget.prepare(request)
@@ -123,7 +128,7 @@ def laboratory_tools(tools, media, read_budget, reply):
                 async with media.sessions.begin() as db:
                     session = await media.require_active(db)
                     if (checkpoint.position == len(session.chat_execution['steps'])
-                            and await last_batch(db, session, media, reply)):
+                            and await remaining_requests(db, session, media, reply) == 0):
                         # 保留原指令与同批独立任务。只过滤本次派发，不改动接管依据。
                         message = response.result[-1]
                         independent = [c for c in message.tool_calls if c['name'] not in inference]
@@ -487,6 +492,8 @@ async def pending_dispatches(db, session):
             'pending_tasks', 'operation_active_ms', 'active_ms',
         ) if key in state}
         retained['reply_input'] = reply_input_digest(row.content, row.payload.get('file_ids', []))
+        if session.lab_type == 'text':
+            retained['trial_digest'] = row.payload.get('_interaction_digest')
         pending[row.id] = retained
     return pending
 
@@ -617,7 +624,7 @@ def inspection_tool(media, artifacts):
         async with media.sessions.begin() as reader:
             session = await media.require_active(reader)
             await bind_archive(reader, session, file_id)
-            nested = ('inspect_artifact', runtime.tool_call_id)
+            nested = NestedCall(tool='inspect_artifact', identity=runtime.tool_call_id)
             row = await user_turn(reader, media.session_id, media.turn_id)
             saved = nested_response(session, row.payload[LAB_PROGRESS_KEY], nested)
             reply = await prepare(

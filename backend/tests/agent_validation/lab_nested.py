@@ -13,7 +13,7 @@ from tests.agent_validation.lab_compaction import ask, payload
 from tests.simplification_baseline import workload
 
 
-@pytest.mark.parametrize('change', ['missing_usage', 'usage', 'capability', 'budget', 'tools', 'invalid', 'collision'])
+@pytest.mark.parametrize('change', ['missing_usage', 'usage', 'capability', 'budget', 'tools', 'invalid', 'unprovided', 'collision'])
 def test_nested(change):
     source = '天亮时，雨终于停了。'
     result = {'simplified_script_text': '天亮雨停。', 'simplification_summary': '保留转折。'}
@@ -36,7 +36,7 @@ def test_nested(change):
                 db.execute("UPDATE experiment_messages SET payload=json_set(payload, ?, ?) WHERE role='user'",
                            (path, value))
             db.commit()
-        return call('simplify_script', {'script_text': ' ' if change == 'invalid' else source})
+        return call('simplify_script', {'script_text': {'invalid': ' ', 'unprovided': '无关原稿'}.get(change, source)})
 
     cases = [(first, 'tool_calls'), (nested, 'stop'), ('雨停。', 'stop')]
     if change == 'collision':
@@ -50,7 +50,7 @@ def test_nested(change):
         base = '/api/v1/studio'
         session = client.post(base + '/experiment-sessions', json={'lab_type': 'chat'}).json()['data']['id']
         url = base + '/chat/sessions/chat/' + session
-        if change in ('budget', 'capability', 'tools', 'invalid', 'collision'):
+        if change in ('budget', 'capability', 'tools', 'invalid', 'unprovided', 'collision'):
             assert client.post(url + '/turns', json={'request_id': '0', 'text': source}).status_code == 202
             end = monotonic() + 8
             while monotonic() < end:

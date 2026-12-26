@@ -7,6 +7,9 @@ import json
 import httpx
 from PIL import Image
 import pytest
+from sqlalchemy import select
+
+from app.models.task import TaskOutput
 
 from app.task_worker import TaskWorker
 from tests.agent_validation.lab_chain import delayed_archive
@@ -81,3 +84,10 @@ async def test_read_archived_observation_after_recovery(lab, local_agent, monkey
     assert await read_chat_events(client, url) == events and len(receipts) == 8
     assert sum(e['type'] == 'task.accepted' for e in events) == 1
     assert '左下角蓝色' not in str(events) + (await client.get(url + '/snapshot')).text
+
+    async with client.canvas_sessions.begin() as db:
+        await db.delete(await db.scalar(select(TaskOutput).where(TaskOutput.file_id == file_id)))
+    cases.extend([(read('again', **ref, offset=len(prefix)), 'tool_calls'), ('已失效', 'stop')])
+    assert (await client.post(url + '/turns', json=dict(body, request_id='withdrawn'))).status_code == 202
+    await wait_for_chat_event(client, url, 'withdrawn', 'turn.completed', 'turn.failed')
+    assert '左下角蓝色' not in str(receipts[8:])
