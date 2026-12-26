@@ -251,6 +251,7 @@ async def interrupted_time(access, template):
     from uuid import uuid4
 
     from app.models.task import Task
+    from app.services.chapters.source_execution import freeze_source
     from app.services.directing.task_budget import ChapterBudget
     from app.services.task_service import TaskService
 
@@ -260,6 +261,7 @@ async def interrupted_time(access, template):
         task = Task(id=key, kind=template.kind, project_id=template.project_id, status="queued",
                     initiator_user_id=template.initiator_user_id, target_id=template.target_id,
                     target_type=template.target_type, input_snapshot=snapshot, stage="queued")
+        freeze_source(task, access.principal)
         db.add(task)
         service = TaskService(db)
         await db.flush()
