@@ -1183,10 +1183,18 @@ function ChapterEditor({
               && outlineStart.source !== latestOutlineInput.current
             const facts = 'fact_target' in reading ? reading : undefined
             if (reading.draft_id) {
+              // 任务终态到浏览器收到候选之间，另一窗口可能已经保存。
+              const latest = chapterId ? await readLatest(chapterId) : undefined
               const [, raw, , items, notes, mentions, , , , localOutline] = JSON.parse(currentText.current)
               const active = currentReading.current.draftReading
-              if (!mounted.current || reading.draft_id !== active?.id || reading.project_id !== projectId ||
+              if (!canWrite() || reading.draft_id !== active?.id || (active.latest && active.latest !== taskId)
+                  || reading.project_id !== projectId ||
                   (reading.chapter_id ?? undefined) !== chapterId) return
+              if (latest && latest.basis_version !== base?.basis_version) {
+                setConflict(latest)
+                setOldAnalysis(reading)
+                return
+              }
               if (revised() || active.source !== JSON.stringify([raw, items, notes, mentions])) {
                 setOldAnalysis(reading)
                 return

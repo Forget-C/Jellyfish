@@ -647,8 +647,12 @@ async def deliver_analysis(db, task, result):
         project = inputs.get('clue_project')
         if project != task.project_id or not await current_clues(db, project, checks, lock=True):
             raise DirectingOutputError('身份查证依据已变化，请核对后重新提交')
+    from app.services.chapters.source_execution import chapter_entry, source_admission, verify_draft_access
+
     scoped = task.input_snapshot.get("source_agent", False)
     if task.target_type == "chapter_draft_analysis":
+        if chapter_entry(task):
+            await verify_draft_access(db, task, lock=True)
         await _deliver_draft(db, task, result, scoped)
         return
     if db.bind.dialect.name == 'sqlite':
@@ -662,7 +666,6 @@ async def deliver_analysis(db, task, result):
         if scoped:
             result['not_applied_reason'] = '原文分析依据已变化，请核对后重新提交'
         return
-    from app.services.chapters.source_execution import chapter_entry, source_admission
 
     # 首交查证在任务与章节都已锁定时复核原主体和冻结依据。回执随终态提交。
     before = None

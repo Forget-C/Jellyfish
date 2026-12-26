@@ -919,6 +919,12 @@ async def test_unsaved_analysis_is_scoped_to_draft_until_saved(chapter_task_clie
         body = dict(raw_text=text, source_classifications=result['classifications'],
                     draft_analysis={'task_id': task_id, 'draft_id': draft_id})
         if chapter:
+            with monkeypatch.context() as temporary:
+                members = switch_author(client, temporary)
+                assert (await client.get(task + '/result')).status_code == 404
+                assert (await save_chapter(client, path, json=body)).status_code == 409
+                members.tenant = 'other'
+                assert (await client.get(task + '/result')).status_code == 404
             wrong = dict(body, draft_analysis={'task_id': task_id, 'draft_id': str(uuid4())})
             assert (await save_chapter(client, path, json=wrong)).status_code == 409
             stale = dict(body, source_explanations=[dict(id='a', text='新解释', policy_version=2,
@@ -1473,7 +1479,7 @@ async def test_source_summary_draft_rechecks_rare_evidence(chapter_task_client, 
             received.append(json.loads(messages[-1].content))
             if len(received) == 1:
                 call = dict(id='rare', name='lookup_source', args=dict(ref='i1', sections=['conflicts']))
-                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[call]))])
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', response_metadata={"finish_reason": "tool_calls"}, tool_calls=[call]))])
             return super()._generate(messages, **kwargs)
 
     output = dict(classifications=[dict(excerpt=text, category='剧情正文')])
