@@ -25,6 +25,14 @@ async def verify_member(access):
 def text_authorization(access, session_id, model, provider, *, kind='chat', file_ids=(),
                        generation=None, turn_id=None, owner=None):
     """冻结实际选定的模型，工具线程的异步数据库检查仍在原事件循环进行。"""
+    authorize, _ = text_binding(access, session_id, model, provider, kind=kind, file_ids=file_ids,
+                                generation=generation, turn_id=turn_id, owner=owner)
+    return authorize
+
+
+def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(),
+                 generation=None, turn_id=None, owner=None):
+    """同一次解析提供外发核验和不含凭据的可持久化依据。"""
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
 
@@ -46,4 +54,4 @@ def text_authorization(access, session_id, model, provider, *, kind='chat', file
             if file_ids and set(await resolve_assistant_media(reader, None, list(file_ids))) != set(file_ids):
                 raise HTTPException(403, 'LAB_ATTACHMENT_UNAVAILABLE')
 
-    return on_dispatch_loop(verify)
+    return on_dispatch_loop(verify), basis
