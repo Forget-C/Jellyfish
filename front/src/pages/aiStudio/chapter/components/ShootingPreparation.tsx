@@ -1,3 +1,4 @@
+import type { AutomaticReading } from './ReferenceReader'
 import { ShootingDirection } from './ShootingDirection'
 import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
@@ -87,6 +88,14 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   const script = initial?.structured_script ?? chapter.structured_script
   const { plan, busy, changed, adopt, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter.id, initial?.basis_version ?? chapter.basis_version, initial, script?.scenes, project)
+  // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
+  const [work, setWork] = useState<string[]>([])
+  const [delivery, setDelivery] = useState<string[]>([])
+  const changeOrder = (order: string[]) => {
+    setWork(ids => ids.filter(id => order.includes(id)))
+    setDelivery(ids => ids.filter(id => order.includes(id)))
+    setShootingOrder(order)
+  }
   const [editingDirection, setEditingDirection] = useState(false)
   const leave = (next: () => void) => {
     if (busy || ((changed || editingDirection) && !window.confirm(t('方案尚未保存，放弃修改？')))) return
@@ -97,7 +106,8 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   const ready = basis?.status === 'confirmed'
   const missing = script && (!basis || basis.status === 'missing')
   const waits = script && pendingScriptTargets(script)
-  const continuity = script && withPieces(script).conversion?.continuity
+  const proof = script && withPieces(script).conversion
+  const continuity = proof?.continuity
   const positions = new Map(script?.scenes.flatMap((scene, n) =>
     scene.items.map((item, i) => [item.id, t('第 {{count}} 场', { count: n + 1 }) + ' · ' + (i + 1)] as const)))
   return <Modal open title={t('拍摄准备')} width={720} onCancel={() => leave(close)}
@@ -113,7 +123,34 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
         : !ready ? t('剧本身份待确认') : basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')}
       description={ready ? t('可准备专业设计和文字分镜。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
     {ready && editor}
-    {ready && script && <ShootingScope scenes={script.scenes} order={shootingOrder} change={setShootingOrder} />}
+    {ready && script && <ShootingScope scenes={script.scenes} order={shootingOrder} change={changeOrder}
+      work={work} delivery={delivery} setWork={setWork} setDelivery={setDelivery}>
+      {script.scenes.filter(scene => work.includes(scene.id) || delivery.includes(scene.id)).map(scene =>
+        scene.items.map(item => {
+          const pending = script.recipient_edits?.some(edit => edit.pending.includes(item.id))
+          const wait = proof?.fact_waits?.find(row => row.targets.includes(item.id))
+          const missingEvent = proof && item.kind === 'action' && !proof.events?.some(row => row.targets.includes(item.id))
+            && !continuity?.some(edge => edge.target === item.id)
+          const reason = pending ? t('交接未决') : wait ? [wait.fact.need, wait.fact.reason].join(' · ')
+            : waits?.has(item.id) ? t('参与者待核对') : missingEvent ? t('缺少事件判断') : t('可准备')
+          return <div key={item.id}>
+            <p>{positions.get(item.id)} · {reason} · {item.text}
+              {missingEvent && !waits?.has(item.id) && <> · {t('可按正文准备')}</>}</p>
+            {proof?.events?.map(({ fact, targets }, index) => {
+              // 跨项交接只在结果项展示一次，不能在递出时就认定接住。
+              if (!targets.includes(item.id)) return null
+              const { transfer, participants, outcome } = fact as NonNullable<AutomaticReading['events']>[number]
+              if (!transfer || !outcome || !proof.links.some(link => link.target === item.id &&
+                link.field === item.kind && link.start < outcome.end && outcome.end <= link.end)) return null
+              const decision = script.recipient_edits?.find(row => row.event_index === index)
+              const name = (id: string) => participants.find(p => p.identity_id === id)?.name
+              const recipient = decision ? script.scenes.flatMap(s => s.participants ?? [])
+                .find(p => p.identity_id === decision.started)?.name : name(transfer.started)
+              return <p key={index}>{decision && t('人工调整') + ' · '}{name(transfer.item)} · {name(transfer.ended)}{t('结束持有')} · {recipient}{t('开始持有')}</p>
+            })}
+          </div>
+        }))}
+    </ShootingScope>}
     {ready && script && <ShootingDirection scenes={script.scenes} order={shootingOrder} value={plan?.direction}
       busy={busy} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
     {ready && script && <ShootingObjects chapterId={chapter.id} basisVersion={chapter.basis_version}
@@ -150,7 +187,9 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
             <p>{row.text}</p>
             {Object.entries(row.attributes ?? {}).map(([key, value]) => value && <p key={key}>{t(itemFields(row.kind)[key])} · {value}</p>)}
             {continuity?.filter(edge => edge.target === row.id).map((edge, i) =>
-              <p key={i}>{t('连续性')} · {positions.get(edge.source)} · {t(edge.kind)} · {edge.subject} · {edge.excerpt}</p>)}
+              <div key={i}>{t('连续性')} · {positions.get(edge.source)} · {t(edge.kind)} · {edge.subject}
+                {script.recipient_edits?.some(edit => proof?.events?.[edit.event_index]?.targets.includes(edge.source))
+                  ? <details><summary>{t('原判仅作出处')}</summary>{edge.excerpt}</details> : ' · ' + edge.excerpt}</div>)}
             {waits?.has(row.id) && <p>{t('仅依赖未决判断的操作需等待')} · {row.text}</p>}
           </div>
         })}
@@ -159,11 +198,15 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   </Modal>
 }
 
-function ShootingScope({ scenes, order, change }: {
+function ShootingScope({ scenes, order, change, work, delivery, setWork, setDelivery, children }: {
+  children: React.ReactNode
+  work: string[]; delivery: string[]; setWork: (ids: string[]) => void; setDelivery: (ids: string[]) => void
   scenes: PlanRead['structured_script']['scenes']; order: string[]; change: (order: string[]) => void
 }) {
   const t = useUiText()
   const numbers = new Map(scenes.map((scene, index) => [scene.id, index + 1]))
+  const list = (ids: string[]) => order.filter(id => ids.includes(id)).map(id => numbers.get(id)).join('、') || t('未选择场次')
+  const toggle = (ids: string[], id: string) => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id]
   const move = (id: string, rank: number) => {
     const next = order.filter(value => value !== id)
     next.splice(rank - 1, 0, id)
@@ -172,14 +215,27 @@ function ShootingScope({ scenes, order, change }: {
   return <section aria-label={t('方案范围')} style={{ marginBottom: 16 }}>
     <strong>{t('方案范围')} · {order.length} / {scenes.length}</strong>
     <p>{t('计划拍摄顺序')} · <bdi>{order.map(id => numbers.get(id)).join(' → ') || t('未选择场次')}</bdi></p>
+    <section aria-label={t('本次范围')}>
+      <strong>{t('本次工作')} · {list(work)}</strong>
+      <p>{t('拟交付')} · {list(delivery)}</p>
+      <small>{t('仅本次有效，退出清空。选择不会启动任务或交付。')}</small>
+      {!!(work.length || delivery.length) && <p>{t('未决或缺少判断时，仅依赖该判断的操作需等待，独立空镜仍可准备。')}</p>}
+      {children}
+    </section>
     {scenes.map(({ id, heading, title }, index) => {
       const count = index + 1
       const rank = order.indexOf(id) + 1
-      return <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 40 }}>
+      return <div key={id} style={{ display: 'flex', flexWrap: 'wrap', paddingBlock: 6, alignItems: 'center', gap: 8, minHeight: 40 }}>
         <Checkbox checked={!!rank} aria-label={t('纳入第 {{count}} 场', { count })}
           onChange={({ target }) => change(target.checked ? [...order, id] : order.filter(value => value !== id))}>
           {t('第 {{count}} 场', { count })} {[heading, title].filter(Boolean).join(' · ')}
         </Checkbox>
+        {!!rank && <>
+          <Checkbox aria-label={t('本次工作第 {{count}} 场', { count })} checked={work.includes(id)}
+            onChange={() => setWork(toggle(work, id))}>{t('本次工作')}</Checkbox>
+          <Checkbox aria-label={t('拟交付第 {{count}} 场', { count })} checked={delivery.includes(id)}
+            onChange={() => setDelivery(toggle(delivery, id))}>{t('拟交付')}</Checkbox>
+        </>}
         {!!rank && <select aria-label={t('第 {{count}} 场拍摄顺序', { count })} value={rank}
           style={{ marginInlineStart: 'auto', minHeight: 32 }} onChange={event => move(id, Number(event.target.value))}>
           {order.map((_, n) => <option key={n} value={n + 1}>{t('第 {{count}} 位', { count: n + 1 })}</option>)}

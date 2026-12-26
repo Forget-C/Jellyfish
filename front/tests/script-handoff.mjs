@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 // 从无本机稿的会话核对正式版本。补确认只面向剧本留存依据。
-export async function checkPreparation(page, send, path, expectedWaits = []) {
+export async function checkPreparation(page, send, path, expectedWaits = [], limited) {
   const button = name => page.getByRole('button', { name, exact: true })
   const before = await send(path)
   const script = before.structured_script
@@ -21,9 +21,24 @@ export async function checkPreparation(page, send, path, expectedWaits = []) {
   await button('进入拍摄准备').click({ timeout: 4000 })
   const modal = page.getByRole('dialog', { name: '拍摄准备', exact: true })
   await modal.waitFor()
-  assert.equal(await modal.getByRole('heading').count(), script.scenes.length)
+  assert.equal(await modal.getByRole('heading', { name: /^第 [0-9]+ 场/ }).count(), script.scenes.length)
   assert.deepEqual(await modal.getByText(/仅依赖未决判断的操作需等待/).allInnerTexts(),
     expectedWaits.map(text => '仅依赖未决判断的操作需等待 · ' + text))
+  if (script.recipient_edits?.length && !process.argv.includes('--cuts')) {
+    for (const n of [1, 2, 3]) await modal.getByRole('checkbox', { name: '本次工作第 ' + n + ' 场' }).check()
+    const review = await modal.getByRole('region', { name: '本次范围' }).innerText()
+    assert.match(review, /钥匙 · 林渡结束持有 · 江涛开始持有/)
+    assert.doesNotMatch(review, /阿旧开始持有|交给阿旧/)
+    assert.match(review, /第 2 场 · 1 · 缺少事件判断 · 江涛在院子里等。 · 可按正文准备/)
+    assert.match(review, expectedWaits.length ? /第 3 场 · 1 · 交接未决 · 阿旧拿钥匙开门。/ : /第 3 场 · 1 · 可准备 · 江涛拿钥匙开门。/)
+    assert.doesNotMatch(await modal.innerText(), /钥匙交给阿旧/)
+  }
+  if (typeof limited === 'boolean' && process.argv.includes('--handoff')) {
+    await modal.getByRole('checkbox', { name: '本次工作第 1 场' }).check()
+    const review = await modal.getByRole('region', { name: '本次范围' }).innerText()
+    assert.equal(review.match(/眼镜 · 林渡结束持有 · 阿旧开始持有/g)?.length, 1)
+    assert.match(review, limited ? /第 1 场 · 6 · 缺少事件判断 · 阿旧没有听见。/ : /第 1 场 · 6 · 可准备 · 阿旧没有听见。/)
+  }
   await button('返回剧本').click()
   await modal.waitFor({ state: 'hidden' })
   assert.deepEqual(await send(path), current)
@@ -49,7 +64,7 @@ export async function deliver({ device, url, api, studio, path, expected, limite
   await page.goto(url)
   await button(/车间 · 编辑章节/).click()
   await button('剧本').click()
-  await checkPreparation(page, send, path)
+  await checkPreparation(page, send, path, [], limited)
   const { id, structured_script: script } = await read()
   const { links, events, relations, task_id } = script.conversion
   const items = script.scenes.flatMap(scene => scene.items)

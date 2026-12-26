@@ -41,7 +41,7 @@ for (const failure of [true, false]) {
     await click('添加动作')
     await page.getByRole('textbox', { name: '动作', exact: true }).fill('灯灭。')
     if (!failure) {
-      for (let n = 2; n <= 8; n++) {
+      for (let n = 2; n <= 20; n++) {
         await click('插入空场')
         await page.getByRole('textbox', { name: '场头', exact: true }).last().fill('夜景')
         if (n === 8) {
@@ -152,9 +152,21 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   const otherUrl = plans + '/' + (await send(plans)).find(p => p.name === '夜色版').id
   const otherPlan = await send(otherUrl)
   assert.deepEqual(otherPlan.shooting_order, ids)
+  const beforeSelection = await send(detail)
   const selected = n => fresh.getByRole('checkbox', { name: '纳入第 ' + n + ' 场', exact: true })
-  for (let n = 1; n <= 8; n++) assert.ok(await selected(n).isChecked({ timeout: 3000 }))
-  for (const n of [2, 4, 6, 7]) await selected(n).uncheck()
+  for (let n = 1; n <= 20; n++) assert.ok(await selected(n).isChecked({ timeout: 3000 }))
+  const choose = (tab, range, n) => tab.getByRole('checkbox', { name: range + '第 ' + n + ' 场', exact: true })
+  for (const n of [1, 3, 5, 8]) await choose(fresh, '本次工作', n).check({ timeout: 3000 })
+  for (const n of [1, 3]) await choose(fresh, '拟交付', n).check()
+  const review = fresh.getByRole('region', { name: '本次范围' })
+  assert.match(await review.innerText(), /本次工作 · 1、3、5、8/)
+  assert.match(await review.innerText(), /拟交付 · 1、3[^、]/)
+  await fresh.getByText('灯亮 7', { exact: true }).click()
+  assert.ok(!await choose(fresh, '本次工作', 7).isChecked())
+  assert.ok(!await choose(fresh, '拟交付', 7).isChecked())
+  assert.deepEqual((await send(detail)).shooting_order, ids)
+  assert.deepEqual(await send(detail), beforeSelection)
+  for (const n of ids.map((_, i) => i + 1).filter(n => ![1, 3, 5, 8].includes(n))) await selected(n).uncheck()
   const rank = n => fresh.getByRole('combobox', { name: '第 ' + n + ' 场拍摄顺序', exact: true })
   await rank(8).selectOption('1')
   await rank(5).selectOption('3')
@@ -170,6 +182,8 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   assert.equal((await send(project)).creative_direction, '新方向')
   const order = [8, 1, 5, 3]
   await page.getByText('8 → 1 → 5 → 3', { exact: true }).waitFor({ timeout: 4000 })
+  assert.ok(!await choose(page, '本次工作', 1).isChecked())
+  assert.ok(!await choose(page, '拟交付', 1).isChecked())
   await page.getByText('灯亮 7', { exact: true }).click()
   await button(page, '返回画布列表').click()
   assert.deepEqual(await send(plans), savedList)
