@@ -63,8 +63,15 @@ def test_multiple_results_keep_independent_delivery_evidence():
     def batch(_request):
         if restricted:
             with closing(sqlite3.connect(database)) as db:
-                db.execute("""UPDATE experiment_messages SET payload=json_set(payload,
-                           '$._execution_progress.layers.operation.limits.requests', 1) WHERE role='user'""")
+                # 第 47 票已在末笔请求禁止纯取材。本样本在两项取得后、送达前才收紧。
+                db.execute("""CREATE TRIGGER restrict_delivery AFTER UPDATE OF payload ON experiment_messages
+                           WHEN NEW.role='user'
+                             AND json_extract(NEW.payload, '$._chat_tool_results.index') IS NOT NULL
+                             AND json_extract(NEW.payload, '$._chat_tool_results.look') IS NOT NULL
+                             AND json_extract(NEW.payload, '$._execution_progress.layers.operation.limits.requests') > 1
+                           BEGIN UPDATE experiment_messages SET payload=json_set(payload,
+                               '$._execution_progress.layers.operation.limits.requests', 1) WHERE id=NEW.id;
+                           END""")
                 db.commit()
         return read('index') + read('look', turn_id='0', tool_call_id='unknown')
 
