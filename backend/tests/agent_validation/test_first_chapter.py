@@ -35,6 +35,7 @@ def test_first_chapter():
             ).fetchone()
         snapshot = json.loads(frozen)
         assert initiator and (tenant, project, chapter) == ("default", "project", "chapter")
+        assert {"source_agent", "source_variant"}.isdisjoint(snapshot)
         assert snapshot["first_basis_version"] == before["basis_version"]
         assert snapshot["agent_input"]["raw_text"] == text
         assert result["result"]["goal"] == dict(target=[[0, 5]], remaining=[[4, 5]], complete=False,
@@ -77,7 +78,7 @@ def test_first_dispatch_must_match_admission():
 
     principal = Principal(user=dict(user_id="author", display_name="作者"),
                           membership=dict(tenant_id="tenant", is_tenant_admin=False))
-    snapshot = dict(operation_root="root", source_agent=True, source_limits=source_limits("{}"),
+    snapshot = dict(operation_root="root", source_limits=source_limits("{}"),
                     agent_input=dict(raw_text="雨停了。"), model_execution_basis=dict(
                         provider_key="openai", provider_id="provider", model_id="model", model_name="gpt-4o"))
     task = Task(id="root", project_id="project", target_type="chapter_analysis", target_id="chapter",
@@ -92,7 +93,7 @@ def test_first_dispatch_must_match_admission():
     with pytest.raises(ProviderDataError, match="model_changed"):
         reserve_source(task, task, principal, budget, dict(model="other", messages=[]), budget.options[budget.output_key])
     assert not budget.source_call
-    for field, changed in (("project_id", "another-project"), ("target_id", "another-chapter"),
+    for field, changed in (("target_type", "unsupported"), ("project_id", "another-project"), ("target_id", "another-chapter"),
                            ("initiator_user_id", "other"), ("tenant_id", "other-tenant")):
         original = getattr(task, field)
         setattr(task, field, changed)

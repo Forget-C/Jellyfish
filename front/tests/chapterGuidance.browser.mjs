@@ -15,7 +15,7 @@ const first = [
 const raw = simple + '\n林渡停下。'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-guidance-', port: 16728, apiPort: 17728,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_NOVEL: JSON.stringify({ [simple]: { parts: first },
       ['林渡停下。']: { parts: [{ kind: 'action', excerpt: '错误改写' }] }, [raw]: { parts: [...first, { excerpt: '林渡停下。', kind: 'action' }] } }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },

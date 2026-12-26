@@ -355,7 +355,7 @@ def read_facts(llm, inputs):
     try:
         reply = ask(payload)
         result = batches.submit(reply)
-        if llm.budget.source_agent and (feedback := batches.unseen_gaps(llm.budget)):
+        if feedback := batches.unseen_gaps(llm.budget):
             result = batches.submit(ask(dict(payload, **feedback)))
     except _FactsReady:
         result = batches.result

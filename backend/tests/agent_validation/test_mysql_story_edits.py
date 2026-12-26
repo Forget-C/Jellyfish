@@ -22,7 +22,7 @@ def test_replay_edit():
 
     rounds = [(call('submit_events', request='first', body=body), 'tool_calls'), (pair, 'tool_calls')]
     with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, verify_scope=True,
-                 variant='C', candidate_requests=3, mysql=True, rounds=rounds, interrupt='edits',
+                 mysql=True, rounds=rounds, interrupt='edits',
                  expected_tools=2, final_reply=lambda _: json.dumps(dict(done=True))) as run:
         check_repaired(run)
         other, original = run.requests[-1]['messages'][-2:]
@@ -37,7 +37,7 @@ def test_lost_edit():
     rounds = [(call('submit_events', request='first', body=body), 'tool_calls'),
               (lambda req: edit(req, owner), 'tool_calls')]
     with analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, verify_scope=True,
-                 variant='C', candidate_requests=3, mysql=True, rounds=rounds, interrupt='call-3',
+                 mysql=True, rounds=rounds, interrupt='call-3',
                  final_reply=lambda _: json.dumps(dict(done=True))) as run:
         check_repaired(run)
         for layer in ('task', 'operation'):
@@ -57,7 +57,7 @@ def test_conflicting_edits(request_id):
         return [first, dict(other, id='other')]
 
     with analyze(inputs(True), {}, shared=True, merge_owner=True, verify_scope=True,
-                 variant='C', candidate_requests=3, mysql=True, delivery='tool_calls',
+                 mysql=True, delivery='tool_calls',
                  rounds=[(call('submit_events', request='first', body=body), 'tool_calls')],
                  final_reply=pair) as run:
         assert run.result['status'] == 'failed' and '工具不可用' in run.result['error']
@@ -77,7 +77,7 @@ def test_changed_request_after_loss():
         return call('edit_event', request='replacement', ref=ref, add='participants', value=owner)
 
     with analyze(inputs(True), {}, shared=True, merge_owner=True, verify_scope=True,
-                 variant='C', candidate_requests=3, mysql=True, rounds=rounds, interrupt='call-3',
+                 mysql=True, rounds=rounds, interrupt='call-3',
                  delivery='tool_calls', final_reply=retry) as run:
         check_repaired(run)
         for layer in ('task', 'operation'):

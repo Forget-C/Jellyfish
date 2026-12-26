@@ -21,7 +21,7 @@ def test_alias_candidates():
                     dict(unit=3, excerpt='他'), dict(engineer, conditions=dict(time=' ')),
                     dict(engineer, conditions=dict(asset='同一张照片'))]:
         replies.append((json.dumps(dict(identities=[dict(first, aliases=[invalid]), second])), 'stop'))
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

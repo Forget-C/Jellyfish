@@ -31,13 +31,13 @@ from tests.test_task_worker_access import drain
     ("correction", "task_access_denied"),
 ])
 async def test_tool_feedback_requires_another_grant(chapter_task_client, change, code, monkeypatch):
-    monkeypatch.delenv("JELLYFISH_SOURCE_AGENT", raising=False)
     client, sessions = chapter_task_client
     receipts = []
     policy = Policy()
     loop = asyncio.get_running_loop()
     if change in ("limit", "waiting"):
-        monkeypatch.setenv("JELLYFISH_SOURCE_LIMITS", '{"operation":{"requests":1}}')
+        from app.services.directing import task_budget
+        monkeypatch.setitem(task_budget.OPERATION_LIMITS, "requests", 1)
 
     def first(_):
         if change in {"revoke", "correction"}:
@@ -133,7 +133,6 @@ async def test_chapter_summary_from_worker_scope(chapter_task_client, monkeypatc
     """公开受理、实际 Worker、身份辨识工具和受控提供方共用任务的项目范围。"""
     from tests.agent_validation.test_identity_clues import lookup
 
-    monkeypatch.setenv("JELLYFISH_SOURCE_AGENT", "1")
     client, sessions = chapter_task_client
     receipts = []
     question = dict(name="医生", project=True, summary_index=2)
@@ -223,7 +222,6 @@ async def test_identity_correction_checks_each_round(chapter_task_client, monkey
     from app.api.permissions import get_permission_policy
     from tests.agent_validation.test_identity_corrections import correction_sample
 
-    monkeypatch.setenv("JELLYFISH_SOURCE_AGENT", "1")
     client, sessions = chapter_task_client
     receipts = []
     policy = Policy()

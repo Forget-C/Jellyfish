@@ -13,7 +13,7 @@ references.push({ occurrence: 1, excerpt: '他', targets: [0], certainty: '已�
 const changed = full.replace('门响。', '门关了。')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-upstream-', port: 16740, apiPort: 17740,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_REWRITE: JSON.stringify({ '': { changes: [{ index: 0, text: '门关了。' }] } }),
+  env: { CANVAS_BROWSER_REWRITE: JSON.stringify({ '': { changes: [{ index: 0, text: '门关了。' }] } }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: changed, category: '剧情正文' }] }),
     CANVAS_BROWSER_FACTS: JSON.stringify({ events: [{

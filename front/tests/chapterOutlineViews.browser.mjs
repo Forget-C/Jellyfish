@@ -91,7 +91,7 @@ async function check({ raw, events, identities, valid, refs, relations }) {
   if (process.argv[2] && !valid.summary.includes(process.argv[2])) return
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-outline-views-', port: 25649 + (relations ? 10 : events.length), apiPort: 28649 + (relations ? 10 : events.length),
-    env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+    env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_CONTEXT: '1',
       CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_REFERENCES: JSON.stringify(refs),

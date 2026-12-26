@@ -21,7 +21,7 @@ def test_last_share(scenario):
     review = resource == 'review'
     limited = 'requests' if review else resource
     limits = {'operation': {limited: 2 if review else 1}}
-    options = {'JELLYFISH_SOURCE_LIMITS': json.dumps(limits)}
+    options = {'tighten': json.dumps(limits)}
     body = candidate()
     body['classifications'][1]['events'][0]['participants'].pop()
     if review:

@@ -16,7 +16,7 @@ const events = [{
 const claim = { start: 0, excerpt: raw, source: 1, target: 2, code: 'owns', scope: '现实' }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-owner-gap-', port: 15415, apiPort: 18415,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
     CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
     CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events, relations: [claim] }),

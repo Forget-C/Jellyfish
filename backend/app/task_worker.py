@@ -378,7 +378,7 @@ class TaskWorker:
                 task = await self._load(task_id)
                 if task is None:
                     return
-                if chapter_entry(task) or (isinstance(task.execution_progress, dict) and task.execution_progress.get("source_basis")):
+                if task.kind == "chapter_analysis" or (isinstance(task.execution_progress, dict) and task.execution_progress.get("source_basis")):
                     async with self.sessions() as db:
                         source_admission(task, db.access.principal)
                 if task.kind not in MEDIA_KINDS:
@@ -403,7 +403,7 @@ class TaskWorker:
                             """返回当前执行范围。指定补查时只重试该次读取，避免重跑模型。"""
                             async def check(db):
                                 await resolve_chapter_model(db, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
-                                if budget.source_agent:
+                                if budget.source_basis:
                                     from app.services.chapters.analysis import verify_analysis_basis
                                     await verify_analysis_basis(db, task)
                                 return db.access if read is None else await read(db)
@@ -511,8 +511,8 @@ class TaskWorker:
             await self._fail(task_id, 'chapter_model_changed', f'{error}，已停止后续请求。请核对模型后再继续。')
         except BudgetExceeded as error:
             budget = active_budget.get()
-            interactive = budget and budget.source_agent and budget.interactive
-            if error.resource and interactive and not budget.variant and not budget.usage.get('pending_output'):
+            interactive = budget and budget.source_basis and budget.interactive
+            if error.resource and interactive and not budget.usage.get('pending_output'):
                 item = dict(question=str(error), scope=error.scope, resource=error.resource)
                 async with self.sessions.begin() as db:
                     await TaskService(db).pause_source(task_id, self.worker_id, item)
@@ -617,7 +617,7 @@ class TaskWorker:
                 await TaskService(db).finish(task_id, error_code='chapter_budget_exhausted', error=reason)
                 return
             task = await db.get(Task, task_id, with_for_update=True)
-            if (budget.source_agent and budget.interactive and reason == budget.time_error
+            if (budget.source_basis and budget.interactive and reason == budget.time_error
                     and (task.execution_state or {}).get('request_state') != 'pending'):
                 scope = 'operation' if reason.startswith('操作总预算') else 'task'
                 await TaskService(db).pause_source(task_id, self.worker_id,

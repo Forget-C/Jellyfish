@@ -11,7 +11,7 @@ const references = [['他', 1, 0], ['他', 2, 1], ['扶住桌子', 1, 0]].map(([
 }))
 const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-reference-reading-', port: 15132, apiPort: 18132,
-  env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {

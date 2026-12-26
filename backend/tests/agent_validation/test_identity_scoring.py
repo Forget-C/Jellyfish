@@ -53,7 +53,7 @@ def test_synthetic_full_reading():
     revision = dict(comparisons=[
         dict(left=1, right=4, unit=4, excerpt='蒙面人就是甲班小周', reason='后文揭示', basis='明示同一')])
     replies = iter((json.dumps(reply), 'stop') for reply in (first, revision))
-    with workload(replies, worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(replies, worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

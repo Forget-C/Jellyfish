@@ -40,9 +40,9 @@ const { api, studio, origin, browser, device, cleanup } = await chapterDeliveryR
     CANVAS_BROWSER_BATCH_CHAPTERS: journeyBatch ? JSON.stringify({ texts: [raw_text, otherText], analysis: JSON.stringify({ identities }) }) : '',
     CHAPTER_IDENTITY_TEST: takeover || recheck || restricted ? '1' : '',
     CANVAS_BATCH_LIMIT: outage ? 'outage' : single ? 'single' : shared ? 'shared' : '',
-    JELLYFISH_SOURCE_LIMITS: JSON.stringify(last ? { operation: { requests: 3 } } : shared ? { operation: { requests: 2 } } : {}),
+    CANVAS_TEST_OPERATION: last ? 'last-slot' : shared ? 'shared' : '',
     CANVAS_CHANGE_ROLE: roleMode || process.argv.includes('--change-role') ? '1' : '',
-    CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: outlineEnv.CANVAS_BROWSER_ANALYSIS || JSON.stringify({ identities }) },
+    CANVAS_BROWSER_BATCH_REVIEW: batch ? '1' : '', CANVAS_BROWSER_ANALYSIS: outlineEnv.CANVAS_BROWSER_ANALYSIS || JSON.stringify({ identities }) },
 })
 async function verifyBatchTakeover({
   page, project, story, open, button, trigger, list, local, first, endpoint, adjust, send, path, before, second,

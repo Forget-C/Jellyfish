@@ -38,7 +38,7 @@ const memory = { kind: '新信息', text: '回忆中大门敞开，现在没有�
 ] }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-outline-fidelity-', port: 25668, apiPort: 28668,
-  env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+  env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_CONTEXT: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [
       { excerpt: story, category: '剧情正文' }, { excerpt: scenes, category: '拍摄要求' },

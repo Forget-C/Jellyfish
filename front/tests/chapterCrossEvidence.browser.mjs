@@ -43,7 +43,7 @@ const events = [
 const summary = '电池过热与保护失效共同导致停机。'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-cross-', port: 31614, apiPort: 32614,
-  env: { CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
+  env: { CANVAS_TEST_EMPTY_PROJECT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: raw.split('\n').map(excerpt =>
       excerpt.startsWith('拍摄要求') ? { excerpt, category: '拍摄要求', marker: '拍摄约束' } : { excerpt, category: '剧情正文' }) }),

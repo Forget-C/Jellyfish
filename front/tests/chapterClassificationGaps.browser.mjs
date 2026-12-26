@@ -10,7 +10,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
     { start: 10, ...first }, { start: 20, excerpt: sentence, category: '剧情正文', keep: ['故事身份'] },
     { start: 32, excerpt: '甲', category: '剧情正文', question: '角色还是编号？' },
-  ] }), JELLYFISH_SOURCE_AGENT: '1' },
+  ] }) },
 })
 try {
   const page = await device()

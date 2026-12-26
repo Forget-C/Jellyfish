@@ -16,7 +16,7 @@ def test_first_identity_reading():
     reply = dict(identities=[dict(unit=4, excerpt='医生就是林渡', name='林渡',
                               attributes=dict(kind='person'), reason='场记明示医生的姓名')])
     with workload(iter([(json.dumps(reply, ensure_ascii=False), 'stop')]),
-                  worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -53,7 +53,7 @@ def test_exclusions_and_evidenced_empty():
     reply = dict(identities=[], empty=[dict(unit=1, excerpt='空镜。', reason='只有拍法要求，无需独立追踪的对象')])
     call = dict(type='function', id='read', function=dict(name='search_source', arguments=json.dumps(dict(query='空镜'))))
     with workload(iter([([call], 'tool_calls'), (json.dumps(reply, ensure_ascii=False), 'stop')]),
-                  worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -90,7 +90,7 @@ def test_incomplete_reanalysis_preserves_prior_judgments():
                (json.dumps(dict(identities=[dict(doctor, evidence=[wrong]), nurse])), 'stop'),
                (json.dumps(dict(identities=[doctor, nurse], questions=[wrong])), 'stop'),
                (json.dumps(dict(identities=[doctor])), 'stop'), (None, 400)]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -122,7 +122,7 @@ def test_isolated_pronoun_is_a_question_even_if_model_supplies_a_name(guesses_na
     reply = (dict(identities=[guessed]) if guesses_name else
              dict(identities=[], questions=[dict(unit=1, excerpt='他', reason='不知其人')]))
     replies = [(json.dumps(reply), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -146,7 +146,7 @@ def test_roles_keep_ids_and_reject_missing_or_invalid_sources():
     replies = [(json.dumps(dict(identities=[dict(lin, roles=roles)])), 'stop')
                for roles in ([young, old], [young, old], [young], [young, dict(old, unit=1)], [young, young],
                              [dict(young, traits=["手杖"]), old])]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

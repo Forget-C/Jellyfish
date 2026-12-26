@@ -17,7 +17,6 @@ from tests.test_task_worker_access import drain
 
 @pytest.mark.parametrize("change", ["none", "tool", "final", "temporary", "temporary_revoke", "remove", "clue", "clue_before", "clue_after", "clue_changed", "recheck"])
 async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, monkeypatch, change):
-    monkeypatch.setenv("JELLYFISH_SOURCE_AGENT", "1")
     client, sessions = chapter_task_client
     path = client.chapter_path
     receipts = []

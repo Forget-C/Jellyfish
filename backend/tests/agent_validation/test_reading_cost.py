@@ -32,7 +32,7 @@ def test_reading_capacity(batch):
     if batch:
         replies = [dict(identities=[row]) for row in people]
         replies.append(dict(groups=[dict(members=[i], primary=i, reason=lines[1]) for i in (1, 2)]))
-    with workload(iter((json.dumps(r), 'stop') for r in replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter((json.dumps(r), 'stop') for r in replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         if batch:
             client.patch(MODEL, json=dict(capability_profile=dict(max_output_tokens=300))).raise_for_status()
@@ -95,7 +95,7 @@ def test_order_cost(parallel):
             assert [u['text'] for u in payload['units']] == raw.splitlines()
         return next(answers)[0]
 
-    with workload(iter([(respond, 'stop')] * 4), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter([(respond, 'stop')] * 4), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         client.patch(CHAPTER, json=dict(raw_text=raw,
                      expected_basis_version=read(client)['basis_version'])).raise_for_status()
@@ -137,7 +137,7 @@ def test_rework_cost(early):
     search = dict(type='function', id='read', function=dict(name='search_source',
                   arguments=json.dumps(dict(query='点头'))))
     replies = [([search], 'tool_calls'), (json.dumps(dict(references=[ref])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         client.patch(CHAPTER, json=dict(raw_text=raw, source_identities=people,
                      expected_basis_version=read(client)['basis_version'])).raise_for_status()

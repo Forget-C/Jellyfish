@@ -24,7 +24,7 @@ def test_candidate_context():
         return lookup(*(dict(alias, candidate_id=key) for key in [people['林渡'], people['林宁'], str(uuid4())]))[0]
 
     replies = [lookup(alias, person, night, trait, dict(night, name='未获准')), (expand, 'tool_calls'), (answer, 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
+    with workload(iter(replies), mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
         for name, job, speaker, stage, occasion in [
             ('林渡', '工程师', '学徒', '青年', '巡线'), ('林宁', '医生', '病人', '老年', '查房')

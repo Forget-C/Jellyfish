@@ -29,7 +29,7 @@ def test_relation_clues():
                                               attributes=dict(kind='person'))],
                              questions=[dict(unit=1, excerpt='同事', reason='多条线索，不确定是哪位队员')]))
     replies = [lookup(known, team), (expand, 'tool_calls'), (answer, 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
+    with workload(iter(replies), mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
         relations = PEOPLE.replace('story-identities', 'story-relations')
 

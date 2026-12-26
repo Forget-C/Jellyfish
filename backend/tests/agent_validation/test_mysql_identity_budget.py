@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(not os.getenv(TARGET_ENV), reason='requires fres
 def test_shared_identity(mode):
     raw, replies = correction_sample('limit')
     limits = {'operation': {'requests': 1}} if mode == 'requests' else {}
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps(limits)}
+    options = {'tighten': json.dumps(limits)}
 
     def answer(request):
         payload = json.loads(request['messages'][-1]['content'])
@@ -31,7 +31,7 @@ def test_shared_identity(mode):
         return replies[2 if payload['comparisons'] else 1][0]
 
     with workload(iter([(answer, 'stop')] * 6), worker_env=options, provider_handler=measured, mysql=True,
-                  candidate_requests=3, variant='C', shared_drafts=True) as (client, _, receipts, launch):
+                  shared_drafts=True) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -104,7 +104,7 @@ def test_identity_restart(mode):
 def test_retry_against_lookup():
     """分类被拒后重试，与已取得查证结果的身份修正争同一操作最后一次请求。"""
     raw, replies = correction_sample('tool')
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': '{"operation":{"requests":4}}'}
+    options = {'tighten': '{"operation":{"requests":4}}'}
 
     def last(request):
         if request['messages'][-1]['role'] == 'tool':
@@ -114,7 +114,7 @@ def test_retry_against_lookup():
 
     rounds = [(None, 429), *replies[:2], (last, 'stop')]
     with workload(iter(rounds), worker_env=options, provider_handler=measured, mysql=True,
-                  candidate_requests=3, variant='C', shared_drafts=True) as (client, _, receipts, launch):
+                  shared_drafts=True) as (client, _, receipts, launch):
         endpoint = '/api/v1/studio/chapters/drafts/analysis/tasks'
 
         def submit(body):

@@ -6,7 +6,7 @@ const raw = '林渡站在门口。'
 const identities = [{ name: '林渡', unit: 1, excerpt: '林渡', attributes: { kind: 'person' }, reason: '具名人物' }]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-joint-', port: 16742, apiPort: 17742,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 try {
   const page = await device()

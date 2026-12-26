@@ -33,7 +33,7 @@ for (const [role_index, excerpt] of ['青年林渡', '老年林渡'].entries()) 
 for (const occurrence of [2, 3, 4]) references.push({ ...references[0], occurrence })
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-reveal-', port: 16723, apiPort: 17723,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_NOVEL: JSON.stringify({ [raw]: { parts }, [wrong]: { parts: invalid } }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })

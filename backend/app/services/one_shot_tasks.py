@@ -1,7 +1,5 @@
 """在业务目标锁下受理一次性 Agent 任务。"""
 
-import os
-
 from fastapi import HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -131,7 +129,7 @@ async def create_one_shot_task(
             task_service.require_task_initiator(db, previous)
             raise diagnostic('CONFIRM_DUPLICATE_CHARGE', '原请求未取得可信响应，费用未知。再次发送可能重复执行和重复计费，请单独确认',
                              {'task_id': previous.id}, status=409, blocks=['retry'])
-        # 未接入的专项仍沿用原范围授权。首次重送、明确接续和未知请求不能由此重开。
+        # 首次重送、明确接续和未知请求不能由此重开。
         other_scope = ((request_payload or {}).get('scope', 'first') != 'first'
                        and previous and (
                            (previous.input_snapshot.get('first_basis_version')
@@ -139,10 +137,11 @@ async def create_one_shot_task(
                            or (target_type == 'chapter_draft_analysis'
                                and request_payload.get('previous_task_id') == previous.id)))
         # 首次分析后切换专项、沿用草稿成果均只改变依据，未明确重做时继承原操作。
-        if other_scope and not followup and previous.input_snapshot.get('source_agent'):
-            followup = dict(task_id=previous.id, intent='revise')
-        if followup or (previous and not other_scope and (previous.input_snapshot.get('source_agent')
-                                     or os.getenv('JELLYFISH_SOURCE_AGENT') == '1')):
+        if other_scope and not followup:
+            # 剧本候选有独立操作。草稿身份任务只提供输入依据，不能替剧本占用额度。
+            intent = 'reanalyze_with_new_budget' if request_payload.get('scope') == 'script' else 'revise'
+            followup = dict(task_id=previous.id, intent=intent)
+        if followup or (previous and not other_scope):
             if not previous or not followup or followup['task_id'] != previous.id:
                 raise HTTPException(409, '请核对最近一次分析，选择关联重试或重新分析。独立分析会新增消耗，费用未知')
             # 只对上次仍在途的请求确认风险，不能借普通重试或新额度跳过确认。
@@ -173,7 +172,7 @@ async def create_one_shot_task(
                     raise HTTPException(409, '身份阶段已结束，请明确授权独立重新分析')
                 snapshot['identity_stage_closed'] = True
             if followup['intent'] == 'revise':
-                if same_basis or not previous.input_snapshot.get('source_agent'):
+                if same_basis:
                     raise HTTPException(409, '请核对变更后的分析依据')
                 snapshot['source_revision_from'] = previous.id
             elif followup['intent'] == 'retry':
@@ -185,11 +184,6 @@ async def create_one_shot_task(
                 if not task_service.retryable_analysis(previous, snapshot) or not same_basis:
                     raise HTTPException(409, '原任务状态或分析依据不适用，请重新确认')
                 retry_of_task_id = previous.id
-        elif (previous and previous.status == TaskStatus.failed
-                and (previous.execution_state or {}).get('analysis')
-                and previous.input_snapshot['agent_input'] == payload):
-            # 普通执行已有分段进度的相同任务沿用累计额度，变更执行依据必须经用户确认。
-            retry_of_task_id = previous.id
     presentation = operation.presentation
     if presentation is not None:
         snapshot["task_result_presentation"] = presentation.model_dump(mode="json")

@@ -201,7 +201,7 @@ def test_delivery_mismatch_reports_the_specific_mention_and_preserves_other_deli
         dict(identities=[dict(unit=1, name=name, excerpt=name, reason='直接出现',
                               attributes=dict(kind='object' if name in ('钥匙', '眼镜') else 'person'))
                          for name in names]))]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, _, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -293,7 +293,7 @@ def test_reporting_does_not_certify_truth_or_supply_its_own_evidence_of_lying():
     replies = [(json.dumps(value), 'stop') for value in (
         dict(classifications=[dict(excerpt=raw, category='剧情正文')]),
         dict(identities=[dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]))]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, _, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -365,7 +365,7 @@ def test_first_delivery_checks_source_before_counting_candidates():
         dict(identities=[dict(unit=1, name=name, excerpt=name, reason='直接出现',
                               attributes=dict(kind='object' if name in ('钥匙', '眼镜') else 'person'))
                          for name in ('林渡', '钥匙', '工程师', '眼镜', '阿旧')]))]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -423,7 +423,7 @@ def test_causes_require_independent_support_for_this_occurrence():
     replies = [(json.dumps(value), 'stop') for value in (
         dict(classifications=[dict(excerpt=raw, category='剧情正文')]),
         dict(identities=[dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]))]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, _, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

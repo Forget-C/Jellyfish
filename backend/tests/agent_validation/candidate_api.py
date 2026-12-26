@@ -1,4 +1,4 @@
-"""仅在临时库的受理进程选择实验条件。Worker 始终使用普通启动入口。"""
+"""仅在临时库的受理进程收紧默认策略。Worker 始终使用普通启动入口。"""
 import argparse
 import os
 from pathlib import Path
@@ -10,24 +10,18 @@ from tests.simplification_baseline import BACKEND, validate_worker_environment
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('requests', type=int, choices=(3, 4, 5, 6, 8, 12))
-    parser.add_argument('--variant', choices=('C', 'D', 'E', 'F'), default=None)
+    parser.add_argument('--tighten', default='{}')
     parser.add_argument('--fd', type=int, required=True)
     parser.add_argument('--log-level')
     parser.add_argument('--shared-drafts', action='store_true')
     parser.add_argument('--shared-chapters', action='store_true')
     args = parser.parse_args()
-    if args.shared_chapters and (args.variant or args.shared_drafts or not os.environ.get(
-            "DATABASE_URL", "").startswith("mysql+aiomysql:")):
-        parser.error('正式章竞争仅用于独立 MySQL 默认策略')
-    if args.requests in (4, 5, 6) and args.variant not in ("C", "E"):
-        parser.error("临界值仅供 C、E 组验证")
     if os.environ.get("DATABASE_URL", "").startswith("mysql+aiomysql:"):
         from tests.isolated_mysql import isolated_mysql_url
 
         target = isolated_mysql_url(os.environ["DATABASE_URL"])
-        if target.host != "127.0.0.1" or (not args.shared_chapters and args.variant != "C") or args.requests != 3:
-            parser.error("仅支持本地隔离 MySQL 的 C 组并发验证")
+        if target.host != "127.0.0.1":
+            parser.error("仅支持本地隔离 MySQL 的并发验证")
     else:
         validate_worker_environment(dict(os.environ), sqlite_root=Path.home())
     if (BACKEND / '.env').exists():
@@ -56,7 +50,11 @@ if __name__ == '__main__':
             elif args.shared_drafts and task.target_type == 'chapter_draft_analysis':
                 task.input_snapshot['operation_root'] = roots.setdefault(task.project_id, task.id)
 
-    task_budget.FACT_REQUEST_LIMIT = args.requests
-    task_budget.SOURCE_VARIANT = args.variant or ''
-    task_budget.LIMITS['chapter_analysis'] = (args.requests, 180)
+    original = task_budget.source_limits
+
+    def tightened(raw=args.tighten, *, facts_only=False):
+        return original(raw, facts_only=facts_only)
+
+    tightened()
+    task_budget.source_limits = tightened
     uvicorn.run('app.main:app', fd=args.fd, log_level=args.log_level)

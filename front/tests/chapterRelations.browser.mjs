@@ -78,7 +78,7 @@ async function verifyRelations(family, jobs = false, rights = false, settingText
   }] : []
   const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-relations-', port: 15262, apiPort: 18262,
-    env: { ...(family ? { CHAPTER_IDENTITY_TEST: '1' } : {}), JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+    env: { ...(family ? { CHAPTER_IDENTITY_TEST: '1' } : {}), CANVAS_TEST_CONTEXT: '1',
       ...(ended && { CANVAS_BROWSER_OUTLINE: JSON.stringify({ summary: '林渡在甲厂短暂任职。', relations: [1],
         items: [{ kind: '重要变化', text: '林渡离职', relations: [1] }] }) }),
       CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations: settingText

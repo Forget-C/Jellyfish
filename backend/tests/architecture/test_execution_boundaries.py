@@ -36,20 +36,20 @@ def violations(path, source, approved=None):
                     module != "app.core.identity" and not module.startswith("app.agent_execution.")
                 ):
                     errors.append(f"{path}:{node.lineno} dependency")
-    legacy = Counter({
-        ("services/task_service.py", "JELLYFISH_SOURCE_AGENT"): 1,
-        ("services/one_shot_tasks.py", "JELLYFISH_SOURCE_AGENT"): 1,
-        ("services/task_service.py", "JELLYFISH_SOURCE_LIMITS"): 2,
-        ("services/task_service.py", "SOURCE_VARIANT"): 1,
-        ("services/task_service.py", "source_variant"): 2,
-        ("services/chapters/project_impacts.py", "JELLYFISH_SOURCE_LIMITS"): 1,
-        ("services/directing/task_budget.py", "SOURCE_VARIANT"): 1,
-        ("services/directing/task_budget.py", "source_variant"): 1,
-    })
-    for node, key in experiment_sites(tree):
-        legacy[path, key] -= 1
-        if legacy[path, key] < 0:
-            errors.append(f"{path}:{node.lineno} experiment")
+    for node, _ in experiment_sites(tree):
+        errors.append(f"{path}:{node.lineno} experiment")
+    if path.startswith("services/chapters/"):
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "update":
+                targets = [node.func.value]
+            else:
+                continue
+            if any(isinstance(item, ast.Attribute) and ast.unparse(item.value).endswith("budget") and item.attr in {
+                "task_limits", "operation_limits", "requests", "limit_seconds"
+            } for target in targets for item in ast.walk(target)):
+                errors.append(f"{path}:{node.lineno} budget mutation")
     if approved is None:
         approved = REVIEWED.copy()
     for node, scope, name, symbol in guarded_sites(tree):
@@ -148,6 +148,7 @@ def missing_declaration(node, symbol, scope):
 
 @pytest.mark.parametrize("source", [
     "os.getenv('JELLYFISH_SOURCE_LIMITS')", "os.environ['JELLYFISH_EXECUTION_EXPERIMENT']",
+    "snapshot.get('source_agent')", "snapshot.update(source_agent=True)",
     "if task_budget.SOURCE_VARIANT: run()", "config.get('source_variant')", "os.getenv('JELLYFISH_SOURCE_AGENT')",
 ])
 def test_experiment_switch_cannot_select_new_execution_paths(source):
@@ -158,13 +159,15 @@ def experiment_sites(tree):
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             key = node.value
+        elif isinstance(node, ast.keyword):
+            key = node.arg or ""
         elif isinstance(node, ast.Attribute):
             key = node.attr
         elif isinstance(node, ast.Name):
             key = node.id
         else:
             continue
-        if key in {"SOURCE_VARIANT", "source_variant", "JELLYFISH_SOURCE_LIMITS", "JELLYFISH_SOURCE_AGENT"} or (
+        if key in {"source_agent", "SOURCE_VARIANT", "source_variant", "JELLYFISH_SOURCE_LIMITS", "JELLYFISH_SOURCE_AGENT"} or (
             key.startswith("JELLYFISH_") and key.endswith(("_EXPERIMENT", "_VARIANT", "_LIMITS"))
         ):
             yield node, key
@@ -184,3 +187,11 @@ def test_removed_site_cannot_leave_permission_for_future_use(tmp_path):
     assert inspect_application(tmp_path, Counter(["old.py run client.invoke"])) == [
         "remove obsolete approval: old.py run client.invoke"
     ]
+
+
+@pytest.mark.parametrize("source", [
+    "llm.budget.task_limits['requests'] += 1", "budget.operation_limits['tools'] = 999",
+    "budget.task_limits.update(requests=999)", "budget.requests += 1", "llm.budget.limit_seconds = 999",
+])
+def test_chapter_cannot_expand_running_budget(source):
+    assert violations("services/chapters/run.py", source) == ["services/chapters/run.py:1 budget mutation"]
