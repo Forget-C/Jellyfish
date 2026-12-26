@@ -361,7 +361,8 @@ async def _references(db, media, turn_id, file_id, offset, max_input_tokens):
             if not tool_result_fits(candidate, max_input_tokens):
                 return encode(references, True) if references else _context_limited(offset)
             references.append(reference)
-        if len(rows) < page_size:
+        # 默认只列最近 16 轮，明确指定文件时才向前查找旧归档。
+        if file_id is None or len(rows) < page_size:
             return encode(references, False)
         page = query.where(sequence < rows[-1][0])
 
