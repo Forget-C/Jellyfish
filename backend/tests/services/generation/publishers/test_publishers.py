@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from base64 import b64decode
+from unittest.mock import AsyncMock
+
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.core import storage
 from app.core.db import Base
 from app.models.studio import Actor, ActorImage, FileItem
 from tests.support.tenant import business_sessions
@@ -22,8 +26,10 @@ from app.services.generation.publishers import AssetImagePublisher
 
 
 @pytest_asyncio.fixture
-async def db():
+async def db(monkeypatch):
     """Use the actual scoped transaction and compare the resulting slot and version."""
+    png = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwCFgAAAHUASELh2rEAAAAAElFTkSuQmCC")
+    monkeypatch.setattr(storage.storage_backend, "download_file", AsyncMock(return_value=png))
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     try:
         async with engine.begin() as connection:
