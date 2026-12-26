@@ -2,13 +2,14 @@
 import asyncio
 from functools import partial
 import os
+from time import monotonic
 from threading import Event
 
 import pytest
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from tests.isolated_mysql import TARGET_ENV, isolated_mysql_url
-from tests.simplification_baseline import workload
+from tests.simplification_baseline import stop, workload
 from .controlled import CHAPTER, provider
 from .handover import inputs
 from .test_admission import execute
@@ -29,7 +30,7 @@ def test_late_usage():
         assert release.wait(30)
         return "迟到正文"
 
-    replies = iter([(call("search_source", query="工程师"), "tool_calls"), (delay, "stop"), ("{}", "stop")])
+    replies = iter([(call("search_source", query="工程师"), "tool_calls"), (delay, "stop"), ("{}", "stop"), (delay, "stop")])
     usage = dict(prompt_tokens=7000, completion_tokens=1500, total_tokens=8500)
     try:
         with workload(replies, provider_handler=partial(provider, usage=usage), mysql=True) as (client, _, calls, launch):
@@ -43,6 +44,7 @@ def test_late_usage():
             save(raw_text=inputs().raw_text)
             save(source_identities=[dict(row, source="manual", mentioned_only=False) for row in inputs(True).identities])
             path = CHAPTER + "/analysis/tasks"
+            started = monotonic()
             key = client.post(path, json={"request_id": "first"}).raise_for_status().json()["data"]["task_id"]
             worker = launch()
 
@@ -88,7 +90,32 @@ def test_late_usage():
                 used = child["result"]["budget"]["operation"]["used"]
                 print(child["task_id"], used, child.get("error"), child["result"]["budget"]["stop_reason"])
                 assert used["requests"] == len(calls) == 3 and used["input"] == 21000 and used["output"] == 4500
+                assert 0 < used["seconds"] <= monotonic() - started + .001
                 assert read(result_path) == frozen
+                arrived.clear()
+                release.clear()
+                redo = dict(intent="reanalyze_with_new_budget", task_id=child["task_id"])
+                accepted = client.post(path, json=dict(request_id="interrupt", followup=redo)).raise_for_status()
+                interrupted = accepted.json()["data"]["task_id"]
+                assert arrived.wait(30)
+                worker.kill()
+                worker.wait(timeout=10)
+                release.set()
+                async with access.session() as db:
+                    current = await db.get(Task, interrupted)
+                    saved = current.storyboard_interaction["used_seconds"]
+                    trusted = (current.updated_at - current.started_at).total_seconds()
+                await asyncio.sleep(1)
+                replacement = launch()
+                recovered = execute(client, replacement, accepted)
+                stop(replacement)
+                assert recovered["status"] == "failed" and len(calls) == 4
+                async with access.session() as db:
+                    current = await db.get(Task, interrupted)
+                    seconds = current.storyboard_interaction["operation_seconds"][interrupted]
+                    print(interrupted, saved, trusted, seconds)
+                    assert seconds == max(saved, trusted)
+                await interrupted_time(access, template)
                 await partial_receipts(access, template)
 
             asyncio.run(check())
@@ -159,3 +186,34 @@ async def partial_receipts(access, template):
     assert first["requests"] == 1 and first["input"] == 7000 and first["output"] == 1500
     assert first["released_input"] == 3000 and first["released_output"] == 2500
     print(key, first)
+
+
+async def interrupted_time(access, template):
+    """同一章的真实领取和恢复事务。可信活动 12、7、5 秒，空档不扣。"""
+    from datetime import datetime, timedelta
+    from uuid import uuid4
+
+    from app.models.task import Task
+    from app.services.directing.task_budget import ChapterBudget
+    from app.services.task_service import TaskService
+
+    key = uuid4().hex
+    snapshot = dict(template.input_snapshot, operation_root=key)
+    async with access.sessions().begin() as db:
+        task = Task(id=key, kind=template.kind, project_id=template.project_id, status="queued",
+                    initiator_user_id=template.initiator_user_id, target_id=template.target_id,
+                    target_type=template.target_type, input_snapshot=snapshot, stage="queued")
+        db.add(task)
+        service = TaskService(db)
+        await db.flush()
+        for worker, start, duration, total in (("one", 0, 12, 12), ("one", 60, 7, 19), ("two", 120, 5, 24)):
+            assert await service.claim(key, worker_id=worker)
+            budget = ChapterBudget.for_task(task, 180)
+            assert budget.previously_used == total - duration
+            await service.reserve_operation_time(budget, task)
+            task.started_at = datetime(2025, 1, 1) + timedelta(seconds=start)
+            task.updated_at = task.started_at + timedelta(seconds=duration)
+            assert await service.requeue_storyboard(key, worker_id=worker, stopped=False)
+            assert not await service.requeue_storyboard(key, worker_id=worker, stopped=False)
+            assert task.storyboard_interaction["operation_seconds"][key] == total
+        print(key, task.storyboard_interaction["operation_seconds"])

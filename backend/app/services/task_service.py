@@ -1117,7 +1117,7 @@ class TaskService:
         state = root.storyboard_interaction or {}
         seconds = self._operation_usage(budget, state)
         available = budget.operation_limits['seconds'] - sum(seconds.values())
-        if budget.source_agent and (budget.interactive or task.input_snapshot.get('chapter_batch')):
+        if budget.source_agent:
             # 等待不占用尚未执行的秒数。接续时从操作余量重新划出执行段。
             limit = min(budget.limit_seconds, budget.operation_limits['seconds']
                         - budget.operation_used['seconds'] + budget.previous_task_seconds)
@@ -1142,9 +1142,31 @@ class TaskService:
                 raise task_budget.BudgetExceeded(budget.time_error, 'operation', 'seconds')
             budget.limit_seconds = limit
 
+    async def _recover_claim_time(self, row, boundary):
+        """检查点与领取时段取并集。进程中断只能计至最后一次可信更新。"""
+        state = row.storyboard_interaction or {}
+        saved = state.get('used_seconds', 0)
+        start = state.get('claim_start_used_seconds')
+        elapsed = max(0, (boundary - row.started_at).total_seconds()) if row.started_at else 0
+        recovered = max(saved, (saved if start is None else start) + elapsed)
+        if row.input_snapshot.get('source_agent') and start is not None:
+            owner = row.input_snapshot['operation_root']
+            root = row if row.id == owner else await self._operation_root(owner)
+            shared = root.storyboard_interaction or {}
+            seconds = dict(shared.get('operation_seconds', {}))
+            if row.id in seconds:
+                previous = state.get('previous_task_seconds', 0)
+                recovered = max(saved, min(recovered, previous + seconds[row.id]))
+                seconds[row.id] = recovered - previous
+                root.storyboard_interaction = {**shared, 'operation_seconds': seconds}
+        row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'used_seconds': recovered,
+                                      'claim_start_used_seconds': None}
+
     async def _settle_operation_time(self, row):
         budget = task_budget.active_budget.get()
         if not budget or budget.task_id != row.id or not budget.operation_root:
+            if row.input_snapshot.get('source_agent') and (row.storyboard_interaction or {}).get('claim_start_used_seconds') is not None:
+                await self._recover_claim_time(row, row.updated_at)
             return
         root = row if row.id == budget.operation_root else await self._operation_root(budget.operation_root)
         state = root.storyboard_interaction or {}
@@ -1287,6 +1309,8 @@ class TaskService:
             return False
         request_state = (row.storyboard_interaction or {}).get('request_state')
         if request_state == 'pending':
+            if row.input_snapshot.get('source_agent'):
+                await self._recover_claim_time(row, utcnow() if stopped else row.updated_at)
             reason = '模型请求结果未核实，重试可能重复计费，请确认后再重试'
             reserved = row.storyboard_interaction.get('dispatch_budget')
             result = dict(budget=dict(reserved, stop_reason=reason)) if reserved else None
@@ -1299,15 +1323,9 @@ class TaskService:
         if row.stage == AWAITING_STORYBOARD_ANSWER or (request_state != 'ready' and not interactive_checkpoint and not received):
             return False
         now = utcnow()
-        # After a crash only the last committed update establishes active time.
-        elapsed = max(0, ((now if stopped else row.updated_at) - row.started_at).total_seconds()) if row.started_at else 0
         state = row.storyboard_interaction or {}
-        saved = state.get('used_seconds', 0)
-        claim_start = state.get('claim_start_used_seconds')
-        # A checkpoint already includes the active claim through its measured save time.
-        recovered = max(saved, (saved if claim_start is None else claim_start) + elapsed)
         save_usage(row)
-        row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'used_seconds': recovered, 'claim_start_used_seconds': None}
+        await self._recover_claim_time(row, now if stopped else row.updated_at)
         self._close_storyboard_tools(row)
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.worker_instance_id = row.started_at = None
