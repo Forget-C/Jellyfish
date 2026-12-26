@@ -1,4 +1,4 @@
-"""定妆照成员移除与同套补选。"""
+"""定妆照成员校正、移除与同套补选。"""
 from fastapi import HTTPException
 from sqlalchemy import and_, select
 
@@ -6,7 +6,7 @@ from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import BorrowedLookImage, CharacterLookImage, CharacterLook
 from app.models.studio import Character, FileItem, FileUsage
 from app.models.task import Task, TaskInput, TaskOutput
-from app.schemas.studio.character_looks import CharacterLookRead, LookRemoval
+from app.schemas.studio.character_looks import CharacterLookRead, LookAngleCorrection, LookRemoval
 from app.services.task_service import TaskService
 from app.services.studio.character_looks import list_looks, require_character, require_look_file
 from app.services.studio.resource_references import require_no_saved_references
@@ -39,9 +39,7 @@ async def _check_active_files(db, file_ids):
             raise HTTPException(409, "定妆照图片仍被活动任务使用，请等待任务结束")
 
 
-async def remove_look_image(db: TenantAsyncSession, character_id: str, look_id: str,
-                            image_id: str, confirmed: LookRemoval | None) -> list[CharacterLookRead]:
-    """沿角色父链锁定成员，按列表稳定顺序补选，原件继续作为项目文件保留。"""
+async def _lock_members(db, character_id, look_id, image_id):
     role = await require_character(db, character_id, write=True)
     images = list(await db.scalars(select(CharacterLookImage)
         .join(CharacterLook, CharacterLook.id == CharacterLookImage.look_id)
@@ -52,6 +50,35 @@ async def remove_look_image(db: TenantAsyncSession, character_id: str, look_id: 
     target = next((row for row in images if row.id == image_id and row.look_id == look_id), None)
     if target is None:
         raise HTTPException(404, "定妆照图片不存在")
+    return role, images, target
+
+
+async def correct_look_angle(db: TenantAsyncSession, character_id: str, look_id: str,
+                             image_id: str, body: LookAngleCorrection) -> CharacterLookRead:
+    """沿用移除的锁和补选顺序。主图、原件与制作时依据始终绑定原成员。"""
+    _, images, target = await _lock_members(db, character_id, look_id, image_id)
+    defaults = {row.view_angle: row.id for row in images if row.is_view_default}
+    old, new = target.view_angle, body.view_angle
+    if (old != body.expected_angle or defaults.get(old) != body.previous_default_id
+            or defaults.get(new) != body.destination_default_id):
+        raise HTTPException(409, "定妆照已变化，请重新核对")
+    await require_look_file(db, target.file_id)
+    if old != new:
+        target.view_angle = new
+        if target.is_view_default:
+            replacement = next((row for row in images if row.view_angle == old), None)
+            if replacement:
+                await require_look_file(db, replacement.file_id)
+                replacement.is_view_default = True
+        target.is_view_default = new != "UNKNOWN" and new not in defaults
+        await db.flush()
+    return next(look for look in await list_looks(db, character_id) if look.id == look_id)
+
+
+async def remove_look_image(db: TenantAsyncSession, character_id: str, look_id: str,
+                            image_id: str, confirmed: LookRemoval | None) -> list[CharacterLookRead]:
+    """沿角色父链锁定成员，按列表稳定顺序补选，原件继续作为项目文件保留。"""
+    role, images, target = await _lock_members(db, character_id, look_id, image_id)
     await _check_borrowers(db, role.project_id, [target.id])
     # 同一文件亦可用于档案照。仅保护当前套中被局部修改锁定的具体成员。
     if await db.scalar(select(Task.id).where(

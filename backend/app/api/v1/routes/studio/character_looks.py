@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Form, UploadFile
 
 from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
-from app.schemas.studio.character_looks import LookViewAngle
+from app.schemas.studio.character_looks import LookAngleCorrection, LookViewAngle
 from app.schemas.task import TaskCreatedRead
 from app.schemas.studio.character_looks import CastingDifference, DeriveLook, GenerateLook, LookRemoval, PreferredLookChoice, PrepareLook, ProfileLook
 from app.services.studio.look_generation import generation_looks, prepare_look, submit_look
@@ -19,7 +19,7 @@ from app.services.studio.character_looks import (
 )
 from app.services.studio.look_borrowing import borrow_image, borrowed_images, release_image
 from app.services.studio.look_derivation import derive_look
-from app.services.studio.look_removal import remove_look, remove_look_image
+from app.services.studio.look_removal import correct_look_angle, remove_look, remove_look_image
 from app.services.studio.look_uploads import append_uploads, confirm_uploads, create_profile_look, stage_upload
 
 router = APIRouter(prefix="/character/{character_id}/looks")
@@ -154,6 +154,15 @@ async def choose_image(
 ) -> ApiResponse[CharacterLookRead]:
     """设置套内主图或该成员实际视角的默认图。"""
     return success_response(await select_look_image(db, character_id, look_id, image_id, choice))
+
+
+@router.put("/{look_id}/images/{image_id}/angle", operation_id="correct_character_look_angle")
+async def correct_angle(
+    character_id: str, look_id: str, image_id: str, body: LookAngleCorrection,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[CharacterLookRead]:
+    """校正套内成员视角，仅补选受影响的视角默认图。"""
+    return success_response(await correct_look_angle(db, character_id, look_id, image_id, body))
 
 
 @router.put("/{look_id}/images/{image_id}/actor", operation_id="record_character_look_actor")
