@@ -51,9 +51,7 @@ def source_admission(task, principal):
     features = describe_operation(model["provider_key"], model["model_name"],
                                   ModelCapabilityProfile.model_validate(model.get("capability_profile") or {}),
                                   operation="chat").features
-    inputs = snapshot["agent_input"]
-    ranges = inputs.get("authorized") or [[0, len(inputs["raw_text"])]]
-    scope = frozenset(f"{task.target_id}:{start}:{end}" for start, end in ranges)
+    scope = _scope(task)
     context = ExecutionContext(
         principal, "task", task.id, snapshot["operation_root"], task.kind, scope, state["source_basis"],
         scope, supports_tools=features.tool_results, claim_id=task.worker_instance_id,
@@ -63,6 +61,37 @@ def source_admission(task, principal):
     if accepted.action != "request":
         raise ProviderDataError(f"章节查证需要有效策略和工具能力：{accepted.reason}")
     return accepted
+
+
+def _scope(task):
+    inputs = task.input_snapshot["agent_input"]
+    ranges = inputs.get("authorized") or [[0, len(inputs["raw_text"])]]
+    return frozenset(f"{task.target_id}:{start}:{end}" for start, end in ranges)
+
+
+def track_source(root, row, status, call_id=None):
+    """章节每个载体串行外发。根锁下仅索引当前待核实调用，原始回执仍归载体。"""
+    state = root.execution_progress
+    pending = dict(state.get("source_pending", {}))
+    if status:
+        pending[row.id] = dict(call_id=call_id, status=status, scope=sorted(_scope(row)))
+    else:
+        pending.pop(row.id, None)
+    root.execution_progress = {**state, "source_pending": pending}
+
+
+def finish_source(root, row, result):
+    """终态只解除本载体已处理的回执。其他载体的在途和待验范围不能由本次交付宣告完成。"""
+    pending = root.execution_progress.get("source_pending", {})
+    current = pending.get(row.id)
+    if current:
+        if current["status"] == "reserved" and current["call_id"]:
+            track_source(root, row, "unknown", current["call_id"])
+        else:
+            track_source(root, row, None)
+        pending = root.execution_progress["source_pending"]
+    if pending and (goal := (result or {}).get("goal")):
+        goal.update(complete=False, reason="verification_pending", verify=pending)
 
 
 def _layer(limits, used, estimate, output):
@@ -123,8 +152,10 @@ def reserve_source(root, row, principal, budget, body, output):
         call["review_step"] = step
     row.execution_progress = {**progress, "calls": {**progress.get("calls", {}), ref.call_id: call}}
 
+    track_source(root, row, "reserved", ref.call_id)
 
-def settle_source(row, budget):
+
+def settle_source(root, row, budget):
     """在原章节回执事务中登记本次实耗，不持有另一份可修改的累计。"""
     state = row.execution_progress
     call = state["calls"][budget.source_call]
@@ -138,6 +169,7 @@ def settle_source(row, budget):
             budget.usage["delivery"][index].update(material=digest, received=budget.usage["requests"])
     receipt = dict(call, settled=settled, status="received" if budget.current_response else "failed")
     row.execution_progress = {**state, "calls": {**state["calls"], budget.source_call: receipt}}
+    track_source(root, row, "received" if budget.current_response else None, budget.source_call)
     budget.source_call = None
 
 
@@ -231,4 +263,7 @@ def settle_late_source(root, row, budget, worker_id):
     row.storyboard_interaction = interaction
     receipt = dict(call, status="late", settled=updated.settled)
     row.execution_progress = {**state, "calls": {**calls, key: receipt}}
+    current = root.execution_progress.get("source_pending", {}).get(row.id)
+    if current and current["call_id"] == key and not updated.pending:
+        track_source(root, row, None)
     return None

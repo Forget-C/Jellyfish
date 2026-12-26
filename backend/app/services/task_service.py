@@ -42,7 +42,8 @@ from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
 from app.services.chapters.simplification import freeze_simplification
 from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
-    chapter_entry, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
+    chapter_entry, finish_source, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
+    track_source,
 )
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
@@ -1043,7 +1044,9 @@ class TaskService:
         await self._settle_operation_time(row)
         if (row.execution_progress or {}).get("source_basis"):
             owner = row.input_snapshot["operation_root"]
-            save_review(row if owner == row.id else await self._operation_root(owner), row.id, None)
+            root = row if owner == row.id else await self._operation_root(owner)
+            save_review(root, row.id, None)
+            finish_source(root, row, result)
         state = row.storyboard_interaction or {}
         if chapter_entry(row) and state.get("receipt"):
             # 结束时固定方案累计，后续重试只调整操作余额和自己的回执。
@@ -1247,7 +1250,9 @@ class TaskService:
             row.execution_progress = state
             save_review(root, row.id, step)
         if pending is False and budget.source_call:
-            settle_source(row, budget)
+            settle_source(root, row, budget)
+        elif budget.source_basis and organization is None and pending is not None:
+            track_source(root, row, "reserved" if pending else None)
         if root and organization is None:
             task_budget.account_operation(root, row, budget, pending)
         save_usage(row, budget)
