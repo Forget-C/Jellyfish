@@ -200,6 +200,10 @@ if __name__ == '__main__':
                 os.kill(os.getpid(), signal.SIGSTOP)
 
         sys.setprofile(pause_recovery)
+    if sys.argv[1] == "source-reclaim":
+        from tests.agent_validation.test_mysql_source_reclaim import reclaim
+        asyncio.run(reclaim())
+        sys.exit(0)
     if sys.argv[1] == "simplification-reclaim":
         from tests.agent_validation.simplification_takeover import reclaim
         asyncio.run(reclaim())
