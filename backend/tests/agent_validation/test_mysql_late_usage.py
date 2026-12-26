@@ -70,6 +70,12 @@ def test_late_usage():
                     frozen = read(result_path)
                     before = read(CHAPTER)
                     assert frozen["status"] == "failed"
+                    report = late_reporter(access, template)
+                    held = template.execution_state["operation_usage"]
+                    assert held["pending_requests"] == 1
+                    for mismatch in ("scope", "owner", "call_id"):
+                        assert await report(mismatch) == held
+                        assert read(result_path) == frozen and read(CHAPTER) == before
                 finally:
                     release.set()
                 for _ in range(100):
@@ -79,6 +85,7 @@ def test_late_usage():
                     if total["pending_requests"] == 0:
                         break
                     await asyncio.sleep(.05)
+                assert await report() == total
                 print(key, total)
                 assert read(result_path) == frozen and read(CHAPTER) == before
                 assert len(calls) == total["requests"] == 2
@@ -87,7 +94,12 @@ def test_late_usage():
                 assert late["settled"] == dict(requests=1, input=7000, output=1500)
                 retry = dict(request_id="retry", followup=dict(intent="retry", task_id=key))
                 child = execute(client, worker, client.post(path, json=retry))
-                used = child["result"]["budget"]["operation"]["used"]
+                operation = child["result"]["budget"]["operation"]
+                used = operation["used"]
+                assert operation["reserved"] == dict(input=0, output=0)
+                for resource in ("requests", "input", "output"):
+                    assert operation["remaining"][resource] == operation["limits"][resource] - used[resource]
+                assert read(CHAPTER) == before
                 print(child["task_id"], used, child.get("error"), child["result"]["budget"]["stop_reason"])
                 assert used["requests"] == len(calls) == 3 and used["input"] == 21000 and used["output"] == 4500
                 assert 0 < used["seconds"] <= monotonic() - started + .001
@@ -122,6 +134,39 @@ def test_late_usage():
             asyncio.run(check())
     finally:
         release.set()
+
+
+def late_reporter(access, template):
+    """在真实在途调用上复送回执，每次仅改变调用身份中的一个字段。"""
+    from dataclasses import replace
+
+    from langchain_core.messages import AIMessage
+    from app.agent_execution.calls import CallRef
+    from app.models.task import Task
+    from app.services.directing.task_budget import ChapterBudget
+    from app.services.task_service import TaskService
+
+    (key, call), = [(k, v) for k, v in template.execution_progress["calls"].items() if not v.get("settled")]
+    ref = CallRef(key, call["owner"], "model", frozenset(call["scope"]))
+    old = replace(access, execution=(template.id, ref.owner))
+
+    async def report(mismatch=None):
+        budget = ChapterBudget.for_task(template, 180)
+        budget.worker_id = ref.owner
+        budget.source_call = key
+        budget.source_ref = ref
+        if mismatch:
+            value = frozenset({"other:0:46"}) if mismatch == "scope" else "other"
+            budget.source_ref = replace(ref, **{mismatch: value})
+        budget.remember(AIMessage(content="迟到正文"))
+        budget.source_usage = dict(input=7000, output=1500)
+        async with old.sessions().begin() as db:
+            assert await TaskService(db).record_chapter_request(budget, ref.owner, False) is False
+        async with access.session() as db:
+            row = await db.get(Task, template.id)
+            return row.execution_state["operation_usage"]
+
+    return report
 
 
 async def partial_receipts(access, template, *, read=None):
