@@ -3,6 +3,7 @@ import asyncio
 import json
 from typing import Annotated, Literal
 
+from fastapi import HTTPException
 from langchain.agents.middleware import wrap_tool_call
 from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -106,6 +107,10 @@ def capture_lab_tool_results(media, max_input_tokens):
             media.file_ids.update(saved.get('artifact_ids', ()))
             return ToolMessage(content=saved['content'], status=saved['status'],
                                name=call['name'], tool_call_id=call['id'])
+        # 框架默认忽略多余参数，不能把指定了不支持的参考用途的任务降为无参考生成。
+        if (call['name'] in ('generate_image', 'generate_video') and request.tool is not None
+                and call['args'].keys() - request.tool.args.keys()):
+            raise HTTPException(422, '聊天生成不支持本次指定的参数或参考用途')
         result = await handler(request)
         if not isinstance(result, ToolMessage) or not isinstance(result.content, str):
             return result
