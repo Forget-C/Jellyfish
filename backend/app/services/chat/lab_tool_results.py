@@ -15,6 +15,7 @@ from app.models.task import Task, TaskInput, TaskOutput
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.lab_access import admit_turn_tool
 from app.services.chat.media_tools import ChatTurnStopped
+from app.services.chat.turn_recovery import result_digest
 from app.services.chat.tool_results import (
     largest_tool_result_fragment, model_input_tokens, model_message_tokens, present_tool_result,
     tool_result_fits, tool_result_token_limit,
@@ -52,6 +53,9 @@ async def _save_tool_result(media, call_id, record, raw):
             else:
                 # Older turns may lack the corresponding historical event.
                 record['original'] = raw
+        execution = session.chat_execution
+        digests = {**execution.get('result_digests', {}), call_id: result_digest(record)}
+        session.chat_execution = {**execution, 'result_digests': digests}
         turn.payload = {**turn.payload, LAB_TOOL_RESULTS_KEY: {
             **turn.payload.get(LAB_TOOL_RESULTS_KEY, {}), call_id: record,
         }}

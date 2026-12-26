@@ -26,6 +26,7 @@ from app.services.task_queries import TaskQueries
 
 
 from app.services.chat.artifact_revisions import verify_revision_source
+from app.services.chat.turn_recovery import record_acceptance
 from app.services.chat.lab_access import admit_task_tool, admit_turn_tool, verify_member
 from app.services.studio.experiment_access import require_experiment
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
@@ -136,6 +137,7 @@ class LaboratoryMediaTools:
                     request=request)
                 accepted = await GenerationSubmitter(entity_gate=GenerationEntityGate()).submit_async(db, args)
                 task_id = accepted.task_id
+                await record_acceptance(db, session, call_id, task_id)
                 messages = await append_experiment_messages(db, session_id=self.session_id, drafts=[ExperimentMessageDraft(
                     role='task', task_id=task_id, content=name,
                     payload={**identity, 'modality': modality.value, 'submit_only': submit_only})])

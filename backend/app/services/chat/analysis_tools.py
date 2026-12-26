@@ -16,6 +16,7 @@ from app.services.chat.lab_simplification import RepairDraft
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.lab_operations import load_reply, save_reply
+from app.services.chat.turn_recovery import record_acceptance
 from app.services.chat.lab_access import admit_task_tool, authorize_reply, chat_parameters, text_binding, nested_response, reply_reservation
 from app.services.llm.execution_ledger import execute_turn_tool
 from app.services.llm.model_capabilities import effective_chat_capabilities
@@ -129,8 +130,12 @@ def laboratory_analysis_tools(turn, user_sources):
                 db, operation=SCRIPT_SIMPLIFICATION, request_id=key, request_payload=inputs.model_dump(mode='json'),
                 target_type='experiment_session', target_id=turn.session_id,
             )
-            if replay:
-                return {**replay.model_dump(mode='json'), 'operation': operation}
+            accepted = session.chat_execution.get('accepted_tasks', {}).get(call_id)
+            if replay or accepted:
+                # 原受理与当前任务进度分开。失去原请求映射时也不能再次提交。
+                if not replay or not accepted or replay.task_id != accepted['task_id']:
+                    raise HTTPException(409, 'LAB_CHECKPOINT_CONFLICT')
+                return {**accepted['receipt'], 'operation': operation}
             await admit_task_tool(db, session, turn)
             receipt = await create_one_shot_task(
                 db, operation=SCRIPT_SIMPLIFICATION, request_id=key, inputs=inputs,
@@ -144,6 +149,7 @@ def laboratory_analysis_tools(turn, user_sources):
             ])
             await db.flush()  # 受限短事务不自动刷新，发布前须取得消息时间戳。
             await publish_analysis_task_message(db, receipt.task_id, turn.session_id, message=messages[0])
+            await record_acceptance(db, session, call_id, receipt.task_id, receipt)
         return {**receipt.model_dump(mode='json'), 'operation': operation}
 
     return [simplify_script, submit_analysis_task]
