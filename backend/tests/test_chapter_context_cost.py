@@ -36,7 +36,7 @@ async def test_revision_context(chapter_task_client, monkeypatch, edit, revised,
         assert response.status_code == 201, response.text
         selected = [line for line in lines if phase == 'first' or scope == 'full' or line not in original]
         await execute_chapter_tasks(sessions, monkeypatch, None,
-                                    model_factory=measured_model(calls, selected, phase == 'first'))
+                                    model_factory=measured_model(calls, selected))
         chapter = (await client.get(path)).json()['data']
         assert [row['excerpt'] for row in chapter['source_classifications']] == lines
         reference, = chapter['understanding']['references']
@@ -52,7 +52,7 @@ async def test_revision_context(chapter_task_client, monkeypatch, edit, revised,
     assert len(calls) == 2
 
 
-def measured_model(calls, selected, first):
+def measured_model(calls, selected):
     rows = []
     for line in selected:
         row = dict(excerpt=line, category='剧情正文')
@@ -65,11 +65,8 @@ def measured_model(calls, selected, first):
     class Model(_MockChatModel):
         def _generate(self, prompts, **kwargs):
             args = json.loads(prompts[-1].content)
-            if first:
-                assert {t['function']['name'] for t in kwargs['tools']} == {
-                    'load_source_method', 'search_source', 'submit_events', 'edit_event', 'event_progress'}
-            else:
-                assert not kwargs.get('tools')
+            assert {t['function']['name'] for t in kwargs['tools']} == {
+                'load_source_method', 'search_source', 'submit_events', 'edit_event', 'event_progress'}
             calls.append(dict(source=args.pop('raw_text'),
                               extra={k: v for k, v in args.items() if v and k != 'segment_start'},
                               input_bytes=sum(len(m.content.encode()) for m in prompts),
