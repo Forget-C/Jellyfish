@@ -1,6 +1,4 @@
 """交付前整套换稿。只按留存的稳定引用对应，预览和提交共用同一份计算。"""
-import json
-
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
@@ -52,7 +50,12 @@ def _continuity(script):
 
 
 def _describe(value):
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    if isinstance(value, dict):
+        return " · ".join(f"{key}={_describe(row)}" for key, row in value.items()
+                          if row is not None and row != "" and row != [])
+    if isinstance(value, list):
+        return " / ".join(map(_describe, value))
+    return str(value)
 
 
 class _Mapping:
@@ -63,32 +66,50 @@ class _Mapping:
         self.report = report
         self.safe = {key for key, row in old.items() if new.get(key) == row}
         first, last = _continuity(before), _continuity(after)
-        for key in first.keys() | last.keys():
-            if first.get(key) != last.get(key) or any(
-                    getattr(edge, "source", key) not in self.safe for edge in last.get(key, [])):
+        # 同一后场可有多个前提。按各自来源判断人工例外，不因另一前提变化全部撤下。
+        changed = {key for key in first.keys() | last.keys() if first.get(key) != last.get(key)}
+        self.direct = self.safe - changed
+        self.edges = [edge.model_dump() for edge in after.conversion.continuity] if after.conversion else []
+        self.originals = {item.id: item.piece.original for scene in after.scenes for item in scene.items if item.piece}
+        for key in sorted(first.keys() | last.keys()):
+            if key in changed or any(
+                    getattr(edge, "source", key) not in self.direct for edge in last.get(key, [])):
                 self.safe.discard(key)
                 report.review.append("后场状态 · " + self.old_labels.get(key, self.labels.get(key, key)))
         for scene in after.scenes:
             if any(item.id not in self.safe for item in scene.items):
                 self.safe.discard(scene.id)
         self.scenes = {scene.id for scene in after.scenes}
-        self.art = {scene.id for scene in after.scenes for prior in before.scenes
-                    if scene.id == prior.id and scene.model_dump(exclude={"participants", "items"}) ==
-                    prior.model_dump(exclude={"participants", "items"})}
+        headers = {scene.id: scene.model_dump(exclude={"participants", "items"}) for scene in before.scenes}
+        self.art = {scene.id for scene in after.scenes
+                    if scene.model_dump(exclude={"participants", "items"}) == headers.get(scene.id)}
+
+    def keep_note(self, note, looks):
+        """关联前后项、拆项出处及形象须同时仍在，不能只看后场编号。"""
+        edge = note["edge"]
+        source, target = edge["source"], edge["target"]
+        original = dict(edge, source=self.originals.get(source, source), target=self.originals.get(target, target))
+        valid = (source in self.direct and target in self.direct and original in self.edges
+                 and (not note.get("look_id") or note["look_id"] in looks))
+        return self.keep(target, "后场状态 · " + edge["subject"], note, valid)
 
     def keep(self, key, kind, value, reliable):
         """明细按旧位置及新去向成对显示，不能对应的位置单列。"""
         destination = self.labels.get(key)
         group = self.report.retained if reliable else self.report.review if destination else self.report.unavailable
-        group.append(f"{kind} · {self.old_labels[key]} → {destination or '位置已移除'} · {_describe(value)}")
+        detail = " · " + _describe(value) if value else ""
+        group.append(f"{kind} · {self.old_labels[key]} → {destination or '位置已移除'}{detail}")
         return reliable
 
 
-def _direction(plan, mapping):
+def _direction(plan, mapping, looks):
     direction = plan.direction
     if not direction:
         return {}
     result = {"statement": direction["statement"], "decisions": {}}
+    for note in direction.get("continuity", []):
+        if mapping.keep_note(note, looks):
+            result.setdefault("continuity", []).append(note)
     if direction["statement"]:
         mapping.report.retained.append("导演阐述 · " + direction["statement"])
     for category, title in (("spaces", "拍摄空间"), ("shared", "共同设计")):
@@ -178,7 +199,7 @@ async def sync(db, chapter, plan_id: str, body: PlanSync) -> PlanSyncResult:
     mapping = _Mapping(before, after, report)
     order = [key for key in plan.shooting_order if mapping.keep(key, "拍摄范围", "", key in mapping.scenes)]
     objects = _objects(plan, before, after, mapping)
-    data = _direction(plan, mapping)
+    data = _direction(plan, mapping, {look["id"] for look in objects["shared_looks"]})
     requirements = dict(plan.requirements or {})
     if "timings" in requirements:
         requirements["timings"] = {key: row for key, row in requirements["timings"].items()

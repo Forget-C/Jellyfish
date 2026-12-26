@@ -42,11 +42,12 @@ const invalid = [...parts.slice(0, 2), { ...parts[2], excerpt: '随后林渡遇�
   { ...parts[2].continuity[0], kind: '前因' },
 ] }]
 const misplaced = cause.map((part, i) => i === 3 ? { ...part, excerpt: '才会让警报响起。' } : part)
-const shooting = process.argv.includes('--shooting')
-const cases = shooting ? { 插叙: flashback, 状态: parts, 共同条件: cause } : { 错误结果: misplaced, 错误因果: invalid, 共同条件: cause, 插叙: flashback, 状态: parts }
+const sync = process.argv.includes('--sync')
+const shooting = sync || process.argv.includes('--shooting')
+const cases = sync ? { 状态: parts } : shooting ? { 插叙: flashback, 状态: parts, 共同条件: cause } : { 错误结果: misplaced, 错误因果: invalid, 共同条件: cause, 插叙: flashback, 状态: parts }
 const plans = Object.fromEntries(Object.values(cases).map(rows => [source(rows), { parts: rows }]))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's07-continuity-', port: 16725, apiPort: 17725,
+  prefix: 's07-continuity-', port: sync ? 16853 : 16725, apiPort: sync ? 17853 : 17725,
   env: { ...(shooting && { PORTRAIT_BROWSER_FIXTURE: '1' }), JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_SEMANTIC: JSON.stringify({ targeted: [{ index: 0, finding: '否定或条件变化' }] }),
     CANVAS_BROWSER_NOVEL: JSON.stringify(plans),
@@ -214,6 +215,30 @@ try {
         await record.getByText(/处理依据已变化/).waitFor()
         assert.deepEqual((await send(controls)).analysis_calls, beforeView.analysis_calls)
         assert.deepEqual((await send(controls)).media_calls, [])
+        if (sync) {
+          await button('返回画布列表').click()
+          await page.goto(url + '&edit=' + id + '&panel=script')
+          await page.getByRole('textbox', { name: '动作', exact: true }).first().fill('车间里林渡放下钥匙。')
+          const patch = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/' + id))
+          await button('保存').click()
+          assert.ok((await patch).ok())
+          const changed = await read()
+          await page.goto(url + '&canvases=' + id)
+          await button(name).click()
+          await page.getByText('核对剧本差异', { exact: true }).click()
+          await button('预览同步').click()
+          const preview = page.getByRole('dialog', { name: '同步正式剧本' })
+          assert.match(await preview.innerText({ timeout: 4000 }), /只在相遇动作沿用/)
+          await button('确认整套同步').click()
+          await preview.waitFor({ state: 'hidden' })
+          const updated = await send(path)
+          assert.deepEqual(updated.structured_script, changed.structured_script)
+          assert.deepEqual(updated.direction.continuity, notes.filter(note => note.edge.subject === '江涛'))
+          assert.ok(updated.sync_reviews.some(row => row.includes('只在相遇动作沿用')))
+          assert.deepEqual((await send(controls)).analysis_calls, beforeView.analysis_calls)
+          assert.deepEqual((await send(controls)).media_calls, [])
+          continue
+        }
       }
       assert.deepEqual((await read()).structured_script, saved)
       await button('返回画布列表').click()

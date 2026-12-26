@@ -167,7 +167,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
           participant_id: obj.uses[0].participant_id, separate: false, position: '门口', state: '站立', look_id: look } })
         await update({ direction: { shared: [{ targets: [first.id, second.id, third.id], text: '窄景深' }],
           decisions: { [first.id]: '明确揭示来人', [first.items[0].id]: '灯灭后切黑' }, reasons: { [first.id]: '仅此一次' },
-          statement: '保留夜色' } })
+          art: { [first.id]: { text: '保留独立窗框' } }, statement: '保留夜色' } })
       }
       assert.equal(await page.getByText('核对剧本差异').count(), 0)
       await button(page, '返回画布列表').click()
@@ -187,13 +187,17 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     const savedScript = page.waitForResponse(r => r.url().endsWith('/chapters/' + before.id) && r.request().method() === 'PATCH')
     await button(page, '保存').click()
     assert.ok((await savedScript).ok())
-    const adopted = await send(path)
+    let adopted = await send(path)
     if (sync) {
       await page.goto(listUrl)
       await button(page, '沿用旧稿').click()
       await page.getByText('核对剧本差异', { exact: true }).click()
       await button(page, '预览同步').click()
       await page.getByRole('dialog', { name: '同步正式剧本' }).waitFor()
+      const { identity_basis, source_text, origin, ...draft } = adopted.structured_script
+      await send(path, { expected_basis_version: adopted.basis_version, structured_script: { ...draft, notes: '雨夜改稿' } }, 'PATCH')
+      adopted = await send(path)
+      assert.equal(adopted.structured_script.notes, '雨夜改稿')
     }
     await send(path, { expected_basis_version: adopted.basis_version, raw_text: '黑场。远处传来脚步声。' }, 'PATCH')
     const current = await send(path)
@@ -239,6 +243,13 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
       for (const text of ['阿旧', '江涛', '灰衣白帽', '门口', '明确揭示来人', '仅此一次', '窄景深', '后场状态']) {
         assert.ok((await dialog.innerText()).includes(text), text)
       }
+      const prior = old.find(row => row.name === '沿用旧稿')
+      const body = { confirm: true, edit_token: editToken, chapter_version: current.basis_version,
+        revision: prior.revision, basis_version: prior.basis_version }
+      for (const patch of [{ edit_token: crypto.randomUUID() }, { revision: prior.revision - 1 }]) {
+        assert.equal((await page.request.post(plans + '/' + prior.id + '/sync', { data: { ...body, ...patch } })).status(), 409)
+      }
+      assert.deepEqual(await snapshots(), old)
       await button(page, '确认整套同步').click()
       await dialog.waitFor({ state: 'hidden' })
       const fresh = await device()
@@ -254,6 +265,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
           assert.equal(result.basis_version, current.basis_version)
           assert.equal(result.revision, prior.revision + 1)
           assert.equal(result.direction.statement, '保留夜色')
+          assert.deepEqual(result.direction.art, prior.direction.art)
           assert.deepEqual(result.direction.decisions, {})
           assert.deepEqual(result.shared_looks ?? [], [])
           assert.equal(result.production_objects.find(row => row.name === '江涛').uses[0].position, '')
