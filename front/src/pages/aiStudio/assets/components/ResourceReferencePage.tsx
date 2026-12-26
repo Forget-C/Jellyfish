@@ -31,7 +31,8 @@ export function useReferenceNames(value: AssetPromptReference[], initial?: Recor
 }
 
 /** 一次会话只编辑当前用途，应用前保留独立选择；其他用途原样带回。 */
-export function ResourceReferencePage({ kind, projectId, purpose, value, onApply, onCancel, toolbarTarget, onNames, onUploading, onPreview, returnLabel, referenceNames, generationAngles, explicitPictures: selectPictures, newLookSubject, lasting, saving }: {
+export function ResourceReferencePage({ kind, projectId, purpose, value, onApply, onCancel, toolbarTarget, onNames, onUploading, onPreview, returnLabel, referenceNames, generationAngles, explicitPictures: selectPictures, newLookSubject, trialPhoto, lasting, saving }: {
+  trialPhoto?: boolean
   lasting?: boolean
   saving?: boolean
   explicitPictures?: boolean
@@ -126,7 +127,7 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
       return remaining.some(item => belongs(item) && item.file_id === next.file_id) ? remaining : [...remaining, next]
     })
   }
-  const actions = <div className="reference-picker-footer"><Space><span>{uiText("已选")} {chosen.length} {uiText("张")}</span><Button disabled={uploading || busy} onClick={() => { if (view === 'resources') scroll.current = content.current?.scrollTop ?? 0; request.current++; setBusy(false); setError(''); setView('selected') }}>{uiText("查看已选")}</Button></Space><Space><Button disabled={uploading || saving} onClick={onCancel}>{returnLabel ?? uiText("返回生成")}</Button><Button type="primary" loading={saving} disabled={uploading || busy || (!chosen.length && !value.some(belongs))} onClick={() => onApply(selected)}>{lasting ? uiText("保存长期参考") : uiText("应用参考")}</Button></Space></div>
+  const actions = <div className="reference-picker-footer"><Space><span>{uiText("已选")} {chosen.length} {uiText("张")}</span><Button disabled={uploading || busy} onClick={() => { if (view === 'resources') scroll.current = content.current?.scrollTop ?? 0; request.current++; setBusy(false); setError(''); setView('selected') }}>{uiText("查看已选")}</Button></Space><Space><Button disabled={uploading || saving} onClick={onCancel}>{returnLabel ?? uiText("返回生成")}</Button><Button type="primary" loading={saving} disabled={uploading || busy || (!chosen.length && !value.some(belongs))} onClick={() => onApply(selected)}>{trialPhoto ? uiText("仅本次外貌参考") : lasting ? uiText("保存长期参考") : uiText("应用参考")}</Button></Space></div>
   return <div className="resource-editor-fields resource-reference-page" ref={root} tabIndex={-1}>
     <div className="resource-reference-toolbar">
       {view === 'resources' ? <><Space wrap><Segmented aria-label={uiText("参考来源范围")} value={scope} disabled={uploading || (explicitPictures && busy)} options={[...(projectId ? [{ value: 'project', label: uiText("项目资源") }] : []), { value: 'library', label: uiText("资产库") }]} onChange={next => { setScope(next as typeof scope); setSearch(''); setQuery(''); setPage(1); if (purpose === 'subject' && kind === 'character') setSourceKind(next === 'project' && !newLookSubject ? 'character' : 'actor'); else if (next === 'library' && sourceKind === 'character') setSourceKind('actor') }} />
@@ -140,7 +141,8 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
         }}><Button loading={uploading}>{uiText("上传参考图")}</Button></Upload>}</Space>
         <Input.Search value={search} disabled={uploading} allowClear aria-label={uiText("搜索参考对象")} placeholder={uiText("搜索名称或描述")} onChange={event => { setSearch(event.target.value); if (!event.target.value) { setQuery(''); setPage(1) } }} onSearch={text => { setQuery(text.trim()); setPage(1) }} /></>
         : <Space wrap><Button disabled={uploading} onClick={back}>{uiText("返回资源列表")}</Button><strong>{view === 'pictures' ? source?.name : uiText("已选参考图片")}</strong>{view === 'pictures' && sourceKind === 'character' && <Tag>{uiText('档案照')}</Tag>}</Space>}
-      {view === 'resources' && <p>{explicitPictures ? uiText("选择资源后，逐张勾选参考图片。") : uiText("点击资源，按本次生成角度选用默认图；缺失视角时使用主图。")}</p>}
+      {trialPhoto && <p>{uiText('选择一张库图替换本次主体参考，本次演员留空。不会导入或更改选角。')}</p>}
+      {!trialPhoto && view === 'resources' && <p>{explicitPictures ? uiText("选择资源后，逐张勾选参考图片。") : uiText("点击资源，按本次生成角度选用默认图；缺失视角时使用主图。")}</p>}
     </div>
     <div className="resource-reference-content" ref={content}>
       {error && <Alert type="error" message={error} action={!uploading && !uploadError && <Button onClick={() => failedSource ? void chooseSource(failedSource) : setRetry(value => value + 1)}>{uiText("重试")}</Button>} />}
@@ -157,11 +159,12 @@ export function ResourceReferencePage({ kind, projectId, purpose, value, onApply
               const toggle = () => {
                 if (previous && checked) return remove(previous)
                 const next = referenceFrom(row, sourceKind, source.id)
-                setSelected(previous ? selected.map(item => item === previous ? next : item) : [...selected, next])
+                setSelected(trialPhoto ? [next] : previous ? selected.map(item => item === previous ? next : item) : [...selected, next])
               }
               const label = uiText(row.view_angle === 'UNKNOWN' ? '角度未定' : angleLabels[row.view_angle ?? ''] ?? '图片') + ' #' + row.id
               return <div className="reference-picture" key={row.id}>
                 <Image src={buildFileDownloadUrl(row.file_id!)} alt={source.name} />
+                {trialPhoto && checked && <small className="break-all">{row.file_id}</small>}
                 <Button aria-pressed={checked} type={checked ? 'primary' : 'default'} onClick={toggle}>{label}</Button>
                 {(row.is_primary || row.is_view_default) && <Space size={0} wrap>
                   {row.is_primary && <Tag>{uiText('主图')}</Tag>}

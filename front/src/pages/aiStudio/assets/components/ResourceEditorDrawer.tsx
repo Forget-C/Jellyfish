@@ -1158,6 +1158,12 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           name: referenceNames['actor:' + differentCast] ?? differentCast,
         })}</div>}
         {generationLook && editingGeneration.mode !== 'edit' && resource?.project_id && <DefaultActor projectId={resource.project_id} batch
+          onBorrow={newLook ? photo => {
+            setBatchActor(null)
+            setAppearance('')
+            setEditingGeneration(value => ({ ...value, references: [photo, ...(value.references ?? []).filter(ref =>
+              ['costume', 'prop', 'style'].includes(ref.role))] }))
+          } : undefined}
           actorId={batchActor} disabled={busy || generating}
           appearance={appearance} onAppearance={recommendProfile ? setAppearance : undefined}
           onSaved={next => {

@@ -7,7 +7,8 @@ import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { receiptUncertain } from './useAppearanceRequest'
 import { AppearanceCandidateDrawer } from './AppearanceCandidateDrawer'
 import { LibraryImportDrawer, ResourceImageSourceDrawer } from './ResourceCreateButton'
-import type { CharacterLookRead } from '../../../../services/generated'
+import { ResourceReferencePage } from './ResourceReferencePage'
+import type { AssetPromptReference, CharacterLookRead } from '../../../../services/generated'
 import { ProfileLookDialog } from './ProfileLookDialog'
 import { ActorDerivation } from './ActorDerivation'
 import type { Resource } from './ResourceEditorDrawer'
@@ -39,13 +40,13 @@ function ActorProfile({ actor, onClose }: { actor: Actor; onClose: () => void })
   </Modal>
 }
 
-type ActorPickerProps = { renderActorEditor?: (onSaved: (actor: Actor) => void, close: () => void) => React.ReactNode; appearance?: string; onAppearance?: (text: string) => void; onLookCreated?: (look: CharacterLookRead) => void; characterStyle?: string; characterDescription?: string; preset?: Actor; onCancelPreset?: () => void; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
+type ActorPickerProps = { onBorrow?: (photo: AssetPromptReference) => void; renderActorEditor?: (onSaved: (actor: Actor) => void, close: () => void) => React.ReactNode; appearance?: string; onAppearance?: (text: string) => void; onLookCreated?: (look: CharacterLookRead) => void; characterStyle?: string; characterDescription?: string; preset?: Actor; onCancelPreset?: () => void; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
   | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
   | { actorId: null; batch?: never; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
 )
 
 /** 复用项目演员检索。补记定妆照时不提供导入、改选或解除默认选角。 */
-export function DefaultActor({ renderActorEditor, appearance, onAppearance, onLookCreated, characterStyle, characterDescription, preset, onCancelPreset, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
+export function DefaultActor({ onBorrow, renderActorEditor, appearance, onAppearance, onLookCreated, characterStyle, characterDescription, preset, onCancelPreset, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
   const [editor, setEditor] = useState<'manual' | 'upload'>()
   const closeEditor = () => { setEditor(undefined); setOpen(true) }
@@ -61,6 +62,7 @@ export function DefaultActor({ renderActorEditor, appearance, onAppearance, onLo
   const [expected, setExpected] = useState(actorId)
   const [conflict, setConflict] = useState(false)
   const choiceRef = useRef(choice)
+  const [borrowing, setBorrowing] = useState(false)
   const [profile, setProfile] = useState<Actor>()
   const [source, setSource] = useState<Source | ''>('')
   const [query, setQuery] = useState('')
@@ -274,6 +276,7 @@ export function DefaultActor({ renderActorEditor, appearance, onAppearance, onLo
           ? t('演员「{{name}}」已建档，请核对选角结果。', { name: created.name })
           : t('已建档「{{name}}」，尚未保存选角。取消选角仍保留演员。', { name: created.name })} />}
         {!characterId && !batch && !onRecord && <Alert type="info" message={t('演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。')} />}
+        {onBorrow && <Button disabled={saving} onClick={() => { setOpen(false); setBorrowing(true) }}>{t('借库图试妆')}</Button>}
         {renderActorEditor && <Button disabled={saving} onClick={() => { setOpen(false); setEditor('manual') }}>{t('手动创建演员')}</Button>}
         {characterId && !preset && <Button disabled={saving} onClick={() => { setOpen(false); setEditor('upload') }}>{t('上传照片建档')}</Button>}
         {characterId && !preset && <Button disabled={saving || !choice} onClick={derive}>{t('衍生所选演员')}</Button>}
@@ -323,6 +326,11 @@ export function DefaultActor({ renderActorEditor, appearance, onAppearance, onLo
         {choice && <div className="break-all">{onRecord || batch ? <>{choice.name} · {choice.id}</> : t('默认演员 · {{name}}', { name: choice.name })}</div>}
       </Space>
     </Modal>
+    {borrowing && onBorrow && <Modal open centered title={t('借库图试妆')} width={760} className="asset-generation-dialog"
+      footer={null} onCancel={() => setBorrowing(false)}>
+      <ResourceReferencePage explicitPictures trialPhoto kind="character" purpose="subject" value={[]} generationAngles={[]}
+        onCancel={() => setBorrowing(false)} onApply={([photo]) => { onBorrow(photo); setBorrowing(false) }} />
+    </Modal>}
     {profile && <ActorProfile actor={profile} onClose={() => setProfile(undefined)} />}
     {editor === 'manual' && renderActorEditor?.(preselectCreatedActor, closeEditor)}
     {editor === 'upload' && <ResourceImageSourceDrawer kind="actor" projectUpload projectId={projectId}
