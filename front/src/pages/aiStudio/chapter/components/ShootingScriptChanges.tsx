@@ -1,6 +1,8 @@
-import { memo } from 'react'
+import { Alert, Button, Modal, Space } from 'antd'
+import { memo, useState, type ReactNode } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
-import type { AdoptedScript, ScriptHeader } from '../../../../services/generated'
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { StudioChaptersService, type PlanRead, type PlanSyncResult, type AdoptedScript, type ScriptHeader } from '../../../../services/generated'
 import { useUiText, uiText as t } from '../../../../uiText'
 import { withPieces } from './scriptCuts'
 import { headerFields, itemFields, modes, pendingScriptTargets, roles, scriptKinds } from './scriptItems'
@@ -64,7 +66,7 @@ function rows(script: AdoptedScript) {
   return result
 }
 
-export const ShootingScriptChanges = memo(function ShootingScriptChanges({ previous, current }: { previous: AdoptedScript; current?: AdoptedScript | null }) {
+export const ShootingScriptChanges = memo(function ShootingScriptChanges({ previous, current, children }: { children?: ReactNode; previous: AdoptedScript; current?: AdoptedScript | null }) {
   const t = useUiText()
   const before = rows(previous)
   const after = current && rows(current)
@@ -100,8 +102,68 @@ export const ShootingScriptChanges = memo(function ShootingScriptChanges({ previ
         ? basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')
         : basis?.status === 'pending' ? t('剧本身份待确认') : t('剧本缺少有效的全文身份依据')}</p>
       {!!limits.length && <p>{t('待核对')} · {limits.map(row => row.position).join(' / ')}</p>}
-      <p>{t('方案继续使用留存稿及其身份依据。此处仅供核对。')}</p>
+      <p>{t('确认同步前，方案继续使用留存稿及其身份依据。')}</p>
       {changes}
+      {children}
     </section>
   </details>
 })
+
+type SyncProps = {
+  plan: PlanRead
+  chapterVersion: string
+  editToken: string
+  disabled: boolean
+  finish: () => void
+}
+
+/** 预览只读。提交时复用打开预览时的两端版本和编辑凭据。 */
+export function ScriptSync({ plan, chapterVersion, editToken, disabled, finish }: SyncProps) {
+  const t = useUiText()
+  const [review, setReview] = useState<{ result: PlanSyncResult; request: ReturnType<typeof input> }>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const input = () => ({ edit_token: editToken, chapter_version: chapterVersion, revision: plan.revision, basis_version: plan.basis_version })
+  const submit = async () => {
+    const request = review?.request ?? input()
+    setBusy(true)
+    setError('')
+    try {
+      const { data } = await StudioChaptersService.syncShootingPlan({
+        chapterId: plan.chapter_id, planId: plan.id, requestBody: { ...request, confirm: !!review },
+      })
+      if (!data) throw new Error(t('请重新打开方案核对保存结果'))
+      if (review) finish()
+      else setReview({ result: data, request })
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
+  const cancel = () => {
+    if (busy) return
+    setReview(undefined)
+    setError('')
+  }
+  const feedback = error && <Alert role="alert" type="error" message={error} />
+  return <>
+    <Button loading={busy && !review} disabled={disabled} onClick={submit}>{t('预览同步')}</Button>
+    {!review && feedback}
+    <Modal open={!!review} title={t('同步正式剧本')} onCancel={cancel} closable={!busy}
+      styles={{ body: { maxHeight: '60dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }}
+      footer={<Space wrap>
+        <Button disabled={busy} onClick={cancel}>{t('取消同步')}</Button>
+        <Button type="primary" disabled={disabled || !!error} loading={busy} onClick={submit}>{t('确认整套同步')}</Button>
+      </Space>}>
+      {feedback}
+      {review && <>
+        <strong>{plan.name} · {t('整套方案切换到当前正式剧本，未能对应的决定仅留作核对。')}</strong>
+        <p>{t('拍摄范围')} · {t('保留仍可对应的拍摄顺序，新增场次暂不纳入。')}</p>
+        <p>{t('后场状态与揭示位置按新稿顺序核对。已有任务保留原依据，不转用授权，不生成分镜或新增费用。')}
+          {t('在途任务')} · {review.result.active_tasks}</p>
+        {(['review', 'unavailable', 'retained'] as const).map((key, i) => <section key={key}>
+          <strong>{t(['需决定', '不可用', '可靠对应'][i])} · {review.result[key]?.length ?? 0}</strong>
+          {review.result[key]?.map((row, index) => <p key={index}>{row}</p>)}
+        </section>)}
+      </>}
+    </Modal>
+  </>
+}
