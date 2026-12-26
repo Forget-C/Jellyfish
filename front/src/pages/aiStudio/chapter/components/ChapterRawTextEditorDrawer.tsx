@@ -1341,15 +1341,40 @@ function ChapterEditor({
       const followup = retryOf ? { task_id: retryOf, intent: 'retry' as const } : reviseFrom
         ? { task_id: reviseFrom, intent: 'revise' as const } : independent && previous
         ? { task_id: previous, intent: 'reanalyze_with_new_budget' as const } : undefined
-      const send = (followup: SourceAnalysisRequest['followup']) => confirmAnalysisModel(xStoryboardModel => chapterId && formal
-        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion, ...options,
+      const submit = (followup: SourceAnalysisRequest['followup'], review_segments: boolean) => confirmAnalysisModel(xStoryboardModel => chapterId && formal
+        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion, ...options, review_segments,
           interactive: !options.scope || options.scope === 'first' ? true : undefined, basis_version: base?.basis_version } })
         : !creating && options.scope === 'script' ? Promise.reject(new Error(uiText('请先保存或放弃本机修改，再按正式原文准备剧本。')))
         : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
-          followup, previous_task_id: !reviseFrom && options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,
+          review_segments, followup, previous_task_id: !reviseFrom && options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,
           request_id, ...options, scope: options.scope, suggestion, project_id: projectId, chapter_id: chapterId, draft_id: id, raw_text: rawText,
           source_classifications: classifications, source_explanations: explanations, source_identities: identities,
         } }))
+      const send = async (link: SourceAnalysisRequest['followup']) => {
+        try {
+          return await submit(link, true)
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 409 || error.body?.data?.code !== 'REVIEW_SOURCE_SEGMENTS') throw error
+          if (!canWrite() || pendingSourceRequests.current.analysis !== request) return
+          const { source_plan: plan, request_limit: limit } = error.body.data.target
+          const end = plan.processable.at(-1)?.[1]
+          const confirmed = await new Promise<boolean>(resolve => Modal.confirm({
+            zIndex: 2200, title: uiText('长文分析预估'),
+            content: <>
+              <p>{uiText('分为 {{count}} 段，含跨段复核预计需 {{requests}} 次请求，本次任务上限 {{limit}} 次。', {
+                count: plan.segments.length, requests: plan.requests, limit,
+              })}</p>
+              <p>{end ? uiText('预计可读第 1 至 {{end}} 字。', { end }) : uiText('预计无法读完首段。')}</p>
+              <p>{uiText('预计输入 {{input}}，输出至少 {{output}} Token。', { input: plan.estimated_input, output: plan.minimum_output })}</p>
+              {!!plan.shortfalls.length && <p>{uiText('预计额度或模型容量不足，可能无法完成全章复核。')}</p>}
+              <p>{uiText('补查会占用同一额度，实际消耗和费用未知。')}</p>
+            </>,
+            okText: uiText('继续分析'), cancelText: uiText('返回编辑'),
+            onOk: () => resolve(true), onCancel: () => resolve(false),
+          }))
+          if (confirmed && canWrite() && pendingSourceRequests.current.analysis === request) return submit(link, false)
+        }
+      }
       const accepted = await send(followup).catch(async error => {
         if (!(error instanceof ApiError) || error.status !== 409 || error.body?.data?.code !== 'CONFIRM_DUPLICATE_CHARGE') throw error
         const taskId = error.body.data.target?.task_id

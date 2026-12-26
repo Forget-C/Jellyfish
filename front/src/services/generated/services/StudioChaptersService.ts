@@ -2579,7 +2579,9 @@ export class StudioChaptersService {
     }
     /**
      * Analyze Chapter Draft
-     * 分析未保存的章节内容，成果仅归本次草稿。
+     * 分析未保存的章节内容，成果仅归本次草稿。首次或整章分析可用 review_segments 在受理前核对分段。
+     *
+     * 需要核对时返回 409 与预计范围，受理后返回任务标识、状态及 meta.source_plan 估计。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */
@@ -2605,7 +2607,10 @@ export class StudioChaptersService {
     }
     /**
      * Analyze Chapter Source
-     * 主动分析已保存的原文，按授权范围更新。
+     * 创建已保存原文的分析任务，或用 decision 答复、批准追加、拒绝或停止原任务。
+     *
+     * 返回新建或接续的任务标识及状态。首次或整章分析可通过 review_segments 在受理前核对分段，
+     * 需要分段时返回 409 和预计范围。受理后 meta.source_plan 提供冻结的估计。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */

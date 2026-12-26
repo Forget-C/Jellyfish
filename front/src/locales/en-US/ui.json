@@ -1,4 +1,12 @@
 {
+  "长文分析预估": "Long chapter estimate",
+  "分为 {{count}} 段，含跨段复核预计需 {{requests}} 次请求，本次任务上限 {{limit}} 次。": "{{count}} segments need about {{requests}} requests including cross-segment review. Task limit is {{limit}}.",
+  "预计可读第 1 至 {{end}} 字。": "Expected coverage is characters 1 through {{end}}.",
+  "预计无法读完首段。": "The first segment may exceed capacity.",
+  "预计输入 {{input}}，输出至少 {{output}} Token。": "Estimated input is {{input}} tokens. Output needs at least {{output}} tokens.",
+  "预计额度或模型容量不足，可能无法完成全章复核。": "The budget or model capacity may be insufficient for a full review.",
+  "补查会占用同一额度，实际消耗和费用未知。": "Follow-up checks share this budget. Actual usage and cost are unknown.",
+  "继续分析": "Continue analysis",
   "待答": "Awaiting reply",
   "待确认参与者": "Participant to confirm",
   "请求次数": "Requests",

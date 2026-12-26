@@ -32,7 +32,7 @@ def exercise(action, *, race=None):
     rounds = [([call], 'tool_calls'), (json.dumps(candidate(), ensure_ascii=False), 'stop')]
     needs_answer = action not in ('optional', 'extend')
     if needs_answer:
-        submission = dict(name='submit_events', arguments=json.dumps(dict(request='events', body=candidate())))
+        submission = dict(name='submit_events', arguments=json.dumps(dict(request='events', body=candidate(), final=False)))
         rounds.insert(0, ([dict(type='function', id='submit', function=submission)], 'tool_calls'))
         rounds[-1] = ('{"done":true}', 'stop')
     if action in ('resolved', 'conflict'):

@@ -843,14 +843,18 @@ async def analyze_chapter_draft(
     body: chapter_tasks.DraftAnalysisRequest, db: TenantAsyncSession = Depends(analysis_retry_db, scope="function"),
     access: StoryAccess = Depends(story_access),
 ) -> ApiResponse[TaskCreatedRead]:
-    """分析未保存的章节内容，成果仅归本次草稿。"""
+    """分析未保存的章节内容，成果仅归本次草稿。首次或整章分析可用 review_segments 在受理前核对分段。
+
+    需要核对时返回 409 与预计范围，受理后返回任务标识、状态及 meta.source_plan 估计。
+    """
     if body.chapter_id is None:
         await require_project(db, body.project_id, "execute")
     else:
         chapter = await require_chapter(db, body.chapter_id, "execute")
         if chapter.project_id != body.project_id:
             raise HTTPException(404, entity_not_found("Chapter"))
-    return created_response(await chapter_tasks.submit_draft_analysis(db, body, clue_project=access.readable_project))
+    receipt = await chapter_tasks.submit_draft_analysis(db, body, clue_project=access.readable_project)
+    return created_response(receipt, meta=await chapter_tasks.admission_metadata(db, receipt.task_id))
 
 
 @router.post("/{chapter_id}/analysis/tasks", operation_id="analyze_chapter_source", status_code=201,
@@ -859,7 +863,11 @@ async def analyze_chapter_source(
     chapter_id: str, body: chapter_tasks.SourceAnalysisRequest, db: TenantAsyncSession = Depends(analysis_retry_db, scope="function"),
     access: StoryAccess = Depends(story_access),
 ) -> ApiResponse[TaskCreatedRead]:
-    """主动分析已保存的原文，按授权范围更新。"""
+    """创建已保存原文的分析任务，或用 decision 答复、批准追加、拒绝或停止原任务。
+
+    返回新建或接续的任务标识及状态。首次或整章分析可通过 review_segments 在受理前核对分段，
+    需要分段时返回 409 和预计范围。受理后 meta.source_plan 提供冻结的估计。
+    """
     await require_chapter(db, chapter_id, "execute")
     receipt = await chapter_tasks.submit_analysis(db, chapter_id, body, clue_project=access.readable_project)
     return created_response(receipt, meta=await chapter_tasks.admission_metadata(db, receipt.task_id))

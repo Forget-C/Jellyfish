@@ -64,14 +64,23 @@ def _basis(task):
 
 def freeze_source(task, principal):
     """受理时将操作依据写入任务，不复制操作余额。"""
+    review = task.input_snapshot.pop('review_segments', False)
     task.tenant_id = principal.membership.tenant_id
     task.execution_progress = {"format_version": 1, "source_basis": _basis(task)}
     snapshot = task.input_snapshot
-    if (task.target_type == "chapter_analysis" and snapshot.get("operation_root") == task.id
-            and snapshot.get("agent_request", {}).get("scope", "first") in ("first", "full")
-            and (snapshot.get("first_basis_version") or "agent_request" in snapshot)):
+    requested = task.target_type == "chapter_draft_analysis" or snapshot.get("first_basis_version") or "agent_request" in snapshot
+    if (requested and snapshot.get("operation_root") == task.id and not snapshot.get("chapter_batch")
+            and snapshot.get("agent_request", {}).get("scope", "first") in ("first", "full")):
         from .analysis import forecast_source
-        snapshot["source_plan"] = forecast_source(task)
+        plan = forecast_source(task)
+        if review and len(plan['segments']) > 1:
+            from app.services.generation_canvas.errors import diagnostic
+
+            # 仍在受理事务内，尚未登记任务。确认后按当前依据重新估计并冻结。
+            raise diagnostic('REVIEW_SOURCE_SEGMENTS', '请核对长文分段与预计消耗',
+                             dict(source_plan=plan, request_limit=snapshot['source_limits']['task']['requests']),
+                             status=409, blocks=['analysis'])
+        snapshot["source_plan"] = plan
         task.execution_progress["source_basis"] = _basis(task)
 
 

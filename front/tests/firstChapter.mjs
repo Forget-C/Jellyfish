@@ -1,24 +1,10 @@
 import { reopenAnalysis } from './reopenAnalysis.mjs'
 import assert from 'node:assert/strict'
-import { createServer } from 'vite'
+import { chapterBrowser } from './chapterBrowser.mjs'
 import { existsSync, writeFileSync } from 'node:fs'
-import { chromium } from 'playwright'
 
-const api = process.argv[2]
-assert.match(api, /^http:\/\/127\.0\.0\.1:\d+$/)
-const server = await createServer({
-  cacheDir: process.argv[3],
-  server: { host: '127.0.0.1', port: 0, proxy: { '/api': api } },
-})
-let browser
-try {
-  await server.listen()
-  const origin = 'http://127.0.0.1:' + server.httpServer.address().port
-  browser = await chromium.launch({ headless: true, channel: 'chrome' })
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+await chapterBrowser(async ({ origin, context }) => {
   let page = await context.newPage()
-  context.setDefaultTimeout(35000)
-  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const button = name => page.getByRole('button', { name, exact: true })
   async function run() {
     await page.goto(origin + '/projects/project?tab=chapters')
@@ -251,7 +237,4 @@ try {
     console.error(await page.locator('body').innerText())
     throw error
   }
-} finally {
-  await browser?.close()
-  await server.close()
-}
+})

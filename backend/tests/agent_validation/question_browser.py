@@ -14,7 +14,11 @@ def run(mode):
     rounds = [call('submit_events', request='events', body=candidate()),
               call('ask_creator', excerpt='林渡', question='此处指谁？', dependency='participant'),
               ('{"done":true}', 'stop')]
-    with workload(iter(rounds), provider_handler=provider) as (client, database, receipts, launch):
+    options = {}
+    if mode == 'extend':
+        options['tighten'] = '{"task":{"requests":1},"operation":{"requests":1}}'
+        rounds = [call('search_source', query='工程师'), (json.dumps(candidate()), 'stop')]
+    with workload(iter(rounds), worker_env=options, provider_handler=provider) as (client, database, receipts, launch):
         before = client.get(CHAPTER).raise_for_status().json()['data']
         client.patch(CHAPTER, json=dict(raw_text=inputs().raw_text, source_identities=[], source_explanations=[],
                                         expected_basis_version=before['basis_version'])).raise_for_status()
@@ -23,7 +27,9 @@ def run(mode):
         launch()
         subprocess.run(['node', 'tests/question.mjs', str(client.base_url).rstrip('/'),
                         str(database.parent / 'vite'), mode, json.dumps(identities)], cwd=BACKEND.parent / 'front', check=True)
-        assert len(receipts) == (2 if mode == 'resolved' else 3)
+        assert len(receipts) == (3 if mode == 'answer' else 2)
+        if mode == 'extend':
+            assert '工程师' in receipts[-1]['request']['messages'][-1]['content']
         if mode == 'answer':
             reply = json.loads(receipts[-1]['request']['messages'][-1]['content'])
             assert reply['action'] == 'answer' and reply['answer'] == '林渡本人'
@@ -33,3 +39,4 @@ def run(mode):
 if __name__ == '__main__':
     run('resolved')
     run('answer')
+    run('extend')

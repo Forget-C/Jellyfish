@@ -134,3 +134,38 @@ def test_long_lookup_uses_same_allowance_as_review():
             used = budget[scope]['used']
             assert (used['requests'], used['tools']) == (1, 0)
         assert not read()['source_classifications']
+
+
+@pytest.mark.parametrize('draft', [True, False])
+def test_review_before_admission(draft):
+    from uuid import uuid4
+    from tests.simplification_baseline import workload
+    from .controlled import CHAPTER, provider
+
+    raw = ''.join(c * 6000 + '。' for c in '甲乙丙丁')
+    with workload(iter([]), provider_handler=provider) as (client, _, calls, _):
+        body = dict(request_id='long')
+        if draft:
+            endpoint = CHAPTER.removesuffix('/chapter') + '/drafts/analysis/tasks'
+            body.update(project_id='project', draft_id=str(uuid4()), raw_text=raw)
+        else:
+            endpoint = CHAPTER + '/analysis/tasks'
+            version = client.get(CHAPTER).raise_for_status().json()['data']['basis_version']
+            client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=version)).raise_for_status()
+        response = client.post(endpoint, json=dict(body, review_segments=True))
+        assert response.status_code == 409, response.text[:500]
+        data = response.json()['data']
+        assert data['code'] == 'REVIEW_SOURCE_SEGMENTS'
+        plan = data['target']['source_plan']
+        assert plan['requests'] == 5 and data['target']['request_limit'] == 3
+        assert plan['review'] and len(plan['segments']) == 4
+        assert plan['processable'] == [[0, 6001], [6001, 12002], [12002, 18003]]
+        assert plan['shortfalls'] == ['task.requests', 'task.output']
+        assert not client.get('/api/v1/film/tasks').json()['data']['items']
+        accepted = client.post(endpoint, json=body).raise_for_status().json()
+        frozen = accepted['meta']['source_plan']
+        # 实际受理重新测量含活跃时间的提示信封，不固定其字节数。
+        assert min(frozen['estimated_input'], plan['estimated_input']) > len(raw.encode())
+        assert frozen == dict(plan, estimated_input=frozen['estimated_input']) and not calls
+        replay = client.post(endpoint, json=dict(body, review_segments=True)).raise_for_status().json()
+        assert replay['data']['task_id'] == accepted['data']['task_id']

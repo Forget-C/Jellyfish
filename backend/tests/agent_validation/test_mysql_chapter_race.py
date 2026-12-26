@@ -66,7 +66,7 @@ def decide(client, chapter):
 def test_chapter_race(point, change):
     adopted = point == 'chapter-committed'
     count = 1 if point in ('before-tool', 'followup') else 2
-    replies = iter([(call('submit_events', request='initial', body=candidate()), 'tool_calls'),
+    replies = iter([(call('submit_events', request='initial', body=candidate(), final=False), 'tool_calls'),
                     (json.dumps({'done': True}), 'stop')])
     with workload(replies, provider_handler=measured, mysql=True) as (client, _, receipts, launch):
         def get(path):

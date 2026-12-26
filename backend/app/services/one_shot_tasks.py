@@ -210,6 +210,8 @@ async def _check_pending_source(db, previous, payload, accepted):
         Task.project_id == previous.project_id, Task.kind == previous.kind, Task.target_removed.is_(False),
         Task.execution_progress['source_pending'].as_string() != '{}',
     ).with_for_update())
+    original = previous.input_snapshot['agent_input']
+    same_target = all(original.get(k) == payload.get(k) for k in ('raw_text', 'facts_only', 'fact_target'))
     text = payload['raw_text']
     ranges = payload.get('authorized') or [[0, len(text)]]
     scope = sorted(f'{previous.target_id}:{start}:{end}' for start, end in ranges)
@@ -217,6 +219,6 @@ async def _check_pending_source(db, previous, payload, accepted):
         for carrier, pending in entries.items():
             call = (previous.execution_progress or {}).get('calls', {}).get(pending['call_id'])
             same_call = call and call['operation'] == owner and carrier == previous.id
-            if (not accepted or not same_call or call['scope'] != scope or pending['scope'] != scope
-                    or previous.input_snapshot['agent_input']['raw_text'] != text):
+            if (not accepted or not same_call or not same_target
+                    or call['scope'] != scope or pending['scope'] != scope):
                 raise HTTPException(409, '原操作仍有未核实的外发请求，请核对重复计费风险')

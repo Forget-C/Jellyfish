@@ -18,6 +18,10 @@ export type SourceAnalysisRequest = {
      * 仅供核对已有章节归属，不可切换项目
      */
     project_id?: (string | null);
+    /**
+     * 首次或整章分析需分段时先返回 409 与预计范围，确认后置为 false 再提交
+     */
+    review_segments?: boolean;
     followup?: (AnalysisFollowup | null);
     suggestion?: string;
     interactive?: boolean;

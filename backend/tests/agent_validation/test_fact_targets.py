@@ -83,3 +83,56 @@ def test_fact_batch_rejects_unrelated_relation_and_feature():
         with pytest.raises(DirectingOutputError):
             FactBatches(inputs).submit(json.dumps(body))
     assert FactBatches(inputs).submit(json.dumps(dict(events=[light]))).events
+
+
+def test_revision_respects_new_scope_ceiling():
+    raw = '阿旧出场。灯亮。'
+    with facts_task(raw) as (_, analyze, event, _, replies, receipts):
+        replies.append((json.dumps(dict(events=[event('灯亮')])), 'stop'))
+        first = analyze('story_facts', fact_target=dict(mode='selection', span=dict(start=5, end=8)))
+        assert first['status'] == 'succeeded'
+        count = len(receipts)
+        replies.append((json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop'))
+        changed = analyze('classification', followup=dict(task_id=first['task_id'], intent='revise'))
+        assert changed['status'] == 'succeeded', changed
+        assert len(receipts) == count + 1
+        budget = changed['result']['budget']
+        assert budget['operation']['used']['requests'] == 2
+        assert budget['task']['limits']['requests'] == 3
+
+
+def test_unknown_fact_charge_bound_to_submission_target():
+    with facts_task('阿旧出场。灯亮。门开。') as (_, analyze, event, _, replies, receipts):
+        target = dict(mode='selection', span=dict(start=5, end=8))
+        replies.append(('', 'unknown'))
+        first = analyze('story_facts', fact_target=target)
+        assert first['error_code'] == 'chapter_request_unknown'
+        count = len(receipts)
+        approval = dict(task_id=first['task_id'], intent='reanalyze_with_new_budget', accept_duplicate_charge=True)
+        for other in [dict(mode='selection', span=dict(start=8, end=11)), dict(mode='full')]:
+            analyze('story_facts', fact_target=other, followup=approval, denied=True)
+        assert len(receipts) == count
+        replies.append((json.dumps(dict(events=[event('灯亮')])), 'stop'))
+        assert analyze('story_facts', fact_target=target, followup=approval)['status'] == 'succeeded'
+        assert len(receipts) == count + 1
+
+
+def test_revised_classification_cannot_send_fourth_request():
+    from .test_first_read import call
+
+    with facts_task('阿旧出场。灯亮。') as (_, analyze, event, _, replies, receipts):
+        target = dict(mode='selection', span=dict(start=5, end=8))
+        replies.append((json.dumps(dict(events=[event('灯亮')])), 'stop'))
+        first = analyze('story_facts', fact_target=target)
+        assert first['status'] == 'succeeded'
+        count = len(receipts)
+        for query in ('阿旧', '出场', '灯亮'):
+            replies.append(([call(query, query=query)], 'tool_calls'))
+        replies.append((json.dumps(dict(classifications=[dict(excerpt='阿旧出场。灯亮。', category='剧情正文')])), 'stop'))
+        changed = analyze('classification', followup=dict(task_id=first['task_id'], intent='revise'))
+        # 关联修订沿用第一笔事实请求，当前最多再实收两笔。
+        assert changed['status'] == 'failed' and changed['error'] == '任务模型请求次数已达上限'
+        assert len(receipts) == count + 2
+        budget = changed['result']['budget']
+        assert budget['operation']['used']['requests'] == budget['task']['used']['requests'] == 3
+        assert budget['task']['remaining']['requests'] == 0

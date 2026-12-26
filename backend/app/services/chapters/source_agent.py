@@ -245,8 +245,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         # 允许在最后一次请求内交付局部修正。业务仍须验证已覆盖全部事件及关系。
         for schema in schemas:
             function = schema['function']
-            if function['name'] == 'edit_event':
-                function['parameters']['properties']['final'] = {'type': 'boolean', 'description': '已完成判断时填 true'}
+            if function['name'] in ('submit_events', 'edit_event'):
+                function['parameters']['properties']['final'] = {'type': 'boolean', 'description': '阶段提交仍需补充时填 false，已完成判断时填 true'}
 
     if measure:
         return _available(llm.budget, system, messages[1:], schemas)
@@ -288,8 +288,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         # LangChain 默认可能静默丢弃额外字段。拒绝携带任务选择等未声明参数的调用。
         original = call = request.tool_call
         writing = call['name'] in ('submit_events', 'edit_event')
-        may_finish = call['name'] == 'edit_event'
-        if may_finish and writing and isinstance(call['args'].get('final'), bool):
+        if writing and isinstance(call['args'].get('final'), bool):
             clean = dict(call['args'])
             clean.pop('final')
             request = request.override(tool_call=dict(call, args=clean))
@@ -371,15 +370,9 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             receipt = events.book.read(events.owner)
             if receipt and 'stage' in json.loads(last.content):
                 intent = llm.budget.event_progress['call']['args'].get('final')
-                if (last.name == 'edit_event' and intent is True
-                        and receipt.can_finish(None)):
+                # 完整核验后直接交付。明确保留的阶段和未核清的关系仍需真实判断。
+                if intent is not False and receipt.can_finish(None):
                     raise GoalReached
-                # 先核验末次交付，避免为宣布完成组装已无额度的下一轮。
-                if receipt.can_finish(intent):
-                    view = llm.budget.report()
-                    if any(not view[layer]['remaining'][key] for layer in ('task', 'operation')
-                           for key in ('requests', 'input', 'output')):
-                        raise GoalReached
         messages = _fit(llm.budget, system, request.messages, schemas)
         if track_progress and isinstance(last, ToolMessage):
             reason = _exploration_stop(llm.budget, request.messages, events)
@@ -427,17 +420,9 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                     raise BudgetExceeded(str(error)) from error
             raise
         finish_reason = response.response_metadata.get('finish_reason')
-        complete = receipt and receipt.report.complete
         if finish_reason in ('length', 'max_tokens', 'max_output_tokens'):
             if not receipt and len(request.messages) == 1:
                 response = _split_output(invoke, llm, system, request.messages[0], inputs, left, right)
-            elif complete:
-                # 只需确认已核验的提交，丢弃截断回包并关闭所有写入能力。
-                confirm = system.model_copy(update={'content': system.content +
-                    '\n前次输出截断。已验证提交完整，仅确认是否结束，确认时只返回 {"done":true}。'})
-                response = invoke(_fit(llm.budget, confirm, request.messages, ()))
-                if response.tool_calls:
-                    raise DirectingOutputError('确认阶段不可调用工具')
             if response.response_metadata.get('finish_reason') != 'stop':
                 raise DirectingOutputError(f'原文分析输出被截断，未完成核对范围 {evidence.spans}')
         expected = 'tool_calls' if response.tool_calls else 'stop'
@@ -608,10 +593,8 @@ def ask_extension(budget, error, history, prompt, delivery, events, *, correctio
             raise BudgetExceeded('追加后未取得新依据，停止重复申请') from error
     if not positions or budget.questions:
         return
-    # 首次可直接交付。已提交的候选需要写入修正，还需一次结束确认。
-    confirm = bool(receipt)
-    need = dict(requests=1 + int(confirm), input=prompt + (prompt + delivery if confirm else 0),
-                output=delivery + (32 if confirm else 0), tools=int(bool(receipt)), seconds=1 + int(confirm))
+    # 只为下一次有依据的交付申请缺额，提交后的本地核验不需要模型确认。
+    need = dict(requests=1, input=prompt, output=delivery, tools=int(bool(receipt)), seconds=1)
     if correction:
         need['corrections'] = 1
     if budget.context_window and prompt + delivery > budget.context_window:
@@ -620,8 +603,6 @@ def ask_extension(budget, error, history, prompt, delivery, events, *, correctio
     if not gaps or not correction and not any(g['scope'] == error.scope and g['resource'] == error.resource for g in gaps):
         return
     work = '读取补查依据、修正关系并本地复核' if receipt else '读取查证结果并直接提交事件'
-    if confirm:
-        work += '，再确认结束'
     unresolved = [issue.source for issue in receipt.report.issues if issue.source] if receipt else []
     first = gaps[0]
     raise SourceQuestion(dict(question=f'{error}。已取得原文定位，下一步{work}。费用未知，追加不保证完成，可拒绝。',

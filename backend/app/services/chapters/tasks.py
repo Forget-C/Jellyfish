@@ -287,6 +287,7 @@ class ScriptBoundaryDecision(BaseModel, extra='forbid'):
 class SourceAnalysisRequest(TaskRetryRequest):
     """重新分析必须显式选择范围，位置按保存版本的 Unicode 码点计数。"""
     project_id: str | None = Field(None, description="仅供核对已有章节归属，不可切换项目")
+    review_segments: bool = Field(False, exclude=True, description="首次或整章分析需分段时先返回 409 与预计范围，确认后置为 false 再提交")
     followup: AnalysisFollowup | None = None
     suggestion: str = Field(default='', max_length=2000)
     interactive: bool = False
@@ -438,6 +439,8 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
             request.setdefault('snapshot_metadata', {})['partial_basis_version'] = version
         elif first_done:
             raise HTTPException(409, '本章已有分析结果')
+    if body.review_segments:
+        request.setdefault('snapshot_metadata', {})['review_segments'] = True
     return await submit_one_shot_task(db, **request, inputs=inputs, metadata={'chapter_id': chapter.id},
                                       project_id=chapter.project_id, reject_active=True,
                                       title='剧本局部重做' if body.rewrite else '剧本语义核对' if body.semantic else ANALYSIS_TITLES.get(body.scope, '重新分析'))
@@ -487,6 +490,7 @@ def require_fact_sources(inputs, target, project_id, clue_project):
 
 class DraftAnalysisRequest(TaskRetryRequest):
     """本地草稿只提交分析所需的依据。"""
+    review_segments: bool = Field(False, exclude=True, description="首次或整章分析需分段时先返回 409 与预计范围，确认后置为 false 再提交")
     followup: AnalysisFollowup | None = None
     project_id: str
     chapter_id: str | None = None
@@ -577,6 +581,8 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
             inputs.prior['confirmations'] = current['confirmations']
     restoration = await last_restoration(db, chapter.id) if chapter else None
     snapshot = {'last_restoration': restoration}
+    if body.review_segments:
+        snapshot['review_segments'] = True
     if chapter:
         from app.schemas.studio.projects import ChapterRead
         snapshot['draft_basis_version'] = ChapterRead.model_validate(chapter).basis_version
