@@ -134,6 +134,21 @@ class ControlledModel:
 
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
+        if 'read_direction_scope' in control.get('classification_tools', []):
+            control.setdefault('direction_calls', []).append([message.content for message in messages])
+            if messages[-1].type != 'tool':
+                return AIMessage(content='', tool_calls=[dict(id='scope', name='read_direction_scope', args={})],
+                                 response_metadata={'finish_reason': 'tool_calls'})
+            scope = json.loads(messages[-1].content)
+            item = scope['scenes'][0]['items'][0]
+            text = '贴近阿旧，保持环境静默。' if scope['target'] else '以眼镜交接引导视线，保持克制的环境声。'
+            mode = control.get('report_mode')
+            status = mode if mode in ('blocked', 'unnecessary') else 'candidate'
+            excerpt = '不属于该稿' if mode == 'wrong-excerpt' else item['text']
+            if status != 'candidate':
+                text = '表达要求冲突' if status == 'blocked' else '沿用既有要求'
+            candidate = dict(target=scope['target'], excerpt=excerpt, text=text, status=status)
+            return AIMessage(content=json.dumps(candidate, ensure_ascii=False))
         if (fixture := os.getenv("CANVAS_TEST_SOURCE_REVIEW")) and (
                 not os.getenv('CANVAS_BROWSER_ANALYSIS')
                 or messages[1].content.startswith(('## 原文剧本', '## 一致性检查结果'))

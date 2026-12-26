@@ -110,6 +110,14 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
     return () => window.clearTimeout(timer)
   })
   return {
+    async startDirection(target: string, requestId: string) {
+      if (!plan && !await save()) return
+      const revision = plan?.revision ?? 1
+      const { data } = await StudioChaptersService.generatePlanDirection({
+        chapterId, planId, requestBody: { target, revision, request_id: requestId },
+      })
+      return data && { taskId: data.task_id, revision }
+    },
     arrange: (value: ParticipantArrangement) => save(undefined, undefined, value),
     plan, busy, changed, addObject: save, adopt: (direction: PlanDirection) => save(undefined, direction), shootingOrder, setShootingOrder,
     editor: <Space direction="vertical" style={{ width: '100%', marginBlock: 12 }}>

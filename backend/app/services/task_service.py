@@ -153,7 +153,7 @@ class TaskService:
             require_task_initiator(self.db, original)
             if original.project_id != project_id:
                 raise HTTPException(409, "task_request_conflict")
-        if target_type in {'chapter_analysis', 'chapter_draft_analysis', 'storyboard_division', 'storyboard_notes', 'storyboard_note_extraction', 'storyboard_clues', 'storyboard_objects',
+        if target_type in {'shooting_direction', 'chapter_analysis', 'chapter_draft_analysis', 'storyboard_division', 'storyboard_notes', 'storyboard_note_extraction', 'storyboard_clues', 'storyboard_objects',
                             'storyboard_organization', 'storyboard_draft'}:
             if parent:
                 previous = original

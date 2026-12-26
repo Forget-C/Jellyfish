@@ -57,6 +57,7 @@ import type { CreateIdentity } from '../models/CreateIdentity';
 import type { CrossSceneAdoption } from '../models/CrossSceneAdoption';
 import type { DeletionChoice } from '../models/DeletionChoice';
 import type { DeliveryRequest } from '../models/DeliveryRequest';
+import type { DirectionRequest } from '../models/DirectionRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
 import type { DraftAnalysisRequest } from '../models/DraftAnalysisRequest';
 import type { DuplicateChoice } from '../models/DuplicateChoice';
@@ -2726,6 +2727,35 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'PUT',
             url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Generate Plan Direction
+     * 明确授权后从当前方案范围生成导演候选。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static generatePlanDirection({
+        chapterId,
+        planId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestBody: DirectionRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/direction-tasks',
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,
