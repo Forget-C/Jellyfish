@@ -1157,6 +1157,22 @@ function ChapterEditor({
     return true
   }, [])
   // 打开时与章节一起核实任务，避免列表尚未返回时允许保存。
+  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans' | 'fact_target' | 'boundary' | 'semantic' | 'rewrite'>
+  type Attempt = {
+    taskId: string; parent?: string; source: string; version?: string; formal: boolean
+    options: AnalysisOptions; suggestion: string
+  }
+  const submittedAnalysis = useRef<Attempt>()
+  const [settledAnalysis, setSettledAnalysis] = useState<Attempt & { error?: string; requests?: number }>()
+  const settleAnalysis = (taskId: string, result: unknown, error?: string) => {
+    const attempt = submittedAnalysis.current
+    if (attempt?.taskId !== taskId) return
+    if (error) setAnalysisSuggestion(current => current || attempt.suggestion)
+    // 阶段用量仅属于当前任务，操作总数包含上次的请求。
+    const stages = (result as { budget?: { stages?: Record<string, { requests: number }> } } | null)?.budget?.stages
+    const requests = stages && Object.values(stages).reduce((sum, stage) => sum + stage.requests, 0)
+    setSettledAnalysis({ ...attempt, error, requests })
+  }
   const analysis = useCancelableRelationTask({
     enabled: open, relationType: 'chapter_analysis',
     onTaskSettled: async (taskId, task) => {
@@ -1169,7 +1185,8 @@ function ChapterEditor({
       try {
         await handleTaskResultSafely(taskId, {
           failedFallbackMessage: uiText('原文分析失败'), readErrorMessage: uiText('读取原文分析失败'),
-          onFailed: reason => {
+          onFailed: (reason, data) => {
+            settleAnalysis(taskId, data.result, reason)
             setAnalysisId(undefined)
             setScriptTask(previous => previous?.taskId === taskId ? undefined : previous)
             if (preparationTask.current === taskId) setPreparationError(reason)
@@ -1177,6 +1194,7 @@ function ChapterEditor({
           },
           onReadError: () => { message.error(uiText('读取原文分析失败')) },
           onSucceeded: async result => {
+            settleAnalysis(taskId, result)
             const reading = result as AutomaticReading & FactReceipt & {
               classification_progress?: ClassificationReceipt; project_id?: string; chapter_id?: string
               rewrite_report?: RewriteReport
@@ -1279,7 +1297,6 @@ function ChapterEditor({
   const admission = useToolAdmission()
   const confirmAnalysisModel = useModelConfirmation()
   const [analysisSuggestion, setAnalysisSuggestion] = useState(local?.analysisSuggestion ?? '')
-  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans' | 'fact_target' | 'boundary' | 'semantic' | 'rewrite'>
   const [reviewAnalysis, setReviewAnalysis] = useState<AnalysisOptions>()
   const submitAnalysis = (options: AnalysisOptions = {}) => {
     // 无法仅凭文字判断建议是否冲突。先让创作者对照已有决定，再授权实际请求。
@@ -1297,14 +1314,14 @@ function ChapterEditor({
     submitAnalysis({ scope: 'script', spans: [{ start: proof.start, end: proof.end }],
       boundary: { start, placement, task_id: proof.task_id } })
   }
-  const startAnalysis = async (options: AnalysisOptions) => {
+  const startAnalysis = async (options: AnalysisOptions, retryOf?: string) => {
     if (!canWrite()) return
     setSubmittingAnalysis(true)
     try {
       const formal = !!options.rewrite || !!options.semantic || !hasUnsavedChanges
       const suggestion = options.scope === 'script' ? options.semantic || options.boundary ? undefined : once : analysisSuggestion
       const request = sourceTaskRequest('analysis', {
-        analysisSource, analysisSuggestion: suggestion, options, hasUnsavedChanges, receipt, version: base?.basis_version,
+        retryOf, analysisSource, analysisSuggestion: suggestion, options, hasUnsavedChanges, receipt, version: base?.basis_version,
       })
       const request_id = request.id
       const id = creating ? draftId : draftReading?.id ?? request_id
@@ -1320,7 +1337,7 @@ function ChapterEditor({
         const latest = history.data?.items[0]
         if (latest && !isActiveTaskStatus(latest.status)) previous = latest.task_id
       }
-      const followup = independent && previous
+      const followup = retryOf ? { task_id: retryOf, intent: 'retry' as const } : independent && previous
         ? { task_id: previous, intent: 'reanalyze_with_new_budget' as const } : undefined
       const send = (followup: SourceAnalysisRequest['followup']) => confirmAnalysisModel(xStoryboardModel => chapterId && formal
         ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion, ...options, basis_version: base?.basis_version } })
@@ -1345,6 +1362,11 @@ function ChapterEditor({
       if (!accepted || !canWrite()) return
       const { data } = accepted
       if (data) {
+        setSettledAnalysis(undefined)
+        submittedAnalysis.current = options.scope === 'script' ? undefined : {
+          taskId: data.task_id, parent: retryOf, source: analysisSource, version: base?.basis_version,
+          formal, options, suggestion: analysisSuggestion,
+        }
         if (options.scope === 'script' && !options.semantic) {
           setScriptTask({ taskId: data.task_id, basis: rewriteBasis, rewrite: !!options.rewrite })
           setScriptResult(undefined)
@@ -3010,6 +3032,21 @@ function ChapterEditor({
               stage={draft => { setAdjustmentSource(draft && analysisSource); setRoleDraft(draft) }}
               disabled={!ownership.editable || actionsLoading || analysisBusy || !!conflict || !!identityDraft || !!pending}
               preview={(role_changes, expected) => previewAdjustment({ role_changes }, expected)} />
+            {!analysis.task && settledAnalysis && (settledAnalysis.error || settledAnalysis.parent) && <Space wrap>
+              <span role="status">
+                {settledAnalysis.parent && <>{settledAnalysis.parent.slice(0, 8)} → </>}
+                {settledAnalysis.taskId.slice(0, 8)}
+                {settledAnalysis.requests !== undefined && <> · {uiText('新增请求')} {settledAnalysis.requests}</>}
+                {settledAnalysis.error && <> · {settledAnalysis.error}</>}
+              </span>
+              {settledAnalysis.error && <Button loading={submittingAnalysis}
+                disabled={actionsLoading || analysisBusy || !!conflict || !!identityDraft || admission.reason !== ''
+                  || settledAnalysis.source !== analysisSource || settledAnalysis.version !== base?.basis_version
+                  || settledAnalysis.formal !== !hasUnsavedChanges || settledAnalysis.suggestion !== analysisSuggestion}
+                onClick={() => void startAnalysis(settledAnalysis.options, settledAnalysis.taskId)}>
+                {uiText('按原输入重试')}
+              </Button>}
+            </Space>}
             {!analysis.task && admission.reason && <Space>
               <span role="status">{uiText(admission.reason)}</span>
               <Button onClick={admission.retry}>{uiText("重试")}</Button>
