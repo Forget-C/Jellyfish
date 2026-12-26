@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const camera = process.argv.includes('--camera')
 const textOnly = process.argv.includes('--text-only')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's08-art-', port: 16832, apiPort: 17832,
+  prefix: 's08-art-', port: camera ? 16836 : 16832, apiPort: camera ? 17836 : 17832,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -26,6 +27,7 @@ try {
     { id: 'day', location: '工厂', items: [{ id: 'morning', kind: 'action', text: '白天，机器停转。' }] },
     { id: 'night', location: '工厂', items: [{ id: 'rain', kind: 'action', text: '雨夜，钥匙落地。', attributes: { objects: '钥匙' } }] },
   ]
+  if (camera) scenes[1].items.push({ id: 'line', kind: 'dialogue', text: '别捡。' })
   const chapter = await send(path, { structured_script: { scenes } }, 'PATCH')
   assert.equal(chapter.structured_script.identity_basis.status, 'confirmed')
   const assets = studio + '/entities/scene'
@@ -38,6 +40,12 @@ try {
   await page.goto(url + '&canvases=' + id)
   await click('新建拍摄方案')
   await page.getByRole('textbox', { name: '美术要求', exact: true }).fill('旧工业风')
+  const ratio = page.getByLabel('画幅比例', { exact: true })
+  if (camera) {
+    await ratio.fill('2.39:1')
+    await page.getByLabel('摄影要求', { exact: true }).fill('焦距 35 mm，色温 4300 K')
+    await page.getByLabel('声音要求', { exact: true }).fill('保留滴水声')
+  }
   await click('编辑导演决定')
   await page.getByRole('textbox', { name: '决定内容' }).fill('只交代停产，不露窗外')
   await click('保存并采用')
@@ -152,4 +160,90 @@ try {
   assert.deepEqual(end.media_calls, [])
   assert.equal(end.direction_calls.length, 2)
   console.log(id, plan.id, taskId, final.revision, used, final.direction.art)
+  if (camera) {
+    await click('编辑摄影方向')
+    await page.getByLabel('摄影场次').selectOption('night')
+    const edit = page.getByLabel('本场摄影方向', { exact: true })
+    const generateCamera = async (button, expectedRatio) => {
+      const response = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
+      await click(button)
+      const receipt = await response
+      assert.ok(receipt.ok(), await receipt.text())
+      const taskId = (await receipt.json()).data.task_id
+      await page.getByText('摄影候选待核对', { exact: true }).waitFor()
+      const result = await send(api + '/api/v1/film/tasks/' + taskId + '/result')
+      const usage = result.usage.plan
+      assert.equal(usage.requests, expectedRatio === '2.39:1' ? 4 : 6)
+      assert.equal(usage.tools, usage.requests / 2)
+      const calls = (await send(controls)).direction_calls.slice(-2)
+      assert.doesNotMatch(JSON.stringify(calls), /旧木箱|机器停转|粉色塑料|保留滴水声|黑场。|reference_file|file_id/)
+      const scope = JSON.parse(calls[1].at(-1))
+      assert.equal(scope.requirements.video_ratio, expectedRatio)
+      assert.equal(scope.requirements.cinematography_requirements, '焦距 35 mm，色温 4300 K')
+      assert.equal(scope.statement, '只交代停产，不露窗外')
+      assert.equal(scope.camera.environment, night)
+      assert.deepEqual(scope.camera.looks.map(row => row.description), ['磨损的黄铜'])
+      assert.deepEqual(scope.camera.objects.map(row => row.name), ['工厂', '钥匙'])
+      assert.deepEqual(scope.scenes[0].items.map(row => row.text), ['雨夜，钥匙落地。', '别捡。'])
+      const text = await edit.inputValue()
+      assert.match(text, /焦距 35 mm，色温 4300 K/)
+      assert.match(text, /中景.*透视.*转焦.*高光.*路径待核/)
+      console.log(taskId, usage, text)
+      return { taskId, text, request: receipt.request().postDataJSON() }
+    }
+    const first = await generateCamera('授权生成本场摄影', '2.39:1')
+    assert.deepEqual(await send(detail), final)
+    for (const patch of [{ target: 'rain' }, { art_place: '' }, { redo: true }]) {
+      const data = { ...first.request, request_id: crypto.randomUUID(), ...patch }
+      assert.equal((await page.request.post(detail + '/direction-tasks', { data })).status(), patch.redo ? 409 : 422)
+    }
+    const adoptCamera = async (taskId, value) => {
+      const put = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('采用摄影方向')
+      const receipt = await put
+      assert.ok(receipt.ok(), await receipt.text())
+      assert.equal(receipt.request().postDataJSON().direction_task_id, taskId)
+      await page.locator('p').filter({ hasText: value }).waitFor()
+    }
+    await adoptCamera(first.taskId, first.text)
+    const check = async (value, basis, current) => {
+      const saved = await send(detail)
+      assert.deepEqual(saved.direction, { ...final.direction, camera: { night: { text: value, video_ratio: basis } } })
+      assert.deepEqual(saved.requirements, { ...final.requirements, video_ratio: current })
+      assert.deepEqual(saved.structured_script, final.structured_script)
+      assert.deepEqual(saved.object_designs, final.object_designs)
+      return saved
+    }
+    const initial = await check(first.text, '2.39:1', '2.39:1')
+    for (const camera of [{ rain: initial.direction.camera.night }, { night: { text: ' ', video_ratio: '2.39:1' } },
+      { night: { text: first.text, video_ratio: '1:1' } }]) {
+      const data = { ...invalid, revision: initial.revision, edit_token: first.request.edit_token, direction: { ...initial.direction, camera } }
+      assert.equal((await page.request.put(detail, { data })).status(), 422)
+    }
+    const warning = page.getByText('画幅已变，请复查构图、人物位置和画面覆盖')
+    const changeRatio = async value => {
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await ratio.fill(value)
+      assert.ok((await saved).ok())
+      await warning.waitFor({ state: value === '2.39:1' ? 'hidden' : 'visible' })
+      await check(first.text, '2.39:1', value)
+    }
+    await changeRatio('9:16')
+    await changeRatio('2.39:1')
+    await changeRatio('9:16')
+    await click('编辑摄影方向')
+    await page.getByLabel('摄影场次').selectOption('night')
+    const redo = await generateCamera('授权重做本场摄影', '9:16')
+    await check(first.text, '2.39:1', '9:16')
+    await adoptCamera(redo.taskId, redo.text)
+    await warning.waitFor({ state: 'hidden' })
+    await page.reload()
+    await click(plan.name)
+    await page.locator('p').filter({ hasText: redo.text }).waitFor()
+    const reopened = await check(redo.text, '9:16', '9:16')
+    assert.equal(await warning.count(), 0)
+    assert.deepEqual((await send(controls)).media_calls, [])
+    assert.equal((await send(controls)).direction_calls.length, 6)
+    console.log('camera', id, plan.id, reopened.revision)
+  }
 } finally { await cleanup() }

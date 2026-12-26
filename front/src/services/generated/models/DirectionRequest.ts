@@ -4,7 +4,11 @@
 /* eslint-disable */
 export type DirectionRequest = {
     /**
-     * 美术任务传项目场所编号或空串表示仅用文字，省略为导演任务
+     * 为指定场次单独生成摄影方向
+     */
+    camera?: boolean;
+    /**
+     * 美术任务传项目场所编号或空串表示仅用文字，与摄影互斥
      */
     art_place?: (string | null);
     edit_token: string;

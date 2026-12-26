@@ -264,6 +264,7 @@ export type { Body_update_project_with_cover_upload_api_v1_studio_projects__proj
 export type { Body_upload_file_api_api_v1_studio_files_upload_post } from './models/Body_upload_file_api_api_v1_studio_files_upload_post';
 export type { BorrowedLookRead } from './models/BorrowedLookRead';
 export type { BorrowLookImage } from './models/BorrowLookImage';
+export type { CameraDecision } from './models/CameraDecision';
 export type { CandidateAdoption } from './models/CandidateAdoption';
 export type { CandidateBatch } from './models/CandidateBatch';
 export type { CandidateBatchRead } from './models/CandidateBatchRead';

@@ -3,11 +3,13 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ArtDecision } from './ArtDecision';
+import type { CameraDecision } from './CameraDecision';
 import type { SharedDirection } from './SharedDirection';
 /**
- * 方案采用的整体阐述、局部导演决定和按场次定位的美术文字。
+ * 方案采用的整体阐述、局部导演决定和按场次定位的美术与摄影文字。
  */
 export type PlanDirection = {
+    camera?: Record<string, CameraDecision>;
     art?: Record<string, ArtDecision>;
     shared?: Array<SharedDirection>;
     reasons?: Record<string, string>;

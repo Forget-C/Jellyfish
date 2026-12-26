@@ -165,6 +165,14 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         if body.requirements and not (targets | {""}).issuperset(body.requirements.timings):
             raise HTTPException(422, "时长要求须属于本方案的场次或剧情条目")
         if direction:
+            ratio = (body.requirements.video_ratio if body.requirements else
+                     (plan.requirements or {}).get("video_ratio", "")).strip()
+            for key, row in direction.get("camera", {}).items():
+                if row != (plan.direction or {}).get("camera", {}).get(key):
+                    if key not in (body.shooting_order if body.shooting_order is not None else plan.shooting_order):
+                        raise HTTPException(422, "请选择拍摄范围内的摄影场次")
+                    if row["video_ratio"] != ratio:
+                        raise HTTPException(422, "摄影决定须按当前方案画幅核对")
             art = direction.get("art", {})
             if not set(art).issubset(scene["id"] for scene in plan.structured_script["scenes"]):
                 raise HTTPException(422, "美术决定须属于本方案场次")
