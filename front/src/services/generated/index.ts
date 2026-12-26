@@ -481,6 +481,7 @@ export type { CommonNeighbor } from './models/CommonNeighbor';
 export type { CommonNeighbors } from './models/CommonNeighbors';
 export type { ConfirmLookUploads } from './models/ConfirmLookUploads';
 export type { ConnectCardsTarget } from './models/ConnectCardsTarget';
+export type { ContinuityNote } from './models/ContinuityNote';
 export type { ConversationReset } from './models/ConversationReset';
 export type { CostumeCreate } from './models/CostumeCreate';
 export type { CostumeDescriptionCard } from './models/CostumeDescriptionCard';
