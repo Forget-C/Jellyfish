@@ -102,8 +102,7 @@ class OpenAIResponses(OpenAIConnection):
             for attempt in range(self._max_retries + 1):
                 try:
                     request = client.build_request("POST", self._url, headers=self._headers, params=self._query, json=body)
-                    if self._authorize:
-                        await self._authorize(body)
+                    receipt = await self._authorize(body) if self._authorize else None
                     response = await client.send(request, stream=True)
                 except httpx.TransportError:
                     if attempt >= self._max_retries:
@@ -116,12 +115,12 @@ class OpenAIResponses(OpenAIConnection):
                 await asyncio.sleep(min(0.5 * 2 ** min(attempt, 4), 8))
             try:
                 response.raise_for_status()
-                yield response
+                yield response, receipt
             finally:
                 await response.aclose()
 
     async def invoke(self, messages, *, options=None):
-        async with self._request(self._payload(messages, options, stream=False)) as raw:
+        async with self._request(self._payload(messages, options, stream=False)) as (raw, receipt):
             await raw.aread()
             response = raw.json()
         if response.get("status") not in ("completed", "incomplete"):
@@ -130,15 +129,18 @@ class OpenAIResponses(OpenAIConnection):
         content = "".join(block.get("text") or block.get("refusal", "") for item in response["output"]
                           if item["type"] == "message" for block in item["content"])
         reason = _finish_reason(response, bool(calls))
-        return ProviderChatResult([ProviderChatEvent("completed", text=content, tool_calls=calls, finish_reason=reason,
+        result = ProviderChatResult([ProviderChatEvent("completed", text=content, tool_calls=calls, finish_reason=reason,
                                                      response_id=response.get("id"))],
-                                  _usage(response))
+                                    _usage(response))
+        if receipt:
+            await receipt(result)
+        return result
 
     async def stream(self, messages, *, options=None):
         body = self._payload(messages, options, stream=True)
         has_calls = False
         try:
-            async with self._request(body) as response:
+            async with self._request(body) as (response, _):
                 async for frame in EventSource(response).aiter_sse():
                     event = frame.json()
                     kind = event["type"]

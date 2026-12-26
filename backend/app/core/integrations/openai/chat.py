@@ -78,23 +78,30 @@ class OpenAICompatibleChat(OpenAIConnection):
 
     async def submit_once(self, messages: list[ProviderChatMessage], *, options=None) -> httpx.Response:
         """交付首次完整 HTTP 响应，供调用与连接诊断分别解释。"""
+        response, _ = await self._submit(messages, options)
+        return response
+
+    async def _submit(self, messages, options):
         async with self._client_factory() as client:
             body = self._payload(messages, options, stream=False)
-            if self._authorize:
-                await self._authorize(body)
-            return await client.post(self._url, headers=self._headers, params=self._query,
-                                     json=body)
+            receipt = await self._authorize(body) if self._authorize else None
+            response = await client.post(self._url, headers=self._headers, params=self._query, json=body)
+            return response, receipt
 
     async def invoke(
         self, messages: list[ProviderChatMessage], *, options: dict[str, Any] | None = None,
     ) -> ProviderChatResult:
-        response = await self.submit_once(messages, options=options)
+        response, receipt = await self._submit(messages, options)
         response.raise_for_status()
         payload = response.json()
-        return ProviderChatResult(
+        result = ProviderChatResult(
             choices=[_choice(choice, streaming=False) for choice in payload["choices"]],
             usage=payload.get("usage"),
         )
+
+        if receipt:
+            await receipt(result)
+        return result
 
     async def stream(
         self, messages: list[ProviderChatMessage], *, options: dict[str, Any] | None = None,
