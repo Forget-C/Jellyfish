@@ -14,6 +14,7 @@ from app.services.generation_canvas.assistant_skills import skill_catalog
 class DirectionScope(BaseModel):
     """不携带原文、未采纳记录或完整的身份依据。"""
     target: str
+    suggestion: str = Field(default='', max_length=2000)
     redo: bool = False
     art: dict | None = Field(None, exclude_if=lambda value: value is None)
     scenes: list[dict]

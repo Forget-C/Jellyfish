@@ -7,6 +7,10 @@ export type DirectionRequest = {
      * 美术任务传项目场所编号或空串表示仅用文字，省略为导演任务
      */
     art_place?: (string | null);
+    /**
+     * 只指导本次所选专业和位置的判断
+     */
+    suggestion?: string;
     edit_token: string;
     redo?: boolean;
     request_id: string;
