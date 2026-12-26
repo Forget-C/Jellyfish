@@ -22,6 +22,7 @@ from app.services.studio.character_looks import list_looks, look_actor_snapshot,
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.files import require_available_file
 from app.services.studio.generation.asset_image.draft_preview import render_draft_preview
+from app.services.studio.person_receipts import claim_person_request
 from app.services.studio.resource_references import validate_resource_references
 from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.services.task_service import SUBMISSION_UNKNOWN, require_task_access, require_task_initiator
@@ -118,8 +119,11 @@ async def prepare_look(db, character_id, body):
     """使用独立建套回执，模型不可用或提交失败时仍能继续。"""
     role = await require_character(db, character_id, write=True)
     digest = sha256(("prepare:" + body.name).encode()).hexdigest()
+    _, replay = await claim_person_request(db, str(body.request_id), "prepare_look", character_id, digest)
     look = await db.scalar(select(CharacterLook).where(
         CharacterLook.character_id == role.id, CharacterLook.request_id == str(body.request_id)).with_for_update())
+    if replay and not look:
+        raise HTTPException(409, "原套已不可用，请重新核对")
     if not look:
         look = CharacterLook(id=str(uuid4()), character_id=role.id, name=body.name,
                              request_id=str(body.request_id), fingerprint=digest, awaiting_first_image=True)
@@ -297,7 +301,6 @@ async def adopt_look_output(db, character_id, look_id, task_id, body):
     from app.core.integrations.media_provider import ProviderDataError
     from app.services.generation.media_execution import load_media_inputs, prepare_portrait_files
     from app.services.studio.appearance_receipts import archive_basis
-    from app.services.studio.person_receipts import claim_person_request
     from app.services.studio.portrait_delivery import portrait_delivery_basis
 
     basis = (character_id, look_id, body.file_id)

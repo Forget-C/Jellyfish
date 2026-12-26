@@ -17,6 +17,7 @@ from app.schemas.studio.character_looks import LookViewAngle
 from app.schemas.studio.character_looks import CastingDifference, CharacterLookPatch, CharacterLookRead, LookEditValues, LookImageRead
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.files import require_available_file, upload_file
+from app.services.studio.person_receipts import claim_person_request
 from app.services.studio.resource_references import validate_resource_references
 from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
 
@@ -101,8 +102,11 @@ async def create_look(db: TenantAsyncSession, character_id: str, request_id: str
     file, data = await validated_upload(file)
     fingerprint = sha256(f"{name}\0{angle}\0".encode() + data).hexdigest()
     role = await require_character(db, character_id, write=True)
+    _, replay = await claim_person_request(db, request_id, "upload_look", character_id, fingerprint)
     existing = await db.scalar(select(CharacterLook).where(
         CharacterLook.character_id == role.id, CharacterLook.request_id == request_id))
+    if replay and not existing:
+        raise HTTPException(409, "原套已不可用，请重新核对")
     if existing:
         if existing.fingerprint == fingerprint:
             for saved in await list_looks(db, role.id):
