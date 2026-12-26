@@ -1,4 +1,11 @@
 {
+  "专业协作": "Design collaboration",
+  "选择协作范围": "Choose collaboration scope",
+  "协作条目": "Script item for collaboration",
+  "待补": "Still needed",
+  "授权组合设计": "Authorize combined design",
+  "授权分开设计": "Authorize separate designs",
+  "仅补本场美术、摄影与所选条目声音。复用已有决定，查阅本场剧本、对象和相关要求。摄影还核对已采用的走位与共享空间。组合最多两次文本请求。分开时每个缺项最多两次，摄影可参考同次美术候选。费用未知，不生成媒体。": "Fill in missing art and cinematography for this scene and sound for the selected item. Uses existing decisions, the scene script, objects and relevant requirements. Cinematography also checks adopted blocking and shared space. Combined design uses up to two text requests in total. Separate designs use up to two per missing part and may use the new art proposal for cinematography. Cost unknown. No media will be generated.",
   "专业设计有更新": "Design update",
   "查看任务进度": "View task progress",
   "原位置已变化，请在剧本中重新选择。": "The original location has changed. Choose another place in the script.",

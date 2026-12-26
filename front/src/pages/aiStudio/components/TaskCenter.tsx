@@ -112,6 +112,8 @@ export function TaskCenter({ workbench = false }: { workbench?: boolean }) {
         const key = 'shooting:' + source.id
         notices.open({
           key, duration: 6, message: uiText('专业设计有更新'), description: source.title,
+          // 窄屏给左上角的返回操作留出触控空间。
+          className: 'shooting-task-notice',
           btn: <Button onClick={() => { notices.destroy(key); setOpen(false); task.onNavigate?.() }}>
             {uiText('查看任务进度')}
           </Button>,
