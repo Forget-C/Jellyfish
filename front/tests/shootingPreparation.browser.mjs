@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const beats = process.argv.includes('--beats')
 const shared = process.argv.includes('--shared')
 const takeover = process.argv.includes('--takeover')
 const recovery = process.argv.includes('--recovery')
@@ -10,14 +11,14 @@ const guidance = process.argv.includes('--guidance')
 const directing = guidance || process.argv.includes('--direction')
 const multi = process.argv.includes('--multi')
 const timing = process.argv.includes('--timing')
-for (const failure of shared || takeover || directing || recovery || timing ? [false] : [true, false]) {
+for (const failure of beats || shared || takeover || directing || recovery || timing ? [false] : [true, false]) {
   const env = failure
     ? { CANVAS_BROWSER_ANALYSIS_TIMEOUT: '1', CANVAS_BROWSER_ANALYSIS: '{}' }
     : { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -59,6 +60,7 @@ for (const failure of shared || takeover || directing || recovery || timing ? [f
         await page.getByRole('textbox', { name: '场头', exact: true }).last().fill('夜景')
         if (n === 8) {
           await page.getByText('场头与本场要求', { exact: true }).last().click()
+          if (beats) await page.getByRole('textbox', { name: '本场明确要求' }).last().fill('灯亮时只用林渡第一人称。')
           await page.getByRole('textbox', { name: '原稿场号', exact: true }).last().fill('1A')
           await page.getByRole('textbox', { name: '剧情时间', exact: true }).last().fill('前一天')
         }
@@ -470,6 +472,49 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   await button(page, '编辑导演决定').click({ timeout: 3000 })
   const scope = page.getByRole('combobox', { name: '决定范围' })
   const item = before.structured_script.scenes[7].items[0].id
+  if (beats) {
+    const region = tab => tab.getByRole('region', { name: '导演决定', exact: true })
+    const record = async (target, rows) => {
+      await scope.selectOption(target)
+      await region(page).getByText('灯亮时只用林渡第一人称。', { exact: true }).waitFor({ timeout: 3000 })
+      await region(page).getByText('目标、视点与节拍', { exact: true }).click()
+      assert.match(await region(page).innerText(), /单镜.*分镜/)
+      for (const [label, text] of rows) {
+        await button(page, label).click()
+        await page.keyboard.insertText(text)
+      }
+      const expected = rows.map(([label, text]) => label + '：' + text).join('\n')
+      assert.equal(await value(page, '决定内容').inputValue(), expected)
+      await button(page, '保存并采用').click()
+      await button(page, '编辑导演决定').waitFor()
+      return expected
+    }
+    const scene = await record(ids[7], [
+      ['观众目标', '交代工厂停产'], ['观众目标', '让观众察觉仍有人'], ['人物行动目标', '林渡想找到电闸'],
+      ['叙事跟随', '门外的守卫'], ['摄影机位置与方向', '走廊远端望向林渡'],
+    ])
+    await button(page, '编辑导演决定').click()
+    const turn = await record(item, [
+      ['叙事跟随', '切至林渡'], ['人物主观所见', '林渡第一人称看见灯亮'], ['获知先后', '观众先于林渡察觉有人'],
+      ['戏剧节拍', '灯亮，停顿后加快'], ['人物情绪', '林渡松了口气'], ['观众情绪', '安心转为警觉'],
+    ])
+    await button(page, '返回画布列表').click()
+    await fresh.goto(listUrl)
+    await button(fresh, '另一套').click()
+    await region(fresh).getByText(turn, { exact: true }).waitFor()
+    const read = await region(fresh).innerText()
+    assert.ok(read.includes(scene) && read.includes('第 8 场 · 1 · 灯亮 8') && read.includes(turn))
+    const savedPlan = await send(active)
+    assert.deepEqual(savedPlan.direction, { statement: '', decisions: { [ids[7]]: scene, [item]: turn } })
+    assert.deepEqual(savedPlan.structured_script, before.structured_script)
+    assert.deepEqual(await send(otherUrl), otherPlan)
+    assert.deepEqual(await tasks(), originalTasks)
+    const controls = await send(api + '/test/runtime-controls')
+    assert.equal(controls.direction_calls?.length ?? 0, 0)
+    assert.equal(controls.media_calls?.length ?? 0, 0)
+    console.log('beats', savedPlan.id, savedPlan.revision, read)
+    return
+  }
   await scope.selectOption({ label: '第 8 场 · 1 · 灯亮 8' })
   await page.getByRole('textbox', { name: '决定内容' }).fill(local)
   await button(page, '保存并采用').click()
