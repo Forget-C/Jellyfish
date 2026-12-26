@@ -27,7 +27,7 @@ from tests.agent_validation.test_shooting_facts import convert, edited, plan, sp
 @pytest.mark.asyncio
 async def test_split_candidate_is_local_to_its_collaboration():
     current = sample()
-    scope = await collaboration_scope(None, 'project', current, 'offer', True)
+    scope = await collaboration_scope(None, 'project', current, 'offer', True, None)
     answer, reads = submit(scope, proposal('room', '冷色墙面'), proposal('room', '背影'),
                            proposal('offer', '脚步', sound=dict(layers='脚步')))
     assert reads[1]['candidate']['art']['text'] == '冷色墙面'

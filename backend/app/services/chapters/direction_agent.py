@@ -1,5 +1,8 @@
 """一次性导演任务只允许通过无参数工具读取服务器裁定的正式范围。"""
 import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from contextvars import copy_context
 from pathlib import Path
 from typing import Literal
 
@@ -10,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.schemas.studio.shooting_plans import ObjectProposal, BlockingDecision, EditingDecision, SoundDecision
 from app.services.directing.errors import DirectingOutputError
+from app.services.directing.task_budget import BudgetedModel
 from app.services.generation_canvas.assistant_skills import skill_catalog
 
 
@@ -145,10 +149,14 @@ class DirectionResult(Decision):
 
 def _ask(llm, scope, subjects, candidate=None):
     """一次查证后只允许提交本次判断。查证和最终提交均消耗同一任务的额度。"""
+    budget = llm.budget if isinstance(llm, BudgetedModel) else None
+
     @tool
     def read_direction_scope() -> str:
         """读取此次授权的正式正文、相关决定与方案要求。"""
-        llm.tool()
+        # 反馈之后的模型回包已保存时，只重建冻结输入供 recover 核对。
+        if not budget or not budget.recovering:
+            llm.tool()
         if scope.objects:
             return scope.model_dump_json(include={'target', 'objects'})
         if scope.problem:
@@ -184,13 +192,23 @@ def _ask(llm, scope, subjects, candidate=None):
                             '每个值按该职责的单项格式提交，仅提交独立成立的决定。依赖未决内容请用 blocked。')
     messages = [SystemMessage(content='\n'.join(instructions)), HumanMessage(content=f'请完成本次{subject}决定。')]
     tools = [convert_to_openai_tool(read_direction_scope)]
-    request = llm.invoke(messages, tools=tools)
-    if request.invalid_tool_calls or len(request.tool_calls) != 1:
-        raise DirectingOutputError(f'未按授权查阅{subject}依据')
-    call = request.tool_calls[0]
-    if call['name'] != read_direction_scope.name or call['args'] or not call.get('id'):
-        raise DirectingOutputError(f'{subject}查阅超出授权范围')
-    reply = llm.invoke([*messages, request, read_direction_scope.invoke(call)], tools=tools)
+    # 一个共享回执只能有一个在途请求，查阅与反馈一起占用，避免被其他专业抢走提交额度。
+    with llm.tool_lock if budget else nullcontext():
+        # 每个专业必须查阅一次并提交一次。已收回包按原输入核对，不再次申请额度。
+        if budget and not budget.recovering:
+            if any(stage['unavailable'] for stage in budget.usage.get('stages', {}).values()):
+                raise DirectingOutputError('在途模型请求用量待核实，请先核对原请求')
+            if budget.usage['tools'] >= budget.task_limits['tools']:
+                raise DirectingOutputError('任务工具次数已达上限')
+            if budget.requests - budget.usage['requests'] < 2:
+                raise DirectingOutputError('剩余请求不足以查阅和提交')
+        request = llm.invoke(messages, tools=tools)
+        if request.invalid_tool_calls or len(request.tool_calls) != 1:
+            raise DirectingOutputError(f'未按授权查阅{subject}依据')
+        call = request.tool_calls[0]
+        if call['name'] != read_direction_scope.name or call['args'] or not call.get('id'):
+            raise DirectingOutputError(f'{subject}查阅超出授权范围')
+        reply = llm.invoke([*messages, request, read_direction_scope.invoke(call)], tools=tools)
     if scope.problem and reply.tool_calls:
         # 协调授权只覆盖查阅和提交。即使模型再次请求相同工具，也不再执行或向模型确认。
         return None
@@ -276,19 +294,31 @@ def _design(llm, scope):
             raise DirectingOutputError('组合设计超出授权范围')
     if scope.parts:
         parts = {}
-        # 数据库 JSON 键顺序不代表依赖顺序。
-        for key in ('art', 'camera', 'sound'):
-            if key not in scope.parts:
-                continue
+
+        def decide(key):
             part = scope.parts[key]
             try:
-                # 同次拆分只有摄影可参考已校验的美术候选。候选不进入正式输入快照。
+                # 同次拆分只有摄影可参考已校验的美术候选。
                 art = parts.get('art') if key == 'camera' else None
                 candidate = art if art and art['status'] == 'candidate' else None
                 content = _ask(llm, part, [key], candidate) if scope.split else json.dumps(proposals.get(key))
-                parts[key] = _validate(part, key, content).model_dump()
+                return _validate(part, key, content).model_dump()
             except DirectingOutputError as exc:
-                parts[key] = dict(status='failed', target=part.target, text=str(exc))
+                return dict(status='failed', target=part.target, text=str(exc))
+
+        if 'art' in scope.parts:
+            parts['art'] = decide('art')
+        if scope.split and {'camera', 'sound'} <= scope.parts.keys() and isinstance(llm, BudgetedModel):
+            # 声音独立准备工具和 Skill。沿用摄影优先的回执顺序，恢复时也能逐次匹配原输入。
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with llm.tool_lock:
+                    sound = pool.submit(copy_context().run, decide, 'sound')
+                    parts['camera'] = decide('camera')
+                parts['sound'] = sound.result()
+        else:
+            for key in ('camera', 'sound'):
+                if key in scope.parts:
+                    parts[key] = decide(key)
         status = 'candidate' if any(row['status'] == 'candidate' for row in parts.values()) else 'blocked'
         if all(row['status'] == 'unnecessary' for row in parts.values()):
             status = 'unnecessary'
