@@ -64,3 +64,12 @@
 - test_batches.py 及 test_owner_correction.py 定向初跑 5 失败。原脚本为已核清提交继续等待确认、重放或第三次请求中断。已核清组改验单次直接完整采用，确需后续复核及接管的脚本显式标记阶段提交。复跑 7 通过、1 失败。foreign_read 额外传任务标识，已在工具准入被拒，旧脚本仍期待候选业务层响应。改为核对无权访问或参数无效，只有首个合法工具计次。该项与 test_chapter_adoption.py 的 SQLite 组复跑 6 通过。
 - 59 票并行实测 75ce6f406 上 manual-verified-2、manual-chapter-committed 断点均到达，原试验需核对第二笔收到的工具反馈，但首交核清后实收 1。a00875954 将 test_mysql_chapter_race.py、test_mysql_out_of_order.py 及 test_chapter_adoption.py 标为阶段提交，保留实收、反馈、原权限、顺序与采用断言。MySQL 同版结论另见第 59 票复跑，本次独立审查未自行执行 MySQL 或全量测试。
 - 仅在合成数据、受控本地提供方下验证。未验证真实模型质量、多用户真实账号、部署和真实费用。旧实验选择、相邻划分及语义质量的历史限制仍按原分票保留。
+
+### 集成 36f2e662d 后的 S02a 复审
+
+在 jf-e3-reviewfix2 的 backend 执行 `.venv/bin/python -m pytest --noconftest -q --tb=short`，下列文件除架构组外均在 tests/agent_validation。使用合成章节、隔离数据库与回环提供方。批次有重叠，修复期间的跨版结果分列，不作为最终全量。
+
+- test_source_scope.py::test_duplicate_submission_returns_same_receipt、test_finish.py、tests/architecture/test_execution_boundaries.py 首轮 6 失败、38 通过。首交已核清会直接停止，重复提交缺实收。旧 E 组开关与固定额度已退出。已删除的 decide invoke 留有多余许可。10c4de4ab 仅删该许可。bc6e28c6d 明确重复提交、重放、独立复核和并行完成首交为阶段提交。完整 source_scope、chapter_replay、finish、架构组中途跑 60 通过，剩余重放、截断和无效工具 3 失败。
+- test_first_diagnosis.py、test_last_opportunity.py 与 test_retry.py::test_retry_rebuilds_progress 初跑 14 通过，独立复核缺实收。test_extension.py、test_source_resume.py、test_chapter_completion.py、test_chapter_replay.py 合跑 30 通过、1 跳过、旧版重放 1 失败。重放、独立复核两文件及 test_finish.py::test_error_after_stage 修正后 8 通过。跨任务引用准入拒绝不计有效工具，保留 3 次模型请求与错误反馈检查。额外 MySQL sibling_calls 由第 59 票代理复核，合成任务在冻结章节依据后初始化执行进展，58b0f403d 实收 2 并正式采用，三类并行未决调用均阻断整体完成。
+- 8fd968385 修复已核验后补查截断仅留下预算的问题。在截断回包进入候选簿前中止，既有独立事件可交付，中止阶段标为未完成。未改首交截断分拆或预算授权。首轮组合再跑 43 通过，仅新增无缺项组因无 pending_relations 键失败。兼容空集合省略后 test_truncated 复跑 1 通过，两种分支均实收 2，正式回读仅有原 4 件、未完成且说明截断，缺项保留 [[1,0,2]]。同生产代码 pylint app 10.00/10、退出 0。
+- test_batches.py、test_decision.py、test_chapter_entry.py 所在批次 34 通过，stop 和 reject 两例旧断言期待失败。3497bf384 按已核验独立事件正式采用的契约复验 2 通过。核对结果与等待期间已核验集合及章节回读相等，目标未完成，无待答，无新增请求，重试和过期答复仍拒绝。未另跑全量或真实模型。
