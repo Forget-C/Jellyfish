@@ -30,7 +30,7 @@ from app.services.llm.task_dispatch import on_dispatch_loop
 from app.services.llm.task_execution import freeze_model_execution, resolve_task_model_execution
 from app.services.generation_canvas.assistant_skills import ProductSkill, load_skill
 from app.services.studio.experiment_access import require_experiment
-from app.services.studio.experiment_messages import lock_experiment_session
+from app.services.studio.experiment_messages import LAB_TOOL_RESULTS_KEY, lock_experiment_session
 
 
 def media_shortcut(text):
@@ -151,8 +151,9 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                         raise HTTPException(422, CONTEXT_LIMIT_ERROR) from error
                     raise
                 save_reply(row, root, state)
+                outputs = {} if nested else _tool_outputs(body, row)
                 await reader.commit()
-                return reply_receipt(access, session_id, turn_id, ref, nested=nested)
+                return reply_receipt(access, session_id, turn_id, ref, nested=nested, outputs=outputs)
         return None
 
     return on_dispatch_loop(verify), basis
@@ -284,7 +285,39 @@ def nested_response(session, progress, nested):
     return saved
 
 
-def reply_receipt(access, session_id, turn_id, ref, *, nested):
+def _tool_outputs(body, row):
+    """只携带本轮实际外发的工具内容，忽略历史和已确认送达的调用。"""
+    saved = row.payload.get(LAB_TOOL_RESULTS_KEY, {})
+    outputs = {}
+    for message in body.get('messages') or body.get('input') or ():
+        if not isinstance(message, dict):
+            continue
+        if message.get('role') == 'user':
+            outputs.clear()
+            continue
+        if message.get('role') == 'tool':
+            identity, content = message.get('tool_call_id'), message.get('content')
+        elif message.get('type') == 'function_call_output':
+            identity, content = message.get('call_id'), message.get('output')
+        else:
+            continue
+        record = saved.get(identity)
+        if record and not record.get('delivered_by') and record['content'] == content:
+            outputs[identity] = content
+    return outputs
+
+
+def _confirm_delivery(row, outputs, request_id):
+    """在回执事务中合并当前记录，不用外发前快照覆盖其他工具的进展。"""
+    records = dict(row.payload.get(LAB_TOOL_RESULTS_KEY, {}))
+    for identity, content in outputs.items():
+        record = records.get(identity)
+        if record and not record.get('delivered_by') and record['content'] == content:
+            records[identity] = {**record, 'delivered_by': request_id}
+    row.payload = {**row.payload, LAB_TOOL_RESULTS_KEY: records}
+
+
+def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs):
     """外部等待结束后才重取会话锁。迟到用量仅结算原调用。"""
     async def receive(response):
         # 租约仍在时成员资格也可能已变。先核实，失权后仅记原调用消耗。
@@ -303,6 +336,8 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested):
             state, root = await load_reply(db, session, row)
             state, reason = settle_request(state, ref, response, active)
             save_reply(row, root, state)
+            if active and outputs and reason in ('stop', 'tool_calls'):
+                _confirm_delivery(row, outputs, ref.call_id)
             if active and nested and reason in ('stop', 'tool_calls'):
                 # 工具尚未完成业务校验。原始回包随结算保存，避免接管时再次推理。
                 tool, identity = nested

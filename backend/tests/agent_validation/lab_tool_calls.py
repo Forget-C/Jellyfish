@@ -53,3 +53,42 @@ def test_invalid_read_does_not_spend_a_tool():
         assert len(receipts) == 2 and events[-1]['type'] == 'turn.completed'
         state = payload(database, session, 0)['_execution_progress']
         assert not state['layers']['operation']['settled'].get('tools')
+
+
+def test_multiple_results_keep_independent_delivery_evidence():
+    """同批回读先持久化，下一次请求被拒绝时仍能区分待送结果。"""
+    from contextlib import closing
+    import sqlite3
+
+    def batch(_request):
+        if restricted:
+            with closing(sqlite3.connect(database)) as db:
+                db.execute("""UPDATE experiment_messages SET payload=json_set(payload,
+                           '$._execution_progress.layers.operation.limits.requests', 1) WHERE role='user'""")
+                db.commit()
+        return read('index') + read('look', turn_id='0', tool_call_id='unknown')
+
+    for restricted in (True, False):
+        cases = iter([(batch, 'tool_calls'), ('无可用结果', 'stop')])
+        with workload(cases, provider_handler=provider) as (client, database, receipts, _):
+            profile(database)
+            session, url = _chat(client)
+            body = {'request_id': '0', 'text': '分别查看索引和原记录。'}
+            assert client.post(url + '/turns', json=body).status_code == 202
+            events = _finished(client, url)
+            assert events[-1]['type'] == ('turn.failed' if restricted else 'turn.completed')
+            assert client.post(url + '/turns', json=body).status_code == 202
+            assert _finished(client, url) == events
+            row = payload(database, session, 0)
+            results = row['_chat_tool_results']
+            assert set(results) == {'index', 'look'}
+            assert row['_execution_progress']['layers']['operation']['settled']['tools'] == 2
+            if restricted:
+                assert len(receipts) == 1
+                assert all('delivered_by' not in record for record in results.values())
+            else:
+                assert len(receipts) == 2
+                sent = {m['tool_call_id']: m['content'] for m in receipts[-1]['request']['messages']
+                        if m['role'] == 'tool'}
+                assert sent == {key: record['content'] for key, record in results.items()}
+                assert results['index']['delivered_by'] == results['look']['delivered_by']
