@@ -172,7 +172,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
         placeholder={acting ? t('写下人物当时所知、目标、阻碍和临场反应') : camera ? t('写下构图、机位、运动、焦点、光影和限制') : t('写下陈设、材质、光源位置、本场变化和待核实项')} disabled={busy}
         onChange={e => { setText(e.target.value); reportRisk(e.target.value !== (current?.text ?? '') || place !== originalPlace) }} />
       {(camera || acting ? !dirty : !current && !text) && !candidate && <>
-        <p>{acting ? t('只查本场剧本、导演决定、表演要求、节奏和已采用的美术文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成媒体。') : camera ? t('只查本场剧本、导演决定、画幅与摄影要求、风格、对象和已采用的美术与共享空间文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成图片或视频。') : t('只查本场剧本、导演决定、方案风格、制作对象和选定场所文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成图片或视频。')}</p>
+        <p>{acting ? t('只查本场剧本、导演决定、表演要求、节奏和已采用的美术与共享空间文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成媒体。') : camera ? t('只查本场剧本、导演决定、画幅与摄影要求、风格、对象和已采用的美术与共享空间文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成图片或视频。') : t('只查本场剧本、导演决定、方案风格、制作对象和选定场所文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成图片或视频。')}</p>
         {advice.field}
         <Button loading={running} disabled={busy || changed || !active || (!!place && !selected)}
           onClick={() => void generate()}>{acting ? current ? t('授权重做人物表演') : t('授权生成人物表演') : camera ? current ? t('授权重做本场摄影') : t('授权生成本场摄影') : t('授权生成本场美术')}</Button>

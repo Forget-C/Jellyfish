@@ -6823,7 +6823,7 @@
   "本场表演决定": "Performance in this scene",
   "写下人物当时所知、目标、阻碍和临场反应": "Describe what they know, their goal, obstacles and reactions",
   "采用表演决定": "Adopt performance",
-  "只查本场剧本、导演决定、表演要求、节奏和已采用的美术文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成媒体。": "Read only this scene, direction, performance requirements, timing and adopted art notes. Up to two text requests. Cost unknown. Initial approval saves the plan. No media generation.",
+  "只查本场剧本、导演决定、表演要求、节奏和已采用的美术与共享空间文字。最多两次文本请求，费用未知。首次授权会保存方案，不生成媒体。": "Read only this scene, direction, performance requirements, timing and adopted art and space notes. Up to two text requests. Cost unknown. Initial approval saves the plan. No media generation.",
   "授权重做人物表演": "Authorize a new performance proposal",
   "授权生成人物表演": "Authorize performance design",
   "可选演绎（不随决定采用）": "Optional interpretation (excluded from adoption)",

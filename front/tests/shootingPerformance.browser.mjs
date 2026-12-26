@@ -49,6 +49,18 @@ try {
   await page.getByText('已采用 · 导演阐述').waitFor()
   const [plan] = await send(path + '/shooting-plans')
   const detail = path + '/shooting-plans/' + plan.id
+  const space = process.argv.includes('--space')
+  if (space) {
+    await click('编辑美术与环境')
+    await page.getByLabel('本场美术决定').fill('落地窗朝南')
+    await click('采用美术决定')
+    await click('整理拍摄空间')
+    await page.getByLabel('已知布局与站位').fill('办公桌在南窗旁')
+    await page.getByLabel('邻区可听').fill('门外可听见铃响')
+    const saveSpace = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('采用共享空间')
+    assert.ok((await saveSpace).ok())
+  }
   const resources = () => Promise.all(['actor', 'character'].map(kind =>
     send(studio + '/entities/' + kind + '?project_id=canvas-project')))
   const roles = await resources()
@@ -72,6 +84,8 @@ try {
     assert.match(calls.at(-2)[0], /听见、理解与相信/)
     const scope = JSON.parse(calls.at(-1).at(-1))
     assert.equal(scope.target, participant)
+    if (space) assert.equal(scope.performance.space?.audibility, '门外可听见铃响')
+    else assert.equal(scope.performance.space, undefined)
     assert.equal(scope.requirements.performance_requirements, '反应克制')
     assert.equal(scope.statement, '让观众先知道真相')
     assert.deepEqual(scope.scenes.map(s => s.id), ['office'])
