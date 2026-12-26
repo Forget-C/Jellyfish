@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import HTTPException
 from langchain.tools import ToolRuntime, tool
 from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
 from app.models.llm import ModelCategoryKey
@@ -94,6 +95,9 @@ def laboratory_analysis_tools(turn, user_sources):
         try:
             result = await asyncio.to_thread(_simplify, llm, inputs)
         except DispatchStopped as error:
+            # 预占或回执事务中断应由原轮次接管，不转成业务拒绝并清除检查点。
+            if isinstance(error, SQLAlchemyError):
+                raise
             raise HTTPException(422, str(error)) from error
         async with turn.sessions.begin() as db:
             await turn.require_active(db)
