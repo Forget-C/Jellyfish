@@ -19,6 +19,15 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if sys.argv[1] == 'slow-lookup' and event == 'call':
+        # 在真实段内核验和原文查证各停留一秒，第三次外发前终止。
+        if ((frame.f_code.co_name == 'verify_roster'
+             and frame.f_code.co_filename.endswith('/chapters/identity_reading.py'))
+                or (frame.f_code.co_name == 'query'
+                    and frame.f_code.co_filename.endswith('/chapters/source_evidence.py'))):
+            threading.Event().wait(1)
+        if frame.f_code is BudgetedModel.invoke.__code__ and calls == 2:
+            os._exit(81)
     if (sys.argv[1] == 'identity-reviewed' and event == 'return' and value is not None
             and frame.f_code.co_name == 'read_batches'
             and frame.f_code.co_filename.endswith('/chapters/identity_reading.py')):
