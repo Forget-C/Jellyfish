@@ -636,7 +636,8 @@ class TaskService:
 
     async def record_model_response(self, task_id, ref, response, *, keep_text):
         """迟到只结算原调用，当前领取者的完整答复可在检查点恢复。"""
-        task = await self.db.get(Task, task_id, with_for_update=True)
+        # 同一会话可能已读过终态，持锁后必须按最新结算记录核对迟到回执。
+        task = await self.db.get(Task, task_id, with_for_update=True, populate_existing=True)
         if not task:
             raise ProviderDataError("claim_expired")
         active = task.worker_instance_id == ref.owner and task.status == TaskStatus.running and not task.cancel_requested_at
