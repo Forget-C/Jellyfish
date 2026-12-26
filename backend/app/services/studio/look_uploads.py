@@ -50,9 +50,10 @@ async def _publish(db: TenantAsyncSession, role: Character, look_id: str, batch:
         if usage is None:
             raise HTTPException(409, "请重新核对上传图片")
         await verify_image_storage(db.access.storage, item, "上传文件")
+        actor = await look_actor_snapshot(db, role, row.actual_actor_id) if row.actual_actor_id else None
         usage.usage_kind = "character_look"
         db.add(CharacterLookImage(id=image_id, look_id=look_id, file_id=item.id,
-                                  source="upload", view_angle=row.view_angle, is_primary=not existing and index == 0,
+                                  source="upload", actual_actor=actor, view_angle=row.view_angle, is_primary=not existing and index == 0,
                                   is_view_default=row.view_angle not in defaults))
         defaults.add(row.view_angle)
     await db.flush()
@@ -61,7 +62,7 @@ async def _publish(db: TenantAsyncSession, role: Character, look_id: str, batch:
 async def confirm_uploads(db: TenantAsyncSession, character_id: str, batch: ConfirmLookUploads) -> CharacterLookRead:
     """锁定角色后一次确认全部成员，重试只返回当前已保存的选择。"""
     role = await require_character(db, character_id, write=True)
-    fingerprint = sha256(batch.model_dump_json().encode()).hexdigest()
+    fingerprint = sha256(batch.model_dump_json(exclude_none=True).encode()).hexdigest()
     request_id = str(batch.request_id)
     _, replay = await claim_person_request(db, request_id, "look", character_id, fingerprint)
     look = await db.scalar(select(CharacterLook).where(
@@ -98,7 +99,10 @@ async def append_uploads(db: TenantAsyncSession, character_id: str, look_id: str
     if current and any(str(row.upload_id) in members for row in batch.images):
         for row in batch.images:
             image = members.get(str(row.upload_id))
-            if not image or image.file_id != _file_id(db, role, row.upload_id) or image.view_angle != row.view_angle:
+            actor_id = image.actual_actor.id if image and image.actual_actor else None
+            if (not image or image.file_id != _file_id(db, role, row.upload_id)
+                    or image.view_angle != row.view_angle
+                    or (row.actual_actor_id and actor_id != row.actual_actor_id)):
                 raise HTTPException(409, "追加内容已变更，请重新核对")
         return current
     await _publish(db, role, look_id, batch, current)

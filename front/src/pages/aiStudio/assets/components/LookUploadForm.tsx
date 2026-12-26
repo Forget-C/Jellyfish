@@ -3,8 +3,10 @@ import { Alert, Button, Image, Input, Radio, Space, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
 import { StudioCharacterLooksService, type AssetViewAngle, type CharacterLookRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { DefaultActor } from './DefaultActor'
 
 type Row = {
+  actorId?: string | null
   id: string
   file: File
   angle: AssetViewAngle
@@ -24,9 +26,10 @@ function Thumbnail({ file }: { file: File }) {
 }
 
 /** 单图新建仍可直接提交。批量上传按行更新，确认时始终取画面中的顺序。 */
-export function LookUploadForm({ characterId, views, target, formId, saving, setSaving, onSaved, onDirty, saveRef }: {
+export function LookUploadForm({ projectId, characterId, views, target, formId, saving, setSaving, onSaved, onDirty, saveRef }: {
   onDirty: (dirty: boolean) => void
   saveRef: Ref<() => Promise<boolean>>
+  projectId?: string
   characterId: string
   views: ReadonlyArray<readonly [AssetViewAngle, string]>
   target?: CharacterLookRead
@@ -82,7 +85,7 @@ export function LookUploadForm({ characterId, views, target, formId, saving, set
     setSaving(true)
     setError('')
     try {
-      const images = rows.map(row => ({ upload_id: row.uploadId!, view_angle: row.angle }))
+      const images = rows.map(row => ({ upload_id: row.uploadId!, view_angle: row.angle, actual_actor_id: row.actorId }))
       const first = rows[0]
       const { data } = target
         ? await StudioCharacterLooksService.appendCharacterLookUploads({
@@ -138,6 +141,11 @@ export function LookUploadForm({ characterId, views, target, formId, saving, set
         </Space>
         {row.error && <Alert type="error" message={row.error} />}
         {radios(row)}
+        {projectId && <DefaultActor batch projectId={projectId} actorId={row.actorId ?? null}
+          disabled={saving || !!row.error} onSaved={actorId => {
+            update(row.id, { actorId })
+            if (actorId && !row.uploadId && !row.uploading) void upload(row)
+          }} />}
       </fieldset>)}
     </Space>
   </form>

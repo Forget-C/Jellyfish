@@ -16,6 +16,22 @@ import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
 import { LookUploadForm } from './LookUploadForm'
 import { DeriveLookForm, notes } from './DeriveLookForm'
 
+/** 仅按有效成员的实际演员 ID 去重，同名演员仍算多人。 */
+function LookPerformers({ images }: Pick<CharacterLookRead, 'images'>) {
+  const t = useUiText()
+  const actors = new Map<string, string>()
+  for (const { actual_actor: actor } of images) {
+    if (actor) actors.set(actor.id, actor.name)
+  }
+  if (!images.length) return <Tag>{t('待制作')}</Tag>
+  if (!actors.size) return <span>{t('整套演员未记录')}</span>
+  return <span className="break-all">
+    {t('整套演员 · {{name}}', { name: [...actors.values()].join(' / ') })}
+    {actors.size > 1 && <Tag>{t('多人')}</Tag>}
+    {images.some(image => !image.actual_actor) && <Tag>{t('部分未记录')}</Tag>}
+  </span>
+}
+
 /** 定妆照单独提交，上传中的文件不进入正式套别。 */
 export function CharacterLooks({ panel, onOpen, profileLook, projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
   panel: HTMLElement | null
@@ -342,6 +358,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
           className="!h-auto max-w-full whitespace-normal break-all"
           aria-pressed={selected.id === item.id} type={selected.id === item.id ? 'primary' : 'default'}
           onClick={() => setSelectedId(item.id)}>{item.name}</Button>)}</Space>
+        <LookPerformers images={selected.images} />
         {!selected.images.length && <span>{t('尚无可用图片')}</span>}
         <Image.PreviewGroup>
           {selected.images.map(image => <figure className="m-0 break-all" key={image.id}>
@@ -448,7 +465,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
           <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} value={draft[field] ?? ''} maxLength={16000}
             onChange={e => setDraft({ ...draft, [field]: e.target.value })} />
         </label>)}
-      </Space> : upload ? <LookUploadForm characterId={characterId} views={views} target={upload.target}
+      </Space> : upload ? <LookUploadForm projectId={projectId} characterId={characterId} views={views} target={upload.target}
         key={upload.id} formId={upload.id} saveRef={submitUpload} onDirty={setUploadDirty} saving={saving} setSaving={setSaving} onSaved={data => {
           setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
           setSelectedId(data.id)
@@ -483,7 +500,8 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
             {t('衍生自')} · {selected.derived_from.character_name} · {selected.derived_from.look_name} <small>{selected.derived_from.look_id}</small>
           </p>}
           {selectionDisabled && <p>{t('对象设定尚未保存，请先保存再调整图片选择。')}</p>}
-          {!selected.images.length && <p><Tag>{t('待制作')}</Tag>{t('尚无可用图片')}</p>}
+          <p><LookPerformers images={selected.images} /></p>
+          {!selected.images.length && <p>{t('尚无可用图片')}</p>}
           {selected.tasks?.map(task => <div key={task.task_id} className="mb-2 break-all" role="status">
             {t(views.find(([value]) => value === task.view_angle)?.[1] ?? task.view_angle)} · <Tag>{t(({
               queued: '排队中', running: '生成中', succeeded: task.delivery_status === 'published' ? '生成成功' : '生成成功，结果未写入', failed: '生成失败', cancelled: '已取消',

@@ -172,6 +172,7 @@ class LookUploadChoice(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     upload_id: UUID
+    actual_actor_id: str | None = Field(None, min_length=1, max_length=64)
     view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK)$")
 
 
