@@ -146,11 +146,13 @@ def test_fact_delivery(delivery):
         assert [row['action'] for row in read()['understanding']['events']] == ['灯亮']
 
 
-@pytest.mark.parametrize('delivery', ['whole', 'split', 'reverse', 'recover'])
+@pytest.mark.parametrize('delivery', ['whole', 'split', 'reverse', 'recover', 'takeover'])
 def test_large_fact_delivery(delivery):
     actions = [f'{i:03}号灯亮起' for i in range(106)]
     raw = '阿旧出场。' + ''.join(word + '。' for word in actions)
-    with facts_task(raw) as (read, analyze, event, batch, replies, receipts):
+    takeover = delivery == 'takeover'
+    with facts_task(raw, defaults=takeover, interrupt='call-2' if takeover else None) as (
+            read, analyze, event, batch, replies, receipts):
         rows = list(map(event, actions))
         empty = [dict(start=0, excerpt='阿旧出场。', reason='无新增')]
         spans = [[5 + 8*i, 12 + 8*i] for i in range(106)]
@@ -170,7 +172,7 @@ def test_large_fact_delivery(delivery):
             assert [e['action'] for e in verified] == actions[:52]
             assert [e['action'] for e in read()['understanding']['events']] == actions[:52]
             expected = spans[52:]
-        elif delivery == 'split':
+        elif delivery == 'split' or takeover:
             batch(*rows[:52])
             remaining = rows[51:]
         elif delivery == 'reverse':
@@ -179,10 +181,16 @@ def test_large_fact_delivery(delivery):
         replies.append((json.dumps(dict(events=remaining, no_additions=empty)), 'stop'))
         result = analyze('story_facts')['result']
         assert result['goal'] == dict(complete=True, adopted_events=expected)
-        if delivery in ('split', 'reverse'):
+        if takeover:
+            assert len(receipts) == 4
+            for layer in ('task', 'operation'):
+                used = result['budget'][layer]['used']
+                assert (used['requests'], used['tools']) == (2, 1)
+            print('takeover', len(receipts), used)
+        if delivery in ('split', 'reverse') or takeover:
             feedback = receipts[-1]['request']['messages'][-1]
             assert feedback['role'] == 'tool'
-            assert json.loads(feedback['content'])['candidates']['events'] == (52 if delivery == 'split' else 54)
+            assert json.loads(feedback['content'])['candidates']['events'] == (54 if delivery == 'reverse' else 52)
         saved = read()
         assert saved['source_explanations'] == notes
         assert [e['action'] for e in saved['understanding']['events']] == actions

@@ -1,6 +1,8 @@
 """T01、T14 对照工具回执、判断实收与重读。"""
 import json
 
+import pytest
+
 from .controlled import analyze
 from .handover import inputs
 from .test_first_read import call as search, selected
@@ -83,22 +85,27 @@ def test_scattered_selection():
         assert not any(item["new_text"] for item in reading)
 
 
-def test_compacted_reference_and_denied_offset():
+@pytest.mark.parametrize('interrupt', [None, 'call-2'])
+@pytest.mark.parametrize('limit,extra', [(48800, ()), (52000, ('师', '渡', '眼', '镜'))])
+def test_compacted_reference_and_denied_offset(interrupt, limit, extra):
     basis = inputs(True)
     basis.authorized = [[0, 46]]
     basis.raw_text += '封存的窗台。'
-    calls = [search(q, query=q) for q in ('工程师', '车间', '林渡', '眼镜', '阿旧', '误以为', '属于', '澄清')]
+    calls = [search(q, query=q) for q in ('工程师', '车间', '林渡', '眼镜', '阿旧', '误以为', '属于', *extra, '澄清')]
 
     def reread(request):
         last = feedback(request, '澄清')['matches'][0]
         return [search('read', reference=last['reference']), search('deny', query='窗', offset=47)]
 
     with analyze(basis, {}, shared=True, rounds=[(calls, 'tool_calls')],
-                 limits={'task': {'input': 44500}}, delivery='tool_calls', final_reply=reread) as run:
+                 limits={'task': {'input': limit}}, interrupt=interrupt, delivery='tool_calls', final_reply=reread) as run:
         assert '封存的窗台' not in json.dumps(run.requests, ensure_ascii=False)
         assert 'context' not in feedback(run.requests[1], '澄清')['matches'][0]
         budget = run.result['result']['budget']
-        assert sorted(budget['search_results'][-2:]) == ['完整', '无权访问']
+        # 越权偏移在执行前即拒绝，只有原引用回读实际占用工具。
+        assert budget['search_results'][-1] == '完整'
+        for layer in ('task', 'operation'):
+            assert budget[layer]['used']['tools'] == len(calls) + 1
         assert [r['reused'] for r in budget['search_ranges'] if r['reused']] == [[[36, 38]]]
         assert run.after == run.before
 
