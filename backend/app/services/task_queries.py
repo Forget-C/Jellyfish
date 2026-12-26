@@ -376,9 +376,9 @@ class TaskQueries:
         if task_id not in results:
             raise HTTPException(status_code=404, detail="Task not found")
         result = results[task_id]
-        if result.status == 'succeeded' and (result.metadata or {}).get('collaboration_request'):
-            from app.services.chapters.plan_direction import review_collaboration
-            await review_collaboration(self.db, task_id, result.metadata)
+        if result.operation_key == 'shooting_direction' and (result.metadata or {}).get('plan_id'):
+            from app.services.chapters.plan_direction import review_direction
+            await review_direction(self.db, task_id, result.metadata)
         if result.usage:
             # 每个任务一份累计回执，包含内部批次与子步骤，恢复或重开不会新增记录。
             plan_id = Task.storyboard_interaction['usage_plan'].as_string()

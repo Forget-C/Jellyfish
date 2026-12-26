@@ -1,3 +1,5 @@
+import type { DesignFocus } from './designFocus'
+import { ShootingProgress } from './ShootingProgress'
 import { Button, Space } from 'antd'
 import { useState } from 'react'
 import { usePlanDraft } from './planDraft'
@@ -10,7 +12,10 @@ type Part = { status: string; target: string; text: string; excerpt?: string; so
 type Result = { basis?: string; applicable: string[]; requests?: number; taskId: string; revision: number; parts: Record<string, Part> }
 
 /** 组合授权仍按场次和条目分别归属，复用项不进入请求。 */
-export function ShootingTeam({ draftKey, plan, scenes, work, waits, order, busy, start, adopt }: {
+export function ShootingTeam({ latestTask, locate, directionTask, draftKey, plan, scenes, work, waits, order, busy, start, adopt }: {
+  latestTask?: string
+  locate: (focus: DesignFocus) => void
+  directionTask?: string
   draftKey: string | null
   plan?: PlanRead
   scenes: PlanRead['structured_script']['scenes']
@@ -79,7 +84,7 @@ export function ShootingTeam({ draftKey, plan, scenes, work, waits, order, busy,
       cursor = page.next_cursor
     } while (cursor)
   }
-  const generate = async (collaboration?: 'combined' | 'split') => {
+  const generate = async (collaboration?: 'combined' | 'split', selectedTask?: TaskResultRead) => {
     setUnmatched(false)
     setRunning(true)
     setResult(undefined)
@@ -98,7 +103,7 @@ export function ShootingTeam({ draftKey, plan, scenes, work, waits, order, busy,
         taskId = job.taskId
       } else {
         setDirect(false)
-        data = await recover()
+        data = selectedTask ?? await recover()
         if (!data) {
           setUnmatched(!!pending)
           setNotice(t('未查到原协作，请核实任务后再继续'))
@@ -141,7 +146,10 @@ export function ShootingTeam({ draftKey, plan, scenes, work, waits, order, busy,
   const usable = (key: string) => !!result && result.revision === plan?.revision && result.applicable.includes(key)
   const canAdopt = result && Object.keys(result.parts).some(key => usable(key) && result.parts[key].status === 'candidate')
   const disabled = busy || running
-  return <section aria-label={t('专业协作')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
+  return <>
+  {plan && <ShootingProgress locate={locate} latestTask={latestTask} plan={plan} work={work} directionTask={directionTask} disabled={disabled || !!pending}
+    review={task => void generate(undefined, task)} />}
+  <section aria-label={t('专业协作')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>
       <strong>{t('专业协作')}</strong>
       {!target && <Button disabled={disabled || !!pending || !scoped.length} onClick={() => {
@@ -196,5 +204,5 @@ export function ShootingTeam({ draftKey, plan, scenes, work, waits, order, busy,
       {result && Object.values(result.parts).some(row => row.status === 'candidate') &&
         <Button disabled={disabled || !canAdopt} onClick={() => void apply(result)}>{t('采用独立结果')}</Button>}
     </>}
-  </section>
+  </section></>
 }

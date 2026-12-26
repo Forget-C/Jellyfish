@@ -412,8 +412,8 @@ async def matching_inputs(db, project_id, plan, scope, result):
     return matched
 
 
-async def review_collaboration(db, task_id, metadata):
-    """仅在本人可读的协作回执上标明可采用部分。写入时再次重算。"""
+async def review_direction(db, task_id, metadata):
+    """仅在本人可读的回执上标明实际专业范围与仍可核对的部分。写入时再次重算。"""
     from app.services.studio.project_access import require_chapter
     chapter = await require_chapter(db, metadata['chapter_id'], 'read')
     plan = await read(db, chapter.id, metadata['plan_id'])
@@ -421,7 +421,11 @@ async def review_collaboration(db, task_id, metadata):
     if task.project_id != chapter.project_id or task.target_id != plan.id:
         raise HTTPException(404, '找不到协作任务')
     scope = DirectionScope.model_validate(task.input_snapshot['agent_input'])
-    matched = await matching_inputs(db, chapter.project_id, plan, scope, task.result)
+    parts = scope.parts or {scope.profession(): scope}
+    metadata['design_targets'] = {key: part.target for key, part in parts.items()}
+    if task.status != 'succeeded':
+        return
+    matched = await matching_inputs(db, chapter.project_id, plan, scope, task.result or {})
     metadata.update(review_revision=plan.revision, applicable_parts=matched)
 
 

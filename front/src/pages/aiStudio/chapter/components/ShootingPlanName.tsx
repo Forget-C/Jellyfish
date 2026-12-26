@@ -27,6 +27,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
   const [outdated, setOutdated] = useState(restored && restored.revision !== initial?.revision ? restored : undefined)
   const resume = outdated ? undefined : restored
   const [reviewing, setReviewing] = useState(!!resume)
+  const [latestTask, setLatestTask] = useState<string>()
   const [plan, setPlan] = useState(initial)
   const ownership = usePlanEditor(chapterId, planId, key, !!plan)
   const { writable, editToken } = ownership
@@ -177,7 +178,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     saveLook: (look: SharedLook) => save({ look }),
     saveDesign: (design: ObjectDesign) => save({ design }),
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
-    key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
+    latestTask, key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
     adopt: (direction: PlanDirection, taskId?: string, excludeStoryChange?: boolean) => save({ direction, taskId, excludeStoryChange }), shootingOrder, setShootingOrder,
     async startDirection(target: string, requestId: string, redo: boolean, options?: { objectQuestion?: DirectionRequest['object_question']; revealCheck?: boolean; coordinateFrom?: string; collaboration?: 'combined' | 'split'; blocking?: boolean; editing?: boolean; sound?: boolean; artPlace?: string; camera?: boolean; performance?: boolean; suggestion?: string }) {
       if (!writable || (!plan && !await save())) return
@@ -186,6 +187,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
         chapterId, planId, requestBody: { edit_token: editToken, target, revision, redo, request_id: requestId,
           object_question: options?.objectQuestion, reveal_check: options?.revealCheck, coordinate_from: options?.coordinateFrom, collaboration: options?.collaboration, blocking: options?.blocking, editing: options?.editing, sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, performance: options?.performance, suggestion: options?.suggestion },
       })
+      if (data) setLatestTask(data.task_id)
       return data && { taskId: data.task_id, revision }
     },
     editor: <Space direction="vertical" style={{ width: '100%', marginBlock: 12 }}>

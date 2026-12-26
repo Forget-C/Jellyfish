@@ -43,6 +43,11 @@ class DirectionScope(BaseModel):
 
     parts: dict[str, 'DirectionScope'] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
+    def profession(self):
+        """单项授权的专业同时用于执行和回执定位。"""
+        return next((key for key in ('objects', 'blocking', 'editing', 'performance', 'sound', 'camera', 'art')
+                     if getattr(self, key)), 'direction')
+
 
 class Decision(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -289,7 +294,7 @@ def _design(llm, scope):
             status = 'unnecessary'
         return DirectionResult(target=scope.target, status=status, text='分项核对',
                                excerpt=scope.scenes[0]['items'][0]['text'], parts=parts)
-    key = 'blocking' if scope.blocking else 'editing' if scope.editing else 'performance' if scope.performance else 'sound' if scope.sound else 'camera' if scope.camera else 'art' if scope.art else 'direction'
+    key = scope.profession()
     content = _ask(llm, scope, [key])
     check = None
     if scope.camera and 'reveal' in scope.camera:

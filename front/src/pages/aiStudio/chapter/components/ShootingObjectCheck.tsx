@@ -1,3 +1,4 @@
+import { useDesignFocus } from './designFocus'
 import { Button, Checkbox, Space } from 'antd'
 import { useState } from 'react'
 import { FilmService, type DirectionRequest, type PlanRead, type ReviewedProposal } from '../../../../services/generated'
@@ -48,7 +49,8 @@ export function ShootingObjectCheck({ plan, start, save, busy }: {
     finally { setRunning(false) }
   }
   const locked = busy || running || !!job
-  return <section aria-label={t('制作对象补查')} style={{ overflowWrap: 'anywhere' }}>
+  const focus = useDesignFocus('objects', setTarget, locked)
+  return <section ref={focus} tabIndex={-1} aria-label={t('制作对象补查')} style={{ overflowWrap: 'anywhere' }}>
     <h4>{t('制作对象补查')}</h4>
     <label>{t('补查位置')} <select style={{ maxWidth: '100%' }} disabled={locked} value={target}
       onChange={e => { setTarget(e.target.value); setNotice('') }}>

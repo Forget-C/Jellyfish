@@ -1,3 +1,4 @@
+import { DesignLocation, type DesignFocus } from './designFocus'
 import { ShootingHandoff } from './ShootingHandoff'
 import { ShootingCues } from './ShootingCues'
 import { ShootingScriptChanges, ScriptSync } from './ShootingScriptChanges'
@@ -23,8 +24,8 @@ import { headerFields, itemFields, modes, pendingScriptTargets, roles, scriptKin
 import { BasisComparison } from './ScriptBasis'
 import { withPieces } from './scriptCuts'
 
-export function OpenShootingPlan({ chapterId, edit, planId, close }: {
-  chapterId: string; edit: (panel: 'script' | 'story') => void; planId: string; close: () => void
+export function OpenShootingPlan({ directionTask, chapterId, edit, planId, close }: {
+  directionTask?: string; chapterId: string; edit: (panel: 'script' | 'story') => void; planId: string; close: () => void
 }) {
   const t = useUiText()
   const [chapter, setChapter] = useState<ChapterRead>()
@@ -43,7 +44,7 @@ export function OpenShootingPlan({ chapterId, edit, planId, close }: {
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [chapterId, planId, t])
-  return chapter ? <ShootingPreparation initial={plan} chapter={chapter} close={close} edit={edit} />
+  return chapter ? <ShootingPreparation directionTask={directionTask} initial={plan} chapter={chapter} close={close} edit={edit} />
     : <Modal open title={t('拍摄准备')} onCancel={close} footer={null}>
       {error ? <Alert type="error" message={error} /> : t('加载中…')}
     </Modal>
@@ -66,6 +67,7 @@ function MissingBasis({ chapter }: { chapter: ChapterRead }) {
 }
 
 type PreparationProps = {
+  directionTask?: string
   initial?: PlanRead
   onSaved?: () => void
   chapter: ChapterRead
@@ -95,12 +97,13 @@ export function ShootingPreparation(props: PreparationProps) {
   return <PreparationEditor {...props} project={project} />
 }
 
-function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
+function PreparationEditor({ directionTask, chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
+  const { latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
+  const [focus, setFocus] = useState<DesignFocus>()
   const [work, setWork] = useState<string[]>([])
   const [delivery, setDelivery] = useState<string[]>([])
   const changeOrder = (order: string[]) => {
@@ -179,6 +182,7 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       {copy !== undefined && <textarea readOnly aria-label={t('本窗口输入')} value={copy}
         rows={5} style={{ width: '100%' }} onFocus={event => event.target.select()} />}
     </>}
+    <DesignLocation.Provider value={focus}>
     <fieldset ref={fields} disabled={!ownership.writable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
     {ready && editor}
     {ready && plan && <DesignReviews plan={plan} />}
@@ -222,7 +226,7 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       restored={direction.restored} recoverable={!!plan && !direction.failed}
       remember={input => { setDirectionInput(input); direction.persist(input) }}
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
-    {ready && script && <ShootingTeam waits={waits} scenes={script.scenes} work={work} draftKey={key && key + 'team-request'} plan={plan} order={shootingOrder} start={startDirection}
+    {ready && script && <ShootingTeam latestTask={latestTask} locate={setFocus} directionTask={directionTask} waits={waits} scenes={script.scenes} work={work} draftKey={key && key + 'team-request'} plan={plan} order={shootingOrder} start={startDirection}
       busy={busy || reviewing || changed || !ownership.writable} adopt={adopt} />}
     {ready && script && <ShootingArt draftKey={key && key + 'art-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setArtRisk} />}
@@ -249,6 +253,7 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       chapterId={chapter.id} basisVersion={chapter.basis_version}
       script={script} plan={plan} writable={ownership.writable} busy={busy || reviewing || !ownership.writable} add={addObject} arrange={arrange} decide={decide} saveLook={saveLook} saveDesign={saveDesign} />}
     </fieldset>
+    </DesignLocation.Provider>
     {script && <>
       {missing ? <p>{t('请在故事理解中补齐全文身份，再主动更新剧本。')}</p>
         : script.source_text !== chapter.raw_text && <>

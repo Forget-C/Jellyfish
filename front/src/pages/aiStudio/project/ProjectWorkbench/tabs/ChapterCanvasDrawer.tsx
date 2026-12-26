@@ -222,13 +222,19 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
   const restore = useRef<string>()
   const object = useRef<string>()
   const [planId, setPlanId] = useState<string | undefined>(() => !draftId && params.get('prepare') === 'new' ? 'new' : undefined)
+  const [directionTask, setDirectionTask] = useState<string>()
   // 从独立画布另开标签页时仅消费一次入口，刷新列表不再次发起准备。
   useEffect(() => {
     if (!params.has('prepare')) return
     const next = new URLSearchParams(params)
+    if (!draftId && params.has('directionTask') && !planId) {
+      setPlanId(params.get('prepare') || undefined)
+      setDirectionTask(params.get('directionTask') || undefined)
+    }
+    next.delete('directionTask')
     next.delete('prepare')
     setParams(next, { replace: true })
-  }, [params, setParams])
+  }, [params, setParams, draftId, planId])
   const [planRefresh, setPlanRefresh] = useState(0)
   const [search, setSearch] = useState(params.get('canvasSearch') || '')
   const [canvasPage, setCanvasPage] = useState<number>()
@@ -492,8 +498,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
       },
     }}><Button id="chapter-new-canvas" type="primary">{uiText("新建画布")}</Button></Dropdown></>}>
     <div ref={frame}>
-      {planId && <OpenShootingPlan chapterId={chapter.id} planId={planId}
-        close={() => { setPlanId(undefined); setPlanRefresh(value => value + 1) }}
+      {planId && <OpenShootingPlan directionTask={directionTask} chapterId={chapter.id} planId={planId}
+        close={() => { setDirectionTask(undefined); setPlanId(undefined); setPlanRefresh(value => value + 1) }}
         edit={panel => setParams({ tab: 'chapters', edit: chapter.id, panel })} />}
       {error && <Alert type="error" message={error} />}
       {pending && <Button loading={saving} onClick={() => void create()}>{uiText("核实创建结果")}</Button>}
