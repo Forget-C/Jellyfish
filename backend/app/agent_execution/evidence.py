@@ -34,6 +34,7 @@ class Finding:
 
     problem: Problem
     kind: Literal[
+        "effective_decision", "dependency_released",
         "failure", "diagnosis", "obtained", "delivered", "judged", "resolved", "reread",
         "empty", "exclusion", "counterevidence", "coverage", "narrowed", "verified_result",
     ]
@@ -75,7 +76,11 @@ class ExecutionProgress:
                     if (search and search.complete is True and search.authorized is True
                             and search.narrows is True):
                         accepted.add(replace(finding, kind="exclusion", search=None))
+                elif finding.kind == "dependency_released":
+                    if finding.meaning in finding.problem.dependencies:
+                        accepted.add(replace(finding, search=None))
                 elif finding.kind in (
+                    "effective_decision",
                     "obtained", "delivered", "judged", "exclusion", "counterevidence",
                     "coverage", "narrowed", "verified_result",
                 ):
