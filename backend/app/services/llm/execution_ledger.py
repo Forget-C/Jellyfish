@@ -24,19 +24,66 @@ OUTPUT_KEYS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
 def has_pending_dispatch(progress):
     """关联重试没有单独的重复风险授权，原预占和未决外发均须暂停。"""
     calls = _CALLS.validate_python((progress or {}).get("calls", {}))
+    return bool((progress or {}).get("pending_tasks")) or _unresolved(calls)
+
+
+def _unresolved(calls):
     return any(call.status == "reserved" or call.pending for call in calls.values())
 
 
-def save_ledger(task, ledger):
+async def operation_owner(db, task):
+    """载体已锁定。全新操作由自己承载，重试须锁定并复核原归属。"""
+    owner = task.input_snapshot["operation_root"]
+    if not task.retry_of_task_id:
+        if owner != task.id:
+            raise ProviderDataError("invalid_operation_owner")
+        return task
+    root = await db.get(Task, owner, with_for_update=True, populate_existing=True)
+    fields = ("kind", "project_id", "tenant_id", "initiator_user_id", "target_type", "target_id")
+    if not root or root.retry_of_task_id or root.input_snapshot.get("operation_root") != owner:
+        raise ProviderDataError("invalid_operation_owner")
+    if (any(getattr(root, key) != getattr(task, key) for key in fields)
+            or root.input_snapshot.get("agent_input") != task.input_snapshot.get("agent_input")
+            or (root.execution_progress or {}).get("format_version") != 1):
+        raise ProviderDataError("invalid_operation_owner")
+    return root
+
+
+def _layers(task, root):
+    layers = {}
+    for name, row in (("task", task), ("operation", root)):
+        state = row.execution_progress
+        if "layers" in state:
+            layers[name] = state["layers"][name]
+        elif state.get("calls") or state.get("requests"):
+            raise ProviderDataError("invalid_execution_progress")
+        else:
+            layers[name] = BudgetLayer(OPERATION_LIMITS.copy())
+    return _LAYERS.validate_python(layers)
+
+
+def save_ledger(task, root, ledger):
     """调用及其两层累计由同一任务事务提交。"""
+    layers = _LAYERS.dump_python(ledger.budget.layers, mode="json")
+    if root is not task:
+        state = root.execution_progress
+        # 同一操作还可从祖先发起重试，不能借此绕开子任务的未决送达。
+        pending = set(state.get("pending_tasks", []))
+        pending.discard(task.id)
+        if _unresolved(ledger.calls):
+            pending.add(task.id)
+        root.execution_progress = {
+            **state, "pending_tasks": sorted(pending),
+            "layers": {**state.get("layers", {}), "operation": layers.pop("operation")},
+        }
     task.execution_progress = {
         **task.execution_progress,
-        "layers": _LAYERS.dump_python(ledger.budget.layers, mode="json"),
+        "layers": layers,
         "calls": _CALLS.dump_python(ledger.calls, mode="json"),
     }
 
 
-def reserve_model(task, admission, body, capability, worker_id):
+def reserve_model(task, root, admission, body, capability, worker_id):
     """对最终 JSON 的 UTF-8 字节作保守估算，不等同于模型 Tokenizer 计数。"""
     limits = [body[key] for key in OUTPUT_KEYS if key in body]
     if len(limits) != 1 or not isinstance(limits[0], int) or isinstance(limits[0], bool) or limits[0] <= 0:
@@ -48,9 +95,7 @@ def reserve_model(task, admission, body, capability, worker_id):
     if capability.context_window:
         model["input"] = max(0, min(model["input"], capability.context_window - output))
     state = task.execution_progress
-    layers = _LAYERS.validate_python(state["layers"]) if "layers" in state else {
-        name: BudgetLayer(OPERATION_LIMITS.copy()) for name in ("task", "operation")
-    }
+    layers = _layers(task, root)
     budget = admission.policy.bound(ExecutionBudget(layers, model))
     ledger = CallLedger(budget, _CALLS.validate_python(state.get("calls", {})))
     if any(call.status == "reserved" for call in ledger.calls.values()):
@@ -64,7 +109,7 @@ def reserve_model(task, admission, body, capability, worker_id):
     reserved = reserve_work(admission, ledger, facts, WorkRequest(ref, tokens=tokens))
     if reserved.decision.action != "continue":
         raise ProviderDataError(reserved.decision.reason)
-    save_ledger(task, reserved.ledger)
+    save_ledger(task, root, reserved.ledger)
     state = task.execution_progress
     state.setdefault("requests", {})[ref.call_id] = dict(
         operation=context.operation_id, basis=context.basis, digest=sha256(payload).hexdigest(),
@@ -125,7 +170,8 @@ async def settle_model(access, task_id, ref, response, *, assess=None):
     async with access.session() as db, db.begin():
         task = await db.get(Task, task_id, with_for_update=True)
         state = task.execution_progress
-        ledger = CallLedger(ExecutionBudget(_LAYERS.validate_python(state["layers"])),
+        root = await operation_owner(db, task)
+        ledger = CallLedger(ExecutionBudget(_layers(task, root)),
                             _CALLS.validate_python(state["calls"]))
         active = task.worker_instance_id == ref.owner and task.status == "running" and not task.cancel_requested_at
         reason = _finish_reason(response)
@@ -140,7 +186,7 @@ async def settle_model(access, task_id, ref, response, *, assess=None):
             raise ProviderDataError(result.reason)
         state["requests"][ref.call_id]["finish_reason"] = reason
         validation = failure = None
-        save_ledger(task, result.ledger)
+        save_ledger(task, root, result.ledger)
         if active and assess and reason == "stop":
             text = response.choices[0].text
             task.execution_progress["received"] = dict(

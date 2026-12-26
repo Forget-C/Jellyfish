@@ -25,7 +25,7 @@ from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.models.approval import ApprovalDecision
 from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.services.task_sources import resolve_task_sources
-from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS, SUBMISSION_UNKNOWN
+from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS, SUBMISSION_UNKNOWN, plan_usage
 from app.models.studio_prompts_files_timeline import FileItem
 from app.schemas.task import StageUsage, RemoteCancellationStatus, TaskListItemRead, TaskOutputRead, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputHistoryRead, TaskOutputPageRead, ActorImageParametersRead, TaskPartialResultRead
 
@@ -376,20 +376,8 @@ class TaskQueries:
         if task_id not in results:
             raise HTTPException(status_code=404, detail="Task not found")
         result = results[task_id]
-        if result.usage:
-            # 每个任务一份累计回执，包含内部批次与子步骤，恢复或重开不会新增记录。
-            plan_id = Task.storyboard_interaction['usage_plan'].as_string()
-            scope = select(Task.project_id, plan_id.label('plan')).where(Task.id == task_id).subquery()
-            receipts = await self.db.scalars(select(Task.storyboard_interaction['receipt']).where(
-                Task.project_id == scope.c.project_id, plan_id == scope.c.plan))
-            totals = {}
-            for receipt in receipts:
-                totals['elapsed_ms'] = totals.get('elapsed_ms', 0) + receipt['elapsed_ms']
-                for stage in receipt['stages'].values():
-                    for key, value in stage.items():
-                        if key != 'elapsed_ms' and value is not None:
-                            totals[key] = totals.get(key, 0) + value
-            result.usage.plan = StageUsage(**totals)
+        if result.usage and result.usage.plan is None:
+            result.usage.plan = StageUsage(**await plan_usage(self.db, task_id))
         return result
 
     async def results(self, task_ids: list[str]) -> dict[str, TaskResultRead]:
