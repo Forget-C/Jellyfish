@@ -64,6 +64,13 @@ async def _check_project(db: TenantAsyncSession, chapter: Chapter, expected: Pla
         raise HTTPException(409, "项目要求已更新，请重新核对")
 
 
+def performance_targets(script, order):
+    """参与者编号在同稿唯一。仅提及或未参与正文者无临场表演。"""
+    return {key: scene["id"] for scene in script["scenes"] if scene["id"] in order
+            for item in scene["items"] for key in item["participant_ids"]
+            if set(item["participation"].get(key, {}).get("modes", [])) != {"mentioned"}}
+
+
 async def project_place(db, project_id, place_id):
     """场所只能由明确选择的本项目编号取得，不按名称回退，也不读取图片。"""
     from app.models.studio_assets import Scene
@@ -168,6 +175,12 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         if body.requirements and not (targets | {""}).issuperset(body.requirements.timings):
             raise HTTPException(422, "时长要求须属于本方案的场次或剧情条目")
         if direction:
+            if performance := direction.get("performance"):
+                order = body.shooting_order if body.shooting_order is not None else plan.shooting_order
+                allowed = performance_targets(plan.structured_script, order)
+                for key, text in performance.items():
+                    if key not in allowed and (plan.direction or {}).get("performance", {}).get(key) != text:
+                        raise HTTPException(422, "请选择拍摄范围内实际参与表演的人物")
             ratio = (body.requirements.video_ratio if body.requirements else
                      (plan.requirements or {}).get("video_ratio", "")).strip()
             for key, row in direction.get("camera", {}).items():
