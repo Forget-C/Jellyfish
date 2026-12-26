@@ -190,10 +190,23 @@ async def test_revision_answer_requires_original_visible_output(lab, local_agent
         assert len(receipts) == 1
         return
     if case == 'replay':
+        async def activity():
+            async with client.canvas_sessions() as reader:
+                return (await user_turn(reader, session, 'revision')).payload['_execution_progress']
+        paused = await activity()
+        await asyncio.sleep(.3)
+        assert (await client.get(url + '/snapshot')).json()['data']['history']['question'] == asked['detail']
+        assert await activity() == paused
         first = await client.post(path, json=answer)
         assert first.status_code == 202
         await wait_for_chat_event(client, url, 'revision', 'turn.completed')
+        complete = await activity()
+        assert complete['active_ms'] > paused['active_ms'] > 0
+        assert complete['active_through_ms'] - paused['active_through_ms'] >= (
+            complete['active_ms'] - paused['active_ms'] + 290)
+        print('answer', paused['active_ms'], complete['active_ms'])
         assert (await client.post(path, json=answer)).json() == first.json()
+        assert await activity() == complete
         assert (await client.post(path, json={**answer, 'file_id': 'second'})).status_code == 409
     async with client.canvas_sessions.begin() as db:
         if case == 'moved':

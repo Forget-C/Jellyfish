@@ -808,7 +808,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
             agent = build_chat_agent(reply.client, tools=tools, middleware=middleware,
                                      system_prompt=prompt, on_tool=media.report_tool,
                                      tool_result_middleware=capture_lab_tool_results(media, max_input_tokens),
-                                     tool_control_flow=(ArtifactQuestionPending, ChatTurnStopped))
+                                     tool_control_flow=(ArtifactQuestionPending, ChatTurnStopped, SQLAlchemyError))
             if reply.capabilities.native_streaming:
                 async with aclosing(agent.astream({'messages': conversation}, stream_mode='messages')) as stream:
                     async with aclosing(_reply_segments(stream, not reference_only)) as segments:

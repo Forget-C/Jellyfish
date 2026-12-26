@@ -48,7 +48,11 @@ async def test_expired_worker_cannot_deliver_late_tool(lab, local_agent, same_wo
     snapshot = (await client.get(url + '/snapshot')).json()['data']['history']
     previous, = snapshot['tool_calls']['recover']
     assert previous['state'] == 'completed' and previous['duration_ms'] >= 0
+    interrupted = await state(client, url, body)
+    assert interrupted['active_ms'] > 0
     original = await expire(client, url)
+    await asyncio.sleep(.3)
+    assert await state(client, url, body) == interrupted
     first = TaskWorker(client.canvas_sessions, identity_provider=identity)
     second = first if same_worker else TaskWorker(client.canvas_sessions, identity_provider=identity)
     try:
@@ -66,6 +70,10 @@ async def test_expired_worker_cannot_deliver_late_tool(lab, local_agent, same_wo
         assert events[-1]['payload']['error_code'] == 'LAB_DISPATCH_UNKNOWN'
         before = await state(client, url, body)
         assert before['layers']['operation']['reserved']['requests'] == 1
+        assert before['active_ms'] > interrupted['active_ms']
+        assert before['active_through_ms'] - interrupted['active_through_ms'] >= (
+            before['active_ms'] - interrupted['active_ms'] + 290)
+        print('reclaim', same_worker, interrupted['active_ms'], before['active_ms'])
     finally:
         release.set()
         for worker in {first, second}:
@@ -78,6 +86,7 @@ async def test_expired_worker_cannot_deliver_late_tool(lab, local_agent, same_wo
     assert history['tool_calls']['recover'] == [previous]
     after = await state(client, url, body)
     assert after['operation_id'] == before['operation_id']
+    assert after['active_ms'] == before['active_ms'] == after['operation_active_ms']
     assert sum(c['status'] == 'late' for c in after['calls'].values()) == 1
     for layer in after['layers'].values():
         assert layer['settled']['requests'] == 3
