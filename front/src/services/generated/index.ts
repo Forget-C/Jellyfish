@@ -161,6 +161,7 @@ export type { ApiResponse_PaginatedData_PromptTemplateSummary__ } from './models
 export type { ApiResponse_PaginatedData_ProviderRead__ } from './models/ApiResponse_PaginatedData_ProviderRead__';
 export type { ApiResponse_PlanEditorRead_ } from './models/ApiResponse_PlanEditorRead_';
 export type { ApiResponse_PlanRead_ } from './models/ApiResponse_PlanRead_';
+export type { ApiResponse_PlanSyncResult_ } from './models/ApiResponse_PlanSyncResult_';
 export type { ApiResponse_ProjectActorLinkRead_ } from './models/ApiResponse_ProjectActorLinkRead_';
 export type { ApiResponse_ProjectCostumeLinkRead_ } from './models/ApiResponse_ProjectCostumeLinkRead_';
 export type { ApiResponse_ProjectPropLinkRead_ } from './models/ApiResponse_ProjectPropLinkRead_';
@@ -725,6 +726,8 @@ export type { PlanRead } from './models/PlanRead';
 export type { PlanRequirements } from './models/PlanRequirements';
 export type { PlanSave } from './models/PlanSave';
 export type { PlanSummary } from './models/PlanSummary';
+export type { PlanSync } from './models/PlanSync';
+export type { PlanSyncResult } from './models/PlanSyncResult';
 export type { PlanTiming } from './models/PlanTiming';
 export type { PortraitEditSource } from './models/PortraitEditSource';
 export type { PreferredLookChoice } from './models/PreferredLookChoice';

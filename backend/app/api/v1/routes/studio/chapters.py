@@ -20,8 +20,8 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
-from app.schemas.studio.shooting_plans import PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead
-from app.services.chapters import shooting_plans, plan_editor
+from app.schemas.studio.shooting_plans import PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
+from app.services.chapters import shooting_plans, plan_editor, plan_sync
 from app.services.chapters.plan_direction import DirectionRequest, submit_direction
 from app.schemas.studio.production_objects import ProductionObject
 from app.services.chapters.production_objects import enumerate_objects
@@ -904,6 +904,16 @@ async def edit_shooting_plan(
     chapter = await require_chapter(db, chapter_id, "update", lock=True)
     await require_chapter(db, chapter_id, "read")
     return success_response(await plan_editor.edit(db, chapter.id, str(plan_id), body))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/sync", operation_id="sync_shooting_plan")
+async def sync_shooting_plan(
+    chapter_id: str, plan_id: UUID, body: PlanSync, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[PlanSyncResult]:
+    """预览或明确确认整套方案换稿，不自动发起任务。"""
+    chapter = await require_chapter(db, chapter_id, "update", lock=True)
+    await require_chapter(db, chapter_id, "read")
+    return success_response(await plan_sync.sync(db, chapter, str(plan_id), body))
 
 
 @router.put("/{chapter_id}/shooting-plans/{plan_id}", operation_id="save_shooting_plan")

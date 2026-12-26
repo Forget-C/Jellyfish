@@ -25,4 +25,8 @@ export type PlanRead = {
      * 按专业和采用位置列出已变化的直接依据
      */
     design_reviews?: Record<string, Record<string, Array<string>>>;
+    /**
+     * 同步后留存的原决定，仅供核对，不作为正式依据
+     */
+    sync_reviews?: Array<string>;
 };

@@ -34,6 +34,7 @@ import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiRespo
 import type { ApiResponse_PaginatedData_OutlineMatch__ } from '../models/ApiResponse_PaginatedData_OutlineMatch__';
 import type { ApiResponse_PlanEditorRead_ } from '../models/ApiResponse_PlanEditorRead_';
 import type { ApiResponse_PlanRead_ } from '../models/ApiResponse_PlanRead_';
+import type { ApiResponse_PlanSyncResult_ } from '../models/ApiResponse_PlanSyncResult_';
 import type { ApiResponse_str_ } from '../models/ApiResponse_str_';
 import type { ApiResponse_SyncPreview_ } from '../models/ApiResponse_SyncPreview_';
 import type { ApiResponse_SyncReceipt_ } from '../models/ApiResponse_SyncReceipt_';
@@ -71,6 +72,7 @@ import type { ObjectBatch } from '../models/ObjectBatch';
 import type { OrganizationRequest } from '../models/OrganizationRequest';
 import type { PlanEditorRequest } from '../models/PlanEditorRequest';
 import type { PlanSave } from '../models/PlanSave';
+import type { PlanSync } from '../models/PlanSync';
 import type { ProjectUpdates } from '../models/ProjectUpdates';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
 import type { SourceAnalysisRequest } from '../models/SourceAnalysisRequest';
@@ -2758,6 +2760,35 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/editor',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Sync Shooting Plan
+     * 预览或明确确认整套方案换稿，不自动发起任务。
+     * @returns ApiResponse_PlanSyncResult_ Successful Response
+     * @throws ApiError
+     */
+    public static syncShootingPlan({
+        chapterId,
+        planId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestBody: PlanSync,
+    }): CancelablePromise<ApiResponse_PlanSyncResult_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/sync',
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,
