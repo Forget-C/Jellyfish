@@ -1,13 +1,14 @@
 import type { DirectionInput } from './planDraft'
 import { Button, Input, Space } from 'antd'
 import { useRef, useState } from 'react'
+import { GenerationComparison } from '../../../../components/GenerationComparison'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { FilmService, type PlanDirection, type PlanRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 /** 草稿与方案自动保存隔离，一次只采用一个范围的决定。 */
 export function ShootingDirection({ scenes, order, value, busy, editing, edit, restored, remember, recoverable, adopt, start, revision, changed, pending }: {
-  start: (target: string, requestId: string) => Promise<{ taskId: string; revision: number } | null | undefined>
+  start: (target: string, requestId: string, redo: boolean) => Promise<{ taskId: string; revision: number } | null | undefined>
   revision?: number
   changed: boolean
   pending?: Set<string> | null
@@ -20,7 +21,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
   recoverable: boolean
   editing: boolean
   edit: (active: boolean) => void
-  adopt: (direction: PlanDirection) => Promise<boolean>
+  adopt: (direction: PlanDirection, taskId?: string) => Promise<boolean>
 }) {
   const t = useUiText()
   const [target, setTarget] = useState(restored?.target ?? '')
@@ -39,7 +40,10 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
         label: [name, i + 1, item.text.slice(0, 40)].join(' · ') }))]
   })
   const original = (id: string) => !id ? statement : Object.prototype.hasOwnProperty.call(decisions, id) ? decisions[id] : ''
+  const currentText = useRef(draft)
   const choose = (id: string) => {
+    remember()
+    currentText.current = original(id)
     setTarget(id)
     setDraft(original(id))
     setNotice('')
@@ -48,12 +52,12 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
   }
   const blocked = scenes.some(scene => order.includes(scene.id) && scene.items.some(item =>
     (!target || target === scene.id || target === item.id) && pending?.has(item.id)))
-  const stale = candidate !== undefined && (candidate !== revision || changed)
+  const stale = candidate !== undefined && (candidate.revision !== revision || changed)
   const generate = async () => {
     setRunning(true)
     setNotice('')
     try {
-      const job = await start(target, requestId)
+      const job = await start(target, requestId, !!original(target))
       if (!job) throw new Error(t('启动导演任务失败'))
       for (;;) {
         const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: job.taskId })
@@ -65,9 +69,14 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
         if (data.status !== 'succeeded') {
           setNotice(data.error || t('导演任务未完成'))
         } else if (data.result?.status === 'candidate' && data.result.target === target) {
-          setDraft(data.result.text)
-          remember({ target, text: data.result.text, candidate: job.revision })
-          setCandidate(job.revision)
+          const options = [data.result.text, ...(data.result.alternatives ?? [])]
+          const basis = original(target)
+          const result = { ...job, basis, options }
+          const text = currentText.current || (!basis && options.length === 1 ? options[0] : '')
+          currentText.current = text
+          setDraft(text)
+          setCandidate(result)
+          remember({ target, text, candidate: result })
           setNotice(t('导演候选待核对'))
         } else {
           setNotice([data.result?.status === 'unnecessary' ? t('无需设计') : t('导演设计受阻'), data.result?.text].join(' · '))
@@ -83,10 +92,11 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
   const submit = async () => {
     const submitted = edits.current
     const text = draft.trim()
-    if (await adopt(target ? { statement, decisions: { ...decisions, [target]: text } } : { statement: text, decisions })) {
+    if (await adopt(target ? { statement, decisions: { ...decisions, [target]: text } } : { statement: text, decisions },
+      candidate?.options.includes(draft) ? candidate.taskId : undefined)) {
       if (edits.current !== submitted) return
       remember()
-      edit(false)
+      if (!running) edit(false)
     }
   }
   return <section aria-label={t('导演决定')} style={{ marginBlock: 16 }}>
@@ -107,24 +117,42 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
             <option value={id} key={id}>{label}</option>)}
         </select>
       </label>
-      <Input.TextArea aria-label={t('决定内容')} value={draft} disabled={running} autoSize={{ minRows: 3, maxRows: 10 }}
+      <Input.TextArea aria-label={t('决定内容')} value={draft} autoSize={{ minRows: 3, maxRows: 10 }}
         placeholder={t('写下表达目标、必须遵守或避免的处理')} onChange={event => {
           const text = event.target.value
+          currentText.current = text
           edits.current++
           setDraft(text)
-          remember(!busy && text === original(target) ? undefined : { target, text, candidate })
+          remember(!candidate && !busy && text === original(target) ? undefined : { target, text, candidate })
         }} />
       {dirty && <small role="status">{recoverable ? t('导演决定已暂存到本机，尚未采用')
         : t('导演决定无法恢复，请及时保存或复制')}</small>}
-      {original(target) ? <p>{t('复用已采用的决定，无需再次生成。')}</p> : blocked
+      {original(target) && <p>{t('复用已采用的决定，无需再次生成。')}</p>}
+      {blocked
         ? <p>{t('本次范围有未决剧情，请先核对或缩小范围。')}</p>
-        : !draft && <>
-          <p>{target ? t('只补所选位置的局部决定。') : t('为方案拍摄范围内的全部场次生成完整阐述。')}
+        : !candidate && draft === original(target) && <>
+          <p>{original(target) ? t('仅重做所选决定，选择并保存后替换。') : target ? t('只补所选位置的局部决定。') : t('为方案拍摄范围内的全部场次生成完整阐述。')}
             {t('沿用方案要求和相关决定，查阅所选正式剧本。最多两次文本模型请求，费用未知。首次授权会保存方案。')}</p>
           <Button disabled={busy || changed || !order.length} loading={running} onClick={() => void generate()}>
-            {t('授权生成导演决定')}
+            {original(target) ? t('授权重做所选决定') : t('授权生成导演决定')}
           </Button>
         </>}
+      {candidate && <>
+        {candidate.options.map((option, index) => {
+          const label = t('选择备选 {{count}}', { count: index + 1 })
+          return <div key={index} style={{ marginBlock: 8, overflowWrap: 'anywhere' }}>
+            <p>{option}</p>
+            <GenerationComparison targetId={candidate.taskId + index} subject={label} basis={candidate.basis}
+              current={candidate.options.includes(draft) ? original(target) : draft} result={option} />
+            <Button disabled={busy || stale} aria-pressed={draft === option} onClick={() => {
+              currentText.current = option
+              setDraft(option)
+              remember({ target, text: option, candidate })
+            }}>{label}</Button>
+          </div>
+        })}
+        <Button disabled={busy} onClick={() => choose(target)}>{t('保留当前决定')}</Button>
+      </>}
       {(notice || candidate !== undefined) && <p role="status">{stale ? t('方案已变化，请重新核对。') : notice || t('导演候选待核对')}</p>}
       <Space wrap style={{ marginTop: 8 }}>
         <Button disabled={busy || running} onClick={() => {
@@ -132,7 +160,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
           remember()
           edit(false)
         }}>{t('取消编辑')}</Button>
-        <Button type="primary" disabled={busy || running || stale || !draft.trim() || draft.trim() === original(target) ||
+        <Button type="primary" disabled={busy || stale || !draft.trim() || draft.trim() === original(target) ||
           (!!target && !targets.some(row => row.id === target && row.included))}
           onClick={() => void submit()}>{t('保存并采用')}</Button>
       </Space>

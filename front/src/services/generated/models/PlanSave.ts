@@ -8,6 +8,10 @@ import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
 export type PlanSave = {
     /**
+     * 采用导演候选时传入原任务编号
+     */
+    direction_task_id?: (string | null);
+    /**
      * 主动核对时提交所见项目要求，仅用于写入前检查，不存入方案
      */
     expected_project_requirements?: (PlanRequirements | null);

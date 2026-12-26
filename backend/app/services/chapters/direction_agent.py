@@ -14,6 +14,7 @@ from app.services.generation_canvas.assistant_skills import skill_catalog
 class DirectionScope(BaseModel):
     """不携带原文、未采纳记录或完整的身份依据。"""
     target: str
+    redo: bool = False
     scenes: list[dict]
     requirements: dict
     script_requirements: str
@@ -25,6 +26,7 @@ class DirectionResult(BaseModel):
     model_config = ConfigDict(extra='forbid')
     target: str
     status: Literal['candidate', 'blocked', 'unnecessary']
+    alternatives: list[str] = Field(default_factory=list)
     excerpt: str = Field(pattern=r'\S')
     text: str = Field(pattern=r'\S')
 
@@ -53,6 +55,9 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
         result = DirectionResult.model_validate_json(reply.text)
     except ValidationError as exc:
         raise DirectingOutputError('导演决定格式不完整') from exc
+    options = [result.text.strip(), *(text.strip() for text in result.alternatives)]
+    if '' in options or len(set(options)) != len(options) or (result.alternatives and result.status != 'candidate'):
+        raise DirectingOutputError('导演备选须为不同的有效决定')
     if result.target != scope.target or not any(
             item['text'] == result.excerpt for scene in scope.scenes for item in scene['items']):
         raise DirectingOutputError('导演决定与本次范围或依据不符')
