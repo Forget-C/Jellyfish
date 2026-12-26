@@ -93,3 +93,29 @@ def enumerate_objects(script: AdoptedScript, additions: list[dict] | None = None
         obj = ManualObject.model_validate(row)
         include("manual", str(obj.id), obj.name, ProductionUse(scene_id=obj.scene_id, manual_mode=obj.mode))
     return list(entries.values())
+
+
+def validate_designs(objects: list[ProductionObject], designs: list[dict]) -> None:
+    """同场单列成员只能计入一个群体。拆分或合并参与者时也要避免悬空引用。"""
+    available: dict[tuple[str, str], set[str | None]] = {}
+    for obj in objects:
+        for use in obj.uses:
+            available.setdefault((use.scene_id, obj.id), set()).add(use.item_id)
+    groups = {(row["scene_id"], row["object_id"]) for row in designs if row["total"]}
+    counted = set()
+    for row in designs:
+        scene = row["scene_id"]
+        if (scene, row["object_id"]) not in available:
+            raise HTTPException(422, "请先清除受影响的对象用途，或选择本场制作对象")
+        references = {entry["item_id"] for entry in row["relations"]}
+        if len(references) != len(row["relations"]) or not references <= available[scene, row["object_id"]]:
+            raise HTTPException(422, "道具关系必须对应本场对象的参与位置，且不能重复")
+        if len(row["purposes"]) != len(set(row["purposes"])):
+            raise HTTPException(422, "制作用途不可重复")
+        if len(row["members"]) > (row["total"] or 0):
+            raise HTTPException(422, "单列人数不能超过群体总人数")
+        for member in row["members"]:
+            key = (scene, member)
+            if key not in available or key in groups or key in counted:
+                raise HTTPException(422, "请选择本场尚未计入其他群体的独立成员")
+            counted.add(key)
