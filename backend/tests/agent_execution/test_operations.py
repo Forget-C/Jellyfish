@@ -247,3 +247,30 @@ def test_delegated_time_limits_follow_assignment_and_merge_parallel_activity():
     assert op.quotas[(("task", "1"), second.path)].settled["seconds"] == 1
     assert op.record_time(task, activity, assignment=second) == op
     assert reserve(op, task, replace(ref, call_id="three"), assignment=second).reason == "reserved"
+
+
+def test_delegated_review_before_first_call_charges_parent_and_child():
+    total = ae.BudgetLayer({"requests": 3, "seconds": 60})
+    op = replace(operation(), total=total)
+    budget = ae.ExecutionBudget({"task": total, "operation": total})
+    task = ae.admit(TASK, ae.ExecutionPolicy(3, 1, 1), budget=budget)
+    main = ae.Assignment.main(task, "main", frozenset())
+    parent = main.delegate("parent", limits={"seconds": 2})
+    child = parent.delegate("child", limits={"seconds": 1}, workflow=True)
+    ref = ae.CallRef("attempt", "batch", "model", SCOPE)
+    review = ae.Activity("review", 0, 1)
+    direct = main.delegate("direct", limits={"seconds": 1})
+    charged = op.record_time(task, review, assignment=direct)
+    assert reserve(charged, task, ref, assignment=direct).reason == "exhausted"
+    op = op.record_time(task, review, assignment=child)
+    assert reserve(op, task, ref, assignment=child).reason == "exhausted"
+    assert reserve(op, task, ref, assignment=parent).reason == "reserved"
+    assert op.record_time(task, review, assignment=parent) == op
+    op = op.record_time(task, ae.Activity("review", 1, 2), assignment=parent)
+    assert op.total.settled["seconds"] == 2
+    assert reserve(op, task, ref, assignment=parent).reason == "exhausted"
+    sibling = parent.delegate("other", workflow=True)
+    assert reserve(op, task, ref, assignment=sibling).reason == "exhausted"
+    changed = main.delegate("parent", limits={"seconds": 3})
+    with pytest.raises(ValueError):
+        op.record_time(task, review, assignment=changed)

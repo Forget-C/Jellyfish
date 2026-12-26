@@ -127,17 +127,26 @@ class Operation:
 
     def _time_quotas(self, work, activities, assignment):
         carrier = work.context.carrier, work.context.carrier_id
-        timed = {key for key, layer in self.quotas.items()
-                 if key[0] == carrier and "seconds" in layer.limits}
-        if not timed:
-            return self
+        quotas = self.quotas.copy()
         if assignment:
             if assignment.context != work.context:
                 raise ValueError("委派归属不匹配")
-            timed = {key for key in timed if assignment.path[:len(key[1])] == key[1]}
-        elif len(timed) > 1:
-            raise ValueError("须明确限时委派归属")
-        quotas = self.quotas.copy()
+            # 复核可发生在首次调用前，按原分工逐层登记限时额度。
+            timed = set()
+            for depth, limits in enumerate(assignment.bounds, 2):
+                key = carrier, assignment.path[:depth]
+                if key in quotas and quotas[key].limits != limits:
+                    raise ValueError("委派额度已变化")
+                if "seconds" in limits:
+                    timed.add(key)
+                    quotas.setdefault(key, BudgetLayer(limits))
+        else:
+            timed = {key for key, layer in quotas.items()
+                     if key[0] == carrier and "seconds" in layer.limits}
+            if len(timed) > 1:
+                raise ValueError("须明确限时委派归属")
+        if not timed:
+            return self
         intervals = self.quota_activity.copy()
         for key in timed:
             intervals[key] = merge_activity(intervals.get(key, ()), activities)
