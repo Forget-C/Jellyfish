@@ -105,7 +105,7 @@ export function usePlanName(chapterId: string, projectId: string, version: strin
   })
   return {
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
-    plan, busy, changed, addObject: (addition: ManualObject) => save({ addition }),
+    planId, plan, busy, changed, addObject: (addition: ManualObject) => save({ addition }),
     adopt: (direction: PlanDirection) => save({ direction }), shootingOrder, setShootingOrder,
     async startDirection(target: string, requestId: string) {
       if (!plan && !await save()) return

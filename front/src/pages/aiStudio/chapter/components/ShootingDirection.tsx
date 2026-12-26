@@ -1,11 +1,12 @@
+import type { DirectionInput } from './planDraft'
 import { Button, Input, Space } from 'antd'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { FilmService, type PlanDirection, type PlanRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 /** 草稿与方案自动保存隔离，一次只采用一个范围的决定。 */
-export function ShootingDirection({ scenes, order, value, busy, editing, edit, adopt, start, revision, changed, pending }: {
+export function ShootingDirection({ scenes, order, value, busy, editing, edit, restored, remember, recoverable, adopt, start, revision, changed, pending }: {
   start: (target: string, requestId: string) => Promise<{ taskId: string; revision: number } | null | undefined>
   revision?: number
   changed: boolean
@@ -14,16 +15,19 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
   order: string[]
   value?: PlanDirection | null
   busy: boolean
+  restored?: DirectionInput
+  remember: (input?: DirectionInput) => void
+  recoverable: boolean
   editing: boolean
   edit: (active: boolean) => void
   adopt: (direction: PlanDirection) => Promise<boolean>
 }) {
   const t = useUiText()
-  const [target, setTarget] = useState('')
-  const [draft, setDraft] = useState('')
+  const [target, setTarget] = useState(restored?.target ?? '')
+  const [draft, setDraft] = useState(restored?.text ?? '')
   const [running, setRunning] = useState(false)
   const [notice, setNotice] = useState('')
-  const [candidate, setCandidate] = useState<number>()
+  const [candidate, setCandidate] = useState(restored?.candidate)
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   const statement = value?.statement ?? ''
   const decisions = value?.decisions ?? {}
@@ -62,6 +66,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
           setNotice(data.error || t('导演任务未完成'))
         } else if (data.result?.status === 'candidate' && data.result.target === target) {
           setDraft(data.result.text)
+          remember({ target, text: data.result.text, candidate: job.revision })
           setCandidate(job.revision)
           setNotice(t('导演候选待核对'))
         } else {
@@ -73,9 +78,14 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
     } catch (error) { setNotice(apiErrorMessage(error)) }
     finally { setRunning(false) }
   }
+  const dirty = draft !== original(target) || candidate !== undefined
+  const edits = useRef(0)
   const submit = async () => {
+    const submitted = edits.current
     const text = draft.trim()
     if (await adopt(target ? { statement, decisions: { ...decisions, [target]: text } } : { statement: text, decisions })) {
+      if (edits.current !== submitted) return
+      remember()
       edit(false)
     }
   }
@@ -97,8 +107,15 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
             <option value={id} key={id}>{label}</option>)}
         </select>
       </label>
-      <Input.TextArea aria-label={t('决定内容')} value={draft} disabled={busy || running} autoSize={{ minRows: 3, maxRows: 10 }}
-        placeholder={t('写下表达目标、必须遵守或避免的处理')} onChange={event => setDraft(event.target.value)} />
+      <Input.TextArea aria-label={t('决定内容')} value={draft} disabled={running} autoSize={{ minRows: 3, maxRows: 10 }}
+        placeholder={t('写下表达目标、必须遵守或避免的处理')} onChange={event => {
+          const text = event.target.value
+          edits.current++
+          setDraft(text)
+          remember(!busy && text === original(target) ? undefined : { target, text, candidate })
+        }} />
+      {dirty && <small role="status">{recoverable ? t('导演决定已暂存到本机，尚未采用')
+        : t('导演决定无法恢复，请及时保存或复制')}</small>}
       {original(target) ? <p>{t('复用已采用的决定，无需再次生成。')}</p> : blocked
         ? <p>{t('本次范围有未决剧情，请先核对或缩小范围。')}</p>
         : !draft && <>
@@ -108,9 +125,13 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
             {t('授权生成导演决定')}
           </Button>
         </>}
-      {notice && <p role="status">{stale ? t('方案已变化，请重新核对。') : notice}</p>}
+      {(notice || candidate !== undefined) && <p role="status">{stale ? t('方案已变化，请重新核对。') : notice || t('导演候选待核对')}</p>}
       <Space wrap style={{ marginTop: 8 }}>
-        <Button disabled={busy || running} onClick={() => edit(false)}>{t('取消编辑')}</Button>
+        <Button disabled={busy || running} onClick={() => {
+          if (dirty && !window.confirm(t('放弃未采用的导演决定并清除本机暂存？'))) return
+          remember()
+          edit(false)
+        }}>{t('取消编辑')}</Button>
         <Button type="primary" disabled={busy || running || stale || !draft.trim() || draft.trim() === original(target) ||
           (!!target && !targets.some(row => row.id === target && row.included))}
           onClick={() => void submit()}>{t('保存并采用')}</Button>
