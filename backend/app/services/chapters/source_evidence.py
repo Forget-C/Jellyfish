@@ -1,4 +1,5 @@
 """只在一次执行内还原逐字查证的短引用。"""
+from hashlib import sha256
 import json
 from threading import Lock
 from secrets import token_urlsafe
@@ -6,6 +7,45 @@ from secrets import token_urlsafe
 from langchain_core.messages import ToolMessage
 
 from app.services.directing.errors import DirectingOutputError
+
+
+def material_digest(result):
+    """工具原文与提供方请求用同一摘要格式，对象键顺序和空白不影响核对。"""
+    return sha256(json.dumps(result, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def compact_search(result):
+    """正文随请求发送，查证只省略重复上下文，保留逐字出处及其位置。"""
+    return dict(result, matches=[{k: v for k, v in row.items() if k != "context"}
+                                 for row in result["matches"]]) if "matches" in result else result
+
+
+def delivery_plan(messages, records):
+    """仅用末轮实际工具消息匹配待送达材料。历史重复引用、模型自述不能代替工具回执。"""
+    pending = {i: record for i, record in enumerate(records) if record["received"] is None}
+    plan = []
+    for message in reversed(messages):
+        if message.get("role") != "tool" or not pending:
+            break
+        try:
+            value = json.loads(message["content"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(value, dict):
+            continue
+        origin = "agent"
+        if "material" in value:
+            value = value["material"]["result"]
+            origin = "program"
+        digest = material_digest(value)
+        for index, record in pending.items():
+            if record["origin"] == origin and digest in (record["original"], record["compact"]):
+                plan.append((index, digest))
+                del pending[index]
+                break
+    if pending:
+        raise DirectingOutputError("查证必要出处尚未送达，请核对本次输入")
+    return plan
 
 
 class Evidence:
@@ -19,6 +59,12 @@ class Evidence:
         self.references = {}
         self.positions = {}
         self.lock = Lock()
+
+    @staticmethod
+    def obtained(result, origin):
+        """只保存查证与允许截取的摘要，回包前不确认送达。"""
+        return dict(origin=origin, original=material_digest(result), compact=material_digest(compact_search(result)),
+                    received=None)
 
     def received(self, request, usage):
         """仅在模型回包后核对本轮实发文字。新增范围不代表已解决语义疑问。"""

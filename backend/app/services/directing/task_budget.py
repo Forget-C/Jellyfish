@@ -381,6 +381,8 @@ class ChapterBudget(ExecutionBudget):
         if self.source_agent:
             progress['accepted'] = self.accepted
             progress['search_results'] = list(self.usage.get('search_results', ()))
+            if self.usage.get('delivery'):
+                progress['delivery'] = deepcopy(self.usage['delivery'])
             if self.usage.get('reading'):
                 progress['reading'] = deepcopy(self.usage['reading'])
             if reason and self.usage.get('search_ranges'):
@@ -440,6 +442,7 @@ class ChapterBudget(ExecutionBudget):
             view = self.report()
             view.pop('stages')
             view.pop('accepted')
+            view.pop('delivery', None)
             view.pop('reading', None)  # 实收回执仅供核验，不重复外发或挤占后续判断额度。
             if self.review_plan:
                 text += f'计划预留（未扣费，查证后读取并修正）：{self.review_plan}。'
@@ -674,6 +677,8 @@ class BudgetedModel:
             result = evidence.query(query, reference, offset)
             # MySQL JSON 会重排对象键。保存原次序，确保下一轮工具消息与已核实输入一致。
             entry['result'] = json.dumps(result, ensure_ascii=False)
+            if self.budget.source_basis:
+                self.budget.usage.setdefault('delivery', []).append(evidence.obtained(result, origin))
             # 触限后无法再外发工具结果，回执只列新增和复用位置，不公开原文或执行引用。
             reused = [evidence.references[key] for key in result.get('references', [])]
             matches = result.get('matches', [])

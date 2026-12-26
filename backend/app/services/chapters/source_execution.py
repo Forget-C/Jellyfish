@@ -11,6 +11,7 @@ from app.agent_execution import (
 from app.core.integrations.media_provider import ProviderDataError
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.integrations.model_capabilities import describe_operation
+from .source_evidence import delivery_plan
 
 
 def chapter_entry(task):
@@ -97,6 +98,7 @@ def reserve_source(root, row, principal, budget, body, output):
     result = reserve_work(admission, ledger, facts, WorkRequest(ref, tokens=tokens))
     if result.decision.action != "continue":
         raise ProviderDataError(f"章节查证超出可用额度：{result.decision.reason}")
+    delivery = delivery_plan(body["messages"], budget.usage.get("delivery", []))
     delta = len(payload) - budget.estimate
     for usage in (budget.usage, operation):
         usage["input"] += delta
@@ -109,7 +111,7 @@ def reserve_source(root, row, principal, budget, body, output):
     row.storyboard_interaction = {**row.storyboard_interaction, "budget_usage": budget.usage,
                                   "dispatch_budget": budget.report()}
     progress = row.execution_progress
-    call = dict(owner=ref.owner, operation=root.id, scope=sorted(ref.scope), status="reserved",
+    call = dict(delivery=delivery, owner=ref.owner, operation=root.id, scope=sorted(ref.scope), status="reserved",
                 digest=sha256(payload).hexdigest(), input_source="utf8_bytes", input=len(payload), output=output)
     row.execution_progress = {**progress, "calls": {**progress.get("calls", {}), ref.call_id: call}}
 
@@ -123,6 +125,9 @@ def settle_source(row, budget):
     previous = row.storyboard_interaction["budget_usage"]
     settled = dict(requests=1, input=budget.usage["input"] - previous["input"] + call["input"],
                    output=budget.usage["output"] - previous["output"])
+    if budget.current_response:
+        for index, digest in call.get("delivery", ()):
+            budget.usage["delivery"][index].update(material=digest, received=budget.usage["requests"])
     receipt = dict(call, settled=settled, status="received" if budget.current_response else "failed")
     row.execution_progress = {**state, "calls": {**state["calls"], budget.source_call: receipt}}
     budget.source_call = None

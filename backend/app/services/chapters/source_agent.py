@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.services.chapters.event_review import EventReview
 from app.services.chapters.event_tools import EventTools, diagnostic_query, enhanced_variant
-from app.services.chapters.source_evidence import Evidence, Exploration
+from app.services.chapters.source_evidence import Evidence, Exploration, compact_search
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.task_budget import BudgetExceeded, SourceQuestion
 from app.services.directing.errors import DirectingOutputError
@@ -64,9 +64,10 @@ def _fit(budget, system, history, schemas):
         for i, message in enumerate(rows):
             if isinstance(message, ToolMessage) and message.name == 'search_source':
                 result = json.loads(message.content)
-                for row in result.get('matches', []):
-                    row.pop('context', None)
-                    row.pop('excerpt', None)
+                result = compact_search(result)
+                if not budget.source_basis:
+                    for row in result.get('matches', []):
+                        row.pop('excerpt', None)
                 content = json.dumps(result, ensure_ascii=False, separators=(',', ':'))
                 rows[i] = message.model_copy(update={'content': content})
     if not fits():

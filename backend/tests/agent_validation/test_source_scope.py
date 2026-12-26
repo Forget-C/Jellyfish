@@ -1,4 +1,5 @@
 """跨身份查证在正式入口验证范围、计量和中断。"""
+from hashlib import sha256
 import json
 
 import pytest
@@ -52,6 +53,8 @@ def test_program_completes_partial_agent_search():
         assert [m["start"] for m in material["result"]["matches"]] == [0, 11, 42]
         budget = run.result["result"]["budget"]
         assert [r["origin"] for r in budget["reading"]] == ["agent", "program"]
+        assert [(r["origin"], r["received"]) for r in budget["delivery"]] == [("agent", 2), ("program", 3)]
+        assert run.before == run.after
         for scope in ("task", "operation"):
             assert budget[scope]["used"]["tools"] == 3
 
@@ -79,6 +82,10 @@ def test_active_searches_and_recovery(point):
             assert report[scope]["used"]["tools"] == 3
         first = json.loads(run.requests[1]["messages"][-1]["content"])
         repeated = json.loads(run.requests[2]["messages"][-1]["content"])
+        assert sorted(r["received"] for r in report["delivery"]) == [2, 2, 3]
+        full = json.dumps(first, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+        record, = [r for r in report["delivery"] if r["original"] == sha256(full).hexdigest()]
+        assert record["material"] == record["original"] and record["received"] == 2
         assert repeated["references"] == [item["reference"] for item in first["matches"]]
 
 
@@ -128,3 +135,60 @@ def test_cancel_before_search():
         assert run.status["status"] == "cancelled"
         assert len(run.requests) == 1
         assert run.result["result"]["budget"]["task"]["used"]["tools"] == 0
+
+
+@pytest.mark.parametrize("limits", [{"requests": 1}, {"input": 32000}])
+def test_obtained_without_followup(limits):
+    with analyze(inputs(True), {}, merge_owner=True, limits={"task": limits},
+                 delivery="tool_calls", final_reply=lambda _: call("search_source", query="工程师")) as run:
+        assert run.result["status"] == "failed"
+        assert run.after == run.before
+        budget = run.result["result"]["budget"]
+        assert budget["search_ranges"] == [dict(matches=[[0, 3], [11, 14], [42, 45]], reused=[])]
+        assert not budget.get("reading")
+        record, = budget["delivery"]
+        assert record["origin"] == "agent" and record["received"] is None
+
+
+def test_compact_search_keeps_literal_evidence():
+    basis = inputs(True)
+    basis.raw_text += "灯亮。" * 20
+    search = call("search_source", query="灯亮")
+    with analyze(basis, {}, merge_owner=True, limits={"task": {"input": 49200}},
+                 rounds=[(search, "tool_calls")], final_reply=lambda _: "{}") as run:
+        result = json.loads(run.requests[1]["messages"][-1]["content"])
+        assert len(result["matches"]) == 20
+        assert all(row["excerpt"] == "灯亮" and "context" not in row for row in result["matches"])
+        report = run.result["result"]["budget"]
+        record, = report["delivery"]
+        assert record["received"] == 2
+        assert record["original"] != record["material"] == record["compact"]
+        assert report["task"]["used"]["input"] == sum(
+            len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()) for body in run.requests)
+        assert run.result["status"] == "failed" and run.before == run.after
+
+
+def test_judgment_follows_delivered_clarification():
+    def assess(request):
+        material = json.loads(request["messages"][-1]["content"])
+        match, = material["matches"]
+        if match["start"] != 38 or "澄清" not in match["context"]:
+            return "{}"
+        subject, target = match["excerpt"].split("属于")
+        body = candidate()
+        transfer = body["classifications"][1]["events"][0]
+        transfer["relations"][2].update(subject=subject, target=target)
+        transfer["participants"][3]["name"] = target
+        return json.dumps(body, ensure_ascii=False)
+
+    search = call("search_source", query="眼镜属于工程师")
+    with analyze(inputs(True), candidate(), merge_owner=True, rounds=[(search, "tool_calls")],
+                 interrupt="call-2", verify_scope=True, final_reply=assess) as run:
+        report = run.result["result"]["budget"]
+        assert report["delivery"][0]["received"] == 2
+        assert report["task"]["used"]["tools"] == 1
+        judgment = json.loads(run.content)["classifications"][1]["events"][0]["relations"][2]
+        assert judgment["target"] == "工程师"
+        assert run.result["result"]["applied"]
+        event = run.after["understanding"]["events"][1]
+        assert event["relations"][2]["target"] == judgment["target"]
