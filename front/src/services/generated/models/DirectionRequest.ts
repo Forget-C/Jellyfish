@@ -4,6 +4,10 @@
 /* eslint-disable */
 export type DirectionRequest = {
     /**
+     * 仅为指定剧本条目生成走位候选
+     */
+    blocking?: boolean;
+    /**
      * 单独生成指定剧本参与者的本场表演
      */
     performance?: boolean;

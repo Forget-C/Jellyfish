@@ -116,6 +116,7 @@
     "chapter-script-joint": { "file": "chapterScriptJoint.browser.mjs", "ports": [16742, 17742], "timeoutMs": 180000 },
     "shooting-art": { "file": "shootingArt.browser.mjs", "ports": [16832, 17832], "timeoutMs": 180000 },
     "shooting-objects": { "file": "shootingObjects.browser.mjs", "ports": [16817, 17817], "timeoutMs": 180000 },
+    "shooting-blocking": { "file": "shootingBlocking.browser.mjs", "ports": [16835, 17835], "timeoutMs": 180000 },
     "shooting-performance": { "file": "shootingPerformance.browser.mjs", "ports": [16834, 17834], "timeoutMs": 180000 },
     "shooting-sound": { "file": "shootingSound.browser.mjs", "ports": [16839, 17839], "timeoutMs": 180000 },
     "shooting-preparation": { "file": "shootingPreparation.browser.mjs", "ports": [16801, 17801], "timeoutMs": 180000 },

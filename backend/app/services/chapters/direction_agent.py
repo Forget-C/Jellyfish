@@ -7,7 +7,7 @@ from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.schemas.studio.shooting_plans import SoundDecision
+from app.schemas.studio.shooting_plans import BlockingDecision, SoundDecision
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
 
@@ -17,6 +17,7 @@ class DirectionScope(BaseModel):
     target: str
     suggestion: str = Field(default='', max_length=2000)
     redo: bool = False
+    blocking: dict | None = Field(None, exclude_if=lambda value: value is None)
     performance: dict | None = Field(None, exclude_if=lambda value: value is None)
     sound: bool = Field(False, exclude_if=lambda value: not value)
     camera: dict | None = Field(None, exclude_if=lambda value: value is None)
@@ -32,6 +33,7 @@ class DirectionResult(BaseModel):
     model_config = ConfigDict(extra='forbid')
     target: str
     status: Literal['candidate', 'blocked', 'unnecessary']
+    blocking: BlockingDecision | None = Field(None, exclude_if=lambda value: value is None)
     sound: SoundDecision | None = Field(None, exclude_if=lambda value: value is None)
     alternatives: list[str] = Field(default_factory=list)
     excerpt: str = Field(pattern=r'\S')
@@ -46,7 +48,9 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
         llm.tool()
         return scope.model_dump_json()
 
-    if scope.performance:
+    if scope.blocking:
+        name, subject = 'plan-blocking', '走位'
+    elif scope.performance:
         name, subject = 'plan-performance', '表演'
     elif scope.sound:
         name, subject = 'plan-sound', '声音'
@@ -73,6 +77,13 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
     except ValidationError as exc:
         raise DirectingOutputError(f'{subject}决定格式不完整') from exc
     options = [result.text.strip(), *(text.strip() for text in result.alternatives)]
+    if bool(scope.blocking and result.status == 'candidate') != (result.blocking is not None):
+        raise DirectingOutputError('走位候选与本次授权不符')
+    if result.blocking:
+        positions = scope.blocking['positions']
+        if result.text != result.blocking.trigger or result.alternatives or any(
+                positions.get(move.participant) not in ('', move.start) for move in result.blocking.moves):
+            raise DirectingOutputError('走位须遵守本条在场人物与指定位置')
     if (scope.sound and result.status == 'candidate') != (result.sound is not None):
         raise DirectingOutputError('声音候选与本次授权不符')
     if scope.sound and (result.alternatives or (result.sound and result.text != result.sound.layers)):
