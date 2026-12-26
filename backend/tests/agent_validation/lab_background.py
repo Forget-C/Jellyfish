@@ -3,6 +3,7 @@
 from contextlib import closing
 import json
 import sqlite3
+from time import sleep
 
 import pytest
 
@@ -52,7 +53,10 @@ def test_task_cannot_replace_the_supplied_source(mode):
 def test_task_delivery_after_original_turn(outcome):
     cases = [(_submit(TEXT), 'tool_calls'), ('后台精简已受理。', 'stop')]
     if outcome == 'succeeded':
-        cases.append((json.dumps(RESULT), 'stop'))
+        def delayed(_request):
+            sleep(1.05)
+            return json.dumps(RESULT)
+        cases.append((delayed, 'stop'))
     elif outcome == 'failed':
         cases.append(('', 400))
     else:
@@ -88,6 +92,9 @@ def test_task_delivery_after_original_turn(outcome):
             client.post(task + '/cancel', json={}).raise_for_status()
         else:
             assert len(receipts) == 2
+            with closing(sqlite3.connect(database)) as db:
+                row = db.execute("SELECT payload FROM experiment_messages WHERE role='user'").fetchone()
+                submitted = json.loads(row[0])['_execution_progress']
             worker = launch()
             wait_for(worker, lambda: card()['status'] in ('succeeded', 'failed'))
             assert TEXT in str(receipts[-1]['request']['messages'])
@@ -122,7 +129,13 @@ def test_task_delivery_after_original_turn(outcome):
         charges = state['layers']['operation']['settled']
         assert charges['requests'] == 2 and charges['tools'] == 1
         if outcome != 'cancelled':
-            assert json.loads(row[6])['layers']['operation']['settled']['requests'] == 1
+            task_state = json.loads(row[6])
+            assert task_state['layers']['operation']['settled']['requests'] == 1
+            assert state == submitted
+            if outcome == 'succeeded':
+                assert task_state['active_ms'] >= 1050
+                assert task_state['layers']['operation']['settled']['seconds'] == task_state['active_ms'] // 1000
+                print('turn/task ms', state['active_ms'], task_state['active_ms'])
         print(session, task_id, [m['status'] for m in cards], len(receipts))
 
 

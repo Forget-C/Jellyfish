@@ -1,9 +1,12 @@
 """实验室关联答复沿用首轮操作层。所有读写均在同一会话锁内完成。"""
 
+from datetime import UTC, datetime
+
 from fastapi import HTTPException
 
 from app.schemas.studio.lab_chat import LabChatCommand
 from app.services.chat.admission import command_digest
+from app.services.chat.lab_activity import account_activity
 from app.services.chat.artifact_revisions import user_turn
 from app.services.llm.execution_ledger import has_pending_dispatch
 from app.services.studio.experiment_messages import LAB_PROGRESS_KEY
@@ -61,6 +64,34 @@ def link_reply(history, session, command, progress):
 
 
 async def load_reply(db, session, row):
+    """核算本领取已活跃时段。旧领取没有可信起点时不估算停机空档。"""
+    state, root = await _load_layers(db, session, row)
+    execution = session.chat_execution or {}
+    if (session.active_turn == row.payload['turn_id'] and execution.get('owner')
+            and execution.get('active_since_ms') and session.chat_lease_until
+            and session.chat_lease_until > datetime.now(UTC).replace(tzinfo=None)):
+        state = account_activity(state, execution['active_since_ms'])
+    return state, root
+
+
+async def checkpoint_time(db, session):
+    """心跳或释放时保留可证活动，领取中断只沿用最后一次已提交进展。"""
+    execution = session.chat_execution or {}
+    if not execution.get('owner') or not execution.get('active_since_ms'):
+        return
+    row = await user_turn(db, session.id, session.active_turn, refresh=True)
+    state = row.payload.get(LAB_PROGRESS_KEY, {}) if row else {}
+    if not state.get('operation_root') or not state.get('limits'):
+        return
+    try:
+        state, root = await load_reply(db, session, row)
+    except HTTPException:
+        # 原关联损坏不能另建累计，也不能阻止该轮次收尾。
+        return
+    save_reply(row, root, state)
+
+
+async def _load_layers(db, session, row):
     """只在裁决和结算期间组装两层，不把累计快照分发到关联轮次。"""
     state = row.payload[LAB_PROGRESS_KEY]
     root_id = state.get('operation_root')
@@ -70,7 +101,7 @@ async def load_reply(db, session, row):
         if state.get('operation_link', {}).get('intent') == 'continue':
             raise HTTPException(409, 'CHAT_TURN_CHANGED')
         return state, row
-    root = await user_turn(db, session.id, root_id)
+    root = await user_turn(db, session.id, root_id, refresh=True)
     old = _verify_source(root, state, session)
     if (old['operation_root'] != root_id or old['operation_id'] != state['operation_id']
             or 'operation' not in old.get('layers', {}) or root.sequence >= row.sequence):
@@ -80,6 +111,8 @@ async def load_reply(db, session, row):
         if state.get('calls') or state.get('requests'):
             raise HTTPException(409, 'CHAT_TURN_CHANGED')
         local = {'limits': state['limits']}
+    if 'operation_active_ms' in old:
+        state = {**state, 'operation_active_ms': old['operation_active_ms']}
     return {**state, 'layers': {'task': local, 'operation': old['layers']['operation']}}, root
 
 
@@ -88,6 +121,9 @@ def save_reply(row, root, state):
     if root is not row:
         old = root.payload[LAB_PROGRESS_KEY]
         layers = {**old['layers'], 'operation': state['layers']['operation']}
+        if 'operation_active_ms' in state:
+            state = dict(state)
+            old = {**old, 'operation_active_ms': state.pop('operation_active_ms')}
         root.payload = {**root.payload, LAB_PROGRESS_KEY: {**old, 'layers': layers}}
         state = {**state, 'layers': {'task': state['layers']['task']}}
     row.payload = {**row.payload, LAB_PROGRESS_KEY: state}

@@ -222,12 +222,18 @@ async def test_takeover_after_nested_result(lab, local_agent, monkeypatch, inspe
     assert (await client.post(url + '/turns', json=body)).status_code == 202
     await resume()
     assert len(requests) == completed
+    if boundary == 'before_save':
+        await asyncio.sleep(.3)
     await take_over(client, monkeypatch)
     end = await wait_for_chat_event(client, url, 'recover', 'turn.completed', 'turn.failed')
     assert end['type'] == 'turn.completed' and end['payload']['text'] == '外层答复'
     assert len(requests) == 3
     last = requests[-1]['request']['messages'][-1]
     assert last['role'] == 'tool' and last['tool_call_id'] == 'rain-one'
+    if boundary == 'before_save':
+        history = (await client.get(url + '/snapshot')).json()['data']['history']
+        recovered, = history['tool_calls']['recover']
+        assert recovered['state'] == 'completed' and 'duration_ms' not in recovered
     if inspect:
         assert last['content'] == inner
     else:
