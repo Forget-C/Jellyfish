@@ -87,7 +87,7 @@ export function ShootingPreparation(props: PreparationProps) {
 function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, adopt, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
+  const { key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, adopt, decide, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const [work, setWork] = useState<string[]>([])
@@ -168,7 +168,7 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
     {ready && script && <ShootingObjects draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
       chapterId={chapter.id} basisVersion={chapter.basis_version}
-      script={script} plan={plan} busy={busy || reviewing} add={addObject} arrange={arrange} saveDesign={saveDesign} />}
+      script={script} plan={plan} busy={busy || reviewing} add={addObject} arrange={arrange} decide={decide} saveDesign={saveDesign} />}
     {script && <>
       {missing ? <p>{t('请在故事理解中补齐全文身份，再主动更新剧本。')}</p>
         : script.source_text !== chapter.raw_text && <>

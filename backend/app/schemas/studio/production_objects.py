@@ -30,6 +30,7 @@ class ParticipantArrangement(BaseModel):
 
 
 class ProductionUse(BaseModel):
+    review_reason: Literal["appearance", "independent"] | None = None
     position: str = ""
     state: str = ""
     modes: list[ProductionMode] | None = Field(None, description="未指定时沿用剧本参与方式")
@@ -72,3 +73,19 @@ class ObjectDesign(BaseModel, extra="forbid"):
     total: int | None = Field(None, ge=1, le=2147483647, strict=True)
     members: list[str]
     relations: list[PropRelation]
+
+
+class ObjectChoice(BaseModel, extra="forbid"):
+    """本场制作取舍独立保存，不清除用途或剧本参与。"""
+    method: Literal["independent", "background", "part", "combined", "exclude", "other", "defer"]
+    part_of: str | None = None
+
+
+class ObjectDecision(BaseModel, extra="forbid"):
+    scene_id: str
+    object_ids: list[str] = Field(min_length=1)
+    choice: ObjectChoice
+
+
+class ObjectDesignRead(ObjectDesign):
+    choice: ObjectChoice | None = None

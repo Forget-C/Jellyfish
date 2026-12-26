@@ -2,7 +2,8 @@
 from fastapi import HTTPException
 
 from app.schemas.structured_script import AdoptedScript
-from app.schemas.studio.production_objects import ManualObject, ParticipantArrangement, ProductionObject, ProductionUse
+from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ParticipantArrangement,
+                                                  ProductionObject, ProductionUse)
 
 
 def arranged(script: AdoptedScript, current: dict | None, edit: ParticipantArrangement) -> dict:
@@ -34,7 +35,7 @@ def enumerate_objects(script: AdoptedScript, additions: list[dict] | None = None
                       arrangements: dict | None = None) -> list[ProductionObject]:
     """身份与本稿对象分别按其编号复用，未绑定的地点和道具按原字段所在位置区分。"""
     entries: dict[str, ProductionObject] = {}
-    identities = {row["owner"]: row["name"] for row in script.identity_basis.assignments} if script.identity_basis else {}
+    identities = {row["owner"]: row for row in script.identity_basis.assignments} if script.identity_basis else {}
     names = {obj.id: obj.name for obj in script.objects}
 
     def include(source, key, name, use):
@@ -56,7 +57,10 @@ def enumerate_objects(script: AdoptedScript, additions: list[dict] | None = None
         if member.object_id:
             include("script", member.object_id, names[member.object_id], at)
         else:
-            include("identity", member.identity_id, identities.get(member.identity_id, member.name), at)
+            identity = identities.get(member.identity_id, {})
+            if not member.role_id and len(identity.get("roles", [])) > 1:
+                at.review_reason = "appearance"
+            include("identity", member.identity_id, identity.get("name", member.name), at)
 
     for scene in script.scenes:
         include("location", scene.id, scene.location, ProductionUse(scene_id=scene.id))
@@ -67,7 +71,8 @@ def enumerate_objects(script: AdoptedScript, additions: list[dict] | None = None
                 include("location", header.id, header.location, use)
             include("location", item.id, item.attributes.get("location", ""), use)
             if item.kind == "action":
-                include("prop", item.id, item.attributes.get("objects", ""), use)
+                include("prop", item.id, item.attributes.get("objects", ""),
+                        use.model_copy(update={"review_reason": "independent"}))
             media = {}
             listed = set()
             for pid in item.participant_ids:
@@ -102,11 +107,21 @@ def validate_designs(objects: list[ProductionObject], designs: list[dict]) -> No
         for use in obj.uses:
             available.setdefault((use.scene_id, obj.id), set()).add(use.item_id)
     groups = {(row["scene_id"], row["object_id"]) for row in designs if row["total"]}
+    parts = {(row["scene_id"], row["object_id"]): row["choice"]["part_of"]
+             for row in designs if row.get("choice", {}).get("method") == "part"}
     counted = set()
     for row in designs:
         scene = row["scene_id"]
         if (scene, row["object_id"]) not in available:
             raise HTTPException(422, "请先清除受影响的对象用途，或选择本场制作对象")
+        choice = row.get("choice")
+        if choice:
+            parent = choice["part_of"]
+            if choice["method"] == "part":
+                if (scene, parent) in parts or (scene, parent) not in available:
+                    raise HTTPException(422, "请选择同场独立的所属对象")
+            elif parent is not None:
+                raise HTTPException(422, "仅作为其他对象一部分时可指定所属对象")
         references = {entry["item_id"] for entry in row["relations"]}
         if len(references) != len(row["relations"]) or not references <= available[scene, row["object_id"]]:
             raise HTTPException(422, "道具关系必须对应本场对象的参与位置，且不能重复")
@@ -119,3 +134,34 @@ def validate_designs(objects: list[ProductionObject], designs: list[dict]) -> No
             if key not in available or key in groups or key in counted:
                 raise HTTPException(422, "请选择本场尚未计入其他群体的独立成员")
             counted.add(key)
+
+
+def update_designs(current: list[dict], design: ObjectDesign | None, decision: ObjectDecision | None) -> list[dict]:
+    """按场次和对象覆盖本次操作涉及的字段。重放时保留原顺序。"""
+    rows = {(row["scene_id"], row["object_id"]): row for row in current}
+    if design:
+        key = (design.scene_id, design.object_id)
+        choice = rows.get(key, {}).get("choice")
+        if choice or design.total or design.purposes or design.members or design.relations:
+            rows[key] = design.model_dump()
+            if choice:
+                rows[key]["choice"] = choice
+        else:
+            rows.pop(key, None)
+    if decision:
+        if len(set(decision.object_ids)) != len(decision.object_ids):
+            raise HTTPException(422, "本场制作取舍不可重复选择同一对象")
+        for obj in decision.object_ids:
+            key = (decision.scene_id, obj)
+            empty = ObjectDesign(scene_id=decision.scene_id, object_id=obj, purposes=[], members=[], relations=[])
+            rows[key] = {**rows.get(key, empty.model_dump()), "choice": decision.choice.model_dump()}
+    return list(rows.values())
+
+
+def check_batch(objects: list[ProductionObject], current: list[dict], decision: ObjectDecision) -> None:
+    """仅允许同场未决定的独立制作疑问一起处理。形象冲突必须单列。"""
+    decided = {row["object_id"] for row in current if row["scene_id"] == decision.scene_id}
+    eligible = {obj.id for obj in objects for use in obj.uses
+                if use.scene_id == decision.scene_id and use.review_reason == "independent"}
+    if not set(decision.object_ids) <= eligible - decided:
+        raise HTTPException(422, "批量取舍只能选择本场独立制作待定的对象")

@@ -69,6 +69,8 @@ try {
         { id: 'mirror1', kind: 'dialogue', text: '别走', participant_ids: ['p1', 'mirror'],
           participation: { p1: { modes: ['present', 'reflection'] }, mirror: { roles: ['speaker'] } } },
         { id: 'handoff', kind: 'action', text: '十名警察中一人递出照片', participant_ids: ['team', 'sender'] },
+        { id: 'cup', kind: 'action', text: '茶杯滚落', attributes: { objects: '茶杯' } },
+        { id: 'pen', kind: 'action', text: '铅笔滚落', attributes: { objects: '铅笔' } },
         { id: 'decor', kind: 'description', text: '墙边摆着一张木椅' },
       ],
     }, {
@@ -101,7 +103,7 @@ try {
   const [plan] = await send(path + '/shooting-plans')
   const detail = await send(path + '/shooting-plans/' + plan.id)
   assert.deepEqual(detail.structured_script.scenes[0].items[1].participation.p4.modes, ['mentioned'])
-  assert.equal(detail.production_objects.length, 7)
+  assert.equal(detail.production_objects.length, 9)
   assert.deepEqual(detail.production_objects.find(o => o.name === '护士').uses.map(u => u.scene_id), ['s1', 's1', 's2'])
   assert.deepEqual(detail.production_objects.find(o => o.name === '林渡').uses.map(u => u.item_id), ['i1', 'i2', 'i4', 'i5', 'i5', 'photo1', 'movie1', 'mirror1', 'mirror1'])
   const body = (await createdPlan).postDataJSON()
@@ -112,6 +114,14 @@ try {
     const result = await page.request.put(target, { data: { ...body, revision: plan.revision, add_object } })
     assert.equal(result.status(), 422)
   }
+  assert.deepEqual(await send(target), detail)
+  const review = page.getByRole('region', { name: '本场制作取舍' })
+  await button('第 1 场 · 核对制作取舍').click({ timeout: 3000 })
+  const pending = await review.innerText()
+  assert.match(pending, /林渡.*形象待定/)
+  assert.match(pending, /眼镜.*独立制作待定/)
+  assert.doesNotMatch(pending, /警队|护士|录音机/)
+  await button('退出核对').click()
   assert.deepEqual(await send(target), detail)
   await button('安排第 1 场 · 4 · #3 小林').click({ timeout: 3000 })
   await page.getByRole('textbox', { name: '本次位置' }).fill('窗下')
@@ -222,6 +232,78 @@ try {
   await page.getByRole('textbox', { name: '物主', exact: true }).fill('工程师')
   await button('保存用途').click()
   await objects(page).getByText(/物主 · 工程师/).waitFor({ timeout: 4000 })
+  await button('第 1 场 · 眼镜制作取舍').click({ timeout: 3000 })
+  const decide = page.getByRole('combobox', { name: '本次取舍' })
+  await decide.selectOption('exclude')
+  assert.match(await review.innerText(), /第 1 场 · 1.*眼镜跌碎/)
+  assert.match(await review.innerText(), /已有用途.*道具/)
+  await button('选用此方式').click()
+  await button('保存制作取舍').click()
+  await review.waitFor({ state: 'hidden', timeout: 3000 })
+  const excluded = await send(target)
+  const glasses = excluded.object_designs.find(row => row.object_id === 'prop:i1')
+  assert.equal(glasses.choice.method, 'exclude')
+  assert.equal(glasses.relations[0].owner, '工程师')
+  assert.deepEqual(excluded.structured_script, detail.structured_script)
+  const pendingButton = button('第 1 场 · 核对制作取舍')
+  await pendingButton.click()
+  await review.getByText(/本场可批量处理 2 · 茶杯.*铅笔/).waitFor({ timeout: 3000 })
+  assert.match(await review.innerText(), /须单独核对.*林渡/)
+  assert.doesNotMatch(await review.innerText(), /眼镜 · 独立制作待定/)
+  await decide.selectOption('background')
+  await button('预览批量取舍').click()
+  await button('取消试选').click()
+  await button('退出核对').click()
+  assert.deepEqual(await send(target), excluded)
+  await pendingButton.click()
+  assert.equal(await decide.inputValue(), 'independent')
+  assert.ok(await button('保存制作取舍').isDisabled())
+  await decide.selectOption('background')
+  await button('预览批量取舍').click()
+  const batchRequest = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/shooting-plans/' + plan.id))
+  await button('确认批量取舍').click()
+  await review.waitFor({ state: 'hidden', timeout: 3000 })
+  const batchBody = (await batchRequest).postDataJSON()
+  const batch = await send(target)
+  assert.deepEqual(batch.object_designs.filter(row => row.choice?.method === 'background').map(row => row.object_id),
+    ['prop:cup', 'prop:pen'])
+  assert.deepEqual(await send(target, batchBody, 'PUT'), batch)
+  for (const object_ids of [['prop:cup', 'prop:cup'], ['prop:cup', 'prop:i1'], ['prop:cup', 'missing'], ['prop:cup', 'participant:clone']]) {
+    const data = { ...batchBody, revision: batch.revision, object_decision: { ...batchBody.object_decision, object_ids } }
+    assert.equal((await page.request.put(target, { data })).status(), 422)
+  }
+  assert.deepEqual(await send(target), batch)
+  await pendingButton.click()
+  await review.getByRole('button', { name: '单独核对', exact: true }).first().click()
+  await decide.selectOption('exclude')
+  assert.match(await review.innerText(), /第 1 场 · 4.*转身.*窗下.*淋湿/)
+  await button('退出核对').click()
+  await button('第 1 场 · 林渡制作取舍').first().click()
+  await decide.selectOption('exclude')
+  assert.match(await review.innerText(), /第 1 场 · 2.*等等/)
+  assert.match(await review.innerText(), /对白.*等等/)
+  await button('退出核对').click()
+  for (const [name, method] of [['茶杯', 'part'], ['护士', 'other'], ['警员', 'defer']]) {
+    await button('第 1 场 · ' + name + '制作取舍').click()
+    await decide.selectOption(method)
+    if (method === 'part') await page.getByRole('combobox', { name: '所属对象' }).selectOption('location:s1')
+    if (method === 'defer') assert.match(await review.innerText(), /所属群体.*警队/)
+    await button('选用此方式').click()
+    await button('保存制作取舍').click()
+    await review.waitFor({ state: 'hidden', timeout: 3000 })
+  }
+  const decided = await send(target)
+  assert.deepEqual(decided.object_designs.find(row => row.object_id === 'prop:cup').choice,
+    { method: 'part', part_of: 'location:s1' })
+  assert.ok(!decided.object_designs.some(row => row.scene_id === 's2'))
+  assert.deepEqual(decided.structured_script, detail.structured_script)
+  for (const part_of of ['prop:cup', 'missing', 'manual:' + body.add_object.id]) {
+    const data = { ...batchBody, revision: decided.revision, object_decision: {
+      scene_id: 's1', object_ids: ['prop:cup'], choice: { method: 'part', part_of },
+    } }
+    assert.equal((await page.request.put(target, { data })).status(), 422)
+  }
+  assert.deepEqual(await send(target), decided)
   const next = await device({ viewport: { width: 375, height: 768 } })
   await next.goto(url)
   await next.getByRole('button', { name: plan.name, exact: true }).click()
@@ -238,6 +320,9 @@ try {
   assert.match(reopened, /镜中人.*单独制作.*说话人.*别走/)
   assert.match(reopened, /共 10 人.*单列 1 人.*其余 9 人.*背景.*警员/)
   assert.match(reopened, /所属群体.*警队/)
+  for (const value of ['本方案不出镜', '其他对象的一部分 · 诊室', '作为背景', '其他方式', '暂缓']) {
+    assert.ok(reopened.includes('人工选择 · ' + value), value)
+  }
   assert.match(reopened, /造型组成.*道具/)
   assert.match(reopened, /物主 · 工程师.*转交者 · 林渡.*当时持有人 · 林渡.*使用者 · 林渡.*未接住 · 阿旧/)
   assert.doesNotMatch(reopened, /接收者 · 阿旧/)

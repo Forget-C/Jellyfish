@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ManualObject } from './ManualObject';
+import type { ObjectDecision } from './ObjectDecision';
 import type { ObjectDesign } from './ObjectDesign';
 import type { ParticipantArrangement } from './ParticipantArrangement';
 import type { PlanDirection } from './PlanDirection';
@@ -20,6 +21,7 @@ export type PlanSave = {
      * 整体替换本方案要求，省略或 null 保留原值
      */
     requirements?: (PlanRequirements | null);
+    object_decision?: (ObjectDecision | null);
     object_design?: (ObjectDesign | null);
     arrangement?: (ParticipantArrangement | null);
     add_object?: (ManualObject | null);
