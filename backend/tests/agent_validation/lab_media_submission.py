@@ -96,3 +96,46 @@ async def test_chat_recovers_accepted_media_after_missing_tool_reply(lab, local_
     result = json.loads(receipts[-1]['request']['messages'][-1]['content'])
     assert result['task_id'] == task_id and result['status'] == 'queued'
     assert (await state(client, url, body))['layers']['operation']['settled']['tools'] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_submitted_video_can_be_found_by_its_authorized_frame(lab, local_agent):
+    from tests.agent_validation.lab_frames import frame
+    from tests.agent_validation.lab_tool_calls import read
+
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    file_id, _ = await frame(client, endpoint)
+    cases.extend([(tool('generate_video', prompt='rain', first_frame_id=file_id, seconds=4, submit_only=True),
+                   'tool_calls'), ('受理', 'stop')])
+    body = {'request_id': 'film', 'text': '/videogen 首帧，只提交', 'file_ids': [file_id]}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    await wait_for_chat_event(client, url, 'film', 'turn.completed')
+    original = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+    ref = {'turn_id': 'film', 'tool_call_id': 'rain-one', 'file_id': file_id}
+    task_id = original['task_id']
+    assert (await client.post('/api/v1/film/tasks/' + task_id + '/cancel', json={})).is_success
+    cases.extend([(read('find', file_id=file_id), 'tool_calls'), (read('then', **ref), 'tool_calls'),
+                  (read('now', view='current', **ref), 'tool_calls'), ('已取消', 'stop')])
+    body = {'request_id': 'lookup', 'text': '按首帧核对原回执和任务状态'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    await wait_for_chat_event(client, url, 'lookup', 'turn.completed')
+    index, old, now = [json.loads(r['request']['messages'][-1]['content']) for r in receipts[-3:]]
+    assert index['results'] == [{**ref, 'task_id': task_id, 'tool': 'generate_video'}]
+    assert json.loads(old['content']) == original and original['status'] == 'queued'
+    assert json.loads(now['content'])['status'] == 'cancelled'
+    assert (await state(client, url, body))['layers']['operation']['settled']['tools'] == 3
+
+    # 收到查询指令后撤销资格，工具不得再把回执交给下一次主请求。
+    def revoke(_):
+        local_agent[0].valid = False
+        return read('blocked', **ref)
+
+    cases.extend([(revoke, 'tool_calls'), ('误送', 'stop')])
+    body = {'request_id': 'denied', 'text': '再查一次原回执'}
+    before = len(receipts)
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    await local_agent[0].restore_for_replay()
+    await wait_for_chat_event(client, url, 'denied', 'turn.failed')
+    assert len(receipts) == before + 1
