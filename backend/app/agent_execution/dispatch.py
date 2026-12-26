@@ -30,6 +30,6 @@ def check_dispatch(
         action = "verify_response" if eligible is True and basis_current is True else "recheck"
     elif status == "unsent":
         action = "reapply"
-    elif status in ("sent", "partial", "unknown") and can_lookup is True:
+    elif record.pending and can_lookup is True:
         action = "lookup"
     return DispatchDecision(action, status, ref.scope)

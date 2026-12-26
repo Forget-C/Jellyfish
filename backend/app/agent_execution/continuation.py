@@ -1,6 +1,7 @@
 """只决定工作归属与待核步骤，不签发外发或写入许可。"""
 
 from dataclasses import dataclass, replace
+from typing import Literal
 
 from .admission import ExecutionContext, ExecutionDecision, admit
 from .basis import AdoptionReceipt, BasisCheck
@@ -24,13 +25,15 @@ class Continuation:
 
 
 def continue_work(
-    intent: str, point: ExecutionCheckpoint, operation: Operation,
+    intent: Literal["refresh", "double_click", "resubmit", "lookup", "resume",
+                    "retry", "revise", "reanalyze"],
+    point: ExecutionCheckpoint, operation: Operation,
     eligibility: Eligibility, basis: BasisCheck, *, target: ExecutionContext | None = None,
     authorized_intent: str | None = None,
 ) -> Continuation:
     """point.accepted 可为原受理或已冻结的结束决定。
 
-    authorized_intent 仅由宿主提供已获准且查重后的独立意图，禁止使用请求编号。
+    authorized_intent 是宿主核实、获准且查重后的独立意图标识，禁止使用请求编号。
     新操作沿用基础限额，不复制旧消耗和追加。
     """
     old = point.accepted
@@ -42,29 +45,59 @@ def continue_work(
     result = Continuation(point, operation, old, history, completed)
     if intent in ("refresh", "double_click", "resubmit", "lookup"):
         return replace(result, decision=replace(old, action="lookup", reason="original_submission"))
+    if point.ledger.source == latest.source:
+        operation = operation.apply(old, point.ledger)
+        latest = operation.ledger(old)
+        result = replace(result, operation=operation)
+    elif _conflicting_calls(point, latest):
+        return replace(result, decision=replace(old, action="verify", reason="ledger_conflict"))
     # 原检查点可能早于其他载体的未决调用或原调用的最新回执。
     uncertain = {k: r for ledger in operation.carriers.values() for k, r in ledger.calls.items()
-                 if r.status in ("unknown", "sent", "partial")}
-    calls = point.ledger.calls | latest.calls | uncertain
+                 if r.pending}
+    calls = latest.calls | uncertain
     point = replace(point, ledger=replace(latest, calls=calls), exploration=history)
     if intent == "resume":
         if old.action == "finish":
             return replace(result, decision=replace(old, action="stop", reason="terminal"))
         return _recover(result, point, eligibility, basis)
+    return _continue_as_new(result, point, eligibility, basis, intent, target, authorized_intent)
+
+
+def _conflicting_calls(point, latest):
+    """操作已更新时，拒绝丢弃检查点尚未写回的调用，已核清的迟到回执优先。"""
+    source = point.ledger.source
+    original = source[0].ledger(point.accepted).calls if source else {}
+    for key, record in point.ledger.calls.items():
+        current = latest.calls.get(key)
+        if not current or record.ref != current.ref:
+            return True
+        if current == original.get(key) and record != current:
+            return True
+    return False
+
+
+def _continue_as_new(result, point, eligibility, basis, intent, target, authorized_intent):
+    old = result.original.accepted
     if intent not in ("retry", "revise", "reanalyze") or not target:
         return replace(result, decision=replace(old, action="reject", reason="invalid_intent"))
     work = _new_work(result, target, intent, authorized_intent)
     checked = check_eligibility(work, "start_task", eligibility)
     if checked.action != "continue":
         return replace(result, decision=checked)
-    return _link(result, replace(point, accepted=work, completed=completed), eligibility, basis,
+    return _link(result, replace(point, accepted=work, completed=result.completed), eligibility, basis,
                  authorized_intent if intent == "reanalyze" else None)
 
 
 def _new_work(result, target, intent, authorized_intent):
     old = result.original.accepted
     operation = result.operation
-    work = admit(target, old.policy)
+    # 新载体使用原有硬限制和单次能力。累计与批准按原归属保留，原计划仍在原载体保护。
+    source = operation.ledger(old).budget
+    layers = {name: replace(layer, settled={}, reserved={}, increments={})
+              for name, layer in source.layers.items()}
+    if intent != "reanalyze":
+        layers["operation"] = operation.total
+    work = admit(target, old.policy, budget=replace(source, layers=layers, plan={}, other_planned={}))
     if work.action != "request":
         return work
     independent = intent == "reanalyze"

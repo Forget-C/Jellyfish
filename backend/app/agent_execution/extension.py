@@ -44,14 +44,12 @@ def extend_budget(
         key = approval.resource
         increments = layer.increments | {key: layer.increments.get(key, 0) + approval.amount}
         updated = replace(layer, increments=increments)
-        operation = replace(operation, approvals=operation.approvals | {approval.approval_id: approval})
         if scope == "operation":
             operation = replace(operation, total=updated)
         else:
             layers = ledger.budget.layers | {"task": updated}
-            del layers["operation"]
-            local = replace(ledger, budget=replace(ledger.budget, layers=layers))
-            operation = replace(operation, carriers=operation.carriers | {approval.carrier: local})
+            operation = operation.apply(work, replace(ledger, budget=replace(ledger.budget, layers=layers)))
+        operation = replace(operation, approvals=operation.approvals | {approval.approval_id: approval})
     capacity = check_budget(operation.ledger(work).budget, required, step=step)
     return ExtensionResult(reason, operation, work, capacity)
 
@@ -60,8 +58,9 @@ def _review(operation, work, approval, layer):
     if approval.verified is not True or approval.approved is not True or approval.current is not True:
         return "unapproved"
     key = approval.resource
+    valid_amount = isinstance(approval.amount, int) and not isinstance(approval.amount, bool)
     if (not isinstance(approval.approval_id, str) or not approval.approval_id.strip()
-            or not isinstance(key, str) or type(approval.amount) is not int or approval.amount <= 0):
+            or not isinstance(key, str) or not valid_amount or approval.amount <= 0):
         return "invalid_approval"
     previous = operation.approvals.get(approval.approval_id)
     if previous:
@@ -71,6 +70,11 @@ def _review(operation, work, approval, layer):
         return "wrong_scope"
     if key not in layer.limits or key not in layer.extendable:
         return "fixed_resource"
+    return _check_limits(work, approval, layer)
+
+
+def _check_limits(work, approval, layer):
+    key = approval.resource
     proposed = layer.limits[key] + layer.increments.get(key, 0) + approval.amount
     if proposed > layer.hard.get(key, proposed):
         return "hard_limit"

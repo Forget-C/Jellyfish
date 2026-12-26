@@ -48,6 +48,7 @@ class ExecutionBudget:
     layers: dict[str, BudgetLayer]
     model: dict[str, int] = field(default_factory=dict)
     plan: dict[str, NecessaryStep] = field(default_factory=dict)
+    other_planned: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,7 @@ def _validate_units(values: dict[str, int]) -> None:
 def _validate_request(budget: ExecutionBudget, required: dict[str, int]) -> None:
     _validate_units(required)
     _validate_units(budget.model)
+    _validate_units(budget.other_planned)
     if "model" in budget.layers:
         raise ValueError("模型能力仅按单次核对")
     for scope in ("task", "operation"):
@@ -137,19 +139,32 @@ def check_budget(
         raise ValueError("申请须覆盖对应必要步骤的最低需求")
     if step is not None and budget.plan[step].dependencies:
         return BudgetDecision("dependency", {}, budget)
-    protected_names = _protected_steps(budget.plan, step)
+    planned, peak = _plan_requirements(budget.plan, step, required)
+    return _check_layers(budget, required, planned, peak)
+
+
+def _plan_requirements(plan, step, required):
+    """累计层按总量保护，模型只需容纳最大的单次调用。"""
+    protected_names = _protected_steps(plan, step)
     planned = {}
     peak = required.copy()
-    for name, item in budget.plan.items():
+    for name, item in plan.items():
         if name not in protected_names:
             continue
         for key, amount in item.minimum.items():
             peak[key] = max(peak.get(key, 0), amount)
             planned[key] = planned.get(key, 0) + amount
+    return planned, peak
+
+
+def _check_layers(budget, required, planned, peak):
     checks = {}
     for scope, layer in (budget.layers | {"model": BudgetLayer(budget.model)}).items():
         limits = layer.effective_limits()
         protected = {} if scope == "model" else planned
+        if scope == "operation":
+            protected = {key: planned.get(key, 0) + budget.other_planned.get(key, 0)
+                         for key in planned.keys() | budget.other_planned.keys()}
         needs = {key: required.get(key, 0) + protected.get(key, 0)
                  for key in (required.keys() | protected.keys()) & limits.keys()}
         if scope == "model":

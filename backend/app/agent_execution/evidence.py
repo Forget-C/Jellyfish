@@ -98,6 +98,6 @@ class ExecutionProgress:
                     accepted.add(replace(finding, search=None))
         facts = self.facts | accepted
         pending = self.unresolved | {f.problem for f in active}
-        solved = {f.problem for f in facts if f.kind == "resolved"}
+        solved = {f.problem for f in accepted if f.kind == "resolved"}
         neutral = frozenset(f.problem for f in feedback.findings) - {f.problem for f in active}
         return ExecutionProgress(facts, facts - self.facts, pending - solved, neutral, self.answers)

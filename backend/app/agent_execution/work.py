@@ -13,13 +13,17 @@ from .tokens import TokenRequest
 
 @dataclass(frozen=True)
 class WorkRequest:
-    """工具由业务声明可提交候选、独立生效、可接续证据或仅供下一轮推理。"""
+    """工具由业务声明可提交候选、独立生效、可接续证据或仅供下一轮推理。
+
+    step 只定位必要计划份额。exploration_step 单独定位探索，未指定问题或步骤时沿用当前步骤。
+    """
 
     ref: CallRef
     step: str | None = None
     tokens: TokenRequest | None = None
     correction: Correction | None = None
     tool_value: Literal["candidate", "effect", "evidence", "inference"] | None = None
+    exploration_step: str | None = None
 
 
 @dataclass(frozen=True)

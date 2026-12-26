@@ -1,11 +1,14 @@
 """在同一预算内按实际调用身份匹配预占和回执。"""
 
 from dataclasses import dataclass, field, replace
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from .corrections import Correction
 from .tokens import TokenRequest, TokenUsage
 from .budget import BudgetDecision, ExecutionBudget, reserve_budget
+
+if TYPE_CHECKING:
+    from .operations import Carrier, Operation
 
 
 @dataclass(frozen=True)
@@ -35,6 +38,11 @@ class CallRecord:
     settled: dict[str, int] = field(default_factory=dict)
     correction: Correction | None = None
 
+    @property
+    def pending(self) -> bool:
+        """已有外发或无法排除外发，仍未取得确定的完整结果。"""
+        return self.status in ("unknown", "sent", "partial")
+
 
 @dataclass(frozen=True)
 class CallLedger:
@@ -44,6 +52,13 @@ class CallLedger:
     calls: dict[str, CallRecord] = field(default_factory=dict)
     rounds: dict[str, Correction] = field(default_factory=dict)
     active: tuple[tuple[int, int], ...] = ()
+    source: tuple["Operation", "Carrier"] | None = field(default=None, repr=False)
+
+    def local(self) -> "CallLedger":
+        """载体只保存自身事实。共享层和其他载体计划每次从最新操作重新取得。"""
+        layers = self.budget.layers.copy()
+        layers.pop("operation")
+        return replace(self, budget=replace(self.budget, layers=layers, other_planned={}), source=None)
 
 
 @dataclass(frozen=True)
@@ -101,10 +116,12 @@ def record_call(
     if event in unmetered or (event == "blocked" and not record):
         return CallDecision("unmetered", ledger)
     if event == "reserve" and not record:
+        if ledger.source and ref.call_id in ledger.source[0].owners:
+            return CallDecision("wrong_carrier", ledger)
         decision = _reserve(ledger, ref, approved, tokens, step, correction)
-        if decision.reason == "reserved" and _duplicate_risk(ledger, ref, accepted_risks):
-            return CallDecision("duplicate_risk", ledger)
-        return decision
+        return (CallDecision("duplicate_risk", ledger)
+                if decision.reason == "reserved" and _duplicate_risk(ledger, ref, accepted_risks)
+                else decision)
     if not record or record.ref != ref:
         return CallDecision("unmatched", ledger)
     decision = _receipt(ledger, record, event)
@@ -117,9 +134,14 @@ def _duplicate_risk(ledger, ref, accepted):
     """按业务给出的重复风险范围核对。未标范围时不能推断与已标范围独立。"""
     if ref.kind != "model":
         return False
-    for record in ledger.calls.values():
+    records = ledger.calls.values()
+    if ledger.source:
+        operation, carrier = ledger.source
+        records = (*records, *(r for key, local in operation.carriers.items() if key != carrier
+                               for r in local.calls.values()))
+    for record in records:
         old = record.ref
-        if old.kind != "model" or record.status not in ("unknown", "sent", "partial"):
+        if old.kind != "model" or not record.pending:
             continue
         if old.scope and ref.scope and old.scope.isdisjoint(ref.scope):
             continue

@@ -55,7 +55,7 @@ def _original_call(point, decision):
     # 只要风险范围相交就先核实。已保存响应由业务标注是否仍待验。
     uncertain = {
         record.ref for record in point.ledger.calls.values()
-        if record.status in ("unknown", "sent", "partial")
+        if record.pending
     }
     responses = point.pending_responses
     if responses is None:

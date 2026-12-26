@@ -185,3 +185,41 @@ def test_late_tokens_settle_only_original_task_and_delegated_quota():
     assert op.ledger(second).budget.layers["task"].reserved == op.total.reserved
     assert op.ledger(second).budget.layers["task"].settled == {}
     assert op.quotas[(("task", "one"), child.path)].settled == {"input": 7000}
+
+
+def test_another_carrier_cannot_spend_required_review():
+    op = operation(2)
+    plan = {"review": ae.NecessaryStep({"requests": 1}, kind="review")}
+    budget = ae.ExecutionBudget({"task": ae.BudgetLayer({"requests": 2}), "operation": op.total}, plan=plan)
+    first = ae.admit(TASK, ae.ExecutionPolicy(2, 2, 0), budget=budget)
+    ref = ae.CallRef("first", "batch", "model", frozenset({"a"}))
+    op = reserve(op, first, ref).operation
+    other = work(replace(TASK, carrier_id="2"))
+    second = replace(ref, call_id="second", scope=frozenset({"b"}))
+    blocked = reserve(op, other, second)
+    assert blocked.reason != "reserved" and blocked.operation == op
+    assert ae.check_budget(op.ledger(other).budget, {"requests": 1}).checks["operation", "requests"].planned == 1
+    review = reserve(op, first, second, step="review")
+    assert review.reason == "reserved" and review.operation.total.reserved == {"requests": 2}
+    assert not review.operation.ledger(first).budget.plan
+
+
+def test_register_and_release_plan_before_a_call_preserves_other_carrier():
+    op = operation(2)
+    task = work(TASK)
+    source = op.ledger(task)
+    plan = {"review": ae.NecessaryStep({"requests": 1}, kind="review")}
+    planned = replace(source, budget=ae.plan_budget(source.budget, plan).budget)
+    task = ae.admit(TASK, task.policy, budget=planned.budget)
+    op = op.apply(task, op.ledger(task))
+    turn = work(TURN)
+    assert ae.check_budget(op.ledger(turn).budget, {"requests": 2}).reason == "protected"
+    current = op.ledger(task)
+    ref = ae.CallRef("turn", "1", "model", SCOPE)
+    op = reserve(op, turn, ref).operation
+    with pytest.raises(ValueError):
+        op.apply(task, replace(current, budget=ae.plan_budget(current.budget, {}).budget))
+    latest = op.ledger(task)
+    released = op.apply(task, replace(latest, budget=ae.plan_budget(latest.budget, {}).budget))
+    assert released.total.reserved == {"requests": 1}
+    assert ae.check_budget(released.ledger(turn).budget, {"requests": 1}).reason == "allow"

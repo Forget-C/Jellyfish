@@ -56,6 +56,8 @@ class Exploration:
     history: dict[Problem | str, tuple[Judgment, ...]] = field(default_factory=dict)
     stopped: dict[Problem | str, str] = field(default_factory=dict)
 
+    current_step: str | None = None
+
     def __post_init__(self):
         if any(not isinstance(n, int) or isinstance(n, bool) or n <= 0 for n in self.limits.values()):
             raise ValueError("探索轮数上限须为正整数")
@@ -113,7 +115,7 @@ class Exploration:
             if misses[scope] >= self.limits.get(scope, 2):
                 stopped[scope] = "no_progress"
         return replace(self, progress=progress, reasons={k: frozenset(v) for k, v in reasons.items()},
-                       misses=misses, stopped=stopped, history=history, pending=pending)
+                       current_step=step, misses=misses, stopped=stopped, history=history, pending=pending)
 
     def reassess(
         self, finding: Finding, *, authorized: bool, within_limits: bool, terminal: bool,

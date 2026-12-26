@@ -25,6 +25,13 @@ class ControlResult(WorkDecision):
 
 
 @dataclass(frozen=True)
+class _Review:
+    accepted: ExecutionDecision
+    current: ExecutionDecision
+    verified: ExecutionDecision
+
+
+@dataclass(frozen=True)
 class ExecutionRules:
     """宿主以原受理及同载体最新账本构造，仅采用返回的新账本。"""
 
@@ -76,23 +83,29 @@ class ExecutionRules:
         review = verify(accepted, feedback)
         if review.action == "reject" or (review.outcome and review.outcome.goal_met):
             return result(review)
-        return self._next(accepted, current, review, history, eligibility, basis,
-                          work, question, problem, alternative, evidence)
+        state = _Review(accepted=replace(accepted, progress=review.progress),
+                        current=replace(current, progress=review.progress), verified=review)
+        return self._next(
+            state, history=history,
+            eligibility=eligibility, basis=basis, work=work, question=question,
+            problem=problem, alternative=alternative, evidence=evidence,
+        )
 
-    def _next(self, accepted, current, review, history, eligibility, basis,
+    def _next(self, state: _Review, *, history, eligibility, basis,
               work, question, problem, alternative, evidence):
-        history = replace(history, progress=review.progress)
+        review = state.verified
+        pending = history.pending.union(f for f in review.progress.gains if f.problem in history.stopped)
+        history = replace(history, progress=review.progress, pending=pending)
 
         def result(decision, condition=None):
             return ControlResult(decision, self.ledger, history, condition)
 
-        current = replace(current, progress=review.progress)
-        accepted = replace(accepted, progress=review.progress)
+        current = state.current
         if question:
             if problem and question.problem != problem:
                 return result(replace(current, action="stop", reason="invalid_question"))
             problem = question.problem
-            human = check_human(accepted, eligibility, basis, question)
+            human = check_human(state.accepted, eligibility, basis, question)
             ending = work is None and human.decision.action == "stop"
             if not ending and human.decision.action != "continue":
                 condition = question.condition if human.decision.action == "wait" else None
@@ -101,19 +114,30 @@ class ExecutionRules:
             if review.outcome is None:
                 review = replace(current, action="verify", reason="review_goal")
             return result(review)
-        reason = _restriction(current, review, work, problem)
-        if reason:
-            return result(replace(current, action="stop", reason=reason))
+        return self._apply_work(
+            state, history=history,
+            eligibility=eligibility, basis=basis, work=work, problem=problem,
+            alternative=alternative, evidence=evidence,
+        )
+
+    def _apply_work(self, state: _Review, *, history, eligibility, basis, work, problem,
+                    alternative, evidence):
+        current = state.current
+        reason = _restriction(current, state.verified, work, problem)
         proposed = history
-        if evidence and problem and evidence.problem == problem:
-            proposed = proposed.reassess(evidence, authorized=True, within_limits=True, terminal=False)
-        reason = _stopped(proposed, current.scope, problem, work.step, alternative)
+        if not reason and evidence and problem and evidence.problem == problem:
+            proposed = history.reassess(evidence, authorized=True, within_limits=True, terminal=False)
+            reason = _problem_restriction(proposed.progress, current.scope, problem)
+            if reason:
+                history = replace(history, progress=proposed.progress)
+        reason = reason or _stopped(proposed, current.scope, problem, work.exploration_step, alternative)
         if reason:
-            return result(replace(current, action="stop", reason=reason))
-        return self._reserve(accepted, eligibility, basis, work, history, proposed)
+            stopped = replace(current, action="stop", reason=reason, progress=history.progress)
+            return ControlResult(stopped, self.ledger, history)
+        return self._reserve(state.accepted, eligibility, basis, work, history, proposed)
 
     def _reserve(self, accepted, eligibility, basis, work, history, proposed):
-        if work.ref.kind == "model":
+        if work.ref.kind == "model" or work.tool_value == "inference":
             model = check_basis(accepted, "dispatch", eligibility, basis).decision
             if model.action != "continue":
                 return ControlResult(model, self.ledger, history)
@@ -127,7 +151,7 @@ class ExecutionRules:
         for record in sorted(self.ledger.calls.values(), key=lambda r: r.ref.call_id):
             if record.ref.scope and record.ref.scope.isdisjoint(scope):
                 continue
-            if record.status in ("reserved", "sent", "unknown", "partial"):
+            if record.status == "reserved" or record.pending:
                 return record.status
             if record.status in ("success", "saved", "executed") and record.ref not in reviewed:
                 return "received"
@@ -165,6 +189,8 @@ def _problem_restriction(progress, scope, problem):
 
 
 def _stopped(history, scope, problem, step, alternative):
+    if step is None and not problem:
+        step = history.current_step
     reasons = set()
     for key in history.stopped.keys() | history.misses.keys():
         if isinstance(key, Problem):

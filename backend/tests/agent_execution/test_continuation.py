@@ -165,3 +165,81 @@ def test_linked_admission_passes_history_to_next_application():
                             work=request, problem=ISSUE, alternative=True).decision
     assert (decision.action, decision.reason) == ("stop", "no_progress")
     assert ae.continue_work("refresh", point, op, CURRENT, BASIS).accepted is None
+
+
+def test_read_only_delegate_cannot_dispatch_as_read():
+    point, op = start()
+    work = point.accepted
+    main = ae.Assignment.main(work, "main", frozenset(), actions={"read", "dispatch"})
+    child = main.delegate("reader", actions={"read"})
+    result = op.record(work, ae.CallRef("read", "owner", "model", A), "reserve",
+                       action="read", eligibility=replace(CURRENT, scope=A), assignment=child)
+    assert result.reason == "action_denied" and result.operation == op
+
+
+@pytest.mark.parametrize("intent,target", [("retry", NEXT), ("revise", replace(NEXT, basis="v2"))])
+def test_linked_work_keeps_task_and_model_constraints(intent, target):
+    task = ae.BudgetLayer({"requests": 2, "seconds": 30, "input": 80, "output": 80})
+    total = ae.BudgetLayer({"requests": 5, "seconds": 60, "input": 100, "output": 100})
+    budget = ae.ExecutionBudget({"task": task, "operation": total}, model={"input": 40, "output": 40})
+    accepted = ae.admit(OLD, ae.ExecutionPolicy(3, 1, 1), budget=budget)
+    op = ae.Operation(ae.operation_key(OLD, "首轮"), "op", total)
+    point = finish(ae.ExecutionCheckpoint(accepted, op.ledger(accepted)))
+    linked = ae.continue_work(intent, point, op, CURRENT, BASIS, target=target)
+    ledger = linked.operation.ledger(linked.accepted)
+    assert ledger.budget.layers["task"].limits == task.limits and ledger.budget.model == budget.model
+    ref = ae.CallRef("linked", "owner", "model", B)
+    tokens = ae.TokenRequest(41, 0, 0, 0, 0, 0, 0, 10)
+    assert ae.record_call(ledger, ref, "reserve", approved=True, tokens=tokens).reason == "exhausted"
+    allowed = replace(tokens, instructions=40)
+    assert ae.record_call(ledger, ref, "reserve", approved=True, tokens=allowed).reason == "reserved"
+
+
+def test_rules_checkpoint_keeps_unknown_across_carriers_and_late_settlement():
+    accepted = ae.admit(OLD, ae.ExecutionPolicy(3, 1, 1))
+    op = ae.Operation(ae.operation_key(OLD, "首轮"), "op", ae.BudgetLayer({"requests": 2}))
+    rules = ae.ExecutionRules(accepted, op.ledger(accepted))
+    ref = ae.CallRef("first", "owner", "model", B)
+    basis = replace(BASIS, model=ae.ModelCheck("m", "m", True))
+    current = replace(CURRENT, scope=B)
+    result = rules.decide(current, basis, ae.ExecutionFeedback(frozenset()), work=ae.WorkRequest(ref))
+    unknown = replace(rules, ledger=result.ledger).receipt(ref, "unknown")
+    point = ae.ExecutionCheckpoint(accepted, unknown.ledger)
+    held = ae.continue_work("resume", point, op, current, basis)
+    assert held.decision.reason == "unknown"
+    resumed = ae.continue_work("resume", point, op, replace(CURRENT, scope=A), basis)
+    assert resumed.decision.action == "continue"
+    assert resumed.operation.ledger(resumed.accepted).calls["first"].status == "unknown"
+    assert resumed.operation == held.operation == op.apply(accepted, unknown.ledger)
+    other = ae.admit(NEXT, accepted.policy)
+    second = replace(ref, call_id="second", scope=A)
+    next_rules = ae.ExecutionRules(other, resumed.operation.ledger(other))
+    duplicate = next_rules.decide(current, basis, ae.ExecutionFeedback(A),
+                                  work=ae.WorkRequest(replace(ref, call_id="repeat")))
+    assert duplicate.decision.action != "continue"
+    safe = next_rules.decide(replace(CURRENT, scope=A), basis, ae.ExecutionFeedback(B),
+                             work=ae.WorkRequest(second))
+    updated = resumed.operation.apply(other, safe.ledger)
+    assert updated.total.reserved == {"requests": 2}
+    late = updated.record(accepted, ref, "late").operation
+    assert late.total.reserved == {"requests": 1} and late.total.settled == {"requests": 1}
+    with pytest.raises(ValueError):
+        late.apply(accepted, unknown.ledger)
+    latest = ae.continue_work("resume", point, late, current, basis)
+    assert latest.operation == late and latest.decision.action == "continue"
+
+
+def test_stale_checkpoint_cannot_drop_uncommitted_unknown_or_spend_new_grant():
+    accepted = ae.admit(OLD, ae.ExecutionPolicy(3, 1, 1))
+    layer = ae.BudgetLayer({"requests": 2}, extendable=frozenset({"requests"}))
+    op = ae.Operation(ae.operation_key(OLD, "首轮"), "op", layer)
+    ref = ae.CallRef("new", "owner", "model", A)
+    reserved = op.record(accepted, ref, "reserve", assignment=ae.Assignment.main(accepted, "x", frozenset()),
+                         eligibility=replace(CURRENT, scope=A)).operation
+    unknown = ae.ExecutionRules(accepted, reserved.ledger(accepted)).receipt(ref, "unknown")
+    grant = ae.BudgetApproval("more", "op", None, "requests", 1, True, True, True)
+    updated = ae.extend_budget(reserved, accepted, grant, {"requests": 1}).operation
+    point = ae.ExecutionCheckpoint(accepted, unknown.ledger)
+    result = ae.continue_work("resume", point, updated, CURRENT, BASIS)
+    assert result.operation == updated and result.decision.action == "verify"
+    assert result.decision.reason == "ledger_conflict"

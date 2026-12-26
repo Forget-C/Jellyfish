@@ -75,7 +75,31 @@ class Operation:
                               corrections=policy.corrections)
                 local = CallLedger(ExecutionBudget({"task": BudgetLayer(limits)}))
         layers = local.budget.layers | {"operation": self.total}
-        return replace(local, budget=replace(local.budget, layers=layers))
+        other_planned = {}
+        for carrier, ledger in self.carriers.items():
+            if carrier == (context.carrier, context.carrier_id):
+                continue
+            for item in ledger.budget.plan.values():
+                for key, amount in item.minimum.items():
+                    other_planned[key] = other_planned.get(key, 0) + amount
+        budget = replace(local.budget, layers=layers, other_planned=other_planned)
+        return replace(local, budget=budget, source=(self, (context.carrier, context.carrier_id)))
+
+    def apply(self, work: ExecutionDecision, ledger: CallLedger) -> "Operation":
+        """写回本操作最新快照派生的宿主规则结果。委派调用仍按原分工通过 record 核算。"""
+        current = self.ledger(work)
+        if ledger.source != current.source:
+            raise ValueError("账本归属不匹配或操作已有更新")
+        carrier = work.context.carrier, work.context.carrier_id
+        if ledger == current and (carrier in self.carriers or not ledger.budget.plan):
+            return self
+        for key, record in current.calls.items():
+            assignment = self.assignments.get(key)
+            if assignment and assignment.bounds and ledger.calls.get(key) != record:
+                raise ValueError("委派回执须按原分工核算")
+        owners = self.owners | dict.fromkeys(ledger.calls, carrier)
+        return replace(self, total=ledger.budget.layers["operation"], owners=owners,
+                       carriers=self.carriers | {carrier: ledger.local()})
 
     def record_time(self, work: ExecutionDecision, *activities: Activity) -> "Operation":
         """仅结算本载体新增的活跃时间，不改变已发生的其他消耗。"""
@@ -91,10 +115,7 @@ class Operation:
                 raise ValueError("计时须有任务及操作时间上限")
             settled = layer.settled | {"seconds": layer.settled.get("seconds", 0) + delta}
             layers[name] = replace(layer, settled=settled)
-        total = layers.pop("operation")
-        local = replace(ledger, active=active, budget=replace(ledger.budget, layers=layers))
-        carrier = work.context.carrier, work.context.carrier_id
-        return replace(self, total=total, carriers=self.carriers | {carrier: local})
+        return self.apply(work, replace(ledger, active=active, budget=replace(ledger.budget, layers=layers)))
 
     def record(
         self, work: ExecutionDecision, ref: CallRef, event: str, *,
@@ -111,15 +132,12 @@ class Operation:
             reason = _restriction(work, ref, eligibility, assignment, tool, action, dependencies)
             if reason:
                 return OperationResult(reason, self, work)
-        assignment = self.assignments.get(ref.call_id, assignment)
+        if event != "reserve":
+            assignment = self.assignments.get(ref.call_id)
         ledger = self.ledger(work)
         if not assignment:
-            return OperationResult("unmatched", self, work)
-        # 只在原子申请内合看其他载体的未决风险，不让它们进入本地回执或修正历史。
-        if event == "reserve":
-            calls = {k: v for item in self.carriers.values() for k, v in item.calls.items()
-                     if v.ref.kind == "model" and v.status in ("sent", "unknown", "partial")}
-            ledger = replace(ledger, calls=calls | ledger.calls)
+            result = record_call(ledger, ref, event, **facts)
+            return OperationResult(result.reason, self.apply(work, result.ledger), work)
         layers = ledger.budget.layers.copy()
         paths = {}
         for depth, limits in enumerate(assignment.bounds, 2):
@@ -140,8 +158,8 @@ class Operation:
         layers = result.ledger.budget.layers.copy()
         total = layers.pop("operation")
         quotas = self.quotas | {key: layers.pop(name) for name, key in paths.items()}
-        local = replace(result.ledger, budget=replace(result.ledger.budget, layers=layers),
-                        calls={k: v for k, v in result.ledger.calls.items() if owners[k] == carrier})
+        local = result.ledger.local()
+        local = replace(local, budget=replace(local.budget, layers=layers))
         updated = replace(self, total=total, owners=owners, carriers=self.carriers | {carrier: local},
                           quotas=quotas, assignments=self.assignments | {ref.call_id: assignment})
         return OperationResult(result.reason, updated, work)
@@ -152,7 +170,7 @@ def _restriction(work, ref, eligibility, assignment, tool, action, dependencies)
         return "terminal"
     if eligibility is None or eligibility.scope != ref.scope:
         return "unverified_scope"
-    if assignment and action not in assignment.actions:
+    if (ref.kind == "model" and action != "dispatch") or (assignment and action not in assignment.actions):
         return "action_denied"
     checked = check_eligibility(work, action, eligibility)
     if checked.action != "continue":

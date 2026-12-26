@@ -161,3 +161,57 @@ def test_revoked_late_response_only_settles_usage():
     result = rules.decide(revoked, BASIS, ae.ExecutionFeedback(VERIFIED | PENDING))
     assert (result.decision.action, result.decision.reason) == ("stop", "access_denied")
     assert result.decision.outcome is None and result.exploration == reserved.exploration
+
+
+def test_same_location_regression_blocks_completion():
+    local = ae.ExecutionFeedback(VERIFIED, local=True, findings=(ae.Finding(FIRST, "resolved"),))
+    accepted = ae.verify(original().accepted, local)
+    result = ae.verify(accepted, ae.ExecutionFeedback(VERIFIED | PENDING, findings=ORIGINAL.findings[:1]))
+    assert result.progress.unresolved == {FIRST}
+    assert result.outcome.pending == CURRENT.scope and not result.outcome.goal_met
+
+
+def test_reassessment_cannot_redo_effective_decision():
+    rules = replace(original(), exploration=stalled())
+    fact = ae.Finding(FIRST, "effective_decision", "answer:a")
+    result = rules.decide(CURRENT, BASIS, ORIGINAL, work=LOOKUP, problem=FIRST, evidence=fact)
+    assert result.decision.reason == "decision_protected" and result.ledger == rules.ledger
+    assert fact in result.exploration.progress.facts
+
+
+def test_feedback_allows_new_counterevidence_once():
+    rules = replace(original(), exploration=stalled())
+    fact = ae.Finding(FIRST, "counterevidence", "ref")
+    feedback = replace(ORIGINAL, findings=(*ORIGINAL.findings, fact))
+    result = rules.decide(CURRENT, BASIS, feedback, work=LOOKUP, problem=FIRST, evidence=fact)
+    assert result.decision.reason == "reserved"
+    history = result.exploration
+    for _ in range(2):
+        history = history.observe("scan", (ae.Query(FIRST),))
+    replay = replace(rules, exploration=history).decide(
+        CURRENT, BASIS, feedback, work=LOOKUP, problem=FIRST, evidence=fact,
+    )
+    assert replay.decision.reason == "no_progress"
+
+
+def test_unattributed_scan_does_not_require_a_planned_share():
+    history = ae.Exploration().observe("scan", (ae.Query(),))
+    rules = replace(original(), exploration=history)
+    assert rules.decide(CURRENT, BASIS, ORIGINAL, work=LOOKUP).decision.reason == "no_progress"
+    scan = replace(LOOKUP, exploration_step="scan")
+    assert rules.decide(CURRENT, BASIS, ORIGINAL, work=scan, alternative=True).decision.reason == "reserved"
+    rules = replace(rules, exploration=history.observe("scan", (ae.Query(),)))
+    for work in (LOOKUP, scan):
+        assert rules.decide(CURRENT, BASIS, ORIGINAL, work=work, alternative=True).decision.reason == "no_progress"
+    independent = replace(LOOKUP, exploration_step="other")
+    assert rules.decide(CURRENT, BASIS, ORIGINAL, work=independent).decision.reason == "reserved"
+
+
+def test_inference_only_tool_requires_available_model():
+    rules = original()
+    basis = replace(BASIS, model=ae.ModelCheck("m", "m", False))
+    tool = replace(LOOKUP, ref=replace(LOOKUP.ref, kind="tool"), tool_value="inference")
+    result = rules.decide(CURRENT, basis, ORIGINAL, work=tool)
+    assert result.decision.reason == "model_disabled" and result.ledger == rules.ledger
+    useful = replace(tool, tool_value="evidence")
+    assert rules.decide(CURRENT, basis, ORIGINAL, work=useful).decision.reason == "reserved"
