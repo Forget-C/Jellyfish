@@ -315,7 +315,11 @@ def _compaction_dispatch(access, session_id, history, turn_id, profile, digest):
                 else:
                     origin = await user_turn(db, session_id, turn_id)
                     updated, reason = settle_request(origin.payload[LAB_COMPACTION_KEY], ref, response, active)
-                    if not active or reason != 'stop':
+                    # 记录在原依据下验过的实收。明确重试可能增加待压缩轮次，只沿用消耗，不复用中间稿。
+                    if active and reason in ('stop', 'tool_calls'):
+                        updated['requests'][ref.call_id]['compaction_basis'] = digest
+                    # 空白回包虽正常结束，但不会提交摘要，不能继续占用本次压缩。
+                    if not active or reason != 'stop' or not (response.choices[0].text or '').strip():
                         updated.pop('until', None)
                     origin.payload = {**origin.payload, LAB_COMPACTION_KEY: updated}
             if not active:

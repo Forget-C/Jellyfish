@@ -11,7 +11,7 @@ from app.core.contracts.generation import (
 )
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.llm import Model, ModelCategoryKey
-from app.models.experiment_sessions import ExperimentMessage
+from app.models.experiment_sessions import ExperimentMessage, ExperimentSessionEvent
 from app.models.studio_prompts_files_timeline import FileItem
 from app.models.task import Task, TaskOutput
 from app.schemas.studio.lab_chat import ArtifactOption, ArtifactQuestion
@@ -25,19 +25,23 @@ class ArtifactQuestionPending(Exception):
     """The turn has a durable question and must wait for its answer."""
 
 
-async def historical_artifacts(db, session_id, turn_id):
+async def historical_artifacts(db, session_id, turn_id, *, selected_file=None):
     """List only archived, live outputs of earlier tasks owned by this session."""
-    rows = await db.execute(select(Task.id, FileItem.id, FileItem.type, FileItem.name,
-                                   Task.input_snapshot['execution_prompt'].as_string(),
-                                   ExperimentMessage.sequence, TaskOutput.ordinal)
+    query = (select(Task.id, FileItem.id, FileItem.type, FileItem.name,
+                    Task.input_snapshot['execution_prompt'].as_string(),
+                    ExperimentMessage.sequence, TaskOutput.ordinal)
         .select_from(ExperimentMessage).join(Task, Task.id == ExperimentMessage.task_id)
         .join(TaskOutput, TaskOutput.task_id == Task.id).join(FileItem, FileItem.id == TaskOutput.file_id)
         .where(ExperimentMessage.session_id == session_id, ExperimentMessage.role == 'task',
                ExperimentMessage.payload['turn_id'].as_string() != turn_id,
-               Task.target_type == 'experiment_session', Task.target_id == session_id, Task.status == 'succeeded',
+               Task.target_type == 'experiment_session', Task.target_id == session_id,
+               Task.status == 'succeeded', Task.target_removed.is_(False),
                FileItem.type.in_(('image', 'video')), FileItem.deleted_at.is_(None),
                FileItem.delete_requested_at.is_(None), await file_condition(db))
         .order_by(ExperimentMessage.sequence, TaskOutput.ordinal))
+    if selected_file is not None:
+        query = query.where(FileItem.id == selected_file).with_for_update()
+    rows = await db.execute(query)
     return [ArtifactOption(task_id=task_id, file_id=file_id, modality=kind, name=name,
                            prompt=prompt or '', sequence=sequence, ordinal=ordinal)
             for task_id, file_id, kind, name, prompt, sequence, ordinal in rows]
@@ -54,7 +58,8 @@ async def verify_revision_source(db, session_id, source, request):
     task = await db.scalar(select(Task).join(TaskOutput, TaskOutput.task_id == Task.id)
         .join(FileItem, FileItem.id == TaskOutput.file_id)
         .where(Task.id == source.task_id, Task.target_type == 'experiment_session', Task.target_id == session_id,
-               Task.status == 'succeeded', TaskOutput.ordinal == source.ordinal, FileItem.id == source.file_id,
+               Task.status == 'succeeded', Task.target_removed.is_(False),
+               TaskOutput.ordinal == source.ordinal, FileItem.id == source.file_id,
                FileItem.type == source.modality, FileItem.deleted_at.is_(None),
                FileItem.delete_requested_at.is_(None), await file_condition(db)).with_for_update())
     if task is None:
@@ -90,6 +95,18 @@ def _validate_changes(modality, changes):
         raise HTTPException(422, 'Invalid revision parameters') from error
 
 
+async def _answered_source(db, session_id, turn_id, question_id, file_id):
+    """首次作答、查回和执行均按原问题核对输出，文件不能转指其他任务或序位。"""
+    question = await db.scalar(select(ExperimentSessionEvent.payload).where(
+        ExperimentSessionEvent.session_id == session_id, ExperimentSessionEvent.turn_id == turn_id,
+        ExperimentSessionEvent.kind == 'question.asked', ExperimentSessionEvent.payload['id'].as_string() == question_id))
+    offered = [o for o in (question or {}).get('options', []) if o['file_id'] == file_id]
+    current = await historical_artifacts(db, session_id, turn_id, selected_file=file_id)
+    if len(offered) != 1 or len(current) != 1 or offered[0] != current[0].model_dump():
+        raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
+    return current[0]
+
+
 def revision_tool(media):
     @tool
     async def revise_artifact(runtime: ToolRuntime, modality: Literal['image', 'video'], changes: dict,
@@ -99,11 +116,13 @@ def revision_tool(media):
         Specify source_file_id only for an unambiguous reference; omit it for the user to choose among possible outputs."""
         async with media.sessions.begin() as db:
             session = await media.require_active(db)
-            options = [o for o in await historical_artifacts(db, media.session_id, media.turn_id) if o.modality == modality]
             user = await user_turn(db, media.session_id, media.turn_id)
-            selected = (user.payload.get('artifact_answers') or {}).get(runtime.tool_call_id) or source_file_id
+            selected = (user.payload.get('artifact_answers') or {}).get(runtime.tool_call_id)
             if selected:
-                options = [o for o in options if o.file_id == selected]
+                options = [await _answered_source(db, media.session_id, media.turn_id, runtime.tool_call_id, selected)]
+            else:
+                options = await historical_artifacts(db, media.session_id, media.turn_id)
+            options = [o for o in options if o.modality == modality and (not source_file_id or o.file_id == source_file_id)]
             # 答案只携带文件 ID，多个序位共用文件时无法安全接回原任务。
             if not options or len({o.file_id for o in options}) != len(options):
                 raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
@@ -142,12 +161,14 @@ async def record_answer(db, session, turn_id, answer, row):
     if prior is not None:
         if prior != answer.file_id:
             raise HTTPException(409, 'Conflicting answer')
+        await _answered_source(db, session.id, turn_id, answer.question_id, prior)
         return False
     question = row.payload.get('artifact_question')
     if session.active_turn != turn_id or not question or question['id'] != answer.question_id:
         raise HTTPException(409, 'Chat question no longer active')
     if not any(o['file_id'] == answer.file_id for o in question['options']):
         raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
+    await _answered_source(db, session.id, turn_id, answer.question_id, answer.file_id)
     row.payload = {**row.payload, 'artifact_question': None,
                    'artifact_answers': {**answers, answer.question_id: answer.file_id}}
     await append_session_event(db, session.id, turn_id, 'question.answered', answer.model_dump())
