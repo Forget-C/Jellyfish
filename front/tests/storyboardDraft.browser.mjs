@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import { objectMenu } from './storyboardObjectMenu.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -30,6 +31,7 @@ try {
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
   page = await (await browser.newContext({ hasTouch: true, viewport: { width: 1366, height: 768 } })).newPage()
   page.setDefaultTimeout(12000)
+  page.setDefaultNavigationTimeout(60000)
   let editorWindow
   page.on('request', request => { editorWindow = request.headers()['x-storyboard-window'] || editorWindow })
   const errors = []
@@ -43,16 +45,17 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   await button('画布').click()
   const drawer = page.getByRole('dialog').filter({ hasText: '新建画布' })
-  const start = async () => {
-    await button('新建画布').click()
-    await page.getByRole('menuitem', { name: '生成分镜' }).click()
-  }
-  await start()
-  await drawer.getByRole('button', { name: '编辑原文' }).click()
+  await button('新建拍摄方案').click()
+  await button('前往剧本').waitFor()
+  await button('返回画布列表').click()
   const source = '🌧雨。晴。'
-  await page.getByLabel('章节原文', { exact: true }).fill(source)
-  await button('保存').click()
-  await drawer.getByRole('button', { name: '生成分镜' }).click()
+  const initial = (await (await fetch(chapters + '/chapter-a')).json()).data
+  const patch = await page.request.patch(chapters + '/chapter-a', { data: {
+    expected_basis_version: initial.basis_version, request_id: crypto.randomUUID(), raw_text: source,
+  } })
+  assert.ok(patch.ok(), await patch.text())
+  const start = () => restoreDivision(page, api + '/api/v1/studio', 'chapter-a')
+  await start()
   const select = async () => {
     await page.getByLabel('键盘／触屏选择').locator('xpath=ancestor::label').click()
     const input = page.getByLabel('键盘或触屏选择原文')
@@ -312,7 +315,7 @@ try {
   await name.fill('取消改名')
   await name.press('Escape')
   assert.notEqual(await name.inputValue(), '取消改名')
-  assert.equal((await latest()).length, 1)
+  assert.equal((await latest()).length, 2)
   await dragSelection()
   await button('添加场次').click()
   await flow.getByText('1 场 · 全部覆盖').waitFor()
@@ -573,15 +576,16 @@ try {
   await button('画布').click()
   await start()
   await flow.waitFor()
+  const resumedName = await name.inputValue()
   assert.equal(new URL(page.url()).searchParams.get('tab'), 'dashboard')
   await page.keyboard.press('Escape')
   await drawer.waitFor()
-  await page.waitForFunction(() => document.activeElement?.textContent === '新建画布')
+  await drawer.getByRole('button', { name: resumedName + ' 划分场次', exact: true }).and(page.locator(':focus')).waitFor()
   await page.keyboard.press('Escape')
   await drawer.waitFor({ state: 'hidden' })
   await page.getByRole('heading', { name: '项目概览' }).waitFor()
   await button('画布').click()
-  await start()
+  await drawer.getByRole('button', { name: resumedName + ' 划分场次', exact: true }).press('Enter')
   await button('关闭').press('Enter')
   await flow.waitFor({ state: 'hidden' })
   await button('画布').and(page.locator(':focus')).waitFor()
