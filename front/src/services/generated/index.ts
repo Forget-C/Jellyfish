@@ -234,6 +234,7 @@ export type { ApiResponse_VideoGenerationOptionsRead_ } from './models/ApiRespon
 export type { AppearanceAssistanceRequest } from './models/AppearanceAssistanceRequest';
 export type { AppearanceCandidateRequest } from './models/AppearanceCandidateRequest';
 export type { ArrangeCanvasCards } from './models/ArrangeCanvasCards';
+export type { ArtDecision } from './models/ArtDecision';
 export type { ArtifactAnswer } from './models/ArtifactAnswer';
 export type { ArtifactOption } from './models/ArtifactOption';
 export type { ArtifactQuestion } from './models/ArtifactQuestion';

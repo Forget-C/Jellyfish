@@ -64,6 +64,17 @@ async def _check_project(db: TenantAsyncSession, chapter: Chapter, expected: Pla
         raise HTTPException(409, "项目要求已更新，请重新核对")
 
 
+async def project_place(db, project_id, place_id):
+    """场所只能由明确选择的本项目编号取得，不按名称回退，也不读取图片。"""
+    from app.models.studio_assets import Scene
+    from app.services.studio.asset_access import require_asset_scope
+    place = await db.get(Scene, place_id)
+    if not place or place.project_id != project_id:
+        raise HTTPException(422, "所选项目场所不可用")
+    await require_asset_scope(db, place.project_id, "read")
+    return dict(id=place.id, name=place.name, description=place.description)
+
+
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
     actions = (body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
@@ -157,6 +168,12 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         if body.requirements and not (targets | {""}).issuperset(body.requirements.timings):
             raise HTTPException(422, "时长要求须属于本方案的场次或剧情条目")
         if direction:
+            art = direction.get("art", {})
+            if not set(art).issubset(scene["id"] for scene in plan.structured_script["scenes"]):
+                raise HTTPException(422, "美术决定须属于本方案场次")
+            for key, row in art.items():
+                if row["place_id"] and row != (plan.direction or {}).get("art", {}).get(key):
+                    await project_place(db, chapter.project_id, row["place_id"])
             shared = [key for group in direction.get("shared", []) for key in group["targets"]]
             if len(shared) != len(set(shared)) or not targets.issuperset(shared):
                 raise HTTPException(422, "共同设计的位置须属于本方案且不能重复")

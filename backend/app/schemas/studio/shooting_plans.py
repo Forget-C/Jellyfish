@@ -17,9 +17,17 @@ class SharedDirection(BaseModel):
     text: str = Field(min_length=1)
 
 
-class PlanDirection(BaseModel):
-    """方案采用的整体阐述与按场次或剧情条目 ID 定位的局部决定。"""
+class ArtDecision(BaseModel):
+    """场所按项目档案编号引用，临时陈设与待核实项只进入本场文字。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    place_id: str = Field("", max_length=64)
+    text: str = Field(min_length=1)
+
+
+class PlanDirection(BaseModel):
+    """方案采用的整体阐述、局部导演决定和按场次定位的美术文字。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    art: dict[str, ArtDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shared: list[SharedDirection] = Field(default_factory=list, exclude_if=lambda value: not value)
     reasons: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     statement: str = ""
@@ -60,7 +68,7 @@ class PlanEditorRead(BaseModel):
 
 class PlanSave(BaseModel):
     edit_token: UUID
-    direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用导演候选时传入原任务编号")
+    direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用导演或美术候选时传入原任务编号")
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     expected_project_requirements: PlanRequirements | None = Field(
         None, description="主动核对时提交所见项目要求，仅用于写入前检查，不存入方案")

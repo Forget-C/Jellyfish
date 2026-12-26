@@ -1,11 +1,12 @@
 """以方案实际采用的剧本和要求受理导演任务。"""
+from hashlib import sha256
 from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.chapters.direction_agent import DirectionScope
-from app.services.chapters.shooting_plans import read
+from app.services.chapters.shooting_plans import detail, project_place, read
 from app.services.chapters.plan_editor import require_editor
 from app.services.one_shot_agents import PLAN_DIRECTION
 from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request
@@ -13,6 +14,7 @@ from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_requ
 
 class DirectionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    art_place: str | None = Field(None, max_length=64, description='美术任务传项目场所编号或空串表示仅用文字，省略为导演任务')
     edit_token: UUID
     redo: bool = False
     request_id: UUID
@@ -20,7 +22,7 @@ class DirectionRequest(BaseModel):
     target: str = Field(description='指定场次或条目 ID，空字符串表示方案拍摄范围内的完整阐述')
 
 
-def direction_scope(plan, target, redo=False):
+def direction_scope(plan, target, redo=False, *, art=False):
     """正向投影正文。未决仅阻止包含相应位置的任务，不以原文或旧解释补项。"""
     script = plan.structured_script
     proof = script.get('conversion') or {}
@@ -33,6 +35,12 @@ def direction_scope(plan, target, redo=False):
     decisions = {key: row['text'] for row in direction.get('shared', []) for key in row['targets']}
     decisions.update(direction.get('decisions', {}))
     existing = bool(statement) if not target else target in decisions
+    if art:
+        if target not in plan.shooting_order or redo:
+            raise HTTPException(422, '请选择一场尚未设计的美术范围')
+        if target in direction.get('art', {}):
+            raise HTTPException(409, '已有可复用的美术决定')
+        existing = False
     if redo and not existing:
         raise HTTPException(409, '该范围没有可重做的决定')
     if existing and not redo:
@@ -71,6 +79,33 @@ def direction_scope(plan, target, redo=False):
                           script_requirements=script.get('requirements') or '', statement=statement, decisions=related)
 
 
+async def requested_scope(db, project_id, plan, target, redo, art_place):
+    """只有美术任务额外查阅所选场所与当前场次的实际制作安排。"""
+    scope = direction_scope(plan, target, redo, art=art_place is not None)
+    if art_place is None:
+        return scope
+    place = await project_place(db, project_id, art_place) if art_place else None
+    objects = []
+    for obj in detail(plan).production_objects:
+        uses = [row.model_dump(mode="json", exclude_defaults=True) for row in obj.uses if row.scene_id == target]
+        if uses:
+            objects.append(dict(id=obj.id, name=obj.name, source=obj.source, uses=uses))
+    designs = [row for row in plan.object_designs or [] if row['scene_id'] == target]
+    look_ids = {row.get('look_id') for row in designs}
+    look_ids.update(use.get('look_id') for obj in objects for use in obj['uses'])
+    looks = [row for row in plan.shared_looks or [] if row['id'] in look_ids]
+    scope.art = dict(place=place, objects=objects, designs=designs, looks=looks)
+    scope.requirements = {key: value for key, value in scope.requirements.items()
+                          if key in ('creative_direction', 'directing_requirements', 'art_requirements',
+                                     'style_reference', 'visual_style') and value}
+    return scope
+
+
+def place_version(place):
+    """任务元数据只保留场所编号及所见文字的摘要。"""
+    return sha256((place['name'] + '\0' + place['description']).encode()).hexdigest()
+
+
 async def submit_direction(db, chapter, plan_id, body):
     """同一章锁与方案修订保护授权，任务成功仅生成候选。"""
     plan = await read(db, chapter.id, plan_id)
@@ -84,10 +119,13 @@ async def submit_direction(db, chapter, plan_id, body):
     require_editor(db, plan, body.edit_token)
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
+    scope = await requested_scope(db, chapter.project_id, plan, body.target, body.redo, body.art_place)
+    metadata = dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision)
+    if body.art_place:
+        metadata.update(place_id=body.art_place, place_version=place_version(scope.art['place']))
     return await create_one_shot_task(
-        db, **request, inputs=direction_scope(plan, body.target, body.redo),
-        project_id=chapter.project_id, reject_active=True, title='生成导演决定',
-        metadata=dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision))
+        db, **request, inputs=scope, project_id=chapter.project_id, reject_active=True,
+        title='生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
 
 
 async def verify_direction(db, project_id, plan_id, metadata, *, recording_result=False):
@@ -99,6 +137,10 @@ async def verify_direction(db, project_id, plan_id, metadata, *, recording_resul
     if (chapter.project_id != project_id or plan.id != metadata['plan_id']
             or (not recording_result and plan.revision != metadata['revision'])):
         raise HTTPException(409, '方案依据已变化，请重新核对')
+    if not recording_result and metadata.get('place_id'):
+        place = await project_place(db, project_id, metadata['place_id'])
+        if metadata['place_version'] != place_version(place):
+            raise HTTPException(409, '场所资料已变化，请重新核对')
 
 
 async def check_choice(db, chapter, plan, task_id, direction):
@@ -116,12 +158,19 @@ async def check_choice(db, chapter, plan, task_id, direction):
     scope = DirectionScope.model_validate(snapshot['agent_input'])
     result = task.result or {}
     target = scope.target
+    art_place = (scope.art['place'] or {}).get('id', '') if scope.art else None
+    actual = await requested_scope(db, chapter.project_id, plan, target, scope.redo, art_place)
     if (meta['chapter_id'] != chapter.id or result.get('status') != 'candidate'
-            or result.get('target') != target or scope != direction_scope(plan, target, scope.redo)):
-        raise HTTPException(409, '导演决定依据已变化，仅可比较')
+            or result.get('target') != target or scope != actual):
+        raise HTTPException(409, '决定依据已变化，仅可比较')
     current = plan.direction or {}
     decisions = dict(current.get('decisions', {}))
     statement = current.get('statement', '')
+    if scope.art:
+        art = {**current.get('art', {}), target: dict(place_id=art_place, text=result['text'].strip())}
+        if direction != dict(current, statement=statement, decisions=decisions, art=art):
+            raise HTTPException(409, '仅可采用所选场次的美术候选')
+        return
     if target:
         text = decisions[target] = direction['decisions'].get(target)
     else:

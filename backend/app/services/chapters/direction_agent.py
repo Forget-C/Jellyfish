@@ -15,6 +15,7 @@ class DirectionScope(BaseModel):
     """不携带原文、未采纳记录或完整的身份依据。"""
     target: str
     redo: bool = False
+    art: dict | None = Field(None, exclude_if=lambda value: value is None)
     scenes: list[dict]
     requirements: dict
     script_requirements: str
@@ -39,26 +40,30 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
         llm.tool()
         return scope.model_dump_json()
 
-    skill = skill_catalog(Path(__file__).with_name('skills'))['plan-direction']
-    messages = [SystemMessage(content=skill.instructions()), HumanMessage(content='请完成本次导演决定。')]
+    name = 'plan-art' if scope.art else 'plan-direction'
+    skill = skill_catalog(Path(__file__).with_name('skills'))[name]
+    subject = '美术与环境' if scope.art else '导演'
+    messages = [SystemMessage(content=skill.instructions()), HumanMessage(content=f'请完成本次{subject}决定。')]
     tools = [convert_to_openai_tool(read_direction_scope)]
     request = llm.invoke(messages, tools=tools)
     if request.invalid_tool_calls or len(request.tool_calls) != 1:
-        raise DirectingOutputError('未按授权查阅导演依据')
+        raise DirectingOutputError(f'未按授权查阅{subject}依据')
     call = request.tool_calls[0]
     if call['name'] != read_direction_scope.name or call['args'] or not call.get('id'):
-        raise DirectingOutputError('导演查阅超出授权范围')
+        raise DirectingOutputError(f'{subject}查阅超出授权范围')
     reply = llm.invoke([*messages, request, read_direction_scope.invoke(call)], tools=tools)
     if reply.tool_calls or reply.invalid_tool_calls or reply.response_metadata.get('finish_reason') not in (None, 'stop'):
-        raise DirectingOutputError('导演决定未完整提交')
+        raise DirectingOutputError(f'{subject}决定未完整提交')
     try:
         result = DirectionResult.model_validate_json(reply.text)
     except ValidationError as exc:
-        raise DirectingOutputError('导演决定格式不完整') from exc
+        raise DirectingOutputError(f'{subject}决定格式不完整') from exc
     options = [result.text.strip(), *(text.strip() for text in result.alternatives)]
+    if scope.art and result.alternatives:
+        raise DirectingOutputError('本次仅允许一份本场美术决定')
     if '' in options or len(set(options)) != len(options) or (result.alternatives and result.status != 'candidate'):
-        raise DirectingOutputError('导演备选须为不同的有效决定')
+        raise DirectingOutputError(f'{subject}备选须为不同的有效决定')
     if result.target != scope.target or not any(
             item['text'] == result.excerpt for scene in scope.scenes for item in scene['items']):
-        raise DirectingOutputError('导演决定与本次范围或依据不符')
+        raise DirectingOutputError(f'{subject}决定与本次范围或依据不符')
     return result
