@@ -17,6 +17,7 @@ class DirectionScope(BaseModel):
     target: str
     suggestion: str = Field(default='', max_length=2000)
     redo: bool = False
+    performance: dict | None = Field(None, exclude_if=lambda value: value is None)
     sound: bool = Field(False, exclude_if=lambda value: not value)
     camera: dict | None = Field(None, exclude_if=lambda value: value is None)
     art: dict | None = Field(None, exclude_if=lambda value: value is None)
@@ -45,9 +46,17 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
         llm.tool()
         return scope.model_dump_json()
 
-    name = 'plan-sound' if scope.sound else 'plan-camera' if scope.camera else 'plan-art' if scope.art else 'plan-direction'
+    if scope.performance:
+        name, subject = 'plan-performance', '表演'
+    elif scope.sound:
+        name, subject = 'plan-sound', '声音'
+    elif scope.camera:
+        name, subject = 'plan-camera', '摄影'
+    elif scope.art:
+        name, subject = 'plan-art', '美术与环境'
+    else:
+        name, subject = 'plan-direction', '导演'
     skill = skill_catalog(Path(__file__).with_name('skills'))[name]
-    subject = '声音' if scope.sound else '摄影' if scope.camera else '美术与环境' if scope.art else '导演'
     messages = [SystemMessage(content=skill.instructions()), HumanMessage(content=f'请完成本次{subject}决定。')]
     tools = [convert_to_openai_tool(read_direction_scope)]
     request = llm.invoke(messages, tools=tools)
@@ -73,7 +82,9 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
     if '' in options or len(set(options)) != len(options) or (result.alternatives and result.status != 'candidate'):
         raise DirectingOutputError(f'{subject}备选须为不同的有效决定')
     if result.target != scope.target or not any(
-            item['text'] == result.excerpt for scene in scope.scenes for item in scene['items']):
+            item['text'] == result.excerpt and (
+                not scope.performance or any(person['id'] == scope.target for person in item['participants']))
+            for scene in scope.scenes for item in scene['items']):
         raise DirectingOutputError(f'{subject}决定与本次范围或依据不符')
     if scope.camera and result.status == 'candidate':
         # 模型可能省略技术要求。随候选保留创作者原话，不换算单位或填入默认值。

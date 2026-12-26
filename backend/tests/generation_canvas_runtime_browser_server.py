@@ -142,6 +142,11 @@ class ControlledModel:
             scope = json.loads(messages[-1].content)
             item = scope['scenes'][0]['items'][0]
             text = '贴近阿旧，保持环境静默。' if scope['target'] else '以眼镜交接引导视线，保持克制的环境声。'
+            if scope.get('performance'):
+                item = next(row for row in scope['scenes'][0]['items']
+                            if any(person['id'] == scope['target'] for person in row['participants']))
+                text = ('为掩饰拿走钥匙，先收住呼吸，沉默两拍再答，语气平稳。' if scope['target'] == 'voice'
+                        else '想确认钥匙下落却误认对方是弟弟，听见否认仍未确信，目光移向桌面，仅此刻紧张手抖。')
             if scope.get('camera'):
                 framing = '钥匙居下' if scope['requirements'].get('video_ratio') == '9:16' else '钥匙居右'
                 text = f'中景从远端客观观察，透视收紧，{framing}，缓推转焦钥匙，压暗窗外高光，冷调保留灯下暖色，路径待核。'
@@ -155,6 +160,8 @@ class ControlledModel:
             if status == 'blocked' and '提前露灯' in scope.get('suggestion', ''):
                 text = '提前露灯与第八场先听开关声、避免提前露灯的决定冲突'
             candidate = dict(target=scope['target'], excerpt=excerpt, text=text, status=status)
+            if scope.get('performance') and scope['target'] == 'voice' and status == 'candidate':
+                candidate['alternatives'] = ['为保护同伙而隐瞒']
             if scope.get('sound') and status == 'candidate':
                 candidate.update(text='听筒人声优先，远处列车声压低', sound=dict(
                     layers='听筒人声优先，远处列车声压低', delivery='急促，右侧电话音，字音清晰',

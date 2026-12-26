@@ -114,6 +114,9 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
         const actual = data.direction?.decisions ?? {}
         const expected = direction.decisions ?? {}
         const reasons = data.direction?.reasons ?? {}
+        const acting = data.direction?.performance ?? {}
+        if (Object.keys(acting).length !== Object.keys(direction.performance ?? {}).length ||
+          Object.entries(direction.performance ?? {}).some(([key, text]) => acting[key] !== text)) throw new Error(t('保存失败'))
         const camera = data.direction?.camera ?? {}
         if (Object.keys(camera).length !== Object.keys(direction.camera ?? {}).length ||
           Object.entries(direction.camera ?? {}).some(([id, row]) => row.text !== camera[id]?.text || row.video_ratio !== camera[id]?.video_ratio)) {
@@ -167,12 +170,12 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
     key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
     adopt: (direction: PlanDirection, taskId?: string) => save({ direction, taskId }), shootingOrder, setShootingOrder,
-    async startDirection(target: string, requestId: string, redo: boolean, options?: { sound?: boolean; artPlace?: string; camera?: boolean; suggestion?: string }) {
+    async startDirection(target: string, requestId: string, redo: boolean, options?: { sound?: boolean; artPlace?: string; camera?: boolean; performance?: boolean; suggestion?: string }) {
       if (!writable || (!plan && !await save())) return
       const revision = plan?.revision ?? 1
       const { data } = await StudioChaptersService.generatePlanDirection({
         chapterId, planId, requestBody: { edit_token: editToken, target, revision, redo, request_id: requestId,
-          sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, suggestion: options?.suggestion },
+          sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, performance: options?.performance, suggestion: options?.suggestion },
       })
       return data && { taskId: data.task_id, revision }
     },

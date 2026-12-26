@@ -4,6 +4,10 @@
 /* eslint-disable */
 export type DirectionRequest = {
     /**
+     * 单独生成指定剧本参与者的本场表演
+     */
+    performance?: boolean;
+    /**
      * 仅为指定剧本条目生成声音候选
      */
     sound?: boolean;
@@ -12,7 +16,7 @@ export type DirectionRequest = {
      */
     camera?: boolean;
     /**
-     * 美术任务传项目场所编号或空串表示仅用文字，与摄影、声音互斥
+     * 美术任务传项目场所编号或空串表示仅用文字，与摄影、声音和表演互斥
      */
     art_place?: (string | null);
     /**
@@ -24,7 +28,7 @@ export type DirectionRequest = {
     request_id: string;
     revision: number;
     /**
-     * 指定场次或条目 ID，空字符串表示方案拍摄范围内的完整阐述
+     * 指定场次或条目 ID，表演使用参与者 ID，空字符串表示方案拍摄范围内的完整阐述
      */
     target: string;
 };

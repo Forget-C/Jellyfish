@@ -58,8 +58,9 @@ class ShootingSpace(BaseModel):
 
 
 class PlanDirection(BaseModel):
-    """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影及按条目定位的声音。"""
+    """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、按条目定位的声音及按参与者定位的临场表演。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    performance: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     spaces: list[ShootingSpace] = Field(default_factory=list, exclude_if=lambda value: not value)
     camera: dict[str, CameraDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     sound: dict[str, SoundDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
