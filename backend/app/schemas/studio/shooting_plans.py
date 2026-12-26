@@ -3,7 +3,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.studio.production_objects import ManualObject, ProductionObject
+from app.schemas.studio.production_objects import ManualObject, ParticipantArrangement, ProductionObject
 from app.schemas.studio.projects import ProjectRequirements
 from app.schemas.structured_script import AdoptedScript
 
@@ -25,6 +25,7 @@ class PlanRequirements(ProjectRequirements):
 class PlanSave(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     requirements: PlanRequirements | None = Field(None, description="整体替换本方案要求，省略或 null 保留原值")
+    arrangement: ParticipantArrangement | None = None
     add_object: ManualObject | None = None
     direction: PlanDirection | None = Field(default=None, description="明确采用时提交完整决定，省略保留原值")
     name: str = Field(min_length=1, max_length=128)

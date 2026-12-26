@@ -12,7 +12,7 @@ const identities = [{
   role_questions: [{ unit: 3, excerpt: lines[2], reason: '转身者阶段不明' }],
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's08-objects-', port: 16815, apiPort: 17815,
+  prefix: 's08-objects-', port: 16816, apiPort: 17816,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 try {
@@ -43,7 +43,9 @@ try {
     objects: [{ id: 'n', name: '护士', origin: 'manual' }],
     scenes: [{
       id: 's1', location: '诊室', participants: [
-        { id: 'p1', name: '小林', identity_id: lin.id, position: '门外' },
+        { id: 'p1', name: '小林', identity_id: lin.id, position: '门外', role_id: lin.roles[0].id },
+        { id: 'elder', name: '老林', identity_id: lin.id, position: '门内', role_id: lin.roles[1].id },
+        { id: 'clone', name: '小林', identity_id: lin.id, position: '门外' },
         { id: 'p2', name: '护士长', object_id: 'n' },
         { id: 'p4', name: '阿青', identity_id: saved.understanding.identity_reading.identities[1].id },
         { id: 'p5', name: '值班护士', object_id: 'n', position: '窗边' },
@@ -51,6 +53,8 @@ try {
         { id: 'i1', kind: 'action', text: '眼镜跌碎', attributes: { objects: '眼镜' }, participant_ids: ['p1'] },
         { id: 'i2', kind: 'dialogue', text: '等等', participant_ids: ['p1', 'p2', 'p4'],
           participation: { p1: { modes: ['voice'], roles: ['speaker'] }, p2: { modes: ['present'] }, p4: { modes: ['mentioned'] } } },
+        { id: 'i4', kind: 'action', text: '拄杖迎接', participant_ids: ['elder'] },
+        { id: 'i5', kind: 'action', text: '转身', participant_ids: ['clone', 'p1'] },
       ],
     }, {
       id: 's2', participants: [{ id: 'p3', name: '小护士', object_id: 'n' }],
@@ -72,6 +76,7 @@ try {
   const content = await objects(page).innerText()
   for (const value of ['诊室', '眼镜', '门外', '窗边', '仅出声', '护士长', '小护士', '剧本新增']) assert.ok(content.includes(value), content)
   assert.ok(!content.includes('阿青'))
+  for (const row of [/小林.*青年.*眼镜跌碎/, /小林.*青年.*等等/, /老林.*老年.*拄杖迎接/, /小林.*阶段待定.*转身/]) assert.match(content, row)
   await page.getByRole('textbox', { name: '制作对象名称' }).fill('录音机')
   await page.getByRole('combobox', { name: '适用场次' }).selectOption('s2')
   const createdPlan = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/shooting-plans/'))
@@ -81,7 +86,7 @@ try {
   const detail = await send(path + '/shooting-plans/' + plan.id)
   assert.equal(detail.production_objects.length, 5)
   assert.deepEqual(detail.production_objects.find(o => o.name === '护士').uses.map(u => u.scene_id), ['s1', 's1', 's2'])
-  assert.deepEqual(detail.production_objects.find(o => o.name === '林渡').uses.map(u => u.item_id), ['i1', 'i2'])
+  assert.deepEqual(detail.production_objects.find(o => o.name === '林渡').uses.map(u => u.item_id), ['i1', 'i2', 'i4', 'i5', 'i5'])
   const body = (await createdPlan).postDataJSON()
   const target = path + '/shooting-plans/' + plan.id
   assert.deepEqual(await send(target, body, 'PUT'), detail)
@@ -91,11 +96,33 @@ try {
     assert.equal(result.status(), 422)
   }
   assert.deepEqual(await send(target), detail)
+  await button('安排第 1 场 · 4 · #3 小林').click({ timeout: 3000 })
+  await page.getByRole('textbox', { name: '本次位置' }).fill('窗下')
+  await page.getByRole('textbox', { name: '本次状态' }).fill('淋湿')
+  await page.getByRole('checkbox', { name: '单独制作这个参与者' }).check()
+  const update = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/shooting-plans/'))
+  await button('保存参与安排').click()
+  await objects(page).getByText(/窗下.*淋湿/).waitFor()
+  const result = await send(target)
+  assert.deepEqual(result.structured_script, detail.structured_script)
+  const people = result.production_objects.filter(o => o.source_id === lin.id)
+  assert.deepEqual(people.map(o => o.uses.map(u => u.participant_id)), [['p1', 'p1', 'elder', 'p1'], ['clone']])
+  const edit = (await update).postDataJSON()
+  assert.deepEqual(await send(target, edit, 'PUT'), result)
+  for (const patch of [{ scene_id: 's2' }, { participant_id: 'p4' }, { item_id: 'i2' }, { state: 'a'.repeat(501) }]) {
+    const data = { ...edit, revision: result.revision, arrangement: { ...edit.arrangement, ...patch } }
+    assert.equal((await page.request.put(target, { data })).status(), 422)
+  }
+  assert.deepEqual(await send(target), result)
   const next = await device({ viewport: { width: 375, height: 768 } })
   await next.goto(url)
   await next.getByRole('button', { name: plan.name, exact: true }).click()
   await objects(next).getByText('录音机', { exact: true }).waitFor()
   assert.match(await objects(next).innerText(), /录音机[\s\S]*手动添加\s*第 2 场 · 在场/)
+  const reopened = await objects(next).innerText()
+  assert.match(reopened, /小林.*阶段待定.*窗下.*淋湿.*转身/)
+  assert.match(reopened, /小林.*青年.*门外.*转身/)
+  assert.match(reopened, /老林.*老年.*门内.*拄杖迎接/)
   assert.deepEqual(await resources(), before)
   assert.equal(await calls(), count)
   assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])

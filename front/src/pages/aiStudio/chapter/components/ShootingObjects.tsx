@@ -1,17 +1,19 @@
-import { Alert, Button, Input, Space } from 'antd'
+import { Alert, Button, Checkbox, Input, Space } from 'antd'
 import { useEffect, useState } from 'react'
-import { StudioChaptersService, type AdoptedScript, type ManualObject, type PlanRead, type ProductionObject } from '../../../../services/generated'
+import { StudioChaptersService, type AdoptedScript, type ManualObject, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { modes, roles } from './scriptItems'
 
 const sources = { identity: '故事身份', script: '剧本新增', prop: '道具', location: '场所', manual: '手动添加' }
 
-export function ShootingObjects({ chapterId, basisVersion, script, plan, busy, add }: {
+export function ShootingObjects({ chapterId, basisVersion, script, plan, busy, add, arrange }: {
   chapterId: string; basisVersion: string; script: AdoptedScript; plan?: PlanRead
+  arrange: (value: ParticipantArrangement) => Promise<boolean>
   busy: boolean; add: (value: ManualObject) => Promise<boolean>
 }) {
   const t = useUiText()
+  const [edit, setEdit] = useState<ParticipantArrangement>()
   const [preview, setPreview] = useState<ProductionObject[]>()
   const [error, setError] = useState('')
   const [name, setName] = useState('')
@@ -46,10 +48,38 @@ export function ShootingObjects({ chapterId, basisVersion, script, plan, busy, a
         const i = scene.items.findIndex(item => item.id === use.item_id)
         const item = scene.items[i]
         const member = scene.participants?.find(p => p.id === use.participant_id)
+        const stages: { id: string; name: string }[] = script.identity_basis?.assignments
+          .find(row => row.owner === member?.identity_id)?.roles ?? []
+        const stage = stages.find(role => role.id === member?.role_id)?.name ??
+          (stages.length > 1 ? t('阶段待定') : undefined)
         const detail = member && item?.participation?.[member.id]
-        return <p key={index}>{[sceneLabel(n), i >= 0 && i + 1, member?.name, member?.position,
+        const place = [sceneLabel(n), i >= 0 && i + 1,
+          member && `#${scene.participants!.indexOf(member) + 1} ${member.name}`].filter(Boolean).join(' · ')
+        return <div key={index} style={{ marginBlockEnd: 8, overflowWrap: 'anywhere' }}>
+          {[place, stage, use.position || member?.position, use.state, use.separate && t('单独制作'),
           ...detail?.roles?.map(role => t(roles[role])) ?? [], ...detail?.modes?.map(m => t(modes[m])) ?? [],
-          use.manual_mode && t(modes[use.manual_mode]), item?.text].filter(Boolean).join(' · ')}</p>
+          use.manual_mode && t(modes[use.manual_mode]), item?.text].filter(Boolean).join(' · ')}
+          {member && <Button size="small" type="link" aria-label={t('安排{{place}}', { place })}
+            disabled={busy || !!edit} onClick={() => setEdit({
+              scene_id: scene.id, item_id: use.item_id, participant_id: member.id,
+              position: use.position ?? '', state: use.state ?? '', separate: !!use.separate,
+            })}>{t('安排')}</Button>}
+          {edit && edit.participant_id === member?.id && edit.item_id === use.item_id &&
+            <Space direction="vertical" style={{ display: 'flex' }}>
+              <label>{t('本次位置')}<Input value={edit.position} disabled={busy} maxLength={128}
+                placeholder={member.position} onChange={e => setEdit({ ...edit, position: e.target.value })} /></label>
+              <label>{t('本次状态')}<Input.TextArea value={edit.state} disabled={busy} maxLength={500}
+                onChange={e => setEdit({ ...edit, state: e.target.value })} /></label>
+              <Checkbox checked={edit.separate} disabled={busy}
+                onChange={e => setEdit({ ...edit, separate: e.target.checked })}>{t('单独制作这个参与者')}</Checkbox>
+              <Space wrap>
+                <Button disabled={busy} onClick={() => setEdit(undefined)}>{t('取消')}</Button>
+                <Button disabled={busy} onClick={async () => {
+                  if (await arrange({ ...edit, state: edit.state.trim(), position: edit.position.trim() })) setEdit(undefined)
+                }}>{t('保存参与安排')}</Button>
+              </Space>
+            </Space>}
+        </div>
       })}
     </div>)}
     <Space wrap style={{ marginBlockEnd: 12 }}>
