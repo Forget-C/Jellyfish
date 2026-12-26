@@ -69,21 +69,27 @@ def freeze_generation_config(model: Model, provider: Provider, config: ResolvedP
 
 async def resolve_task_model_execution(
     db: AsyncSession, basis: ModelExecutionBasis, category: ModelCategoryKey, *, verify_model: bool = True,
+    for_dispatch: bool = False,
 ) -> ResolvedProviderConfig:
     """核对原始服务入口。已受理的远端任务按原任务 ID 查询时可跳过型号核对。"""
-    provider = await db.get(Provider, basis.provider_id)
+    provider = await db.get(Provider, basis.provider_id, with_for_update=for_dispatch)
     if provider is None:
         raise ProviderDataError("task_provider_unavailable")
     if provider.provider_key != basis.provider_key:
         raise ProviderDataError("task_provider_route_changed")
     if verify_model:
-        model = await db.get(Model, basis.model_id)
+        model = await db.get(Model, basis.model_id, with_for_update=for_dispatch)
         if model is None:
             raise ProviderDataError("task_model_unavailable")
         if model.provider_id != basis.provider_id or model.category != category:
             raise ProviderDataError("task_model_binding_changed")
         if model.name != basis.model_name:
             raise ProviderDataError("task_model_name_changed")
+        # 默认参数沿用受理值，预占时锁定服务和模型，核对协议与声明能力。
+        if for_dispatch and (model.capability_profile != basis.capability_profile
+                             or bool((model.params or {}).get("use_responses_api"))
+                             != bool(basis.model_params.get("use_responses_api"))):
+            raise ProviderDataError("task_model_capability_changed")
     try:
         config = resolve_provider_config_from_provider(provider=provider, category=category)
     except HTTPException as error:

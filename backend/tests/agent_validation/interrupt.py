@@ -19,6 +19,48 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if sys.argv[1].startswith('last-') and frame.f_code in (
+            BudgetedModel.invoke.__code__, BudgetedModel.search.__code__):
+        _, resource, winner = sys.argv[1].split('-')
+        budget = frame.f_locals['self'].budget
+        root = budget.operation_root == budget.task_id
+        if ((resource == 'tools' and frame.f_code is BudgetedModel.search.__code__)
+                or (resource == 'requests')
+                or (resource == 'corrections' and frame.f_locals.get('semantic'))
+                or (resource == 'review' and (not root or frame.f_locals.get('semantic')))):
+            first = root == (winner == 'root')
+            if event == 'call':
+                if resource != 'review':
+                    assert budget.operation_limits[resource] - budget.operation_used.get(resource, 0) == 1
+                contenders.wait()
+                if not first:
+                    assert split_completed.wait(15)
+            elif first and (resource == 'review' or value is not None):
+                split_completed.set()
+    if sys.argv[1] == 'parallel-1':
+        # 第一项预占后等待，第二项存妥即中断，第三项留给接管者。
+        if frame.f_code is BudgetedModel.search.__code__:
+            query = frame.f_locals['query']
+            if event == 'call' and query == '林渡':
+                assert split_completed.wait(8)
+            if event == 'call' and query == '不存在':
+                threading.Event().wait(12)
+                os._exit(84)
+            if event == 'return' and query == '林渡' and value:
+                os._exit(81)
+        if (event == 'return' and frame.f_code.co_name == 'query'
+                and frame.f_code.co_filename.endswith('/chapters/source_evidence.py')
+                and frame.f_locals['query'] == '工程师'):
+            split_completed.set()
+            threading.Event().wait(8)
+            os._exit(84)
+    if (sys.argv[1] == 'edited-3' and event == 'return' and frame.f_code.co_name == 'authorize'
+            and frame.f_code.co_filename.endswith('/chapters/source_agent.py')
+            and frame.f_locals['request'].tool_call['name'] == 'edit_event'):
+        os._exit(81)
+    if (sys.argv[1] == 'search-1' and event == 'return' and frame.f_code.co_name == 'query'
+            and frame.f_code.co_filename.endswith('/chapters/source_evidence.py')):
+        os._exit(81)
     if (sys.argv[1] == 'repeat-late' and event == 'call'
             and frame.f_code is BudgetedModel.invoke.__code__ and not calls):
         budget = frame.f_locals['self'].budget
@@ -105,6 +147,19 @@ async def resume_without_project():
     await TaskWorker(policy=Withdrawn()).run()
 
 
+async def without_chapter_edit():
+    """允许执行任务和提交候选，禁止更改正式章。"""
+    from app.core.permissions import SingleUserPermissionPolicy
+
+    class Restricted(SingleUserPermissionPolicy):
+        async def allows(self, principal, action, resource):
+            if resource.kind == 'chapter' and action == 'update':
+                return False
+            return await super().allows(principal, action, resource)
+
+    await TaskWorker(policy=Restricted()).run()
+
+
 async def withdraw_later():
     """撤去后一章资格，其他项目资料仍用原单用户策略。"""
     from app.core.permissions import SingleUserPermissionPolicy
@@ -119,6 +174,23 @@ async def withdraw_later():
 
 
 if __name__ == '__main__':
+    if sys.argv[1] in ("simplification-pause", "simplification-fork"):
+        from app.services.chapters.simplification import deliver_simplification
+        pause_at = deliver_simplification if sys.argv[1] == "simplification-fork" else TaskWorker._recover_simplification
+
+        def pause_recovery(frame, event, _value):
+            if event == "call" and frame.f_code is pause_at.__code__:
+                sys.setprofile(None)
+                os.kill(os.getpid(), signal.SIGSTOP)
+
+        sys.setprofile(pause_recovery)
+    if sys.argv[1] == "simplification-reclaim":
+        from tests.agent_validation.simplification_takeover import reclaim
+        asyncio.run(reclaim())
+        sys.exit(0)
+    if sys.argv[1] == 'without-chapter-edit':
+        asyncio.run(without_chapter_edit())
+        sys.exit(0)
     if sys.argv[1] == 'withdraw-later':
         asyncio.run(withdraw_later())
         sys.exit(0)
@@ -129,7 +201,71 @@ if __name__ == '__main__':
         # Independent deployment identity for the overlapping Worker processes.
         os.environ.pop('JELLYFISH_DEV_RUNTIME_DIR')
         sys.setprofile(exit_after_job)
-    if sys.argv[1] == 'adopted':
+    if sys.argv[1] in ('simplification-received', 'simplification-unsaved',
+                       'simplification-reserved', 'simplification-validated'):
+        from app.services.chapters.simplification import deliver_simplification, validate_simplification
+        from app.services.llm.execution_ledger import settle_model
+        from app.services.llm.task_dispatch import _unsupported_format
+
+        # 只定位已提交预占和已核验待交付的边界。所有控制和持久化仍由实际 Worker 完成。
+        boundary = {
+            "simplification-reserved": _unsupported_format,
+            "simplification-unsaved": settle_model,
+            "simplification-received": validate_simplification,
+            "simplification-validated": deliver_simplification,
+        }[sys.argv[1]]
+
+        def stop_before_validation(frame, event, _value):
+            if event == 'call' and frame.f_code is boundary.__code__:
+                os._exit(81)
+
+        sys.setprofile(stop_before_validation)
+    elif sys.argv[1] in ('before-tool', 'withdraw-tool'):
+        from app.services.task_service import TaskService
+
+        def pause_candidate(frame, event, _value):
+            if (event == 'call' and frame.f_code is TaskService.record_chapter_request.__code__
+                    and frame.f_locals['budget'].tool_value == 'candidate'):
+                sys.setprofile(None)
+                os.kill(os.getpid(), signal.SIGSTOP)
+
+        sys.setprofile(pause_candidate)
+        if sys.argv[1] == 'withdraw-tool':
+            from app.core.permissions import SingleUserPermissionPolicy
+
+            class WithdrawnChapter(SingleUserPermissionPolicy):
+                async def allows(self, principal, action, resource):
+                    if resource.kind == 'chapter' and action == 'execute' and sys.getprofile() is None:
+                        return False
+                    return await super().allows(principal, action, resource)
+
+            asyncio.run(TaskWorker(policy=WithdrawnChapter()).run())
+            sys.exit(0)
+    elif sys.argv[1] == 'verified-2':
+        from app.services.chapters.analysis import deliver_analysis
+
+        def stop_before_adoption(frame, event, _value):
+            if event == 'call' and frame.f_code is deliver_analysis.__code__:
+                os._exit(81)
+
+        sys.setprofile(stop_before_adoption)
+    elif sys.argv[1] in ('applied-2', 'chapter-committed'):
+        from sqlalchemy import event
+        from sqlalchemy.orm import Session
+        from app.models.studio import Chapter
+
+        @event.listens_for(Session, 'after_flush')
+        def chapter_flushed(session, _context):
+            if any(isinstance(row, Chapter) and row.understanding for row in session.dirty):
+                if sys.argv[1] == 'applied-2':
+                    os._exit(81)
+                session.info['chapter_written'] = True
+
+        @event.listens_for(Session, 'after_commit')
+        def chapter_committed(session):
+            if session.info.get('chapter_written'):
+                os._exit(82)
+    elif sys.argv[1] == 'adopted':
         sys.setprofile(exit_after_job)
     elif sys.argv[1].startswith('staged'):
         # 仅改变开发样本的提示资料。冻结授权、查证、计量和业务复核均使用原实现。

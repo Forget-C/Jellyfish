@@ -1,6 +1,7 @@
 """每个合成章节使用独立的临时数据库、API、Worker 和回环提供方。"""
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 import json
@@ -35,10 +36,21 @@ def provider(receipts, case, *, usage=None):
             receipt = {'request': request}
             receipts.append(receipt)
             content, delivery = next(case)
+            if delivery == 'cut_body':
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', '1024')
+                self.end_headers()
+                self.wfile.write(b'{"choices":[{"message":{"content":"' + content.encode())
+                self.close_connection = True
+                return
+            if delivery == 'unknown':
+                self.close_connection = True
+                return
             if callable(content):
                 content = content(request)
             message = dict(role="assistant", content=content)
-            if delivery == 'tool_calls':
+            if delivery == 'tool_calls' or (delivery in ('length', 'refusal', 'content_filter') and isinstance(content, list)):
                 # 分项取材时允许同一回复携带上一职责的阶段输出。
                 draft, calls = content if isinstance(content, tuple) else (None, content)
                 message = dict(role='assistant', content=draft, tool_calls=calls)
@@ -46,6 +58,8 @@ def provider(receipts, case, *, usage=None):
                             model='gpt-4o', choices=[dict(index=0, message=message, finish_reason=delivery)])
             if usage is not None:
                 response['usage'] = usage
+            if delivery == 'image':
+                response = {'data': [{'b64_json': content}]}
             if delivery == 'error' or isinstance(delivery, int):
                 response = {'error': {'message': 'synthetic unavailable', 'type': 'invalid_request_error'}}
             body = json.dumps(response).encode()
@@ -85,8 +99,27 @@ def require_evidence(task_id, status, result, after, receipts, expected, deliver
         assert choice['message']['content'] == expected, '响应与预期不符'
 
 
+def prepare_chapter(client, get, basis, note, merge_owner):
+    save = dict(raw_text=basis.raw_text, source_identities=[], source_explanations=[note],
+                expected_basis_version=get(CHAPTER)['basis_version'])
+    if basis.identities:
+        client.patch(CHAPTER, json=save).raise_for_status()
+        save['expected_basis_version'] = get(CHAPTER)['basis_version']
+        save['source_identities'] = [dict(i, source='manual', mentioned_only=False) for i in basis.identities]
+    if merge_owner:
+        assert basis.raw_text[11:14] == '工程师'
+        save['source_identities'].append(dict(id='owner', name='工程师', start=11, end=14,
+                                              excerpt='工程师', source='manual', mentioned_only=True))
+        change = dict(source='owner', target='person-0', reason='两处工程师指同一人')
+        draft = dict(source_identities=save['source_identities'], identity_changes=[change])
+        preview = client.post(CHAPTER + '/identity-preview', json=draft).raise_for_status().json()['data']
+        save['identity_changes'] = [dict(change, confirmation=preview['confirmation'])]
+    saved = client.patch(CHAPTER, json=save)
+    assert saved.is_success, saved.text
+
+
 @contextmanager
-def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, extra_tools=(), mysql=False, takeover=None, raw_response=None):
+def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="stop", draft_id=None, shared=False, rounds=(), final_reply=None, limits=None, interrupt=None, paused=None, change_source=False, during=None, expected_tools=None, candidate_requests=None, variant='', staged=False, verify_scope=False, extra_tools=(), mysql=False, takeover=None, raw_response=None, usage=None):
     """通过人工说明中的本轮编号对应实收输入，初态准备任务与被测任务串行，分别核对回执。"""
     if (BACKEND / '.env').exists():
         raise RuntimeError('请在无 backend/.env 的干净工作树运行受控任务')
@@ -122,7 +155,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
     options = {"JELLYFISH_SOURCE_AGENT": "1"} if shared else {}
     if limits:
         options['JELLYFISH_SOURCE_LIMITS'] = json.dumps(limits)
-    provider_handler = provider
+    provider_handler = partial(provider, usage=usage)
     if mysql:
         from .test_mysql_budget import measured
         provider_handler = measured
@@ -130,22 +163,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
-        save = dict(raw_text=basis.raw_text, source_identities=[], source_explanations=[note],
-                    expected_basis_version=get(CHAPTER)['basis_version'])
-        if basis.identities:
-            client.patch(CHAPTER, json=save).raise_for_status()
-            save['expected_basis_version'] = get(CHAPTER)['basis_version']
-            save['source_identities'] = [dict(i, source='manual', mentioned_only=False) for i in basis.identities]
-        if merge_owner:
-            assert basis.raw_text[11:14] == '工程师'
-            save['source_identities'].append(dict(id='owner', name='工程师', start=11, end=14,
-                                                  excerpt='工程师', source='manual', mentioned_only=True))
-            change = dict(source='owner', target='person-0', reason='两处工程师指同一人')
-            draft = dict(source_identities=save['source_identities'], identity_changes=[change])
-            preview = client.post(CHAPTER + '/identity-preview', json=draft).raise_for_status().json()['data']
-            save['identity_changes'] = [dict(change, confirmation=preview['confirmation'])]
-        saved = client.patch(CHAPTER, json=save)
-        assert saved.is_success, saved.text
+        prepare_chapter(client, get, basis, note, merge_owner)
         worker = None if delivery == "cancel" else launch(interrupt=('staged' if staged is True else staged) or interrupt)
         if prior_answer is not None:
             setup = client.post(CHAPTER + '/analysis/tasks', json=dict(request_id=str(uuid4())))
@@ -228,7 +246,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             yield Run(before, protected, get(task + '/status'), get(task + '/result'), request, content, requests=tuple(r['request'] for r in receipts))
             assert get(CHAPTER) == protected and get(CHAPTER + '/history') == protected_history
             return
-        if interrupt == 'adopted':
+        if interrupt in ('adopted', 'chapter-committed'):
             assert worker.wait(timeout=40) == 82
             applied = get(task + '/result')
             chapter = get(CHAPTER)
@@ -236,7 +254,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             worker = launch()
             assert client.post(endpoint, json=request).raise_for_status().json()['data']['task_id'] == task.split('/')[-1]
             assert get(task + '/result') == applied and get(CHAPTER) == chapter
-        elif interrupt and interrupt != 'edits':
+        elif interrupt and interrupt not in ('edits', 'without-chapter-edit'):
             assert worker.wait(timeout=40) == 81
             assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
             assert get(task + '/status')['status'] == 'running'
@@ -264,7 +282,7 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert get(task + '/result') == result and get(CHAPTER) == after
             check_resources()
             assert len(receipts) == count
-        print('请求数', len(receipts), '合成用量' if mysql else '提供方用量未知')
+        print('请求数', len(receipts), '合成用量' if mysql or usage else '提供方用量未知')
         if paused:
             assert len(receipts) == int(interrupt[-1]) - int(interrupt.startswith('call'))
             assert after == protected and get(CHAPTER + '/history') == protected_history

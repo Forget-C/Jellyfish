@@ -75,6 +75,8 @@ async def test_lab_simplification_can_deliver_now_or_finish_a_durable_task(canva
     assert task['task_id'] == receipt['task_id']
     assert task['payload']['modality'] == 'analysis'
     assert task['payload']['turn_id'] == 'analysis-background'
+    assert task['payload']['tool_call_id'] == 'same-provider-call-id'
+    assert not task['payload'].get('result')
 
     async with httpx.AsyncClient() as model_client:
         worker = TaskWorker(canvas_client.canvas_sessions, client=model_client)
@@ -85,6 +87,16 @@ async def test_lab_simplification_can_deliver_now_or_finish_a_durable_task(canva
             worker.text_pool.shutdown(wait=True)
     public = (await canvas_client.get(f"/api/v1/film/tasks/{task['task_id']}/result")).json()['data']
     assert public['status'] == 'succeeded' and public['result'] == expected
+    from app.services.chat.artifact_revisions import user_turn
+    from app.models.task import Task
+    async with canvas_client.canvas_sessions.begin() as db:
+        turn = await user_turn(db, session.json()['data']['id'], 'analysis-background')
+        progress = turn.payload['_execution_progress']
+        for layer in progress['layers'].values():
+            assert layer['settled']['tools'] == 1
+            assert layer['settled']['requests'] == 2
+        execution = (await db.get(Task, task['task_id'])).execution_progress
+        assert execution['layers']['operation']['settled']['requests'] == 1
     after = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
     updated, = [row for row in after['messages'] if row['role'] == 'task']
     assert updated['id'] == task['id'] and updated['payload']['result'] == expected
@@ -419,7 +431,10 @@ async def test_native_text_stream_publishes_real_model_chunks(canvas_client, mon
 async def test_chat_model_submits_requested_image_and_receives_task_receipt(canvas_client, monkeypatch, action):
     import asyncio
     from app.task_worker import TaskWorker
-    windows = {'oversized': 4096, 'fallback': 512}
+    windows = {'oversized': 4096, 'fallback': 4096}
+    if action == 'fallback':
+        # 保留原 512 窗口的单条结果配额，整轮越限另由 lab_safety 验证。
+        monkeypatch.setattr('app.services.chat.tool_results.MAX_TOOL_RESULT_TOKENS', 128)
     async with canvas_client.canvas_sessions.begin() as db:
         (await db.get(Provider, 'canvas-provider')).api_key = 'local'
         (await db.get(Model, 'canvas-text')).capability_profile = {
@@ -449,7 +464,7 @@ async def test_chat_model_submits_requested_image_and_receives_task_receipt(canv
         else:
             answer = {'role': 'assistant', 'tool_calls': [{'id': 'rain-one', 'type': 'function',
                 'function': {'name': 'generate_image', 'arguments': json.dumps({
-                    'prompt': 'rain' * (2000 if action in windows else 1),
+                    'prompt': 'rain' * (520 if action in windows else 1),
                     'reference_file_ids': ['missing'] if action == 'invalid' else [], 'submit_only': submit_only,
                 })}}]}
         return httpx.Response(200, request=request, json={'choices': [{'index': 0,

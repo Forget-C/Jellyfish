@@ -1,0 +1,86 @@
+"""实验室工具中的真实同步推理与外层异步轮次共用操作。"""
+from contextlib import closing
+from functools import partial
+from hashlib import sha256
+from time import monotonic, sleep
+import json
+import sqlite3
+
+import pytest
+
+from tests.agent_validation.controlled import provider
+from tests.agent_validation.lab_compaction import ask, payload
+from tests.simplification_baseline import workload
+
+
+@pytest.mark.parametrize('change', ['missing_usage', 'usage', 'capability', 'budget', 'tools', 'invalid'])
+def test_nested(change):
+    source = '天亮时，雨终于停了。'
+    result = {'simplified_script_text': '天亮雨停。', 'simplification_summary': '保留转折。'}
+    observations = []
+
+    def call(name, args):
+        return [{'id': 'a', 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)}}]
+
+    def nested(_request):
+        observations.append(payload(database, session, 0)['_execution_progress'])
+        return json.dumps(result)
+
+    def first(_request):
+        with closing(sqlite3.connect(database)) as db:
+            if change == 'capability':
+                db.execute("UPDATE models SET capability_profile=json_set(capability_profile, '$.max_input_tokens', 12)")
+            if change in ('budget', 'tools'):
+                key, value = ('output', 65536) if change == 'budget' else ('tools', 0)
+                path = '$._execution_progress.layers.operation.limits.' + key
+                db.execute("UPDATE experiment_messages SET payload=json_set(payload, ?, ?) WHERE role='user'",
+                           (path, value))
+            db.commit()
+        return call('simplify_script', {'script_text': ' ' if change == 'invalid' else source})
+
+    cases = [(first, 'tool_calls'), (nested, 'stop'), ('雨停。', 'stop')]
+    usage = None if change == 'missing_usage' else {'prompt_tokens': 200, 'completion_tokens': 10}
+    with workload(iter(cases), provider_handler=partial(provider, usage=usage)) as (client, database, receipts, _):
+        with closing(sqlite3.connect(database)) as db:
+            caps = {'native_streaming': {'declaration': 'unsupported'}, 'tool_calling': {'declaration': 'supported'}}
+            db.execute("UPDATE models SET capability_profile=?", (json.dumps(caps),))
+            db.commit()
+        base = '/api/v1/studio'
+        session = client.post(base + '/experiment-sessions', json={'lab_type': 'chat'}).json()['data']['id']
+        url = base + '/chat/sessions/chat/' + session
+        if change in ('budget', 'capability', 'tools', 'invalid'):
+            assert client.post(url + '/turns', json={'request_id': '0', 'text': source}).status_code == 202
+            end = monotonic() + 8
+            while monotonic() < end:
+                events = client.get(url + '/events', params={'follow': False}).text
+                if 'event: turn.failed' in events or 'event: turn.completed' in events:
+                    break
+                sleep(.03)
+            assert 'event: turn.failed' in events
+            state = payload(database, session, 0)['_execution_progress']
+            assert len(receipts) == 1
+            for layer in state['layers'].values():
+                assert layer['settled']['requests'] == 1
+                assert layer['settled'].get('tools', 0) == int(change == 'budget')
+            return
+        ask(client, url, 0, source)
+        outer, inner, final = [r['request'] for r in receipts]
+        assert source in str(inner['messages'])
+        assert json.loads(final['messages'][-1]['content']) == result
+        state = payload(database, session, 0)['_execution_progress']
+        assert any(item['function']['name'] == 'simplify_script' for item in outer['tools'])
+        assert len(state['calls']) == 4
+        for request in (outer, inner, final):
+            raw = json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode()
+            record, = [r for r in state['requests'].values() if r['digest'] == sha256(raw).hexdigest()]
+            assert record['operation'] == state['operation_id'] and record['output'] == request['max_tokens']
+        print(change, session, state['layers']['operation'])
+        for layer in state['layers'].values():
+            assert layer['settled']['requests'] == 3
+            assert layer['settled']['tools'] == 1
+            if usage:
+                assert layer['settled']['input'] == 600 and layer['settled']['output'] == 30
+        pending = observations[0]['layers']['operation']
+        assert pending['reserved']['requests'] == pending['settled']['tools'] == 1
+        assert pending['reserved']['output'] == inner['max_tokens'] + (0 if usage else outer['max_tokens'])
+        assert client.get(url + '/snapshot').json()['data']['history']['messages'][-1]['content'] == '雨停。'

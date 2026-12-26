@@ -108,6 +108,7 @@ def test_local_stagnation_dependency_and_human_protection():
     question = ae.HumanQuestion(a, "choose", True)
     waiting = propose(a, question=question)
     assert waiting.decision.action == "wait" and waiting.condition == "choose"
+    assert waiting.ledger == rules.ledger
     evidence = ae.Finding(a, "counterevidence", "line1")
     retry = propose(a, evidence=evidence)
     assert retry.decision.action == "continue"
@@ -224,3 +225,27 @@ def test_partial_delivery_excludes_deleted_target_outside_current_action():
     result = start().decide(CURRENT, replace(BASIS, deleted=frozenset("b")), report)
     assert (result.decision.action, result.decision.reason) == ("stop", "target_deleted")
     assert result.decision.scope == {"b"} and result.decision.outcome is None
+
+
+@pytest.mark.parametrize("host", [False, True])
+@pytest.mark.parametrize(("changes", "reason"), [
+    ({"principal": USER.model_copy(update={"user": USER.user.model_copy(update={"user_id": "other"})})},
+     "identity_denied"),
+    ({"principal": USER.model_copy(update={"membership": USER.membership.model_copy(update={"tenant_id": "other"})})},
+     "tenant_denied"),
+    ({"current_claim": "expired"}, "claim_expired"),
+    ({"scope": frozenset("d")}, "unauthorized_scope"),
+])
+def test_task_refuses_stale_application_without_reservation(host, changes, reason):
+    rules = start()
+    task = replace(CONTEXT, carrier="task", claim_id="batch")
+    accepted = ae.admit(task, rules.accepted.policy, budget=rules.ledger.budget)
+    rules = ae.ExecutionRules(accepted, rules.ledger)
+    facts = replace(replace(CURRENT, current_claim="batch"), **changes)
+    work = replace(WORK, ref=replace(REF, owner="batch"))
+    for _ in range(2):
+        assert rules.check({"requests": 1}).reason == "allow"
+        result = (rules.decide(facts, BASIS, GAPS, work=work) if host else
+                  ae.reserve_work(accepted, rules.ledger, facts, work))
+        assert (result.decision.action, result.decision.reason) == ("stop", reason)
+        assert result.ledger == rules.ledger and not result.ledger.calls

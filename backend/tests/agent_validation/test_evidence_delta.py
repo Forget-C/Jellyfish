@@ -123,3 +123,20 @@ def test_restore_requires_authorized_source():
     with pytest.raises(DirectingOutputError, match='重新查证'):
         evidence.restore(result)
     assert evidence.query(reference=result['matches'][0]['reference'])['status'] == '引用无效'
+
+
+def test_delivery_rejects_position_only_and_stale_history():
+    import json
+    from app.services.chapters.source_evidence import delivery_plan
+    from app.services.directing.errors import DirectingOutputError
+
+    evidence = Evidence(inputs(True))
+    result = evidence.query("工程师")
+    record = evidence.obtained(result, "agent")
+    previous = dict(role="tool", content=json.dumps(result))
+    del result["matches"][1]["excerpt"]
+    history = [previous, dict(role="assistant", content=previous["content"]),
+               dict(role="tool", content=json.dumps(result))]
+    with pytest.raises(DirectingOutputError, match="必要出处"):
+        delivery_plan(history, [record])
+    assert record["received"] is None

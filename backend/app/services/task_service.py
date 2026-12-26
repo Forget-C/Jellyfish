@@ -12,7 +12,7 @@ from time import time_ns
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import LargeBinary, cast, delete, or_, select, update
+from sqlalchemy import LargeBinary, case, cast, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -33,11 +33,18 @@ from app.services.directing import task_budget
 from app.services.chapters.editor_usage import active_editor_usage
 from app.services.directing.task_budget import ChapterBudget, save_usage
 from app.schemas.interaction import ChatToolCall
+from app.services.llm.execution_ledger import has_pending_dispatch, operation_owner
 from app.services.llm.model_capabilities import require_storyboard_tools
 from app.services.llm.task_execution import chapter_retry_basis
 from app.schemas.storyboard_interaction import StoryboardDialogueMessage
 
-from app.services.one_shot_agents import ONE_SHOT_AGENTS
+from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
+from app.services.chapters.simplification import freeze_simplification
+from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
+from app.services.chapters.source_execution import (
+    chapter_entry, finish_source, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
+    track_source, transfer_exploration,
+)
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
 WAITING_EXTRACTIONS = 'waiting_extractions'
@@ -50,6 +57,7 @@ CANVAS_MEDIA_PROCESSING = 'canvas_media_processing'
 AUTO_CHECK_DISPATCH = 'canvas_auto_check'
 SUBMISSION_IN_FLIGHT = 'submission_in_flight'
 SUBMISSION_UNKNOWN = 'submission_unknown'
+RECOVERING_SIMPLIFICATION = "recovering_simplification"
 REMOTE_CANCEL_SENT = {"cancel_sending", "cancel_accepted"}
 TASK_KINDS = frozenset({
     "text_chat", "canvas_check", CANVAS_MEDIA_PROCESSING, "image_generation", "video_generation",
@@ -65,6 +73,22 @@ def utcnow() -> datetime:
 
 
 trace_receipt: Callable[[Task, bool], None] | None = None
+
+
+async def plan_usage(db, task_id):
+    """按当前可见的各任务回执汇总方案用量，不作为后续申请的余额。"""
+    plan_id = Task.storyboard_interaction['usage_plan'].as_string()
+    scope = select(Task.project_id, plan_id.label('plan')).where(Task.id == task_id).subquery()
+    receipts = await db.scalars(select(Task.storyboard_interaction['receipt']).where(
+        Task.project_id == scope.c.project_id, plan_id == scope.c.plan))
+    totals = {}
+    for receipt in receipts:
+        totals['elapsed_ms'] = totals.get('elapsed_ms', 0) + receipt['elapsed_ms']
+        for stage in receipt['stages'].values():
+            for key, value in stage.items():
+                if key != 'elapsed_ms' and value is not None:
+                    totals[key] = totals.get(key, 0) + value
+    return totals
 
 
 def analysis_authorization_ended(task):
@@ -195,18 +219,24 @@ class TaskService:
             deadline_at=utcnow() + timedelta(seconds=queue_timeout_seconds),
             retry_of_task_id=retry_of_task_id,
         )
+        if kind == SCRIPT_SIMPLIFICATION.key and "agent_output_version" in snapshot:
+            freeze_simplification(row, self.db.access.principal)
         prior = previous.input_snapshot if previous else {}
         # 仅剧情事实专项扩展补查空间。重试继承原快照，旧任务不追增额度。
         if kind == 'chapter_analysis' and not previous and frozen_snapshot.get('agent_input', {}).get('facts_only'):
             frozen_snapshot['source_limits'] = task_budget.source_limits(
                 os.getenv('JELLYFISH_SOURCE_LIMITS', '{}'), facts_only=True)
-        if kind == 'chapter_analysis' and (prior.get('source_agent') or os.getenv('JELLYFISH_SOURCE_AGENT') == '1'):
+        # 正式章首次原文分析直接由共享 Agent 推进，其他专项保持各自的迁移边界。
+        if kind == 'chapter_analysis' and (chapter_entry(row) or prior.get('source_agent')
+                                           or os.getenv('JELLYFISH_SOURCE_AGENT') == '1'):
             limits = (prior.get('source_limits') or frozen_snapshot.get('source_limits')
                       or task_budget.source_limits(os.getenv('JELLYFISH_SOURCE_LIMITS', '{}')))
             variant = prior.get('source_variant', '') if previous else task_budget.SOURCE_VARIANT
             if variant:
                 frozen_snapshot['source_variant'] = variant
             frozen_snapshot.update(source_agent=True, source_limits=limits, operation_root=prior.get('operation_root', row.id))
+            if chapter_entry(row):
+                freeze_source(row, self.db.access.principal)
         # A new task must never inherit the trace of a copied retry snapshot.
         frozen_snapshot.pop("_traceparent", None)
         if trace_receipt:
@@ -218,6 +248,10 @@ class TaskService:
             # 只有显式追加才获得新额度。重试沿用累计用量，阶段回执仍按任务分列。
             state = previous.storyboard_interaction or {}
             usage = {k: v for k, v in state.get('budget_usage', {}).items() if k != 'stages'}
+            if snapshot.get('source_revision_from'):
+                # 旧稿的查证位置和送达记录只能在原任务查回，操作累计仍沿用。
+                for field in ('delivery', 'reading', 'search_results', 'search_ranges'):
+                    usage.pop(field, None)
             # 请求中断时最后一个检查点早于实际停止，终态回执还包括等待本次响应的时间。
             measured = state.get('previous_task_seconds', 0) + state.get('receipt', {}).get('elapsed_ms', 0) / 1000
             used = max(state.get('used_seconds', 0), measured)
@@ -236,7 +270,9 @@ class TaskService:
             if retry_of_task_id and prior.get('source_agent') and state.get('event_progress'):
                 from app.services.chapters.event_tools import retry_progress
                 try:
-                    row.storyboard_interaction['event_progress'] = retry_progress(state['event_progress'])
+                    progress = retry_progress(state['event_progress'])
+                    transfer_exploration(previous, row, progress)
+                    row.storyboard_interaction['event_progress'] = progress
                 except ValueError as exc:
                     raise HTTPException(409, str(exc)) from exc
             if retry_of_task_id and state.get('analysis') and previous.input_snapshot['agent_input'] == snapshot['agent_input']:
@@ -277,6 +313,17 @@ class TaskService:
             return existing, True
         if source.status not in TERMINAL_TASK_STATUSES:
             raise HTTPException(409, detail="task_retry_requires_terminal")
+        if source.kind == "script_simplify":
+            if not source.input_snapshot.get("operation_root"):
+                raise HTTPException(409, detail="task_retry_basis_unavailable")
+            try:
+                root = await operation_owner(self.db, source)
+                pending = has_pending_dispatch(root.execution_progress) or (
+                    root is not source and has_pending_dispatch(source.execution_progress))
+            except ValueError as error:
+                raise HTTPException(409, detail="task_retry_basis_unavailable") from error
+            if pending:
+                raise HTTPException(409, detail="dispatch_pending")
         if reject_active:
             active = await self.db.scalar(select(Task.id).where(
                 Task.kind == source.kind, Task.target_type == source.target_type, Task.target_id == source.target_id,
@@ -349,6 +396,7 @@ class TaskService:
         task = await self.db.scalar(select(Task).options(
             defer(Task.input_snapshot, raiseload=True), defer(Task.result, raiseload=True),
             defer(Task.storyboard_interaction, raiseload=True),
+            defer(Task.execution_progress, raiseload=True),
         ).where(*owned).with_for_update())
         if task:
             task.status, task.stage, task.finished_at = TaskStatus.failed, "finished", utcnow()
@@ -376,8 +424,11 @@ class TaskService:
                 Task.worker_instance_id == (worker_id if reserved else None),
                 Task.cancel_requested_at.is_(None),
                 or_(Task.deadline_at.is_(None), Task.deadline_at > now),
-            ).values(status=TaskStatus.running, stage="submitting", worker_instance_id=worker_id,
-                     started_at=now, deadline_at=now + timedelta(seconds=timeout_seconds), progress=0)
+            ).values(status=TaskStatus.running, worker_instance_id=worker_id,
+                     stage=case((Task.stage == RECOVERING_SIMPLIFICATION, Task.stage), else_="submitting"),
+                     started_at=now, deadline_at=case(
+                         (Task.stage == RECOVERING_SIMPLIFICATION, Task.deadline_at),
+                         else_=now + timedelta(seconds=timeout_seconds)), progress=0)
         )
         if result.rowcount:
             row = await self.db.get(Task, task_id, populate_existing=True)
@@ -994,10 +1045,21 @@ class TaskService:
             status = TaskStatus.succeeded
         save_usage(row)
         if editor_usage := active_editor_usage.get():
-            if receipt := editor_usage.receipt(row.id, row.kind):
+            if receipt := editor_usage.receipt(row.id, row.kind, row.execution_progress):
                 row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'usage_plan': row.id,
                                               'receipt': receipt.model_dump(mode='json')}
         await self._settle_operation_time(row)
+        if (row.execution_progress or {}).get("source_basis"):
+            owner = row.input_snapshot["operation_root"]
+            root = row if owner == row.id else await self._operation_root(owner)
+            save_review(root, row.id, None)
+            finish_source(root, row, result)
+        state = row.storyboard_interaction or {}
+        if chapter_entry(row) and state.get("receipt"):
+            # 结束时固定方案累计，后续重试只调整操作余额和自己的回执。
+            await self.db.flush()
+            receipt = {**state["receipt"], "plan": await plan_usage(self.db, row.id)}
+            row.storyboard_interaction = {**state, "receipt": receipt}
         if status in (TaskStatus.cancelled, TaskStatus.succeeded) and (row.storyboard_interaction or {}).get('organization'):
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
         if (row.storyboard_interaction or {}).get('unvalidated_responses'):
@@ -1065,7 +1127,7 @@ class TaskService:
         state = root.storyboard_interaction or {}
         seconds = self._operation_usage(budget, state)
         available = budget.operation_limits['seconds'] - sum(seconds.values())
-        if budget.source_agent and (budget.interactive or task.input_snapshot.get('chapter_batch')):
+        if budget.source_agent:
             # 等待不占用尚未执行的秒数。接续时从操作余量重新划出执行段。
             limit = min(budget.limit_seconds, budget.operation_limits['seconds']
                         - budget.operation_used['seconds'] + budget.previous_task_seconds)
@@ -1090,9 +1152,31 @@ class TaskService:
                 raise task_budget.BudgetExceeded(budget.time_error, 'operation', 'seconds')
             budget.limit_seconds = limit
 
+    async def _recover_claim_time(self, row, boundary):
+        """检查点与领取时段取并集。进程中断只能计至最后一次可信更新。"""
+        state = row.storyboard_interaction or {}
+        saved = state.get('used_seconds', 0)
+        start = state.get('claim_start_used_seconds')
+        elapsed = max(0, (boundary - row.started_at).total_seconds()) if row.started_at else 0
+        recovered = max(saved, (saved if start is None else start) + elapsed)
+        if row.input_snapshot.get('source_agent') and start is not None:
+            owner = row.input_snapshot['operation_root']
+            root = row if row.id == owner else await self._operation_root(owner)
+            shared = root.storyboard_interaction or {}
+            seconds = dict(shared.get('operation_seconds', {}))
+            if row.id in seconds:
+                previous = state.get('previous_task_seconds', 0)
+                recovered = max(saved, min(recovered, previous + seconds[row.id]))
+                seconds[row.id] = recovered - previous
+                root.storyboard_interaction = {**shared, 'operation_seconds': seconds}
+        row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'used_seconds': recovered,
+                                      'claim_start_used_seconds': None}
+
     async def _settle_operation_time(self, row):
         budget = task_budget.active_budget.get()
         if not budget or budget.task_id != row.id or not budget.operation_root:
+            if row.input_snapshot.get('source_agent') and (row.storyboard_interaction or {}).get('claim_start_used_seconds') is not None:
+                await self._recover_claim_time(row, row.updated_at)
             return
         root = row if row.id == budget.operation_root else await self._operation_root(budget.operation_root)
         state = root.storyboard_interaction or {}
@@ -1106,10 +1190,31 @@ class TaskService:
             seconds[row.id] = budget.used_seconds - (row.storyboard_interaction or {}).get('previous_task_seconds', 0)
             root.storyboard_interaction = {**state, 'operation_seconds': seconds}
 
+    async def approve_chapter_dispatch(self, budget, body, output):
+        """与原章节预占相同的锁顺序，在提交后才允许真实外发。"""
+        root = await self._operation_root(budget.operation_root)
+        row = await self._lock(budget.task_id)
+        if not root or not row or row.worker_instance_id != budget.worker_id:
+            raise HTTPException(409, "章节任务领取已失效")
+        if (row.cancel_requested_at or row.status != TaskStatus.running or row.target_removed
+                or row.deadline_at and row.deadline_at <= utcnow()):
+            raise HTTPException(409, "章节执行权已失效")
+        reserve_source(root, row, self.db.access.principal, budget, body, output)
+
     async def record_chapter_request(self, budget, worker_id, pending, *, organization=None):
         """先提交调用占用，再允许外部请求。迟到响应不得覆盖接管后的任务。"""
         root = await self._operation_root(budget.operation_root) if budget.operation_root else None
         row = await self._lock(budget.task_id)
+        inactive = not row or row.worker_instance_id != worker_id or row.status != TaskStatus.running or row.cancel_requested_at
+        if inactive and budget.source_basis and pending is False and organization is None:
+            if not budget.current_response:
+                return False
+            # 普通任务锁按当前领取过滤。失权后仅在原租户内锁定调用，禁止走业务保存。
+            root = root or await self.db.get(Task, budget.operation_root, with_for_update=True)
+            row = row or await self.db.get(Task, budget.task_id, with_for_update=True)
+            if root and row:
+                settle_late_source(root, row, budget, worker_id)
+            return False
         # 原 Worker 在接管后返回时只结算匹配的在途请求。终态和业务写入保持冻结。
         if not row or row.worker_instance_id != worker_id:
             raise ValueError('章节任务已停止')
@@ -1124,6 +1229,45 @@ class TaskService:
                 row.storyboard_interaction.pop('dispatch_budget', None)
                 return False
             raise ValueError('章节任务已停止')
+        if budget.source_basis and budget.tool_value:
+            if row.target_removed or (row.deadline_at and row.deadline_at <= utcnow()):
+                raise task_budget.BudgetExceeded("章节执行权已失效")
+            # 工具预检不持有事务。提交时与人工决定、改稿及删除串行核实。
+            from app.services.chapters.analysis import matches_analysis_basis
+            from app.services.directing.errors import AnalysisBasisChanged
+            from app.services.studio.project_access import require_chapter
+
+            chapter = await require_chapter(self.db, row.target_id, "execute", lock=True)
+            if not matches_analysis_basis(chapter, row):
+                raise AnalysisBasisChanged("原文分析依据已变化，请核对后重新提交")
+            approval = source_tool_decision(root, row, self.db.access.principal, budget)
+            if approval.reason == "exhausted":
+                for scope, message in (("task", "任务工具次数已达上限"), ("operation", "操作总预算：工具次数已达上限")):
+                    if approval.capacity.checks[scope, "tools"].gap:
+                        raise task_budget.BudgetExceeded(message, scope, "tools")
+            if approval.reason == "no_followup":
+                resources = {"requests": "请求", "input": "输入", "output": "输出"}
+                reasons = {"exhausted": "缺口", "protected": "必要复核预留", "verify": "占用待核实"}
+                details = "、".join(
+                    f"{'任务' if scope == 'task' else '操作'}{resources[key]}{reasons[check.reason]}{check.gap}"
+                    for (scope, key), check in sorted(approval.capacity.checks.items()) if check.gap
+                )
+                raise task_budget.BudgetExceeded(f"工具结果没有后续读取额度：{details}")
+            if approval.action != "continue":
+                raise task_budget.BudgetExceeded(f"章节工具未获准：{approval.reason}")
+            if budget.tool_value == "candidate" and budget.event_progress:
+                plan_review(root, row, budget.event_progress)
+        if pending and root:
+            reserve_review(root, row, budget)
+        if pending is False and (row.execution_progress or {}).get("pending_review"):
+            state = dict(row.execution_progress)
+            step = state.pop("pending_review")
+            row.execution_progress = state
+            save_review(root, row.id, step)
+        if pending is False and budget.source_call:
+            settle_source(root, row, budget)
+        elif budget.source_basis and organization is None and pending is not None:
+            track_source(root, row, "reserved" if pending else None)
         if root and organization is None:
             task_budget.account_operation(root, row, budget, pending)
         save_usage(row, budget)
@@ -1164,6 +1308,18 @@ class TaskService:
             or_(Task.execution_mode == TaskExecutionMode.direct, Task.provider_task_id.is_(None)),
         )))
         for row in rows:
+            if row.kind == "script_simplify" and not row.cancel_requested_at:
+                previous = row.worker_instance_id
+                current = await self._lock(row.id)
+                if not current or current.status != TaskStatus.running or current.worker_instance_id != previous:
+                    continue
+                if current.cancel_requested_at:
+                    await self.finish(current.id, cancelled=True)
+                    continue
+                current.status, current.stage = TaskStatus.queued, RECOVERING_SIMPLIFICATION
+                current.worker_instance_id = None
+                self._publish_status(current)
+                continue
             if await self.requeue_storyboard(row.id, worker_id=row.worker_instance_id, stopped=False):
                 continue
             if row.stage in (SUBMISSION_IN_FLIGHT, SUBMISSION_UNKNOWN) and await self.mark_provider_submission_unknown(row.id):
@@ -1179,6 +1335,8 @@ class TaskService:
             return False
         request_state = (row.storyboard_interaction or {}).get('request_state')
         if request_state == 'pending':
+            if row.input_snapshot.get('source_agent'):
+                await self._recover_claim_time(row, utcnow() if stopped else row.updated_at)
             reason = '模型请求结果未核实，重试可能重复计费，请确认后再重试'
             reserved = row.storyboard_interaction.get('dispatch_budget')
             result = dict(budget=dict(reserved, stop_reason=reason)) if reserved else None
@@ -1191,15 +1349,9 @@ class TaskService:
         if row.stage == AWAITING_STORYBOARD_ANSWER or (request_state != 'ready' and not interactive_checkpoint and not received):
             return False
         now = utcnow()
-        # After a crash only the last committed update establishes active time.
-        elapsed = max(0, ((now if stopped else row.updated_at) - row.started_at).total_seconds()) if row.started_at else 0
         state = row.storyboard_interaction or {}
-        saved = state.get('used_seconds', 0)
-        claim_start = state.get('claim_start_used_seconds')
-        # A checkpoint already includes the active claim through its measured save time.
-        recovered = max(saved, (saved if claim_start is None else claim_start) + elapsed)
         save_usage(row)
-        row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'used_seconds': recovered, 'claim_start_used_seconds': None}
+        await self._recover_claim_time(row, now if stopped else row.updated_at)
         self._close_storyboard_tools(row)
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.worker_instance_id = row.started_at = None

@@ -1,0 +1,280 @@
+"""正式章查证绑定受理时的身份和依据，使用章节既有的操作累计。"""
+
+from hashlib import sha256
+import json
+from uuid import uuid4
+
+from app.agent_execution import (
+    BudgetLayer, CallLedger, CallRecord, CallRef, Eligibility, ExecutionBudget, ExecutionContext, ExecutionPolicy,
+    TokenRequest, TokenUsage, WorkRequest, admit, record_call, reserve_work,
+)
+from app.core.integrations.media_provider import ProviderDataError
+from app.core.contracts.model_capabilities import ModelCapabilityProfile
+from app.core.integrations.model_capabilities import describe_operation
+from .source_evidence import delivery_plan
+from .source_reviews import review_key
+
+
+def chapter_entry(task):
+    """本批覆盖正式章首次及整章重做的跨身份关系查证，批量和专项各自推进。"""
+    snapshot = task.input_snapshot
+    return (task.kind == "chapter_analysis" and task.target_type == "chapter_analysis"
+            and "chapter_batch" not in snapshot and len(snapshot.get("agent_input", {}).get("identities", ())) >= 2
+            and snapshot.get("agent_request", {}).get("scope", "first") in ("first", "full"))
+
+
+def _basis(task):
+    snapshot = task.input_snapshot
+    facts = [task.project_id, task.target_id, task.initiator_user_id, task.tenant_id,
+             snapshot.get("operation_root"), snapshot.get("agent_input"), snapshot.get("agent_request"),
+             snapshot.get("source_limits"), snapshot.get("model_execution_basis")]
+    return sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
+
+
+def freeze_source(task, principal):
+    """受理时将操作依据写入任务，不复制操作余额。"""
+    task.tenant_id = principal.membership.tenant_id
+    task.execution_progress = {"format_version": 1, "source_basis": _basis(task)}
+
+
+def transfer_exploration(previous, task, progress):
+    """同稿重试只在原查证记录与原冻结依据一致时转交。"""
+    exploration = progress.get("exploration")
+    if not exploration or not chapter_entry(task):
+        return
+    origin = (previous.execution_progress or {}).get("source_basis")
+    if not origin or origin != _basis(previous) or exploration.get("basis") != origin:
+        raise ValueError("查证依据已变更")
+    exploration["basis"] = task.execution_progress["source_basis"]
+
+
+def source_admission(task, principal):
+    """领取及实际发送时按同一策略重审。缺策略不能退回旧循环。"""
+    snapshot = task.input_snapshot
+    state = task.execution_progress or {}
+    limits = (snapshot.get("source_limits") or {}).get("task")
+    if not limits or not snapshot.get("source_agent"):
+        raise ProviderDataError("章节查证缺少执行策略")
+    if (state.get("format_version") != 1 or state.get("source_basis") != _basis(task)
+            or task.tenant_id != principal.membership.tenant_id or task.initiator_user_id != principal.user.user_id):
+        raise ProviderDataError("章节查证依据已失效")
+    model = snapshot["model_execution_basis"]
+    features = describe_operation(model["provider_key"], model["model_name"],
+                                  ModelCapabilityProfile.model_validate(model.get("capability_profile") or {}),
+                                  operation="chat").features
+    scope = _scope(task)
+    context = ExecutionContext(
+        principal, "task", task.id, snapshot["operation_root"], task.kind, scope, state["source_basis"],
+        scope, supports_tools=features.tool_results, claim_id=task.worker_instance_id,
+    )
+    policy = ExecutionPolicy(limits["requests"], limits["tools"], limits["corrections"], requires_tools=True)
+    accepted = admit(context, policy)
+    if accepted.action != "request":
+        raise ProviderDataError(f"章节查证需要有效策略和工具能力：{accepted.reason}")
+    return accepted
+
+
+def _scope(task):
+    inputs = task.input_snapshot["agent_input"]
+    ranges = inputs.get("authorized") or [[0, len(inputs["raw_text"])]]
+    return frozenset(f"{task.target_id}:{start}:{end}" for start, end in ranges)
+
+
+def track_source(root, row, status, call_id=None):
+    """章节每个载体串行外发。根锁下仅索引当前待核实调用，原始回执仍归载体。"""
+    state = root.execution_progress
+    pending = dict(state.get("source_pending", {}))
+    if status:
+        pending[row.id] = dict(call_id=call_id, status=status, scope=sorted(_scope(row)))
+    else:
+        pending.pop(row.id, None)
+    root.execution_progress = {**state, "source_pending": pending}
+
+
+def finish_source(root, row, result):
+    """终态只解除本载体已处理的回执。其他载体的在途和待验范围不能由本次交付宣告完成。"""
+    pending = root.execution_progress.get("source_pending", {})
+    current = pending.get(row.id)
+    if current:
+        if current["status"] == "reserved" and current["call_id"]:
+            track_source(root, row, "unknown", current["call_id"])
+        else:
+            track_source(root, row, None)
+        pending = root.execution_progress["source_pending"]
+    if pending and (goal := (result or {}).get("goal")):
+        goal.update(complete=False, reason="verification_pending", verify=pending)
+
+
+def _layer(limits, used, estimate, output):
+    """从最新累计剔除当前临时占用，用最终请求整体替换，绝不另扣一次。"""
+    settled = {key: used.get(key, 0) for key in ("requests", "input", "output")}
+    settled["requests"] -= 1
+    settled["input"] -= estimate
+    settled["output"] -= output
+    return BudgetLayer({k: limits[k] for k in settled}, settled)
+
+
+def reserve_source(root, row, principal, budget, body, output):
+    """宿主持有根任务和载体锁。临时估算只为组装输出参数，正式发送按实际 JSON 核准。"""
+    admission = source_admission(row, principal)
+    context = admission.context
+    payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+    operation = dict(root.storyboard_interaction["operation_usage"])
+    previous = row.storyboard_interaction["budget_usage"]
+    if (row.storyboard_interaction.get("request_state") != "pending" or budget.source_call
+            or output != budget.options[budget.output_key] or body.get("functions")):
+        raise ProviderDataError("章节查证请求不符合预占")
+    layers = {
+        "operation": _layer(budget.operation_limits, operation, budget.estimate, output),
+        "task": _layer(budget.task_limits, previous, budget.estimate, 0),
+    }
+    cap = budget.input_cap
+    if budget.context_window:
+        cap = max(0, min(cap, budget.context_window - output))
+    ledger = CallLedger(ExecutionBudget(layers, dict(input=cap, output=budget.output_cap)))
+    facts = Eligibility(principal=principal, operation_id=root.id, scope=context.scope,
+                        current_claim=row.worker_instance_id, access=True, approved=True)
+    ref = CallRef(uuid4().hex, budget.worker_id, "model", context.scope)
+    tokens = TokenRequest(0, len(payload), 0, 0, 0, 0, 0, output)
+    result = reserve_work(admission, ledger, facts, WorkRequest(ref, tokens=tokens))
+    if result.decision.action != "continue":
+        raise ProviderDataError(f"章节查证超出可用额度：{result.decision.reason}")
+    delivery = delivery_plan(body["messages"], budget.usage.get("delivery", []))
+    delta = len(payload) - budget.estimate
+    for usage in (budget.usage, operation):
+        usage["input"] += delta
+        usage["pending_input"] += delta
+    budget.operation_used.update(operation)
+    budget.estimate = len(payload)
+    budget.current_response = None
+    budget.source_ref = ref
+    budget.source_call = ref.call_id
+    budget.source_usage = {}
+    root.storyboard_interaction = {**root.storyboard_interaction, "operation_usage": operation}
+    row.storyboard_interaction = {**row.storyboard_interaction, "budget_usage": budget.usage,
+                                  "dispatch_budget": budget.report()}
+    progress = dict(row.execution_progress)
+    call = dict(delivery=delivery, owner=ref.owner, operation=root.id, scope=sorted(ref.scope), status="reserved",
+                digest=sha256(payload).hexdigest(), input_source="utf8_bytes", input=len(payload), output=output)
+    if step := progress.pop("pending_review", None):
+        last = body["messages"][-1]
+        if last.get("role") != "tool" or review_key(last.get("tool_call_id"), last.get("content")) != step["key"]:
+            raise ProviderDataError("必要复核请求缺少对应诊断")
+        call["review_step"] = step
+    row.execution_progress = {**progress, "calls": {**progress.get("calls", {}), ref.call_id: call}}
+
+    track_source(root, row, "reserved", ref.call_id)
+
+
+def settle_source(root, row, budget):
+    """在原章节回执事务中登记本次实耗，不持有另一份可修改的累计。"""
+    state = row.execution_progress
+    call = state["calls"][budget.source_call]
+    if call["owner"] != budget.worker_id or call["status"] != "reserved":
+        raise ProviderDataError("章节请求不匹配")
+    previous = row.storyboard_interaction["budget_usage"]
+    settled = dict(requests=1, input=budget.usage["input"] - previous["input"] + call["input"],
+                   output=budget.usage["output"] - previous["output"])
+    if budget.current_response:
+        for index, digest in call.get("delivery", ()):
+            budget.usage["delivery"][index].update(material=digest, received=budget.usage["requests"])
+    receipt = dict(call, settled=settled, status="received" if budget.current_response else "failed")
+    row.execution_progress = {**state, "calls": {**state["calls"], budget.source_call: receipt}}
+    track_source(root, row, "received" if budget.current_response else None, budget.source_call)
+    budget.source_call = None
+
+
+def source_tool_decision(root, row, principal, budget):
+    """持有操作及任务锁时试算单个工具。实际累计仍由 account_operation 一次写入。"""
+    admission = source_admission(row, principal)
+    scope = admission.context.scope
+    facts = Eligibility(principal=principal, operation_id=root.id, scope=scope, access=True, approved=True,
+                        current_claim=row.worker_instance_id)
+    ref = CallRef(uuid4().hex, budget.worker_id, "tool", scope)
+
+    def layer(limits, usage, *, task=False):
+        caps = {key: limits[key] for key in ("requests", "input", "output", "tools")}
+        reserved = {key: usage.get("pending_" + key, 0) for key in caps}
+        settled = {key: usage.get(key, 0) - reserved[key] for key in caps}
+        # 任务的输出累计只含已结算量，操作的输出累计还包括在途预占。
+        if task:
+            settled["output"] = usage.get("output", 0)
+        return BudgetLayer(caps, settled, reserved)
+
+    # 仅供探索的工具不能借用必要复核的读取机会，已有候选仍可独立交付。
+    planned = len((root.execution_progress or {}).get("reviews", {})) if budget.tool_value == "inference" else 0
+    ledger = CallLedger(ExecutionBudget({
+        "operation": layer(budget.operation_limits, root.storyboard_interaction["operation_usage"]),
+        "task": layer(budget.task_limits, row.storyboard_interaction["budget_usage"], task=True),
+    }, other_planned={"requests": planned}))
+    return reserve_work(admission, ledger, facts, WorkRequest(ref, tool_value=budget.tool_value)).decision
+
+
+def settle_late_source(root, row, budget, worker_id):
+    """仅在持有根和载体锁时按原调用结算。迟到正文和旧执行者的累计快照均不写回。"""
+    state = row.execution_progress or {}
+    calls = state.get("calls", {})
+    key = budget.source_call
+    call = calls.get(key)
+
+    def verify(reason):
+        item = dict(call_id=key, owner=worker_id, reason=reason)
+        reviews = state.get("usage_review", [])
+        if item not in reviews:
+            row.execution_progress = {**state, "usage_review": [*reviews, item]}
+
+    ownership = (worker_id, root.id, budget.source_basis)
+    expected = (budget.worker_id, row.input_snapshot.get("operation_root"), state.get("source_basis"))
+    if not call or ownership != expected or call["operation"] != root.id:
+        return verify("unmatched")
+    ref = CallRef(key, call["owner"], "model", frozenset(call["scope"]))
+    settled = call.get("settled", {})
+    held = dict(requests=1, input=call["input"], output=call["output"])
+    pending = {k: v for k, v in held.items() if k not in settled}
+    previous = TokenUsage(input=settled.get("input"), output=settled.get("output"))
+    record = CallRecord(ref, pending, call["status"], previous, settled)
+    ledger = CallLedger(ExecutionBudget({}), {key: record})
+    try:
+        incoming = TokenUsage(**budget.source_usage)
+    except ValueError:
+        return verify("invalid_usage")
+    result = record_call(ledger, budget.source_ref, "late", usage=incoming)
+    if result.reason in ("conflict", "unmatched"):
+        return verify(result.reason)
+    updated = result.ledger.calls[key]
+    if updated == record:
+        return None
+    operation = dict(root.storyboard_interaction["operation_usage"])
+    task = dict(row.storyboard_interaction["budget_usage"])
+    for resource, amount in updated.settled.items():
+        if resource in settled:
+            continue
+        reserved = pending[resource]
+        for usage in (operation, task):
+            name = "pending_" + resource
+            if usage.get(name, 0) < reserved:
+                return verify("reservation_conflict")
+            usage[name] -= reserved
+            # 任务层输出单列预占，操作层与任务层输入均已含预占。
+            usage[resource] += amount - (0 if resource == "output" and usage is task else reserved)
+            if resource != "requests":
+                released = "released_" + resource
+                usage[released] = usage.get(released, 0) + max(0, reserved - amount)
+    root.storyboard_interaction = {**root.storyboard_interaction, "operation_usage": operation}
+    interaction = {**row.storyboard_interaction, "budget_usage": task}
+    if (row.worker_instance_id == worker_id and interaction.get("request_state") == "pending"
+            and call["status"] == "reserved"):
+        # 请求已送达，后续重试不必再交付原工具消息。只确认发送时记录的摘要。
+        if call.get("delivery"):
+            task["delivery"] = list(task["delivery"])
+            for index, digest in call["delivery"]:
+                task["delivery"][index] = dict(task["delivery"][index], material=digest, received=task["requests"])
+        interaction["request_state"] = "received"
+        interaction.pop("dispatch_budget", None)
+    row.storyboard_interaction = interaction
+    receipt = dict(call, status="late", settled=updated.settled)
+    row.execution_progress = {**state, "calls": {**calls, key: receipt}}
+    current = root.execution_progress.get("source_pending", {}).get(row.id)
+    if current and current["call_id"] == key and not updated.pending:
+        track_source(root, row, None)
+    return None

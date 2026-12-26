@@ -18,6 +18,9 @@ from app.models.task import Task
 
 
 LAB_TOOL_RESULTS_KEY = '_chat_tool_results'
+LAB_PROGRESS_KEY = '_execution_progress'
+LAB_COMPACTION_KEY = '_compaction_progress'
+_PRIVATE_TURN_FIELDS = {LAB_TOOL_RESULTS_KEY, LAB_PROGRESS_KEY, LAB_COMPACTION_KEY}
 
 
 def epoch_ms(value: datetime | None) -> int | None:
@@ -88,8 +91,8 @@ async def read_experiment_messages(
     result = []
     for message in messages:
         view = ExperimentMessageRead.model_validate(message)
-        if LAB_TOOL_RESULTS_KEY in (view.payload or {}):
-            view.payload = {key: value for key, value in view.payload.items() if key != LAB_TOOL_RESULTS_KEY}
+        if _PRIVATE_TURN_FIELDS.intersection(view.payload or {}):
+            view.payload = {key: value for key, value in view.payload.items() if key not in _PRIVATE_TURN_FIELDS}
         if view.payload and (partial := view.payload.get('_stream_partial')):
             view.payload = {key: value for key, value in view.payload.items() if key != '_stream_partial'}
             view.payload['partial_text'] = ''.join(chunk for _, chunk in partial)
@@ -99,6 +102,8 @@ async def read_experiment_messages(
             if turn_id := (message.payload or {}).get('turn_id'):
                 payload['turn_id'] = turn_id
             if task is not None:
+                if call_id := (message.payload or {}).get("tool_call_id"):
+                    payload["tool_call_id"] = call_id
                 if source_file_id := (message.payload or {}).get('source_file_id'):
                     payload['source_file_id'] = source_file_id
                 payload.update(progress=task.progress, outputs=[item.model_dump() for item in task.outputs])

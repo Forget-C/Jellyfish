@@ -55,6 +55,9 @@ def _current_question(
         return HumanReview(replace(work, action="verify", reason="answer_conflict"))
     previous = answers[0] if answers else None
     if decisions:
+        # 暂缓或暂不知情没有作出判断，业务端稍后生效的决定可直接复用。
+        if previous and previous.kind in ("defer", "unknown"):
+            previous = None
         if any(a and (a.problem != problem or _meaning(a) not in decisions)
                for a in (previous, answer)):
             return HumanReview(replace(work, action="verify", reason="answer_conflict"), answer=previous)

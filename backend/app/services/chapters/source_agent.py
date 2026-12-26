@@ -1,5 +1,6 @@
 """受控事件专项。仅使用原文业务能力，沿用 Worker 的同步计量模型。"""
 import json
+from contextvars import ContextVar
 from math import ceil
 from pathlib import Path
 
@@ -8,15 +9,15 @@ from langchain.agents.middleware import ModelResponse, wrap_model_call, wrap_too
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.services.chapters.event_review import EventReview
 from app.services.chapters.event_tools import EventTools, diagnostic_query, enhanced_variant
-from app.services.chapters.source_evidence import Evidence, Exploration
+from app.services.chapters.source_evidence import Evidence, Exploration, compact_search
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.task_budget import BudgetExceeded, SourceQuestion
 from app.services.directing.errors import DirectingOutputError
-from app.services.generation_canvas.assistant_skills import skill_catalog
+from app.services.product_skills import BundledSkill
 from app.services.structured_script.declared import ReuseRule, TableReview, TableRule, has_repeated_table, table_feedback
 
 
@@ -64,9 +65,10 @@ def _fit(budget, system, history, schemas):
         for i, message in enumerate(rows):
             if isinstance(message, ToolMessage) and message.name == 'search_source':
                 result = json.loads(message.content)
-                for row in result.get('matches', []):
-                    row.pop('context', None)
-                    row.pop('excerpt', None)
+                result = compact_search(result)
+                if not budget.source_basis:
+                    for row in result.get('matches', []):
+                        row.pop('excerpt', None)
                 content = json.dumps(result, ensure_ascii=False, separators=(',', ':'))
                 rows[i] = message.model_copy(update={'content': content})
     if not fits():
@@ -88,7 +90,7 @@ def _fit(budget, system, history, schemas):
     return [system, *rows]
 
 
-def _split_output(llm, system, message, inputs, left, right):
+def _split_output(invoke, llm, system, message, inputs, left, right):
     """首次响应截断时只沿句界拆一次。两份分别核实，最终仍须通过全范围校验。"""
     view = llm.budget.report()
     text = inputs.raw_text
@@ -101,7 +103,7 @@ def _split_output(llm, system, message, inputs, left, right):
     for start, end in ((left, middle), (middle, right)):
         part = system.model_copy(update={'content': system.content +
             f'\n前次输出截断。本轮只提交 [{start},{end}) 的完整分类 JSON，坐标从全章起点算，其他原文只作依据。'})
-        response = llm.invoke([part, message])
+        response = invoke([part, message])
         finish = response.response_metadata.get('finish_reason')
         report = EventReview.from_response(inputs, response.text, finish, window=(start, end))
         # 增强候选允许把已定位的缺端关系交由全章候选簿暂缓，仍拒绝残片和覆盖错误。
@@ -115,27 +117,60 @@ def _split_output(llm, system, message, inputs, left, right):
     return response.model_copy(update={'content': json.dumps(dict(classifications=rows), ensure_ascii=False)})
 
 
+def _read_method(method):
+    try:
+        skill = BundledSkill.inspect(Path(__file__).with_name('skills') / method / 'SKILL.md')
+        if body := skill.instructions():
+            return f'{skill.id}@{skill.version}\n{body}'
+    except (OSError, ValueError) as exc:
+        raise DirectingOutputError(f'章节方法 {method} 不可用') from exc
+    raise DirectingOutputError(f'章节方法 {method} 为空')
+
+
 def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     """共享图负责工具回合。每次发送都通过原有模型的准入、计量和恢复。"""
-    skills = skill_catalog(Path(__file__).with_name('skills'))
-    optional = skills['counter-evidence']
+    method = 'content-classification' if inputs.classification_only else 'event-reading'
+    instructions = _read_method(method)
+    loaded = {method: instructions}
+    previous = (llm.budget.event_progress or {}).get('methods', {})
+    if previous:
+        if previous.get(method) != instructions or previous.keys() - {method, 'counter-evidence'}:
+            raise DirectingOutputError('章节方法已变化，请重新核对')
+        loaded.update(previous)
 
-    @tool(description=optional.description)
+    def verify_methods():
+        if any(_read_method(key) != body for key, body in loaded.items()):
+            raise DirectingOutputError('章节方法已变化，请重新核对')
+
+    def invoke(*args, **kwargs):
+        verify_methods()
+        response = llm.invoke(*args, **kwargs)
+        verify_methods()
+        return response
+
+    @tool(description='多种解读冲突时读取反证比较方法与示例。')
     def load_source_method() -> str:
-        llm.tool()
-        return optional.instructions()
+        with llm.tool_lock:
+            body = llm.read_method('counter-evidence', _read_method)
+            if loaded.setdefault('counter-evidence', body) != body:
+                raise DirectingOutputError('章节方法已变化，请重新核对')
+            return body
 
     events = EventTools(llm, inputs, left, right)
     evidence = Evidence(inputs, questions=lambda: events.book.questions(events.owner))
     if any(not left <= a < b <= right for a, b in evidence.spans):
         raise DirectingOutputError('查证范围无效')
 
+    parallel_search = False
+    search_id = ContextVar("search_id", default=None)
+
     @tool(args_schema=SearchArgs, description='offset 从 next_offset 续查。按 query 在授权原文逐字查证，返回全章起止位置（右端不含）与上下文，或仅给 reference 回读本次依据。')
     def search_source(query: str = '', reference: str = '', offset: int = 0) -> dict:
-        return llm.search(evidence, query, reference, offset)
+        return llm.search(evidence, query, reference, offset, call_id=search_id.get(), parallel=parallel_search)
 
     def denied(_error):
-        llm.tool()
+        if not llm.budget.source_basis:
+            llm.tool()
         return '{"status":"无权访问或参数无效"}'
 
     search_source.handle_validation_error = denied
@@ -198,8 +233,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
 
         tools.append(ask_creator)
     schemas = [convert_to_openai_tool(t) for t in tools]
-    method = 'content-classification' if inputs.classification_only else 'event-reading'
-    system = SystemMessage(content=messages[0].content + '\n' + skills[method].instructions())
+    system = SystemMessage(content=messages[0].content + '\n' + instructions)
 
     direct = not inputs.classification_only and llm.budget.variant in ('E', 'F')
     if direct:
@@ -213,18 +247,51 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         system = system.model_copy(update={'content': system.content +
             '\n提交或修改可附 final。阶段提交填 false，必要语义判断已做完填 true。省略时仅独立可证的目标可直接结束。'})
 
+    elif llm.budget.source_basis and not inputs.classification_only:
+        # 允许在最后一次请求内交付局部修正。业务仍须验证已覆盖全部事件及关系。
+        for schema in schemas:
+            function = schema['function']
+            if function['name'] == 'edit_event':
+                function['parameters']['properties']['final'] = {'type': 'boolean', 'description': '已完成判断时填 true'}
+
     if measure:
         return _available(llm.budget, system, messages[1:], schemas)
 
     enhanced = events.enhanced and not inputs.classification_only
-    if enhanced and not hasattr(llm.budget, 'exploration'):
-        llm.budget.exploration = Exploration()
+    track_progress = (enhanced or llm.budget.source_basis) and not inputs.classification_only
+    if track_progress and not hasattr(llm.budget, "exploration"):
+        llm.budget.exploration = Exploration(
+            llm.budget.source_basis or 'current', (llm.budget.event_progress or {}).get('exploration'))
 
     allowed = {t.name: set(t.args) for t in tools}
 
     withheld = set()
     # 仅保留提供新出处的查证请求及引用，恢复时从已存证据重建工具反馈。
     lookups = []
+    partial_misses = set()
+    candidate_args = {t.name: t.get_input_schema() for t in tools if t.name in ('submit_events', 'edit_event')}
+
+    def blocked(call, extras, writing):
+        name, args = call['name'], call['args']
+        if llm.budget.source_basis:
+            if extras:
+                reason = events.correction_error(call, extras) if writing and events.book.read(events.owner) else None
+                return json.dumps({'stop': reason}, ensure_ascii=False) if reason else denied(None)
+            if writing:
+                try:
+                    candidate_args[name].model_validate(args, strict=True)
+                except ValidationError:
+                    return denied(None)
+                if not args['request'].strip():
+                    return denied(None)
+                if name == 'edit_event':
+                    receipt = events.book.read(events.owner)
+                    if not receipt or args['ref'] not in receipt.refs:
+                        return '{"blocked":"候选引用不可用"}'
+        elif name != 'search_source' and extras and not (writing and events.book.read(events.owner)):
+            llm.tool()
+            return '{"blocked":"候选不可用"}'
+        return None
 
     @wrap_tool_call
     def authorize(request, handler):
@@ -234,18 +301,24 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             return ToolMessage(content='{"blocked":"预留必要修正额度或无后续读取机会"}',
                                name=call['name'], tool_call_id=call['id'])
         writing = call['name'] in ('submit_events', 'edit_event')
-        if direct and writing and isinstance(call['args'].get('final'), bool):
+        may_finish = direct or (llm.budget.source_basis and call['name'] == 'edit_event')
+        if may_finish and writing and isinstance(call['args'].get('final'), bool):
             clean = dict(call['args'])
             clean.pop('final')
             request = request.override(tool_call=dict(call, args=clean))
             call = request.tool_call
         extras = set(call['args']) - allowed[call['name']]
-        if call['name'] != 'search_source' and extras and not (writing and events.book.read(events.owner)):
-            llm.tool()
-            return ToolMessage(content='{"blocked":"候选不可用"}', tool_call_id=call['id'])
+        if rejection := blocked(call, extras, writing):
+            return ToolMessage(content=rejection, name=call['name'], tool_call_id=call['id'])
         if call['name'] == 'search_source':
-            result = handler(request)
+            token = search_id.set(call['id'])
+            try:
+                result = handler(request)
+            finally:
+                search_id.reset(token)
             payload = json.loads(result.content)
+            if payload.get('status') == '后续范围无匹配':
+                partial_misses.add(call['args']['query'])
             if payload.get('matches') and not call['args'].get('reference'):
                 refs = [row['reference'] for row in payload.pop('matches')]
                 lookups.append(dict(call=call, refs=refs, summary=payload))
@@ -254,10 +327,13 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             return handler(request)
         # 同轮重放在原提交与计量落库后才能读取回执。重放已有提交无需重新进入修正流程。
         with llm.tool_lock:
+            if llm.budget.source_basis:
+                llm.verify_execution()
             args = call['args']
             replay = (call['name'] == 'submit_events' and set(args) == {'request', 'body'}
                       and events.book.submitted(events.owner, **args))
-            if call['name'] == 'edit_event' and _replayable(llm.budget.variant, call['name']) and not extras:
+            if call['name'] == 'edit_event' and not extras and (
+                    llm.budget.source_basis or _replayable(llm.budget.variant, call['name'])):
                 replay = {'request', 'ref'} <= args.keys() and events.book.edited(events.owner, **args)
             if replay:
                 return handler(request)
@@ -266,15 +342,21 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                                      name=call['name'], tool_call_id=call['id'])
             else:
                 result = handler(request)
-            if llm.budget.variant == 'F' and call['name'] == 'submit_events':
+            if call['name'] == 'submit_events' and (llm.budget.variant == 'F' or llm.budget.source_basis):
                 data = json.loads(result.content)
                 query = diagnostic_query(data, inputs, evidence.spans)
                 view = llm.budget.report()
-                if query and all(view[k]['remaining']['tools'] >= 3 for k in ('task', 'operation')):
-                    data['material'] = dict(scope=evidence.spans, result=llm.search(evidence, query, '', 0))
+                # 游标后无命中不能排除前文。仅为诊断指明的同一缺端补查，仍预留提交和修正。
+                missing = query in partial_misses and not any(
+                    row['excerpt'] == query for row in evidence.references.values())
+                needed = query and (llm.budget.variant == 'F' or missing)
+                if needed and all(view[k]['remaining']['tools'] >= 3 for k in ('task', 'operation')):
+                    data['material'] = dict(scope=evidence.spans, result=llm.search(evidence, query, '', 0, origin='program'))
                     result = result.model_copy(update={'content': json.dumps(data, ensure_ascii=False)})
             progress = events.book.snapshot(events.owner)
-            llm.tool(event_progress=dict(progress, call=original, feedback=result.content, lookups=list(lookups),
+            if track_progress:
+                progress['exploration'] = llm.budget.exploration.snapshot()
+            llm.tool(event_progress=dict(progress, methods=dict(loaded), call=original, feedback=result.content, lookups=list(lookups),
                                          evidence=list(evidence.references.values()),
                                          credited=sorted(evidence.credited)))
         return result
@@ -285,22 +367,40 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     class GoalReached(Exception):
         """进入既有业务采用流程。"""
 
+    # 首次处理实际诊断才占一轮。接管时同样从最近一次写入回执重建，
+    # BudgetedModel 先回放已存响应，回放不会再次占额。
+    diagnosis = None
+    if (llm.budget.event_progress or {}).get('correction_started'):
+        diagnosis = events.book.read(events.owner).report.issues
+
     @wrap_model_call
     def decide(request, _handler):
+        nonlocal diagnosis, parallel_search
+        if llm.budget.pending_searches:
+            raise BudgetExceeded(f"原文查证回执待核实，范围 {evidence.spans}")
         # 不将 Deep Agents 默认文件、委派等能力或其系统说明交给原文任务。
         llm.budget.review_plan = {}
-        messages = _fit(llm.budget, system, request.messages, schemas)
         # 以写入回执开启修正轮次，轮内查证和进度读取不重复计次。
         semantic = False
         last = request.messages[-1]
-        if direct and isinstance(last, ToolMessage) and last.name in ('submit_events', 'edit_event'):
+        if isinstance(last, ToolMessage) and last.name in ('submit_events', 'edit_event'):
             receipt = events.book.read(events.owner)
             if receipt and 'stage' in json.loads(last.content):
                 intent = llm.budget.event_progress['call']['args'].get('final')
-                if receipt.can_finish(intent):
+                if direct and receipt.can_finish(intent):
                     raise GoalReached
-        if enhanced and isinstance(last, ToolMessage):
-            reason = _exploration_stop(llm.budget.exploration, request.messages, events)
+                if (llm.budget.source_basis and last.name == 'edit_event' and intent is True
+                        and receipt.can_finish(None)):
+                    raise GoalReached
+                # 先核验末次交付，避免为宣布完成组装已无额度的下一轮。
+                if llm.budget.source_basis and receipt.can_finish(intent):
+                    view = llm.budget.report()
+                    if any(not view[layer]['remaining'][key] for layer in ('task', 'operation')
+                           for key in ('requests', 'input', 'output')):
+                        raise GoalReached
+        messages = _fit(llm.budget, system, request.messages, schemas)
+        if track_progress and isinstance(last, ToolMessage):
+            reason = _exploration_stop(llm.budget, request.messages, events)
             if reason:
                 if not events.book.read(events.owner):
                     raise DirectingOutputError('尚未提交事件：' + reason)
@@ -310,9 +410,14 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             if receipt and receipt.report.issues:
                 if reason := json.loads(last.content).get('stop') or events.book.repeated_problem(events.owner):
                     raise StopCorrection(reason)
+                semantic = diagnosis != receipt.report.issues
+                diagnosis = receipt.report.issues
+                needed = ('requests', 'tools', 'corrections') if semantic else ('requests', 'tools')
+                if llm.budget.source_basis:
+                    needed += ('input', 'output')
                 view = llm.budget.report()
                 if not llm.budget.recovering and any(not view[scope]['remaining'][key] for scope in ('task', 'operation')
-                       for key in ('requests', 'tools', 'corrections')):
+                       for key in needed):
                     if enhanced and llm.budget.interactive:
                         prompt = llm.budget.input_cap - _available(llm.budget, system, messages[1:], schemas)
                         links = [issue.link for issue in receipt.report.issues]
@@ -320,7 +425,6 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                         ask_extension(llm.budget, BudgetExceeded('剩余额度不足以复核'),
                                       request.messages, prompt, delivery, events, correction=True)
                     raise StopCorrection('剩余额度不足以复核')
-                semantic = True
         if llm.budget.interactive and events.book.read(events.owner):
             progress = events.book.eligible(events.owner)
             llm.budget.verified_events = [event.model_dump(mode='json') for event in progress.events]
@@ -342,7 +446,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             if plan and prompt + len(str(plan)) + 128 < min(llm.budget.input_cap, left_now['input']):
                 llm.budget.review_plan = plan
         try:
-            response = llm.invoke(messages, tools=schemas, semantic=semantic, evidence=evidence)
+            response = invoke(messages, tools=schemas, semantic=semantic, evidence=evidence)
         except BudgetExceeded as error:
             if enhanced and llm.budget.interactive and error.resource and (not receipt or receipt.report.issues):
                 ask_extension(llm.budget, error, request.messages, prompt, delivery, events)
@@ -359,12 +463,12 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             raise StopCorrection('末次回复缺失或截断，尚未完成必要复核')
         if finish_reason in ('length', 'max_tokens', 'max_output_tokens'):
             if not receipt and len(request.messages) == 1:
-                response = _split_output(llm, system, request.messages[0], inputs, left, right)
+                response = _split_output(invoke, llm, system, request.messages[0], inputs, left, right)
             elif complete:
                 # 只需确认已核验的提交，丢弃截断回包并关闭所有写入能力。
                 confirm = system.model_copy(update={'content': system.content +
                     '\n前次输出截断。已验证提交完整，仅确认是否结束，确认时只返回 {"done":true}。'})
-                response = llm.invoke(_fit(llm.budget, confirm, request.messages, ()))
+                response = invoke(_fit(llm.budget, confirm, request.messages, ()))
                 if response.tool_calls:
                     raise DirectingOutputError('确认阶段不可调用工具')
             if response.response_metadata.get('finish_reason') != 'stop':
@@ -383,9 +487,16 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             parallel_write = not replayable or any(
                 call['name'] != first['name'] or json.dumps(call['args'], sort_keys=True)
                 != json.dumps(first['args'], sort_keys=True) for call in response.tool_calls[1:])
-        if (parallel_write or response.invalid_tool_calls
+        ids = [call['id'] for call in response.tool_calls]
+        ambiguous = llm.budget.source_basis and (not all(ids) or len(set(ids)) != len(ids))
+        if (ambiguous or parallel_write or response.invalid_tool_calls
                 or any(call['name'] not in allowed for call in response.tool_calls)):
             raise DirectingOutputError('原文分析工具不可用')
+        # 引用和重复字面命中依赖此前查证，混合动作也保留原有串行锁。
+        queries = [call['args'].get('query') for call in response.tool_calls
+                   if call['name'] == 'search_source' and not call['args'].get('reference')]
+        parallel_search = bool(llm.budget.source_basis and len(ids) > 1 and len(queries) == len(ids)
+                               and all(isinstance(q, str) for q in queries) and len(set(queries)) == len(ids))
         withheld.clear()
         if llm.budget.variant and not llm.budget.replay_searches:
             view = llm.budget.report()
@@ -460,7 +571,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     return events.finish(final)
 
 
-def _exploration_stop(watch, history, events):
+def _exploration_stop(budget, history, events):
     """同次并行查询合并核对，避免先完成的空结果遮蔽有效依据。"""
     replies = []
     for message in reversed(history):
@@ -482,8 +593,14 @@ def _exploration_stop(watch, history, events):
         combined['status'] = '无权访问'
     elif len(results) == 1:
         combined['status'] = results[0].get('status')
-    return watch.observe(keys, calls[0]['name'], combined,
-                         reread=all(c['args'].get('reference') for c in calls))
+    receipt = events.book.read(events.owner)
+    alternative = not receipt or receipt.report.complete or any(i.allowed for i in receipt.report.issues)
+    view = budget.report()
+    within_limits = all(view[layer]['remaining'][resource] > 0 for layer in ('task', 'operation')
+                        for resource in ('requests', 'input', 'output', 'tools', 'seconds'))
+    return budget.exploration.observe(
+        keys, calls[0]['name'], combined, alternative=alternative, within_limits=within_limits,
+        reread=all(c['args'].get('reference') for c in calls))
 
 
 def extension_plan(report, need):

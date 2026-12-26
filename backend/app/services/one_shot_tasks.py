@@ -141,6 +141,8 @@ async def create_one_shot_task(
                 task_service.require_task_initiator(db, previous)
             if accepted and not unresolved:
                 raise HTTPException(409, '原请求没有待确认的重复计费风险')
+            if target_type == 'chapter_analysis':
+                await _check_pending_source(db, previous, payload, accepted)
             prior_request = previous.input_snapshot.get('agent_request') or {}
             # 技术重试复用原建议。显式改写仍由下方的完整依据比较拒绝。
             if followup['intent'] == 'retry' and 'suggestion' not in payload:
@@ -190,3 +192,22 @@ async def create_one_shot_task(
         retry_of_task_id=retry_of_task_id,
     )
     return TaskCreatedRead(task_id=task.id, status=TaskStatus(task.status))
+
+
+async def _check_pending_source(db, previous, payload, accepted):
+    """逐个核对原操作索引。串行载体的确认只对应最近任务的单次调用及原范围。"""
+    roots = await db.execute(select(Task.id, Task.execution_progress['source_pending']).where(
+        Task.target_id == previous.target_id, Task.target_type == previous.target_type,
+        Task.project_id == previous.project_id, Task.kind == previous.kind, Task.target_removed.is_(False),
+        Task.execution_progress['source_pending'].as_string() != '{}',
+    ).with_for_update())
+    text = payload['raw_text']
+    ranges = payload.get('authorized') or [[0, len(text)]]
+    scope = sorted(f'{previous.target_id}:{start}:{end}' for start, end in ranges)
+    for owner, entries in roots:
+        for carrier, pending in entries.items():
+            call = (previous.execution_progress or {}).get('calls', {}).get(pending['call_id'])
+            same_call = call and call['operation'] == owner and carrier == previous.id
+            if (not accepted or not same_call or call['scope'] != scope or pending['scope'] != scope
+                    or previous.input_snapshot['agent_input']['raw_text'] != text):
+                raise HTTPException(409, '原操作仍有未核实的外发请求，请核对重复计费风险')

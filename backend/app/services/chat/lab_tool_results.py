@@ -23,7 +23,7 @@ from app.services.task_queries import TaskQueries
 
 
 _MEDIA_TOOLS = frozenset({'generate_image', 'generate_video', 'revise_artifact'})
-_CAPTURED_TOOLS = _MEDIA_TOOLS | {'inspect_artifact', 'read_tool_result'}
+_CAPTURED_TOOLS = _MEDIA_TOOLS | {'inspect_artifact', 'read_tool_result', 'simplify_script'}
 _TASK_TOOL_IDENTITY = frozenset({'turn_id', 'tool_call_id', 'tool', 'model_id', 'parameters', 'source_file_id'})
 
 
@@ -33,7 +33,11 @@ def _json(value):
 
 async def _save_tool_result(media, call_id, record, raw):
     async with media.sessions.begin() as db:
-        await media.require_active(db)
+        session = await media.require_active(db)
+        if call_id in session.chat_execution.get('nested', {}):
+            remaining = dict(session.chat_execution['nested'])
+            remaining.pop(call_id)
+            session.chat_execution = {**session.chat_execution, 'nested': remaining}
         turn = await user_turn(db, media.session_id, media.turn_id)
         if record.get('summarized') and (task_id := record.get('task_id')):
             recorded = await recorded_media_task_receipt(

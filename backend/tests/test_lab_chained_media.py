@@ -42,7 +42,9 @@ async def test_chain_uses_archived_image_as_video_frame(canvas_client, monkeypat
     def call(name, identity, **args):
         return {'role': 'assistant', 'tool_calls': [{'id': identity, 'type': 'function',
                 'function': {'name': name, 'arguments': json.dumps(args)}}]}
-    at_handoff = asyncio.Event()
+    from tests.lab_interruption import interrupt_next_request
+
+    resume = interrupt_next_request(canvas_client, 1) if interruption == 'before-video' else None
     async def chat(client, request, **kwargs):
         if request.url.host != 'example.test' or 'chat/completions' not in request.url.path:
             return await original(client, request, **kwargs)
@@ -50,9 +52,6 @@ async def test_chain_uses_archived_image_as_video_frame(canvas_client, monkeypat
         if last['role'] != 'tool':
             answer = call('generate_image', 'rain', prompt='雨夜街景')
         elif last['tool_call_id'] == 'rain':
-            if interruption == 'before-video' and not at_handoff.is_set():
-                at_handoff.set()
-                await asyncio.Event().wait()
             result = json.loads(last['content'])
             answer = call('generate_video', 'push', prompt='推进', seconds=5,
                           first_frame_id=result['artifacts'][0]['file_id'])
@@ -96,7 +95,9 @@ async def test_chain_uses_archived_image_as_video_frame(canvas_client, monkeypat
                         monkeypatch.setattr(turn_recovery, 'now', lambda: clock() + timedelta(minutes=2))
                         takeover = True
                     if tasks and not takeover and (
-                            interruption == 'image-accepted' or interruption == 'before-video' and at_handoff.is_set()):
+                            interruption == 'image-accepted' or interruption == 'before-video' and tasks[0]['status'] == 'succeeded'):
+                        if resume:
+                            await resume()
                         # Force the durable lease to expire while the detached execution is paused.
                         from datetime import timedelta
                         from app.services.chat import turn_recovery

@@ -240,7 +240,7 @@ async def test_text_cancel_during_provider_call_prevents_assistant_delivery(monk
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy(), identity_provider=SingleUserIdentityProvider()).sessions()
     started, release = asyncio.Event(), asyncio.Event()
 
     class FakeModel:
@@ -499,7 +499,7 @@ async def test_worker_keeps_remote_cancellation_separate_from_local_stop(provide
     from app.services.task_queries import TaskQueries
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
+    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy(), identity_provider=SingleUserIdentityProvider()).sessions()
     requests = []
 
     def respond(request):

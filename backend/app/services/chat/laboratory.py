@@ -2,35 +2,47 @@
 import asyncio
 import json
 from contextlib import aclosing
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
+from time import time
+from uuid import uuid4
 
 from fastapi import HTTPException
 from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_provider import UnsupportedModelInput
+from app.core.integrations.media_provider import ProviderDataError
 from app.models.experiment_sessions import ExperimentSessionEvent, ExperimentMessage, ExperimentSession
 from app.models.llm import ModelCategoryKey, ModelSettings
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
-from app.services.chat.lab_access import text_authorization, verify_member
+from app.services.chat.admission import command_digest
+from app.services.chat.lab_access import chat_parameters, text_binding, verify_member, reply_decision, nested_response
+from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
 from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
-from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation
+from app.services.chat.compaction import (
+    COMPACTION_TIMEOUT_SECONDS, RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation,
+)
 from app.services.chat.conversation import require_conversation_generation
 from app.services.chat.lab_tool_results import LaboratoryContextLimit, LaboratoryReadBudget, capture_lab_tool_results, lab_result_reader
 from app.services.chat.media_tools import ChatTurnStopped, LaboratoryMediaTools, observe_rejected_tool
 from app.services.chat.harness import build_chat_agent
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR
 from app.services.generation_canvas.assistant_media import resolve_assistant_media, describe_assistant_media
+from app.services.llm.execution_ledger import has_pending_dispatch, reserve_request, settle_request
+from app.services.llm.task_dispatch import on_dispatch_loop
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
 from app.services.studio.experiment_access import require_experiment
 from app.services.studio.session_events import append_session_event, session_event_page, session_tool_calls
 from app.services.studio.experiment_messages import (
-    LAB_TOOL_RESULTS_KEY, ExperimentMessageDraft, append_experiment_messages, epoch_ms, has_active_experiment_tasks, lock_experiment_session,
+    LAB_COMPACTION_KEY, LAB_PROGRESS_KEY, LAB_TOOL_RESULTS_KEY, ExperimentMessageDraft, append_experiment_messages, epoch_ms, has_active_experiment_tasks, lock_experiment_session,
     read_experiment_messages, turn_timing,
 )
 
@@ -63,6 +75,49 @@ def laboratory_tools(tools, media, read_budget, reference_only=False):
     return select_tools
 
 
+async def _reply_segments(stream, can_publish):
+    """首段直出，后续最多积攒 256 字或 80 ms。超时只刷新正文，不取消模型读取。"""
+    loop = asyncio.get_running_loop()
+    first = True
+    pending = None
+    buffer = ''
+    deadline = 0
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.create_task(anext(stream, None))
+            if buffer:
+                done, _ = await asyncio.wait([pending], timeout=max(0, deadline - loop.time()))
+                if not done or loop.time() >= deadline:
+                    yield buffer
+                    buffer = ''
+                    continue
+            item = await pending
+            pending = None
+            if item is None:
+                if buffer:
+                    yield buffer
+                return
+            chunk, meta = item
+            if isinstance(chunk, ToolMessage):
+                can_publish = True
+                if buffer:
+                    yield buffer
+                    buffer = ''
+            if can_publish and isinstance(chunk, AIMessageChunk) and meta.get('langgraph_node') == 'model' and chunk.text:
+                if not buffer:
+                    deadline = loop.time() + 0.08
+                buffer += chunk.text
+                if first or len(buffer) >= 256:
+                    yield buffer
+                    first = False
+                    buffer = ''
+    finally:
+        if pending is not None:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
+
 async def session_for(db, session_id, *, lock=False):
     session = (await lock_experiment_session(db, session_id) if lock
                else await db.get(ExperimentSession, session_id, populate_existing=True))
@@ -89,19 +144,28 @@ async def snapshot(db, session_id):
         ExperimentSessionEvent.session_id == session_id).order_by(ExperimentSessionEvent.cursor.desc()).limit(1))
     partial = ''
     if session.active_turn:
-        update_event = await db.scalar(select(ExperimentSessionEvent).where(
+        updates = await db.scalars(select(ExperimentSessionEvent.payload).where(
             ExperimentSessionEvent.session_id == session_id, ExperimentSessionEvent.turn_id == session.active_turn,
-            ExperimentSessionEvent.kind == 'message.updated').order_by(ExperimentSessionEvent.cursor.desc()).limit(1))
-        if update_event:
-            partial = update_event.payload['text']
+            ExperimentSessionEvent.kind == 'message.updated').order_by(ExperimentSessionEvent.cursor))
+        pieces = []
+        for update_event in updates:
+            if 'text_delta' in update_event:
+                pieces.append(update_event['text_delta'])
+            else:
+                pieces = [update_event['text']]
+        partial = ''.join(pieces)
     active = await user_turn(db, session_id, session.active_turn) if session.active_turn else None
+    messages = await read_experiment_messages(db, await messages_for(db, session_id), include_media_receipts=True)
+    if active and (session.chat_execution or {}).get('received'):
+        for message in messages:
+            if message.id == active.id:
+                message.payload = {**message.payload, 'reply_status': 'received'}
     return LabChatSnapshot(question=active.payload.get('artifact_question') if active else None, session_id=session_id, cursor=latest.cursor if latest else 0,
                            capabilities=('snapshot', 'events', 'send', 'stop', 'compact', 'reset'),
                            conversation_generation=session.conversation_generation, active_turn=session.active_turn,
                            partial_reply=partial, models=await model_choices(db, session),
                            tool_calls=await session_tool_calls(db, session_id),
-                           messages=await read_experiment_messages(db, await messages_for(db, session_id),
-                                                                   include_media_receipts=True))
+                           messages=messages)
 
 
 async def events(db, session_id, after):
@@ -137,6 +201,79 @@ def _compaction_turn(user, assistant, artifacts):
             'file_ids': user.payload.get('file_ids', []), 'tool_results': tool_results, 'artifacts': artifacts}
 
 
+@dataclass(frozen=True)
+class _CompactionHistory:
+    """手动压缩从预占到提交必须匹配的原历史。"""
+
+    generation: int
+    watermark: int
+    previous: dict
+
+
+async def _same_history(db, session, history, model_id):
+    if not session or session.conversation_generation != history.generation or (session.compaction or {}) != history.previous:
+        return False
+    current = await db.scalar(select(func.max(ExperimentMessage.sequence)).where(
+        ExperimentMessage.session_id == session.id, ExperimentMessage.role == 'user'))
+    return current == history.watermark and (await model_choices(db, session)).text == model_id
+
+
+def _compaction_dispatch(access, session_id, history, turn_id, profile, digest):
+    """首个待压缩轮次承载本次手动操作。逐段重读累计，重试和新增历史不刷新余额。"""
+    principal = access.principal
+    owner = uuid4().hex
+    scope = f'compact:{session_id}:{history.generation}:{turn_id}'
+
+    async def reserve(reader, session, row, body, estimate, basis):
+        if not row or not await _same_history(reader, session, history, basis.model_id):
+            raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
+        state = row.payload.get(LAB_COMPACTION_KEY)
+        if state is None:
+            state = {
+                'format_version': 1, 'initiator': principal.user.user_id, 'tenant_id': principal.membership.tenant_id,
+                'operation_id': uuid4().hex, 'goal': 'lab_compact', 'scope': scope, 'limits': OPERATION_LIMITS.copy(),
+            }
+        if (state.get('scope') != scope or state.get('format_version') != 1 or state.get('goal') != 'lab_compact'
+                or state.get('initiator') != principal.user.user_id or state.get('tenant_id') != principal.membership.tenant_id):
+            raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
+        # 段间及摘要写回前仍属于原请求。超时后只能接续已无未决外发的操作。
+        if any(call['status'] == 'unknown' for call in state.get('calls', {}).values()):
+            raise HTTPException(409, 'LAB_DISPATCH_UNKNOWN')
+        if has_pending_dispatch(state) or (state.get('owner') != owner and state.get('until', 0) > time()):
+            raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
+        state = {**state, 'input': digest, 'model': basis.model_dump(mode='json'),
+                 'owner': owner, 'until': time() + COMPACTION_TIMEOUT_SECONDS}
+        decision = reply_decision(principal, state, owner, False)
+        try:
+            state, ref = reserve_request(state, decision, body, profile, owner, owner, input_estimate=estimate)
+        except ProviderDataError as error:
+            if str(error) in ('exhausted', 'protected', 'verify'):
+                raise HTTPException(409, 'CHAT_COMPACTION_LIMIT') from error
+            raise
+        row.payload = {**row.payload, LAB_COMPACTION_KEY: state}
+        await reader.commit()
+
+        async def receive(response):
+            async with access.session() as db, db.begin():
+                locked = await lock_experiment_session(db, session_id)
+                if not locked or locked.conversation_generation != history.generation:
+                    raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
+                origin = await user_turn(db, session_id, turn_id)
+                active = await _same_history(db, locked, history, basis.model_id)
+                updated, reason = settle_request(origin.payload[LAB_COMPACTION_KEY], ref, response, active)
+                if not active or reason != 'stop':
+                    updated.pop('until', None)
+                origin.payload = {**origin.payload, LAB_COMPACTION_KEY: updated}
+            if not active:
+                raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
+            if not isinstance(response, str) and reason != 'stop':
+                raise HTTPException(502, 'CHAT_COMPACTION_FAILED')
+
+        return on_dispatch_loop(receive)
+
+    return reserve, owner
+
+
 async def compact(db, session_id, *, conversation_generation=0) -> bool:
     """Replace only model history after checking the admitted-user and compaction state."""
     session = await session_for(db, session_id, lock=True)
@@ -159,27 +296,33 @@ async def compact(db, session_id, *, conversation_generation=0) -> bool:
     turns = [_compaction_turn(user, assistant, artifacts.get(user.payload['turn_id'], []))
              for user, assistant in eligible]
     model, provider, caps = await _chat_model(db, (await model_choices(db, session)).text)
-    streaming = not caps.non_streaming
+    profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
     references = set(previous.get('file_ids', ()))
     for turn in turns:
         references.update(turn['file_ids'])
         references.update(item['file_id'] for item in turn['artifacts'])
         references.update(item['file_id'] for item in turn['tool_results'] if item.get('file_id'))
-    authorize = text_authorization(db.access, session_id, model, provider, generation=conversation_generation,
-                                   file_ids=references)
+    turn_id = turns[0]['turn_id']
+    digest = sha256(json.dumps([previous, turns], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    original = _CompactionHistory(conversation_generation, watermark, previous)
+    reserve, owner = _compaction_dispatch(db.access, session_id, original, turn_id, profile, digest)
+    authorize, binding = text_binding(db.access, session_id, model, provider, generation=conversation_generation,
+                                file_ids=references, turn_id=turn_id, reply_caps=profile, compact=reserve)
     client = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
-                                       configure=lambda params: params.update(streaming=streaming, disable_streaming=not streaming))
+                                       configure=chat_parameters(caps, profile, not caps.non_streaming))
     await db.rollback()
     summary = await summarize_conversation(client, previous.get('summary'), turns, max_input_tokens=caps.max_input_tokens)
     await authorize(None)
     session = await session_for(db, session_id, lock=True)
-    current = await db.scalar(select(func.max(ExperimentMessage.sequence)).where(
-        ExperimentMessage.session_id == session_id, ExperimentMessage.role == 'user'))
-    if (session.conversation_generation != conversation_generation or current != watermark
-            or (session.compaction or {}) != previous):
+    if not await _same_history(db, session, original, binding.model_id):
         raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
     if session.active_turn:
         raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
+    origin = await user_turn(db, session_id, turn_id)
+    state = origin.payload[LAB_COMPACTION_KEY]
+    if state['owner'] != owner or has_pending_dispatch(state):
+        raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
+    origin.payload = {**origin.payload, LAB_COMPACTION_KEY: {**state, 'until': 0}}
     session.compaction = {'through': through, 'summary': summary, 'file_ids': sorted(references)}
     await db.flush()
     return True
@@ -223,7 +366,7 @@ async def _clear_history(db, session) -> None:
                                    {'conversation_generation': session.conversation_generation})
 
 
-async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids):
+async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids, nested=None):
     model, provider, caps = await _chat_model(db, model_id)
     parts = body.text.split(maxsplit=1)
     if not parts:
@@ -244,29 +387,37 @@ async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids):
         if evidence and any(item['observation'] == 'unavailable' for item in evidence):
             raise HTTPException(422, 'Attachment unavailable')
     streaming = caps.native_streaming
-    authorize = text_authorization(db.access, session_id, model, provider, file_ids=file_ids, turn_id=turn_id, owner=owner)
+    profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
+    authorize, basis = text_binding(db.access, session_id, model, provider, file_ids=file_ids,
+                                    turn_id=turn_id, owner=owner, reply_caps=profile, nested=nested)
+
     client = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
-                                       configure=lambda params: params.update(streaming=streaming, disable_streaming=not streaming))
-    return client, content, streaming, caps.tool_results, shortcut, reference_only, caps.max_input_tokens, authorize
+                                       configure=chat_parameters(caps, profile, streaming))
+    return client, content, streaming, caps.tool_results, shortcut, reference_only, caps.max_input_tokens, authorize, basis
 
 
 def inspection_tool(media, artifacts):
     """Let the selected model read a historical file only through its effective media capabilities."""
-    from langchain.tools import tool
+    from langchain.tools import ToolRuntime, tool
 
     @tool
-    async def inspect_artifact(file_id: str, question: str):
+    async def inspect_artifact(runtime: ToolRuntime, file_id: str, question: str):
         """Inspect visible content of a named historical output using the current chat model."""
         if file_id not in {artifact.file_id for artifact in artifacts}:
             raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
         body = LabChatCommand(request_id=media.turn_id, text=question, file_ids=[file_id])
         async with media.sessions.begin() as reader:
-            await media.require_active(reader)
-            model, content, streaming, _, _, reference_only, _, _ = await prepare(
+            session = await media.require_active(reader)
+            nested = ('inspect_artifact', runtime.tool_call_id)
+            row = await user_turn(reader, media.session_id, media.turn_id)
+            saved = nested_response(session, row.payload[LAB_PROGRESS_KEY], nested)
+            model, content, streaming, _, _, reference_only, _, _, _ = await prepare(
                 reader, media.models.text, body, session_id=media.session_id, turn_id=media.turn_id,
-                owner=media.owner, file_ids=body.file_ids)
+                owner=media.owner, file_ids=body.file_ids, nested=nested)
         if reference_only:
             raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
+        if saved:
+            return saved['text']
         messages = [HumanMessage(content=content)]
         if streaming:
             return ''.join([chunk.text async for chunk in model.astream(messages)])
@@ -283,6 +434,8 @@ async def finish(db, session_id, turn_id, status, text='', owner=None, error_cod
         active_turn=None, chat_execution=None, chat_lease_until=None))
     if released.rowcount:
         message_payload = {'turn_id': turn_id}
+        if status == 'stopped':
+            message_payload['reason'] = 'user_requested'
         if error_code:
             message_payload['error_code'] = error_code
         messages = await append_experiment_messages(db, session_id=session_id, drafts=[
@@ -292,6 +445,8 @@ async def finish(db, session_id, turn_id, status, text='', owner=None, error_cod
         messages[0].payload = {**message_payload, **turn_timing(origin)}
         reply, = await read_experiment_messages(db, messages)
         payload = {'text': text, 'assistant_message': reply.model_dump(mode='json')}
+        if status == 'stopped':
+            payload['reason'] = message_payload['reason']
         if error_code:
             payload['error'] = {'code': error_code, 'message': error_code}
         await append_session_event(db, session_id, turn_id, 'turn.' + status, payload)
@@ -311,10 +466,32 @@ async def recover_turn(sessions, session_id, turn_id):
                     raise HTTPException(409, "LAB_TURN_MISSING")
                 command = LabChatCommand(request_id=turn_id, text=original.content, file_ids=original.payload['file_ids'])
                 await send(db, session_id, command, recovering=owner)
+            except SQLAlchemyError:
+                await db.rollback()
+                raise
             except Exception:
                 await db.rollback()
                 await finish(db, session_id, turn_id, 'failed', owner=owner)
                 raise
+
+
+def turn_admission(principal, session, body, owner, basis, supports_tools, progress):
+    """普通答复由本会话的一条用户消息授权。接管只换租约，复用该消息持有的操作和限制。"""
+    target = f'chat:{session.id}:{session.conversation_generation}:{body.request_id}'
+    digest = command_digest(body)
+    model = basis.model_dump(mode='json')
+    if progress is None:
+        progress = {
+            'format_version': 1, 'initiator': principal.user.user_id, 'tenant_id': principal.membership.tenant_id,
+            'operation_id': uuid4().hex, 'goal': 'lab_reply', 'scope': target, 'input': digest,
+            'model': model, 'limits': OPERATION_LIMITS.copy(),
+        }
+    if (progress.get('format_version') != 1 or progress.get('goal') != 'lab_reply'
+            or progress.get('scope') != target or progress.get('input') != digest
+            or progress.get('model') != model):
+        raise HTTPException(409, 'CHAT_TURN_CHANGED')
+    reply_decision(principal, progress, owner, supports_tools)
+    return progress
 
 
 async def send(db, session_id, body, *, recovering=None, on_accepted=None, conversation_generation=0):
@@ -329,6 +506,13 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     compaction = session.compaction
     history = await messages_for(db, session_id)
     prior = next((m for m in history if m.role == 'user' and m.payload.get('turn_id') == body.request_id), None)
+    principal = db.access.principal
+    progress = prior.payload.get(LAB_PROGRESS_KEY, {}) if prior else None
+    if recovering and not prior:
+        raise HTTPException(409, 'LAB_TURN_MISSING')
+    if prior and (not isinstance(progress, dict) or progress.get('initiator') != principal.user.user_id
+                  or progress.get('tenant_id') != principal.membership.tenant_id):
+        raise HTTPException(403, 'LAB_ACCESS_DENIED')
     if prior and not recovering:
         if prior.content != body.text or prior.payload.get('file_ids', []) != body.file_ids:
             raise HTTPException(409, 'Conflicting retry')
@@ -340,8 +524,24 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     owner = execution['owner']
     references = set(body.file_ids)
     references.update((compaction or {}).get('file_ids', ()))
-    client, content, streaming, supports_tools, shortcut, reference_only, max_input_tokens, authorize = await prepare(
+    client, content, streaming, supports_tools, shortcut, reference_only, max_input_tokens, authorize, basis = await prepare(
         db, choices.text, body, session_id=session_id, turn_id=body.request_id, owner=owner, file_ids=references)
+    progress = turn_admission(principal, session, body, owner, basis, supports_tools, progress)
+    if recovering and has_pending_dispatch(progress):
+        pending = await snapshot(db, session_id)
+        await finish(db, session_id, body.request_id, 'failed', pending.partial_reply, owner,
+                     error_code='LAB_DISPATCH_UNKNOWN')
+        return
+    if recovering and (saved := execution.get('received')):
+        call = saved['call_id']
+        if (progress['requests'][call]['finish_reason'] != 'stop'
+                or progress['calls'][call]['status'] != 'success'
+                or (reference_only and not shortcut and not execution['steps'])):
+            raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
+        await db.commit()
+        await authorize(None)
+        await finish(db, session_id, body.request_id, 'completed', saved['text'], owner)
+        return
     if shortcut and not getattr(choices, shortcut):
         raise HTTPException(422, f'CHAT_{shortcut.upper()}_MODEL_REQUIRED')
     if body.file_ids:
@@ -359,6 +559,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
             raise HTTPException(409, 'Chat turn active')
         messages = await append_experiment_messages(db, session_id=session_id, drafts=[ExperimentMessageDraft(
             role='user', content=body.text, payload={'turn_id': body.request_id, 'file_ids': body.file_ids,
+                                                    LAB_PROGRESS_KEY: progress,
                                                     'models': choices.model_dump(),
                                                     'accepted_at_ms': epoch_ms(datetime.now(UTC))})])
         await db.flush()
@@ -376,6 +577,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         conversation = [compacted_history_message(compaction['summary'])] if compaction else []
         conversation.extend((HumanMessage if m.role == 'user' else AIMessage)(content=m.content)
                             for m in history if m.role in ('user', 'assistant') and m.content
+                            and (m.role == 'user' or m.status == 'completed')
                             and m.payload.get('turn_id') not in covered_turns)
         async with sessions() as reader:
             artifacts = await historical_artifacts(reader, session_id, body.request_id)
@@ -418,19 +620,31 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                     # Opaque file references can be forwarded to tools but cannot support
                     # visual claims. Publish prose only after the model has used a tool.
                     can_publish_text = not reference_only or bool(shortcut)
-                    async for chunk, meta in stream:
-                        if isinstance(chunk, ToolMessage):
-                            can_publish_text = True
-                        if can_publish_text and isinstance(chunk, AIMessageChunk) and meta.get('langgraph_node') == 'model' and chunk.text:
-                            await media.require_active(db)
-                            text += chunk.text
-                            await append_session_event(db, session_id, body.request_id, 'message.updated', {'text': text})
+                    async with aclosing(_reply_segments(stream, can_publish_text)) as segments:
+                        short_reply = True
+                        async for segment in segments:
+                            try:
+                                await media.require_active(db)
+                            except ChatTurnStopped:
+                                # 关闭流时迟到回执需要同一把会话锁。
+                                await db.rollback()
+                                raise
+                            # 首段重置旧展示，仅第二段短答保留原替换语义。
+                            replace = not text or (short_reply and len(text) + len(segment) <= 256)
+                            short_reply = not text
+                            text += segment
+                            payload = {'text': text} if replace else {'text_delta': segment}
+                            await append_session_event(db, session_id, body.request_id, 'message.updated', payload)
                             await db.commit()
             else:
                 state = await agent.ainvoke({'messages': conversation})
                 text = state['messages'][-1].text
             await authorize(None)
             await finish(db, session_id, body.request_id, 'completed', text, owner)
+    except SQLAlchemyError:
+        # 最终事务失败时保留原租约和可靠回执，交由到期接管处理。
+        await db.rollback()
+        raise
     except (ArtifactQuestionPending, ChatTurnStopped):
         await db.rollback()
     except LaboratoryContextLimit as error:
@@ -452,8 +666,10 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     except Exception as error:
         await db.rollback()
         detail = getattr(error, 'detail', None) if isinstance(error, HTTPException) else None
-        await finish(db, session_id, body.request_id, 'failed', '' if isinstance(error, HTTPException) else text, owner,
-                     error_code=detail if isinstance(detail, str) else None)
+        if isinstance(error, HTTPException) and detail != 'LAB_REPLY_INCOMPLETE':
+            text = ''
+        await finish(db, session_id, body.request_id, 'failed', text, owner,
+                     error_code=detail if isinstance(detail, str) else 'LAB_REPLY_INCOMPLETE')
         raise
     return await snapshot(db, session_id)
 

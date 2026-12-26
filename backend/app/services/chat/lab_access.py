@@ -1,15 +1,25 @@
 """实验室短事务在每次实际发送前按原受理身份重查模型、会话及文件。"""
 
-from fastapi import HTTPException
+import asyncio
 
+from fastapi import HTTPException
+from langchain_core.messages import convert_to_messages
+
+from app.agent_execution import ExecutionContext, ExecutionPolicy, admit
+from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
+from app.core.integrations.media_provider import ProviderDataError
 from app.models.llm import ModelCategoryKey
+from app.services.chat.artifact_revisions import user_turn
+from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR, model_input_tokens
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
+from app.services.llm.execution_ledger import OUTPUT_KEYS, execute_turn_tool, reserve_request, settle_request, has_pending_dispatch
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category, get_provider_by_model_or_id
 from app.services.llm.task_dispatch import on_dispatch_loop
 from app.services.llm.task_execution import freeze_model_execution
 from app.services.studio.experiment_access import require_experiment
+from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, lock_experiment_session
 
 
 async def verify_member(access):
@@ -25,16 +35,27 @@ async def verify_member(access):
 def text_authorization(access, session_id, model, provider, *, kind='chat', file_ids=(),
                        generation=None, turn_id=None, owner=None):
     """冻结实际选定的模型，工具线程的异步数据库检查仍在原事件循环进行。"""
+    authorize, _ = text_binding(access, session_id, model, provider, kind=kind, file_ids=file_ids,
+                                generation=generation, turn_id=turn_id, owner=owner)
+    return authorize
+
+
+def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(),
+                 generation=None, turn_id=None, owner=None, reply_caps=None, compact=None, nested=None):
+    """同一次解析提供外发核验和不含凭据的可持久化依据。"""
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
 
     async def verify(body):
         await verify_member(access)
         async with access.session() as reader:
+            dispatch = body is not None and reply_caps is not None
+            if dispatch:
+                await lock_experiment_session(reader, session_id)
             session = await require_experiment(reader, session_id, kind)
             if generation is not None and session.conversation_generation != generation:
                 raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
-            if turn_id is not None and (session.active_turn != turn_id
+            if not compact and turn_id is not None and (session.active_turn != turn_id
                                         or (session.chat_execution or {}).get('owner') != owner):
                 raise HTTPException(409, 'CHAT_TURN_CHANGED')
             current = await get_model_by_category(reader, ModelCategoryKey.text, model_or_id=basis.model_id)
@@ -46,4 +67,143 @@ def text_authorization(access, session_id, model, provider, *, kind='chat', file
             if file_ids and set(await resolve_assistant_media(reader, None, list(file_ids))) != set(file_ids):
                 raise HTTPException(403, 'LAB_ATTACHMENT_UNAVAILABLE')
 
-    return on_dispatch_loop(verify)
+            if dispatch:
+                row = await user_turn(reader, session_id, turn_id)
+                estimate = None
+                if 'messages' in body:
+                    messages = convert_to_messages(body['messages'])
+                    estimate = ('chat_messages', model_input_tokens(messages, None, body.get('tools', [])))
+                if compact:
+                    return await compact(reader, session, row, body, estimate, basis)
+                state = row.payload[LAB_PROGRESS_KEY]
+                decision = authorize_reply(access.principal, state, session, turn_id, owner, basis, reply_caps)
+                try:
+                    state, ref = reserve_request(state, decision, body, reply_caps, owner,
+                                                 session.chat_execution['owner'], input_estimate=estimate)
+                except ProviderDataError as error:
+                    # 只有最终消息本身超过已知输入上限时，才提示缩小上下文。
+                    if (str(error) == 'exhausted' and estimate and reply_caps.max_input_tokens
+                            and estimate[1] > reply_caps.max_input_tokens):
+                        raise HTTPException(422, CONTEXT_LIMIT_ERROR) from error
+                    raise
+                row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
+                await reader.commit()
+                return reply_receipt(access, session_id, turn_id, ref, nested=nested)
+        return None
+
+    return on_dispatch_loop(verify), basis
+
+
+async def admit_task_tool(db, session, turn):
+    """在会话锁内核对当前资格和原模型，将提交动作与独立任务同事务记账。"""
+    await verify_member(db.access)
+    row = await user_turn(db, session.id, turn.turn_id)
+    state = row.payload[LAB_PROGRESS_KEY]
+    model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=turn.models.text)
+    provider = await get_provider_by_model_or_id(db, model)
+    config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
+    basis = freeze_model_execution(model, provider, config)
+    profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
+    decision = authorize_reply(db.access.principal, state, session, turn.turn_id, turn.owner, basis, profile)
+    progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='effect')
+    row.payload = {**row.payload, LAB_PROGRESS_KEY: progress}
+
+
+def reply_decision(principal, progress, owner, supports_tools):
+    """受理与每次外发按同一轮次和操作限制核准。"""
+    target = progress['scope']
+    scope = frozenset({target})
+    context = ExecutionContext(
+        principal=principal, carrier='turn', carrier_id=target, operation_id=progress['operation_id'],
+        goal=progress['goal'], scope=scope, authorized_scope=scope, basis=progress['input'],
+        supports_tools=supports_tools, claim_id=owner,
+    )
+    # 普通实验室答复没有额外的局部次数上限，沿用操作上限及原有的模型上下文检查。
+    limits = progress['limits']
+    policy = ExecutionPolicy(requests=limits['requests'], tools=limits['tools'], corrections=limits['corrections'])
+    decision = admit(context, policy)
+    if decision.action != 'request':
+        raise HTTPException(409, 'LAB_ACCESS_DENIED')
+    return decision
+
+
+def nested_response(session, progress, nested):
+    """只复用当前轮次相同工具、相同指令已成功结算的模型回包。"""
+    tool, identity = nested
+    saved = session.chat_execution.get('nested', {}).get(identity)
+    if saved and (saved['tool'] != tool or progress['calls'][saved['call_id']]['status'] != 'success'):
+        raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
+    return saved
+
+
+def reply_receipt(access, session_id, turn_id, ref, *, nested):
+    """外部等待结束后才重取会话锁。迟到用量仅结算原调用。"""
+    async def receive(response):
+        # 租约仍在时成员资格也可能已变。先核实，失权后仅记原调用消耗。
+        denial = None
+        try:
+            await verify_member(access)
+        except HTTPException as error:
+            denial = error
+        async with access.session() as db, db.begin():
+            session = await lock_experiment_session(db, session_id)
+            row = await user_turn(db, session_id, turn_id)
+            if not session or not row:
+                raise HTTPException(409, 'CHAT_TURN_CHANGED')
+            active = (denial is None and session.active_turn == turn_id
+                      and (session.chat_execution or {}).get('owner') == ref.owner)
+            state, reason = settle_request(row.payload[LAB_PROGRESS_KEY], ref, response, active)
+            row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
+            if active and nested and reason in ('stop', 'tool_calls'):
+                # 工具尚未完成业务校验。原始回包随结算保存，避免接管时再次推理。
+                tool, identity = nested
+                execution = session.chat_execution
+                choice = response.choices[0]
+                session.chat_execution = {**execution, 'nested': {
+                    **execution.get('nested', {}), identity: {
+                        'tool': tool, 'call_id': ref.call_id, 'text': choice.text, 'calls': choice.tool_calls,
+                    },
+                }}
+            elif active and reason == 'stop':
+                # 与原调用结算同事务保存，最终消息和事件成功写入时一起清除。
+                session.chat_execution = {**session.chat_execution, 'received': {
+                    'call_id': ref.call_id, 'text': response.choices[0].text,
+                }}
+        if denial:
+            raise denial
+        if active and reason == 'unknown':
+            raise HTTPException(409, 'LAB_DISPATCH_UNKNOWN')
+        if not active or reason not in ('stop', 'tool_calls'):
+            raise HTTPException(409, 'CHAT_TURN_CHANGED' if not active else 'LAB_REPLY_INCOMPLETE')
+
+    async def settle(response):
+        # 流消费者可能因停止或失权关闭。已经收到的回执仍需完成原调用结算。
+        pending = asyncio.create_task(receive(response))
+        try:
+            await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            await asyncio.gather(pending, return_exceptions=True)
+            raise
+
+    return on_dispatch_loop(settle)
+
+
+def chat_parameters(caps, profile, streaming):
+    """普通答复和手动压缩沿用模型声明的输出限制，缺省时补齐外发上限。"""
+    def configure(params):
+        params.update(streaming=streaming, disable_streaming=not streaming)
+        options = {**params, **(params.get('model_kwargs') or {}), **(params.get('extra_body') or {})}
+        if not any(key in options for key in OUTPUT_KEYS):
+            params['max_tokens'] = caps.max_output_tokens or min(65_536, (profile.context_window or 131_072) // 2)
+
+    return configure
+
+
+def authorize_reply(principal, state, session, turn_id, owner, basis, profile):
+    """外层、工具及其内部请求均须匹配受理时冻结的身份和能力。"""
+    if (state['initiator'] != principal.user.user_id or state['tenant_id'] != principal.membership.tenant_id
+            or state['model'] != basis.model_dump(mode='json')
+            or state['scope'] != f'chat:{session.id}:{session.conversation_generation}:{turn_id}'
+            or has_pending_dispatch(state)):
+        raise HTTPException(409, 'CHAT_TURN_CHANGED')
+    return reply_decision(principal, state, owner, profile.tool_results)

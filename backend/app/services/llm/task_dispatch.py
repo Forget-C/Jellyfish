@@ -4,23 +4,53 @@ import asyncio
 from dataclasses import replace
 
 from fastapi import HTTPException
+from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.contracts.model_capabilities import ModelCapabilityProfile
+from app.core.contracts.model_provider import DispatchStopped, UnsupportedModelInput
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.core.integrations.media_provider import ProviderDataError
 from app.core.permissions import PermissionUnavailable
 from app.models.llm import ModelCategoryKey
 from app.models.task import Task
+from app.services.chapters.source_execution import chapter_entry
 from app.services.chapters.editor_usage import active_editor_usage
+from app.services.directing.errors import AnalysisBasisChanged
+from app.services.llm.execution_ledger import operation_owner, settle_model
 from app.services.llm.task_execution import resolve_task_model_execution, without_model_credentials
 from app.services.task_service import TaskService, require_task_access, utcnow
 
 
-class DispatchDenied(Exception):
+_STOP_REASONS = {
+    "unsent": ("request_not_sent", "模型请求构建失败，请核对接入参数后重试"),
+    "failed": ("provider_failed", "模型服务返回失败，请核对服务状态后重试"),
+    "unavailable": ("provider_failed", "模型服务暂时不可用，请稍后重试"),
+    "rate_limited": ("provider_rate_limited", "模型服务限流，请稍后重试"),
+    "partial": ("response_partial", "仅收到部分模型响应，已暂停重复发送"),
+    "sent": ("response_not_saved", "模型响应未完整保存，已暂停重复发送"),
+    "unknown": ("dispatch_unknown", "无法确认模型请求是否送达，已暂停重复发送"),
+    "length": ("response_truncated", "模型输出被截断，请缩短原文后重试"),
+    "tool_calls": ("unexpected_tool_request", "精简未授权工具调用，请核对模型后重试"),
+    "refusal": ("provider_refused", "模型拒绝生成，请核对原文后重试"),
+    "content_filter": ("provider_refused", "模型过滤了输出，请核对原文后重试"),
+    "cancelled": ("provider_cancelled", "模型服务已取消生成，请核对服务状态后重试"),
+}
+
+
+class DispatchDenied(DispatchStopped):
     """外发前明确阻止，区别于已发出但无响应。"""
 
     def __init__(self, code="task_access_denied", message="任务执行资格已失效"):
         super().__init__(message)
         self.code = code
+
+
+class RetryDispatch(DispatchStopped):
+    """由原调用方决定是否按指定方式重新申请一次。"""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
 
 
 async def verify_execution(worker, task, check=None):
@@ -51,6 +81,10 @@ async def verify_execution(worker, task, check=None):
         return value
 
 
+def _task_basis(task):
+    return (task.project_id, task.kind, task.operation_source, task.target_type, task.target_id, task.input_snapshot)
+
+
 async def _verify_current(worker, task):
     """短会话使用重新解析的当前成员资格，旧执行者不得继续调用。"""
     try:
@@ -69,9 +103,13 @@ async def _verify_current(worker, task):
                 raise DispatchDenied()
             if current.deadline_at and current.deadline_at <= utcnow():
                 raise TimeoutError
-            if (current.kind, current.operation_source, current.target_type, current.target_id, current.input_snapshot) != (
-                    task.kind, task.operation_source, task.target_type, task.target_id, task.input_snapshot):
+            if _task_basis(current) != _task_basis(task):
                 raise DispatchDenied("task_basis_changed", "原任务依据已变化，请核实后重新提交")
+            if task.target_type == "script_simplification" or chapter_entry(task):
+                from app.services.studio.project_access import require_chapter
+                chapter = await require_chapter(db, task.target_id, "execute")
+                if chapter.project_id != task.project_id:
+                    raise DispatchDenied()
             if task.input_snapshot.get('chapter_batch'):
                 if (current.storyboard_interaction or {}).get('batch_pause'):
                     raise DispatchDenied('batch_paused', '已按要求暂停核对')
@@ -93,17 +131,26 @@ def on_dispatch_loop(verify):
 
     async def authorize(body):
         if asyncio.get_running_loop() is loop:
-            await verify(body)
-        else:
-            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(verify(body), loop))
+            return await verify(body)
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(verify(body), loop))
 
     return authorize
 
 
-def text_dispatch(worker, task, basis, config, budget=None):
+def _unsupported_format(basis, body):
+    """仅明确声明不支持时走原 Agent 的普通请求分支，缺省声明沿用原协议。"""
+    fmt = body.get("response_format") or (body.get("text") or {}).get("format")
+    kind = fmt.get("type") if isinstance(fmt, dict) else None
+    capability = ModelCapabilityProfile.model_validate(basis.capability_profile or {})
+    return (kind in ("json_schema", "json_object") and kind in capability.model_fields_set
+            and not getattr(capability, kind))
+
+
+def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, validate=None):
     """同步 Agent 使用自己的事件循环，所有数据库操作仍在 Worker 的循环执行。"""
 
     editor = active_editor_usage.get()
+    retry = {}
 
     async def check(body):
         access = await verify_execution(worker, task)
@@ -111,25 +158,80 @@ def text_dispatch(worker, task, basis, config, budget=None):
             raise DispatchDenied("task_input_denied", "外发模型或输入不符合原授权")
         async with access.session() as db:
             try:
-                current = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
+                current = await resolve_task_model_execution(
+                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task),
+                )
             except ProviderDataError as error:
                 raise DispatchDenied("task_model_unavailable", "原模型已停用或接入已变化") from error
             if config != current:
                 raise DispatchDenied("task_model_unavailable", "原模型接入已变化")
-        if budget:
-            budget.check()
-            limits = [body[key] for key in ("max_tokens", "max_completion_tokens", "max_output_tokens") if key in body]
-            if (len(limits) != 1 or not isinstance(limits[0], int) or isinstance(limits[0], bool)
-                    or not 0 < limits[0] <= budget.options[budget.output_key]):
-                raise DispatchDenied("task_limit_exceeded", "实际请求超出已批准额度")
+            if reserve:
+                current_task = await db.get(Task, task.id, with_for_update=True)
+                if (not current_task or current_task.status != "running" or current_task.cancel_requested_at
+                        or current_task.worker_instance_id != worker.worker_id
+                        or current_task.target_removed):
+                    raise DispatchDenied()
+                if _task_basis(current_task) != _task_basis(task):
+                    raise DispatchDenied("task_basis_changed", "原任务依据已变化，请核实后重新提交")
+                if current_task.deadline_at and current_task.deadline_at <= utcnow():
+                    raise TimeoutError
+                root = await operation_owner(db, current_task)
+                ref = reserve(current_task, root, access.principal, body)
+                current_task.execution_progress["requests"][ref.call_id].update(retry)
+                await db.commit()
+
+                if _unsupported_format(basis, body):
+                    await settle_model(access, task.id, ref, "unsent")
+                    raise UnsupportedModelInput("原模型明确不支持该结构化格式")
+
+                async def receive(response):
+                    try:
+                        reason, validation, failure = await settle_model(access, task.id, ref, response, assess=validate)
+                    except SQLAlchemyError as error:
+                        if not isinstance(response, str):
+                            await settle_model(access, task.id, ref, "sent")
+                        raise DispatchDenied("response_not_saved", "模型回执未可靠保存，已暂停重复发送") from error
+
+                    if (body.get("response_format") and not retry
+                            and task.input_snapshot["execution_policy"]["requests"] > 1):
+                        if reason == "unavailable" and isinstance(response, str):
+                            retry.update(retry_of=ref.call_id, reason="technical_retry")
+                        elif validation == "invalid_structure":
+                            retry.update(retry_of=ref.call_id, reason="plain_fallback")
+                        if retry:
+                            raise RetryDispatch(retry["reason"])
+                    if reason != "stop":
+                        raise DispatchDenied(*_STOP_REASONS.get(
+                            reason, ("invalid_response", "模型未正常结束，请核对模型后重试"),
+                        ))
+
+                    if failure:
+                        raise failure
+
+                return on_dispatch_loop(receive)
+            if budget:
+                budget.check()
+                limits = [body[key] for key in ("max_tokens", "max_completion_tokens", "max_output_tokens") if key in body]
+                if (len(limits) != 1 or not isinstance(limits[0], int) or isinstance(limits[0], bool)
+                        or not 0 < limits[0] <= budget.options[budget.output_key]):
+                    raise DispatchDenied("task_limit_exceeded", "实际请求超出已批准额度")
+
+                if chapter_entry(task):
+                    from app.services.chapters.analysis import verify_analysis_basis
+                    try:
+                        await verify_analysis_basis(db, task)
+                        await TaskService(db).approve_chapter_dispatch(budget, body, limits[0])
+                        await db.commit()
+                    except (HTTPException, ProviderDataError, AnalysisBasisChanged) as exc:
+                        raise DispatchDenied("task_input_denied", str(exc)) from exc
 
     async def verify(body):
         try:
-            await check(body)
+            return await check(body)
         except (DispatchDenied, TimeoutError):
-            if budget:
+            if budget and not budget.source_call:
                 await budget.unsent()
-            if editor:
+            if editor and not reserve:
                 editor.stage.requests -= 1
                 editor.stage.unavailable -= 1
             raise

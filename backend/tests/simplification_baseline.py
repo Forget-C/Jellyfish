@@ -83,6 +83,13 @@ def handler(requests, case):
             outcome = case(payload) if callable(case) else case
             if outcome is None:  # Worker terminated after sending the request.
                 return
+            if outcome == "truncated":
+                time.sleep(0.3)
+                self.send_response(200)
+                self.send_header("Content-Length", "4096")
+                self.end_headers()
+                self.wfile.write(b'{"choices":[')
+                return
             message = {"role": "assistant", "content": json.dumps(RESULT)}
             response = {
                 "id": "chatcmpl-example",
@@ -92,11 +99,30 @@ def handler(requests, case):
                 "usage": RECEIPTS.get(outcome),
                 "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
             }
+            if outcome == "fenced":
+                message["content"] = "```json\n" + message["content"] + "\n```"
+            if outcome == "broken_json":
+                message["content"] = message["content"][:-1]
+            if outcome == "blank":
+                message["content"] = json.dumps({**RESULT, "simplified_script_text": "  "})
+            if outcome == "no_summary":
+                message["content"] = json.dumps({"simplified_script_text": "雨停了。"})
+            if outcome == "invalid_structure":
+                message["content"] = "[]"
+            if outcome in ("length", "tool_calls", "cancelled"):
+                response["choices"][0]["finish_reason"] = outcome
+            if outcome == "tool_calls":
+                message["tool_calls"] = [{"id": "x", "type": "function",
+                                          "function": {"name": "unknown", "arguments": "{}"}}]
+            if outcome == "refusal":
+                message["refusal"] = "拒绝"
             if outcome == "missing":
                 del response["usage"]
             if outcome == "failure":
                 response = {"error": {"message": "synthetic rejection", "type": "invalid_request_error"}}
-            self.send_response(400 if outcome == "failure" else 200)
+            if outcome in ("limited", "unavailable"):
+                response = {"error": {"message": "synthetic", "type": "rate_limit_error" if outcome == "limited" else "server_error"}}
+            self.send_response({"failure": 400, "limited": 429, "unavailable": 503}.get(outcome, 200))
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps(response).encode())
@@ -127,7 +153,7 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
     if variant and (variant not in ('C', 'D', 'E', 'F') or candidate_requests is None):
@@ -147,6 +173,10 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
         if not mysql or variant != 'C':
             raise ValueError('共享草稿只适用于隔离 MySQL')
         api_module.append('--shared-drafts')
+    if shared_chapters:
+        if not mysql or candidate_requests is not None:
+            raise ValueError('正式章竞争须使用独立 MySQL 及默认策略')
+        api_module = ["tests.agent_validation.candidate_api", "3", "--shared-chapters"]
     requests = []
     with ExitStack() as stack:
         root = Path(stack.enter_context(TemporaryDirectory())).resolve()
@@ -216,6 +246,7 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
             stack.callback(stop, worker)
             return worker
 
+        launch.api_pid = api.pid
         yield client, database, requests, launch
 
 

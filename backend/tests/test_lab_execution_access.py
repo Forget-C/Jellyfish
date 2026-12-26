@@ -55,8 +55,8 @@ async def test_tool_response_requires_original_member(lab, local_agent):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-@pytest.mark.parametrize('revoked', [True, False])
-async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, revoked):
+@pytest.mark.parametrize('change', ['revoked', 'model', 'unchanged'])
+async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, change):
     import asyncio
     from datetime import timedelta
 
@@ -84,15 +84,19 @@ async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, revok
     worker = TaskWorker(client.canvas_sessions, identity_provider=identity)
     try:
         await asyncio.wait_for(entered.wait(), 4)
-        identity.valid = not revoked
+        identity.valid = change != 'revoked'
+        if change == 'model':
+            from app.models.llm import Model
+            async with client.canvas_sessions.begin() as db:
+                (await db.get(Model, 'lab-text')).name = 'different-model'
         clock = turn_recovery.now
         monkeypatch.setattr(turn_recovery, 'now', lambda: clock() + timedelta(minutes=2))
         await worker.tick()
         await asyncio.gather(*list(worker.chat_jobs.values()))
-        assert len(receipts) == (0 if revoked else 1)
+        assert len(receipts) == (1 if change == 'unchanged' else 0)
         identity.valid = True
         event = await wait_for_chat_event(client, url, 'interrupted', 'turn.failed', 'turn.completed')
-        assert event['type'] == ('turn.failed' if revoked else 'turn.completed')
+        assert event['type'] == ('turn.completed' if change == 'unchanged' else 'turn.failed')
     finally:
         release.set()
         await asyncio.sleep(.1)
@@ -161,3 +165,113 @@ async def test_media_worker_rechecks_admin_access_to_someone_elses_session(canva
             worker.text_pool.shutdown(wait=True)
     assert receipts == []
     assert (await canvas_client.get(url + '/snapshot')).status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_replay_receipt_belongs_to_the_admitting_member(lab, local_agent):
+    from app.core.identity import Principal, TenantMembership, UserIdentity
+    from tests.chat_events import read_chat_events
+
+    client, url = lab
+    identity, receipts, cases, endpoint = local_agent
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).base_url = endpoint
+    cases.append(('答复 天气', 'stop'))
+    await send(lab, 1, '天气')
+    body = {'request_id': 'turn-1', 'text': '天气'}
+    replay = await client.post(url + '/turns', json=body)
+    assert replay.status_code == 202
+    for change in ({'text': '改文'}, {'file_ids': ['other']}):
+        assert (await client.post(url + '/turns', json=body | change)).status_code == 409
+    events = await read_chat_events(client, url)
+    assert [event['type'] for event in events].count('turn.accepted') == 1
+    snapshot = (await client.get(url + '/snapshot')).json()['data']
+    assert [msg['role'] for msg in snapshot['history']['messages']] == ['user', 'assistant']
+    for field in ('_execution_progress', 'operation_id', 'authorized_scope', 'initiator'):
+        assert field not in str((events, snapshot, receipts))
+
+    async def other_admin():
+        return Principal(user=UserIdentity(user_id='another', display_name='另一管理员'),
+                         membership=TenantMembership(tenant_id='default', is_tenant_admin=True))
+
+    identity.current = other_admin
+    for text in ('天气', '改文'):
+        assert (await client.post(url + '/turns', json=body | {'text': text})).status_code == 403
+    assert len(receipts) == 1
+
+
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('segments', [1, 3])
+async def test_compact_then_ask_with_pending_choice(lab, local_agent, segments):
+    from app.models.llm import Model
+
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).base_url = endpoint
+    questions = ['旧稿已失效，待定蓝色' + str(i) + '云' * 320 for i in range(segments)]
+    questions += ['保留山景', '最近两人', '傍晚']
+    for i, question in enumerate(questions):
+        cases.append(('答复 ' + question, 'stop'))
+        await send(lab, i, question)
+    async with client.canvas_sessions.begin() as db:
+        if segments > 1:
+            (await db.get(Model, 'lab-text')).capability_profile = {
+                'max_input_tokens': 560, 'native_streaming': {'declaration': 'unsupported'}}
+    cases.extend([(f'待定蓝色第{i}段', 'stop') for i in range(segments)])
+    result = await client.post(url + '/compact')
+    assert result.json()['data'] is True, result.text
+    assert (await client.post(url + '/compact')).json()['data'] is False
+    snapshot = (await client.get(url + '/snapshot')).json()['data']
+    assert '_compaction_progress' not in str(snapshot)
+    compressed = receipts[len(questions):]
+    assert len(compressed) == segments
+    for i, receipt in enumerate(compressed):
+        request = receipt['request']
+        assert request['max_tokens'] > 0
+        assert questions[i] in str(request['messages'])
+        if i:
+            assert f'待定蓝色第{i-1}段' in str(request['messages'])
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Model, 'lab-text')).capability_profile = {'native_streaming': {'declaration': 'unsupported'}}
+    cases.append(('答复 接着做什么', 'stop'))
+    await send(lab, len(questions), '接着做什么')
+    following = receipts[-1]['request']
+    assert following['tools']
+    history = str(following['messages'])
+    assert f'待定蓝色第{segments-1}段' in history and '旧稿已失效' not in history
+    assert all(q in history for q in ['保留山景', '最近两人', '傍晚', '接着做什么'])
+
+
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_changed_compaction_model_cannot_publish_stale_summary(lab, local_agent):
+    import asyncio
+    from threading import Event
+
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).base_url = endpoint
+    for i in range(4):
+        cases.append((f'答复 镜头{i}', 'stop'))
+        await send(lab, i, f'镜头{i}')
+    entered, release = Event(), Event()
+
+    def hold(_request):
+        entered.set()
+        assert release.wait(10)
+        return '旧模型摘要'
+
+    cases.append((hold, 'stop'))
+    attempt = asyncio.create_task(client.post(url + '/compact'))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        assert (await client.post(url + '/compact')).status_code == 409
+        models = url.replace('/sessions/chat/', '/sessions/lab/') + '/models'
+        assert (await client.patch(models, json={'text': 'canvas-text'})).is_success
+    finally:
+        release.set()
+        result = await attempt
+    assert len(receipts) == 5
+    assert result.status_code == 409, result.text

@@ -82,6 +82,9 @@ export class StudioChaptersService {
     /**
      * Retry Chapter Simplification Task
      * 沿用原先受理的章节精简输入创建新任务。
+     *
+     * 409 task_retry_basis_unavailable 表示原执行依据不可用，请核对当前原文后另行发起。
+     * 409 dispatch_pending 表示仍有外发未核实，请先查询原任务并等待确认，避免重复计费。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */
@@ -104,6 +107,7 @@ export class StudioChaptersService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                409: `重试条件不满足。原执行依据缺失或外发尚未核实时，请勿重复提交。`,
                 422: `Validation Error`,
             },
         });

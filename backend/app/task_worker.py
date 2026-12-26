@@ -89,14 +89,18 @@ from app.services.generation_canvas.model_options import get_canvas_model_option
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.task_dispatch import DispatchDenied, text_dispatch, verify_execution
 from app.services.llm.task_execution import freeze_model_execution, ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
-from app.services.one_shot_agents import ONE_SHOT_AGENTS
+from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
+from app.services.chapters.source_execution import chapter_entry, source_admission
+from app.services.chapters.simplification import (
+    deliver_simplification, recover_simplification, simplification_admission, simplification_reservation, validate_simplification,
+)
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.appearance_receipts import archive_basis
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD, TextChatOutput
 from app.services.task_text import public_text_batches
 from app.services.task_service import (
-    REMOTE_CANCEL_SENT,
+    RECOVERING_SIMPLIFICATION, REMOTE_CANCEL_SENT,
     CANVAS_MEDIA_PROCESSING, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, WAITING_TASK_STAGES, TaskService, utcnow,
 )
 
@@ -290,7 +294,7 @@ class TaskWorker:
                     if task.execution_mode == "remote":
                         remote_count += 1
                     self._start(task.id, phase, self._dispatch(TaskClaim(
-                        engine, task.tenant_id, task.id, self.worker_id, False)))
+                        engine, task.tenant_id, task.id, uuid4().hex, False)))
             available = self.limits.poll - list(self.phases.values()).count("poll")
             due = list(await db.execute(select(Task.id, Task.tenant_id).where(Task.tenant_id.is_not(None),
                 Task.status == "running", Task.execution_mode == "remote", Task.id.not_in(list(self.jobs)),
@@ -315,6 +319,8 @@ class TaskWorker:
         if access is None:
             return
         executor = copy(self)
+        # 进程标识不能用作领取资格，同一进程重新领取也必须隔离旧响应。
+        executor.worker_id = claim.worker_id
         executor.sessions = access.sessions()
         if claim.poll:
             await executor._poll(claim.task_id)
@@ -372,14 +378,24 @@ class TaskWorker:
                 task = await self._load(task_id)
                 if task is None:
                     return
+                if chapter_entry(task) or (isinstance(task.execution_progress, dict) and task.execution_progress.get("source_basis")):
+                    async with self.sessions() as db:
+                        source_admission(task, db.access.principal)
                 if task.kind not in MEDIA_KINDS:
-                    if task.kind == CANVAS_MEDIA_PROCESSING:
+                    if task.kind == "script_simplify" and task.stage == RECOVERING_SIMPLIFICATION:
+                        await self._recover_simplification(task)
+                    elif task.kind == CANVAS_MEDIA_PROCESSING:
                         from app.services.generation_canvas.media_processing import execute_processing
                         await execute_processing(self, task)
                     elif budget := ChapterBudget.for_task(task, self.limits.execution_seconds):
                         async def persist(pending):
                             async with self.sessions.begin() as db:
-                                active = await TaskService(db).record_chapter_request(budget, self.worker_id, pending)
+                                try:
+                                    active = await TaskService(db).record_chapter_request(budget, self.worker_id, pending)
+                                except HTTPException as error:
+                                    if error.status_code == 403 and budget.source_basis and budget.tool_value:
+                                        raise DispatchDenied(message="无权继续本章工具操作") from error
+                                    raise
                             if active is False:
                                 raise ValueError('迟到回执已结算，原执行已停止')
 
@@ -528,6 +544,15 @@ class TaskWorker:
             if token is not None:
                 active_budget.reset(token)
             active_editor_usage.reset(usage_token)
+
+    async def _recover_simplification(self, task: Task) -> None:
+        access = await verify_execution(self, task)
+        result, validation = recover_simplification(task, access.principal)
+        basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
+        active_editor_usage.set(EditorUsage(task.id, basis.provider_key, basis.model_name))
+        deliver = deliver_simplification(result, self.worker_id, validation=validation, checkpoint=task.execution_progress)
+        async with access.session() as db, db.begin():
+            await TaskService(db).finish(task.id, result=result, deliver=deliver)
 
     async def _recover_appearance(self, task: Task) -> None:
         """只向原提供方查询已完成的一张图。查询和取回失败均不得回落到创建。"""
@@ -763,6 +788,8 @@ class TaskWorker:
         if version is not None and operation is None:
             raise ProviderDataError("task_agent_version_unavailable")
         async with self.sessions() as db:
+            if operation is SCRIPT_SIMPLIFICATION:
+                simplification_admission(task, db.access.principal)
             agent_input = task.input_snapshot.get('agent_input', {})
             if task.input_snapshot.get('prior_members'):
                 agent_input = {**agent_input, 'prior_members': task.input_snapshot['prior_members']}
@@ -802,7 +829,8 @@ class TaskWorker:
                 params["callbacks"] = [ScriptStopHandler(stopped, monotonic() + self.limits.execution_seconds)]
             if task.kind in EDITOR_OPERATIONS:
                 usage = EditorUsage(task.id, cfg.provider_key, model_name)
-                params["callbacks"].append(usage)
+                if operation is not SCRIPT_SIMPLIFICATION:
+                    params["callbacks"].append(usage)
                 active_editor_usage.set(usage)
             directing = task.kind in {"directing_storyboard", STORYBOARD_CHECK_KIND, "directing_object_extract", "directing_shooting_check", "directing_divide", "directing_design", "directing_review", "directing_review_revision"}
             if directing:
@@ -810,11 +838,15 @@ class TaskWorker:
                 params["streaming"] = True
             if (directing or task.kind == "text_chat") and not params.get("use_responses_api"):
                 params["extra_body"] = {**params.get("extra_body", {}), "enable_thinking": False}
-            capability = describe_operation(cfg.provider_key, model_name, ModelCapabilityProfile.model_validate(
-                profile or {},
-            ), operation="chat").features
+            declaration = ModelCapabilityProfile.model_validate(profile or {})
+            capability = describe_operation(cfg.provider_key, model_name, declaration, operation="chat").features
+            reserve = (simplification_reservation(params, declaration, self.worker_id)
+                       if operation is SCRIPT_SIMPLIFICATION else None)
             llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results,
-                                       authorize=text_dispatch(self, task, basis, cfg, budget), **params)
+                                       authorize=text_dispatch(
+                                           self, task, basis, cfg, budget, reserve=reserve,
+                                           validate=validate_simplification if reserve else None,
+                                       ), **params)
             if budget:
                 budget.provider, budget.model = cfg.provider_key, model_name
                 budget.configure_output(params, capability)
@@ -918,7 +950,9 @@ class TaskWorker:
                 result['clues'].extend(task.input_snapshot.get('retained_clues', []))
 
             deliver = None
-            if task.kind == "directing_object_extract" and task.target_type == "storyboard_objects":
+            if operation is SCRIPT_SIMPLIFICATION:
+                deliver = deliver_simplification(result, self.worker_id)
+            elif task.kind == "directing_object_extract" and task.target_type == "storyboard_objects":
                 from app.services.directing.scene_objects import match_reextraction, storyboard_extraction
                 result = storyboard_extraction(generated, task.input_snapshot["agent_input"])
                 match_reextraction(result, task.input_snapshot.get("prior_members", []))
@@ -943,7 +977,12 @@ class TaskWorker:
                 from app.services.chapters.analysis import deliver_analysis
 
                 async def deliver(db, current):
-                    await deliver_analysis(db, current, result)
+                    try:
+                        await deliver_analysis(db, current, result)
+                    except HTTPException as error:
+                        if error.status_code == 403 and chapter_entry(current):
+                            raise DispatchDenied(message="无权采用本章分析结果") from error
+                        raise
 
             elif task.kind == "directing_review_revision":
                 async def deliver(db, current):

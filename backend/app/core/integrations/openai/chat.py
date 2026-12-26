@@ -58,6 +58,27 @@ class OpenAIConnection:
         if organization:
             self._headers.setdefault("OpenAI-Organization", organization)
 
+    @staticmethod
+    async def _receive(client, request, receipt):
+        """只有收到响应头才确知已发，未读完整时按实际接收字节保留事实。"""
+        try:
+            response = await client.send(request, stream=True, follow_redirects=False)
+        except httpx.TransportError:
+            await receipt("unknown")
+            raise
+        try:
+            await response.aread()
+        except httpx.HTTPError:
+            await receipt("partial" if response.num_bytes_downloaded else "sent")
+            raise
+        finally:
+            await response.aclose()
+        if response.is_error:
+            await receipt({429: "rate_limited", 503: "unavailable"}.get(response.status_code, "failed"))
+        elif not response.is_success:
+            await receipt("sent")
+        return response
+
     def _request_body(self, options, stream):
         return {**self._body, **(options or {}), "model": self._model, "stream": stream}
 
@@ -78,38 +99,57 @@ class OpenAICompatibleChat(OpenAIConnection):
 
     async def submit_once(self, messages: list[ProviderChatMessage], *, options=None) -> httpx.Response:
         """交付首次完整 HTTP 响应，供调用与连接诊断分别解释。"""
+        response, _ = await self._submit(messages, options)
+        return response
+
+    async def _submit(self, messages, options):
         async with self._client_factory() as client:
             body = self._payload(messages, options, stream=False)
-            if self._authorize:
-                await self._authorize(body)
-            return await client.post(self._url, headers=self._headers, params=self._query,
-                                     json=body)
+            receipt = await self._authorize(body) if self._authorize else None
+            if receipt:
+                # 仅限本地请求构建，进入 send 后没有响应也不能推断未发。
+                try:
+                    request = client.build_request("POST", self._url, headers=self._headers, params=self._query, json=body)
+                except (ValueError, TypeError, httpx.InvalidURL):
+                    await receipt("unsent")
+                    raise
+                response = await self._receive(client, request, receipt)
+            else:
+                response = await client.post(self._url, headers=self._headers, params=self._query, json=body)
+            return response, receipt
 
     async def invoke(
         self, messages: list[ProviderChatMessage], *, options: dict[str, Any] | None = None,
     ) -> ProviderChatResult:
-        response = await self.submit_once(messages, options=options)
+        response, receipt = await self._submit(messages, options)
         response.raise_for_status()
         payload = response.json()
-        return ProviderChatResult(
+        result = ProviderChatResult(
             choices=[_choice(choice, streaming=False) for choice in payload["choices"]],
             usage=payload.get("usage"),
         )
+
+        if receipt:
+            await receipt(result)
+        return result
 
     async def stream(
         self, messages: list[ProviderChatMessage], *, options: dict[str, Any] | None = None,
     ) -> AsyncGenerator[ProviderChatEvent, None]:
         finished: dict[int, str | None] = {}
         seen: set[int] = set()
+        declares_finish = False
         usage = None
+        parts = []
+        body = self._payload(messages, options, stream=True)
+        receipt = await self._authorize(body) if self._authorize else None
+        failure = "unknown"
         try:
-            body = self._payload(messages, options, stream=True)
-            if self._authorize:
-                await self._authorize(body)
             async with self._client_factory() as client, aconnect_sse(
                 client, "POST", self._url, headers=self._headers, params=self._query,
                 json=body,
             ) as source:
+                failure = "failed" if source.response.is_error else "sent"
                 source.response.raise_for_status()
                 media_type = source.response.headers.get("content-type", "").split(";", 1)[0]
                 if media_type in ("", "text/plain"):
@@ -120,26 +160,43 @@ class OpenAICompatibleChat(OpenAIConnection):
                             finished.setdefault(index, None)
                         break
                     if event.event == "error":
+                        if receipt:
+                            await receipt("failed")
                         yield ProviderChatEvent(kind="error", error="Provider reported a stream error")
                         return
                     if not event.data:
                         continue
                     chunk = event.json()
                     if "error" in chunk:
+                        if receipt:
+                            await receipt("failed")
                         yield ProviderChatEvent(kind="error", error="Provider reported a stream error")
                         return
                     usage = chunk.get("usage") or usage
                     for choice in chunk.get("choices") or []:
                         delta = _choice(choice, streaming=True)
+                        failure = "partial"
                         seen.add(delta.choice)
+                        declares_finish |= "finish_reason" in choice
+                        if receipt and delta.choice == 0:
+                            parts.append(delta.text)
                         if delta.text or delta.tool_calls:
                             yield delta
-                        if delta.finish_reason:
+                        if delta.finish_reason and finished.get(delta.choice) != "refusal":
                             finished[delta.choice] = delta.finish_reason
         except (httpx.HTTPError, SSEError, ValueError, TypeError, AttributeError):
+            if receipt:
+                await receipt(failure)
             yield ProviderChatEvent(kind="error", error="Provider stream could not be read")
             return
 
+        if receipt:
+            # 旧协议只有 [DONE]。模型声明终止字段后，空值仍表示生成中。
+            if set(finished) != {0} or seen != {0} or (declares_finish and not finished[0]):
+                await receipt(failure)
+            else:
+                choice = ProviderChatEvent("completed", text="".join(parts), finish_reason=finished[0] or "stop")
+                await receipt(ProviderChatResult([choice], usage))
         if not finished:
             yield ProviderChatEvent(kind="error", error="Provider stream ended without a result")
             return
@@ -154,5 +211,5 @@ def _choice(choice: dict[str, Any], *, streaming: bool) -> ProviderChatEvent:
         choice=choice.get("index", 0),
         text=message.get("content") or "",
         tool_calls=message.get("tool_calls") or [],
-        finish_reason=choice.get("finish_reason"),
+        finish_reason="refusal" if message.get("refusal") else choice.get("finish_reason"),
     )

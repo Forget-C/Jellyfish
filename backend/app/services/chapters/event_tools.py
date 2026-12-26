@@ -148,6 +148,17 @@ class EventTools:
     def _feedback(self, receipt):
         """实验 E 组提示核对已通过结构检查的归属，不据此裁决真假。"""
         data = _progress(receipt)
+        for issue in data.get('issues', []):
+            if not issue['source']:
+                continue
+            start, end = issue['source']
+            issue['excerpt'] = self.owner.basis.raw_text[start:end]
+            allowed = ['查证原文']
+            if '本事件缺少参与者' in issue['reasons'].values():
+                allowed.append('仅补本事件缺失参与者')
+            elif 'ownership' not in issue['reasons']:
+                allowed.append('仅修正本条未决关系')
+            issue['next_actions'] = [*allowed, '保留未决']
         if self.review_ownership and any(link['kind'] == 'owns' for event in data.get('events', [])
                                          for link in event.get('relations', [])):
             data['ownership_review'] = '逐条核对拥有关系的适用范围、原文支持与反证，区分动作、陈述、人物相信和客观归属。'
@@ -226,7 +237,7 @@ def _progress(receipt):
 
 
 def diagnostic_query(data, basis, spans):
-    """F 组只对单一缺端、已知身份和本事件内唯一字面出处追加逐字查询。"""
+    """只对单一缺端、已知身份和本事件内唯一字面出处追加逐字查询。"""
     issues = data.get('issues', [])
     if len(issues) != 1:
         return None

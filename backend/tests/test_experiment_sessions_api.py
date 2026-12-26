@@ -47,7 +47,7 @@ def test_experiment_session_routes_are_registered(client: TestClient) -> None:
 async def _build_session() -> tuple[AsyncSession, object]:
     """构造包含真实 ORM 表的隔离 SQLite 会话，验证实验历史读写语义。"""
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", future=True)
-    session_local = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
+    session_local = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy(), identity_provider=SingleUserIdentityProvider()).sessions()
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     return session_local(), engine
@@ -165,7 +165,7 @@ async def test_concurrent_message_appends_receive_distinct_sequences(tmp_path, m
     else:
         database_url = f"sqlite+aiosqlite:///{tmp_path / 'concurrent-messages.db'}"
     engine = create_async_engine(database_url)
-    session_local = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy()).sessions()
+    session_local = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=SingleUserPermissionPolicy(), identity_provider=SingleUserIdentityProvider()).sessions()
     try:
         if not mysql:
             async with engine.begin() as connection:

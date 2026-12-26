@@ -1,6 +1,5 @@
 """Product-owned creative guidance exposed through two narrowly scoped tools."""
 
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
 import json
@@ -13,23 +12,13 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import tool
 
 from app.schemas.canvas_assistant import CanvasAssistantSkillLoad, CanvasAssistantSkillUse
+from app.services.product_skills import BundledSkill
 
 SKILL_ROOT = Path(__file__).resolve().parents[2] / 'assistant_skills'
 
 
-@dataclass(frozen=True)
-class ProductSkill:
-    """Metadata read from the front matter without loading the instruction body."""
-
-    path: Path
-    id: str
-    name: str
-    description: str
-    version: str
-
-    def instructions(self) -> str:
-        """Load this version of the skill from its bundled package."""
-        return self.path.read_text(encoding='utf-8').split('---', 2)[2].strip()
+class ProductSkill(BundledSkill):
+    """Canvas-specific usage receipt."""
 
     def receipt(self) -> CanvasAssistantSkillUse:
         """Identify the exact product instructions consulted for a turn."""
@@ -41,20 +30,7 @@ def skill_catalog(root=SKILL_ROOT) -> dict[str, ProductSkill]:
     """Discover only the skill packages bundled with the application."""
     catalog = {}
     for path in sorted(root.glob('*/SKILL.md')):
-        with path.open(encoding='utf-8') as source:
-            if source.readline().strip() != '---':
-                raise ValueError(f'Missing canvas skill front matter in {path.name}')
-            metadata = {}
-            for line in source:
-                if line.strip() == '---':
-                    break
-                key, value = line.strip().split(':', 1)
-                metadata[key] = value.strip()
-            else:
-                raise ValueError(f'Unclosed canvas skill front matter in {path.name}')
-        if path.parent.name != metadata['name']:
-            raise ValueError('Canvas skill directory must match its identifier')
-        skill = ProductSkill(path, metadata['name'], metadata['title'], metadata['description'], metadata['version'])
+        skill = ProductSkill.inspect(path)
         catalog[skill.id] = skill
     return catalog
 
