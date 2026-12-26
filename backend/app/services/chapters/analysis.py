@@ -300,8 +300,6 @@ def _analyze_story(llm, inputs, *, forecast=False):
     if inputs.classification_only:
         inputs = inputs.model_copy(update=dict(identities=[], prior={},
             classifications=effective_understanding(inputs)['classifications']))
-        if not forecast and (local := _classify_numbers(inputs)) is not None:
-            return local
     else:
         inputs = model_input(inputs)
     if not inputs.raw_text.strip():
@@ -318,7 +316,8 @@ def _analyze_story(llm, inputs, *, forecast=False):
     if inputs.classification_only:
         prompt += '也可只补缺口，此时每项 start 必填全章从零起的字符位置，按序且不重叠。仅返回内容分类 JSON，units 是原文单元范围，structure 是已识别的标题字段。'
         prompt += json.dumps(ClassificationReading.model_json_schema(), ensure_ascii=False)
-        return read_source(llm, inputs, prompt, validate_reading, forecast=forecast)
+        local = None if forecast else _classify_numbers(inputs)
+        return local or read_source(llm, inputs, prompt, validate_reading, forecast=forecast)
     prompt += ('mentions 按出现顺序逐处摘录姓名、稳定称谓和临时描述，略过孤立代词。name 写全章核对后的姓名或可辨认的匿名代称。'
               'conditions 记录称谓的说话人、关系、时间、地点及剧情阶段。即使同名或只有一位候选，也允许新身份。'
               '候选 target 写既有身份 id，也可填全章唯一的另一提及原词，每段关联须分别取证。在 clues 中逐条写唯一原句 quote 和比较实际候选后的适用条件 condition，留空 evidence。'
