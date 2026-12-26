@@ -1,3 +1,4 @@
+import { sceneDesigns } from './ShootingImpact'
 import { usePlanSuggestion } from './usePlanSuggestion'
 import type { DirectionEntry, DirectionInput, Sharing } from './planDraft'
 import { Button, Checkbox, Input, Space } from 'antd'
@@ -244,8 +245,17 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
         </Space>}
       {group && <>
         <p>{t('共同设计')} · {group.text}</p>
-        {common ? <p>{t('修改共同设计')} · {targets.filter(row => group.targets.includes(row.id))
-          .map(row => local(row.id) ? row.label + ' · ' + t('保留例外') : row.label).join('、')}</p>
+        {common ? <section aria-label={t('共同设计影响')}>
+          <strong>{t('共同设计影响')}</strong>
+          {targets.filter(row => group.targets.includes(row.id)).map(row => {
+            const scene = scenes.find(s => s.id === row.id || s.items.some(item => item.id === row.id))!
+            const designs = sceneDesigns(scene, value).filter(d => scene.id === row.id ||
+              !['sound', 'blocking'].includes(d.part) || d.id === row.id)
+            return <p key={row.id}>{[row.label, !row.included && t('范围外'),
+              local(row.id) ? t('保留例外') + ' · ' + local(row.id) : t('共同设计'),
+              ...designs.map(d => d.label + ' · ' + d.text)].filter(Boolean).join(' · ')}</p>
+          })}
+        </section>
           : <>
             <Space wrap style={{ marginBottom: 8 }}>
               <span>{t('默认只改此处')}</span>

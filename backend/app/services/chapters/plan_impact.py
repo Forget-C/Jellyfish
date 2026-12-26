@@ -7,6 +7,26 @@ def _digest(value):
     return sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+_FIELDS = {
+    "art": ("art_requirements", "visual_style", "style_reference"),
+    "camera": ("cinematography_requirements", "visual_style", "style_reference", "video_ratio"),
+    "sound": ("sound_requirements",),
+    "editing": ("editing_requirements", "performance_requirements", "sound_requirements"),
+    "performance": ("performance_requirements",),
+    "blocking": ("performance_requirements",),
+}
+
+
+def _requirements(part, requirements, targets):
+    """与授权时的专业输入一致，节奏只核对本次查阅的条目。"""
+    fields = ("creative_direction", "directing_requirements", *_FIELDS[part])
+    values = {name: (requirements.get(name) or "").strip() for name in fields}
+    if part not in ("art", "camera"):
+        values["timings"] = {key: value for key, value in requirements.get("timings", {}).items()
+                             if not key or key in targets}
+    return values
+
+
 def _inputs(script, direction, requirements):
     """本场例外取代该处共同决定。声音只使用单条，其他专业查阅所在场次。"""
     decisions = {key: group["text"] for group in direction.get("shared", []) for key in group["targets"]}
@@ -14,14 +34,17 @@ def _inputs(script, direction, requirements):
     for scene in script["scenes"]:
         sid = scene["id"]
         items = [item["id"] for item in scene["items"]]
-        for part, keys in (("art", [sid]), ("camera", [sid]), ("editing", [sid]), ("sound", items),
+        for part, keys in (("art", [sid]), ("camera", [sid]), ("editing", [sid]), ("sound", items), ("blocking", items),
                            ("performance", [person["id"] for person in scene["participants"]])):
             for key in keys:
                 if key not in direction.get(part, {}):
                     continue
-                targets = [sid, key] if part == "sound" else [sid, *items]
+                targets = [sid, key] if part in ("sound", "blocking") else [sid, *items]
                 used = {target: decisions[target] for target in targets if target in decisions}
-                yield part, key, {"direction": _digest([direction.get("statement", ""), used])}
+                yield part, key, {
+                    "direction": _digest([direction.get("statement", ""), used]),
+                    "requirements": _digest(_requirements(part, requirements or {}, targets)),
+                }
 
 
 def adopted_basis(plan, previous, direction, requirements):

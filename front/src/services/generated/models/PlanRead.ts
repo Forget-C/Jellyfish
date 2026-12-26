@@ -21,4 +21,8 @@ export type PlanRead = {
     production_objects?: Array<ProductionObject>;
     shooting_order: Array<string>;
     direction: (PlanDirection | null);
+    /**
+     * 按专业和采用位置列出已变化的直接依据
+     */
+    design_reviews?: Record<string, Record<string, Array<string>>>;
 };

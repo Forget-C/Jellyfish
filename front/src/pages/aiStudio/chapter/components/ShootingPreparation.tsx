@@ -5,6 +5,7 @@ import { ShootingSpaces } from './ShootingSpaces'
 import { ShootingBlocking } from './ShootingBlocking'
 import { ShootingDecision } from './ShootingDecision'
 import { ShootingArt } from './ShootingArt'
+import { DesignReviews, removedDesigns } from './ShootingImpact'
 import { ShootingDirection } from './ShootingDirection'
 import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
@@ -165,7 +166,8 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
     </>}
     <fieldset ref={fields} disabled={!ownership.writable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
     {ready && editor}
-    {ready && script && <ShootingScope scenes={script.scenes} order={shootingOrder} change={changeOrder}
+    {ready && plan && <DesignReviews plan={plan} />}
+    {ready && script && <ShootingScope plan={plan} scenes={script.scenes} order={shootingOrder} change={changeOrder}
       work={work} delivery={delivery} setWork={setWork} setDelivery={setDelivery}>
       {script.scenes.filter(scene => work.includes(scene.id) || delivery.includes(scene.id)).map(scene =>
         scene.items.map(item => {
@@ -264,12 +266,34 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   </Modal>
 }
 
-function ShootingScope({ scenes, order, change, work, delivery, setWork, setDelivery, children }: {
+function ShootingScope({ plan, scenes, order, change, work, delivery, setWork, setDelivery, children }: {
+  plan?: PlanRead | null
   children: React.ReactNode
   work: string[]; delivery: string[]; setWork: (ids: string[]) => void; setDelivery: (ids: string[]) => void
   scenes: PlanRead['structured_script']['scenes']; order: string[]; change: (order: string[]) => void
 }) {
   const t = useUiText()
+  const [checking, setChecking] = useState('')
+  const [error, setError] = useState('')
+  const [removal, setRemoval] = useState<{ id: string; lines: string[]; tasks: string[] }>()
+  const remove = async (scene: typeof scenes[number]) => {
+    const next = order.filter(id => id !== scene.id)
+    if (!plan) return change(next)
+    const lines = removedDesigns(scene, plan)
+    setChecking(scene.id)
+    setError('')
+    try {
+      const { data } = await FilmService.listTasksApiV1FilmTasksGet({
+        targetType: 'shooting_direction', targetId: plan.id, statuses: ['queued', 'running'],
+      })
+      if (!data) throw new Error(t('读取任务失败'))
+      const tasks = data.items.map(task => task.title)
+      if (!lines.length && !tasks.length) change(next)
+      else setRemoval({ id: scene.id, lines, tasks })
+    } catch (cause) {
+      setError(apiErrorMessage(cause))
+    } finally { setChecking('') }
+  }
   const numbers = new Map(scenes.map((scene, index) => [scene.id, index + 1]))
   const list = (ids: string[]) => order.filter(id => ids.includes(id)).map(id => numbers.get(id)).join('、') || t('未选择场次')
   const toggle = (ids: string[], id: string) => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id]
@@ -288,12 +312,21 @@ function ShootingScope({ scenes, order, change, work, delivery, setWork, setDeli
       {!!(work.length || delivery.length) && <p>{t('未决或缺少判断时，仅依赖该判断的操作需等待，独立空镜仍可准备。')}</p>}
       {children}
     </section>
+    {error && <Alert type="error" message={error} />}
+    {removal && <Modal open title={t('移出第 {{count}} 场', { count: numbers.get(removal.id) })}
+      styles={{ body: { overflowWrap: 'anywhere', maxHeight: '55dvh', overflowY: 'auto' } }}
+      cancelText={t('取消')} okText={t('移出并保留成果')} onCancel={() => setRemoval(undefined)}
+      onOk={() => { change(order.filter(id => id !== removal.id)); setRemoval(undefined) }}>
+      <p>{t('仅调整拍摄范围，保留设计、剧本和画布内容。')}</p>
+      <p>{removal.tasks.length ? t('方案在途任务可能受影响，结果需重新核对。') + ' ' + removal.tasks.join('、') : t('方案暂无在途专业任务')}</p>
+      {removal.lines.map((line, index) => <p key={index}>{line}</p>)}
+    </Modal>}
     {scenes.map(({ id, heading, title }, index) => {
       const count = index + 1
       const rank = order.indexOf(id) + 1
       return <div key={id} style={{ display: 'flex', flexWrap: 'wrap', paddingBlock: 6, alignItems: 'center', gap: 8, minHeight: 40 }}>
-        <Checkbox checked={!!rank} aria-label={t('纳入第 {{count}} 场', { count })}
-          onChange={({ target }) => change(target.checked ? [...order, id] : order.filter(value => value !== id))}>
+        <Checkbox disabled={!!checking} checked={!!rank && checking !== id} aria-label={t('纳入第 {{count}} 场', { count })}
+          onChange={({ target }) => target.checked ? change([...order, id]) : void remove(scenes[index])}>
           {t('第 {{count}} 场', { count })} {[heading, title].filter(Boolean).join(' · ')}
         </Checkbox>
         {!!rank && <>
@@ -302,7 +335,7 @@ function ShootingScope({ scenes, order, change, work, delivery, setWork, setDeli
           <Checkbox aria-label={t('拟交付第 {{count}} 场', { count })} checked={delivery.includes(id)}
             onChange={() => setDelivery(toggle(delivery, id))}>{t('拟交付')}</Checkbox>
         </>}
-        {!!rank && <select aria-label={t('第 {{count}} 场拍摄顺序', { count })} value={rank}
+        {!!rank && <select disabled={!!checking} aria-label={t('第 {{count}} 场拍摄顺序', { count })} value={rank}
           style={{ marginInlineStart: 'auto', minHeight: 32 }} onChange={event => move(id, Number(event.target.value))}>
           {order.map((_, n) => <option key={n} value={n + 1}>{t('第 {{count}} 位', { count: n + 1 })}</option>)}
         </select>}
