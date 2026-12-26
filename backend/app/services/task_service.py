@@ -44,7 +44,7 @@ from app.services.chapters.simplification import freeze_simplification
 from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
     chapter_entry, finish_source, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
-    track_source, transfer_exploration,
+    consistent_source_usage, track_source, transfer_exploration,
 )
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
@@ -1142,7 +1142,8 @@ class TaskService:
             owner = row.input_snapshot["operation_root"]
             root = row if owner == row.id else await self._operation_root(owner)
             save_review(root, row.id, None)
-            finish_source(root, row, result)
+            if error_code != 'execution_progress_invalid':
+                finish_source(root, row, result)
         state = row.execution_progress or {}
         if chapter_entry(row) and state.get("receipt"):
             # 结束时固定方案累计，后续重试只调整操作余额和自己的回执。
@@ -1151,7 +1152,7 @@ class TaskService:
             row.execution_progress = {**state, "receipt": receipt}
         if status in (TaskStatus.cancelled, TaskStatus.succeeded) and (row.storyboard_interaction or {}).get('organization'):
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
-        if (row.execution_state or {}).get('unvalidated_responses'):
+        if error_code != 'execution_progress_invalid' and (row.execution_state or {}).get('unvalidated_responses'):
             row.execution_state = {k: v for k, v in row.execution_state.items() if k != 'unvalidated_responses'}
         if error_code == "task_access_denied" and row.stage == AWAITING_SOURCE:
             result = {k: v for k, v in (row.result or {}).items() if k != "pending"}
@@ -1470,6 +1471,12 @@ class TaskService:
         if row is None or (row.status, row.worker_instance_id) != (TaskStatus.running, worker_id):
             return False
         request_state = (row.execution_state or {}).get('request_state')
+        if (row.execution_progress or {}).get('source_basis') and not row.cancel_requested_at:
+            owner = row.input_snapshot['operation_root']
+            root = row if row.id == owner else await self._operation_root(owner)
+            if not root or not consistent_source_usage(root, row):
+                await self.finish(row.id, error_code='execution_progress_invalid', error='章节回执与执行累计不一致，已停止恢复')
+                return True
         if request_state == 'pending' and await self._release_unsent_source(row):
             request_state = 'ready'
         if row.cancel_requested_at:

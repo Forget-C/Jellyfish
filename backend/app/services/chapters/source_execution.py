@@ -123,6 +123,21 @@ def track_source(root, row, status, call_id=None):
     root.execution_progress = {**state, "source_pending": pending}
 
 
+def consistent_source_usage(root, row):
+    """接管时以本载体的已收回执为下界。操作还可能包含其他载体，不能覆盖为本任务用量。"""
+    calls = row.execution_progress.get("calls", {})
+    state = row.execution_state or {}
+    settled = [call["settled"] for call in calls.values() if call["status"] == "received"]
+    if len(state.get("unvalidated_responses", [])) > len(settled):
+        return False
+    for resource in ("requests", "input", "output"):
+        minimum = sum(receipt[resource] for receipt in settled)
+        for usage in (state.get("budget_usage", {}), (root.execution_state or {}).get("operation_usage", {})):
+            if usage.get(resource, 0) < minimum:
+                return False
+    return True
+
+
 def finish_source(root, row, result):
     """终态只解除本载体已处理的回执。其他载体的在途和待验范围不能由本次交付宣告完成。"""
     pending = root.execution_progress.get("source_pending", {})
