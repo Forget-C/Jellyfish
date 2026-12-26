@@ -104,7 +104,8 @@ async def verify_turn_member(access, session_id, turn_id, owner):
 
 
 def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(),
-                 generation=None, turn_id=None, owner=None, reply_caps=None, compact=None, nested=None, trial=None):
+                 generation=None, turn_id=None, owner=None, reply_caps=None, compact=None, nested=None, trial=None,
+                 runtime_summary=False):
     """同一次解析提供外发核验和不含凭据的可持久化依据。"""
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
@@ -153,11 +154,18 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                 if shortcut := media_shortcut(row.content):
                     await shortcut_guidance(shortcut, state)
                 decision = authorize_reply(access.principal, state, session, turn_id, owner, basis, reply_caps)
+                step = len(session.chat_execution['steps'])
+                if runtime_summary and any(r.get('summary_step') == step for r in state.get('requests', {}).values()):
+                    # 框架可能在异常后重试，接管也可能再次跨过同一阈值。不能重新发送同一步的整理。
+                    raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
                 try:
                     state, ref = reserve_request(state, decision, body, reply_caps, owner,
                                                  session.chat_execution['owner'], input_estimate=estimate,
-                                                 reserve=reply_reservation(state, basis, nested=nested, draft=draft))
-                    if not nested:
+                                                 reserve=reply_reservation(state, basis, nested=nested, draft=draft,
+                                                                           runtime_summary=runtime_summary))
+                    if runtime_summary:
+                        state['requests'][ref.call_id].update(purpose='runtime_summary', summary_step=step)
+                    elif not nested:
                         state['reply_request'] = ref.call_id
                     if draft:
                         draft.register(state['requests'][ref.call_id], body)
@@ -168,7 +176,7 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                         raise HTTPException(422, CONTEXT_LIMIT_ERROR) from error
                     raise
                 save_reply(row, root, state)
-                outputs = {} if nested else _tool_outputs(body, row)
+                outputs = {} if nested or runtime_summary else _tool_outputs(body, row)
                 await reader.commit()
                 return reply_receipt(access, session_id, turn_id, ref, nested=nested, outputs=outputs, draft=draft)
         return None
@@ -253,7 +261,7 @@ async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inferenc
     save_reply(row, root, progress)
 
 
-def _delivery_plan(state, ledger, work, nested):
+def _delivery_plan(state, ledger, work, nested, runtime_summary):
     """推理工具还需内部请求和主答。独立受理或可直接保存的证据不强求额外答复。"""
     if work.tool_value != 'inference' and work.ref.kind != 'model':
         return ledger, work
@@ -266,19 +274,19 @@ def _delivery_plan(state, ledger, work, nested):
         minimum.update(input=outer['input'], output=outer['output'])
     delivery = NecessaryStep(minimum, kind='review')
     budget = replace(ledger.budget, plan={'reply': delivery})
-    if work.ref.kind == 'model' and not nested:
+    if work.ref.kind == 'model' and not nested and not runtime_summary:
         work = replace(work, step='reply')
     return replace(ledger, budget=budget), work
 
 
-def reply_reservation(state, model, *, nested=None, draft=None, question=None):
+def reply_reservation(state, model, *, nested=None, draft=None, question=None, runtime_summary=False):
     """在当前会话锁内使用已复核的模型与引用。一次申请只提交公共裁决返回的账本。"""
     basis = BasisCheck(version_current=True, references_current=True,
                        model=ModelCheck(state['model']['model_id'], model.model_id, enabled=True))
 
     def reserve(admission, ledger, facts, work):
         if work and admission.context.carrier == 'turn':
-            ledger, work = _delivery_plan(state, ledger, work, nested)
+            ledger, work = _delivery_plan(state, ledger, work, nested, runtime_summary)
         rules = ExecutionRules(admission, ledger)
         context = admission.context
         result = None
@@ -411,17 +419,21 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs, draft=No
                       and (session.chat_execution or {}).get('owner') == ref.owner)
             state, root = await load_reply(db, session, row)
             state, reason = settle_request(state, ref, response, active)
+            summary = state['requests'][ref.call_id].get('purpose') == 'runtime_summary'
             followup = None
             if active and draft:
                 followup = draft.assess(state['requests'][ref.call_id], ref.call_id, reason, response)
-            if active and not nested and reason == 'stop':
+            if active and not nested and not summary and reason == 'stop':
                 # 同事务将最终正文指纹留在原调用上，接管不只凭会话中的可见正文交付。
                 text = response.choices[0].text
                 state['requests'][ref.call_id]['reply_digest'] = sha256(text.encode()).hexdigest()
             save_reply(row, root, state)
             if active and outputs and reason in ('stop', 'tool_calls'):
                 _confirm_delivery(session, row, outputs, ref.call_id)
-            if active and nested and not followup and reason in ('stop', 'tool_calls'):
+            if summary:
+                if reason == 'tool_calls' or (reason == 'stop' and not (response.choices[0].text or '').strip()):
+                    reason = 'invalid_summary'
+            elif active and nested and not followup and reason in ('stop', 'tool_calls'):
                 # 工具尚未完成业务校验。原始回包随结算保存，避免接管时再次推理。
                 tool, identity = nested
                 execution = session.chat_execution
