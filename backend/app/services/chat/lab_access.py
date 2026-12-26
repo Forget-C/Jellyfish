@@ -378,13 +378,18 @@ def _tool_outputs(body, row):
     return outputs
 
 
-def _confirm_delivery(row, outputs, request_id):
+def _confirm_delivery(session, row, outputs, request_id):
     """在回执事务中合并当前记录，不用外发前快照覆盖其他工具的进展。"""
     records = dict(row.payload.get(LAB_TOOL_RESULTS_KEY, {}))
+    # 送达后将首笔真实请求一并固定，不能在续答时改指轮次中其他成功调用。
+    execution = session.chat_execution
+    digests = dict(execution.get('result_digests', {}))
     for identity, content in outputs.items():
         record = records.get(identity)
         if record and not record.get('delivered_by') and record['content'] == content:
             records[identity] = {**record, 'delivered_by': request_id}
+            digests[identity] = checkpoint_digest(records[identity])
+    session.chat_execution = {**execution, 'result_digests': digests}
     row.payload = {**row.payload, LAB_TOOL_RESULTS_KEY: records}
 
 
@@ -415,7 +420,7 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs, draft=No
                 state['requests'][ref.call_id]['reply_digest'] = sha256(text.encode()).hexdigest()
             save_reply(row, root, state)
             if active and outputs and reason in ('stop', 'tool_calls'):
-                _confirm_delivery(row, outputs, ref.call_id)
+                _confirm_delivery(session, row, outputs, ref.call_id)
             if active and nested and not followup and reason in ('stop', 'tool_calls'):
                 # 工具尚未完成业务校验。原始回包随结算保存，避免接管时再次推理。
                 tool, identity = nested
