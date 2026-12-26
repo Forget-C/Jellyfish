@@ -1,0 +1,184 @@
+"""Check the execution boundary in the regular backend suite."""
+
+import ast
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+
+@pytest.mark.parametrize("path,source", [
+    ("agent_execution/check.py", "from ..services import chapters"),
+    ("agent_execution/check.py", "import sqlalchemy"),
+])
+def test_core_rejects_external_dependencies(path, source):
+    assert violations(path, source) == [f"{path}:1 dependency"]
+
+
+REVIEWED = Counter(Path(__file__).with_name("execution_sites.txt").read_text().splitlines())
+
+
+def violations(path, source, approved=None):
+    tree = ast.parse(source)
+    errors = []
+    if path.startswith("agent_execution/"):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                if node.level == 1:
+                    continue
+                modules = ["." * node.level + (node.module or "")]
+            elif isinstance(node, ast.Import):
+                modules = [item.name for item in node.names]
+            else:
+                continue
+            for module in modules:
+                if module.split(".")[0] not in {"collections", "typing", "dataclasses", "graphlib", "__future__"} and (
+                    module != "app.core.identity" and not module.startswith("app.agent_execution.")
+                ):
+                    errors.append(f"{path}:{node.lineno} dependency")
+    legacy = Counter({
+        ("services/task_service.py", "JELLYFISH_SOURCE_LIMITS"): 2,
+        ("services/task_service.py", "SOURCE_VARIANT"): 1,
+        ("services/task_service.py", "source_variant"): 2,
+        ("services/chapters/project_impacts.py", "JELLYFISH_SOURCE_LIMITS"): 1,
+        ("services/directing/task_budget.py", "SOURCE_VARIANT"): 1,
+        ("services/directing/task_budget.py", "source_variant"): 1,
+    })
+    for node, key in experiment_sites(tree):
+        legacy[path, key] -= 1
+        if legacy[path, key] < 0:
+            errors.append(f"{path}:{node.lineno} experiment")
+    if approved is None:
+        approved = REVIEWED.copy()
+    for node, scope, name, symbol in guarded_sites(tree):
+        if missing_declaration(node, symbol, scope):
+            errors.append(f"{path}:{node.lineno} missing declaration")
+        if symbol in {"ExecutionContext", "admit"}:
+            continue
+        key = f"{path} {scope} {name}"
+        approved[key] -= 1
+        if approved[key] < 0:
+            errors.append(f"{path}:{node.lineno} unreviewed call")
+    return errors
+
+
+def inspect_application(root, reviewed):
+    approved = reviewed.copy()
+    errors = [error for path in root.rglob("*.py")
+              for error in violations(path.relative_to(root).as_posix(), path.read_text(), approved)]
+    errors.extend(f"remove obsolete approval: {key}" for key in approved.elements())
+    return errors
+
+
+def test_application_execution_boundaries():
+    errors = inspect_application(Path(__file__).parents[2] / "app", REVIEWED)
+    assert not errors, "\n".join(errors)
+
+
+@pytest.mark.parametrize("source", [
+    "from deepagents import create_deep_agent as make\nmake(model='uncontrolled')",
+    "model.ainvoke(messages)", "tool_model.invoke(prompt)", "client.astream(messages)",
+    "client.chat.completions.create(messages=[])", "client.responses.create(input=data)",
+    "build_provider_agent_model(model=model)", "bind_text_provider(config)",
+    "OpenAI()", "ChatOpenAI()", "create_agent(model)",
+    "client.post(url, json=body)", "http.send(request)", "transport.request(method, url)",
+])
+def test_new_inference_sites_must_be_reviewed(source):
+    assert f"services/new.py:{len(source.splitlines())} unreviewed call" in violations("services/new.py", source)
+
+
+def guarded_sites(tree):
+    aliases = {item.asname: item.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+               for item in node.names if item.asname}
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if node in getattr(parents.get(node), "decorator_list", []):
+            continue
+        name = ast.unparse(node.func)
+        symbol = aliases.get(name, name.split(".")[-1])
+        if symbol not in {
+            "send", "post", "request", "aconnect_sse",
+            "admit", "ExecutionContext", "invoke", "ainvoke", "stream", "astream", "generate", "agenerate", "batch", "abatch",
+            "create_agent", "create_deep_agent", "build_chat_agent", "ChatOpenAI", "OpenAI", "AsyncOpenAI",
+            "init_chat_model", "OpenAICompatibleChat", "LangChainChatModelAdapter", "bind_text_provider",
+            "build_langchain_chat", "build_text_chat_model", "build_provider_agent_model",
+        } and not name.endswith((".completions.create", ".responses.create")):
+            continue
+        current = node
+        while current in parents and not isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            current = parents[current]
+        yield node, getattr(current, "name", "<module>"), name, symbol
+
+
+@pytest.mark.parametrize("source", [
+    "admit(context, None)", "ExecutionContext(principal=None, scope=scope)",
+    "ExecutionContext(principal=principal, scope=None, authorized_scope=scope)",
+    "ExecutionContext(principal=principal, scope=scope)",
+    "build_provider_agent_model(model=model, authorize=None)",
+    "build_chat_agent(model, middleware=[])",
+])
+def test_declaration_is_required_even_at_reviewed_sites(source):
+    assert "services/new.py:1 missing declaration" in violations("services/new.py", source)
+
+
+def missing_declaration(node, symbol, scope):
+    def provided(position, key):
+        value = node.args[position] if position is not None and position < len(node.args) else next(
+            (kw.value for kw in node.keywords if kw.arg == key), None)
+        if isinstance(value, ast.Constant):
+            return bool(value.value)
+        if isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+            return bool(value.elts)
+        return value is not None
+
+    if symbol == "ExecutionContext":
+        return not all(provided(i, key) for i, key in [(0, "principal"), (5, "scope"), (7, "authorized_scope")])
+    if symbol == "admit":
+        return not provided(1, "policy")
+    if symbol == "build_chat_agent":
+        return not provided(None, "middleware")
+    if symbol in {"build_langchain_chat", "build_provider_agent_model", "build_text_chat_model"}:
+        return scope not in {"build_chat_model_from_provider", "build_default_text_llm", "build_default_text_llm_sync"} and not provided(None, "authorize")
+    return False
+
+
+@pytest.mark.parametrize("source", [
+    "os.getenv('JELLYFISH_SOURCE_LIMITS')", "os.environ['JELLYFISH_EXECUTION_EXPERIMENT']",
+    "if task_budget.SOURCE_VARIANT: run()", "config.get('source_variant')",
+])
+def test_experiment_switch_cannot_select_new_execution_paths(source):
+    assert violations("services/new.py", source) == ["services/new.py:1 experiment"]
+
+
+def experiment_sites(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            key = node.value
+        elif isinstance(node, ast.Attribute):
+            key = node.attr
+        elif isinstance(node, ast.Name):
+            key = node.id
+        else:
+            continue
+        if key in {"SOURCE_VARIANT", "source_variant", "JELLYFISH_SOURCE_LIMITS"} or (
+            key.startswith("JELLYFISH_") and key.endswith(("_EXPERIMENT", "_VARIANT", "_LIMITS"))
+        ):
+            yield node, key
+
+
+def test_reviewed_compaction_does_not_allow_a_second_send():
+    path = "services/chat/compaction.py"
+    send = "client.ainvoke(messages)"
+    assert violations(path, f"def summarize_conversation():\n    {send}") == []
+    assert violations(path, f"def summarize_conversation():\n    {send}\n    {send}") == [
+        f"{path}:3 unreviewed call"
+    ]
+
+
+def test_removed_site_cannot_leave_permission_for_future_use(tmp_path):
+    (tmp_path / "old.py").write_text("")
+    assert inspect_application(tmp_path, Counter(["old.py run client.invoke"])) == [
+        "remove obsolete approval: old.py run client.invoke"
+    ]
