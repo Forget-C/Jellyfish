@@ -10,9 +10,18 @@ from app.schemas.studio.projects import ProjectRequirements
 from app.schemas.structured_script import AdoptedScript
 
 
+class SharedDirection(BaseModel):
+    """多个正式剧本位置共用同一份文字。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    targets: list[str] = Field(min_length=2)
+    text: str = Field(min_length=1)
+
+
 class PlanDirection(BaseModel):
     """方案采用的整体阐述与按场次或剧情条目 ID 定位的局部决定。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    shared: list[SharedDirection] = Field(default_factory=list, exclude_if=lambda value: not value)
+    reasons: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     statement: str = ""
     decisions: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict)
 

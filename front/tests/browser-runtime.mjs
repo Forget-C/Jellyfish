@@ -122,7 +122,7 @@ export async function chapterDeliveryRuntime({ prefix, port, apiPort, env }) {
     const device = async options => {
       const page = await browser.newPage(options)
       page.setDefaultTimeout(15000)
-      await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+      await page.context().addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
       return page
     }
     return { api, studio, origin: 'http://127.0.0.1:' + port, output, browser, device, cleanup }

@@ -29,7 +29,9 @@ def direction_scope(plan, target, redo=False):
     pending.update(key for row in script.get('recipient_edits', []) for key in row['pending'])
     direction = plan.direction or {}
     statement = direction.get('statement', '')
-    decisions = direction.get('decisions', {})
+    # 仅将实际生效的值投影到任务，例外优先于共同设计。
+    decisions = {key: row['text'] for row in direction.get('shared', []) for key in row['targets']}
+    decisions.update(direction.get('decisions', {}))
     existing = bool(statement) if not target else target in decisions
     if redo and not existing:
         raise HTTPException(409, '该范围没有可重做的决定')
@@ -124,6 +126,6 @@ async def check_choice(db, chapter, plan, task_id, direction):
         text = decisions[target] = direction['decisions'].get(target)
     else:
         text = statement = direction['statement']
-    if (direction != dict(statement=statement, decisions=decisions)
+    if (direction != dict(current, statement=statement, decisions=decisions)
             or text not in [value.strip() for value in [result['text'], *result.get('alternatives', [])]]):
         raise HTTPException(409, '仅可采用所选范围内的一份导演候选')
