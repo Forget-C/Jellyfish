@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app.agent_execution import (
     BasisCheck, CallDecision, ExecutionContext, ExecutionControl, ExecutionFeedback, ExecutionPolicy,
-    ExecutionRules, ModelCheck, NecessaryStep, admit,
+    ExecutionRules, Finding, HumanQuestion, Problem, ModelCheck, NecessaryStep, admit,
 )
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_execution import ModelExecutionBasis
@@ -28,7 +28,9 @@ from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR, model_input_toke
 from app.services.chat.turn_recovery import now, tool_step
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
-from app.services.llm.execution_ledger import OUTPUT_KEYS, execute_turn_tool, reserve_request, settle_request, has_pending_dispatch
+from app.services.llm.execution_ledger import (
+    OUTPUT_KEYS, execute_turn_tool, reserve_request, settle_request, has_pending_dispatch, turn_tool_ledger,
+)
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category, get_provider_by_model_or_id
 from app.services.llm.task_dispatch import on_dispatch_loop
@@ -205,7 +207,7 @@ async def admit_task_tool(db, session, turn, *, media_kind=None):
     await admit_turn_tool(db, session, turn, value='effect', media_kind=media_kind)
 
 
-async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inference=None):
+async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inference=None, question_id=None):
     """在已核参、未命中恢复回执后，按实际工具用途申请本轮额度。"""
     await verify_member(db.access)
     row = await user_turn(db, session.id, turn.turn_id)
@@ -216,6 +218,16 @@ async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inferenc
     basis = freeze_model_execution(model, provider, config)
     profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
     decision = authorize_reply(db.access.principal, state, session, turn.turn_id, turn.owner, basis, profile)
+    if question_id is not None:
+        # 只检查等待后是否有机会提交修订，不为提问预占或扣减真正的工具调用。
+        context = decision.context
+        problem = Problem(context.goal, state['scope'], question_id, 'revision_source', context.basis)
+        checkpoint = any(call['id'] == question_id and call['name'] == 'revise_artifact'
+                         for step in session.chat_execution['steps'] for call in step['tool_calls'])
+        question = HumanQuestion(problem, 'artifact_choice', resumable=checkpoint)
+        ledger, facts = turn_tool_ledger(state, decision, turn.owner, value=value)
+        reply_reservation(state, basis, question=question)(decision, ledger, facts, None)
+        return
     if media_kind:
         # 仅新生成使用本轮的媒体选择。历史修订沿用原任务的模型。
         if kind := media_shortcut(row.content):
@@ -258,13 +270,13 @@ def _delivery_plan(state, ledger, work, nested):
     return replace(ledger, budget=budget), work
 
 
-def reply_reservation(state, model, *, nested=None, draft=None):
+def reply_reservation(state, model, *, nested=None, draft=None, question=None):
     """在当前会话锁内使用已复核的模型与引用。一次申请只提交公共裁决返回的账本。"""
     basis = BasisCheck(version_current=True, references_current=True,
                        model=ModelCheck(state['model']['model_id'], model.model_id, enabled=True))
 
     def reserve(admission, ledger, facts, work):
-        if admission.context.carrier == 'turn':
+        if work and admission.context.carrier == 'turn':
             ledger, work = _delivery_plan(state, ledger, work, nested)
         rules = ExecutionRules(admission, ledger)
         context = admission.context
@@ -285,11 +297,16 @@ def reply_reservation(state, model, *, nested=None, draft=None):
             nonlocal result
             reviewed = frozenset(call.ref for call in ledger.calls.values()
                                  if control.receipt(call.ref) in ('success', 'executed'))
-            result = rules.decide(facts, basis, ExecutionFeedback(frozenset(), local=True),
-                                  work=request, reviewed=reviewed)
+            findings = (Finding(question.problem, 'diagnosis'),) if question else ()
+            result = rules.decide(facts, basis, ExecutionFeedback(frozenset(), findings=findings, local=True),
+                                  work=request, reviewed=reviewed, question=question)
             return result
 
         control = ExecutionControl(rules.check, decide, receipt)
+        if question:
+            if control.check({'tools': 1}) != 'allow' or control.decide().action != 'wait':
+                raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
+            return result
         if draft:
             work = replace(work, correction=draft.correction(state))
         decision = control.decide(work)

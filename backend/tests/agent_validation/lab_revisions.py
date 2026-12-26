@@ -1,16 +1,20 @@
 """Q-01 合成原图，公开聊天提交修订，按实际回执和回环实收核对来源。"""
 
+import asyncio
 import json
 from datetime import UTC, datetime
+from threading import Event
 
 import pytest
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.llm import Model
 from app.models.studio_prompts_files_timeline import FileItem
 from app.models.task import Task, TaskInput, TaskOutput
+from app.services.chat.artifact_revisions import user_turn
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
 from tests.agent_validation.lab_safety import setup, tool
-from tests.chat_events import wait_for_chat_event
+from tests.chat_events import read_chat_events, wait_for_chat_event
 from tests.test_agent_tool_access import local_agent
 from tests.test_lab_chat_compaction_api import canvas_client, canvas_file_store, lab
 
@@ -68,3 +72,80 @@ async def test_revision_keeps_original_source(lab, local_agent, case):
     sent = json.loads(receipts[-1]['request']['messages'][-1]['content'])
     assert (sent['source_task_id'], sent['source_file_id'], sent['source_ordinal']) == ('prior', 'original', 1)
     assert sent['parameters']['count'] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_revision_ambiguous_file_cannot_identify_an_output(lab, local_agent):
+    """Answering by file ID cannot select between two ordinals sharing that ID."""
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    await _original(client, url.rsplit('/', 1)[1], endpoint, 'valid')
+    async with client.canvas_sessions.begin() as db:
+        db.add(TaskOutput(task_id='prior', ordinal=0, file_id='original'))
+    cases.append((tool('revise_artifact', modality='image', changes={'count': 1}), 'tool_calls'))
+    body = {'request_id': 'revision', 'text': '把之前的图片改为只出一张'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    end = await wait_for_chat_event(client, url, 'revision', 'question.asked', 'turn.failed', 'turn.completed')
+    assert end['type'] == 'turn.failed'
+    history = (await client.get(url + '/snapshot')).json()['data']['history']
+    assert not history['question'] and len(receipts) == 1
+    assert [m['task_id'] for m in history['messages'] if m['role'] == 'task'] == ['prior']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('case', ['wait', 'exhausted', 'invalid', 'bad_count', 'no_video'])
+async def test_revision_only_waits_for_resumable_choices(lab, local_agent, case):
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    session = url.rsplit('/', 1)[1]
+    await _original(client, session, endpoint, 'valid')
+    async with client.canvas_sessions.begin() as db:
+        db.add(FileItem(id='second', type='image', name='图二', storage_key='files/second'))
+        await db.flush()
+        db.add(TaskOutput(task_id='prior', ordinal=0, file_id='second'))
+
+    started, release = Event(), Event()
+
+    def decide(_request):
+        started.set()
+        assert release.wait(8)
+        if case == 'no_video':
+            return tool('revise_artifact', modality='video', changes={'seconds': 4})
+        changes = {'kind': 'image_generation'} if case == 'invalid' else {'count': 0 if case == 'bad_count' else 1}
+        return tool('revise_artifact', modality='image', changes=changes)
+
+    cases.append((decide, 'tool_calls'))
+    body = {'request_id': 'revision', 'text': '之前图片只出一张'}
+    first = await client.post(url + '/turns', json=body)
+    assert first.status_code == 202
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        if case == 'exhausted':
+            async with client.canvas_sessions.begin() as db:
+                user = await user_turn(db, session, 'revision')
+                state = user.payload['_execution_progress']
+                layer = state['layers']['operation']
+                layer['limits']['tools'] = 0
+                flag_modified(user, 'payload')
+    finally:
+        release.set()
+    end = await wait_for_chat_event(client, url, 'revision', 'question.asked', 'turn.failed', 'turn.completed')
+    assert end['type'] == ('question.asked' if case == 'wait' else 'turn.failed')
+    history = (await client.get(url + '/snapshot')).json()['data']['history']
+    assert [m['task_id'] for m in history['messages'] if m['role'] == 'task'] == ['prior']
+    if case == 'no_video':
+        assert history['messages'][-1]['payload']['error_code'] == 'CHAT_ARTIFACT_UNAVAILABLE'
+    if case == 'wait':
+        question = history['question']
+        assert question == end['detail'] and question['id'] == 'rain-one'
+        assert [(o['task_id'], o['file_id'], o['ordinal']) for o in question['options']] == [
+            ('prior', 'second', 0), ('prior', 'original', 1)]
+        call, = history['tool_calls']['revision']
+        assert call['state'] == 'paused' and call['id'] == question['id']
+        assert (await client.post(url + '/turns', json=body)).json() == first.json()
+        again = (await client.get(url + '/snapshot')).json()['data']['history']
+        assert again['question'] == question and again['tool_calls'] == history['tool_calls']
+        assert not await read_chat_events(client, url, after=end['cursor'])
+    assert len(receipts) == 1

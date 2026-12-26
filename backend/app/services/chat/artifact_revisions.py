@@ -5,7 +5,10 @@ from fastapi import HTTPException
 from langchain.tools import ToolRuntime, tool
 from sqlalchemy import select
 
-from app.core.contracts.generation import FrozenGenerationConfig, GenerationModality, GenerationSubmitRequest
+from app.core.contracts.generation import (
+    FrozenGenerationConfig, GenerationModality, GenerationSubmitRequest,
+    ImageGenerationOperationInput, VideoGenerationOperationInput,
+)
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.llm import Model, ModelCategoryKey
 from app.models.experiment_sessions import ExperimentMessage
@@ -73,6 +76,20 @@ async def verify_revision_source(db, session_id, source, request):
             raise HTTPException(409, 'LAB_MODEL_CHANGED')
 
 
+def _validate_changes(modality, changes):
+    """先按对应模态的输入契约检查差量，避免为任何候选都不支持的修订提问。"""
+    if 'kind' in changes:
+        raise HTTPException(422, 'Invalid revision parameters')
+    try:
+        if modality == 'image':
+            ImageGenerationOperationInput.model_validate(changes)
+        else:
+            # 未改比例时由原视频提供，预检只核对本次传入的字段。
+            VideoGenerationOperationInput.model_validate({'ratio': None, **changes})
+    except ValueError as error:
+        raise HTTPException(422, 'Invalid revision parameters') from error
+
+
 def revision_tool(media):
     @tool
     async def revise_artifact(runtime: ToolRuntime, modality: Literal['image', 'video'], changes: dict,
@@ -87,13 +104,15 @@ def revision_tool(media):
             selected = (user.payload.get('artifact_answers') or {}).get(runtime.tool_call_id) or source_file_id
             if selected:
                 options = [o for o in options if o.file_id == selected]
-            if not options:
+            # 答案只携带文件 ID，多个序位共用文件时无法安全接回原任务。
+            if not options or len({o.file_id for o in options}) != len(options):
                 raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
+            _validate_changes(modality, changes)
             if len(options) > 1:
                 question = ArtifactQuestion(id=runtime.tool_call_id, options=options)
                 # Persist the question and release the worker lease atomically. A late
                 # heartbeat or tool result from the old owner must not reclaim this turn.
-                await media.pause_tool(db, runtime.tool_call_id)
+                await media.pause_tool(db, session, runtime.tool_call_id)
                 session.chat_lease_until = None
                 session.chat_execution = {**session.chat_execution, 'owner': None}
                 if user.payload.get('artifact_question') != question.model_dump():
@@ -108,8 +127,6 @@ def revision_tool(media):
             except (ProviderDataError, ValueError) as error:
                 raise HTTPException(422, '原任务输入或参考不可用') from error
             original = basis.operation_input
-            if any(k not in type(original).model_fields or k == 'kind' for k in changes):
-                raise HTTPException(422, 'Invalid revision parameters')
             request = GenerationSubmitRequest(model_id=basis.model_id,
                 execution_prompt=basis.execution_prompt if prompt is None else prompt, media=basis.media,
                 operation_input={**original.model_dump(), **changes})
