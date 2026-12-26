@@ -32,7 +32,9 @@ def run(mode="received"):
         task = f"/api/v1/film/tasks/{identity}"
         with closing(sqlite3.connect(database)) as db, db:
             db.execute("UPDATE tasks SET input_snapshot=json_set(input_snapshot, '$.execution_policy.requests', 1)")
-        point = {"terminal": "adopted", "unsaved": "simplification-unsaved"}.get(mode, "simplification-received")
+        point = "adopted" if mode == "terminal" else "simplification-received"
+        if mode in {"reserved", "unsaved", "validated"}:
+            point = f"simplification-{mode}"
         assert launch(interrupt=point).wait(timeout=40) == (82 if mode == "terminal" else 81)
 
         def state():
@@ -40,6 +42,12 @@ def run(mode="received"):
                 return json.loads(db.execute("SELECT execution_progress FROM tasks").fetchone()[0])
 
         received = state()
+        if mode == "reserved":
+            assert not requests
+            call, = received["calls"].values()
+            assert call["status"] == "reserved"
+        if mode == "validated":
+            assert next(iter(received["requests"].values()))["validation"]
         if mode in FAULTS:
             with closing(sqlite3.connect(database)) as db, db:
                 db.execute("UPDATE tasks SET " + FAULTS[mode])
@@ -49,6 +57,13 @@ def run(mode="received"):
         worker = launch()
         wait_for(worker, lambda: read(task + "/status")["status"] in {"succeeded", "failed"})
         result = read(task + "/result")
+        if mode == "reserved":
+            assert result["error_code"] == "dispatch_unknown" and not requests, result
+            assert state()["layers"] == received["layers"]
+            assert client.post(submit, json=body).json()["data"]["task_id"] == identity
+            assert read(task + "/result") == result and not requests
+            print(mode, identity, result["error_code"], len(requests))
+            return
         if mode in FAULTS:
             expected = {"basis": "task_basis_changed", "unsaved": "dispatch_unknown"}.get(
                 mode, "execution_progress_invalid")
@@ -69,5 +84,5 @@ def run(mode="received"):
 
 
 if __name__ == "__main__":
-    for case in (*FAULTS, "received", "terminal"):
+    for case in (*FAULTS, "reserved", "received", "validated", "terminal"):
         run(case)
