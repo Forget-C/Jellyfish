@@ -87,6 +87,12 @@ class Evidence:
                 self.references[key] = row
                 self.positions[row['start'], row['end']] = key
 
+    def permits(self, query, reference, offset):
+        """只允许已发引用或授权片段内的起点。零游标表示从首个授权片段开始。"""
+        if reference:
+            return not query and not offset and reference in self.references
+        return bool(query.strip()) and (offset == 0 or any(a <= offset < b for a, b in self.spans))
+
     def query(self, query='', reference='', offset=0):
         """按字面查找，或回读本次执行已经发出的短引用。"""
         with self.lock:

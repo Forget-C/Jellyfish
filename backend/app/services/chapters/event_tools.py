@@ -226,7 +226,7 @@ def _progress(receipt):
 
 
 def diagnostic_query(data, basis, spans):
-    """F 组只对单一缺端、已知身份和本事件内唯一字面出处追加逐字查询。"""
+    """只对单一缺端、已知身份和本事件内唯一字面出处追加逐字查询。"""
     issues = data.get('issues', [])
     if len(issues) != 1:
         return None

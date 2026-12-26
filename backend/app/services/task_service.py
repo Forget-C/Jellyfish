@@ -40,7 +40,7 @@ from app.schemas.storyboard_interaction import StoryboardDialogueMessage
 
 from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
 from app.services.chapters.simplification import freeze_simplification
-from app.services.chapters.source_execution import chapter_entry, freeze_source, reserve_source, settle_source
+from app.services.chapters.source_execution import chapter_entry, freeze_source, reserve_source, settle_source, source_tool_decision
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
 WAITING_EXTRACTIONS = 'waiting_extractions'
@@ -1150,6 +1150,14 @@ class TaskService:
                 row.storyboard_interaction.pop('dispatch_budget', None)
                 return False
             raise ValueError('章节任务已停止')
+        if budget.source_basis and budget.tool_value:
+            if row.target_removed or (row.deadline_at and row.deadline_at <= utcnow()):
+                raise task_budget.BudgetExceeded("章节执行权已失效")
+            approval = source_tool_decision(root, row, self.db.access.principal, budget)
+            if approval.reason == "no_followup":
+                raise task_budget.BudgetExceeded("工具结果没有后续读取额度")
+            if approval.action != "continue":
+                raise task_budget.BudgetExceeded(f"章节工具未获准：{approval.reason}")
         if pending is False and budget.source_call:
             settle_source(row, budget)
         if root and organization is None:
