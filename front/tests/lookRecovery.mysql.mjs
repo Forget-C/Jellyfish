@@ -178,6 +178,43 @@ try {
   console.log('left', target.id)
   assert.deepEqual((await send(controls)).media_calls, [])
   assert.deepEqual((await send(controls)).calls, [])
+  console.log('zero generation before explicit submit')
+
+  await open()
+  await draft.fill('本次试用紫色发梢')
+  await button('定妆照').click()
+  await button('已建空套').click()
+  await button('生成定妆照').click()
+  await button('预览提示词').click()
+  const prompt = page.getByLabel('最终提示词')
+  assert.ok(!(await prompt.inputValue()).includes('紫色发梢'))
+  await button('带入未存角色设定').click({ timeout: 3000 })
+  await prompt.filter({ hasText: '紫色发梢' }).waitFor()
+  const planned = await prompt.inputValue()
+  const [response] = await Promise.all([
+    page.waitForResponse(result => result.url().includes(role.id + '/looks/') && result.url().endsWith('/tasks')),
+    button('生成').last().click(),
+  ])
+  assert.ok(response.ok(), await response.text())
+  assert.ok(response.request().postDataJSON().expected_render_id)
+  const { task_id } = (await response.json()).data
+  await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
+  await button('返回档案照').click()
+  assert.equal(await draft.inputValue(), '本次试用紫色发梢')
+  await button('返回').click()
+  await page.getByText(/定妆照生成任务已生效/).waitFor()
+  await button('放弃修改并离开').click()
+  await open()
+  assert.equal(await draft.inputValue(), '保存退出')
+  assert.equal((await send(entity)).description, '保存退出')
+  const task = (await send(url + '?include_pending=true')).find(item => item.name === '已建空套').tasks[0]
+  assert.equal(task.task_id, task_id)
+  assert.equal(task.generation.execution_prompt, planned)
+  const { media_calls, calls } = await send(controls)
+  assert.equal(media_calls.length, 1)
+  assert.equal(media_calls[0].body.prompt, planned)
+  assert.deepEqual(calls, [])
+  console.log('explicit generation only', task_id, task.generation.file_id)
 } finally {
   await cleanup()
 }

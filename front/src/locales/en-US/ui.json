@@ -169,6 +169,8 @@
   "恢复新套草稿": "Restore new look draft",
   "恢复生成设置": "Restore generation settings",
   "恢复文字、模型和角度，图片请按当前资料核对。": "Restore text, model and views. Review images against the current records.",
+  "带入未存角色设定": "Use unsaved description for this request",
+  "按已保存角色制作。本次生成不会保存角色修改。": "Uses the saved character. Generating will leave character edits unsaved.",
   "恢复套内草稿": "Restore look draft",
   "恢复本机草稿": "Restore local draft",
   "无法清理本机草稿": "Could not remove the local draft.",
