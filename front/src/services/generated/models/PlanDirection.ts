@@ -5,12 +5,14 @@
 import type { ArtDecision } from './ArtDecision';
 import type { CameraDecision } from './CameraDecision';
 import type { SharedDirection } from './SharedDirection';
+import type { SoundDecision } from './SoundDecision';
 /**
- * 方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影及按参与者定位的临场表演。
+ * 方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、按条目定位的声音及按参与者定位的临场表演。
  */
 export type PlanDirection = {
     performance?: Record<string, string>;
     camera?: Record<string, CameraDecision>;
+    sound?: Record<string, SoundDecision>;
     art?: Record<string, ArtDecision>;
     shared?: Array<SharedDirection>;
     reasons?: Record<string, string>;

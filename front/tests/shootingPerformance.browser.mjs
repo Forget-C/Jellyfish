@@ -49,6 +49,9 @@ try {
   await page.getByText('已采用 · 导演阐述').waitFor()
   const [plan] = await send(path + '/shooting-plans')
   const detail = path + '/shooting-plans/' + plan.id
+  const resources = () => Promise.all(['actor', 'character'].map(kind =>
+    send(studio + '/entities/' + kind + '?project_id=canvas-project')))
+  const roles = await resources()
   const before = await send(detail)
   const chosen = {}
   for (const participant of ['listener', 'voice']) {
@@ -62,6 +65,9 @@ try {
     await page.getByText('表演候选待核对', { exact: true }).waitFor({ timeout: 12000 })
     const result = await send(api + '/api/v1/film/tasks/' + taskId + '/result')
     console.log(id, plan.id, taskId, result.usage.plan)
+    assert.equal(result.usage.plan.tools, participant === 'listener' ? 1 : 2)
+    assert.equal(result.usage.plan.requests, result.usage.plan.tools * 2)
+    assert.equal(result.usage.plan.corrections, 0)
     const calls = (await send(controls)).direction_calls
     assert.match(calls.at(-2)[0], /听见、理解与相信/)
     const scope = JSON.parse(calls.at(-1).at(-1))
@@ -77,7 +83,24 @@ try {
     assert.match(text, participant === 'listener' ? /误认.*目光.*手抖/ : /掩饰.*呼吸.*沉默.*再答/)
     assert.doesNotMatch(text, /保护同伙/)
     if (participant === 'voice') await page.getByText(/可选演绎.*保护同伙/).waitFor()
-    assert.deepEqual((await send(detail)).direction.performance ?? {}, chosen)
+    const current = await send(detail)
+    assert.deepEqual(current.direction.performance ?? {}, chosen)
+    const request = receipt.request().postDataJSON()
+    if (participant === 'listener') {
+      for (const patch of [{ target: 'office' }, { target: 'lie' }, { camera: true }, { sound: true }, { art_place: '' }]) {
+        const data = { ...request, request_id: crypto.randomUUID(), ...patch }
+        assert.equal((await page.request.post(detail + '/direction-tasks', { data })).status(), 422)
+      }
+    }
+    const rejected = { name: plan.name, edit_token: request.edit_token, basis_version: current.basis_version, revision: current.revision }
+    const change = async (performance, direction_task_id) => (await page.request.put(detail, {
+      data: { ...rejected, direction_task_id, direction: { ...current.direction, performance } },
+    })).status()
+    assert.equal(await change({ ...chosen, other: text }, taskId), 409)
+    assert.equal(await change({ ...chosen, [participant]: ' ' }), 422)
+    assert.equal(await change({ ...chosen, office: text }), 422)
+    if (participant === 'voice') assert.equal(await change({ ...chosen, voice: '为保护同伙而隐瞒' }, taskId), 409)
+    assert.deepEqual(await send(detail), current)
     const save = page.waitForResponse(r => r.url() === detail.replace(api, origin) && r.request().method() === 'PUT')
     await click('采用表演决定')
     const response = await save
@@ -92,6 +115,7 @@ try {
   for (const text of Object.values(chosen)) await page.locator('p').filter({ hasText: text }).waitFor()
   const reopened = await send(detail)
   assert.deepEqual(reopened.direction, { ...before.direction, performance: chosen })
+  assert.deepEqual(await resources(), roles)
   assert.deepEqual(reopened.production_objects, before.production_objects)
   assert.deepEqual(reopened.structured_script, before.structured_script)
   assert.deepEqual((await send(path)).understanding, chapter.understanding)

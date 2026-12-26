@@ -1,5 +1,6 @@
 import { useLossWarning, usePlanDraft, type DirectionEntry, type DirectionInput } from './planDraft'
 import type { AutomaticReading } from './ReferenceReader'
+import { ShootingSound } from './ShootingSound'
 import { ShootingArt } from './ShootingArt'
 import { ShootingDirection } from './ShootingDirection'
 import { ShootingObjects } from './ShootingObjects'
@@ -120,9 +121,10 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   }
   const [objectRisk, setObjectRisk] = useState(false)
   const [artRisk, setArtRisk] = useState(false)
+  const [soundRisk, setSoundRisk] = useState(false)
   const [cameraRisk, setCameraRisk] = useState(false)
   const [actingRisk, setActingRisk] = useState(false)
-  const risk = actingRisk || cameraRisk || artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
+  const risk = actingRisk || soundRisk || cameraRisk || artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
   useLossWarning(risk)
   const leave = (next: () => void) => {
     if (busy || (risk && !window.confirm(t('方案尚未保存，放弃修改？')))) return
@@ -186,12 +188,15 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
         }))}
     </ShootingScope>}
     {ready && script && <ShootingDirection draftKey={key && key + 'direction-suggestions'} scenes={script.scenes} order={shootingOrder} value={plan?.direction}
-      start={startDirection} revision={plan?.revision} changed={changed} pending={waits}
+      requirements={script.requirements} start={startDirection} revision={plan?.revision} changed={changed} pending={waits}
       restored={direction.restored} recoverable={!!plan && !direction.failed}
       remember={input => { setDirectionInput(input); direction.persist(input) }}
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
     {ready && script && <ShootingArt draftKey={key && key + 'art-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setArtRisk} />}
+    {ready && script && <ShootingSound draftKey={key && key + 'sound-suggestions'} start={startDirection}
+      changed={changed} scenes={script.scenes} order={shootingOrder} plan={plan}
+      busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setSoundRisk} />}
     {ready && script && <ShootingArt camera draftKey={key && key + 'camera-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setCameraRisk} />}
     {ready && script && <ShootingArt acting draftKey={key && key + 'acting-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}

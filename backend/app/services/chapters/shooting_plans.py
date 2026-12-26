@@ -181,6 +181,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                 for key, text in performance.items():
                     if key not in allowed and (plan.direction or {}).get("performance", {}).get(key) != text:
                         raise HTTPException(422, "请选择拍摄范围内实际参与表演的人物")
+            if not set(direction.get("sound", {})).issubset(
+                    item["id"] for scene in plan.structured_script["scenes"] for item in scene["items"]):
+                raise HTTPException(422, "声音决定须属于本方案的剧本条目")
             ratio = (body.requirements.video_ratio if body.requirements else
                      (plan.requirements or {}).get("video_ratio", "")).strip()
             for key, row in direction.get("camera", {}).items():

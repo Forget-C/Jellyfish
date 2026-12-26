@@ -24,6 +24,20 @@ class ArtDecision(BaseModel):
     text: str = Field(min_length=1)
 
 
+class SoundDecision(BaseModel):
+    """条目编号唯一引用剧本中的台词、说话人和顺序。计划不改剧情认知或实际结果。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    layers: str = Field(min_length=1)
+    delivery: str = ""
+    coverage: str = ""
+    audience: str = ""
+    audible: str = ""
+    heard: str = ""
+    understood: str = ""
+    believed: str = ""
+    implementation: str = ""
+
+
 class CameraDecision(BaseModel):
     """保留采用时的画幅供后续比较，改变方案要求不重写决定。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -32,10 +46,11 @@ class CameraDecision(BaseModel):
 
 
 class PlanDirection(BaseModel):
-    """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影及按参与者定位的临场表演。"""
+    """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、按条目定位的声音及按参与者定位的临场表演。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     performance: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     camera: dict[str, CameraDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    sound: dict[str, SoundDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     art: dict[str, ArtDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shared: list[SharedDirection] = Field(default_factory=list, exclude_if=lambda value: not value)
     reasons: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict, exclude_if=lambda value: not value)

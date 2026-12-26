@@ -8,11 +8,15 @@ export type DirectionRequest = {
      */
     performance?: boolean;
     /**
+     * 仅为指定剧本条目生成声音候选
+     */
+    sound?: boolean;
+    /**
      * 为指定场次单独生成摄影方向
      */
     camera?: boolean;
     /**
-     * 美术任务传项目场所编号或空串表示仅用文字，与摄影互斥
+     * 美术任务传项目场所编号或空串表示仅用文字，与摄影、声音和表演互斥
      */
     art_place?: (string | null);
     /**
