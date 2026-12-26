@@ -15,3 +15,4 @@ export type StoryboardAnswer = {
     alternative?: (number | null);
     independent?: Array<StoryboardDecisionAnswer>;
 };
+

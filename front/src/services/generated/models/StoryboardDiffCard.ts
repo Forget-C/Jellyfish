@@ -13,3 +13,4 @@ export type StoryboardDiffCard = {
     manually_edited?: boolean;
     lost_targets?: Array<string>;
 };
+

@@ -10,3 +10,4 @@ export type SyncRequest = {
     reviewed?: Record<string, SourceSpan>;
     choices: Record<string, Record<string, 'follow' | 'adapt'>>;
 };
+

@@ -4,6 +4,10 @@
 /* eslint-disable */
 export type DirectionRequest = {
     /**
+     * 以本条所属场次补缺美术、摄影及本条声音
+     */
+    collaboration?: ('combined' | 'split' | null);
+    /**
      * 仅为指定剧本条目生成声音候选
      */
     sound?: boolean;
@@ -28,3 +32,4 @@ export type DirectionRequest = {
      */
     target: string;
 };
+

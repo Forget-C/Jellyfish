@@ -9,3 +9,4 @@ export type UndoPreview = {
     items: Array<UndoItem>;
     basis: string;
 };
+

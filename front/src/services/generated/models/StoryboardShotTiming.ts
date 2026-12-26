@@ -9,3 +9,4 @@ export type StoryboardShotTiming = {
     estimated_seconds: (number | null);
     segment_seconds: Array<(number | null)>;
 };
+

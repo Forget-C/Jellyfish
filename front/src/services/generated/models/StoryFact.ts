@@ -18,3 +18,4 @@ export type StoryFact = {
     confirmation?: string;
     validity?: 'valid' | 'pending';
 };
+

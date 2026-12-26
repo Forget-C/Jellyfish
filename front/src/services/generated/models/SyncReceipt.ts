@@ -5,3 +5,4 @@
 export type SyncReceipt = {
     revision: number;
 };
+

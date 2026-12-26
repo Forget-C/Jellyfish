@@ -16,3 +16,4 @@ export type UndoItem = {
     identities: Array<StoryIdentity>;
     results: Array<StoryIdentity>;
 };
+

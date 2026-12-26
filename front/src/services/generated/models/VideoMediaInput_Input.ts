@@ -15,3 +15,4 @@ export type VideoMediaInput_Input = {
     reference_images?: Array<MediaReference>;
     subjects?: Array<VideoSubjectMediaReference>;
 };
+

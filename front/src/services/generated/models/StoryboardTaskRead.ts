@@ -34,3 +34,4 @@ export type StoryboardTaskRead = {
     production_conflicts?: Array<StoryboardProductionConflict>;
     production_base_revision?: (number | null);
 };
+

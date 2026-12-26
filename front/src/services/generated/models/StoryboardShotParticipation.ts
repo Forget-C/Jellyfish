@@ -11,3 +11,4 @@ export type StoryboardShotParticipation = {
     object_ids: Array<string>;
     segments: Array<StoryboardSegmentParticipation>;
 };
+

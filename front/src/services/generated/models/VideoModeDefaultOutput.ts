@@ -10,3 +10,4 @@ export type VideoModeDefaultOutput = {
     seconds: number;
     audio?: (boolean | null);
 };
+

@@ -14,3 +14,4 @@ export type SourceDecision = {
     increments?: (Array<SourceIncrement> | null);
     answer?: (string | null);
 };
+

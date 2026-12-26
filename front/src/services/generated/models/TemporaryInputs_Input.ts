@@ -11,3 +11,4 @@ export type TemporaryInputs_Input = {
     opinions: Record<string, TemporaryOpinion>;
     descriptions: Record<string, Record<string, string>>;
 };
+

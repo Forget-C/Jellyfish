@@ -11,3 +11,4 @@ export type StorySearchBatch = {
     limit?: number;
     scan_limit?: number;
 };
+

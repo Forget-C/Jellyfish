@@ -17,3 +17,4 @@ export type StoryWrite = {
     dispositions?: Record<string, string>;
     statements?: Record<string, Array<'affirmed' | 'denied' | 'disputed'>>;
 };
+

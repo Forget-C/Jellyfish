@@ -21,3 +21,4 @@ export type SyncPreview = {
     results: Array<string>;
     waiting: Array<string>;
 };
+

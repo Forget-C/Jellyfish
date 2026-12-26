@@ -18,3 +18,4 @@ export type SourceClassification = {
     exclude?: Array<'故事身份' | '场次划分' | '对象提取' | '分镜设计' | '连续性' | '剧情事实'>;
     question?: (string | null);
 };
+

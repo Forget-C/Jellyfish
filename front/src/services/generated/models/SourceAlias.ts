@@ -12,3 +12,4 @@ export type SourceAlias = {
     needs_review?: boolean;
     conditions?: string;
 };
+

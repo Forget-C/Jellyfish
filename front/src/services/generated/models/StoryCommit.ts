@@ -11,3 +11,4 @@ export type StoryCommit = {
     request_id: string;
     basis: Record<string, string>;
 };
+

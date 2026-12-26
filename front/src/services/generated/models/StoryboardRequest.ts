@@ -16,3 +16,4 @@ export type StoryboardRequest = {
     use_saved_objects?: boolean;
     interactive?: boolean;
 };
+

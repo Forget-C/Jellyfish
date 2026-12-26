@@ -16,3 +16,4 @@ export type StoryboardDraftSummary = {
     progress?: (string | null);
     analysis_status?: (string | null);
 };
+

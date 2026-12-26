@@ -9,3 +9,4 @@ export type TemporaryChoice = {
     action: 'agree' | 'reject' | 'opinion';
     opinion?: (string | null);
 };
+

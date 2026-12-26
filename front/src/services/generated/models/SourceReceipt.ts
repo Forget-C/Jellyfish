@@ -17,3 +17,4 @@ export type SourceReceipt = {
     pending: boolean;
     blocked: boolean;
 };
+

@@ -19,3 +19,4 @@ export type StoryboardBasis = {
     preparation_stale: boolean;
     object_task_active: boolean;
 };
+

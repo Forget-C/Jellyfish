@@ -1,4 +1,5 @@
 """一次性导演任务只允许通过无参数工具读取服务器裁定的正式范围。"""
+import json
 from pathlib import Path
 from typing import Literal
 
@@ -10,6 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.schemas.studio.shooting_plans import SoundDecision
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
+
+
+LABELS = {'camera': '摄影', 'art': '美术', 'sound': '声音', 'direction': '导演'}
 
 
 class DirectionScope(BaseModel):
@@ -25,9 +29,12 @@ class DirectionScope(BaseModel):
     script_requirements: str
     statement: str
     decisions: dict[str, str]
+    split: bool = Field(False, exclude_if=lambda value: not value)
+
+    parts: dict[str, 'DirectionScope'] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
-class DirectionResult(BaseModel):
+class Decision(BaseModel):
     model_config = ConfigDict(extra='forbid')
     target: str
     status: Literal['candidate', 'blocked', 'unnecessary']
@@ -37,18 +44,32 @@ class DirectionResult(BaseModel):
     text: str = Field(pattern=r'\S')
 
 
-def direct(llm, scope: DirectionScope) -> DirectionResult:
+class DirectionResult(Decision):
+    parts: dict[str, dict] = Field(default_factory=dict, exclude_if=lambda value: not value)
+
+
+def _ask(llm, scope, subjects, candidate=None):
     """一次查证后只允许提交本次判断。查证和最终提交均消耗同一任务的额度。"""
     @tool
     def read_direction_scope() -> str:
         """读取此次授权的正式正文、相关决定与方案要求。"""
         llm.tool()
+        if scope.parts:
+            return scope.model_dump_json(include={'parts'})
+        if candidate:
+            return json.dumps(dict(scope.model_dump(), candidate={'art': candidate}), ensure_ascii=False)
         return scope.model_dump_json()
 
-    name = 'plan-sound' if scope.sound else 'plan-camera' if scope.camera else 'plan-art' if scope.art else 'plan-direction'
-    skill = skill_catalog(Path(__file__).with_name('skills'))[name]
-    subject = '声音' if scope.sound else '摄影' if scope.camera else '美术与环境' if scope.art else '导演'
-    messages = [SystemMessage(content=skill.instructions()), HumanMessage(content=f'请完成本次{subject}决定。')]
+    catalog = skill_catalog(Path(__file__).with_name('skills'))
+    subject = '、'.join(LABELS[key] for key in subjects)
+    instructions = [key + '：' + catalog['plan-' + key].instructions() for key in subjects]
+    if candidate:
+        instructions.append('candidate.art 是同次协作的美术候选，尚未采用。仅供协调，不能当成正式决定。'
+                            '只交付独立成立的方向，依赖未决内容请用 blocked。')
+    if scope.parts:
+        instructions.append('以上职责共用一次查阅。parts 按职责分列授权资料。只返回一个对象，以职责为键，'
+                            '每个值按该职责的单项格式提交，仅提交独立成立的决定。依赖未决内容请用 blocked。')
+    messages = [SystemMessage(content='\n'.join(instructions)), HumanMessage(content=f'请完成本次{subject}决定。')]
     tools = [convert_to_openai_tool(read_direction_scope)]
     request = llm.invoke(messages, tools=tools)
     if request.invalid_tool_calls or len(request.tool_calls) != 1:
@@ -59,8 +80,47 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
     reply = llm.invoke([*messages, request, read_direction_scope.invoke(call)], tools=tools)
     if reply.tool_calls or reply.invalid_tool_calls or reply.response_metadata.get('finish_reason') not in (None, 'stop'):
         raise DirectingOutputError(f'{subject}决定未完整提交')
+    return reply.text
+
+
+def direct(llm, scope: DirectionScope) -> DirectionResult:
+    """组合工作共享一次查阅，各职责仍分别校验原位置和依据。"""
+    proposals = {}
+    if scope.parts and not scope.split:
+        try:
+            proposals = json.loads(_ask(llm, scope, scope.parts))
+        except json.JSONDecodeError as exc:
+            raise DirectingOutputError('组合设计格式不完整') from exc
+        if not isinstance(proposals, dict) or proposals.keys() - scope.parts.keys():
+            raise DirectingOutputError('组合设计超出授权范围')
+    if scope.parts:
+        parts = {}
+        # 数据库 JSON 键顺序不代表依赖顺序。
+        for key in ('art', 'camera', 'sound'):
+            if key not in scope.parts:
+                continue
+            part = scope.parts[key]
+            try:
+                # 同次拆分只有摄影可参考已校验的美术候选。候选不进入正式输入快照。
+                art = parts.get('art') if key == 'camera' else None
+                candidate = art if art and art['status'] == 'candidate' else None
+                content = _ask(llm, part, [key], candidate) if scope.split else json.dumps(proposals.get(key))
+                parts[key] = _validate(part, key, content).model_dump()
+            except DirectingOutputError as exc:
+                parts[key] = dict(status='failed', target=part.target, text=str(exc))
+        status = 'candidate' if any(row['status'] == 'candidate' for row in parts.values()) else 'blocked'
+        if all(row['status'] == 'unnecessary' for row in parts.values()):
+            status = 'unnecessary'
+        return DirectionResult(target=scope.target, status=status, text='分项核对',
+                               excerpt=scope.scenes[0]['items'][0]['text'], parts=parts)
+    key = 'sound' if scope.sound else 'camera' if scope.camera else 'art' if scope.art else 'direction'
+    return _validate(scope, key, _ask(llm, scope, [key]))
+
+
+def _validate(scope, key, content):
+    subject = LABELS[key]
     try:
-        result = DirectionResult.model_validate_json(reply.text)
+        result = Decision.model_validate_json(content)
     except ValidationError as exc:
         raise DirectingOutputError(f'{subject}决定格式不完整') from exc
     options = [result.text.strip(), *(text.strip() for text in result.alternatives)]
@@ -80,4 +140,4 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
         instruction = scope.requirements.get('cinematography_requirements', '').strip()
         if instruction and instruction not in result.text:
             result.text = f'{result.text.strip()}\n摄影要求：{instruction}'
-    return result
+    return DirectionResult(**result.model_dump())

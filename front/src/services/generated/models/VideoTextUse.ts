@@ -12,3 +12,4 @@ export type VideoTextUse = {
     before_segment_id?: (string | null);
     replace_segment_id?: (string | null);
 };
+

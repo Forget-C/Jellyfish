@@ -17,3 +17,4 @@ export type StoryboardQuestion = {
     alternatives?: Array<string>;
     independent?: Array<StoryboardDecisionCard>;
 };
+

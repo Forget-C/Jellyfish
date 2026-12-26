@@ -11,3 +11,4 @@ export type StoryAdjustment = {
     member_ids: Array<string>;
     name?: (string | null);
 };
+

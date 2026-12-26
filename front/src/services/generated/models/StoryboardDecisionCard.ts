@@ -15,3 +15,4 @@ export type StoryboardDecisionCard = {
     evidence?: string;
     alternatives?: Array<string>;
 };
+

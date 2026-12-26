@@ -7,3 +7,4 @@ export type StoryNameEdit = {
     revision: number;
     name: string;
 };
+

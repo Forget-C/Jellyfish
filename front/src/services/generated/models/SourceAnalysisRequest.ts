@@ -30,3 +30,4 @@ export type SourceAnalysisRequest = {
     spans?: Array<SourceSpan>;
     basis_version?: (string | null);
 };
+

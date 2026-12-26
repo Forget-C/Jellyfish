@@ -11,3 +11,4 @@ export type SplitLink = {
     peer: string;
     paused: boolean;
 };
+

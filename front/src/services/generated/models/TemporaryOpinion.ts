@@ -12,3 +12,4 @@ export type TemporaryOpinion = {
     text: string;
     decisions?: Record<string, TemporaryChoice>;
 };
+

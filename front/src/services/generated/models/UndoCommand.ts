@@ -8,3 +8,4 @@ export type UndoCommand = {
     basis: string;
     selected: Array<string>;
 };
+

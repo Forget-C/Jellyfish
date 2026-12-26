@@ -20,3 +20,4 @@ export type StoryRole = {
     created_by_decision: string;
     notes?: Array<RoleNote>;
 };
+

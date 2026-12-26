@@ -9,3 +9,4 @@ export type StopGeneration = {
     revision: number;
     task_id: (string | null);
 };
+

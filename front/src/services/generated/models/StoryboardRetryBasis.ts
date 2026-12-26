@@ -33,3 +33,4 @@ export type StoryboardRetryBasis = {
     previous_correction_notes?: string;
     structure_options?: Array<StoryboardStructureOption>;
 };
+

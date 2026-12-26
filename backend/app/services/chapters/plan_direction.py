@@ -1,9 +1,14 @@
 """以方案实际采用的剧本和要求受理导演任务。"""
 from hashlib import sha256
+from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+
+from app.core.contracts.task import TaskStatus
+from app.models.task import Task
 
 from app.services.chapters.direction_agent import DirectionScope
 from app.services.chapters.shooting_plans import detail, project_place, read
@@ -14,6 +19,7 @@ from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_requ
 
 class DirectionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    collaboration: Literal["combined", "split"] | None = Field(None, description="以本条所属场次补缺美术、摄影及本条声音")
     sound: bool = Field(False, description='仅为指定剧本条目生成声音候选')
     camera: bool = Field(False, description="为指定场次单独生成摄影方向")
     art_place: str | None = Field(None, max_length=64, description='美术任务传项目场所编号或空串表示仅用文字，与摄影、声音互斥')
@@ -143,6 +149,51 @@ def place_version(place):
     return sha256((place['name'] + '\0' + place['description']).encode()).hexdigest()
 
 
+async def collaboration_scope(db, project_id, plan, target, split):
+    """条目决定声音范围，所属场次决定美术、摄影范围。只投影缺失部分。"""
+    scene = next((row for row in plan.structured_script['scenes'] if row['id'] in plan.shooting_order
+                  and any(item['id'] == target for item in row['items'])), None)
+    if not scene:
+        raise HTTPException(422, '请指定协作条目')
+    parts = {}
+    for key in ('art', 'camera', 'sound'):
+        position = target if key == 'sound' else scene['id']
+        saved = (plan.direction or {}).get(key, {}).get(position)
+        if saved:
+            if key == 'camera' and saved['video_ratio'] != (plan.requirements or {}).get('video_ratio', '').strip():
+                raise HTTPException(409, '画幅已变化，请先单独复查摄影方向')
+            continue
+        parts[key] = await requested_scope(db, project_id, plan, position, False, '' if key == 'art' else None,
+                                           '', camera=key == 'camera', sound=key == 'sound')
+    if not parts:
+        raise HTTPException(409, '各专业已有决定，请复用或单独核对')
+    return DirectionScope(split=split, parts=parts, target=target, scenes=next(iter(parts.values())).scenes,
+                          requirements={}, script_requirements='', statement='', decisions={})
+
+
+def _work(scope):
+    """美术与摄影共用场景资料，声音按条目独立。导演方向未定时不并发。"""
+    if scope.parts:
+        return set().union(*(_work(part) for part in scope.parts.values()))
+    if scope.sound:
+        return {('sound', scope.target)}
+    if scope.art or scope.camera:
+        return {('visual', scope.target)}
+    return set()
+
+
+async def _require_independent(db, plan_id, scope):
+    """章锁下检查每个在途任务，避免协作与单项重复受理。"""
+    requested = _work(scope)
+    active = await db.scalars(select(Task).where(
+        Task.target_type == 'shooting_direction', Task.target_id == plan_id, Task.kind == PLAN_DIRECTION.key,
+        Task.target_removed.is_(False), Task.status.in_((TaskStatus.queued, TaskStatus.running))))
+    for row in active:
+        existing = _work(DirectionScope.model_validate(row.input_snapshot['agent_input']))
+        if not requested or not existing or requested & existing:
+            raise HTTPException(409, 'task_target_busy')
+
+
 async def submit_direction(db, chapter, plan_id, body):
     """同一章锁与方案修订保护授权，任务成功仅生成候选。"""
     plan = await read(db, chapter.id, plan_id)
@@ -156,14 +207,20 @@ async def submit_direction(db, chapter, plan_id, body):
     require_editor(db, plan, body.edit_token)
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
-    scope = await requested_scope(db, chapter.project_id, plan, body.target, body.redo, body.art_place, body.suggestion,
-                                  camera=body.camera, sound=body.sound)
+    if body.collaboration:
+        if body.camera or body.sound or body.art_place is not None or body.redo or body.suggestion:
+            raise HTTPException(422, '协作任务不可混合单项授权')
+        scope = await collaboration_scope(db, chapter.project_id, plan, body.target, body.collaboration == 'split')
+    else:
+        scope = await requested_scope(db, chapter.project_id, plan, body.target, body.redo, body.art_place,
+                                      body.suggestion, camera=body.camera, sound=body.sound)
+    await _require_independent(db, plan.id, scope)
     metadata = dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision)
     if body.art_place:
         metadata.update(place_id=body.art_place, place_version=place_version(scope.art['place']))
     return await create_one_shot_task(
-        db, **request, inputs=scope, project_id=chapter.project_id, reject_active=True,
-        title='生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
+        db, **request, inputs=scope, project_id=chapter.project_id, reject_active=False,
+        title='专业协作' if scope.parts else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
 
 
 async def verify_direction(db, project_id, plan_id, metadata, *, recording_result=False):
@@ -183,7 +240,6 @@ async def verify_direction(db, project_id, plan_id, metadata, *, recording_resul
 
 async def check_choice(db, chapter, plan, task_id, direction):
     """重投已由方案修订去重。新采用须来自本人的有效任务，只允许修改所选位置。"""
-    from app.models.task import Task
     from app.services.task_service import require_task_access, require_task_initiator
     task = await db.get(Task, task_id)
     if (not task or task.kind != PLAN_DIRECTION.key or task.target_id != plan.id
@@ -196,6 +252,25 @@ async def check_choice(db, chapter, plan, task_id, direction):
     scope = DirectionScope.model_validate(snapshot['agent_input'])
     result = task.result or {}
     target = scope.target
+    if scope.parts:
+        actual = await collaboration_scope(db, chapter.project_id, plan, target, scope.split)
+        if meta['chapter_id'] != chapter.id or scope != actual:
+            raise HTTPException(409, '协作依据已变化，请重新核对')
+        expected = dict(statement='', decisions={}) | (plan.direction or {})
+        for key, part in scope.parts.items():
+            row = result['parts'][key]
+            if row['status'] != 'candidate':
+                continue
+            if key == 'sound':
+                value = row['sound']
+            elif key == 'camera':
+                value = dict(video_ratio=part.requirements.get('video_ratio', '').strip(), text=row['text'].strip())
+            else:
+                value = dict(place_id='', text=row['text'].strip())
+            expected[key] = {**expected.get(key, {}), part.target: value}
+        if expected != direction or expected == plan.direction:
+            raise HTTPException(409, '仅可采用获准的独立结果')
+        return
     art_place = (scope.art['place'] or {}).get('id', '') if scope.art else None
     actual = await requested_scope(db, chapter.project_id, plan, target, scope.redo, art_place, scope.suggestion,
                                    camera=bool(scope.camera), sound=scope.sound)

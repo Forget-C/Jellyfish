@@ -14,3 +14,4 @@ export type SplitPreview = {
     redirects: Array<string>;
     basis: string;
 };
+

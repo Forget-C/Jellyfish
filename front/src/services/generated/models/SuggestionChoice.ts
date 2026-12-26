@@ -14,3 +14,4 @@ export type SuggestionChoice = {
     additional?: Array<AdditionalSource>;
     grouping?: ('各章独立支持' | '各章须合读' | null);
 };
+

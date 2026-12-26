@@ -22,3 +22,4 @@ export type StoryPaths = {
     status: 'complete' | 'no_match' | 'limited';
     reason?: ('nodes' | 'relations' | 'paths' | null);
 };
+

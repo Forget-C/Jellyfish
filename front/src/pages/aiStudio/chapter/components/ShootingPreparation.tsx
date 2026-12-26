@@ -1,3 +1,4 @@
+import { ShootingTeam } from './ShootingTeam'
 import { useLossWarning, usePlanDraft, type DirectionEntry, type DirectionInput } from './planDraft'
 import type { AutomaticReading } from './ReferenceReader'
 import { ShootingSound } from './ShootingSound'
@@ -191,6 +192,8 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       restored={direction.restored} recoverable={!!plan && !direction.failed}
       remember={input => { setDirectionInput(input); direction.persist(input) }}
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
+    {ready && plan && <ShootingTeam plan={plan} order={shootingOrder} start={startDirection}
+      busy={busy || reviewing || changed || !ownership.writable} adopt={adopt} />}
     {ready && script && <ShootingArt draftKey={key && key + 'art-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setArtRisk} />}
     {ready && script && <ShootingSound draftKey={key && key + 'sound-suggestions'} start={startDirection}
