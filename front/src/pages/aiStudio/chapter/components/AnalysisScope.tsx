@@ -52,6 +52,12 @@ export function AnalysisScope({ raw, items, identities, reading, selected, disab
     people.set(row.identity_id, row.name)
     if (row.identity_id === person || row.target === person && person) linked.push(row, ...row.clues ?? [])
   }
+  for (const row of reading.source_mentions ?? []) {
+    if (!person || row.needs_review) continue
+    for (const candidate of row.candidates) {
+      if (candidate.target === person && !candidate.evidence.needs_review) linked.push(row, candidate.evidence)
+    }
+  }
   for (const ref of reading.references ?? []) {
     if (person && !ref.needs_review && ref.targets?.includes(person)) linked.push(ref, ...ref.evidence ?? [])
   }
