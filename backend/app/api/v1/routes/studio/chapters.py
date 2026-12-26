@@ -22,6 +22,7 @@ from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
 from app.schemas.studio.shooting_plans import PlanSave, PlanSummary, PlanRead
 from app.services.chapters import shooting_plans
+from app.services.chapters.plan_direction import DirectionRequest, submit_direction
 from app.schemas.studio.production_objects import ProductionObject
 from app.services.chapters.production_objects import enumerate_objects
 from app.schemas.studio import chapter_sources
@@ -899,3 +900,13 @@ async def save_shooting_plan(
     chapter = await require_chapter(db, chapter_id, "update", lock=True)
     await require_chapter(db, chapter_id, "read")
     return success_response(shooting_plans.detail(await shooting_plans.save(db, chapter, str(plan_id), body)))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/direction-tasks", operation_id="generate_plan_direction")
+async def generate_plan_direction(
+    chapter_id: str, plan_id: UUID, body: DirectionRequest, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """明确授权后从当前方案范围生成导演候选。"""
+    chapter = await require_chapter(db, chapter_id, "execute", lock=True)
+    await require_chapter(db, chapter_id, "read")
+    return success_response(await submit_direction(db, chapter, str(plan_id), body))
