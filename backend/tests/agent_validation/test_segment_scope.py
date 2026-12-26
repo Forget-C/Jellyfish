@@ -58,26 +58,22 @@ def test_segment_selection():
             (40017, ['auto-40012-40013'], [dict(start=40011, end=40016, excerpt=LINE)])]
 
 
-def test_segment_search_and_pending():
-    from .test_batches import call, feedback
+def test_segment_pending_after_invalid_link():
 
     first = passage(LINE, '离开', participants=[dict(name='林', role='行人')])
     second = passage(LINE, '走了', relations=[dict(subject='林', target='月亮', kind='其他', status='成立')])
     answer = json.dumps(dict(classifications=[first, second]))
-    search = call('search_source', 'local', query='林')
-    with workload(iter([(answer, 'stop'), (search, 'tool_calls'), (answer, 'stop')]),
+    invalid = json.dumps(dict(links=[dict(source=1, target=2, name='林', quote='不存在')]))
+    with workload(iter([(answer, 'stop'), (answer, 'stop'), (invalid, 'stop')]),
                   provider_handler=provider) as (client, _, calls, launch):
         task = execute(client, launch(), start(client))
         print(task['task_id'], len(calls), task['status'], task.get('error'))
         assert len(calls) == 3 and '密' not in str(calls)
-        matches = feedback(calls[2]['request'], 'local')['matches']
-        assert [(r['start'], r['context']) for r in matches] == [(40012, PART), (40017, PART)]
+        assert 'review' in json.loads(calls[2]['request']['messages'][-1]['content'])
         budget = task['result']['budget']
-        assert budget['reading'][0]['positions'] == [[40012, 40013], [40017, 40018]]
-        assert budget['delivery'][0]['received'] == 3
         for layer in ('task', 'operation'):
             used = budget[layer]['used']
-            assert (used['requests'], used['tools']) == (3, 1)
+            assert (used['requests'], used['tools']) == (3, 0)
         assert task['status'] == 'failed' and task['result']['review_pending']
         assert budget['unprocessed'] == []
         verified = budget['verified']
@@ -127,3 +123,42 @@ def test_scoped_material_and_endpoints():
             for e in combined.events] == [(1, 6, '林', '灯'), (7, 12, '林', '灯')]
     with pytest.raises(ValueError):
         segment_input(basis, 6, 7)
+
+
+def test_second_segment_optional_search_preserves_review():
+    from .test_batches import call
+
+    answer = json.dumps(dict(classifications=[passage(LINE, '离开'), passage(LINE, '走了')]))
+    search = call('search_source', 'local', query='林')
+    with workload(iter([(answer, 'stop'), (search, 'tool_calls')]),
+                  provider_handler=provider) as (client, _, calls, launch):
+        task = execute(client, launch(), start(client))
+        print(task['task_id'], len(calls), task['status'], task.get('error'))
+        assert task['status'] == 'failed' and '跨段' in task['error']
+        assert len(calls) == 2 and '密' not in str(calls)
+        result = task['result']
+        assert result['unprocessed'] == SPANS[1:] and result['review_pending']
+        for layer in ('task', 'operation'):
+            used = result['budget'][layer]['used']
+            assert (used['requests'], used['tools']) == (2, 0)
+
+
+def test_classification_has_no_cross_segment_review():
+    from .test_continue_classification import classify
+
+    parts = [letter * 6000 + '。' for letter in '甲乙']
+    with workload(iter([(classify, 'stop')] * 2), provider_handler=provider) as (client, _, calls, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text='\n'.join(parts),
+                     expected_basis_version=read()['basis_version'])).raise_for_status()
+        accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id='classify', scope='classification', basis_version=read()['basis_version']))
+        task = execute(client, launch(), accepted)
+        print(task['task_id'], len(calls), task['status'], task.get('error'))
+        assert task['status'] == 'succeeded'
+        assert [json.loads(c['request']['messages'][-1]['content'])['raw_text'].strip() for c in calls] == parts
+        assert [r['excerpt'] for r in read()['source_classifications']] == parts
+        for layer in ('task', 'operation'):
+            assert task['result']['budget'][layer]['used']['requests'] == 2

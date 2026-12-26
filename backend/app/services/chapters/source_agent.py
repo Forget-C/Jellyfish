@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from app.services.chapters.event_review import EventReview
 from app.services.chapters.event_tools import EventTools, diagnostic_query, enhanced_variant
 from app.services.chapters.source_evidence import Evidence, Exploration, compact_search
-from app.services.chapters.source_lookup import LOOKUP, SourceLookup, SourceQuery
+from app.services.chapters.source_lookup import LOOKUP, SourceLookup, SourceQuery, check_segment_lookup
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.task_budget import BudgetExceeded, SourceQuestion
 from app.services.execution_limits import OPERATION_LIMITS
@@ -508,6 +508,11 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         if (ambiguous or parallel_write or response.invalid_tool_calls
                 or (not lookup and any(call['name'] not in allowed for call in response.tool_calls))):
             raise DirectingOutputError('原文分析工具不可用')
+        if (not inputs.classification_only and (llm.budget.analysis or {}).get('unprocessed')
+                and any(c['name'] in ('lookup_source', 'search_source', 'load_source_method', 'event_progress')
+                        for c in response.tool_calls)):
+            # 未核段含当前段，当前段后的首读加一次全章复核恰好等于该数。
+            check_segment_lookup(llm.budget, len(llm.budget.analysis['unprocessed']))
         if lookup:
             # 同一响应的别名与引用增量按声明顺序计算，不能由并行工具的到达次序决定。
             lookup_results.clear()
