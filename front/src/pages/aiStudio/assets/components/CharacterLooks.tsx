@@ -1,3 +1,4 @@
+import { TaskResultDialog } from '../../components/TaskResultDialog'
 import { LookSource } from './LookSource'
 import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
@@ -105,6 +106,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
     ref.role === params.get('reference') && ref.file_id === params.get('file') &&
     String(ref.source_image_id ?? '') === (params.get('sourceImage') ?? '')) : undefined
   const missing = locating && looks && !targetImage && !targetReference
+  const [taskId, setTaskId] = useState<string>()
   const [recordId, setRecordId] = useState<string>()
   const record = selected?.tasks?.find(task => task.task_id === recordId)
   const generation = record?.generation
@@ -130,7 +132,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
   useLayoutEffect(() => { latestDraft.current = draft }, [draft])
   const [saving, setSaving] = useState(false)
   useEffect(() => {
-    if (!open) setRecordId(undefined)
+    if (!open) { setRecordId(undefined); setTaskId(undefined) }
     if ((!open && !panel) || saving || editor) return
     let active = true
     let timer: number | undefined
@@ -692,10 +694,12 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
           </div>)}</dl>
         </section>}
     </Modal>
+    {open && taskId && <TaskResultDialog key={taskId} taskId={taskId} onClose={() => setTaskId(undefined)} />}
     {open && record && generation && <Modal open title={t('生成记录')} footer={null} onCancel={() => setRecordId(undefined)}
       styles={{ body: { maxHeight: '65dvh', overflowY: 'auto' } }}>
       <div className="break-all">
         {generation.model_name} · {t(views.find(([value]) => value === record.view_angle)?.[1] ?? record.view_angle)}
+        <Button type="link" onClick={() => { setTaskId(record.task_id); setRecordId(undefined) }}>{t('查看原任务')}</Button>
         <small className="block">{record.task_id}</small>
         {generation.actual_actor && <p>{t('实际演员 · {{name}}', { name: generation.actual_actor.name })} · {generation.actual_actor.id}</p>}
         <LookReferences value={generation.references} historicalNames={generation.reference_names ?? {}} />

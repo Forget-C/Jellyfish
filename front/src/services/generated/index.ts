@@ -629,6 +629,7 @@ export type { LookGenerationRead } from './models/LookGenerationRead';
 export type { LookImageRead } from './models/LookImageRead';
 export type { LookOrigin } from './models/LookOrigin';
 export type { LookRemoval } from './models/LookRemoval';
+export type { LookTaskBasis } from './models/LookTaskBasis';
 export type { LookTaskRead } from './models/LookTaskRead';
 export type { LookUploadBatch } from './models/LookUploadBatch';
 export type { LookUploadChoice } from './models/LookUploadChoice';

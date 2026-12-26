@@ -12,7 +12,7 @@ from app.core.contracts.generation import (
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import FileUsage
 from app.models.task import Task, TaskOutput
-from app.schemas.studio.character_looks import LookGenerationRead, LookTaskRead
+from app.schemas.studio.character_looks import LookGenerationRead, LookTaskBasis, LookTaskRead
 from app.schemas.task import TaskCreatedRead
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
@@ -26,19 +26,32 @@ from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.services.task_service import require_task_access, require_task_initiator
 
 
-def _generation_inputs(row, access):
-    """共享进度不能泄露原任务的提示词或私人参考。"""
-    if access != TaskRead.PRIVATE:
-        return None
-    snapshot = row.input_snapshot
+def _generation_inputs(snapshot, file_id=None):
+    """从已获准查看的私有任务中投影图片依据，排除执行配置。"""
     audit = snapshot.get("asset_prompt_audit") or {}
     return LookGenerationRead(
         look_image_id=audit.get("look_image_id"), actual_actor=audit.get("actual_actor"), references=snapshot.get("asset_references") or [],
         supplement_sources=(snapshot.get("asset_image_request") or {}).get("supplement_sources", []),
         reference_names=(snapshot.get("asset_image_request") or {}).get("reference_names", {}),
         execution_prompt=snapshot["execution_prompt"], model_name=snapshot["model_name"],
-        file_id=row.file_id if row.delivery_status == "published" else None,
+        file_id=file_id,
     )
+
+
+async def private_look_bases(db, task_ids):
+    """仅接收已通过任务私有读取检查的定妆照任务，避免暴露执行配置。"""
+    rows = await db.execute(select(Task.id, Task.target_id, Task.input_snapshot).where(Task.id.in_(task_ids)))
+    for task_id, look_id, snapshot in rows:
+        receipt = snapshot.get("asset_image_request") or {}
+        audit = snapshot.get("asset_prompt_audit") or {}
+        yield task_id, LookTaskBasis(
+            **_generation_inputs(snapshot).model_dump(),
+            character_id=snapshot["target_parent_id"], look_id=look_id, view_angle=snapshot["look_angle"],
+            character_name=receipt.get("character_name"), look_name=receipt.get("look_name"),
+            action=receipt.get("action"), instructions=receipt.get("instructions", {}),
+            count=(snapshot.get("operation_input") or {}).get("count"),
+            reference_file_ids=audit.get("reference_file_ids", []),
+        )
 
 
 async def generation_looks(db, character_id):
@@ -64,10 +77,12 @@ async def generation_looks(db, character_id):
             if row.id not in reads:
                 continue
             status, delivery = row.status, row.delivery_status
-            error = row.error_message if reads[row.id] == TaskRead.PRIVATE else None
+            private = reads[row.id] == TaskRead.PRIVATE
+            file_id = row.file_id if delivery == "published" else None
             looks[row.target_id].tasks.append(LookTaskRead(
-                task_id=row.id, view_angle=row.angle, status=status, delivery_status=delivery, error=error,
-                generation=_generation_inputs(row, reads[row.id])))
+                task_id=row.id, view_angle=row.angle, status=status, delivery_status=delivery,
+                error=row.error_message if private else None,
+                generation=_generation_inputs(row.input_snapshot, file_id) if private else None))
     return list(looks.values())
 
 
@@ -149,8 +164,12 @@ async def submit_look(db, character_id, look_id, body):
         if existing.target_id != look.id or existing.input_snapshot["asset_image_request"]["digest"] != digest:
             raise HTTPException(409, "任务请求已变化，请重新核对")
         return TaskCreatedRead(task_id=existing.id, status=existing.status, reused=True)
-    # 仅约束新人重制的首图，交付后恢复普通补图和局改规则。
+    # 新人重制首图和明确的原套试做均核对新人档案照，普通补图不推断重制意图。
     remake = (look.derived_from or {}).get("remake_actor_id") if look.awaiting_first_image else None
+    if body.in_place_trial:
+        if look.awaiting_first_image or body.mode != "generate" or not body.actual_actor_id:
+            raise HTTPException(422, "请确认原套及试做演员")
+        remake = body.actual_actor_id
     if remake:
         identity = [ref for ref in body.references or [] if ref.role == "identity"]
         if body.actual_actor_id != remake or not identity or any(
@@ -182,8 +201,16 @@ async def submit_look(db, character_id, look_id, body):
         if source is None:
             raise HTTPException(409, "参考来源对象不存在")
         names[f"{kind}:{source_id}"] = source.name
+    action = "create" if look.awaiting_first_image else "append"
+    if remake:
+        action = "trial" if body.in_place_trial else "remake"
+    elif body.mode == "edit":
+        action = "edit"
+    instructions = options.model_dump(mode="json", exclude={"references", "mode"}, exclude_none=True)
     accepted = await GenerationSubmitter(entity_gate=GenerationEntityGate()).submit_async(
         db, command, receipt={"id": str(body.request_id), "digest": digest, "reference_names": names,
+                              "character_name": role.name, "look_name": look.name, "action": action,
+                              "instructions": {key: text for key, text in instructions.items() if text},
                               "supplement_sources": [item.model_dump() for item in body.supplement_sources]})
     return TaskCreatedRead(task_id=accepted.task_id, status=accepted.status)
 

@@ -102,6 +102,8 @@ class GenerateLook(AssetPromptOptions):
     """从已保存套别重新渲染并提交一个视角。"""
 
     request_id: UUID
+    in_place_trial: bool = Field(False, strict=True, exclude_if=lambda value: not value,
+                                 description="明确在原套试做新人，区分普通补图与换角重制")
     expected_render_id: str | None = Field(None, pattern="^[0-9a-f]{64}$", exclude_if=lambda value: value is None,
                                            description="已核对的定妆照预览，输入变化后须重新预览")
     supplement_sources: list[SupplementSource] = Field(default_factory=list, exclude_if=lambda items: not items)
@@ -129,6 +131,20 @@ class LookGenerationRead(BaseModel):
     execution_prompt: str
     model_name: str
     file_id: str | None = None
+
+
+class LookTaskBasis(LookGenerationRead):
+    """仅从任务受理时的记录投影。历史未留存的资料不回查当前资源。"""
+
+    character_id: str
+    look_id: str
+    character_name: str | None = None
+    look_name: str | None = None
+    action: Literal["create", "append", "edit", "remake", "trial"] | None = None
+    view_angle: AssetViewAngle
+    instructions: dict[str, str]
+    count: int | None = None
+    reference_file_ids: list[str]
 
 
 class LookTaskRead(BaseModel):

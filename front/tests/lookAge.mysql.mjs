@@ -1,11 +1,11 @@
-import { assignActor } from './lookConfirmations.mjs'
+import { assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', LOOK_LIMITS: '1' },
-  prefix: 's05a4_t29-', port: 25292, apiPort: 25293,
+  prefix: 's05a4_t36-', port: 25362, apiPort: 25363,
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -112,6 +112,29 @@ try {
     assert.equal(body.images.length, expected.length)
     body.images.forEach((image, i) => assert.ok(Buffer.from(image.image_url.split(',')[1], 'base64').equals(bytes.get(expected[i][0]))))
     process.stdout.write(JSON.stringify({ task, input, body, target }) + '\n')
+    const result = await send(api + '/api/v1/film/tasks/' + task + '/result')
+    const basis = result.look_basis
+    assert.equal(basis.character_id, character.id)
+    assert.equal(basis.character_name, character.name)
+    assert.equal(basis.look_id, target.id)
+    assert.equal(basis.look_name, name)
+    assert.equal(basis.action, 'create')
+    assert.equal(basis.actual_actor.id, actor.id)
+    assert.equal(basis.view_angle, input.view_angle)
+    assert.equal(basis.execution_prompt, body.prompt)
+    assert.equal(basis.model_name, body.model)
+    assert.equal(basis.count, body.n)
+    assert.deepEqual(basis.reference_file_ids, expected.map(([file]) => file))
+    assert.deepEqual(basis.references, record.references)
+    if (name === '青年') {
+      await button('本图生成记录').click()
+      await button('查看原任务').click()
+      const detail = page.getByRole('dialog', { name: '任务结果' })
+      await detail.getByText(input.additional_instruction, { exact: true }).waitFor()
+      assert.ok((await detail.innerText()).includes(task))
+      assert.match(await detail.locator('img[src*="' + main.file_id + '"]').first().getAttribute('alt'), /^身份参考/)
+    }
+    return { task, basis, file: target.images[0].file_id }
   }
   await button('收起提示词预览').click()
   const angles = page.getByRole('group', { name: '本次生成角度' })
@@ -232,7 +255,7 @@ try {
     assert.ok(aged.includes(part), aged)
   }
   assert.ok(aged.includes('老年化，雨夜') && aged.includes('发髻') && !aged.includes('未选袖口'), aged)
-  await submit(young, '老年', copy, [[side.file_id, 'identity'], [front.file_id, 'identity'], [loan, 'design'], [glasses, 'prop'], [coat, 'costume']], aged)
+  const archive = await submit(young, '老年', copy, [[side.file_id, 'identity'], [front.file_id, 'identity'], [loan, 'design'], [glasses, 'prop'], [coat, 'costume']], aged)
   assert.deepEqual(await send(actors + '/' + copy.id), actorBefore)
   assert.equal((await send(path(young))).description, '巡夜人')
   assert.equal((await send(loanUrl)).length, 2)
@@ -253,6 +276,54 @@ try {
   const cast = Object.fromEntries((await send(path(older) + '/looks')).map(item => [item.name, item.images[0].actual_actor.id]))
   assert.deepEqual(cast, { 同一演员: copy.id, 另一演员: alternate.id })
   assert.deepEqual(await story(), before)
+  const history = path(young) + '/looks?include_pending=true'
+  const taskUrl = api + '/api/v1/film/tasks/' + archive.task + '/result'
+  await assignActor(send, path(young), alternate.id)
+  await send(actors + '/' + copy.id, { name: '张晨新名', expected_settings: { name: copy.name } }, 'PATCH')
+  await editLook(send, path(young) + '/looks/' + archive.basis.look_id, { name: '旧雨夜', description: '改成雪夜' })
+  const reopen = async () => {
+    await page.reload()
+    await button('林渡').click()
+    await button('定妆照').click()
+    await page.locator('button[aria-pressed]').getByText('旧雨夜', { exact: true }).click()
+    await page.locator('img[src*="' + archive.file + '"]').first().waitFor()
+  }
+  await reopen()
+  assert.equal((await send(path(young))).default_actor_id, alternate.id)
+  assert.equal((await send(history)).find(row => row.id === archive.basis.look_id).description, '改成雪夜')
+  assert.deepEqual((await send(taskUrl)).look_basis, archive.basis)
+  await button('本图生成记录').click()
+  await button('查看原任务').click()
+  const dialog = page.getByRole('dialog', { name: '任务结果' })
+  await dialog.getByRole('button', { name: '查看资料 · 张晨新名' }).waitFor()
+  await dialog.getByText('林渡 · 老年 · 生成新套 · 正面', { exact: true }).waitFor()
+  await dialog.getByText(aged, { exact: true }).waitFor()
+  const images = dialog.locator('img[alt^="参考"], img[alt^="造型参考"], img[alt^="身份参考"]')
+  assert.deepEqual(await images.evaluateAll(rows => rows.map(row => row.alt.split(' ')[0])),
+    ['身份参考', '身份参考', '造型参考', '参考道具', '参考服装'])
+  for (const [i, file] of archive.basis.reference_file_ids.entries()) {
+    await images.nth(i).locator('..').click()
+    const preview = page.locator('.ant-image-preview-img')
+    await preview.waitFor()
+    const url = await preview.getAttribute('src')
+    assert.ok(url.includes(file))
+    assert.deepEqual(await (await page.request.get(url)).body(), bytes.get(file))
+    await page.keyboard.press('Escape')
+    await preview.waitFor({ state: 'hidden' })
+  }
+  await send(controls, { subject: ['default', 'reader'] })
+  await reopen()
+  assert.equal(await button('本图生成记录').count(), 0)
+  const shared = await send(taskUrl)
+  assert.equal(shared.outputs[0].file_id, archive.file)
+  assert.equal(shared.look_basis, undefined)
+  assert.ok((await page.request.get(studio + '/files/' + archive.file + '/download')).ok())
+  const readOnly = await send(history)
+  assert.ok(readOnly.every(row => row.tasks.every(task => !task.generation)))
+  for (const value of [aged, side.file_id, glasses, '老年化，雨夜']) {
+    assert.ok(!JSON.stringify([shared, readOnly]).includes(value))
+  }
+  process.stdout.write(JSON.stringify({ archive, shared }) + '\n')
   assert.equal((await send(controls)).media_calls.length, 4)
   assert.deepEqual((await send(controls)).calls, [])
 } finally { await cleanup() }

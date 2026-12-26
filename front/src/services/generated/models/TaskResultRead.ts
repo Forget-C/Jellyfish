@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { GenerationDeliveryResult } from './GenerationDeliveryResult';
+import type { LookTaskBasis } from './LookTaskBasis';
 import type { TaskOutputRead } from './TaskOutputRead';
 import type { TaskPartialResultRead } from './TaskPartialResultRead';
 import type { TaskResultPresentation } from './TaskResultPresentation';
@@ -33,6 +34,7 @@ export type TaskResultRead = {
     operation_key?: (string | null);
     output_version?: (number | null);
     metadata?: (Record<string, any> | null);
+    look_basis?: (LookTaskBasis | null);
     presentation?: (TaskResultPresentation | null);
     outputs?: Array<TaskOutputRead>;
     generation_delivery?: (GenerationDeliveryResult | null);
