@@ -1,6 +1,8 @@
 """实验室关联答复沿用首轮操作层。所有读写均在同一会话锁内完成。"""
 
 from datetime import UTC, datetime
+from hashlib import sha256
+import json
 
 from fastapi import HTTPException
 
@@ -33,8 +35,17 @@ def _verify_source(source, progress, session):
     return old
 
 
+def reply_input_digest(text, file_ids):
+    """清空后仅保留同稿核实所需的指纹，不保留原输入及附件。"""
+    return sha256(json.dumps([text, file_ids], ensure_ascii=False).encode()).hexdigest()
+
+
 def link_reply(history, session, command, progress):
     """同稿承接仅限同一主体的原承诺。关联及独立重做均不能跳过待核外发。"""
+    digest = reply_input_digest(command.text, command.file_ids)
+    for state in (session.compaction or {}).get('retired', {}).values():
+        if state.get('reply_input') == digest and has_pending_dispatch(state):
+            raise HTTPException(409, 'LAB_DISPATCH_UNKNOWN')
     link = command.operation_link
     for row in history:
         if (row.role == 'user' and row.content == command.text

@@ -16,7 +16,7 @@ from app.schemas.media_task import MediaTaskReceipt
 from app.schemas.studio.experiment_sessions import ExperimentTaskCreated
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
-from app.services.studio.experiment_interaction import find_media_receipt, interaction_request_payload, read_media_admission
+from app.services.studio.experiment_interaction import find_media_receipt, interaction_request_payload, read_media_admission, require_current_trial_key
 from app.services.studio.experiment_messages import (
     ExperimentMessageDraft, append_experiment_messages, experiment_user_message,
     read_experiment_messages, read_experiment_page, task_message_display_payload,
@@ -52,7 +52,7 @@ async def _require_session(
         # SQLite ignores FOR UPDATE. Serialize acceptance and the history checkpoint.
         await db.execute(update(ExperimentSession).where(ExperimentSession.id == session_id)
                          .values(updated_at=ExperimentSession.updated_at))
-    session = await db.get(ExperimentSession, session_id, with_for_update=True)
+    session = await db.get(ExperimentSession, session_id, with_for_update=True, populate_existing=True)
     if session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="target_not_found")
     if lab_type is None and session.lab_type not in ('image', 'video'):
@@ -75,6 +75,7 @@ async def _submit_lab_task(
     lab_type: Literal["image", "video"] = "image" if modality is GenerationModality.image else "video"
     session = await _require_session(db, session_id=session_id, lab_type=lab_type)
     if request_id:
+        require_current_trial_key(session, request_id)
         receipt = await find_media_receipt(db, session_id, request_id, body=body)
         if receipt:
             return receipt
