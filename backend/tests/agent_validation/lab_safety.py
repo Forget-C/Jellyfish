@@ -227,3 +227,40 @@ async def test_takeover_after_nested_result(lab, local_agent, monkeypatch, inspe
         assert json.loads(last['content']) == json.loads(inner)
         progress = await state(client, url, body)
         assert progress['layers']['operation']['settled']['tools'] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_read_old_media_without_resuming_a_failed_task(lab, local_agent, monkeypatch):
+    client, url = lab
+    _, requests, cases, endpoint = local_agent
+    await setup(client, endpoint)
+    file_id = await archived_image(client, url, monkeypatch)
+    session = url.rsplit('/', 1)[1]
+    failed_id = uuid4().hex
+    async with client.canvas_sessions.begin() as db:
+        db.add(Task(tenant_id='default', id=failed_id, initiator_user_id='admin', operation_source='user',
+                    kind='image_generation', status='failed', error_code='PROVIDER_FAILED', target_type='experiment_session', target_id=session,
+                    input_snapshot={'operation_input': {'kind': 'image_generation'}}))
+        await db.flush()
+        await append_experiment_messages(db, session_id=session, drafts=[ExperimentMessageDraft(
+            role='task', task_id=failed_id, content='失败的材料', status='failed',
+            payload={'turn_id': 'old-failed', 'modality': 'image'})])
+
+    for _ in range(2):
+        history = (await client.get(url + '/snapshot')).json()['data']['history']
+        assert not history['active_turn']
+        original, rejected = history['messages']
+        assert file_id in str(original)
+        assert rejected['task_id'] == failed_id and rejected['status'] == 'failed'
+    assert not requests
+    cases.append(('可参考一张图片', 'stop'))
+    assert (await client.post(url + '/turns', json={'request_id': 'new', 'text': '可参考什么？'})).status_code == 202
+    await wait_for_chat_event(client, url, 'new', 'turn.completed')
+    request, = requests
+    messages = str(request['request']['messages'])
+    assert file_id in messages
+    assert failed_id not in messages and '失败的材料' not in messages
+    async with client.canvas_sessions() as db:
+        for task_id in (original['task_id'], failed_id):
+            assert not (await db.get(Task, task_id)).execution_progress

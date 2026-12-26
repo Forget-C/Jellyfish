@@ -12,10 +12,10 @@ from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
 from app.models.llm import ModelCategoryKey
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.services.chat.artifact_revisions import user_turn
+from app.services.chat.lab_operations import load_reply, save_reply
 from app.services.chat.lab_access import admit_task_tool, authorize_reply, chat_parameters, text_binding, nested_response, reply_reservation
 from app.services.llm.execution_ledger import execute_turn_tool
 from app.services.llm.model_capabilities import effective_chat_capabilities
-from app.services.studio.experiment_messages import LAB_PROGRESS_KEY
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
 from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request
 from app.services.one_shot_agents import SCRIPT_SIMPLIFICATION, SimplificationInput
@@ -59,7 +59,7 @@ def laboratory_analysis_tools(turn):
             llm = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
                                              configure=chat_parameters(caps, profile, False))
             row = await user_turn(db, turn.session_id, turn.turn_id)
-            state = row.payload[LAB_PROGRESS_KEY]
+            state, root = await load_reply(db, session, row)
             decision = authorize_reply(db.access.principal, state, session, turn.turn_id, turn.owner, basis, profile)
             if saved := nested_response(session, state, nested):
                 raw = saved['text']
@@ -79,7 +79,7 @@ def laboratory_analysis_tools(turn):
                 progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='inference',
                                              reserve=reply_reservation(state, basis))
                 progress['inference_tools'] = {**charged, runtime.tool_call_id: digest}
-                row.payload = {**row.payload, LAB_PROGRESS_KEY: progress}
+                save_reply(row, root, progress)
         result = await asyncio.to_thread(SCRIPT_SIMPLIFICATION.invoke, llm, inputs.model_dump(mode='json'))
         async with turn.sessions.begin() as db:
             await turn.require_active(db)
