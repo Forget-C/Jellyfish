@@ -4,7 +4,8 @@ import type { ContinuityNote, PlanDirection, PlanRead, ScriptConversion } from '
 import { useUiText } from '../../../../uiText'
 
 /** 只沿采用稿中的明确引用核对。拍摄顺序只筛选受影响位置，来源可以在范围外。 */
-export function ShootingContinuity({ script, proof, order, waits, positions, plan, busy, adopt }: {
+export function ShootingContinuity({ script, proof, order, waits, positions, plan, busy, adopt, handoff }: {
+  handoff?: boolean
   script: PlanRead['structured_script']
   plan?: PlanRead
   busy: boolean
@@ -18,7 +19,8 @@ export function ShootingContinuity({ script, proof, order, waits, positions, pla
   const direction = plan?.direction
   const items = new Map(script.scenes.flatMap(scene => scene.items.map(item => [item.id, { scene, item }] as const)))
   const included = (id: string) => order.includes(items.get(id)?.scene.id ?? '')
-  const edges = proof.continuity?.filter(edge => included(edge.target)) ?? []
+  const edges = proof.continuity?.filter(edge => included(edge.target)
+    || (handoff && edge.kind === '未完动作' && included(edge.source))) ?? []
   const notes = direction?.continuity ?? []
   const rows = edges.map(edge => {
     const note = notes.find(n => JSON.stringify(n.edge) === JSON.stringify(edge))
@@ -59,11 +61,9 @@ export function ShootingContinuity({ script, proof, order, waits, positions, pla
   const targets = new Set([...related].flatMap(id => [items.get(id)?.scene.id ?? '', id]))
   const decisions = [...targets].filter(Boolean).map(id => ({ id, text: decision(id) }))
   const location = (id: string) => positions.get(id) ?? t('第 {{count}} 场', { count: script.scenes.findIndex(s => s.id === id) + 1 })
-  return <details>
-    <summary style={{ lineHeight: '40px', cursor: 'pointer' }}>{t('场记核对')}</summary>
-    <section aria-label={t('剧本承接')}>
+  const content = <section aria-label={handoff ? t('交接限制') : t('剧本承接')}>
       <strong>{t('剧本承接')} · {count}</strong>
-      <p>{t('按剧本引用查阅，不需要等待实拍。')}</p>
+      {!handoff && <p>{t('按剧本引用查阅，不需要等待实拍。')}</p>}
       {!!edges.length && <p>{t('只暂停所列承接，独立工作可继续。')}</p>}
       {rows.map(({ edge, note, save }, index) => {
         const { kind, subject, source, target } = edge
@@ -96,6 +96,19 @@ export function ShootingContinuity({ script, proof, order, waits, positions, pla
           }
           return boards.size > 1 ? t('多个必要前场未就绪，暂停此项，齐备后请主动继续。')
             : t('缺少前场分镜，有效授权内可自动等待此场。')
+        }
+        if (handoff) {
+          const linked = kind === '未完动作' && scene !== items.get(target)?.scene.id
+          const split = linked && (!included(source) || !included(target))
+          return <p key={index}>
+            {t(kind)} · {subject} · {positions.get(source) ?? t('来源已移出')} → {positions.get(target) ?? t('待核对')}
+            {linked && <> · {t('跨场动作不可拆分')}</>}
+            {split ? <> · {t('请一同选择，或暂缓这段动作。')}</> : <> · {guidance()}</>}
+            {!split && !missing && current.need === 'script' && <> · {items.get(source)?.item.text}</>}
+            {selected && <> · {selected.description}</>}
+            {current.shot && <> · {current.shot}</>}
+            {current.action && !held && !stale && <> · {t('已核对')} · {current.action === 'exception' ? t('仅此处例外') : t('仅此处沿用')}</>}
+          </p>
         }
         return <div key={index} style={{ marginBlock: 12 }}>
           <strong>{t(kind)} · {subject}</strong>
@@ -130,13 +143,16 @@ export function ShootingContinuity({ script, proof, order, waits, positions, pla
         <strong>{roles.get(fact.code)}</strong> · {names.get(fact.source) ?? t('未知')} · {names.get(fact.target) ?? t('未知')}
         <br />{targets.filter(included).map(describe).join(' / ')}
       </p>)}
-      {repeats.map(({ excerpt, targets }, index) => <p key={index}>
+      {!handoff && repeats.map(({ excerpt, targets }, index) => <p key={index}>
         {t('同一事件 · {{count}} 次呈现', { count: targets.size })} · {excerpt} · {[...targets].map(id => positions.get(id)).join(' / ')}
       </p>)}
-      {decisions.map(({ id, text }) => text && <p key={id}>
+      {!handoff && decisions.map(({ id, text }) => text && <p key={id}>
         <strong>{t('导演决定')}</strong> · {location(id)} · {text}
       </p>)}
     </section>
+  return handoff ? content : <details>
+    <summary style={{ lineHeight: '40px', cursor: 'pointer' }}>{t('场记核对')}</summary>
+    {content}
   </details>
 }
 
