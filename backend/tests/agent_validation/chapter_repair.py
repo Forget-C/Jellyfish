@@ -1,6 +1,7 @@
 """ED-04：重复句的第二次出现是唯一授权目标。"""
 from functools import partial
 import json
+import sqlite3
 import subprocess
 
 from tests.simplification_baseline import BACKEND, USAGE, workload
@@ -18,13 +19,16 @@ def run():
         dict(optimized_script_text="  🌙灯灭。\n灯灭。 ", change_summary="两处"),
         dict(optimized_script_text="  🌙灯亮。\n灯灭。 ", change_summary="第二处"),
     ])
-    with workload(replies, provider_handler=partial(provider, usage=USAGE)) as (client, _, receipts, launch):
+    with workload(replies, provider_handler=partial(provider, usage=USAGE)) as (client, database, receipts, launch):
         chapter = client.get(CHAPTER).raise_for_status().json()["data"]
         client.patch(CHAPTER, json=dict(expected_basis_version=chapter["basis_version"], raw_text=SOURCE)).raise_for_status()
         launch()
         subprocess.run(["node", "tests/chapterSimplificationLive.mjs", str(client.base_url), "repair"],
                        cwd=BACKEND.parent / "front", check=True, timeout=120)
         assert [row["http"] for row in receipts] == [200, 200, 200]
+        with sqlite3.connect(database) as db:
+            for kind, progress in db.execute("SELECT kind, execution_progress FROM tasks"):
+                assert progress and len(json.loads(progress)["calls"]) == 1, (kind, progress)
         for row in receipts[1:]:
             content = row["request"]["messages"][-1]["content"]
             assert f"## 原文剧本\n{SOURCE}\n\n" in content

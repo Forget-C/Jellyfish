@@ -9,6 +9,7 @@ chains/agents/base.py create_agent _lc_create_agent
 chains/agents/base.py extract chain.invoke
 chains/agents/base.py run chain.invoke
 chains/agents/base.py run self.create_agent
+chains/agents/consistency_checker_agent.py extract self._model.invoke
 chains/agents/script_optimizer_agent.py extract self._model.invoke
 core/integrations/kling/client.py _request client.request
 core/integrations/kling/task_api.py create_async_task KlingClient(cfg=cfg, timeout_s=timeout_s).post
