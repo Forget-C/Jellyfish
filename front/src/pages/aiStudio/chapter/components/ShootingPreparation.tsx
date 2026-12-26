@@ -1,6 +1,6 @@
 import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
-import { Alert, Button, Modal, Space } from 'antd'
+import { Alert, Button, Checkbox, Modal, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { FilmService, StudioChaptersService, type PlanRead, type ChapterRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -60,9 +60,10 @@ export function ShootingPreparation({ chapter, close, edit, initial, onSaved }: 
 }) {
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { plan, busy, changed, addObject, editor } = usePlanName(chapter.id, initial?.basis_version ?? chapter.basis_version, initial)
+  const { plan, busy, changed, addObject, editor, shootingOrder, setShootingOrder } =
+    usePlanName(chapter.id, initial?.basis_version ?? chapter.basis_version, initial, script?.scenes)
   const leave = (next: () => void) => {
-    if (busy || (changed && !window.confirm(t('方案名称尚未保存，放弃修改？')))) return
+    if (busy || (changed && !window.confirm(t('方案尚未保存，放弃修改？')))) return
     if (plan) onSaved?.()
     next()
   }
@@ -86,6 +87,7 @@ export function ShootingPreparation({ chapter, close, edit, initial, onSaved }: 
         : !ready ? t('剧本身份待确认') : basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')}
       description={ready ? t('可准备专业设计和文字分镜。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
     {ready && editor}
+    {ready && script && <ShootingScope scenes={script.scenes} order={shootingOrder} change={setShootingOrder} />}
     {ready && script && <ShootingObjects chapterId={chapter.id} basisVersion={chapter.basis_version}
       script={script} plan={plan} busy={busy} add={addObject} />}
     {script && <>
@@ -127,4 +129,34 @@ export function ShootingPreparation({ chapter, close, edit, initial, onSaved }: 
       </section>)}
     </>}
   </Modal>
+}
+
+function ShootingScope({ scenes, order, change }: {
+  scenes: PlanRead['structured_script']['scenes']; order: string[]; change: (order: string[]) => void
+}) {
+  const t = useUiText()
+  const numbers = new Map(scenes.map((scene, index) => [scene.id, index + 1]))
+  const move = (id: string, rank: number) => {
+    const next = order.filter(value => value !== id)
+    next.splice(rank - 1, 0, id)
+    change(next)
+  }
+  return <section aria-label={t('方案范围')} style={{ marginBottom: 16 }}>
+    <strong>{t('方案范围')} · {order.length} / {scenes.length}</strong>
+    <p>{t('计划拍摄顺序')} · <bdi>{order.map(id => numbers.get(id)).join(' → ') || t('未选择场次')}</bdi></p>
+    {scenes.map(({ id, heading, title }, index) => {
+      const count = index + 1
+      const rank = order.indexOf(id) + 1
+      return <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 40 }}>
+        <Checkbox checked={!!rank} aria-label={t('纳入第 {{count}} 场', { count })}
+          onChange={({ target }) => change(target.checked ? [...order, id] : order.filter(value => value !== id))}>
+          {t('第 {{count}} 场', { count })} {[heading, title].filter(Boolean).join(' · ')}
+        </Checkbox>
+        {!!rank && <select aria-label={t('第 {{count}} 场拍摄顺序', { count })} value={rank}
+          style={{ marginInlineStart: 'auto', minHeight: 32 }} onChange={event => move(id, Number(event.target.value))}>
+          {order.map((_, n) => <option key={n} value={n + 1}>{t('第 {{count}} 位', { count: n + 1 })}</option>)}
+        </select>}
+      </div>
+    })}
+  </section>
 }

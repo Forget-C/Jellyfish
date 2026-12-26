@@ -12,4 +12,5 @@ export type PlanRead = {
     basis_version: string;
     structured_script: AdoptedScript;
     production_objects?: Array<ProductionObject>;
+    shooting_order: Array<string>;
 };

@@ -17,6 +17,12 @@ def enumerate_objects(script: AdoptedScript, additions: list[dict] | None = None
             entries[identifier] = ProductionObject(id=identifier, source=source, source_id=key, name=name.strip(), uses=[])
         entries[identifier].uses.append(use)
 
+    def participant(member, at):
+        if member.object_id:
+            include("script", member.object_id, names[member.object_id], at)
+        else:
+            include("identity", member.identity_id, identities.get(member.identity_id, member.name), at)
+
     for scene in script.scenes:
         include("location", scene.id, scene.location, ProductionUse(scene_id=scene.id))
         members = {p.id: p for p in scene.participants}
@@ -31,12 +37,11 @@ def enumerate_objects(script: AdoptedScript, additions: list[dict] | None = None
                 detail = item.participation.get(pid)
                 if detail and detail.modes == ["mentioned"]:
                     continue
-                member = members[pid]
-                at = ProductionUse(scene_id=scene.id, item_id=item.id, participant_id=pid)
-                if member.object_id:
-                    include("script", member.object_id, names[member.object_id], at)
-                else:
-                    include("identity", member.identity_id, identities.get(member.identity_id, member.name), at)
+                participant(members[pid], ProductionUse(scene_id=scene.id, item_id=item.id, participant_id=pid))
+        referenced = {pid for item in scene.items for pid in item.participant_ids}
+        for member in scene.participants:
+            if member.position.strip() and member.id not in referenced:
+                participant(member, ProductionUse(scene_id=scene.id, participant_id=member.id))
 
     for row in additions or []:
         obj = ManualObject.model_validate(row)

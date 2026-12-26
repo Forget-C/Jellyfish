@@ -328,3 +328,11 @@ class ShootingPlan(Base, TimestampMixin):
     basis_version: Mapped[str] = mapped_column(String(64))
     structured_script: Mapped[dict] = mapped_column(JSON)
     manual_objects: Mapped[list[dict] | None] = mapped_column(JSON)
+    selected_scenes: Mapped[list[str] | None] = mapped_column("shooting_order", JSON)
+
+    @property
+    def shooting_order(self) -> list[str]:
+        """旧方案或尚未指定范围时，按所存剧本的原场序纳入所有有效场次。"""
+        if self.selected_scenes is None:
+            return [scene["id"] for scene in self.structured_script["scenes"]]
+        return self.selected_scenes

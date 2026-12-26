@@ -8,7 +8,11 @@ export type PlanSave = {
     name: string;
     basis_version: string;
     /**
-     * 首次创建传 0，改名传上次读取的修订
+     * 首次创建传 0，更新传上次读取的修订
      */
     revision: number;
+    /**
+     * 按计划拍摄顺序排列的场次 ID，省略保留原范围
+     */
+    shooting_order?: (Array<string> | null);
 };
