@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
-import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
+import { analyzeChapter, createChapter, enterUnderstanding } from './chapter-entry.mjs'
 import { singleEnv, lines, raw as source, events, claim, quote, outline } from './chapter-single-fixture.mjs'
 
 const large = process.argv.includes('--large')
@@ -47,10 +47,26 @@ if (review) {
   submission.readings = [{ ...quote(4), state: 'checked' }]
 }
 
-const handoff = process.argv.includes('--handoff')
-const suffix = handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
+const third = process.argv.includes('--third')
+const verifySource = process.argv.includes('--source')
+const items = process.argv.includes('--items')
+const question = '谁接住了眼镜？阿旧当时知道物主吗？'
+if (items) singleEnv.CANVAS_BROWSER_REVISION = JSON.stringify({ text: question, edited: {
+  IDENTITY_CLUES: [
+    { name: '眼镜', project: true, chapter_indices: [1], item_evidence: true },
+    { name: '眼镜', project: true, chapter_indices: [1], event: 3 },
+    { name: '眼镜', project: true, chapter_indices: [1], event: 5 },
+    { name: '阿旧', project: true, chapter_indices: [1], event: 6 },
+  ],
+  ANALYSIS: { identities: [{ name: '眼镜', unit: 1, excerpt: '眼镜', reason: '交接物件', attributes: { kind: 'object' } }] },
+} })
+const handoff = items || third || verifySource || process.argv.includes('--handoff')
+const identityOutline = process.argv.includes('--identity-outline')
+const projectOutline = process.argv.includes('--project-outline')
+const suffix = process.argv.includes('--replay') ? 454 : process.argv.includes('--collab-layouts') ? (process.argv.includes('--counter') ? 662 : 660) : process.argv.includes('--resolve') ? 436 : process.argv.includes('--counter') ? 435 : process.argv.includes('--receipts') ? 430 : process.argv.includes('--group') ? 428 : process.argv.includes('--relations') ? 426 : identityOutline ? 417 : items ? 407 : projectOutline ? 404 : third ? 401 : verifySource ? 202 : handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'chapter-single-', port: 35600 + suffix, apiPort: 38600 + suffix,
+  prefix: 'chapter-single-', port: process.argv.includes('--publication') ? 36258 : 35600 + suffix,
+  apiPort: process.argv.includes('--publication') ? 39258 : 38600 + suffix,
   env: { ...singleEnv,
     CANVAS_BROWSER_FACTS: JSON.stringify(submission),
     CANVAS_BROWSER_OUTLINE: JSON.stringify(review ? { summary: '工程师在车间外。', events: [1] } : outline) },
@@ -72,6 +88,14 @@ try {
   page.on('request', record)
   const url = origin + '/projects/canvas-project?tab=chapters'
   await enterUnderstanding({ page, url, index: 1, title: '车间', raw })
+  if (third) {
+    const number = page.getByLabel('章节序号', { exact: true })
+    await number.fill('0')
+    await page.getByRole('button', { name: '创建并继续' }).click()
+    await page.getByText(/章节序号请输入/).first().waitFor()
+    await number.fill('3')
+    assert.deepEqual((await send(studio + '/projects/canvas-project/story-identities')).items, [])
+  }
   const button = name => page.getByRole('button', { name, exact: true })
   const analyze = async (name, expected = 'succeeded') => {
     if (!await button(name).isVisible()) await button('分析设置').click()
@@ -220,6 +244,29 @@ try {
   assert.equal((await read(tasks)).items.length, 5)
   assert.deepEqual(writes, [...Array(5).fill('/api/v1/studio/chapters/drafts/analysis/tasks'), '/api/v1/studio/chapters'])
   assert.equal((await read(controls)).analysis_calls.length, retryOwner ? 7 : 6)
+  if (process.argv.includes('--group') || process.argv.includes('--publication')) {
+    const { checkGroup } = await import('./chapterGroup.browser.mjs')
+    await checkGroup({ device, origin, studio, read, chapter, ids })
+  }
+  if (process.argv.includes('--publication')) {
+    const { checkPublication } = await import('./chapterPublication.browser.mjs')
+    await checkPublication({ device, origin, studio, read, chapter })
+    assert.equal((await read(controls)).analysis_calls.length, 6)
+  }
+  if (process.argv.includes('--relations')) {
+    const { checkRelations } = await import('./chapterRelationSuggestions.browser.mjs')
+    await checkRelations({ device, origin, studio, read, chapter })
+  }
+  if (identityOutline) {
+    const { checkIdentityOutline } = await import('./identityOutline.browser.mjs')
+    await checkIdentityOutline({ device, origin, studio, read, chapter, analyze, page, url })
+  }
+  if (projectOutline) {
+    const { checkProjectOutline } = await import('./projectOutline.browser.mjs')
+    await checkProjectOutline({ device, origin, studio, read, chapter })
+    assert.equal((await read(tasks)).items.length, 5)
+    assert.equal((await read(controls)).analysis_calls.length, 6)
+  }
   if (handoff) {
     const path = studio + '/chapters/' + id
     const history = () => read(path + '/history')
@@ -249,6 +296,7 @@ try {
     await reopened.getByRole('button', { name: '故事理解', exact: true }).click()
     const get = storyboardRequests(reopened, controls).send
     const latest = await get(path)
+
     const records = await get(path + '/history')
     assert.equal(records.length, 3)
     assert.deepEqual(records[2], original[0])
@@ -262,7 +310,118 @@ try {
     assert.equal(latest.summary, chapter.summary)
     assert.equal(latest.raw_text, raw)
     assert.equal((await get(controls)).analysis_calls.length, 6)
-    assert.ok(writes.slice(6).every(route => route === new URL(path).pathname || route.endsWith('/identity-preview')))
+    const chapterPath = new URL(path).pathname
+    const savedRoutes = writes.slice(6).filter(route => route !== chapterPath + '/identity-preview')
+    assert.deepEqual(savedRoutes, [
+      chapterPath + '/source-preview', chapterPath,
+      chapterPath + '/source-preview', chapterPath,
+    ])
+    if (third) {
+      assert.equal(latest.index, 3)
+      assert.equal(latest.project_id, 'canvas-project')
+      assert.equal((await get(studio + '/chapters?project_id=canvas-project')).items.length, 1)
+      assert.deepEqual((await get(studio + '/projects/canvas-project/story-identities')).items, [])
+      const project_id = crypto.randomUUID()
+      await get(studio + '/projects', { id: project_id, name: '旧项目', style: '真人都市' })
+      await assert.rejects(get(path, { project_id, title: '无效移动' }, 'PATCH'), /422.*章节不能更换项目/)
+      assert.deepEqual(await get(path), latest)
+      const restored = await get(path, { restore_record_id: records[2].id }, 'PATCH')
+      assert.equal(restored.project_id, 'canvas-project')
+      assert.equal(restored.index, 3)
+      assert.deepEqual(restored.understanding, records[2].understanding)
+
+      const old = await get(studio + '/chapters', { id: crypto.randomUUID(), project_id, index: 1,
+        title: '灯下', raw_text: '灯下站着工程师。', condensed_text: '工程师站着。', summary: '旧摘要' })
+      await get(studio + '/entities/character', { id: crypto.randomUUID(), project_id, name: '工程师' })
+      const snapshot = async () => Promise.all([
+        '/chapters/' + old.id, '/chapters/' + old.id + '/history', '/entities/character?project_id=' + project_id,
+        '/projects/' + project_id + '/story-identities',
+      ].map(route => get(studio + route)))
+      const before = await snapshot()
+      assert.equal(before[0].summary, '旧摘要')
+      assert.ok(!before[0].understanding?.outline)
+      assert.equal(before[2].items.length, 1)
+      assert.deepEqual(before[3].items, [])
+      const legacy = await device()
+      await legacy.goto(origin + '/projects/' + project_id + '?tab=chapters')
+      await legacy.getByRole('button', { name: /灯下 · 编辑章节/ }).click()
+      await legacy.getByRole('button', { name: '故事理解', exact: true }).click()
+      assert.equal(await legacy.getByLabel('章节原文', { exact: true }).inputValue(), old.raw_text)
+      assert.equal(await legacy.getByLabel('章节序号', { exact: true }).count(), 0)
+      assert.equal(await legacy.getByRole('button', { name: /更换项目|移动到项目/ }).count(), 0)
+      assert.deepEqual(await snapshot(), before)
+      assert.equal((await get(tasks)).items.length, 5)
+      assert.equal((await get(controls)).analysis_calls.length, 6)
+    }
+    const other = (items || verifySource) && await device()
+    const next = other && await enterUnderstanding({ page: other, url, index: 2, title: '次日', raw: question })
+    if (items) {
+      await reopened.getByLabel('章节原文', { exact: true }).fill(raw.replace(lines[4], '阿旧听清了。'))
+      await other.getByRole('button', { name: '故事身份', exact: true }).click()
+      await analyzeChapter(other, { id: next.id, api, send: get }, '仅全文身份')
+      const { analysis_calls, identity_feedback } = await get(controls)
+      assert.ok(!/工程师|误以为|没有听见/.test(analysis_calls.at(-2)))
+      const [delivery, owner] = identity_feedback.results[0].project.items
+      assert.equal(delivery.revision, records[0].id)
+      assert.deepEqual(delivery.transfer, { ended: ids.林渡, started: ids.阿旧, item: ids.眼镜 })
+      assert.equal(delivery.outcome.excerpt, '阿旧接住了')
+      assert.deepEqual([owner.code, owner.source, owner.target, owner.excerpt], ['owns', ids.工程师, ids.眼镜, lines[1]])
+      assert.equal(identity_feedback.results[0].project.items.length, 2)
+      const [, mistake, speech, hearing] = identity_feedback.results.map(row => row.project)
+      assert.equal(mistake.revision, records[0].id)
+      assert.equal(mistake.source.cognition.stance, '误认')
+      assert.equal(mistake.source.cognition.excerpt, '这副眼镜属于林渡')
+      assert.equal(mistake.source.cognition.truth, false)
+      assert.equal(speech.source.statement.excerpt, '眼镜属于工程师')
+      assert.ok(!JSON.stringify(identity_feedback).includes('听清了'))
+      assert.ok(!speech.source.reception && !speech.source.cognition)
+      if (review) {
+        assert.ok(!speech.source.participants.some(row => row.name === '眼镜'))
+        assert.equal(hearing.status, '范围内无匹配')
+        assert.ok(!hearing.source)
+      } else {
+        assert.equal(hearing.source.action, '没有听见')
+        assert.ok(!hearing.source.reception && !hearing.source.cognition)
+      }
+      assert.deepEqual(await history(), records)
+      assert.deepEqual((await get(studio + '/projects/canvas-project/story-identities')).items, [])
+    }
+    if (verifySource) {
+      const lookup = studio + '/chapters/saved-source?project_id=canvas-project&chapter_index=1&event='
+      const fact = await get(lookup + '2')
+      assert.equal(fact.revision, records[0].id)
+      assert.equal(fact.action, '递给')
+      assert.equal(fact.story_time, '待定')
+      assert.equal(fact.layer, '现实')
+      assert.equal(fact.sources[0].excerpt, lines[1])
+      assert.ok(fact.participants.some(p => p.name === '阿旧' && p.role === '接收方'))
+      assert.ok(!JSON.stringify(fact).includes(lines[0]))
+      assert.equal((await get(lookup + '6')).status, review ? '无匹配' : '可用')
+      assert.equal((await get(lookup + '99')).status, '无匹配')
+      console.log('正式事件', fact.revision, fact.action)
+      const project = await device()
+      await project.goto(url.replace('tab=chapters', 'tab=story'))
+      for (const view of [other, project]) {
+        await view.getByRole('button', { name: '查证章节出处' }).click({ timeout: 8000 })
+        const dialog = view.getByRole('dialog', { name: '查证章节出处' })
+        await dialog.getByLabel('章节序号').fill('1')
+        await dialog.getByLabel('事件序号').fill('2')
+        await dialog.getByRole('button', { name: '读取正式依据' }).click()
+        await dialog.getByText(lines[1], { exact: true }).waitFor()
+        await dialog.getByText(/阿旧.*接收方/).waitFor()
+      }
+      const edit = { raw_text: raw.replace(lines[4], '阿旧听清了。') }
+      assert.deepEqual((await get(path + '/source-preview', edit)).items, [])
+      await get(path, edit, 'PATCH')
+      const retired = await get(lookup + '6')
+      assert.notEqual(retired.status, '可用')
+      assert.ok(!JSON.stringify(retired).includes(lines[4]))
+      assert.equal((await get(lookup + '2')).action, '递给')
+      await get(controls, { subject: ['default', 'admin'], denied_projects: ['canvas-project'] })
+      const denied = await project.request.get(lookup + '2')
+      assert.equal(denied.status(), 403)
+      assert.ok(!(await denied.text()).includes(lines[1]))
+    }
     console.log('交接', id, latest.basis_version, records.map(row => [row.id, row.saved_at]))
   }
   if (compare) {

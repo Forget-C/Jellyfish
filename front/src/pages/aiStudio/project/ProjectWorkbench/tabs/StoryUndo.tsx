@@ -105,7 +105,7 @@ export function StoryUndo({ projectId, disabled, refresh }: {
         {receipt ? <Alert type="success" message={t('已撤销') + ' ' + receipt.selected.length + t(' 项，保留 ') + receipt.retained.length + t(' 项')}
           description={receipt.request_id} /> : plan ? <>
           <b>{plan.title}</b>
-          <Alert type="warning" message={t('只恢复选中项。提交后未选项保留现状，本次操作不再提供撤销。章节和制作结果不变。')} />
+          <Alert type="warning" message={t('只恢复选中项。提交后未选项保留现状，本次操作不再提供撤销。关联变更会追加章史，原文和制作结果不变。')} />
           <StoryReviewItems items={plan.items}
             summary={t('恢复 {{restore}} 项，保留 {{keep}} 项', { restore: selected.length, keep: plan.items.length - selected.length })}
             title={item => String(item.identities[0]?.attributes.display_name ?? item.originals[0]?.scope ?? item.id)}>

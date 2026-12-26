@@ -14,6 +14,7 @@ from app.schemas.studio.story_relations import DirectQuery, RelationSetting, Sto
 from app.services.studio.story_splits import ownership_state
 from app.services.studio.story_relations import migrate_relation
 from app.services.studio.relation_query import matching
+from app.services.studio import story_chapter_links
 from app.services.studio.story_change_log import fingerprint, record, replay
 from app.services.studio.story_evidence import report, review_fact
 
@@ -46,6 +47,9 @@ async def preview(graph, pair):
     same = {item.id: shared[_key(item)] for item in right.facts if _key(item) in shared}
     plan = MergePreview(same_facts=same, readings={}, keep=left, absorb=right, previous=list(previous), evidence=evidence,
                         conflicts=conflicts, blockers=[], relations=[], duplicates={}, endpoints={})
+    plan.chapters = await story_chapter_links.links(graph, {left.id, right.id, *(p.id for p in plan.previous)})
+    if len({row.index for row in plan.chapters}) < len(plan.chapters):
+        plan.blockers.append("同章存在独立身份，请先核对章内关联，不能借项目合并绕过区分")
     await _edges(graph, plan)
     catalog = relations()
     plan.readings = {edge.semantic: catalog[edge.semantic].forward for edge in plan.relations}
@@ -229,6 +233,8 @@ async def commit(graph, command):
     receipt = MergeReceipt(request_id=command.request_id, result=result, absorbed=plan.absorb,
                            relations=_move_edges(graph, plan, copies), duplicates={**duplicates, **plan.duplicates},
                            endpoints=plan.endpoints)
-    restore.update(copies=copies, ownership=await ownership_state(graph, [result]))
+    moved = await story_chapter_links.migrate(graph, plan.chapters, {r.id: result.id for r in plan.chapters},
+                                      {result.id: result}, duplicates)
+    restore.update(moved=moved, copies=copies, ownership=await ownership_state(graph, [result]))
     await record(graph, "merge", command, receipt, restore)
     return receipt

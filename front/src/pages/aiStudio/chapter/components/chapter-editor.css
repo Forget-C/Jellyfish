@@ -370,3 +370,5 @@
   text-align: start;
   padding: 3px 6px;
 }
+
+.chapter-editor-drawer .chapter-editor-number { flex: 0 1 116px; }

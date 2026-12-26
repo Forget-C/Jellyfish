@@ -33,10 +33,18 @@ export function StoryRemoval({ current, disabled, saved }: {
     } catch (reason) { setError(apiErrorMessage(reason)) }
     finally { setBusy(false) }
   }
-  async function commit() {
+  async function commit(unlink: boolean) {
     if (!plan?.basis) return
     setBusy(true)
     try {
+      if (unlink) {
+        const { data } = await api.unlinkIdentityChapters({
+          projectId, requestBody: { ...target, request_id: requestId, basis: plan.basis },
+        })
+        if (data?.change_id !== requestId) throw new Error(t('未收到保存回执'))
+        setOpen(false)
+        return
+      }
       const { data } = await api.commitIdentityRemoval({
         projectId, requestBody: { ...target, request_id: requestId, basis: plan.basis },
       })
@@ -59,14 +67,23 @@ export function StoryRemoval({ current, disabled, saved }: {
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }}
       footer={<>
         <Button disabled={busy || uncertain} onClick={() => setOpen(false)}>{t('取消移除')}</Button>
+        {!!plan?.chapters?.length && <Button danger loading={busy} onClick={() => void commit(true)}>
+          {t(uncertain ? '重试解除' : '解除全部章节关联')}
+        </Button>}
         <Button type="primary" aria-label={actionLabel} aria-busy={busy} danger={!!plan} disabled={!!plan?.blockers.length} loading={busy}
-          onClick={plan ? commit : preview}>{actionLabel}</Button>
+          onClick={plan ? () => void commit(false) : preview}>{actionLabel}</Button>
       </>}>
       {error && <Alert type="error" message={error} />}
       {plan && <div className="story-search">
         <strong>{plan.identity.attributes.display_name} · {plan.identity.id}</strong>
         <Alert type="warning" message={t('移除身份不能撤销。此身份将退出候选，保留原编号、依据和人工决定。章节、文件、制作资产和拍摄成果不变。')} />
         {plan.blockers.map(reason => <Alert type="error" key={reason} message={t(reason)} />)}
+        {!!plan.chapters?.length && <>
+          <small>{t('解除后保留身份和章稿，撤回这些章节提供的相关依据。移除身份需另行确认。')}</small>
+          {plan.chapters.map(link => <small key={link.id}>
+            {t('第')} {link.index} {t('章')} · {link.target} · {link.roles.join('、')}
+          </small>)}
+        </>}
         {!plan.blockers.length && <small>{t('未发现需解除或改派的引用')}</small>}
         {plan.previous.map(item => <small key={item.id}>{t('合入身份')} · {item.attributes.display_name} · {item.id}</small>)}
         {plan.identity.roles?.map(role => <small key={role.id}>{role.name} · {role.stage} · {role.evidence}</small>)}

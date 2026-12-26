@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
+from app.schemas.studio.chapter_sources import DeletionChoice
 from app.schemas.source_explanations import chapter_basis_version
 from app.schemas.source_explanations import ReferenceEvidence, SourceClassification, SourceExplanation, SourceIdentity
 
@@ -150,7 +151,8 @@ class RoleChanges(BaseModel):
     edits: dict[str, list[RoleEdit]]
     reassignment: str | None = Field(None, min_length=1, max_length=64, description="原故事角色编号。edits 指定拆分结果、同身份合并目标或原编号的新归属。")
     project_matches: dict[str, UUID] | None = Field(None, min_length=1, max_length=10,
-        description="已保存章节另行记录的身份对应，按选择键指定项目身份，不更新项目。")
+        description="按身份选择键指定项目身份，或单独按章内角色选择键指定该身份下的项目故事角色。仅保存章节对应。")
+    correct_from: UUID | None = Field(None, description="单章改派时明确指定原项目身份。保存时重核新旧目标和本章出处。")
     retain_in_chapter: bool = Field(False, description="阻止所选判断按相同依据入图或追加出处。")
     review: CounterevidenceReview | None = None
     reviews: list[CounterevidenceReview] | None = Field(None, min_length=1, description="逐处反证决定，不能与单项 review 混用。")
@@ -220,6 +222,7 @@ class ChapterUpdate(BaseModel):
 class ChapterSave(ChapterUpdate):
     """正式保存必须核对编辑时读取的完整基线，预览仍可省略。"""
     expected_basis_version: str = Field(..., min_length=1)
+    source_choice: DeletionChoice | None = None
     undo_fact_task_id: str | None = Field(None, min_length=1, max_length=64,
                                           description="单独撤销最近一次未保存的剧情事实分析，仍待正式保存。")
 
@@ -231,6 +234,7 @@ class ChapterRead(ChapterBase):
     draft_instance_id: str | None = Field(None, description="区分同号重建章节的本机暂存范围")
     understanding: dict | None = None
     understanding_unsaved: bool = False
+    outline_needs_review: bool = Field(False, description="正式章节大纲概述的依据已失效")
     summary_from_outline: bool = Field(False, description="摘要来自正式保存的章节大纲")
     manual_decisions: list[dict] = Field(default_factory=list)
 

@@ -585,8 +585,12 @@ class TaskWorker:
     async def _stop_chapter_budget(self, task_id, reason):
         """保留最近一次已提交的阶段成果，追加执行前不开放交付。"""
         async with self.sessions.begin() as db:
-            task = await db.get(Task, task_id, with_for_update=True)
             budget = active_budget.get()
+            if budget.is_chapter_batch:
+                # 批次没有交互追加，统一交给终态事务按项目、批次首章、本章顺序加锁。
+                await TaskService(db).finish(task_id, error_code='chapter_budget_exhausted', error=reason)
+                return
+            task = await db.get(Task, task_id, with_for_update=True)
             if (budget.source_agent and budget.interactive and reason == budget.time_error
                     and (task.storyboard_interaction or {}).get('request_state') != 'pending'):
                 scope = 'operation' if reason.startswith('操作总预算') else 'task'

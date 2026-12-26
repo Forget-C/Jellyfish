@@ -7,7 +7,8 @@ from uuid import UUID, uuid5
 from fastapi import HTTPException
 from sqlalchemy import or_, select
 
-from app.models.story_evidence import StoryPending, StorySourceChange
+from app.models.studio_projects import ChapterHistory
+from app.models.story_evidence import StoryChapterSource, StoryPending, StorySourceChange
 from app.models import StoryEvidence, StoryReview, StoryDecision, StoryRelationDecision
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceFact, EvidenceGroup, EvidenceReport, EvidenceWrite, Subject, ReviewReceipt, ReviewWrite, SourceReceipt, SourceWrite
 from app.schemas.studio.story_identities import StoryFact
@@ -56,6 +57,14 @@ async def _facts(graph, kind, subject_id):
         EvidenceGroup(stance="support", sources=[DecisionRef(kind=kind, request_id=key)
                                                    for key in [fact.decision_id, *fact.sources]])
     ]) for fact in facts]
+    # 章内新建时同一决定产生多个值。每个值的原句和撤回独立，不能把创建决定再算一次。
+    chapter_facts = {item.id for item in result if item.origin == "chapter"}
+    if chapter_facts:
+        linked = set(await graph.db.scalars(select(StoryChapterSource.request_id).where(
+            StoryChapterSource.project_id == graph.project_id, StoryChapterSource.request_id.in_(chapter_facts))))
+        for item in result:
+            if item.id in linked:
+                item.groups[0].sources = [DecisionRef(kind="chapter", request_id=item.id)]
     if kind == "relation":
         for item in result:
             item.groups.extend(EvidenceGroup(stance="support", sources=[DecisionRef(kind=kind, request_id=source)])
@@ -94,7 +103,13 @@ async def read_evidence(graph: _ProjectReader, kind: Subject, subject_id: UUID) 
         StoryEvidence.fact_id.in_(by_id.keys()),
     ).order_by(StoryEvidence.request_id))
     for row in rows:
-        by_id[row.fact_id].groups.append(EvidenceGroup.model_validate(row.receipt))
+        fact = by_id[row.fact_id]
+        group = EvidenceGroup.model_validate(row.receipt)
+        # 共同采用时，首份决定只是合读组的一个成员，不能再单独支撑该事实。
+        if any(ref.kind == "chapter" for ref in group.sources) and group.sources[0] in fact.groups[0].sources:
+            fact.groups[0].sources.extend(group.sources[1:])
+        else:
+            fact.groups.append(group)
     changes = await graph.db.scalars(select(StorySourceChange.receipt).where(
         StorySourceChange.project_id == graph.project_id, StorySourceChange.fact_id.in_(by_id),
     ).order_by(StorySourceChange.sequence))
@@ -149,6 +164,11 @@ async def attach(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID, chan
     used = {source for group in fact.groups for source in group.sources}
     if used.intersection(change.sources):
         raise HTTPException(409, "同一事实已引用该决定，不能重复计证")
+    # 章源决定只能通过原始章节核对，直接复用其回执会绕过章内授权和出处撤回。
+    ids = [str(ref.request_id) for ref in change.sources]
+    if ids and await graph.db.scalar(select(StoryChapterSource.request_id).where(
+            StoryChapterSource.project_id == graph.project_id, StoryChapterSource.request_id.in_(ids))):
+        raise HTTPException(409, "请从章节建议核对原始出处")
     await _decisions(graph, change.sources)
     graph.db.add(StoryEvidence(project_id=graph.project_id, request_id=str(change.request_id),
                                subject_id=str(subject_id), kind=kind, fact_id=str(change.fact_id), receipt=payload))
@@ -157,6 +177,13 @@ async def attach(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID, chan
     await index_pending(graph, kind, subject_id, fact)
     await graph.db.flush()
     return change
+
+
+def active_exclusion(fact: EvidenceFact) -> ReviewReceipt | None:
+    """明确区分及撤销区分不改变本条事实的排除决定。"""
+    last = next((item for item in reversed(fact.reviews)
+                 if not item.peer_id and item.action in ("exclude", "revoke", "revise")), None)
+    return last if last and last.action == "exclude" else None
 
 
 async def review_fact(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID, change: ReviewWrite) -> ReviewReceipt:
@@ -190,12 +217,14 @@ async def review_fact(graph: ProjectStoryGraph, kind: Subject, subject_id: UUID,
         raise HTTPException(422, "分期需明确不同的适用条件")
     if change.action in ("conflict", "exclude") and change.scope != fact.scope:
         raise HTTPException(422, "请核对同一适用范围，其他阶段可选择分期")
-    last = next((item.action for item in reversed(fact.reviews)
-                 if not item.peer_id and item.action in ("exclude", "revoke", "revise")), None)
-    if last == "exclude" and change.action in ("phase", "independent"):
+    if active_exclusion(fact) and change.action in ("phase", "independent"):
         raise HTTPException(409, "已明确排除，请先修订或撤销排除决定")
+    # 反证期间改判或另定分期，撤回反证时也不能把旧范围当成新决定。
+    chapter_conflict = any(group.stance == "against" and any(ref.kind == "chapter" for ref in group.sources)
+                           and not set(fact.withdrawn).intersection(group.sources) for group in fact.groups)
     blocked = fact.blocked
-    if change.action in ("conflict", "exclude"):
+    if change.action in ("conflict", "exclude") or (
+            chapter_conflict and change.action in ("revise", "phase", "independent", "defer")):
         blocked = True
     elif not change.peer_id and change.action in ("independent", "revise", "phase", "revoke"):
         blocked = False
@@ -221,9 +250,10 @@ def assess_groups(fact):
     withdrawn = set(fact.withdrawn)
     complete = {group.stance for group in fact.groups if not withdrawn.intersection(group.sources)}
     fact.pending = complete != {"support"}
+    fact.validity = "pending" if fact.pending else "valid"
 
 
-async def change_source(graph, kind, subject_id, change: SourceWrite) -> SourceReceipt:
+async def change_source(graph, kind, subject_id, change: SourceWrite, *, chapter_save=False) -> SourceReceipt:
     """Keep replay immutable and never transfer a restoration to another assertion."""
     await graph.project(lock=True)
     previous = await graph.db.get(StorySourceChange, (graph.project_id, str(change.request_id)))
@@ -239,8 +269,16 @@ async def change_source(graph, kind, subject_id, change: SourceWrite) -> SourceR
         raise HTTPException(409, "事实或出处已变化，请重新查证")
     if not any(change.source in group.sources for group in fact.groups):
         raise HTTPException(422, "本项事实未引用该出处")
+    if not chapter_save and change.source.kind == 'chapter' and any(
+            group.stance == 'against' and change.source in group.sources for group in fact.groups):
+        raise HTTPException(409, '请先核实原章的反证，不能单独撤回')
     if (change.source in fact.withdrawn) == change.withdrawn:
         raise HTTPException(409, "出处状态已变化，请重新查证")
+    if not change.withdrawn:
+        source = await graph.db.get(StoryChapterSource, (graph.project_id, str(change.source.request_id)))
+        if source and source.history_id != await graph.db.scalar(select(ChapterHistory.id).where(
+                ChapterHistory.chapter_id == source.chapter_id).order_by(ChapterHistory.id.desc()).limit(1)):
+            raise HTTPException(409, "原章依据已变化，请从当前章稿重新核实")
     apply_source(fact, change)
     assess_groups(fact)
     receipt = SourceReceipt(**change.model_dump(), kind=kind, subject_id=subject_id,

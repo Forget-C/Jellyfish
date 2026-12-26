@@ -1,3 +1,4 @@
+import { ChapterSourceLink } from '../../../chapter/components/ChapterSourceLink'
 import { actions, StoryReview } from './StoryReview'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Input } from 'antd'
@@ -11,8 +12,8 @@ import { useWorkspaceDraft } from '../../../directing/WorkspaceDrafts'
 import { AliasContext } from './StoryAliases'
 import { statements, type Definitions } from './StoryAttributes'
 
-const fields: Record<string, string> = {
-  share: '已知份额', name: '联系名称', role: '双方作用', source_role: '起点作用', target_role: '终点作用',
+export const fields: Record<string, string> = {
+  aliases: '称谓', share: '已知份额', name: '联系名称', role: '双方作用', source_role: '起点作用', target_role: '终点作用',
   position: '职务', start_year: '剧情开始年', end_year: '剧情结束年', condition: '叙事条件',
   identity: '身份成立', display_name: '显示名称', kind: '类型', semantic: '关系', term: '原始称呼', kinship_type: '亲属细节', scope: '适用范围',
 }
@@ -23,7 +24,7 @@ const draft = (fact_id: string): EvidenceWrite => ({
 
 /** Only saved values can receive evidence. Unsaved editor fields never change the target. */
 export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [], initialFact, reviewed }: {
-  initialFact?: string; subject: StoryIdentity | StoryRelation; definitions?: Definitions; roles?: Record<string, string[]>; peers?: StoryIdentity[]; reviewed?: () => void
+  initialFact?: string; subject: StoryIdentity | (Pick<StoryRelation, 'project_id' | 'id'> & { revision?: number }); definitions?: Definitions; roles?: Record<string, string[]>; peers?: StoryIdentity[]; reviewed?: () => void
 }) {
   const t = useUiText()
   const kind = 'facts' in subject ? 'identity' : 'relation'
@@ -32,6 +33,7 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
   const [opened, setOpened] = useState(!!initialFact)
   const [report, setReport] = useState<EvidenceReport>()
   const [change, setChange] = useState(() => draft(initialFact ?? ''))
+  const [unavailable, setUnavailable] = useState<string>()
   const [sourceReceipt, setSourceReceipt] = useState('')
   const [saved, setSaved] = useState('')
   const [error, setError] = useState('')
@@ -100,7 +102,7 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
     : item.value ?? t('待定')
   const label = (item: StoryFact) => t(fields[item.field] ?? definitions[item.field]?.label ?? item.field)
   const status = (item: StoryFact & { pending?: boolean }) => [
-    item.origin === 'manual' ? t('人工设定') : item.origin,
+    item.origin === 'chapter' ? t('章节发现') : t('人工设定'),
     item.confirmation === 'confirmed' ? t('已确认') : item.confirmation,
     item.pending ? t('依据待复核') : item.validity === 'valid' ? t('依据有效') : item.validity,
     t(statements[item.statement ?? 'affirmed']),
@@ -130,12 +132,30 @@ export function StoryEvidence({ subject, definitions = {}, roles = {}, peers = [
           {group.sources.map(ref => {
             const original = report?.decisions.find(item => item.request_id === ref.request_id &&
               ('facts' in item ? 'identity' : 'relation') === ref.kind)
+            const citation = report?.citations?.[ref.request_id]
             const withdrawn = fact.withdrawn?.some(item => item.kind === ref.kind && item.request_id === ref.request_id)
             return <details key={ref.kind + ref.request_id}>
-              <summary className="story-source">{ref.request_id}{withdrawn && ' · ' + t('已撤回')}</summary>
-              <Button disabled={dirty || reviewing} onClick={() => void toggleSource(ref, !withdrawn)}>
-                {t(withdrawn ? '补回此项出处' : '撤回此项出处')}
-              </Button>
+              <summary className="story-source">{ref.kind === 'setting' && t('独立项目设定') + ' · '}{ref.request_id}{withdrawn && ' · ' + t('已撤回')}</summary>
+              {citation ? <p>{t('第')} {citation.chapter_index} {t('章')} · #{citation.start + 1}「{citation.sentence}」</p>
+                : (ref.request_id === unavailable || ref.kind === 'chapter' || (fact.origin === 'chapter' && ref.request_id === fact.decision_id)) && <p>{t('原章出处暂不可读')}</p>}
+              {citation && !withdrawn && <ChapterSourceLink chapterId={citation.chapter_id} projectId={subject.project_id}
+                onUnavailable={() => {
+                  setUnavailable(ref.request_id)
+                  setReport(current => current && { ...current, citations: {} })
+                  reload(n => n + 1)
+                }}
+                start={citation.start} excerpt={citation.excerpt} judgment={[label(fact), value(fact), fact.scope].filter(Boolean).join(' · ')}
+                verify={async () => {
+                  const { data } = await api.storyEvidence(target)
+                  const current = data?.citations?.[ref.request_id]
+                  return current?.chapter_id === citation.chapter_id && current.start === citation.start &&
+                    current.excerpt === citation.excerpt && current.sentence === citation.sentence
+                }} />}
+              {ref.kind === 'chapter' && group.stance === 'against'
+                ? <p>{t('原章反证随正式保存同步，请回原章核实。')}</p>
+                : <Button disabled={dirty || reviewing} onClick={() => void toggleSource(ref, !withdrawn)}>
+                  {t(withdrawn ? '补回此项出处' : '撤回此项出处')}
+                </Button>}
               {original && ('facts' in original ? original.facts.map(item =>
                 <div key={item.id}>{label(item)} · {value(item)}<AliasContext value={item.condition} /></div>)
                 : <div>{original.evidence} · {original.scope} · {original.term} · {original.kinship_type}</div>)}

@@ -1,9 +1,10 @@
 import { writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime } from './browser-runtime.mjs'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const restore = process.argv.includes('--restore')
 const { api, studio, origin, output, browser, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'jellyfish-analysis-', port: 16142, apiPort: 17142,
+  prefix: 'jellyfish-analysis-', port: restore ? 35934 : 16142, apiPort: restore ? 38934 : 17142,
   env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS_GATE: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: [
     { excerpt: '林渡走来，他坐下。', category: '剧情正文', keep: ['故事身份'],
       mentions: [{ excerpt: '林渡', kind: '姓名', name: '林渡' }],
@@ -114,8 +115,60 @@ async function lateAnalysis() {
   assert.equal((await (await page.request.get(api + '/test/runtime-controls')).json()).analysis_calls.length, 1)
 }
 
+async function lateAfterRestore() {
+  const page = await browser.newPage()
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const chapters = studio + '/chapters'
+  const draft_id = crypto.randomUUID()
+  const chapter_id = crypto.randomUUID()
+  const project_id = 'canvas-project'
+  const raw_text = '林渡走来，他坐下。？'
+  const chapter = { title: '停稿', raw_text, project_id }
+  const path = chapters + '/' + chapter_id
+  await send(chapters, { ...chapter, id: chapter_id, index: 1 })
+  const [original] = await send(path + '/history')
+  await send(path, { condensed_text: '暂时保留' }, 'PATCH')
+  const analyze = () => send(chapters + '/drafts/analysis/tasks', {
+    project_id, chapter_id, raw_text, draft_id, request_id: crypto.randomUUID(),
+  })
+  const { task_id } = await analyze()
+  const recover = { restore_record_id: original.id }
+  await assert.rejects(send(path, recover, 'PATCH'), /409/)
+  await writeFile(output + '/browser.ready', '')
+  const resultOf = task => send(api + '/api/v1/film/tasks/' + task + '/result')
+  const wait = async task => {
+    const deadline = Date.now() + 30000
+    while ((await resultOf(task)).status !== 'succeeded') {
+      assert.ok(Date.now() < deadline, '分析未完成')
+      await page.waitForTimeout(200)
+    }
+  }
+  await wait(task_id)
+  assert.equal((await send(controls)).analysis_calls.length, 1)
+  await send(path, recover, 'PATCH')
+  const restored = await send(path)
+  const history = await send(path + '/history')
+  assert.equal(history[0].restored_from, original.id)
+  const { id } = await send(chapters, { ...chapter, id: crypto.randomUUID(), index: 2 })
+  const next = await send(chapters + '/' + id)
+  const { result } = await resultOf(task_id)
+  const selected = { source_classifications: result.classifications, draft_analysis: { task_id, draft_id } }
+  await assert.rejects(send(chapters + '/' + next.id, selected, 'PATCH'), /409/)
+  assert.deepEqual(await send(chapters + '/' + next.id), next)
+  await assert.rejects(send(path, selected, 'PATCH'), /409/)
+  assert.deepEqual(await send(path), restored)
+  assert.deepEqual(await send(path + '/history'), history)
+  const fresh = await analyze()
+  await wait(fresh.task_id)
+  await send(path, { source_classifications: (await resultOf(fresh.task_id)).result.classifications,
+    draft_analysis: { task_id: fresh.task_id, draft_id } }, 'PATCH')
+  assert.ok((await send(path)).understanding.analyzed)
+}
+
 try {
-  await lateAnalysis()
+  if (restore) await lateAfterRestore()
+  else await lateAnalysis()
 } finally {
   await cleanup()
 }

@@ -9,18 +9,28 @@ import type { ApiResponse_ChapterCanvasBasis_ } from '../models/ApiResponse_Chap
 import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead_';
 import type { ApiResponse_ChapterRecord_ } from '../models/ApiResponse_ChapterRecord_';
 import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_CrossSceneOverview_';
+import type { ApiResponse_DeletionPreview_ } from '../models/ApiResponse_DeletionPreview_';
+import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
+import type { ApiResponse_dict_str__str__ } from '../models/ApiResponse_dict_str__str__';
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAccess_';
 import type { ApiResponse_ExtractionPreview_ } from '../models/ApiResponse_ExtractionPreview_';
 import type { ApiResponse_FactUse_ } from '../models/ApiResponse_FactUse_';
 import type { ApiResponse_IdentityImpact_ } from '../models/ApiResponse_IdentityImpact_';
+import type { ApiResponse_list_BatchChapter__ } from '../models/ApiResponse_list_BatchChapter__';
+import type { ApiResponse_list_ChapterImpact__ } from '../models/ApiResponse_list_ChapterImpact__';
 import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_list_ChapterRecord__';
+import type { ApiResponse_list_DependentProposal__ } from '../models/ApiResponse_list_DependentProposal__';
+import type { ApiResponse_list_IdentityProposal__ } from '../models/ApiResponse_list_IdentityProposal__';
+import type { ApiResponse_list_ProjectDifference__ } from '../models/ApiResponse_list_ProjectDifference__';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOptions_';
 import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models/ApiResponse_PaginatedData_ChapterCanvasSummary__';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
+import type { ApiResponse_PaginatedData_OutlineMatch__ } from '../models/ApiResponse_PaginatedData_OutlineMatch__';
+import type { ApiResponse_str_ } from '../models/ApiResponse_str_';
 import type { ApiResponse_SyncPreview_ } from '../models/ApiResponse_SyncPreview_';
 import type { ApiResponse_SyncReceipt_ } from '../models/ApiResponse_SyncReceipt_';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
@@ -29,6 +39,10 @@ import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiRes
 import type { ApiResponse_Union_ChapterRead__NoneType__ } from '../models/ApiResponse_Union_ChapterRead__NoneType__';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 import type { ApiResponse_Union_str__NoneType__ } from '../models/ApiResponse_Union_str__NoneType__';
+import type { ApiResponse_UpdateReceipt_ } from '../models/ApiResponse_UpdateReceipt_';
+import type { BatchControl } from '../models/BatchControl';
+import type { BatchRequest } from '../models/BatchRequest';
+import type { BatchRetry } from '../models/BatchRetry';
 import type { BatchVideoModel } from '../models/BatchVideoModel';
 import type { CandidateRevision } from '../models/CandidateRevision';
 import type { CandidateSave } from '../models/CandidateSave';
@@ -36,7 +50,9 @@ import type { CanvasRename } from '../models/CanvasRename';
 import type { ChapterCreate } from '../models/ChapterCreate';
 import type { ChapterSave } from '../models/ChapterSave';
 import type { ChapterUpdate } from '../models/ChapterUpdate';
+import type { CreateIdentity } from '../models/CreateIdentity';
 import type { CrossSceneAdoption } from '../models/CrossSceneAdoption';
+import type { DeletionChoice } from '../models/DeletionChoice';
 import type { DeliveryRequest } from '../models/DeliveryRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
 import type { DraftAnalysisRequest } from '../models/DraftAnalysisRequest';
@@ -45,13 +61,16 @@ import type { EditorCommand } from '../models/EditorCommand';
 import type { ExplanationSync } from '../models/ExplanationSync';
 import type { ExtractionSelection } from '../models/ExtractionSelection';
 import type { GenerationRequest } from '../models/GenerationRequest';
+import type { IdentityGroup } from '../models/IdentityGroup';
 import type { ObjectBatch } from '../models/ObjectBatch';
 import type { OrganizationRequest } from '../models/OrganizationRequest';
+import type { ProjectUpdates } from '../models/ProjectUpdates';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
 import type { SourceAnalysisRequest } from '../models/SourceAnalysisRequest';
 import type { StopGeneration } from '../models/StopGeneration';
 import type { StoryboardAnswer } from '../models/StoryboardAnswer';
 import type { StoryNameEdit } from '../models/StoryNameEdit';
+import type { SuggestionChoice } from '../models/SuggestionChoice';
 import type { SyncRequest } from '../models/SyncRequest';
 import type { TaskRetryRequest } from '../models/TaskRetryRequest';
 import type { TemporarySave } from '../models/TemporarySave';
@@ -97,6 +116,8 @@ export class StudioChaptersService {
     public static listChaptersApiV1StudioChaptersGet({
         projectId,
         q,
+        firstIndex,
+        lastIndex,
         order,
         isDesc = false,
         page = 1,
@@ -110,6 +131,14 @@ export class StudioChaptersService {
          * 关键字，过滤 title/summary
          */
         q?: (string | null),
+        /**
+         * 起始章，含本章
+         */
+        firstIndex?: (number | null),
+        /**
+         * 结束章，含本章
+         */
+        lastIndex?: (number | null),
         /**
          * 排序字段
          */
@@ -127,6 +156,8 @@ export class StudioChaptersService {
             query: {
                 'project_id': projectId,
                 'q': q,
+                'first_index': firstIndex,
+                'last_index': lastIndex,
                 'order': order,
                 'is_desc': isDesc,
                 'page': page,
@@ -219,6 +250,494 @@ export class StudioChaptersService {
             path: {
                 'chapter_id': chapterId,
                 'request_id': requestId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Project Suggestions
+     * 集中核对各章的正式项目建议。
+     * @returns ApiResponse_list_ProjectDifference__ Successful Response
+     * @throws ApiError
+     */
+    public static projectSuggestions({
+        projectId,
+    }: {
+        projectId: string,
+    }): CancelablePromise<ApiResponse_list_ProjectDifference__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/project-suggestions',
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Decide Suggestion
+     * 处理当前正式建议，仅在主动采用时写入项目事实。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static decideSuggestion({
+        chapterId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        projectId: string,
+        requestBody: SuggestionChoice,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/suggestion-decisions',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Identity Proposals
+     * 读取尚未关联的正式章内身份。
+     * @returns ApiResponse_list_IdentityProposal__ Successful Response
+     * @throws ApiError
+     */
+    public static identityProposals({
+        chapterId,
+    }: {
+        chapterId: string,
+    }): CancelablePromise<ApiResponse_list_IdentityProposal__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/identity-proposals',
+            path: {
+                'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Create Project Identity
+     * 主动选择正式章稿中的一人及其属性，新建并关联。
+     * @returns ApiResponse_str_ Successful Response
+     * @throws ApiError
+     */
+    public static createProjectIdentity({
+        chapterId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        projectId: string,
+        requestBody: CreateIdentity,
+    }): CancelablePromise<ApiResponse_str_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/identity-proposals',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Identity Dependencies
+     * 读取新身份可一并确认的角色与关系。
+     * @returns ApiResponse_list_DependentProposal__ Successful Response
+     * @throws ApiError
+     */
+    public static identityDependencies({
+        chapterId,
+    }: {
+        chapterId: string,
+    }): CancelablePromise<ApiResponse_list_DependentProposal__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/identity-group',
+            path: {
+                'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Create Identity Group
+     * 同一事务中确认所选身份、角色与关系。
+     * @returns ApiResponse_dict_str__str__ Successful Response
+     * @throws ApiError
+     */
+    public static createIdentityGroup({
+        chapterId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        projectId: string,
+        requestBody: IdentityGroup,
+    }): CancelablePromise<ApiResponse_dict_str__str__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/identity-group',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Publish Chapter Updates
+     * 按请求识别原提交，分别确认独立项与依赖组。
+     * @returns ApiResponse_UpdateReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static publishChapterUpdates({
+        chapterId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        projectId: string,
+        requestBody: ProjectUpdates,
+    }): CancelablePromise<ApiResponse_UpdateReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/project-updates',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Update Receipt
+     * 核实原提交及当前章史，不再次执行更新。
+     * @returns ApiResponse_UpdateReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterUpdateReceipt({
+        chapterId,
+        requestId,
+        projectId,
+    }: {
+        chapterId: string,
+        requestId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_UpdateReceipt_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/project-updates/{request_id}',
+            path: {
+                'chapter_id': chapterId,
+                'request_id': requestId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Project Differences
+     * 查阅已保存章节与当前项目资料的差异。
+     * @returns ApiResponse_list_ProjectDifference__ Successful Response
+     * @throws ApiError
+     */
+    public static chapterProjectDifferences({
+        chapterId,
+    }: {
+        chapterId: string,
+    }): CancelablePromise<ApiResponse_list_ProjectDifference__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/project-differences',
+            path: {
+                'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Draft Differences
+     * 用编辑稿试算项目差异，正式提交仍按保存成功的具体版本核对。
+     * @returns ApiResponse_list_ProjectDifference__ Successful Response
+     * @throws ApiError
+     */
+    public static chapterDraftDifferences({
+        chapterId,
+        requestBody,
+    }: {
+        chapterId: string,
+        requestBody: ChapterUpdate,
+    }): CancelablePromise<ApiResponse_list_ProjectDifference__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/draft-differences',
+            path: {
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Project Chapter Impacts
+     * 核对当前项目变化影响的正式章内判断，不启动更新。
+     * @returns ApiResponse_list_ChapterImpact__ Successful Response
+     * @throws ApiError
+     */
+    public static projectChapterImpacts({
+        projectId,
+    }: {
+        projectId: string,
+    }): CancelablePromise<ApiResponse_list_ChapterImpact__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/project-impacts',
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Start Chapter Batch
+     * 核对范围后一次受理本批任务。
+     * @returns ApiResponse_list_BatchChapter__ Successful Response
+     * @throws ApiError
+     */
+    public static startChapterBatch({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: BatchRequest,
+    }): CancelablePromise<ApiResponse_list_BatchChapter__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/analysis-batches',
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Read Chapter Batches
+     * 重开本人的多章核对进度。
+     * @returns ApiResponse_list_BatchChapter__ Successful Response
+     * @throws ApiError
+     */
+    public static readChapterBatches({
+        projectId,
+    }: {
+        projectId: string,
+    }): CancelablePromise<ApiResponse_list_BatchChapter__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/analysis-batches',
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Control Chapter Batch
+     * 停止或继续指定批次的全部或部分章节。
+     * @returns ApiResponse_list_BatchChapter__ Successful Response
+     * @throws ApiError
+     */
+    public static controlChapterBatch({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: BatchControl,
+    }): CancelablePromise<ApiResponse_list_BatchChapter__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/analysis-batches/control',
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Retry Chapter Batch
+     * 仅重试所选失败章仍未完成的核对。
+     * @returns ApiResponse_list_BatchChapter__ Successful Response
+     * @throws ApiError
+     */
+    public static retryChapterBatch({
+        projectId,
+        requestBody,
+    }: {
+        projectId: string,
+        requestBody: BatchRetry,
+    }): CancelablePromise<ApiResponse_list_BatchChapter__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/analysis-batches/retry',
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Identity Outline Chapters
+     * 按当前项目身份读取正式大纲中直接引用该身份的剧情。
+     * @returns ApiResponse_PaginatedData_OutlineMatch__ Successful Response
+     * @throws ApiError
+     */
+    public static identityOutlineChapters({
+        projectId,
+        identityId,
+        firstIndex,
+        lastIndex,
+        q,
+        page = 1,
+        pageSize = 10,
+    }: {
+        projectId: string,
+        identityId: string,
+        firstIndex?: (number | null),
+        lastIndex?: (number | null),
+        /**
+         * 章节标题或摘要
+         */
+        q?: (string | null),
+        page?: number,
+        pageSize?: number,
+    }): CancelablePromise<ApiResponse_PaginatedData_OutlineMatch__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/identity-outline',
+            query: {
+                'project_id': projectId,
+                'identity_id': identityId,
+                'first_index': firstIndex,
+                'last_index': lastIndex,
+                'q': q,
+                'page': page,
+                'page_size': pageSize,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Outline Changes
+     * 从项目大纲追查最新正式保存的事件与变化依据。
+     * @returns ApiResponse_dict_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterOutlineChanges({
+        chapterId,
+        projectId,
+    }: {
+        chapterId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_dict_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/outline-changes',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Saved Chapter Source
+     * 按项目章序和事件序号（均从一开始）查证最新正式保存的一项行动。
+     * @returns ApiResponse_FactUse_ Successful Response
+     * @throws ApiError
+     */
+    public static savedChapterSource({
+        projectId,
+        chapterIndex,
+        event,
+    }: {
+        projectId: string,
+        chapterIndex: number,
+        event: number,
+    }): CancelablePromise<ApiResponse_FactUse_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/saved-source',
+            query: {
+                'project_id': projectId,
+                'chapter_index': chapterIndex,
+                'event': event,
             },
             errors: {
                 422: `Validation Error`,
@@ -396,6 +915,80 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/identity-preview',
+            path: {
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Source Preview
+     * 只预览本次正式修改将失去最后支持的事实。
+     * @returns ApiResponse_DeletionPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterSourcePreview({
+        chapterId,
+        requestBody,
+    }: {
+        chapterId: string,
+        requestBody: ChapterUpdate,
+    }): CancelablePromise<ApiResponse_DeletionPreview_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/source-preview',
+            path: {
+                'chapter_id': chapterId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Chapter Deletion Preview
+     * 核对本章删除将影响的项目依据。
+     * @returns ApiResponse_DeletionPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static chapterDeletionPreview({
+        chapterId,
+    }: {
+        chapterId: string,
+    }): CancelablePromise<ApiResponse_DeletionPreview_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/deletion-preview',
+            path: {
+                'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Confirm Chapter Deletion
+     * 按当前预览确认删除，独立设定与其余出处撤回共同生效。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static confirmChapterDeletion({
+        chapterId,
+        requestBody,
+    }: {
+        chapterId: string,
+        requestBody: DeletionChoice,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/deletion',
             path: {
                 'chapter_id': chapterId,
             },

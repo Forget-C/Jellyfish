@@ -15,13 +15,16 @@ from app.api.tenant import get_tenant_db
 from app.api.workbench import workbench_db
 from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
-from app.services.studio.project_access import allows_chapter, allows_project, readable_projects, require_chapter, require_project
-from app.api.utils import apply_keyword_filter, apply_order, paginate
+from app.services.studio.project_access import allows_story, allows_chapter, allows_project, require_chapter, require_project
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
+from app.schemas.studio import chapter_batches
+from app.schemas.studio import chapter_sources
+from app.schemas.studio import chapter_updates
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
-from app.services.chapters import fact_use, history, storyboard_duplicates, storyboard_undo
+from app.services.chapters import analysis_batches, chapter_deletion, project_updates
+from app.services.chapters import fact_use, project_impacts, history, identity_group, identity_outline, new_project_identity, project_differences, storyboard_duplicates, storyboard_undo
 from app.services.common import (
     entity_not_found,
 )
@@ -34,8 +37,6 @@ from app.services.chapters import draft_analysis, storyboard_candidates, storybo
 from app.services.chapters import tasks as chapter_tasks, storyboard_identity, storyboard_note_extraction
 
 router = APIRouter()
-
-CHAPTER_ORDER_FIELDS = {"index", "title", "created_at", "updated_at", "status"}
 
 
 @router.post(
@@ -60,40 +61,17 @@ async def list_chapters(
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
     project_id: str | None = Query(None, description="按项目过滤"),
     q: str | None = Query(None, description="关键字，过滤 title/summary"),
+    first_index: int | None = Query(None, ge=1, description="起始章，含本章"),
+    last_index: int | None = Query(None, ge=1, description="结束章，含本章"),
     order: str | None = Query(None, description="排序字段"),
     is_desc: bool = Query(False, description="是否倒序"),
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
 ) -> ApiResponse[PaginatedData[ChapterRead]]:
-    stmt = select(Chapter)
     if project_id is not None:
-        project = await require_project(db, project_id, "read")
-        stmt = stmt.where(Chapter.project_id == project.id)
-    else:
-        stmt = stmt.where(Chapter.project_id.in_(await readable_projects(db)))
-    stmt = apply_keyword_filter(stmt, q=q, fields=[Chapter.title, Chapter.summary])
-    stmt = apply_order(
-        stmt,
-        model=Chapter,
-        order=order,
-        is_desc=is_desc,
-        allow_fields=CHAPTER_ORDER_FIELDS,
-        default="index",
-    )
-    items, total = await paginate(db, stmt=stmt, page=page, page_size=page_size)
-
-    chapter_ids = [c.id for c in items]
-    counts = await canvas_counts(db, chapter_ids)
-    sequence_count_by_chapter: dict[str, int] = {}
-    if chapter_ids:
-        count_stmt = (
-            select(Sequence.chapter_id, func.count(Sequence.id))
-            .where(Sequence.chapter_id.in_(chapter_ids), Sequence.is_current.is_(True))
-            .group_by(Sequence.chapter_id)
-        )
-        res = await db.execute(count_stmt)
-        sequence_count_by_chapter = {str(ch_id): int(cnt) for ch_id, cnt in res.all()}
-
+        await require_project(db, project_id, "read")
+    items, total, counts, sequence_count_by_chapter = await identity_outline.chapter_page(
+        db, project_id, q, first_index, last_index, order, is_desc, page, page_size)
     return paginated_response(
         [
             ChapterRead.model_validate(x).model_copy(update={
@@ -145,6 +123,224 @@ async def chapter_save_receipt(chapter_id: str, request_id: str,
     if result is not None:
         await require_chapter(db, chapter_id, "read")
     return success_response(result)
+
+
+@router.get("/project-suggestions", operation_id="project_suggestions")
+async def project_suggestions(
+    project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[chapter_updates.ProjectDifference]]:
+    """集中核对各章的正式项目建议。"""
+    await require_project(db, project_id, "read")
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await project_differences.project_suggestions(db, project_id))
+
+
+@router.post("/{chapter_id}/suggestion-decisions", operation_id="decide_suggestion")
+async def decide_suggestion(
+    chapter_id: str, project_id: str, choice: chapter_updates.SuggestionChoice,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None]:
+    """处理当前正式建议，仅在主动采用时写入项目事实。"""
+    chapter = await _update_scope(db, chapter_id, project_id, chapter_action="read", story_update=True)
+    await project_differences.decide(db, chapter, choice)
+    return success_response(None)
+
+
+@router.get("/{chapter_id}/identity-proposals", operation_id="identity_proposals")
+async def identity_proposals(
+    chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[chapter_updates.IdentityProposal]]:
+    """读取尚未关联的正式章内身份。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    if not await allows_story(db, chapter.project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await new_project_identity.proposals(db, chapter))
+
+
+@router.post("/{chapter_id}/identity-proposals", operation_id="create_project_identity")
+async def create_project_identity(
+    chapter_id: str, project_id: str, choice: chapter_updates.CreateIdentity,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[str]:
+    """主动选择正式章稿中的一人及其属性，新建并关联。"""
+    chapter = await _update_scope(db, chapter_id, project_id, chapter_action="update", story_update=True)
+    return success_response(await new_project_identity.create(db, chapter, choice))
+
+
+@router.get("/{chapter_id}/identity-group", operation_id="identity_dependencies")
+async def identity_dependencies(
+    chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[chapter_updates.DependentProposal]]:
+    """读取新身份可一并确认的角色与关系。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    if not await allows_story(db, chapter.project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await identity_group.dependencies(db, chapter))
+
+
+@router.post("/{chapter_id}/identity-group", operation_id="create_identity_group")
+async def create_identity_group(
+    chapter_id: str, project_id: str, choice: chapter_updates.IdentityGroup,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[dict[str, str]]:
+    """同一事务中确认所选身份、角色与关系。"""
+    chapter = await _update_scope(db, chapter_id, project_id, chapter_action="update", story_update=True)
+    return success_response(await identity_group.create(db, chapter, choice))
+
+
+async def _update_scope(db, chapter_id, project_id, *, chapter_action="read", story_update=False):
+    await require_project(db, project_id, "read", lock=True)
+    chapter = await require_chapter(db, chapter_id, chapter_action, lock=True)
+    if (chapter.project_id != project_id or not await allows_story(db, project_id, "read")
+            or (story_update and not await allows_story(db, project_id, "update"))):
+        raise HTTPException(403, "无权核对项目更新")
+    return chapter
+
+
+@router.post("/{chapter_id}/project-updates", operation_id="publish_chapter_updates")
+async def publish_chapter_updates(
+    chapter_id: str, project_id: str, body: chapter_updates.ProjectUpdates,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[chapter_updates.UpdateReceipt]:
+    """按请求识别原提交，分别确认独立项与依赖组。"""
+    chapter = await _update_scope(db, chapter_id, project_id, chapter_action="update", story_update=True)
+    return success_response(await project_updates.receipt(db, chapter, body.request_id, body))
+
+
+@router.get("/{chapter_id}/project-updates/{request_id}", operation_id="chapter_update_receipt")
+async def chapter_update_receipt(
+    chapter_id: str, project_id: str, request_id: UUID,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[chapter_updates.UpdateReceipt]:
+    """核实原提交及当前章史，不再次执行更新。"""
+    chapter = await _update_scope(db, chapter_id, project_id)
+    return success_response(await project_updates.receipt(db, chapter, request_id))
+
+
+@router.get("/{chapter_id}/project-differences", operation_id="chapter_project_differences")
+async def chapter_project_differences(
+    chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[chapter_updates.ProjectDifference]]:
+    """查阅已保存章节与当前项目资料的差异。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    if not await allows_story(db, chapter.project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await project_differences.differences(db, chapter))
+
+
+@router.post("/{chapter_id}/draft-differences", operation_id="chapter_draft_differences")
+async def chapter_draft_differences(
+    chapter_id: str, body: ChapterUpdate, access: StoryAccess = Depends(story_access),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[chapter_updates.ProjectDifference]]:
+    """用编辑稿试算项目差异，正式提交仍按保存成功的具体版本核对。"""
+    chapter = await require_chapter(db, chapter_id, "update")
+    if not await allows_chapter(db, chapter, "read") or not await allows_story(db, chapter.project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    draft = await history.proposed_content(db, chapter, body, access.readable_project)
+    return success_response(await project_differences.differences(db, chapter, draft=draft))
+
+
+@router.get("/project-impacts", operation_id="project_chapter_impacts")
+async def project_chapter_impacts(
+    project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[chapter_batches.ChapterImpact]]:
+    """核对当前项目变化影响的正式章内判断，不启动更新。"""
+    await require_project(db, project_id, "read")
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await project_impacts.chapter_impacts(db, project_id))
+
+
+@router.post("/analysis-batches", operation_id="start_chapter_batch", status_code=201)
+async def start_chapter_batch(
+    project_id: str, body: chapter_batches.BatchRequest, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[chapter_batches.BatchChapter]]:
+    """核对范围后一次受理本批任务。"""
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return created_response(await analysis_batches.start(db, project_id, body))
+
+
+@router.post("/analysis-batches/control", operation_id="control_chapter_batch")
+async def control_chapter_batch(
+    project_id: str, body: chapter_batches.BatchControl, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[chapter_batches.BatchChapter]]:
+    """停止或继续指定批次的全部或部分章节。"""
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await analysis_batches.control(db, project_id, body))
+
+
+@router.post("/analysis-batches/retry", operation_id="retry_chapter_batch")
+async def retry_chapter_batch(
+    project_id: str, body: chapter_batches.BatchRetry, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[chapter_batches.BatchChapter]]:
+    """仅重试所选失败章仍未完成的核对。"""
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await analysis_batches.retry(db, project_id, body))
+
+
+@router.get("/analysis-batches", operation_id="read_chapter_batches")
+async def read_chapter_batches(
+    project_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[chapter_batches.BatchChapter]]:
+    """重开本人的多章核对进度。"""
+    await require_project(db, project_id, "read")
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await analysis_batches.progress(db, project_id))
+
+
+@router.get("/identity-outline", operation_id="identity_outline_chapters")
+async def identity_outline_chapters(
+    project_id: str, identity_id: UUID,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+    first_index: int | None = Query(None, ge=1),
+    last_index: int | None = Query(None, ge=1),
+    q: str | None = Query(None, description="章节标题或摘要"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=20),
+) -> ApiResponse[PaginatedData[chapter_sources.OutlineMatch]]:
+    """按当前项目身份读取正式大纲中直接引用该身份的剧情。"""
+    await require_project(db, project_id, "read")
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    items, total = await identity_outline.filter_chapters(
+        db, project_id, identity_id, q, first_index, last_index, page, page_size)
+    return paginated_response(items, page=page, page_size=page_size, total=total)
+
+
+@router.get("/{chapter_id}/outline-changes", operation_id="chapter_outline_changes")
+async def chapter_outline_changes(
+    chapter_id: str, project_id: str,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[dict]:
+    """从项目大纲追查最新正式保存的事件与变化依据。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    if chapter.project_id != project_id or not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    return success_response(await fact_use.outline_changes(db, chapter))
+
+
+@router.get("/saved-source", operation_id="saved_chapter_source")
+async def saved_chapter_source(
+    project_id: str, chapter_index: int = Query(ge=1), event: int = Query(ge=1),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[fact_use.FactUse]:
+    """按项目章序和事件序号（均从一开始）查证最新正式保存的一项行动。"""
+    await require_project(db, project_id, "read")
+    if not await allows_story(db, project_id, "read"):
+        raise HTTPException(403, "无权读取故事资料")
+    chapter = await db.scalar(select(Chapter).where(
+        Chapter.project_id == project_id, Chapter.index == chapter_index))
+    if chapter is None or chapter.project_id != project_id:
+        return success_response(fact_use.FactUse(status="无匹配"))
+    if not await allows_chapter(db, chapter, "read"):
+        raise HTTPException(403, "无权读取章节原文")
+    return success_response(await fact_use.read_use(db, chapter, "saved", event - 1, "action", None))
 
 
 @router.get(
@@ -204,6 +400,17 @@ async def identity_preview(chapter_id: str, body: ChapterUpdate, db: TenantAsync
     return success_response(await history.preview_update(db, chapter_id, body, access.readable_project))
 
 
+@router.post("/{chapter_id}/source-preview", operation_id="chapter_source_preview")
+async def chapter_source_preview(
+    chapter_id: str, body: ChapterUpdate, access: StoryAccess = Depends(story_access),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[chapter_sources.DeletionPreview]:
+    """只预览本次正式修改将失去最后支持的事实。"""
+    chapter = await require_chapter(db, chapter_id, "update")
+    draft = await history.proposed_content(db, chapter, body, access.readable_project)
+    return success_response(await chapter_deletion.save_sources(db, chapter, draft))
+
+
 @router.patch(
     "/{chapter_id}",
     response_model=ApiResponse[ChapterRead],
@@ -217,6 +424,26 @@ async def update_chapter(
 ) -> ApiResponse[ChapterRead]:
     await require_chapter(db, chapter_id, "update", lock=True)
     return success_response(await history.update_chapter(db, chapter_id, body, access.readable_project))
+
+
+@router.get("/{chapter_id}/deletion-preview", operation_id="chapter_deletion_preview")
+async def chapter_deletion_preview(
+    chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[chapter_sources.DeletionPreview]:
+    """核对本章删除将影响的项目依据。"""
+    chapter = await require_chapter(db, chapter_id, "delete")
+    await require_chapter(db, chapter_id, "read")
+    return success_response(await chapter_deletion.preview(db, chapter))
+
+
+@router.post("/{chapter_id}/deletion", operation_id="confirm_chapter_deletion")
+async def confirm_chapter_deletion(
+    chapter_id: str, body: chapter_sources.DeletionChoice,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None]:
+    """按当前预览确认删除，独立设定与其余出处撤回共同生效。"""
+    await history.delete_chapter(db, chapter_id, body)
+    return empty_response()
 
 
 @router.delete(

@@ -46,7 +46,7 @@ class DecisionRef(BaseModel):
     """Request IDs are unique within a project and decision family."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    kind: Subject
+    kind: Literal["identity", "relation", "chapter", "setting"]
     request_id: UUID
 
 
@@ -89,6 +89,16 @@ class EvidenceFact(StoryFact):
     blocked: bool = False
 
 
+class ChapterCitation(BaseModel):
+    """本次有权查阅的正式原句。"""
+
+    chapter_id: str
+    chapter_index: int
+    excerpt: str
+    start: int
+    sentence: str
+
+
 class EvidenceReport(BaseModel):
     """Return each original receipt once even if it supports multiple facts."""
 
@@ -96,6 +106,7 @@ class EvidenceReport(BaseModel):
     subject_id: UUID
     items: list[EvidenceFact]
     decisions: list[StoryIdentity | StoryRelation]
+    citations: dict[str, ChapterCitation] = Field(default_factory=dict)
     distinctions: list[ReviewReceipt] = Field(default_factory=list)
     history: list[ReviewReceipt] = Field(default_factory=list)
 
@@ -111,6 +122,8 @@ class EvidenceWrite(EvidenceGroup):
     @field_validator("sources")
     @classmethod
     def unique_sources(cls, refs):
+        if any(ref.kind in ("chapter", "setting") for ref in refs):
+            raise ValueError("正式章源和独立设定须从章节核对入口提交")
         if len(set(refs)) != len(refs):
             raise ValueError("不能重复引用同一决定")
         return refs

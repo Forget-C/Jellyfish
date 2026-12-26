@@ -8,12 +8,15 @@ from app.models import StoryChange, StoryRelationDecision as Edge
 from app.schemas.studio.story_relations import StoryRelation
 from app.schemas.studio.story_undo import UndoEntry, UndoItem, UndoPreview, UndoReceipt
 from app.services.studio.story_change_log import UNDO_LIMIT, expire_undo, fingerprint, record, replay, undo_candidates
+from app.services.studio import story_link_undo
 from app.services.studio.story_evidence import report
 from app.services.studio.story_relations import check_restoration
 from app.services.studio.story_undo_ownership import ownership_item, restore_owners
 
 
 def _entry(row):
+    if row.operation == "links":
+        return UndoEntry.model_validate(row.receipt)
     if row.operation == "relations":
         edits = sum(item["confirmed_setting"] for item in row.receipt["results"])
         title = f"批量修订 {edits} 条 · 解除关联 {len(row.receipt['results']) - edits} 条"
@@ -78,8 +81,13 @@ async def _plan(graph, key):
     if row.operation == "relations":
         items = [await _relation(graph, original, result, dependencies)
                  for original, result in zip(data["originals"], data["results"])]
+    elif row.operation == "links":
+        items = [UndoItem(id=row.request_id, status="ready", reason="仅恢复关联，已撤回的出处仍需重新核对",
+                          identities=[], results=[], originals=[], current=[])]
     else:
         items = [await ownership_item(graph, row, dependencies)]
+    if row.restore.get("moved"):
+        await story_link_undo.inspect_moves(graph, row, items[0], dependencies)
     basis = fingerprint([row.request_id, dependencies, [item.model_dump(mode="json") for item in items]])
     return row, UndoPreview(**_entry(row).model_dump(), items=items, basis=basis)
 
@@ -115,6 +123,8 @@ async def commit(graph, command):
         for original, current in zip(item.originals, item.current):
             if original.request_id != current.request_id:
                 _restore_edge(graph, original, current)
+        if row.restore.get("moved"):
+            await story_link_undo.restore(graph, row)
     # Trim legacy overflow before consuming a slot so expired entries cannot return.
     await expire_undo(graph)
     row.restore = None

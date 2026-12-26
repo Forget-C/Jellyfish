@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-const sizes = [
+export const sizes = [
   [375, 768], [683, 384], [768, 800], [1024, 440], [390, 844],
   [767, 800], [1024, 768], [1366, 768], [1440, 900], [1920, 1080],
 ]
@@ -73,7 +73,7 @@ export async function checkLayouts(device, url, revised, list = false) {
   })
 }
 
-async function matrix(device, url, visit) {
+export async function matrix(device, url, visit) {
   for (const theme of ['solid', 'mist']) for (const language of ['en-US', 'zh-CN']) {
     const page = await device({ viewport: { width: 375, height: 768 }, hasTouch: true })
     const button = name => page.getByRole('button', { name, exact: true })

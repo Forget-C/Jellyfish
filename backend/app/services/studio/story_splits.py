@@ -11,6 +11,7 @@ from app.schemas.studio.story_identities import StoryIdentity, StoryWrite
 from app.schemas.studio.story_relations import DirectQuery, StoryRelation
 from app.schemas.studio.story_splits import SplitLink, SplitPreview, SplitReceipt, SplitTarget
 from app.services.studio.relation_query import matching
+from app.services.studio import story_chapter_links
 from app.services.studio.story_change_log import fingerprint, record, replay
 from app.services.studio.story_evidence import report
 from app.services.studio.story_identities import build_receipt
@@ -44,6 +45,7 @@ async def preview(graph, change):
             links.append(SplitLink(before=edge, facts=facts, reading=catalog[edge.semantic].forward,
                                    peer=other["attributes"]["display_name"], paused=paused))
     plan = SplitPreview(original=original, facts=evidence.items, links=links, redirects=redirect_ids, basis="")
+    plan.chapters = await story_chapter_links.links(graph, {original.id})
     plan.basis = fingerprint([plan.model_dump(mode="json"), evidence.model_dump(mode="json")])
     return plan
 
@@ -83,6 +85,7 @@ def _identity(original, command, index):
 
 def _validate(plan, command):
     movable = {fact.id for fact in plan.facts if fact.field not in _FIXED}
+    movable.update(row.id for row in plan.chapters)
     movable.update(role.id for role in plan.original.roles)
     movable.update(str(link.before.id) for link in plan.links)
     if movable != command.assignments.keys():
@@ -116,6 +119,7 @@ async def commit(graph, command):
     if plan.basis != command.basis:
         raise HTTPException(409, "身份、关系或依据已变化，请重新核对")
     _validate(plan, command)
+    await story_chapter_links.validate_split(graph, plan, command)
     results = [_identity(plan.original, command, i) for i in range(len(command.names))]
     for item in results:
         graph.db.add(StoryDecision(project_id=graph.project_id, request_id=item.request_id, identity_id=item.id,
@@ -124,8 +128,9 @@ async def commit(graph, command):
     edges = [_move(graph, link, plan.original.id, owners[str(link.before.id)]) for link in plan.links]
     receipt = SplitReceipt(project_id=graph.project_id, request_id=command.request_id, plan=plan,
                            results=results, relations=edges, assignments=owners)
+    moved = await story_chapter_links.migrate(graph, plan.chapters, owners, {p.id: p for p in results})
     await record(graph, "split", command, receipt, {
-        "ownership": await ownership_state(graph, results),
+        "moved": moved, "ownership": await ownership_state(graph, results),
         "original": plan.original.request_id, "results": [item.request_id for item in results],
         "relations": [{"before": str(link.before.request_id), "after": str(edge.request_id)}
                       for link, edge in zip(plan.links, edges) if edge != link.before],

@@ -162,6 +162,58 @@ class ControlledModel:
             if control.get('organization_sources') and 'script_text' in json.loads(messages[1].content):
                 return AIMessage(content=self._respond(messages, **options).content)
             control.setdefault('analysis_calls', []).append(messages[1].content)
+            # 大纲与批次联验时，只对明确选中的两章使用批次样本，原章仍走完整的来源检查。
+            batch_chapters = json.loads(os.getenv('CANVAS_BROWSER_BATCH_CHAPTERS') or '{}')
+            if os.getenv('CANVAS_BROWSER_BATCH_REVIEW') and control.get('report_mode') in ('fail-correction', 'pass-correction'):
+                payload = json.loads(messages[1].content)
+                issue = dict(left=1, right=2, unit=1, excerpt='工程师林渡和律师付宁', reason='是否另有其人')
+                if payload.get('review_questions') and ('散场' if batch_chapters else '见面') in messages[1].content:
+                    reply = json.loads(batch_chapters.get('analysis') or os.environ['CANVAS_BROWSER_ANALYSIS'])
+                    reply['identities'][0]['reason'] = '同名章初判' if batch_chapters else '见面章初判'
+                    reply['recheck'] = [issue, dict(issue, right=4, excerpt='校长陈明',
+                                                    reason='称谓取舍留给作者', creator_choice=True)]
+                    return AIMessage(content=json.dumps(reply), response_metadata={'finish_reason': 'stop'})
+                if payload.get('correction'):
+                    finish = 'length' if control['report_mode'] == 'fail-correction' else 'stop'
+                    return AIMessage(content=json.dumps(dict(comparisons=[dict(issue, basis='明确不同')])),
+                                     response_metadata={'finish_reason': finish})
+            if os.getenv('CANVAS_BROWSER_BATCH_REVIEW') and json.loads(messages[1].content).get('review_questions'):
+                tools = [msg.content for msg in messages if msg.type == 'tool']
+                hold = 'hold-batch-result' if tools else 'hold-batch-query'
+                if control.get('report_mode') == 'batch-race':
+                    key = ('散场' if '散场' in messages[1].content else '见面') + ('结果' if tools else '查证')
+                    control.setdefault('batch_arrivals', []).append([key, tools])
+                    deadline = monotonic() + 25
+                    while key not in control['release_for']:
+                        if monotonic() > deadline:
+                            raise TimeoutError(key)
+                        sleep(.01)
+                if '见面' in messages[1].content and control.get('report_mode') == hold:
+                    control['batch_waiting'] = hold
+                    deadline = monotonic() + 25
+                    while control.get('report_mode') == hold and monotonic() < deadline:
+                        sleep(.03)
+                    control['batch_waiting'] = None
+                mode = os.getenv('CANVAS_BATCH_LIMIT')
+                if mode == 'outage':
+                    raise ConnectionError('受控服务不可用')
+                if not tools or mode == 'single' and '散场' in messages[1].content:
+                    return AIMessage(content='', tool_calls=[
+                        dict(id='read-batch', name='identity_clues', args={'queries': [
+                            dict(name='林渡', project=True), dict(name='林渡', project=True, chapter_indices=[97, 98])
+                        ]})
+                    ], response_metadata={'finish_reason': 'tool_calls'})
+                control.setdefault('batch_tools', []).append(tools)
+                reply = json.loads(batch_chapters.get('analysis') or os.environ['CANVAS_BROWSER_ANALYSIS'])
+                if os.getenv('CANVAS_CHANGE_ROLE'):
+                    reply['identities'][0]['roles'][0]['scope'] = '相遇后'
+                if '大家叫他林工' in messages[1].content:
+                    reply['identities'][0]['aliases'] = [dict(excerpt='林工', unit=1)]
+                reply['identities'][0]['reason'] = '同名章新判断' if '散场' in messages[1].content else '见面章新判断'
+                if control.get('report_mode') == 'batch-race' and len(control['release_for']) == 2:
+                    reply['identities'][0]['reason'] += '，先行判定'
+                return AIMessage(content=json.dumps(reply), response_metadata={'finish_reason': 'stop'},
+                                 usage_metadata={'input_tokens': 30, 'output_tokens': 10, 'total_tokens': 40})
             revised = {}
             if expected := os.getenv('CANVAS_BROWSER_EXPECT_SOURCE'):
                 # 只对实际收到约定正文或相同顺序的原文单元提供受控判断。
@@ -192,7 +244,16 @@ class ControlledModel:
                     if not sources or any(not expected.startswith(row['excerpt'], row['start']) for row in sources):
                         raise ValueError('Unexpected outline sources')
                 elif [row['text'] for row in payload.get('units', [])] != list(filter(None, expected.splitlines())):
+                    units = payload.get('units', [])
+                    if batch_chapters and len(units) == 1 and units[0]['text'] in batch_chapters['texts']:
+                        return AIMessage(content=batch_chapters['analysis'], response_metadata={'finish_reason': 'stop'})
                     raise ValueError('Unexpected chapter units')
+            if queries := revised.get('IDENTITY_CLUES'):
+                if len(messages) == 2:
+                    return AIMessage(content='', tool_calls=[dict(
+                        id='lookup', name='identity_clues', args=dict(queries=json.loads(queries)))],
+                        response_metadata={'finish_reason': 'tool_calls'})
+                control['identity_feedback'] = json.loads(messages[-1].content)
             if conflicts := os.getenv('CANVAS_BROWSER_EXPLANATION_CONFLICTS'):
                 payload = json.loads(messages[1].content)
                 questions = [json.loads(conflicts)[note['text']] for note in payload['explanations']]
@@ -1337,6 +1398,8 @@ async def set_control(body: dict = Body(...)):
         control['membership_invalid'] = body.get('membership_invalid', False)
         control['denied_actions'] = body.get('denied_actions', [])
         control['unavailable_actions'] = body.get('unavailable_actions', [])
+        control['denied_chapter'] = body.get('denied_chapter')
+        control['denied_execution'] = body.get('denied_execution')
     if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
         control['denied_story_project'] = body['denied_story_project']
     if os.getenv('STORY_ACCESS_TEST') and 'denied_production_project' in body:
@@ -1680,6 +1743,8 @@ async def lifespan(_app):
             from app.api.permissions import get_permission_policy
             options.update(identity_provider=_app.dependency_overrides[get_identity_provider](),
                            policy=_app.dependency_overrides[get_permission_policy]())
+        if os.getenv('CANVAS_BATCH_LIMIT'):
+            return TaskWorker(sessions, client=client, limits=WorkerLimits(text=1), **options)
         return TaskWorker(sessions, client=client, limits=WorkerLimits(submit=1) if storyboard_video_fixture else None,
                           **options)
 
@@ -1977,6 +2042,11 @@ if __name__ == '__main__':
                 if action in control.get("unavailable_actions", []):
                     control['unavailable_checks'] = control.get('unavailable_checks', 0) + 1
                     raise PermissionUnavailable
+                if resource.kind == 'chapter':
+                    if resource.resource_id == control.get('denied_chapter'):
+                        return False
+                    if action == 'execute' and resource.resource_id == control.get('denied_execution'):
+                        return False
                 if action in control.get("denied_actions", []):
                     return False
                 return await super().allows(principal, action, resource)

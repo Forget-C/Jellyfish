@@ -66,3 +66,27 @@ def test_explicit_name_still_checks_preceding_context_and_same_name_conflicts():
     assert relocate(data, before, before.replace('档案记载', '以下是假设'))['references'][0]['needs_review']
     data['identity_reading']['identities'].append(dict(identity, id='q'))
     assert relocate(data, before, before.splitlines()[0])['references'][0]['needs_review']
+
+
+def test_delete_separate_end_date_keeps_earlier_direct_reference():
+    line = '林渡任甲厂顾问。'
+    date = '首次离职日期为2024年1月4日。'
+    later = '后来另有安排。'
+    before = '\n'.join([line, date, later])
+    identity = dict(id='p', name='林渡', start=0, end=2, excerpt='林渡')
+    mention = dict(start=0, end=2, excerpt='林渡', targets=['p'],
+                   evidence=[dict(start=0, end=len(line), excerpt=line)])
+    data = dict(identity_reading=dict(identities=[identity]), references=[mention])
+    assert not relocate(data, before, line + '\n' + later)['references'][0].get('needs_review')
+    assert relocate(data, before, line + '\n更正：林渡未曾任职。')['references'][0]['needs_review']
+
+
+@pytest.mark.parametrize('suffix', ['', '\n后来另有安排。'])
+def test_duplicate_line_deletion_cannot_identify_surviving_reference(suffix):
+    line = '林渡任甲厂顾问。'
+    identity = dict(id='p', name='林渡', start=0, end=2, excerpt='林渡')
+    mention = dict(start=0, end=2, excerpt='林渡', targets=['p'],
+                   evidence=[dict(start=0, end=len(line), excerpt=line)])
+    data = dict(identity_reading=dict(identities=[identity]), references=[mention])
+    moved = relocate(data, line + '\n' + line + suffix, line + suffix)
+    assert moved['references'][0]['needs_review']

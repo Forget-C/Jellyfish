@@ -46,6 +46,10 @@ export type ChapterRead = {
     understanding?: (Record<string, any> | null);
     understanding_unsaved?: boolean;
     /**
+     * 正式章节大纲概述的依据已失效
+     */
+    outline_needs_review?: boolean;
+    /**
      * 摘要来自正式保存的章节大纲
      */
     summary_from_outline?: boolean;

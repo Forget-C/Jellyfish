@@ -2,14 +2,29 @@ import { LoadingOutlined } from '@ant-design/icons'
 import { Alert, Button, Checkbox, Input, Modal, Radio, Space } from 'antd'
 import { useState } from 'react'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
-import type { IdentityImpact, RoleChanges } from '../../../../services/generated'
+import type { IdentityImpact, RoleChanges, StoryIdentity } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import catalog from '../../storyFields.json'
+import { ProjectIdentityLink } from './ProjectIdentityLink'
 import { ReviewCards } from './ReviewCards'
 import type { RoleDraft } from './StoryRoles'
 
 type Review = NonNullable<RoleChanges['review']>
 type Quote = { start: number; excerpt: string }
+type Correction = {
+  changes: RoleChanges
+  person: StoryIdentity
+  impact: {
+    before: StoryIdentity['attributes']
+    original: { project_revision: number; role_matches?: (Quote & { name: string })[] }
+    revision: number
+    aliases: (Quote & { conditions?: string | Record<string, string> })[]
+    attributes: StoryIdentity['attributes']
+    roles: (Quote & { name: string; scope: string })[]
+    relations: (Quote & { forward: string; scope: string })[]
+    sources: (Quote & { kind: string; history: number; groups: number[]; request: string })[]
+  }
+}
 type Conflict = {
   key: string; name: string
   aliases: (Quote & { conditions?: Record<string, string> | string })[]
@@ -39,11 +54,17 @@ type Option = {
   effective: boolean
   confirmed: boolean
   retained: boolean
+  owner?: string
   project_ids?: string[]
+  recommendation?: Pick<StoryIdentity, 'id' | 'revision'> & { name: string; basis: string }
+  project_review?: string
+  project_role_id?: string
+  role_decision?: string
 }
 
 /** 只有服务端依据本章当前资料返回的选择键可随草稿保存。 */
-export function ChapterConfirmations({ disabled, draft, stage, preview }: {
+export function ChapterConfirmations({ projectId, disabled, draft, stage, preview }: {
+  projectId?: string
   disabled: boolean
   draft?: RoleDraft
   stage: (value?: RoleDraft) => void
@@ -61,12 +82,36 @@ export function ChapterConfirmations({ disabled, draft, stage, preview }: {
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const pending = draft?.changes.selections
+  const [links, setLinks] = useState<string[]>([])
+  const suggestions = rows.flatMap(row => row.recommendation ? [{ ...row, target: row.recommendation }] : [])
+  const [correction, setCorrection] = useState<Correction>()
+  const link = async (targets: { key: string; id: string; revision: number }[], amend?: { from: string; person: StoryIdentity }) => {
+    setBusy(true)
+    setError('')
+    try {
+      const changes = { edits: {}, correct_from: amend?.from, project_matches: Object.fromEntries(targets.map(row => [row.key, row.id])) }
+      const { evidence, confirmation } = await preview(changes)
+      if (!confirmation || targets.some(row => !evidence.some(item =>
+        item.key === row.key && item.project_revision === row.revision))) {
+        throw new Error(t('项目身份已变化，请重新查找'))
+      }
+      if (amend) {
+        if (!evidence[0]?.correction) throw new Error(t('预览失败'))
+        setCorrection({ changes: { ...changes, confirmation }, person: amend.person, impact: evidence[0].correction })
+        return
+      }
+      stage({ changes: { ...changes, confirmation }, groups: {} })
+      setOpen(false)
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
   const review = async (submit: boolean) => {
     setBusy(true)
     setOpen(true)
     setError('')
     if (!submit) {
       setRows([])
+      setLinks([])
       setConflicts([])
       setReady(false)
       setSelected([])
@@ -103,6 +148,7 @@ export function ChapterConfirmations({ disabled, draft, stage, preview }: {
   const labels = { identity: t('身份'), role: t('角色'), stage: t('保留阶段未定'), reference: t('保留未决') }
   return <>
     <Button disabled={disabled || (!!draft && !pending)} onClick={() => void review(false)}>{t('确认本章')}</Button>
+    {draft?.changes.project_matches && <Button disabled={disabled} onClick={() => stage()}>{t('撤销待保存关联')}</Button>}
     {pending && <Button disabled={disabled} onClick={() => stage()}>{t('撤销待保存确认')} ({pending.length + (draft?.changes.reviews?.length ?? Number(!!draft?.changes.review))})</Button>}
     <Modal open={open} title={t('确认本章')} width={720} closable={!busy} keyboard={!busy} maskClosable={!busy}
       onCancel={() => setOpen(false)} styles={{ body: { maxHeight: '55dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }}
@@ -119,6 +165,19 @@ export function ChapterConfirmations({ disabled, draft, stage, preview }: {
       {error && <Alert type="error" message={error} />}
       {!ready && !!error && <Button onClick={() => void review(false)}>{t('重试')}</Button>}
       {ready && <>
+        {rows.filter(row => row.project_review).map(row => <p key={row.key}>{row.name} · {row.project_review}</p>)}
+        {!!suggestions.length && <Space direction="vertical">
+          <Button disabled={busy || disabled} onClick={() => setLinks(suggestions.map(row => row.key))}>{t('选择明确匹配')}</Button>
+          {suggestions.map(({ key, name, excerpt, target }) => <Checkbox key={key} checked={links.includes(key)}
+            disabled={busy || disabled} onChange={event => setLinks(event.target.checked ? [...links, key] : links.filter(id => id !== key))}>
+            {t('推荐关联')} · {name}「{excerpt}」 → {target.name} · {t('称谓和辨识依据一致')} · {target.basis}
+          </Checkbox>)}
+          <Button disabled={busy || disabled || !links.length || !!selected.length || !!decisions.length}
+            onClick={() => void link(suggestions.filter(row => links.includes(row.key)).map(row => ({
+              key: row.key, id: row.target.id, revision: row.target.revision,
+            })))}>{t('确认所选关联到草稿')}</Button>
+          <span>{t('保存章节后关联生效，不同时确认本章或修改项目设定。')}</span>
+        </Space>}
         <Radio.Group value={retain} disabled={busy || disabled} onChange={event => setRetain(event.target.value)}>
           <Radio value={false}>{t('仅确认本章')}</Radio>
           <Radio value={true}>{t('仅保留本章')}</Radio>
@@ -170,11 +229,47 @@ export function ChapterConfirmations({ disabled, draft, stage, preview }: {
               </div>)}
             </details>}
             {row.project_ids && <p>{t('项目对应')} · {row.project_ids.join('、') || t('未关联')}</p>}
+            {row.project_ids && <>
+              <p>{t('项目更新')} · {t(row.retained ? '仅保留本章' : row.project_ids.length ? '尚未提交更新' : '未关联')}</p>
+              {projectId && <ProjectIdentityLink projectId={projectId} target={row.project_ids[0]}
+                disabled={disabled || busy || !!draft || !!selected.length || !!decisions.length}
+                hasRoles={rows.some(item => item.kind === 'role' && item.owner === row.owner)}
+                stage={row.kind === 'role' ? { id: row.project_role_id, decision: row.role_decision } : undefined}
+                confirm={(person, roleId) => link([{ key: row.key, id: roleId ?? person.id, revision: person.revision }],
+                  !roleId && row.project_ids?.[0] ? { from: row.project_ids[0], person } : undefined)} />}
+            </>}
             {row.retained && <p>{t('仅保留本章')}</p>}
             <p>#{row.start + 1}「{row.excerpt}」 {row.reason} {row.evidence.map(cite => '「' + cite.excerpt + '」').join(' ')}</p>
           </> })),
         ]} />
       </>}
     </Modal>
+    {correction && <CorrectionReview {...correction} cancel={() => setCorrection(undefined)} accept={() => {
+      stage({ changes: correction.changes, groups: {} })
+      setCorrection(undefined)
+      setOpen(false)
+    }} />}
   </>
+}
+
+function CorrectionReview({ changes, person, impact, cancel, accept }: Correction & { cancel: () => void; accept: () => void }) {
+  const t = useUiText()
+  const describe = (attributes: StoryIdentity['attributes']) =>
+    [attributes.display_name, attributes.identification].filter(Boolean).join(' · ')
+  return <Modal open title={t('核对本章改派')} onCancel={cancel} onOk={accept} okText={t('确认改派到草稿')}
+    cancelText={t('取消')} styles={{ body: { maxHeight: '60dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }}>
+    <p>{describe(impact.before)} · {changes.correct_from} → {describe(person.attributes)} · {person.id}</p>
+    {impact.original.project_revision !== impact.revision && <Alert type="warning" message={t('原项目身份已有后续修改，保留独立编辑')} />}
+    <p>{t('保存章节时仅改派本章，撤回以下出处。其他章和制作选图不变。')}</p>
+    {impact.sources.map(row => <p key={row.request}>
+      {t('撤回')} · {t(row.kind)} · {quote(row)} · {t('原版本')} {row.history} · {t('依据组')} {row.groups.map(n => n > 1 ? t('须合读') : t('独立')).join('、')}
+    </p>)}
+    {!impact.sources.length && <p>{t('没有需要撤回的本章出处')}</p>}
+    {impact.original.role_matches?.map(row => <p key={row.start}>{t('解除角色关联')} · {row.name} · {quote(row)}</p>)}
+    <p>{t('以下内容保留本章，保存后从章节建议逐项核对新归属。未确认前不迁入新身份。')}</p>
+    {Object.values(impact.attributes).filter(Boolean).join(' · ')}
+    {impact.aliases.map((row, i) => <p key={i}>{t('称谓')} · {quote(row)} · {typeof row.conditions === 'string' ? row.conditions : Object.values(row.conditions ?? {}).join('、')}</p>)}
+    {impact.roles.map((row, i) => <p key={i}>{t('角色')} · {row.name} · {row.scope} · {quote(row)}</p>)}
+    {impact.relations.map((row, i) => <p key={i}>{t('关系')} · {row.forward} · {row.scope} · {quote(row)}</p>)}
+  </Modal>
 }

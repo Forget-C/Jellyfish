@@ -250,7 +250,11 @@ def read_identities(llm, inputs):
              and inputs.raw_text[max(a, left):min(b, right)].strip()]
     units = [dict(unit=i, text=inputs.raw_text[a:b]) for i, (a, b) in enumerate(spans, 1)]
     payload = dict(identities=inputs.identities, explanations=compact_explanations(inputs.explanations),
-                   decisions=inputs.decisions, suggestion=inputs.suggestion)
+                   decisions=inputs.decisions, suggestion=inputs.suggestion,
+                   project_lookup_allowed=bool(inputs.clue_project or inputs.batch_questions))
+    if inputs.batch_questions:
+        payload['review_questions'] = inputs.batch_questions
+        payload['suggestion'] = '只核对所选问题，当前依据仅作项目线索。按名补查限于本批已确认材料。'
     if previous := previous_rows(inputs):
         payload['previous'] = [{key: row[key] for key in ('name', 'start', 'end', 'excerpt')} for row in previous]
         for old, item in zip(previous, payload['previous'], strict=True):
@@ -307,6 +311,13 @@ def message(data):
     return HumanMessage(content=json.dumps(data, ensure_ascii=False, separators=(',', ':')))
 
 
+def batch_prompt(system):
+    """分段只开放原文工具，估算与实发都不携带本轮不可用的项目查证说明。"""
+    before, _, rest = system.content.partition('## 项目查证')
+    _, output, after = rest.partition('## 身份输出')
+    return SystemMessage(content=before + output + after) if output else system
+
+
 def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
     """按实发消息估算，留出身份输出和必要的全局核验；不携带先前对话。"""
     candidates, empty, questions = [], [], []
@@ -314,6 +325,8 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
     budget.source_spans = spans
     if not spans:
         raise DirectingOutputError("没有可供身份阅读的单元")
+    if inputs.batch_questions and (saved := (budget.analysis or {}).get('batch_correction')):
+        return reconsider(budget, ask, inputs, spans, Roster.model_validate(saved['roster']), saved)
     cursor = 0
     # 仅同依据重试或接管能取得已验证清单，仍需通过首尾核对后才能采用。
     if saved := (budget.analysis or {}).get('identity_batch'):
@@ -325,10 +338,11 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
         view = budget.report()
         remaining = {key: min(view[k]['remaining'][key] for k in ('task', 'operation'))
                      for key in ('input', 'output', 'requests')}
-        envelope = dict(payload, units=[], batch=True)
+        envelope = dict(payload, units=[], batch=True, project_lookup_allowed=False)
         def fitting_end(definitions):
             """按本次实际开放的工具估算单元上界。"""
-            cost = sum(len(str(m).encode()) for m in (budget.model_system_message(system), message(envelope), definitions))
+            prompt = batch_prompt(system) if len(definitions) == 1 else system
+            cost = sum(len(str(m).encode()) for m in (budget.model_system_message(prompt), message(envelope), definitions))
             capacity = min(budget.input_cap, remaining['input']) - cost
             size = 0
             stop = cursor
@@ -548,12 +562,14 @@ class StaleClue(ValueError):
     """本轮查证依据在服务端返回前已变化。"""
 
 
-def reconsider(budget, ask, inputs, spans, roster):
+def reconsider(budget, ask, inputs, spans, roster, saved=None):
     """按初判序号集中处理未决归属，每轮可在同一 Agent 调用中使用工具。"""
     reading = verify_roster(inputs, spans, roster)
     _, issues = split_issues(inputs, spans, roster, reading, locate_issues(inputs, spans, roster))
     history = []
     held = []
+    if saved:
+        history, held, issues = saved['history'], saved['held'], saved['issues']
     while issues:
         held.extend(q for q in issues if q.get('stop_reason'))
         issues = [q for q in issues if not q.get('stop_reason')]
@@ -571,6 +587,12 @@ def reconsider(budget, ask, inputs, spans, roster):
         progress = dict(reading, complete=False, questions=reading['questions'] + held + issues,
                         corrections=history, rounds_used=rounds_used(budget))
         budget.verified_batch = (spans[-1][1], AnalysisResult(classifications=[], identity_reading=progress))
+        if inputs.batch_questions:
+            # 只保存已核验的初判及未决范围。下一轮中断或关联重试不再重发整章。
+            budget.analysis = dict(batch_correction=dict(roster=roster.model_dump(mode='json'),
+                                   issues=issues, held=held, history=history))
+            if not budget.recovering:
+                budget.responses.clear()
         data = dict(correction=issues, identities=[r.model_dump(exclude_defaults=True) for r in roster.identities],
                     comparisons=[r.model_dump(exclude_defaults=True) for r in roster.comparisons])
         try:
@@ -650,7 +672,8 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
             if results and not any(result.get('matches') for result in results):
                 if watch.observe([(method,)], 'search_source', results[0]):
                     raise DirectingOutputError('补查无进展，请核对原文依据后再继续')
-        response = llm.invoke([system, *request.messages], tools=active, evidence=evidence if watch else None,
+        prompt = batch_prompt(system) if clues and len(active) == 1 else system
+        response = llm.invoke([prompt, *request.messages], tools=active, evidence=evidence if watch else None,
                               semantic=bool(submissions and submissions.correcting)
                               or (ownership_review and len(request.messages) == 1),
                               identity_round=correcting and len(request.messages) == 1)
