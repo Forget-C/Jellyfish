@@ -201,11 +201,19 @@ if __name__ == '__main__':
         # Independent deployment identity for the overlapping Worker processes.
         os.environ.pop('JELLYFISH_DEV_RUNTIME_DIR')
         sys.setprofile(exit_after_job)
-    if sys.argv[1] in ('simplification-received', 'simplification-unsaved'):
-        from app.services.chapters.simplification import validate_simplification
-
+    if sys.argv[1] in ('simplification-received', 'simplification-unsaved',
+                       'simplification-reserved', 'simplification-validated'):
+        from app.services.chapters.simplification import deliver_simplification, validate_simplification
         from app.services.llm.execution_ledger import settle_model
-        boundary = validate_simplification if sys.argv[1] == 'simplification-received' else settle_model
+        from app.services.llm.task_dispatch import _unsupported_format
+
+        # 只定位已提交预占和已核验待交付的边界。所有控制和持久化仍由实际 Worker 完成。
+        boundary = {
+            "simplification-reserved": _unsupported_format,
+            "simplification-unsaved": settle_model,
+            "simplification-received": validate_simplification,
+            "simplification-validated": deliver_simplification,
+        }[sys.argv[1]]
 
         def stop_before_validation(frame, event, _value):
             if event == 'call' and frame.f_code is boundary.__code__:

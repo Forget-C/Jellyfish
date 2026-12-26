@@ -34,6 +34,12 @@ def run(mode="default", *, receipt="success", verify=None, failure=None, paired=
         assert before[0]["raw_text"] == TEXT
         submit = "/api/v1/text/simplification/tasks"
         body = {"request_id": "normal", "script_text": TEXT, "chapter_id": "chapter"}
+        def writes():
+            with database.open("rb") as stream:
+                stream.seek(24)
+                return int.from_bytes(stream.read(4), "big")
+
+        initial = writes()
         task_id = client.post(submit, json=body).raise_for_status().json()["data"]["task_id"]
         assert client.post(submit, json=body).json()["data"]["task_id"] == task_id
         assert client.post(submit, json={**body, "script_text": "异稿"}).status_code == 409
@@ -83,6 +89,13 @@ def run(mode="default", *, receipt="success", verify=None, failure=None, paired=
         assert call["status"] == "reserved"
         assert call["reserved"]["requests"] == 1 and call["reserved"]["input"] > len(TEXT.encode())
         assert call["reserved"]["output"] == requests[0]["max_tokens"]
+        if mode == "default":
+            with closing(sqlite3.connect(database)) as db:
+                events = db.execute("SELECT COUNT(*) FROM task_events").fetchone()[0]
+                size = db.execute("SELECT length(CAST(execution_progress AS BLOB)) FROM tasks WHERE id=?",
+                                  (task_id,)).fetchone()[0]
+            print("cost", task_id, dict(request_bytes=len(payload), writes=writes() - initial,
+                                        events=events, progress_bytes=size))
         if failure:
             assert client.post(submit, json=body).json()["data"]["task_id"] == task_id
             assert read(task + "/result") == result and len(requests) == 1
