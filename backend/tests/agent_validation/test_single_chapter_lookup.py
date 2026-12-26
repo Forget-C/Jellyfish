@@ -1,8 +1,6 @@
-"""F637 对照正式剧情事实的出处补查和候选 C 分批首次取得证据。"""
+"""F637 对照正式剧情事实的出处补查和旧分批入口的拒绝。"""
 import json
 from copy import deepcopy
-from hashlib import sha256
-from uuid import UUID
 
 import pytest
 
@@ -10,32 +8,16 @@ from .handover import inputs
 from .test_fact_batches import facts_task
 from .test_fact_handover import handover_basis, identities, original
 from .test_owner_correction import call, feedback
-from .test_story_new_evidence import check_pair, confirm, paired, repair
-from .test_story_release import measure
-from .test_story_staged import CARE, OWNER, PREFIX
+from .test_story_new_evidence import paired
+from .test_story_staged import CARE, OWNER
 
 
-@pytest.mark.parametrize('tail,name,kind', [(OWNER, '工程师', 'owns'), (CARE, '林渡', 'keeps')])
-def test_unprompted_relation(tail, name, kind):
-    with paired(tail, missing=True, cap=8) as run:
-        assert run.result['result']['budget']['accepted']['limits']['task']['requests'] == 8
-        assert measure(run) == (5, 4, 1, 4 * len(PREFIX))
-        check_pair(run, tail, name, kind)
-        assert repair(run.requests[3]) and confirm(run.requests[4]) != '{}'
-        assert run.after['understanding']['events'][-1]['participants'][-1]['role'] == '仅被谈论'
-        assert tail in feedback(run.requests[2], 'late')['matches'][0]['context']
-        note, = run.payload['explanations']
-        marker = UUID(note['text'].removeprefix('合成章节编号 '))
-        for request in run.requests[:3]:
-            payload = json.loads(request['messages'][1]['content'])
-            assert payload == dict(
-                raw_text=PREFIX, classifications=[], decisions=[],
-                explanations=[dict(id='manual', kind='explanation', policy_version=2, excerpt='',
-                                   text=f'合成章节编号 {marker}',
-                                   source_version=sha256((PREFIX + tail).encode()).hexdigest())],
-                identities=[dict(id=f'i{i}', name=word, excerpt=word, aliases=[word], features=[],
-                                 constraints=[], conflict_count=0)
-                            for i, word in enumerate(('工程师', '眼镜', '林渡'), 1)])
+@pytest.mark.parametrize('tail', [OWNER, CARE], ids=['ownership', 'custody'])
+def test_retired_staged_lookup_is_rejected(tail):
+    """旧分批夹具曾强选 C 组和八次请求，不能用于证明当前入口首次取得新证据。"""
+    with pytest.raises(ValueError, match='旧候选组已退出'):
+        with paired(tail, missing=True, cap=8):
+            pytest.fail('旧选择不得启动受控任务')
 
 
 @pytest.mark.parametrize('cap', [3, 4, 5, None])

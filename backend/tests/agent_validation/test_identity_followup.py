@@ -8,7 +8,7 @@ from app.schemas.studio.projects import ChapterRead
 from app.services.chapters.analysis_scope import authorize
 from app.services.chapters.tasks import SourceAnalysisRequest
 from tests.simplification_baseline import workload
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, task_cap
 from .test_admission import execute
 from .test_owner_correction import call, feedback
 
@@ -38,10 +38,12 @@ def test_linked_positions():
             check(*invalid)
 
 
-def test_identity_followup():
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_identity_followup(request_cap):
     answer = dict(classifications=[dict(category='背景设定', excerpt=name) for name in ('甲方', '船长')])
     replies = [(call('search_source', query='船长'), 'tool_calls'), (json.dumps(answer), 'stop')]
-    with workload(iter(replies), provider_handler=provider) as (client, _, calls, launch):
+    with workload(iter(replies), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, _, calls, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -66,6 +68,7 @@ def test_identity_followup():
         match, = feedback(searched, 'search_source')['matches']
         assert (match['start'], match['end'], match['excerpt']) == (4, 6, '船长')
         result = task['result']
+        assert task['result']['budget']['task']['limits']['requests'] == (request_cap or 3)
         print(task['task_id'], result['goal'])
         assert result['applied'] and result['goal']['target'] == [[1, 3], [4, 6]]
         for layer in ('task', 'operation'):
@@ -98,16 +101,19 @@ def test_mentions_only_link_their_own_evidence():
         authorize(chapter, body)
 
 
-def test_draft_identity_positions():
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_draft_identity_positions(request_cap):
     path = CHAPTER.removesuffix('/chapter') + '/drafts/analysis/tasks'
     draft = dict(scope='identity', project_id='project', draft_id='5e4e826f-43ce-4c19-91db-364b25478a09',
                  raw_text=TEXT, source_identities=PEOPLE)
     answer = dict(classifications=[dict(category='背景设定', excerpt=name) for name in ('乙方', '船长')])
-    with workload(iter([(json.dumps(answer), 'stop')]), provider_handler=provider) as (client, _, calls, launch):
+    with workload(iter([(json.dumps(answer), 'stop')]), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, _, calls, launch):
         denied = client.post(path, json=dict(draft, request_id='mixed', spans=spans(7, 4)))
         assert denied.status_code == 422 and '授权' in denied.text and not calls
         accepted = client.post(path, json=dict(draft, request_id='second', spans=spans(7, 12)))
         task = execute(client, launch(), accepted)
+        assert task['result']['budget']['task']['limits']['requests'] == (request_cap or 3)
         assert task['status'] == 'succeeded', task
         request, = calls
         payload = json.loads(request['request']['messages'][1]['content'])

@@ -106,14 +106,24 @@ def measure(task, deliveries, mode, start, raw):
 
 def test_read_sentence_can_still_lack_a_fact():
     """阅读和交付分别核对。已读第二句并不代表已交付第二句的判断。"""
-    with facts_task('阿旧出场。灯亮。') as (read, analyze, event, _, replies, _):
+    with facts_task('阿旧出场。灯亮。') as (read, analyze, event, _, replies, receipts):
         checked = dict(start=5, excerpt='灯亮。', state='checked')
         for invalid in [dict(checked, start=0), dict(checked, state='invented')]:
             replies.append((json.dumps(dict(events=[event('阿旧出场')], readings=[invalid])), 'stop'))
             assert analyze('story_facts')['status'] == 'failed'
+
+        def leave_unresolved(request):
+            gap, = json.loads(request['messages'][-1]['content'])['coverage_gaps']
+            assert gap['span'] == [5, 8] and gap['excerpt'] == '灯亮。'
+            assert 'submit_facts' in gap['actions']
+            return '{}'
+
+        count = len(receipts)
         replies.append((json.dumps(dict(events=[event('阿旧出场')], readings=[checked])), 'stop'))
+        replies.append((leave_unresolved, 'stop'))
         task = analyze('story_facts')
         assert task['status'] == 'succeeded', task
+        assert len(receipts) - count == task['result']['budget']['task']['used']['requests'] == 2
         report = task['result']['coverage']
         assert report['body']['checked'] == [[0, 8]]
         assert not report['complete'] and not task['result']['goal']['complete']

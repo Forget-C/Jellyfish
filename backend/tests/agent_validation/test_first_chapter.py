@@ -3,16 +3,20 @@ from contextlib import closing
 import json
 import sqlite3
 
+import pytest
+
 from tests.simplification_baseline import workload, wait_for
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, task_cap
 from .handover import passage
 
 
-def test_first_chapter():
+@pytest.mark.parametrize("request_cap", [None, 2])
+def test_first_chapter(request_cap):
     text = "雨停了。？"
     answer = dict(classifications=[passage("雨停了。", "雨停了"),
                                    dict(excerpt="？", category="待定事项", question="是否为标记？")])
-    with workload(iter([(json.dumps(answer), "stop")]), provider_handler=provider) as (client, database, calls, launch):
+    with workload(iter([(json.dumps(answer), "stop")]), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, database, calls, launch):
         def read(path):
             return client.get(path).raise_for_status().json()["data"]
 
@@ -27,6 +31,7 @@ def test_first_chapter():
         wait_for(worker, lambda: read(path + "/status")["status"] in {"failed", "succeeded"})
         result = read(path + "/result")
         assert result["status"] == "succeeded", result
+        assert result["result"]["budget"]["task"]["limits"]["requests"] == (request_cap or 3)
         with closing(sqlite3.connect(database)) as db:
             progress, old = db.execute("SELECT execution_progress, storyboard_interaction FROM tasks WHERE id=?", (task_id,)).fetchone()
             initiator, tenant, project, chapter, frozen = db.execute(

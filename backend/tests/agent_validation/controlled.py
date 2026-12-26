@@ -13,6 +13,11 @@ from uuid import uuid4
 
 from tests.simplification_baseline import BACKEND, wait_for, workload
 
+def task_cap(value, resource='requests'):
+    """保留原 API 作为默认对照，只有收紧组启动隔离受理进程。"""
+    return {} if value is None else {'tighten': json.dumps({'task': {resource: value}})}
+
+
 CHAPTER = '/api/v1/studio/chapters/chapter'
 
 

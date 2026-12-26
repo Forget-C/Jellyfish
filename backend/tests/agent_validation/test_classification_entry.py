@@ -2,9 +2,11 @@
 import json
 from uuid import uuid4
 
+import pytest
+
 from app.services.chapters.analysis_scope import gaps, retain
 from tests.simplification_baseline import BACKEND, workload
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, task_cap
 from .test_admission import execute
 from .test_first_read import call
 
@@ -19,7 +21,8 @@ def test_split_automatic_around_manual_and_repeated_text():
     assert list(gaps(text, rows, [[0, len(text)]])) == [[2, 7]]
 
 
-def test_classification_entry():
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_classification_entry(request_cap):
     assert not (BACKEND / '.env').exists()
     raw = '镜01\n雨🌧。雨🌧。\n北城无夏。\n禁止航拍。\n待补。'
     manual = dict(id='manual', start=6, end=7, excerpt='。', category='文档信息')
@@ -32,7 +35,8 @@ def test_classification_entry():
     replies = iter([(json.dumps(dict(classifications=first)), 'stop'),
                     ([call('rain', query='雨🌧。')], 'tool_calls'),
                     (json.dumps(dict(classifications=second)), 'stop')])
-    with workload(replies, provider_handler=provider) as (client, _, calls, launch):
+    with workload(replies, worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, _, calls, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -49,6 +53,7 @@ def test_classification_entry():
             assert task['status'] == 'succeeded', task
             followup = dict(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id']))
             result = task['result']
+            assert task['result']['budget']['task']['limits']['requests'] == (request_cap or 3)
             print(task['task_id'], result.get('goal'), result['classification_progress'])
             assert len(calls) == (1 if index == 1 else 3)
             request = calls[-index]['request']

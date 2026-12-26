@@ -2,13 +2,16 @@
 import json
 from uuid import uuid4
 
+import pytest
+
 from app.services.chapters.reference_use import reference_use
 from tests.simplification_baseline import BACKEND, workload
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, task_cap
 from .test_admission import execute
 
 
-def test_reference_execution():
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_reference_execution(request_cap):
     assert not (BACKEND / '.env').exists()
     raw = '密笺周宁。\n🌙师傅林渡，他开门。师傅阿旧，他关门。来者看不清。陌生人按铃。'
     people = [dict(id=key, name=name, excerpt=name, source='manual', mentioned_only=False,
@@ -23,7 +26,8 @@ def test_reference_execution():
                    suggestion='核实来人', counterevidence=[dict(unit=2, excerpt='陌生人按铃')]))
     mentions = [inquiry, dict(unit=2, excerpt='他', occurrence=1, kind='姓名')]
     replies = [(json.dumps(dict(references=refs, mentions=mentions)), 'stop')]
-    with workload(iter(replies), provider_handler=provider) as (client, _, calls, launch):
+    with workload(iter(replies), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, _, calls, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -35,6 +39,7 @@ def test_reference_execution():
             request_id=str(uuid4()), scope='references', basis_version=before['basis_version'])))
         assert task['status'] == 'succeeded' and task['result']['applied'], task
         budget = task['result']['budget']
+        assert budget['task']['limits']['requests'] == (request_cap or 3)
         assert budget['task']['used']['requests'] == budget['operation']['used']['requests'] == len(calls) == 1
         saved = read()
         assert saved['source_identities'] == before['source_identities']
@@ -56,6 +61,7 @@ def test_reference_execution():
             draft_id=str(uuid4()), spans=[dict(start=6, end=31)])))
         assert draft['status'] == 'succeeded', draft
         result = draft['result']
+        assert result['budget']['task']['limits']['requests'] == (request_cap or 3)
         assert read() == saved
         assert result['references'] == rows
         assert len(calls) == 3

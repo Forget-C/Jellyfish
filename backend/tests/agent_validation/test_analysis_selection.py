@@ -13,7 +13,7 @@ from app.services.chapters.analysis_scope import authorize, gaps, restrict, reta
 from app.services.chapters.tasks import SourceAnalysisRequest
 
 from tests.simplification_baseline import workload
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, task_cap
 from .handover import passage
 from .test_admission import execute
 from .test_owner_correction import call, feedback
@@ -60,7 +60,8 @@ def locations(rows):
     return [(row['start'], row['end'], row['excerpt']) for row in rows]
 
 
-def test_selection():
+@pytest.mark.parametrize('tool_cap', [None, 2])
+def test_selection(tool_cap):
     note = dict(policy_version=2, source_version=sha256(TEXT.encode()).hexdigest())
     notes = [dict(note, id='all', text='属于夜景'),
              dict(note, id='local', excerpt=LINE, start=14, end=18, text='第二盏'),
@@ -71,7 +72,8 @@ def test_selection():
     invalid = dict(classifications=[passage(LINE + ' ' * 8 + LINE, '跨界')])
     responses = [(json.dumps(initial), 'stop'), (call('search_source', query='灯亮'), 'tool_calls'),
                  (call('submit_events', request='bad', body=invalid), 'tool_calls'), (answer, 'stop')]
-    with workload(iter(responses), provider_handler=provider) as (client, _, calls, launch):
+    with workload(iter(responses), worker_env=task_cap(tool_cap, 'tools'),
+                  provider_handler=provider) as (client, _, calls, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -103,6 +105,7 @@ def test_selection():
         assert all(row['context'] == LINE for row in matches)
         assert '覆盖错误' in feedback(corrected, 'submit_events')['blocked']
         result = task['result']
+        assert task['result']['budget']['task']['limits']['tools'] == (tool_cap or 16)
         print(task['task_id'], result['goal'])
         assert result['goal'] == dict(target=[[2, 6], [14, 18]], remaining=[], complete=True,
                                       adopted_events=[[2, 6], [14, 18]])
@@ -128,13 +131,16 @@ def test_selection():
         assert preview['understanding']['events'] == events and len(calls) == 4
 
 
-def test_continuous_draft_selection():
+@pytest.mark.parametrize('request_cap', [None, 2])
+def test_continuous_draft_selection(request_cap):
     answer = json.dumps(dict(classifications=[passage(LINE, '亮灯')]))
-    with workload(iter([(answer, 'stop')]), provider_handler=provider) as (client, _, calls, launch):
+    with workload(iter([(answer, 'stop')]), worker_env=task_cap(request_cap),
+                  provider_handler=provider) as (client, _, calls, launch):
         body = dict(request_id='draft', project_id='project', draft_id=str(uuid4()), raw_text=TEXT,
                     scope='selection', spans=[dict(start=14, end=18)])
         endpoint = CHAPTER.removesuffix('/chapter') + '/drafts/analysis/tasks'
         task = execute(client, launch(), client.post(endpoint, json=body))
+        assert task['result']['budget']['task']['limits']['requests'] == (request_cap or 3)
         assert task['status'] == 'succeeded', task
         result = task['result']
         print(task['task_id'], result['goal'])

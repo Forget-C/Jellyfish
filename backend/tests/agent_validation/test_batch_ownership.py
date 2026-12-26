@@ -43,15 +43,15 @@ def answer(request):
     return json.dumps(dict(identities=[row]))
 
 
-@pytest.mark.parametrize('mode', ['normal', 'changed', 'limited'])
+@pytest.mark.parametrize('mode', ['default', 'normal', 'changed', 'limited'])
 def test_shared_operation(mode):
     def query(request):
         name, = [name for name in NAMES if name in str(request)]
         return lookup(dict(name=name, project=True), dict(name='未选身份', project=True))[0]
 
     replies = iter([(query, 'tool_calls'), (answer, 'stop')] * 2)
-    limit = 3 if mode == 'limited' else 4
-    env = dict(tighten=json.dumps(dict(operation=dict(requests=limit))))
+    limit = {'default': 144, 'limited': 3}.get(mode, 4)
+    env = {} if mode == 'default' else dict(tighten=json.dumps(dict(operation=dict(requests=limit))))
     with workload(replies, worker_env=env, provider_handler=provider) as (client, database, receipts, launch):
         seed(client, database)
         questions = client.get(BASE + 'project-impacts?project_id=project').raise_for_status().json()['data']
@@ -87,7 +87,8 @@ def test_shared_operation(mode):
         wait_for(worker, lambda: all(r['status'] in ('failed', 'succeeded') for r in read()))
         rows = read()
         print([(r['task_id'], r['status'], r['failure'], r['findings']) for r in rows], len(receipts))
-        expected = 2 if mode == 'changed' else limit
+        expected = {'changed': 2, 'limited': 3}.get(mode, 4)
+        complete = mode in ('default', 'normal')
         assert len(rows) == 2 and len(receipts) == expected
         assert client.post(URL, json=body).json()['data'] == rows
         owners = set()
@@ -96,7 +97,7 @@ def test_shared_operation(mode):
                 name = row['questions'][0]['name']
                 selected = name == NAMES[0]
                 count = 2 if selected else expected - 2
-                if selected or mode == 'normal':
+                if selected or complete:
                     assert row['status'] == 'succeeded' and name in str(row['findings'])
                     assert row['draft_id']
                 else:
@@ -129,8 +130,8 @@ def test_shared_operation(mode):
                     payload = json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode()
                     assert sha256(payload).hexdigest() == call['digest']
         assert len(owners) == (1 if mode == 'changed' else 2)
-        assert rows[0]['batch_usage']['used']['tools'] == (2 if mode == 'normal' else 1)
-        if mode == 'normal':
+        assert rows[0]['batch_usage']['used']['tools'] == (2 if complete else 1)
+        if complete:
             save = dict(request_id=first['task_id'], expected_basis_version=first['basis_version'],
                         draft_analysis=dict(task_id=first['task_id'], draft_id=first['draft_id']))
             foreign = BASE + second['questions'][0]['chapter_id']
