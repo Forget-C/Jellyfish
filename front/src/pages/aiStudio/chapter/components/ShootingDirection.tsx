@@ -1,4 +1,4 @@
-import type { DirectionInput } from './planDraft'
+import type { DirectionEntry, DirectionInput } from './planDraft'
 import { Button, Input, Space } from 'antd'
 import { useRef, useState } from 'react'
 import { GenerationComparison } from '../../../../components/GenerationComparison'
@@ -41,13 +41,28 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
   })
   const original = (id: string) => !id ? statement : Object.prototype.hasOwnProperty.call(decisions, id) ? decisions[id] : ''
   const currentText = useRef(draft)
-  const choose = (id: string) => {
-    remember()
-    currentText.current = original(id)
+  const [others, setOthers] = useState(restored?.others ?? [])
+  const [filter, setFilter] = useState('')
+  const dirty = draft !== original(target) || candidate !== undefined
+  const entries = dirty ? [...others, { target, text: draft, candidate }] : others
+  const matching = entries.filter(entry => (entry.target
+    ? targets.find(row => row.id === entry.target)?.label ?? entry.target
+    : t('整体导演阐述')).includes(filter.trim()))
+  const persist = (active?: DirectionEntry, rest = others) => {
+    const first = active ?? rest[0]
+    remember(first && { ...first, others: active ? rest : rest.slice(1) })
+  }
+  // 一个范围的完整决定（含所有备选）一起切换，核对操作不触发方案自动保存。
+  const choose = (id: string, available = entries) => {
+    const next = available.find(entry => entry.target === id)
+    const rest = available.filter(entry => entry.target !== id)
+    setOthers(rest)
+    persist(next, rest)
+    currentText.current = next?.text ?? original(id)
     setTarget(id)
-    setDraft(original(id))
+    setDraft(currentText.current)
     setNotice('')
-    setCandidate(undefined)
+    setCandidate(next?.candidate)
     setRequestId(crypto.randomUUID())
   }
   const blocked = scenes.some(scene => order.includes(scene.id) && scene.items.some(item =>
@@ -76,7 +91,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
           currentText.current = text
           setDraft(text)
           setCandidate(result)
-          remember({ target, text, candidate: result })
+          persist({ target, text, candidate: result })
           setNotice(t('导演候选待核对'))
         } else {
           setNotice([data.result?.status === 'unnecessary' ? t('无需设计') : t('导演设计受阻'), data.result?.text].join(' · '))
@@ -87,7 +102,6 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
     } catch (error) { setNotice(apiErrorMessage(error)) }
     finally { setRunning(false) }
   }
-  const dirty = draft !== original(target) || candidate !== undefined
   const edits = useRef(0)
   const submit = async () => {
     const submitted = edits.current
@@ -95,23 +109,50 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
     if (await adopt(target ? { statement, decisions: { ...decisions, [target]: text } } : { statement: text, decisions },
       candidate?.options.includes(draft) ? candidate.taskId : undefined)) {
       if (edits.current !== submitted) return
-      remember()
-      if (!running) edit(false)
+      if (others.length && !running) {
+        // 只有本次单独保存、且不在候选所用场次内的变化可延续核对。后端仍按原任务投影验证。
+        const scene = scenes.find(row => row.id === target || row.items.some(item => item.id === target))
+        const remaining = others.map(entry => {
+          if (!scene || changed || !entry.target || !entry.candidate || entry.candidate.revision !== revision ||
+            scene.id === entry.target || scene.items.some(item => item.id === entry.target)) return entry
+          return { ...entry, candidate: { ...entry.candidate, revision: revision + 1 } }
+        })
+        choose(remaining[0].target, remaining)
+      } else {
+        persist()
+        if (!running) {
+          setCandidate(undefined)
+          edit(false)
+        }
+      }
     }
   }
   return <section aria-label={t('导演决定')} style={{ marginBlock: 16 }}>
     <Space wrap>
       <strong>{t('导演决定')}</strong>
-      {!editing && <Button disabled={busy} onClick={() => { choose(''); edit(true) }}>{t('编辑导演决定')}</Button>}
+      {!editing && <Button disabled={busy} onClick={() => { choose('', []); edit(true) }}>{t('编辑导演决定')}</Button>}
     </Space>
     {statement && <div><strong>{t('已采用 · 导演阐述')}</strong><p>{statement}</p></div>}
     {targets.filter(({ id }) => original(id)).map(({ id, label, included }) =>
       <div key={id}><strong>{included ? t('已采用 · 局部决定') : t('范围外 · 局部决定')}</strong> · {label}
         <p>{original(id)}</p></div>)}
     {editing && <>
+      {entries.length > 1 && <>
+        <Space wrap>
+          <Input type="search" aria-label={t('筛选核对范围')} placeholder={t('筛选核对范围')}
+            value={filter} onChange={event => setFilter(event.target.value)} />
+          <span role="status">{t('已选 {{chosen}} / {{total}}，匹配 {{matches}} 项', {
+            chosen: entries.filter(entry => entry.text.trim() && entry.text.trim() !== original(entry.target)).length,
+            total: entries.length, matches: matching.length,
+          })}</span>
+          <Button disabled={busy || running || !matching.length || matching[0].target === target}
+            onClick={() => choose(matching[0].target)}>{t('核对下一项')}</Button>
+        </Space>
+        <p>{t('仅保存当前范围，其余决定继续暂存。')}</p>
+      </>}
       <label style={{ display: 'block', marginBlock: 8 }}>{t('决定范围')}
         <select style={{ width: '100%', minHeight: 36 }} value={target}
-          disabled={busy || running || draft !== original(target)} onChange={event => choose(event.target.value)}>
+          disabled={busy || running} onChange={event => choose(event.target.value)}>
           <option value="">{t('整体导演阐述')}</option>
           {targets.filter(row => row.included || row.id === target).map(({ id, label }) =>
             <option value={id} key={id}>{label}</option>)}
@@ -123,7 +164,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
           currentText.current = text
           edits.current++
           setDraft(text)
-          remember(!candidate && !busy && text === original(target) ? undefined : { target, text, candidate })
+          persist(!candidate && !busy && text === original(target) ? undefined : { target, text, candidate })
         }} />
       {dirty && <small role="status">{recoverable ? t('导演决定已暂存到本机，尚未采用')
         : t('导演决定无法恢复，请及时保存或复制')}</small>}
@@ -147,17 +188,19 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
             <Button disabled={busy || stale} aria-pressed={draft === option} onClick={() => {
               currentText.current = option
               setDraft(option)
-              remember({ target, text: option, candidate })
+              persist({ target, text: option, candidate })
             }}>{label}</Button>
           </div>
         })}
-        <Button disabled={busy} onClick={() => choose(target)}>{t('保留当前决定')}</Button>
+        <Button disabled={busy} onClick={() => choose(target, others)}>{t('保留当前决定')}</Button>
       </>}
+      {dirty && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{t('最终预览')} · {draft.trim()}</p>}
       {(notice || candidate !== undefined) && <p role="status">{stale ? t('方案已变化，请重新核对。') : notice || t('导演候选待核对')}</p>}
       <Space wrap style={{ marginTop: 8 }}>
         <Button disabled={busy || running} onClick={() => {
-          if (dirty && !window.confirm(t('放弃未采用的导演决定并清除本机暂存？'))) return
-          remember()
+          if (entries.length && !window.confirm(t('放弃未采用的导演决定并清除本机暂存？'))) return
+          choose('', [])
+          setFilter('')
           edit(false)
         }}>{t('取消编辑')}</Button>
         <Button type="primary" disabled={busy || stale || !draft.trim() || draft.trim() === original(target) ||

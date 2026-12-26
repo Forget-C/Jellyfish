@@ -32,6 +32,7 @@ import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOpt
 import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models/ApiResponse_PaginatedData_ChapterCanvasSummary__';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
 import type { ApiResponse_PaginatedData_OutlineMatch__ } from '../models/ApiResponse_PaginatedData_OutlineMatch__';
+import type { ApiResponse_PlanEditorRead_ } from '../models/ApiResponse_PlanEditorRead_';
 import type { ApiResponse_PlanRead_ } from '../models/ApiResponse_PlanRead_';
 import type { ApiResponse_str_ } from '../models/ApiResponse_str_';
 import type { ApiResponse_SyncPreview_ } from '../models/ApiResponse_SyncPreview_';
@@ -68,6 +69,7 @@ import type { GenerationRequest } from '../models/GenerationRequest';
 import type { IdentityGroup } from '../models/IdentityGroup';
 import type { ObjectBatch } from '../models/ObjectBatch';
 import type { OrganizationRequest } from '../models/OrganizationRequest';
+import type { PlanEditorRequest } from '../models/PlanEditorRequest';
 import type { PlanSave } from '../models/PlanSave';
 import type { ProjectUpdates } from '../models/ProjectUpdates';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
@@ -2727,6 +2729,35 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'PUT',
             url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Edit Shooting Plan
+     * 取得、续期、接管或释放独立于画布的方案编辑权。
+     * @returns ApiResponse_PlanEditorRead_ Successful Response
+     * @throws ApiError
+     */
+    public static editShootingPlan({
+        chapterId,
+        planId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestBody: PlanEditorRequest,
+    }): CancelablePromise<ApiResponse_PlanEditorRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/editor',
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,

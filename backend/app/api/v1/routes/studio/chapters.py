@@ -20,8 +20,8 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
-from app.schemas.studio.shooting_plans import PlanSave, PlanSummary, PlanRead
-from app.services.chapters import shooting_plans
+from app.schemas.studio.shooting_plans import PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead
+from app.services.chapters import shooting_plans, plan_editor
 from app.services.chapters.plan_direction import DirectionRequest, submit_direction
 from app.schemas.studio.production_objects import ProductionObject
 from app.services.chapters.production_objects import enumerate_objects
@@ -890,6 +890,16 @@ async def get_shooting_plan(
     """读取指定方案实际采用的正式剧本。"""
     chapter = await require_chapter(db, chapter_id, "read")
     return success_response(shooting_plans.detail(await shooting_plans.read(db, chapter.id, str(plan_id))))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/editor", operation_id="edit_shooting_plan")
+async def edit_shooting_plan(
+    chapter_id: str, plan_id: UUID, body: PlanEditorRequest, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[PlanEditorRead]:
+    """取得、续期、接管或释放独立于画布的方案编辑权。"""
+    chapter = await require_chapter(db, chapter_id, "update", lock=True)
+    await require_chapter(db, chapter_id, "read")
+    return success_response(await plan_editor.edit(db, chapter.id, str(plan_id), body))
 
 
 @router.put("/{chapter_id}/shooting-plans/{plan_id}", operation_id="save_shooting_plan")
