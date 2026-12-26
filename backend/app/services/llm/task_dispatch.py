@@ -24,6 +24,7 @@ from app.services.task_service import TaskService, require_task_access, utcnow
 _STOP_REASONS = {
     "unsent": ("request_not_sent", "模型请求构建失败，请核对接入参数后重试"),
     "failed": ("provider_failed", "模型服务返回失败，请核对服务状态后重试"),
+    "unavailable": ("provider_failed", "模型服务暂时不可用，请稍后重试"),
     "rate_limited": ("provider_rate_limited", "模型服务限流，请稍后重试"),
     "partial": ("response_partial", "仅收到部分模型响应，已暂停重复发送"),
     "sent": ("response_not_saved", "模型响应未完整保存，已暂停重复发送"),
@@ -42,6 +43,14 @@ class DispatchDenied(DispatchStopped):
     def __init__(self, code="task_access_denied", message="任务执行资格已失效"):
         super().__init__(message)
         self.code = code
+
+
+class RetryDispatch(DispatchStopped):
+    """由原调用方决定是否按指定方式重新申请一次。"""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
 
 
 async def verify_execution(worker, task, check=None):
@@ -141,6 +150,7 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
     """同步 Agent 使用自己的事件循环，所有数据库操作仍在 Worker 的循环执行。"""
 
     editor = active_editor_usage.get()
+    retry = {}
 
     async def check(body):
         access = await verify_execution(worker, task)
@@ -166,6 +176,7 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                 if current_task.deadline_at and current_task.deadline_at <= utcnow():
                     raise TimeoutError
                 ref = reserve(current_task, access.principal, body)
+                current_task.execution_progress["requests"][ref.call_id].update(retry)
                 await db.commit()
 
                 if _unsupported_format(basis, body):
@@ -174,18 +185,27 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
 
                 async def receive(response):
                     try:
-                        reason = await settle_model(access, task.id, ref, response)
+                        reason, validation, failure = await settle_model(access, task.id, ref, response, assess=validate)
                     except SQLAlchemyError as error:
                         if not isinstance(response, str):
                             await settle_model(access, task.id, ref, "sent")
                         raise DispatchDenied("response_not_saved", "模型回执未可靠保存，已暂停重复发送") from error
+
+                    if (body.get("response_format") and not retry
+                            and task.input_snapshot["execution_policy"]["requests"] > 1):
+                        if reason == "unavailable" and isinstance(response, str):
+                            retry.update(retry_of=ref.call_id, reason="technical_retry")
+                        elif validation == "invalid_structure":
+                            retry.update(retry_of=ref.call_id, reason="plain_fallback")
+                        if retry:
+                            raise RetryDispatch(retry["reason"])
                     if reason != "stop":
                         raise DispatchDenied(*_STOP_REASONS.get(
                             reason, ("invalid_response", "模型未正常结束，请核对模型后重试"),
                         ))
 
-                    if validate:
-                        validate(response)
+                    if failure:
+                        raise failure
 
                 return on_dispatch_loop(receive)
             if budget:

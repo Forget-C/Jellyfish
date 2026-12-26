@@ -1,8 +1,9 @@
 """精简执行依据只来自已核实的任务及主体。"""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hashlib import sha256
 import json
+import re
 
 from app.agent_execution import ExecutionContext, ExecutionDecision, ExecutionFeedback, ExecutionPolicy, admit, verify
 from app.core.identity import Principal
@@ -79,14 +80,25 @@ def validate_simplification(response):
     """在框架尝试备用发送前保留已收稿件的错误原因。"""
     from app.services.llm.task_dispatch import DispatchDenied
     try:
-        raw = json.loads(response.choices[0].text)
+        text = response.choices[0].text.strip()
+        fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
+        raw = json.loads(fenced[1] if fenced else text)
         if isinstance(raw, dict):
             raw.setdefault("simplified_script_text", "")
             raw.setdefault("simplification_summary", "")
         draft = ScriptSimplificationResult.model_validate(raw)
-    except ValueError as error:
-        raise DispatchDenied("invalid_simplification", "精简稿结构无效，请核对模型输出格式后重试") from error
-    _check_fields(draft.model_dump())
+    except (ValueError, RecursionError) as error:
+        # 无法解析的 JSON 需要模型修复。合法 JSON 不符合目标类型时可另请普通格式。
+        reason = "structure_correction_denied" if isinstance(error, (json.JSONDecodeError, RecursionError)) else "invalid_structure"
+        return reason, DispatchDenied("invalid_simplification", "精简稿结构无效，请核对模型输出格式后重试")
+    try:
+        _check_fields(draft.model_dump())
+    except DispatchDenied as error:
+        return "semantic_correction_denied", error
+    if fenced:
+        # 用量已按原始响应计算，交给框架解析前只移除外层代码围栏。
+        response.choices[0] = replace(response.choices[0], text=fenced[1])
+    return ("lossless_normalization" if fenced else "valid"), None
 
 
 def _check_fields(result):

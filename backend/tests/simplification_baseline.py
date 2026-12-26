@@ -99,6 +99,10 @@ def handler(requests, case):
                 "usage": RECEIPTS.get(outcome),
                 "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
             }
+            if outcome == "fenced":
+                message["content"] = "```json\n" + message["content"] + "\n```"
+            if outcome == "broken_json":
+                message["content"] = message["content"][:-1]
             if outcome == "blank":
                 message["content"] = json.dumps({**RESULT, "simplified_script_text": "  "})
             if outcome == "no_summary":

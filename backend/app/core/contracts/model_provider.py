@@ -9,7 +9,7 @@ from typing import Any, Literal, Protocol, TypedDict, NotRequired, runtime_check
 from app.core.contracts.model_catalog import ProviderModelCatalog
 
 
-DeliveryFailure = Literal["unsent", "unknown", "partial", "sent", "failed", "rate_limited"]
+DeliveryFailure = Literal["unsent", "unknown", "partial", "sent", "failed", "rate_limited", "unavailable"]
 
 
 @dataclass(frozen=True, slots=True)
