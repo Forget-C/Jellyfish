@@ -4,6 +4,7 @@ from .admission import (
     ExecutionContext, ExecutionDecision, ExecutionFeedback, ExecutionOutcome,
     ExecutionPolicy, admit, verify,
 )
+from .evidence import ExecutionProgress, Finding, Problem, Search
 from .budget import (
     BudgetDecision, BudgetLayer, CapacityCheck, ExecutionBudget, check_budget, reserve_budget,
 )
