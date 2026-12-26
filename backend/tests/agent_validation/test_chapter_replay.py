@@ -48,7 +48,7 @@ def decide(request, *, omit_owner=False):
         passage(mistaken + '。', person + '误认所有者', beliefs=[dict(character=person, belief=belief)]),
         passage(clarified + '。', clarified),
     ])
-    return call('submit_events', request='initial', body=body)
+    return call('submit_events', request='initial', body=body, final=False)
 
 
 def test_default_handover():

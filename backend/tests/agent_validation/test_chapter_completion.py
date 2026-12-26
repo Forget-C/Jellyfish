@@ -21,7 +21,7 @@ def test_sibling_calls_block_whole_goal():
         pending.update(asyncio.run(sibling_calls(task)))
         return '{"done":true}'
 
-    replies = iter([(call("submit_events", request="initial", body=candidate()), "tool_calls"),
+    replies = iter([(call("submit_events", request="initial", body=candidate(), final=False), "tool_calls"),
                     (review, "stop")])
     with workload(replies, provider_handler=provider, mysql=True) as (client, _, receipts, launch):
         for fields in [dict(raw_text=inputs().raw_text),
