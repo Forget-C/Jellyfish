@@ -17,11 +17,11 @@ from .source_reviews import planned_requests, review_key
 
 
 def chapter_entry(task):
-    """首次分析、内容分类和剧情事实覆盖正式章与工作稿，整章重做仍仅限正式章跨身份关系查证。"""
+    """首次分析、选段、内容分类和剧情事实覆盖正式章与工作稿，整章重做仍仅限正式章跨身份关系查证。"""
     snapshot = task.input_snapshot
     return (task.kind == "chapter_analysis" and task.target_type in {"chapter_analysis", "chapter_draft_analysis"}
             and "chapter_batch" not in snapshot
-            and (snapshot.get("agent_request", {}).get("scope", "first") in ("first", "classification", "story_facts")
+            and (snapshot.get("agent_request", {}).get("scope", "first") in ("first", "selection", "classification", "story_facts")
                  or (task.target_type == "chapter_analysis" and snapshot.get("agent_request", {}).get("scope") == "full"
                      and len(snapshot.get("agent_input", {}).get("identities", ())) >= 2)))
 
