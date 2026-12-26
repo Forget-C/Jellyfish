@@ -1,3 +1,5 @@
+import { ProjectPlaceSelect } from './ProjectPlaceSelect'
+import { useProjectPlaces } from './useProjectPlaces'
 import type { DesignFocus } from './designFocus'
 import { ShootingProgress } from './ShootingProgress'
 import { Button, Space } from 'antd'
@@ -9,10 +11,11 @@ import { useUiText } from '../../../../uiText'
 import type { usePlanName } from './ShootingPlanName'
 
 type Part = { status: string; target: string; text: string; excerpt?: string; sound?: SoundDecision }
-type Result = { basis?: string; applicable: string[]; requests?: number; taskId: string; revision: number; parts: Record<string, Part> }
+type Result = { place: string; basis?: string; applicable: string[]; requests?: number; taskId: string; revision: number; parts: Record<string, Part> }
 
 /** 组合授权仍按场次和条目分别归属，复用项不进入请求。 */
-export function ShootingTeam({ latestTask, locate, directionTask, draftKey, plan, scenes, work, waits, order, busy, start, adopt }: {
+export function ShootingTeam({ projectId, latestTask, locate, directionTask, draftKey, plan, scenes, work, waits, order, busy, start, adopt }: {
+  projectId: string
   latestTask?: string
   locate: (focus: DesignFocus) => void
   directionTask?: string
@@ -28,6 +31,7 @@ export function ShootingTeam({ latestTask, locate, directionTask, draftKey, plan
 }) {
   const t = useUiText()
   const [direct, setDirect] = useState(false)
+  const [place, setPlace] = useState('')
   const [target, setTarget] = useState('')
   const [running, setRunning] = useState(false)
   const [notice, setNotice] = useState('')
@@ -40,6 +44,7 @@ export function ShootingTeam({ latestTask, locate, directionTask, draftKey, plan
     persist(id)
   }
   const choose = (id: string) => {
+    setPlace('')
     setTarget(id)
     setNotice('')
     setResult(undefined)
@@ -59,6 +64,8 @@ export function ShootingTeam({ latestTask, locate, directionTask, draftKey, plan
     .map(([, label]) => label)
   const saved = ([key]: [string, string]) => !!current?.[key as keyof typeof labels]?.[key === 'sound' ? target : sceneId]
   const missing = roles.filter(row => !saved(row))
+  const needPlace = !!selected && missing.some(([key]) => key === 'art')
+  const places = useProjectPlaces(projectId, needPlace, setNotice)
   const reused = roles.filter(saved).map(([, label]) => label)
   const camera = selected && current?.camera?.[selected.scene.id]
   const review = camera && camera.video_ratio !== (plan?.requirements?.video_ratio?.trim() ?? '')
@@ -95,7 +102,7 @@ export function ShootingTeam({ latestTask, locate, directionTask, draftKey, plan
       if (collaboration) {
         const request = crypto.randomUUID()
         remember(request)
-        const job = await start(target, request, false, { collaboration })
+        const job = await start(target, request, false, { collaboration, artPlace: needPlace && place ? place : undefined })
         if (!job) {
           remember()
           throw new Error(t('读取任务失败'))
@@ -122,7 +129,7 @@ export function ShootingTeam({ latestTask, locate, directionTask, draftKey, plan
         }
         remember()
         if (data.status === 'succeeded' && data.result?.parts) {
-          setResult({ taskId, basis: data.metadata.basis_version,
+          setResult({ taskId, place: data.metadata.place_id ?? '', basis: data.metadata.basis_version,
             revision: data.metadata.review_revision, applicable: data.metadata.applicable_parts ?? [],
             parts: data.result.parts, requests: data.usage?.plan?.requests })
         } else setNotice(data.status === 'cancelled' ? t('协作已取消') : data.error || t('读取任务失败'))
@@ -133,11 +140,11 @@ export function ShootingTeam({ latestTask, locate, directionTask, draftKey, plan
       setNotice(apiErrorMessage(error))
     } finally { setRunning(false) }
   }
-  const apply = async ({ parts, taskId, applicable }: Result) => {
+  const apply = async ({ parts, taskId, applicable, place: placeId }: Result) => {
     const next = { ...current }
     for (const [key, part] of Object.entries(parts)) {
       if (part.status !== 'candidate' || !applicable.includes(key)) continue
-      if (key === 'art') next.art = { ...next.art, [part.target]: { text: part.text, place_id: '' } }
+      if (key === 'art') next.art = { ...next.art, [part.target]: { text: part.text, place_id: placeId } }
       if (key === 'camera') next.camera = { ...next.camera, [part.target]: { text: part.text, video_ratio: plan?.requirements?.video_ratio?.trim() ?? '' } }
       if (key === 'sound' && part.sound) next.sound = { ...next.sound, [part.target]: part.sound }
     }
@@ -178,6 +185,8 @@ export function ShootingTeam({ latestTask, locate, directionTask, draftKey, plan
         {!selected && <option value="" disabled>{t('重新选择条目')}</option>}
         {choices.map(({ item, index }) => <option key={item.id} value={item.id}>{t('第 {{count}} 场', { count: index + 1 })} · {item.text}</option>)}
       </select>
+      {needPlace && <ProjectPlaceSelect places={places} place={result?.place ?? place}
+        disabled={disabled || !!result || !!pending} onChange={setPlace} />}
       {direct && selected && !!intent.length && <p>{t('导演决定')} · {intent.join(' · ')}</p>}
       {direct && !!reused.length && <p>{t('已采用')} · {reused.join('、')}</p>}
       {!!missing.length && <p>{t('仅补本场美术、摄影与所选条目声音。复用已有决定，查阅本场剧本、对象和相关要求。摄影还核对已采用的走位与共享空间。组合最多两次文本请求。分开时每个缺项最多两次，摄影可参考同次美术候选。费用未知，不生成媒体。')}</p>}

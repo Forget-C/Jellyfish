@@ -1,0 +1,176 @@
+"""F719。回环提供方根据本轮工具实收取材，逐项采用后再从同一初态组合。"""
+import json
+from time import monotonic
+from uuid import uuid4
+
+from tests.simplification_baseline import BACKEND, workload
+from .controlled import CHAPTER, provider
+from .test_admission import execute
+from .test_script_batches import roster, setup_script
+
+TEXT = '清晨，工厂空无一人，远处一声汽笛。'
+
+
+def observe(receipts, case):
+    """在同一回环边界记录所有 POST，包括意外的非文本制作请求。"""
+    class Endpoint(provider(receipts, case)):
+        def do_POST(self):
+            case.paths.append(self.path)
+            super().do_POST()
+    return Endpoint
+
+
+class Replies:
+    def __init__(self):
+        self.paths = []
+        self.queue = [roster(TEXT)]
+
+    def __next__(self):
+        return self.queue.pop(0)
+
+
+def lookup(request):
+    tool, = request['tools']
+    return [dict(type='function', id='read', function=dict(name=tool['function']['name'], arguments='{}'))]
+
+
+def propose(request):
+    scope = json.loads(request['messages'][-1]['content'])
+    print('反馈', scope, flush=True)
+
+    def decide(part):
+        text = part['scenes'][0]['items'][0]['text']
+        style = part['requirements'].get('visual_style')
+        row = dict(target=part['target'], excerpt=text, status='candidate')
+        if 'art' in part:
+            row['text'] = style + '线条保留' + part['art']['place']['description'] + '，' + text[:2] + '侧光照空厂'
+        elif 'camera' in part:
+            row['text'] = style + '固定全景交代' + text.split('，')[1]
+        else:
+            row['text'] = text.split('，')[-1] + '前后留白'
+            row['sound'] = dict(layers=row['text'])
+        return row
+
+    answer = {key: decide(part) for key, part in scope['parts'].items()} if 'parts' in scope else decide(scope)
+    return json.dumps(answer, ensure_ascii=False)
+
+
+def data(response):
+    assert response.is_success, response.text
+    return response.json()['data']
+
+
+def test_factory():
+    assert not (BACKEND / '.env').exists()
+    replies = Replies()
+    with workload(replies, worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+                  provider_handler=observe) as (client, _, receipts, launch):
+        worker = launch()
+        read, _ = setup_script(client, worker, TEXT)
+        scene = dict(id='mill', location='工厂', items=[dict(id='dawn', kind='action', text=TEXT)])
+        chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
+                                                       structured_script=dict(scenes=[scene]))))
+        assert chapter['structured_script']['identity_basis']['status'] == 'confirmed'
+        data(client.post('/api/v1/studio/entities/scene', json=dict(
+            id='old', project_id='project', name='老厂区', spatial_layout='东门接后廊')))
+        project = data(client.patch('/api/v1/studio/projects/project', json=dict(
+            unify_style=True, visual_style='动漫', style='水墨画', creative_direction='克制', sound_requirements='暴雨轰鸣')))
+        assert project['unify_style'] and project['sound_requirements'] == '暴雨轰鸣'
+        assert len(receipts) == 1
+        singles = dict(art=dict(target='mill', art_place='old'), camera=dict(target='mill', camera=True),
+                       sound=dict(target='dawn', sound=True))
+        for role, selection in singles.items():
+            run(client, chapter, project, replies, receipts, worker, selection, {role})
+        combined = dict(target='dawn', collaboration='combined', art_place='old')
+        run(client, chapter, project, replies, receipts, worker, combined, set(singles))
+        assert replies.paths == ['/v1/chat/completions'] * 9
+        assert not replies.queue and len(receipts) == 9
+
+
+def run(client, chapter, project, replies, receipts, worker, selection, roles):
+    path = CHAPTER + '/shooting-plans/' + str(uuid4())
+    token = str(uuid4())
+    save = dict(edit_token=token, name='清晨', basis_version=chapter['basis_version'])
+    requirements = dict(visual_style=project['visual_style'], creative_direction=project['creative_direction'])
+    data(client.put(path, json=dict(save, revision=0, direction=dict(statement='交代清晨的空厂'),
+                                    requirements=requirements)))
+    initial = data(client.get(path))
+    assert initial['revision'] == 1
+    before = len(receipts)
+    replies.queue.extend([(lookup, 'tool_calls'), (propose, 'stop')])
+    body = dict(edit_token=token, request_id=str(uuid4()), revision=1, **selection)
+    if len(roles) > 1:
+        missing = dict(body, request_id=str(uuid4()), art_place='unknown')
+        assert client.post(path + '/direction-tasks', json=missing).status_code == 422
+    started = monotonic()
+    accepted = client.post(path + '/direction-tasks', json=body)
+    data(accepted)
+    task = execute(client, worker, accepted)
+    assert task['status'] == 'succeeded' and task['task_id'] == data(accepted)['task_id']
+    usage = task['usage']['plan']
+    print('任务', task['task_id'], roles, usage, '提交至回执毫秒', round((monotonic()-started)*1000))
+    first, second = receipts[before:]
+    assert usage['requests'] == 2 and usage['tools'] == 1 and usage['corrections'] == 0
+    for receipt in (first, second):
+        assert receipt['http'] == 200
+        request = receipt['request']
+        assert '暴雨轰鸣' not in json.dumps(request, ensure_ascii=False)
+        assert [t['function']['name'] for t in request['tools']] == ['read_direction_scope']
+    instruction = first['request']['messages'][0]['content']
+    assert {k for k in ('art', 'camera', 'sound', 'blocking', 'performance', 'objects', 'editing', 'direction')
+            if k + '：' in instruction} == roles
+    call, = first['response']['choices'][0]['message']['tool_calls']
+    feedback = second['request']['messages'][-1]
+    assert feedback['role'] == 'tool' and feedback['tool_call_id'] == call['id']
+    assert call['function'] == dict(name='read_direction_scope', arguments='{}')
+    scope = json.loads(feedback['content'])
+    choice = second['response']['choices'][0]
+    assert choice['finish_reason'] == 'stop'
+    proposal = json.loads(choice['message']['content'])
+    result = task['result']
+    if len(roles) > 1:
+        scope, result = scope['parts'], result['parts']
+    else:
+        role, = roles
+        scope, result, proposal = {role: scope}, {role: result}, {role: proposal}
+    assert set(scope) == set(result) == set(proposal) == roles
+    assert data(client.get(path)) == initial
+    direction = dict(statement='交代清晨的空厂', decisions={})
+    assert initial['direction'] == direction
+    for role, row in result.items():
+        part = scope[role]
+        item, = part['scenes'][0]['items']
+        assert item['text'] == TEXT and item['participants'] == []
+        if role != 'sound':
+            assert [obj['source'] for obj in part[role]['objects']] == ['location']
+            assert part[role]['designs'] == part[role]['looks'] == []
+            assert part['requirements']['visual_style'] == '动漫'
+        assert not any(key in part for key in ('blocking', 'performance', 'objects'))
+        assert part['requirements'] == (dict(creative_direction='克制') if role == 'sound' else requirements)
+        assert row['status'] == 'candidate' and row['excerpt'] == TEXT
+        assert row['target'] == part['target'] == ('dawn' if role == 'sound' else 'mill')
+        assert row['text'] == proposal[role]['text']
+        if role == 'art':
+            assert part['art']['place']['id'] == 'old' and '东门接后廊' in row['text'] and '清晨侧光' in row['text']
+            direction[role] = dict(mill=dict(text=row['text'], place_id='old'))
+        elif role == 'camera':
+            assert '固定全景交代工厂空无一人' in row['text']
+            direction[role] = dict(mill=dict(text=row['text'], video_ratio=''))
+        else:
+            assert row['sound']['layers'] == '远处一声汽笛。前后留白'
+            direction[role] = dict(dawn=row['sound'])
+    adopt = dict(save, revision=1, direction=direction, direction_task_id=task['task_id'])
+    if len(roles) > 1:
+        wrong = dict(direction, art=dict(mill=dict(direction['art']['mill'], place_id='')))
+        assert client.put(path, json=dict(adopt, direction=wrong)).status_code == 409
+    data(client.put(path, json=adopt))
+    reopened = data(client.get(path))
+    assert reopened['revision'] == 2 and reopened['direction'] == direction
+    assert reopened['requirements'] == initial['requirements']
+    assert reopened['production_objects'] == initial['production_objects']
+    again = dict(body, revision=2, request_id=str(uuid4()))
+    assert client.post(path + '/direction-tasks', json=again).status_code == 409
+    if roles == {'art'}:
+        change = dict(again, request_id=str(uuid4()), target='dawn', collaboration='combined', art_place='')
+        assert client.post(path + '/direction-tasks', json=change).status_code == 409
+    assert len(receipts) == before + 2

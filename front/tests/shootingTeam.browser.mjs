@@ -28,6 +28,7 @@ async function run() {
     { id: 'later', items: [{ id: 'end', kind: 'action', text: '车门打开。' }] },
   ]
   await send(path, { structured_script: { scenes } }, 'PATCH')
+  if (!sync) await send(studio + '/entities/scene', { id: 'old', project_id: 'canvas-project', name: '老厂', spatial_layout: '东门接后廊' })
   await page.goto(url + '&canvases=' + id)
   await click('新建拍摄方案')
   await click('编辑导演决定')
@@ -38,6 +39,8 @@ async function run() {
   const detail = path + '/shooting-plans/' + plan.id
   const panel = page.getByRole('region', { name: '专业协作' })
   await click('选择协作范围')
+  const place = panel.getByRole('combobox', { name: '项目场所' })
+  if (!sync) await place.selectOption('old', { timeout: 4000 })
   const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
   if (sync || navigation) await send(controls, { report_mode: 'hold-team' })
   await click('授权组合设计')
@@ -221,6 +224,7 @@ async function run() {
   assert.doesNotMatch(JSON.stringify(calls), /车门打开|黑场。/)
   const parts = JSON.parse(calls.at(-1).at(-1)).parts
   assert.deepEqual(Object.keys(parts).sort(), ['art', 'camera', 'sound'])
+  assert.equal(parts.art.art.place.id, 'old')
   assert.equal(parts.art.statement, '保留清晨的空寂')
   assert.equal(parts.sound.target, 'mist')
   assert.equal(parts.camera.target, 'yard')
@@ -236,6 +240,7 @@ async function run() {
   assert.equal((await send(detail)).direction.art, undefined)
   await panel.getByRole('button', { name: /收\s*起/ }).click()
   await click('选择协作范围')
+  await place.selectOption('old')
   await send(controls, { report_mode: 'partial-team' })
   await panel.getByRole('button', { name: '授权分开设计' }).waitFor({ timeout: 5000 })
   // 受理后断网，重开只读核对原协作，不再发出任务。
@@ -288,6 +293,7 @@ async function run() {
   assert.equal(scopes.find(row => row.sound).candidate, undefined)
   assert.doesNotMatch(JSON.stringify(received), /车门打开|黑场。|固定全景|远处鸟鸣/)
   const after = await adopt()
+  assert.equal(after.direction.art.yard.place_id, 'old')
   assert.equal(after.direction.art.yard.text, '东侧留空，晨光从院门穿入')
   await progress.getByText(/美术 · 已完成/).waitFor({ timeout: 5000 })
   assert.doesNotMatch(await progress.innerText(), /美术 · 待核对/)
