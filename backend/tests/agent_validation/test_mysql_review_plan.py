@@ -46,6 +46,7 @@ def test_review_matches_actual_diagnosis():
 
 async def competition(url, sample, diagnosis):
     """同一诊断另建并行载体，用真实锁和结算事务与规则样本逐项对照。"""
+    from copy import deepcopy
     from uuid import uuid4
 
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -135,6 +136,9 @@ async def competition(url, sample, diagnosis):
             budget.finish_request(response, budget.estimate)
             budget.remember(response)
         await persist("A", False)
+        with pytest.raises(BudgetExceeded, match="已结算"):
+            await persist("A", False)
+        await check(1, "", 2)
         await asyncio.gather(plan("A"), persist("B", False))
         root = await check(0, "A", 1)
         assert [row["status"] for row in root.execution_progress["calls"].values()] == ["received"]
@@ -145,6 +149,16 @@ async def competition(url, sample, diagnosis):
             await persist("B", None)
         await plan("B", completed=True)
         await check(0, "A", 1)
+        # 先让丙的预占写入事务，再中止提交。下一次申请须保留最后一份。
+        aborted = deepcopy(budgets["C"])
+        aborted.start_request([HumanMessage(content="探索")])
+        async with access.session() as db:
+            await TaskService(db).record_chapter_request(aborted, "C", True)
+            await db.flush()
+            await db.rollback()
+        await check(0, "A", 1)
+        async with access.session() as db:
+            assert not (await db.get(Task, ids["C"])).storyboard_interaction
         results = await asyncio.gather(send("C"), send("D"), return_exceptions=True)
         success, = [name for name, status in zip("CD", results) if status is None]
         failed, = [status for status in results if status is not None]

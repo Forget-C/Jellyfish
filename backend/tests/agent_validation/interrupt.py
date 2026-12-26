@@ -19,6 +19,24 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if sys.argv[1].startswith('last-') and frame.f_code in (
+            BudgetedModel.invoke.__code__, BudgetedModel.search.__code__):
+        _, resource, winner = sys.argv[1].split('-')
+        budget = frame.f_locals['self'].budget
+        root = budget.operation_root == budget.task_id
+        if ((resource == 'tools' and frame.f_code is BudgetedModel.search.__code__)
+                or (resource == 'requests')
+                or (resource == 'corrections' and frame.f_locals.get('semantic'))
+                or (resource == 'review' and (not root or frame.f_locals.get('semantic')))):
+            first = root == (winner == 'root')
+            if event == 'call':
+                if resource != 'review':
+                    assert budget.operation_limits[resource] - budget.operation_used.get(resource, 0) == 1
+                contenders.wait()
+                if not first:
+                    assert split_completed.wait(15)
+            elif first and (resource == 'review' or value is not None):
+                split_completed.set()
     if sys.argv[1] == 'parallel-1':
         # 第一项预占后等待，第二项存妥即中断，第三项留给接管者。
         if frame.f_code is BudgetedModel.search.__code__:

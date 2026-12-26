@@ -1201,6 +1201,10 @@ class TaskService:
             if row.target_removed or (row.deadline_at and row.deadline_at <= utcnow()):
                 raise task_budget.BudgetExceeded("章节执行权已失效")
             approval = source_tool_decision(root, row, self.db.access.principal, budget)
+            if approval.reason == "exhausted":
+                for scope, message in (("task", "任务工具次数已达上限"), ("operation", "操作总预算：工具次数已达上限")):
+                    if approval.capacity.checks[scope, "tools"].gap:
+                        raise task_budget.BudgetExceeded(message, scope, "tools")
             if approval.reason == "no_followup":
                 raise task_budget.BudgetExceeded("工具结果没有后续读取额度")
             if approval.action != "continue":
