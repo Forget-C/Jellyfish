@@ -3,14 +3,15 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-for (const failure of [true, false]) {
+const directing = process.argv.includes('--direction')
+for (const failure of directing ? [false] : [true, false]) {
   const env = failure
     ? { CANVAS_BROWSER_ANALYSIS_TIMEOUT: '1', CANVAS_BROWSER_ANALYSIS: '{}' }
     : { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: 16807, apiPort: 17807, env,
+    prefix: 's08-preparation-', port: directing ? 16926 : 16807, apiPort: directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -274,4 +275,26 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   assert.equal((await send(plans)).length, 2)
   assert.deepEqual(await tasks(), originalTasks)
   console.log('plans', await send(plans))
+  if (!directing) return
+  await button(page, '编辑导演决定').click()
+  await scope.selectOption(item)
+  await page.getByText(/复用已采用的决定/).waitFor()
+  assert.equal((await send(controls)).direction_calls?.length ?? 0, 0)
+  assert.equal(await button(page, '授权生成导演决定').count(), 0)
+  await scope.selectOption(ids[2])
+  await send(controls, { report_mode: 'unnecessary' })
+  await button(page, '授权生成导演决定').click()
+  await page.getByText(/无需设计 · 沿用既有要求/).waitFor({ timeout: 8000 })
+  const { direction_calls: calls, media_calls: media } = await send(controls)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(media, [])
+  assert.doesNotMatch(JSON.stringify(calls), /灯亮 8|灯灭。|明快|雨声|新方向|开关声|黑场。/)
+  const scopeRead = JSON.parse(calls.at(-1).at(-1))
+  assert.equal(scopeRead.statement, statement)
+  assert.equal(scopeRead.target, ids[2])
+  assert.deepEqual(scopeRead.scenes.map(scene => scene.id), [ids[2]])
+  assert.deepEqual(scopeRead.requirements, final.requirements)
+  assert.deepEqual(await send(active), final)
+  assert.deepEqual(await send(otherUrl), otherPlan)
+  console.log('单场实收', scopeRead.target, scopeRead.requirements.creative_direction)
 }

@@ -199,7 +199,7 @@ async function verifyDirection(page, send, path, limited, controls, url) {
   if (limited) assert.doesNotMatch(JSON.stringify(calls), /眼镜|车间|工程师|林渡/)
   assert.deepEqual(scope.scenes[0].items.map(i => i.text), (limited ? [target] : script.scenes[0].items).map(i => i.text))
   await button('保存并采用').click()
-  await page.getByText(expected, { exact: true }).waitFor()
+  await page.getByText(limited ? '已采用 · 局部决定' : '已采用 · 导演阐述', { exact: true }).waitFor()
   const actual = await read()
   assert.deepEqual(actual.direction, limited ? { statement: '', decisions: { [target.id]: expected } }
     : { statement: expected, decisions: {} })
@@ -212,6 +212,35 @@ async function verifyDirection(page, send, path, limited, controls, url) {
   assert.equal(await launch.count(), 0)
   assert.equal((await send(controls)).direction_calls.length, 2)
   assert.deepEqual(await send(plans), [{ ...created, revision: 2 }])
-  console.log('导演决定', actual.chapter_id, actual.id, task, scope.target, expected)
+  const result = await send(controls.replace('/test/runtime-controls', '/api/v1/film/tasks/' + task + '/result'))
+  assert.equal(result.usage.plan.requests, 2)
+  assert.equal(result.usage.plan.tools, 1)
+  assert.equal(result.metadata.plan_id, actual.id)
+  assert.equal(result.metadata.revision, 1)
+  assert.equal(result.status, 'succeeded')
+  assert.deepEqual(scope.requirements, actual.requirements)
+  console.log('导演决定', actual.chapter_id, actual.id, task, scope.target, expected, result.usage.plan)
+  if (!limited) {
+    const select = page.getByLabel('决定范围')
+    const scene = script.scenes[0]
+    await select.selectOption(scene.id)
+    const post = target => page.request.post(plans + '/' + actual.id + '/direction-tasks', {
+      data: { request_id: crypto.randomUUID(), revision: actual.revision, target },
+    })
+    assert.equal((await post('not-a-scene')).status(), 422)
+    assert.equal((await post('')).status(), 409)
+    for (const [mode, expectedNotice] of [['blocked', /导演设计受阻 · 表达要求冲突/],
+      ['unnecessary', /无需设计 · 沿用既有要求/], ['wrong-excerpt', /导演决定与本次范围或依据不符/]]) {
+      await send(controls, { report_mode: mode })
+      await launch.click()
+      await page.getByText(expectedNotice).waitFor({ timeout: 6000 })
+      const latest = JSON.parse((await send(controls)).direction_calls.at(-1).at(-1))
+      assert.equal(latest.statement, expected)
+      assert.equal(latest.target, scene.id)
+      assert.deepEqual(await read(), actual)
+      console.log(mode, '未改方案')
+    }
+  }
+  assert.deepEqual((await send(controls)).media_calls, [])
   await page.close()
 }

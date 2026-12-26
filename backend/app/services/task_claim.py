@@ -63,7 +63,16 @@ async def _execution_target(db, task_id):
         project = await db.get(Project, task.project_id)
         if not project or project.created_at > task.created_at:
             return False
+    return await _verify_target_type(db, task)
+
+
+async def _verify_target_type(db, task):
+    """项目归属存在后，按目标类型核对实际资源。"""
     kind = task.target_type
+    if kind == "shooting_direction":
+        from app.services.chapters.plan_direction import verify_direction
+        await verify_direction(db, task.project_id, task.target_id, task.metadata)
+        return True
     if kind in ASSET_TASK_TARGETS or kind in {
         "experiment_session", *APPEARANCE_IMAGE_TARGETS, "appearance_text", "library_appearance_text",
     }:

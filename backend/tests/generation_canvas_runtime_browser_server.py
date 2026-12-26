@@ -142,7 +142,12 @@ class ControlledModel:
             scope = json.loads(messages[-1].content)
             item = scope['scenes'][0]['items'][0]
             text = '贴近阿旧，保持环境静默。' if scope['target'] else '以眼镜交接引导视线，保持克制的环境声。'
-            candidate = dict(target=scope['target'], excerpt=item['text'], text=text, status='candidate')
+            mode = control.get('report_mode')
+            status = mode if mode in ('blocked', 'unnecessary') else 'candidate'
+            excerpt = '不属于该稿' if mode == 'wrong-excerpt' else item['text']
+            if status != 'candidate':
+                text = '表达要求冲突' if status == 'blocked' else '沿用既有要求'
+            candidate = dict(target=scope['target'], excerpt=excerpt, text=text, status=status)
             return AIMessage(content=json.dumps(candidate, ensure_ascii=False))
         if (fixture := os.getenv("CANVAS_TEST_SOURCE_REVIEW")) and (
                 not os.getenv('CANVAS_BROWSER_ANALYSIS')
