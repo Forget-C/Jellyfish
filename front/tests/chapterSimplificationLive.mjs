@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { drafts } from './chapterSimplificationDrafts.mjs'
 import react from '@vitejs/plugin-react'
 
 const api = process.argv[2]
@@ -17,14 +18,24 @@ try {
   await server.listen()
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
   browser = await chromium.launch()
-  const page = await browser.newPage()
+  const context = await browser.newContext()
+  const page = await context.newPage()
   page.setDefaultTimeout(35000)
-  await page.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: location.origin } })
   const chapter = api + '/api/v1/studio/chapters/chapter'
   const read = async url => (await (await page.request.get(url, { failOnStatusCode: true })).json()).data
   const snapshot = async () => [await read(chapter), await read(chapter + '/history')]
   const before = await snapshot()
   const submit = '/api/v1/text/simplification/tasks'
+  const journey = process.argv[3] === 'drafts' ? drafts : saved
+  await journey({ page, origin, read, snapshot, before, submit })
+} finally {
+  await browser?.close()
+  await server.close()
+  await rm(cacheDir, { recursive: true, force: true })
+}
+
+async function saved({ page, read, snapshot, before, submit, origin }) {
   const attempts = []
   await page.route('**' + submit, async route => {
     attempts.push(route.request().postDataJSON())
@@ -91,8 +102,4 @@ try {
   assert.equal(history.length, before[1].length + 1)
   assert.deepEqual(await read(task), result)
   console.log(data.task_id, stage, before[1].length)
-} finally {
-  await browser?.close()
-  await server.close()
-  await rm(cacheDir, { recursive: true, force: true })
 }
