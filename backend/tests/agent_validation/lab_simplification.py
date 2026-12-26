@@ -168,3 +168,42 @@ def test_draft_diagnosis(change):
                                                    else 'structure_correction_denied')
         assert len(receipts) == len(requests) == (2 if change == 'semantic' else 3)
         assert state['layers']['operation']['settled'].get('corrections', 0) == int(change == 'still_broken')
+
+
+@pytest.mark.parametrize('variant', ['declared', 'wrong_name', 'multiple', 'undeclared', 'invalid'])
+def test_draft_tool_output(variant):
+    """结构化返回只接受本次请求唯一声明的稿件类型，不能再调用业务工具。"""
+    call = [{'id': 'sprout', 'type': 'function', 'function': {
+        'name': 'simplify_script', 'arguments': json.dumps({'script_text': SOURCE}),
+    }}]
+    name = 'simplify_script' if variant == 'wrong_name' else 'ScriptSimplificationResult'
+    answer = [{'id': 'draft', 'type': 'function', 'function': {
+        'name': name, 'arguments': BROKEN if variant == 'invalid' else json.dumps(DRAFT),
+    }}]
+    if variant == 'multiple':
+        answer.append({**answer[0], 'id': 'second'})
+    cases = iter([(call, 'tool_calls'), (answer, 'tool_calls'), ('天亮雨停。', 'stop')])
+    with workload(cases, provider_handler=provider) as (client, database, receipts, _):
+        profile(database, tool_calling=True)
+        if variant != 'undeclared':
+            with closing(sqlite3.connect(database)) as db:
+                db.execute("UPDATE models SET name='controlled-text'")
+                db.commit()
+        session, url = _chat(client)
+        body = {'request_id': '0', 'text': '现在精简原文：' + SOURCE}
+        assert client.post(url + '/turns', json=body).status_code == 202
+        events = _finished(client, url)
+        inner = receipts[1]['request']
+        assert [tool['function']['name'] for tool in inner.get('tools', [])] == (
+            [] if variant == 'undeclared' else ['ScriptSimplificationResult'])
+        if variant == 'declared':
+            assert events[-1]['type'] == 'turn.completed'
+            assert json.loads(receipts[2]['request']['messages'][-1]['content']) == DRAFT
+        else:
+            assert events[-1]['type'] == 'turn.failed'
+        assert client.post(url + '/turns', json=body).status_code == 202
+        assert _finished(client, url) == events
+        assert len(receipts) == (3 if variant == 'declared' else 2)
+        layer = payload(database, session, 0)['_execution_progress']['layers']['operation']
+        assert layer['settled']['tools'] == 1
+        assert layer['settled']['requests'] == len(receipts)
