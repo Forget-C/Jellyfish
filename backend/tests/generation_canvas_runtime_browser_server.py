@@ -140,6 +140,11 @@ class ControlledModel:
                 return AIMessage(content='', tool_calls=[dict(id='scope', name='read_direction_scope', args={})],
                                  response_metadata={'finish_reason': 'tool_calls'})
             scope = json.loads(messages[-1].content)
+            if 'objects' in scope:
+                proposals = [dict(name='木椅', reason='需要特写'), dict(name='花瓶', reason='易碎道具')]
+                if scope['objects']['question'] == 'independent':
+                    proposals.append(dict(name='眼镜', reason='不属于本条'))
+                return AIMessage(content=json.dumps(dict(target=scope['target'], proposals=proposals), ensure_ascii=False))
             if 'problem' in scope:
                 if '再查' in scope['suggestion']:
                     return AIMessage(content='', tool_calls=[dict(id='again', name='read_direction_scope', args={})],

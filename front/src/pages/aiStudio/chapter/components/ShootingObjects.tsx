@@ -99,7 +99,8 @@ export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, ba
     {objects?.map(obj => {
       const looks = plan?.shared_looks?.filter(row => row.object_id === obj.id) ?? []
       return <div key={obj.id}>
-      <strong>{obj.name}</strong> · {obj.source !== 'manual' && t('系统列入') + ' · '}{t(sources[obj.source])}
+      <strong>{obj.name}</strong> · {obj.source === 'manual' && obj.uses[0]?.item_id
+        ? t('模型补充 · 人工选用') : <>{obj.source !== 'manual' && t('系统列入') + ' · '}{t(sources[obj.source])}</>}
       {obj.uses.map((use, index) => {
         const n = script.scenes.findIndex(scene => scene.id === use.scene_id)
         const scene = script.scenes[n]

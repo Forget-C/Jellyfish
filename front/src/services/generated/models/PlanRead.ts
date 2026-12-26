@@ -7,6 +7,7 @@ import type { ObjectDesignRead } from './ObjectDesignRead';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
 import type { ProductionObject } from './ProductionObject';
+import type { ReviewedProposal } from './ReviewedProposal';
 import type { SharedLook } from './SharedLook';
 export type PlanRead = {
     id: string;
@@ -18,6 +19,7 @@ export type PlanRead = {
     structured_script: AdoptedScript;
     shared_looks?: (Array<SharedLook> | null);
     object_designs?: (Array<ObjectDesignRead> | null);
+    object_reviews?: Array<ReviewedProposal>;
     production_objects?: Array<ProductionObject>;
     shooting_order: Array<string>;
     direction: (PlanDirection | null);
