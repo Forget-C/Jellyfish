@@ -1,5 +1,6 @@
 import { useLossWarning, usePlanDraft, type DirectionEntry, type DirectionInput } from './planDraft'
 import type { AutomaticReading } from './ReferenceReader'
+import { ShootingArt } from './ShootingArt'
 import { ShootingDirection } from './ShootingDirection'
 import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
@@ -118,7 +119,8 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
     setCopy([...values, ...directionInput?.others?.map(row => row.text) ?? []].filter(Boolean).join('\n'))
   }
   const [objectRisk, setObjectRisk] = useState(false)
-  const risk = objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
+  const [artRisk, setArtRisk] = useState(false)
+  const risk = artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
   useLossWarning(risk)
   const leave = (next: () => void) => {
     if (busy || (risk && !window.confirm(t('方案尚未保存，放弃修改？')))) return
@@ -186,6 +188,8 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       restored={direction.restored} recoverable={!!plan && !direction.failed}
       remember={input => { setDirectionInput(input); direction.persist(input) }}
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
+    {ready && script && <ShootingArt projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
+      plan={plan} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setArtRisk} />}
     {ready && script && <ShootingObjects draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
       chapterId={chapter.id} basisVersion={chapter.basis_version}
       script={script} plan={plan} writable={ownership.writable} busy={busy || reviewing || !ownership.writable} add={addObject} arrange={arrange} decide={decide} saveDesign={saveDesign} />}

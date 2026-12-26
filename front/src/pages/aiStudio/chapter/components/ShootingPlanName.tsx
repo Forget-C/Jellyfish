@@ -129,7 +129,10 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
         const actual = data.direction?.decisions ?? {}
         const expected = direction.decisions ?? {}
         const reasons = data.direction?.reasons ?? {}
-        if (direction.statement !== data.direction?.statement ||
+        const art = data.direction?.art ?? {}
+        if (Object.keys(art).length !== Object.keys(direction.art ?? {}).length ||
+          Object.entries(direction.art ?? {}).some(([id, row]) => row.text !== art[id]?.text || row.place_id !== art[id]?.place_id) ||
+          direction.statement !== data.direction?.statement ||
           JSON.stringify(direction.shared ?? []) !== JSON.stringify(data.direction?.shared ?? []) ||
           Object.keys(reasons).length !== Object.keys(direction.reasons ?? {}).length ||
           Object.entries(direction.reasons ?? {}).some(([key, text]) => reasons[key] !== text) ||
