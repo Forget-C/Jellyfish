@@ -19,6 +19,10 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if (sys.argv[1] == 'edited-3' and event == 'return' and frame.f_code.co_name == 'authorize'
+            and frame.f_code.co_filename.endswith('/chapters/source_agent.py')
+            and frame.f_locals['request'].tool_call['name'] == 'edit_event'):
+        os._exit(81)
     if (sys.argv[1] == 'search-1' and event == 'return' and frame.f_code.co_name == 'query'
             and frame.f_code.co_filename.endswith('/chapters/source_evidence.py')):
         os._exit(81)
