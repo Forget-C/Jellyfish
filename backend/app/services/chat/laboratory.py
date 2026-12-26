@@ -197,10 +197,11 @@ async def _chat_model(db, model_id):
 
 def _complete_turns(history):
     replies = {m.payload['turn_id']: m for m in history
-               if m.role == 'assistant' and m.status == 'completed' and m.payload.get('turn_id')
+               if m.role == 'assistant' and m.status == 'completed' and m.content.strip() and m.payload.get('turn_id')
                and not m.payload.get('tool_error')}
     return [(m, replies[m.payload['turn_id']]) for m in history
-            if m.role == 'user' and m.payload.get('turn_id') in replies]
+            if m.role == 'user' and m.payload.get('turn_id') in replies
+            and replies[m.payload['turn_id']].sequence > m.sequence]
 
 
 def _compaction_turn(user, assistant, artifacts):
@@ -225,6 +226,18 @@ class _CompactionHistory:
 def _summary(session):
     """只向新一轮提供正式摘要，排除此前重置时保留的在途调用。"""
     return {key: value for key, value in (session.compaction or {}).items() if key in ('through', 'summary', 'file_ids')}
+
+
+def _usable_summary(summary, turns):
+    """覆盖位置必须对应本会话一组完整问答，旧摘要不可遮盖无关历史。"""
+    through = summary.get('through')
+    text = summary.get('summary')
+    files = summary.get('file_ids', [])
+    if not isinstance(text, str) or not text.strip() or not isinstance(through, int) or isinstance(through, bool):
+        return {}
+    if not isinstance(files, list) or not all(isinstance(item, str) and item for item in files):
+        return {}
+    return summary if any(user.sequence == through for user, _ in turns) else {}
 
 
 async def _same_history(db, session, history, model_id):
@@ -304,9 +317,10 @@ async def compact(db, session_id, *, conversation_generation=0) -> bool:
     require_conversation_generation(session.conversation_generation, conversation_generation)
     if session.active_turn:
         raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
-    previous = _summary(session)
     history = await messages_for(db, session_id)
-    eligible = [(user, assistant) for user, assistant in _complete_turns(history)[:-RECENT_COMPLETE_TURNS]
+    complete = _complete_turns(history)
+    previous = _usable_summary(_summary(session), complete)
+    eligible = [(user, assistant) for user, assistant in complete[:-RECENT_COMPLETE_TURNS]
                 if user.sequence > previous.get('through', 0)]
     if not eligible:
         return False
@@ -328,7 +342,7 @@ async def compact(db, session_id, *, conversation_generation=0) -> bool:
         references.update(item['file_id'] for item in turn['tool_results'] if item.get('file_id'))
     turn_id = turns[0]['turn_id']
     digest = sha256(json.dumps([previous, turns], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    original = _CompactionHistory(conversation_generation, watermark, previous)
+    original = _CompactionHistory(conversation_generation, watermark, _summary(session))
     reserve, owner = _compaction_dispatch(db.access, session_id, original, turn_id, profile, digest)
     authorize, binding = text_binding(db.access, session_id, model, provider, generation=conversation_generation,
                                 file_ids=references, turn_id=turn_id, reply_caps=profile, compact=reserve)
@@ -574,7 +588,6 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     else:
         require_conversation_generation(session.conversation_generation, conversation_generation)
     generation = session.conversation_generation
-    compaction = _summary(session)
     history = await messages_for(db, session_id)
     prior = next((m for m in history if m.role == 'user' and m.payload.get('turn_id') == body.request_id), None)
     principal = db.access.principal
@@ -592,8 +605,12 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         raise HTTPException(409, 'Chat turn active')
     execution = session.chat_execution if recovering else turn_recovery.new_execution(db.access.principal.user.user_id)
     owner = execution['owner']
+    if recovering:
+        history = [message for message in history if message.sequence < prior.sequence]
+    complete = _complete_turns(history)
+    compaction = _usable_summary(_summary(session), complete)
     references = set(body.file_ids)
-    references.update((compaction or {}).get('file_ids', ()))
+    references.update(compaction.get('file_ids', ()))
     reply = await prepare(
         db, choices.text, body, session_id=session_id, turn_id=body.request_id, owner=owner, file_ids=references)
     content, reference_only, shortcut = reply.content, reply.reference_only, reply.shortcut
@@ -623,7 +640,6 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         content = ([{'type': 'text', 'text': content}] if isinstance(content, str) else list(content)) + [
             {'type': 'text', 'text': labels}]
     if recovering:
-        history = [message for message in history if message.sequence < prior.sequence]
         await db.commit()
     else:
         progress['media_models'] = await media_bindings(db, choices)
@@ -647,13 +663,15 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     text = ''
     sessions = db.access.sessions()
     try:
-        covered_turns = ({user.payload['turn_id'] for user, _ in _complete_turns(history)
-                          if user.sequence <= compaction['through']} if compaction else set())
+        covered_turns = set()
         conversation = [compacted_history_message(compaction['summary'])] if compaction else []
-        conversation.extend((HumanMessage if m.role == 'user' else AIMessage)(content=m.content)
-                            for m in history if m.role in ('user', 'assistant') and m.content
-                            and (m.role == 'user' or m.status == 'completed')
-                            and m.payload.get('turn_id') not in covered_turns)
+        for question, answer in complete:
+            if question.sequence <= compaction.get('through', 0):
+                covered_turns.add(question.payload['turn_id'])
+                continue
+            if question.content:
+                conversation.append(HumanMessage(content=question.content))
+            conversation.append(AIMessage(content=answer.content))
         async with sessions() as reader:
             artifacts = await historical_artifacts(reader, session_id, body.request_id)
         if artifacts:
