@@ -14,14 +14,14 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
 })
 try {
   const page = await device()
-  const { send, headers } = storyboardRequests(page)
+  const { send, headers } = storyboardRequests(page, api + '/test/runtime-controls')
   const url = origin + '/projects/canvas-project?tab=chapters'
   const button = name => page.getByRole('button', { name, exact: true })
   const click = name => button(name).click({ timeout: 5000 })
   const { id, open } = await enterUnderstanding({ page, url, index: 2, title: '车间', raw })
   const path = studio + '/chapters/' + id
-  const preview = async () => {
-    await page.goto(url + '&canvases=' + id)
+  const preview = async (chapter = id) => {
+    await page.goto(url + '&canvases=' + chapter)
     await click('新建拍摄方案')
     const modal = page.getByRole('dialog', { name: '拍摄准备', exact: true })
     await modal.waitFor({ timeout: 4000 })
@@ -85,11 +85,19 @@ try {
   await click('确认所选到草稿')
   const requests = []
   page.on('request', r => { if (r.url().endsWith('/tasks') && r.method() === 'POST') requests.push(r.url()) })
+  const calls = async () => (await send(api + '/test/runtime-controls')).analysis_calls.length
+  const count = await calls()
+  assert.ok(count > 0)
   const b = await save()
   assert.equal(b.understanding.confirmations.filter(row => row.kind === 'identity').length, 2)
   assert.deepEqual(b.structured_script, first.structured_script)
   const records = await send(path + '/history')
-  await click('剧本')
+  const outdated = await preview()
+  await outdated.getByText('剧本身份待确认', { exact: true }).waitFor()
+  await outdated.getByText('当前原文已变化，请按正式剧本留存的依据确认身份。').waitFor({ timeout: 3000 })
+  await outdated.getByText('核对正式剧本与当前原文的身份依据').click()
+  assert.deepEqual(await outdated.getByRole('blockquote').allTextContents(), [raw, revised])
+  await click('前往剧本')
   await page.getByText('核对正式剧本与当前原文的身份依据').click()
   await page.getByText('剧本身份待确认', { exact: true }).waitFor()
   const reject = async (state, keys, status, extra = {}) => {
@@ -136,8 +144,17 @@ try {
   } })
   assert.equal(denied.status(), 409)
   assert.equal(await button('进入拍摄准备').count(), 0)
+  await click('编辑原文')
+  await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(revised)
+  await save('保存', missing.id)
+  const changed = await send(studio + '/chapters/' + missing.id)
+  assert.equal(changed.structured_script.source_text, '林渡离开。')
+  const incomplete = await preview(missing.id)
+  await incomplete.getByText('请在故事理解中补齐全文身份，再主动更新剧本。').waitFor({ timeout: 3000 })
+  assert.equal(await button('按剧本留存依据确认身份').count(), 0)
   await click('前往故事理解补齐身份')
   await button('故事身份').waitFor()
+  assert.deepEqual(await send(studio + '/chapters/' + missing.id), changed)
   const query = '?project_id=canvas-project'
   const direct = await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {}, 'POST')
   assert.ok(direct.id)
@@ -154,9 +171,12 @@ try {
   await other.getByRole('button', { name: '新建拍摄方案' }).click()
   const dialog = other.getByRole('dialog', { name: '拍摄准备', exact: true })
   await dialog.getByText('剧本身份已确认', { exact: true }).waitFor()
+  await dialog.getByText('当前原文已变化，可继续使用正式剧本已确认的身份依据。').waitFor({ timeout: 3000 })
   const text = await dialog.innerText()
   for (const expected of ['林渡转身', '还要 3.5 元', '参与者', '动作', '对白']) assert.ok(text.includes(expected), text)
   assert.doesNotMatch(text, /本机未采用|两位林渡同时进门/)
+  await dialog.getByText('核对正式剧本与当前原文的身份依据').click()
+  assert.deepEqual(await dialog.getByRole('blockquote').allTextContents(), [raw, later.raw_text])
   await other.getByRole('button', { name: '返回画布列表' }).click()
   await other.reload()
   await other.getByRole('button', { name: '新建拍摄方案' }).waitFor()
@@ -204,5 +224,6 @@ try {
   assert.equal((await send(path)).has_shooting_plan, false)
   assert.equal((await send(path)).canvas_count, 1)
   assert.deepEqual(requests, [])
-  console.log(id, records.length, missing.id)
+  assert.equal(await calls(), count)
+  console.log(id, records.length, missing.id, count)
 } finally { await cleanup() }

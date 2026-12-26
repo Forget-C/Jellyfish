@@ -4,6 +4,7 @@ import { FilmService, StudioChaptersService, type ChapterRead } from '../../../.
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { headerFields, itemFields, modes, pendingScriptTargets, roles, scriptKinds, scriptRows } from './scriptItems'
+import { BasisComparison } from './ScriptBasis'
 import { withPieces } from './scriptCuts'
 
 export function NewShootingPlan({ chapterId, edit }: { chapterId: string; edit: (panel: 'script' | 'story') => void }) {
@@ -75,6 +76,15 @@ export function ShootingPreparation({ chapter, close, edit, open = true }: {
         : !ready ? t('剧本身份待确认') : basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')}
       description={ready ? t('可准备专业设计和文字分镜。尚未创建拍摄方案。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
     {script && <>
+      {missing ? <p>{t('请在故事理解中补齐全文身份，再主动更新剧本。')}</p>
+        : script.source_text !== chapter.raw_text && <>
+          <p>{ready ? t('当前原文已变化，可继续使用正式剧本已确认的身份依据。')
+            : t('当前原文已变化，请按正式剧本留存的依据确认身份。')}</p>
+          <details>
+            <summary>{t('核对正式剧本与当前原文的身份依据')}</summary>
+            <BasisComparison chapter={chapter} />
+          </details>
+        </>}
       <strong>{chapter.title} · {t('正式剧本')}</strong>
       {script.notes && <p>{script.notes}</p>}
       {script.requirements && <p>{t('拍摄要求')} · {script.requirements}</p>}

@@ -8074,6 +8074,8 @@
   "已确认空清单，可准备空镜": "Empty cast confirmed. You can prepare shots without characters.",
   "最近一次章节分析失败，请前往故事理解核对。": "The last chapter analysis failed. Check Story understanding.",
   "尚未采用正式剧本": "No script has been adopted yet",
+  "当前原文已变化，请按正式剧本留存的依据确认身份。": "The source text has changed. Confirm identities using the evidence saved with the adopted script.",
+  "当前原文已变化，可继续使用正式剧本已确认的身份依据。": "The source text has changed. You can keep using the identities confirmed for the adopted script.",
   "前往剧本": "Go to script",
   "可准备专业设计和文字分镜。尚未创建拍摄方案。": "Ready for production design and text storyboards. No plan has been created yet.",
   "请先补齐依据，再准备专业设计或自动生成文字分镜。": "Resolve the missing information before preparing production design or generating text storyboards.",
