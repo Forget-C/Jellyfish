@@ -200,6 +200,7 @@ try {
       if (job?.delivery_status === 'published') break
       await page.waitForTimeout(250)
     }
+    assert.equal(job.status, 'succeeded')
     assert.equal(job.delivery_status, 'published')
     const result = await send(tasks + '/' + task_id + '/result')
     const basis = result.look_basis

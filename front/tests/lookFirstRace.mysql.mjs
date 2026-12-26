@@ -122,6 +122,7 @@ try {
         assert.ok(current, '交付期间套别消失 ' + look.id)
         const task = current.tasks.find(item => item.task_id === job.task_id)
         if (task.delivery_status === 'published') {
+          assert.equal(task.status, 'succeeded')
           assert.ok(current.images.some(image => image.file_id === task.generation.file_id), JSON.stringify(current))
           return task
         }
