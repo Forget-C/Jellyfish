@@ -77,14 +77,19 @@ class PlanSave(BaseModel):
     shooting_order: list[str] | None = Field(default=None, description="按计划拍摄顺序排列的场次 ID，省略保留原范围")
 
 
-class PlanSummary(BaseModel):
+class PlanIdentity(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     name: str
     revision: int
 
 
-class PlanRead(PlanSummary):
+class PlanSummary(PlanIdentity):
+    scene_count: int
+    current_script: bool
+
+
+class PlanRead(PlanIdentity):
     requirements: PlanRequirements | None
     chapter_id: str
     basis_version: str

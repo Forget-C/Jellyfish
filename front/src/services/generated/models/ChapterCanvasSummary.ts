@@ -12,4 +12,9 @@ export type ChapterCanvasSummary = {
     cover_file_id?: (string | null);
     updated_at: string;
     scene_summary?: (string | null);
+    scene_count?: (number | null);
+    /**
+     * 原文分镜流程中已交付镜头的场数
+     */
+    storyboard_scene_count?: (number | null);
 };

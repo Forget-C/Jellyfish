@@ -67,6 +67,10 @@ export type ChapterRead = {
      */
     has_shooting_plan?: (boolean | null);
     /**
+     * 尚未交付的拍摄方案与分镜草稿数
+     */
+    undelivered_count?: (number | null);
+    /**
      * 已交付章节画布数
      */
     canvas_count?: (number | null);
