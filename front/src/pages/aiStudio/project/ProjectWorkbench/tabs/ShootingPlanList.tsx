@@ -1,11 +1,13 @@
 import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
 import { useEffect, useState, type ReactNode } from 'react'
-import { StudioChaptersService, type PlanRead, type PlanSummary } from '../../../../../services/generated'
+import { StudioChaptersService, type PlanDiscardPreview, type PlanRead, type PlanSummary } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
+import { PlanLossDetails, planBusy } from '../../../chapter/components/PlanLossDetails'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
 
-export function ShootingPlanList({ chapterId, refresh, open, q, draftCount, children }: {
+export function ShootingPlanList({ chapterId, refresh, open, onDeleted, q, draftCount, children }: {
+  onDeleted: () => void
   q: string; draftCount: number; children: ReactNode
   chapterId: string; refresh: number; open: (id: string) => void
 }) {
@@ -27,7 +29,10 @@ export function ShootingPlanList({ chapterId, refresh, open, q, draftCount, chil
       {error && <Alert type="error" message={error} />}
       {matches.map(plan => <ChapterCanvasRow key={plan.id} id={'plan-' + plan.id} name={plan.name}
         label={plan.name} onClick={() => open(plan.id)}
-        actions={<CopyPlan key={plan.revision} chapterId={chapterId} plan={plan} open={open} />}
+        actions={<Space direction="vertical" size={0} key={plan.revision}>
+          <CopyPlan chapterId={chapterId} plan={plan} open={open} />
+          <DiscardPlan chapterId={chapterId} plan={plan} onDeleted={onDeleted} />
+        </Space>}
         detail={<span className="chapter-canvas-progress">
           {t('共 {{count}} 场 · 已完成分镜 0 场', { count: plan.scene_count })} · {plan.current_script ? t('当前剧本') : t('较早剧本')} · {plan.id.slice(0, 8)}
         </span>} />)}
@@ -112,4 +117,52 @@ function CopyPlan({ chapterId, plan, open }: {
       </Space>}
     </Modal>
   </>
+}
+
+function DiscardPlan({ chapterId, plan, onDeleted }: {
+  chapterId: string; plan: PlanSummary; onDeleted: () => void
+}) {
+  const t = useUiText()
+  const [preview, setPreview] = useState<PlanDiscardPreview>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const scope = { chapterId, planId: plan.id }
+  const start = async () => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const { data } = await StudioChaptersService.previewPlanDiscard(scope)
+      if (data) setPreview(data)
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
+  const submit = async () => {
+    if (!preview || busy || error || planBusy(preview.plan)) return
+    setBusy(true)
+    try {
+      await StudioChaptersService.discardShootingPlan({ ...scope, token: preview.token })
+      setPreview(undefined)
+      onDeleted()
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
+  const cancel = () => { if (!busy) { setPreview(undefined); setError('') } }
+  // 入场动画期间焦点可能仍在触发按钮上，Escape 只关闭预览。
+  return <span onKeyDown={event => {
+    if ((preview || error) && event.key === 'Escape') { event.stopPropagation(); cancel() }
+  }}>
+    <Button danger type="text" loading={busy && !preview} aria-label={t('放弃方案') + ' ' + plan.name}
+      onClick={start}>{t('放弃方案')}</Button>
+    <Modal title={t('放弃拍摄方案')} open={!!preview || !!error} cancelText={t('取消')}
+      okText={t('确认放弃方案')} confirmLoading={busy} onOk={submit}
+      okButtonProps={{ danger: true, disabled: !!error || !preview || planBusy(preview.plan) }}
+      onCancel={cancel}>
+      {preview && <>
+        <p>{t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')}</p>
+        <PlanLossDetails plan={preview.plan} />
+      </>}
+      {error && <Alert type="error" message={error} />}
+    </Modal>
+  </span>
 }

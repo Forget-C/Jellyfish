@@ -2,6 +2,8 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.studio.files import FilePlanLocation
+
 
 class DeletionChoice(BaseModel):
     """只接受当前预览内明确选择的事实。"""
@@ -20,10 +22,38 @@ class DeletionImpact(BaseModel):
     effect: str
 
 
+class PlanTaskLoss(BaseModel):
+    id: str
+    title: str
+    status: str
+
+
+class PlanLoss(BaseModel):
+    """未交付内容与本次解除、仍然共享的位置。"""
+    id: str
+    chapter_id: str
+    name: str
+    revision: int
+    scenes: int
+    designs: list[str]
+    objects: int
+    looks: int
+    editor: str | None
+    tasks: list[PlanTaskLoss]
+    references: list[FilePlanLocation]
+    hidden_references: bool
+
+
+class PlanDiscardPreview(BaseModel):
+    token: str
+    plan: PlanLoss
+
+
 class DeletionPreview(BaseModel):
     """提交时重新核对章稿及受影响的依据组。"""
     token: str
     items: list[DeletionImpact]
+    plans: list[PlanLoss] = Field(default_factory=list)
 
 
 class OutlineMatch(BaseModel):

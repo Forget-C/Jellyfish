@@ -499,7 +499,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
       {pending && <Button loading={saving} onClick={() => void create()}>{uiText("核实创建结果")}</Button>}
       <Input allowClear aria-label={uiText("搜索画布名称")} placeholder={uiText("搜索画布名称")}
         value={search} onChange={event => { setSearch(event.target.value); setCanvasPage(undefined) }} />
-      <ShootingPlanList chapterId={chapter.id} refresh={planRefresh} open={setPlanId} q={q} draftCount={matches.length}>
+      <ShootingPlanList onDeleted={() => { setPlanRefresh(value => value + 1); onDeleted() }} chapterId={chapter.id} refresh={planRefresh} open={setPlanId} q={q} draftCount={matches.length}>
         {!!matches.length && <section aria-label={uiText("创建中")}>
           <div className="chapter-canvas-heading">
             <strong>{uiText("创建中")}</strong><span>{matches.length}</span>

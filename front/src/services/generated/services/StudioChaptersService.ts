@@ -32,6 +32,7 @@ import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOpt
 import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models/ApiResponse_PaginatedData_ChapterCanvasSummary__';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
 import type { ApiResponse_PaginatedData_OutlineMatch__ } from '../models/ApiResponse_PaginatedData_OutlineMatch__';
+import type { ApiResponse_PlanDiscardPreview_ } from '../models/ApiResponse_PlanDiscardPreview_';
 import type { ApiResponse_PlanEditorRead_ } from '../models/ApiResponse_PlanEditorRead_';
 import type { ApiResponse_PlanRead_ } from '../models/ApiResponse_PlanRead_';
 import type { ApiResponse_PlanSyncResult_ } from '../models/ApiResponse_PlanSyncResult_';
@@ -2715,6 +2716,36 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Discard Shooting Plan
+     * 按预览放弃一个未交付方案。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static discardShootingPlan({
+        chapterId,
+        planId,
+        token,
+    }: {
+        chapterId: string,
+        planId: string,
+        token: string,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'token': token,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Save Shooting Plan
      * 同次创建始终使用相同的方案编号。
      * @returns ApiResponse_PlanRead_ Successful Response
@@ -2738,6 +2769,31 @@ export class StudioChaptersService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Preview Plan Discard
+     * 列出未交付内容、编辑、任务和实际引用，不更改方案。
+     * @returns ApiResponse_PlanDiscardPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static previewPlanDiscard({
+        chapterId,
+        planId,
+    }: {
+        chapterId: string,
+        planId: string,
+    }): CancelablePromise<ApiResponse_PlanDiscardPreview_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/discard-preview',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
             errors: {
                 422: `Validation Error`,
             },
