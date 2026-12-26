@@ -85,7 +85,7 @@ export function useTextTrialObservation(
     adopt.current = () => {
       const latest = historyRef.current
       if (latest.eventCursor === undefined || latest.checkpointEpoch !== checkpointEpoch ||
-          latest.eventCursor <= (cursor ?? -1)) return
+          latest.eventCursor < (cursor ?? -1)) return
       runs = reconcileSnapshot(latest, runs)
       cursor = latest.eventCursor
       publish()
@@ -122,7 +122,7 @@ export function useTextTrialObservation(
     }
   }, [checkpointEpoch, ready, sessionId])
 
-  useEffect(() => { adopt.current?.() }, [checkpointEpoch, eventCursor, sessionId])
+  useEffect(() => { adopt.current?.() }, [checkpointEpoch, eventCursor, history.activeTurnIds, sessionId])
 
   return {
     runs: observation?.sessionId === sessionId && observation?.epoch === checkpointEpoch ? observation?.runs : undefined,

@@ -264,3 +264,61 @@ def test_text_trial_requires_complete_result():
             assert [next(iter(state['requests'].values()))['finish_reason'] for state in progress] == [
                 'length', 'content_filter', 'refusal', 'stop', 'failed', 'partial', 'partial', 'stop']
             assert progress[-1]['layers']['operation']['settled']['output'] == 6
+
+
+def test_text_trial_stop_precedes_late_provider_error():
+    release = Event()
+
+    def provider(requests, _case):
+        class Trial(BaseHTTPRequestHandler):
+            def do_POST(self):
+                requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.end_headers()
+                self.wfile.write(b'data: {"choices":[{"index":0,"delta":{"content":"first"}}]}\n\n')
+                self.wfile.flush()
+                release.wait(10)
+                self.wfile.write(b'data: {"error":{"message":"private"}}\n\n')
+        return Trial
+
+    with workload(None, provider_handler=provider) as (client, database, requests, _):
+        session = client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'text'}).json()['data']['id']
+        url = '/api/v1/studio/chat/sessions/text/' + session
+
+        def send():
+            return client.post(url + '/turns', headers={'Idempotency-Key': 'stop'},
+                               json={'model_id': 'model', 'content': '天气'}).json()['data']
+
+        receipt = send()
+        stop = url + '/turns/' + receipt['turn_id'] + '/stop'
+        try:
+            deadline = monotonic() + 8
+            while monotonic() < deadline:
+                before = client.get(url + '/snapshot').json()['data']
+                if before['history']['messages'][0]['payload'].get('partial_text') == 'first':
+                    break
+                sleep(.03)
+            else:
+                pytest.fail(str(before))
+            assert client.post(stop, json={}).json()['data']['status'] == 'cancelled'
+        finally:
+            release.set()
+        deadline = monotonic() + 8
+        while monotonic() < deadline:
+            history = client.get(url + '/snapshot').json()['data']['history']
+            if not history['active_turn_ids']:
+                break
+            sleep(.03)
+        assert not history['active_turn_ids']
+        saved = history['messages'][-1]
+        assert saved['content'] == 'first'
+        assert saved['status'] == 'cancelled'
+        assert client.post(stop, json={}).json()['data']['status'] == 'cancelled'
+        assert send() == receipt
+        events = client.get(url + '/events', params={'after': before['cursor'], 'follow': False})
+        assert [json.loads(line[6:])['type'] for line in events.text.splitlines()
+                if line.startswith('data: ')] == ['turn.stopped']
+        assert len(requests) == 1
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute('SELECT count(*) FROM tasks').fetchone()[0] == 0

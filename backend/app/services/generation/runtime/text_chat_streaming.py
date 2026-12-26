@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -58,6 +58,8 @@ class _TextStreamInput:
     request_id: str | None = None
     user_message_id: str | None = None
     publish_events: bool = False
+    # 停止与当前片段、终态的落库互斥。等待模型期间不持锁。
+    delivery_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 def _as_message_data(message: ExperimentMessage) -> StreamMessageData:
@@ -219,16 +221,18 @@ async def stream_text_run(run_id: str) -> None:
         pieces = _stream_chat(stream_input.model, stream_input.content)
         async with aclosing(public_text_batches(pieces)) as chunks:
             async for text in chunks:
-                if await _runtime.is_cancel_requested(run_id):
-                    await _cancel(run_id, "cancel_requested")
-                    return
-                if stream_input.publish_events:
-                    await _checkpoint_text(stream_input, text)
-                await _runtime.emit_delta(run_id, StreamDeltaData(task_id=run_id, text_delta=text))
-        if await _runtime.is_cancel_requested(run_id):
-            await _cancel(run_id, "cancel_requested")
-            return
-        await _complete_stream(run_id, stream_input)
+                async with stream_input.delivery_lock:
+                    if await _runtime.is_cancel_requested(run_id):
+                        await _cancel(run_id, "cancel_requested")
+                        return
+                    if stream_input.publish_events:
+                        await _checkpoint_text(stream_input, text)
+                    await _runtime.emit_delta(run_id, StreamDeltaData(task_id=run_id, text_delta=text))
+        async with stream_input.delivery_lock:
+            if await _runtime.is_cancel_requested(run_id):
+                await _cancel(run_id, "cancel_requested")
+                return
+            await _complete_stream(run_id, stream_input)
     except asyncio.CancelledError:
         await _cancel(run_id, "stream_interrupted")
         raise
@@ -247,7 +251,8 @@ async def request_text_stream_cancel(*, session_id: str, task_id: str, reason: s
     stream_input = await _get_stream_input(task_id)
     if stream_input.session_id != session_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="text_stream_run_not_found")
-    return await _runtime.request_cancel(task_id, reason)
+    async with stream_input.delivery_lock:
+        return await _runtime.request_cancel(task_id, reason)
 
 
 async def cancel_text_interaction(db, session_id: str, task_id: str, reason: str | None) -> str:
@@ -270,7 +275,7 @@ async def _complete_stream(run_id: str, stream_input: _TextStreamInput) -> None:
     events = await _runtime.replay(run_id)
     text = "".join(event.data.text_delta for event in events if isinstance(event.data, StreamDeltaData))
     if not text.strip():
-        await _fail_stream(run_id, "empty_response", "模型未返回有效正文")
+        await _persist_failure(run_id, "empty_response", "模型未返回有效正文")
         return
     assistant_message = await _persist_stream_message(run_id, stream_input, text, 'succeeded')
     await _runtime.complete(run_id, StreamCompletedData(task_id=run_id, assistant_message=_as_message_data(assistant_message), result=StreamGenerationResult(text=text, model_id=stream_input.model_id)))
@@ -349,6 +354,16 @@ async def _cancel(run_id: str, reason: str) -> None:
 
 
 async def _fail_stream(run_id: str, code: str, message: str) -> None:
+    """已确认停止后迟到的供应商错误只影响原调用结算。"""
+    source = await _get_stream_input(run_id)
+    async with source.delivery_lock:
+        if code != 'lab_access_changed' and await _runtime.is_cancel_requested(run_id):
+            await _cancel(run_id, "cancel_requested")
+            return
+        await _persist_failure(run_id, code, message)
+
+
+async def _persist_failure(run_id: str, code: str, message: str) -> None:
     """Publish one failed result with any text already delivered."""
     try:
         detail = StreamErrorDetail(code=code, message=message)

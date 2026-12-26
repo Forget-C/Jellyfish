@@ -1,0 +1,177 @@
+"""同轮图片归档完成后，视频首帧必须仍属于原工具输出。"""
+import asyncio
+import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+import json
+from threading import Event, Thread
+
+import httpx
+import pytest
+from botocore.exceptions import ClientError
+from PIL import Image
+
+from app.core.storage import StoredFileInfo
+from app.models.llm import Model, Provider
+from app.models.task import Task, TaskOutput
+from app.task_worker import TaskWorker
+from tests.agent_validation.lab_media_submission import _prepare
+from tests.agent_validation.lab_safety import tool
+from tests.chat_events import read_chat_events, wait_for_chat_event
+from tests.test_agent_tool_access import local_agent
+from tests.test_lab_chat_compaction_api import canvas_client, canvas_file_store, lab
+
+
+@pytest.fixture
+def video_endpoint():
+    posts = []
+
+    class Video(BaseHTTPRequestHandler):
+        def reply(self, data):
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps(data).encode())
+
+        def do_POST(self):
+            posts.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+            self.reply({'task_id': 'local-video'})
+
+        def do_GET(self):
+            self.reply({'state': 'success', 'creations': [{'b64_json': 'dg=='}]})
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Video) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield f'http://127.0.0.1:{server.server_port}', posts
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def delayed_archive(monkeypatch, root):
+    uploading, release = asyncio.Event(), asyncio.Event()
+
+    async def upload(*, key, data, **_):
+        uploading.set()
+        await release.wait()
+        path = root / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.read())
+
+    async def download(*, key):
+        return (root / key).read_bytes()
+
+    async def head(*, key):
+        if not (root / key).exists():
+            raise ClientError({'Error': {'Code': 'NoSuchKey'}}, 'HeadObject')
+        return StoredFileInfo(key=key, url='unused', content_type='image/png', size=(root / key).stat().st_size)
+
+    monkeypatch.setattr('app.core.storage.upload_file', upload)
+    monkeypatch.setattr('app.core.storage.download_file', download)
+    monkeypatch.setattr('app.core.storage.get_file_info', head)
+    return uploading, release
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('change', ['target', 'ordinal', 'model', 'disabled', 'none'])
+async def test_first_frame_after_late_archive(lab, local_agent, video_endpoint, monkeypatch, tmp_path, change):
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    await _prepare(client, endpoint, 'video')
+    video_url, posts = video_endpoint
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'local-video')).base_url = video_url
+    image = BytesIO()
+    Image.new('RGB', (8, 8), 'blue').save(image, format='PNG')
+    encoded = base64.b64encode(image.getvalue()).decode()
+    uploading, release = delayed_archive(monkeypatch, tmp_path / 'files')
+    observed, decide = Event(), Event()
+
+    def video(request):
+        result = json.loads(request['messages'][-1]['content'])
+        observed.set()
+        assert decide.wait(10)
+        calls = tool('generate_video', prompt='push', seconds=5, first_frame_id=result['artifacts'][0]['file_id'])
+        calls[0]['id'] = 'push'
+        return calls
+
+    cases.extend([(tool('generate_image', prompt='rain'), 'tool_calls'), (encoded, 'image'),
+                  (video, 'tool_calls'), ('已归档', 'stop')])
+    body = {'request_id': 'rain', 'text': '先生成雨景，再用它做首帧推进五秒'}
+
+    async def cards():
+        history = (await client.get(url + '/snapshot')).json()['data']['history']
+        return [m for m in history['messages'] if m['role'] == 'task']
+
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    await wait_for_chat_event(client, url, 'rain', 'task.accepted')
+    first, = await cards()
+    assert first['status'] == 'queued' and not first['media_receipt']['artifacts']
+    async with httpx.AsyncClient(trust_env=False) as http:
+        worker = TaskWorker(client.canvas_sessions, client=http)
+        try:
+            await worker.tick()
+            await asyncio.wait_for(uploading.wait(), 8)
+            assert (await client.post(url + '/turns', json=body)).status_code == 202
+            waiting, = await cards()
+            assert waiting['task_id'] == first['task_id'] and not waiting['media_receipt']['artifacts']
+            assert len(receipts) == 2 and not posts
+            assert not any(e['type'] in ('artifact.created', 'turn.completed') for e in await read_chat_events(client, url))
+            release.set()
+            await asyncio.gather(*worker.jobs.values())
+            assert await asyncio.to_thread(observed.wait, 8)
+            original, = await cards()
+            artifact, = original['media_receipt']['artifacts']
+            assert original['task_id'] == first['task_id'] and artifact['ordinal'] == 0
+            # 同一游标重复补读归档通知，再按原命令核实，不能触发第二次派发。
+            notifications = await read_chat_events(client, url)
+            assert sum(e['type'] == 'artifact.created' for e in notifications) == 1
+            assert notifications == await read_chat_events(client, url)
+            assert (await client.post(url + '/turns', json=body)).status_code == 202
+            async with client.canvas_sessions.begin() as db:
+                if change == 'target':
+                    (await db.get(Task, first['task_id'])).target_removed = True
+                if change == 'ordinal':
+                    await db.delete(await db.get(TaskOutput, (first['task_id'], 0)))
+                    await db.flush()
+                    db.add(TaskOutput(task_id=first['task_id'], ordinal=1, file_id=artifact['file_id']))
+                if change == 'model':
+                    (await db.get(Model, 'canvas-video')).name = 'viduq3'
+                if change == 'disabled':
+                    (await db.get(Model, 'canvas-video')).capability_profile = {
+                        'video_modes': {'first_frame': {'supported': False}}}
+            decide.set()
+            async with asyncio.timeout(12):
+                while True:
+                    await worker.tick()
+                    await asyncio.gather(*worker.jobs.values())
+                    events = await read_chat_events(client, url)
+                    if any(e['type'] in ('turn.completed', 'turn.failed') for e in events):
+                        break
+                    await asyncio.sleep(.05)
+        finally:
+            release.set()
+            decide.set()
+            worker.text_pool.shutdown(wait=True)
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    accepted = [e for e in events if e['type'] == 'task.accepted']
+    if change != 'none':
+        assert not posts and len(accepted) == 1 and len(await cards()) == 1
+        assert events[-1]['type'] == 'turn.failed'
+        return
+    assert len(accepted) == 2 and len(receipts) == 4
+    assert events[-1]['type'] == 'turn.completed'
+    assert [e['payload']['tool_call_id'] for e in accepted] == ['rain-one', 'push']
+    assert events == await read_chat_events(client, url)
+    sent, = posts
+    assert sent['model'] == 'viduq2' and sent['duration'] == 5 and sent['aspect_ratio'] == '16:9'
+    assert sent['images'] == ['data:image/png;base64,' + encoded]
+    source, clip = await cards()
+    assert source['status'] == clip['status'] == 'succeeded'
+    assert source['media_receipt']['artifacts'] == [artifact]
+    assert clip['media_receipt']['references'] == [
+        {'role': 'frames.first', 'ordinal': 0, 'file_id': artifact['file_id']}]
+    assert (await client.get('/api/v1/studio/files/' + artifact['file_id'] + '/download')).content == image.getvalue()

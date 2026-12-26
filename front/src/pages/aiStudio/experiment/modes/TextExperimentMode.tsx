@@ -178,10 +178,11 @@ export function TextExperimentMode({
       id: 'stream-' + turnId, role: 'assistant', content: run.text,
       status: run.status === 'unknown' ? undefined : run.status,
       partial: run.status === 'unknown' || disconnected && run.status === 'running',
+      recoveredFromHistory: run.status === 'unknown',
       error: run.error,
     }
     const index = localMessages.findIndex(row => row.id === run.userId)
-    if (index === -1 || run.status !== 'running') localMessages.push(reply)
+    if (index === -1) localMessages.push(reply)
     else localMessages.splice(index + 1, 0, reply)
   }
 
@@ -313,7 +314,7 @@ export function TextExperimentMode({
             </>}
             tone={item.role === 'user' ? 'user' : 'assistant'}
           >
-            {item.partial ? <><div>{item.content}</div><p className="experiment-result-note">{item.recoveredFromHistory ? uiText("已恢复部分回复，最终状态待核实") : uiText("流连接中断前收到的部分回复")}</p></> : item.content}{item.error ? <p className="experiment-result-error">{item.error}</p> : null}
+            {item.partial ? <><div>{item.content}</div><p className="experiment-result-note">{item.recoveredFromHistory ? uiText("无法继续观察原试模，已恢复部分回复，最终状态待核实") : uiText("流连接中断前收到的部分回复")}</p></> : item.content}{item.error ? <p className="experiment-result-error">{item.error}</p> : null}
           </ExperimentMessageBubble>
         ))}
         {waitingForReply && <WorkbenchChatStatus />}
