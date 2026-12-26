@@ -87,7 +87,9 @@ def test_selection():
         preview = client.post(CHAPTER + '/identity-preview', json=dict(raw_text=TEXT)).raise_for_status().json()['data']
         assert preview['understanding']['classifications'] == before['source_classifications']
         assert '密笺' in str(calls[0]) and len(calls) == 1
-        body = dict(request_id='selected', scope='selection', spans=SPANS, basis_version=before['basis_version'])
+        # 首读后默认接续会沿用已消耗的一次请求。此对照独立授权选段的查证、拒绝与修正。
+        body = dict(request_id='selected', scope='selection', spans=SPANS, basis_version=before['basis_version'],
+                    followup=dict(task_id=prior['task_id'], intent='reanalyze_with_new_budget'))
         task = execute(client, worker, client.post(endpoint, json=body))
         assert task['status'] == 'succeeded', task
         first, searched, corrected = [row['request'] for row in calls[1:]]
