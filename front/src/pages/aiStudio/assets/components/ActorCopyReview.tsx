@@ -75,13 +75,16 @@ export function useActorCopyReview(initial: Profile | undefined, pictures: Resou
   }
 }
 
-export function ExistingImports({ copies, onRepeat }: { copies: (Profile & { id: string; thumbnail?: string | null })[]; onRepeat: () => void }) {
+export function ExistingImports({ copies, onRepeat, reuse, onReuse, disabled }: {
+  reuse?: string; onReuse?: (id: string) => void; disabled?: boolean
+  copies: (Profile & { id: string; thumbnail?: string | null })[]; onRepeat: () => void }) {
   const t = useUiText()
   const [visible, setVisible] = useState<string>()
   return <div className="break-all">
     <p>{t('本项目已有以下直接导入的演员')}</p>
     {copies.map(copy => <div key={copy.id}>
-      <strong>{copy.name}</strong>
+      {onReuse ? <Radio checked={reuse === copy.id} disabled={disabled} onChange={() => onReuse(copy.id)}
+        aria-label={t('复用{{name}}', { name: copy.name })}>{copy.name}</Radio> : <strong>{copy.name}</strong>}
       <Button type="link" onClick={() => setVisible(visible === copy.id ? undefined : copy.id)}>
         {t(visible === copy.id ? '收起' : '查看已有演员')}
       </Button>
@@ -90,7 +93,7 @@ export function ExistingImports({ copies, onRepeat }: { copies: (Profile & { id:
         <ActorSummary actor={copy} />
       </>}
     </div>)}
-    <Button onClick={onRepeat}>{t('再次导入')}</Button>
+    <Button disabled={disabled} onClick={onRepeat}>{t('再次导入')}</Button>
   </div>
 }
 
