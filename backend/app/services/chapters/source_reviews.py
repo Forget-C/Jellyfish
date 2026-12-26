@@ -46,7 +46,7 @@ def reserve_review(root, row, budget):
         ("task", row, "budget_usage", budget.task_limits),
         ("operation", root, "operation_usage", budget.operation_limits),
     ):
-        usage = (task.storyboard_interaction or {}).get(field, {})
+        usage = (task.execution_state or {}).get(field, {})
         pending = usage.get("pending_requests", 0)
         settled = usage.get("requests", 0) - pending
         layers[name] = BudgetLayer({"requests": limits["requests"]}, {"requests": settled}, {"requests": pending})

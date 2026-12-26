@@ -127,7 +127,7 @@ def test_chapter_dispatch(case):
                     "SELECT execution_progress, storyboard_interaction FROM tasks WHERE id=?", (task_id,),
                 ).fetchone()
                 state = json.loads(saved)
-            assert 'receipt' not in json.loads(interaction)
+            assert interaction is None
             assert StageUsage.model_validate(state['receipt']['plan']).model_dump() == result['usage']['plan']
             assert result['usage']['plan']['requests'] == 1
             record, = state["calls"].values()

@@ -24,7 +24,7 @@ def stored(task_id):
     # 删除后 API 禁止查回。独立只读事务核对原回执及工具占用。
     url = isolated_mysql_url(os.environ[TARGET_ENV])
     with pymysql.connect(**url.translate_connect_args(username='user')) as db, db.cursor() as cursor:
-        cursor.execute("SELECT status, target_removed, result, storyboard_interaction->'$.budget_usage.tools' "
+        cursor.execute("SELECT status, target_removed, result, execution_progress->'$.chapter.budget_usage.tools' "
                        "FROM tasks WHERE id=%s", (task_id,))
         status, removed, result, tools = cursor.fetchone()
         return status, removed, json.loads(result or 'null'), int(tools or 0)

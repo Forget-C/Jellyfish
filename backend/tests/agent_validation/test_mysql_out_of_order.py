@@ -75,8 +75,8 @@ def test_out_of_order():
             calls = json.loads(cursor.fetchone()[0])["calls"]
             assert set(calls) == {pending["call_id"]}
             unknown = calls[pending["call_id"]]
-            cursor.execute("SELECT storyboard_interaction FROM tasks WHERE id=%s", (result["task_id"],))
-            usage = json.loads(cursor.fetchone()[0])["operation_usage"]
+            cursor.execute("SELECT execution_progress FROM tasks WHERE id=%s", (result["task_id"],))
+            usage = json.loads(cursor.fetchone()[0])["chapter"]["operation_usage"]
         print(usage)
         assert usage["requests"] == 3 and usage["pending_requests"] == 1
         for resource, settled in (("input", 480), ("output", 150)):

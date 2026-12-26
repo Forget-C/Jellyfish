@@ -72,9 +72,10 @@ def test_last_share(scenario):
         assert len(receipts) == len(rounds)
         url = isolated_mysql_url(os.environ[TARGET_ENV])
         with pymysql.connect(**url.translate_connect_args(username='user')) as db, db.cursor() as cursor:
-            cursor.execute('SELECT storyboard_interaction, execution_progress FROM tasks WHERE id=%s',
+            cursor.execute('SELECT execution_progress FROM tasks WHERE id=%s',
                            (tasks['root'][2].split('/')[-1],))
-            interaction, progress = map(json.loads, cursor.fetchone())
+            progress = json.loads(cursor.fetchone()[0])
+            interaction = progress['chapter']
         usage = interaction['operation_usage']
         assert usage['requests'] == len(receipts)
         assert usage['tools'] == (1 if resource == 'tools' else len(rounds) - 1)

@@ -743,7 +743,7 @@ def _apply_analysis(chapter, task, result, spans, scoped):
     chapter.understanding = summarize({**understanding, 'classifications': rows, 'analyzed': True}, chapter.raw_text)
     if scoped and result.get('correction_stop') and not result['goal']['complete']:
         # 仅本次局部采用产生的变化可与原始输入配对，后续编辑须重新授权。
-        task.storyboard_interaction = {**(task.storyboard_interaction or {}),
+        task.execution_state = {**(task.execution_state or {}),
                                        'partial_basis_version': ChapterRead.model_validate(chapter).basis_version}
 
 

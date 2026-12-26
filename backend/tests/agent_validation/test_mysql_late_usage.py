@@ -75,7 +75,7 @@ def test_late_usage():
                 for _ in range(100):
                     async with access.session() as db:
                         row = await db.get(Task, key)
-                    total = row.storyboard_interaction["operation_usage"]
+                    total = row.execution_state["operation_usage"]
                     if total["pending_requests"] == 0:
                         break
                     await asyncio.sleep(.05)
@@ -103,7 +103,7 @@ def test_late_usage():
                 release.set()
                 async with access.session() as db:
                     current = await db.get(Task, interrupted)
-                    saved = current.storyboard_interaction["used_seconds"]
+                    saved = current.execution_state["used_seconds"]
                     trusted = (current.updated_at - current.started_at).total_seconds()
                 await asyncio.sleep(1)
                 replacement = launch()
@@ -112,7 +112,7 @@ def test_late_usage():
                 assert recovered["status"] == "failed" and len(calls) == 4
                 async with access.session() as db:
                     current = await db.get(Task, interrupted)
-                    seconds = current.storyboard_interaction["operation_seconds"][interrupted]
+                    seconds = current.execution_state["operation_seconds"][interrupted]
                     print(interrupted, saved, trusted, seconds)
                     assert seconds == max(saved, trusted)
                 await interrupted_time(access, template)
@@ -159,8 +159,8 @@ async def partial_receipts(access, template, *, read=None):
     call_id = budget.source_call
     async with access.sessions().begin() as db:
         row = await db.get(Task, key, with_for_update=True)
-        assert row.storyboard_interaction["operation_usage"]["input"] == 10000
-        assert row.storyboard_interaction["operation_usage"]["pending_output"] == 4000
+        assert row.execution_state["operation_usage"]["input"] == 10000
+        assert row.execution_state["operation_usage"]["pending_output"] == 4000
         if read:
             assert await TaskService(db).requeue_storyboard(key, worker_id="old")
         else:
@@ -183,10 +183,10 @@ async def partial_receipts(access, template, *, read=None):
             row = await db.get(Task, key)
             if not read:
                 assert row.worker_instance_id == "new" and not row.result
-            assert not row.storyboard_interaction.get("unvalidated_responses")
+            assert not row.execution_state.get("unvalidated_responses")
             if owner != "old" or identity != call_id or usage.get("input") == 1:
                 assert any(item["call_id"] == identity for item in row.execution_progress["usage_review"])
-            return row.storyboard_interaction["operation_usage"]
+            return row.execution_state["operation_usage"]
 
     partial_usage = await report(input=7000)
     assert partial_usage["input"] == 7000 and partial_usage["pending_output"] == 4000
@@ -227,5 +227,5 @@ async def interrupted_time(access, template):
             task.updated_at = task.started_at + timedelta(seconds=duration)
             assert await service.requeue_storyboard(key, worker_id=worker, stopped=False)
             assert not await service.requeue_storyboard(key, worker_id=worker, stopped=False)
-            assert task.storyboard_interaction["operation_seconds"][key] == total
-        print(key, task.storyboard_interaction["operation_seconds"])
+            assert task.execution_state["operation_seconds"][key] == total
+        print(key, task.execution_state["operation_seconds"])

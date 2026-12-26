@@ -125,7 +125,7 @@ async def create_one_shot_task(
             .with_for_update().execution_options(populate_existing=True))
         snapshot['analysis_order'] = previous.input_snapshot.get('analysis_order', 0) + 1 if previous else 1
         followup = (request_payload or {}).get('followup')
-        unresolved = previous and (previous.storyboard_interaction or {}).get('request_state') == 'pending'
+        unresolved = previous and (previous.execution_state or {}).get('request_state') == 'pending'
         if unresolved and not (followup or {}).get('accept_duplicate_charge'):
             from app.services.generation_canvas.errors import diagnostic
             task_service.require_task_initiator(db, previous)
@@ -171,7 +171,7 @@ async def create_one_shot_task(
                     raise HTTPException(409, '原任务状态或分析依据不适用，请重新确认')
                 retry_of_task_id = previous.id
         elif (previous and previous.status == TaskStatus.failed
-                and (previous.storyboard_interaction or {}).get('analysis')
+                and (previous.execution_state or {}).get('analysis')
                 and previous.input_snapshot['agent_input'] == payload):
             # 普通执行已有分段进度的相同任务沿用累计额度，变更执行依据必须经用户确认。
             retry_of_task_id = previous.id

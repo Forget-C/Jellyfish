@@ -132,9 +132,9 @@ def reserve_source(root, row, principal, budget, body, output):
     admission = source_admission(row, principal)
     context = admission.context
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
-    operation = dict(root.storyboard_interaction["operation_usage"])
-    previous = row.storyboard_interaction["budget_usage"]
-    if (row.storyboard_interaction.get("request_state") != "pending" or budget.source_call
+    operation = dict(root.execution_state["operation_usage"])
+    previous = row.execution_state["budget_usage"]
+    if (row.execution_state.get("request_state") != "pending" or budget.source_call
             or output != budget.options[budget.output_key] or body.get("functions")):
         raise ProviderDataError("章节查证请求不符合预占")
     layers = {
@@ -170,15 +170,15 @@ def reserve_source(root, row, principal, budget, body, output):
     budget.source_ref = ref
     budget.source_call = ref.call_id
     budget.source_usage = {}
-    root.storyboard_interaction = {**root.storyboard_interaction, "operation_usage": operation}
-    row.storyboard_interaction = {**row.storyboard_interaction, "budget_usage": budget.usage,
-                                  "dispatch_budget": budget.report()}
     call = dict(delivery=delivery, owner=ref.owner, operation=root.id, scope=sorted(ref.scope), status="reserved",
                 digest=sha256(payload).hexdigest(), input_source="utf8_bytes", input=len(payload), output=output)
     if step:
         call["review_step"] = step
     row.execution_progress = {**progress, "calls": {**progress.get("calls", {}), ref.call_id: call}}
 
+    root.execution_state = {**root.execution_state, "operation_usage": operation}
+    row.execution_state = {**row.execution_state, "budget_usage": budget.usage,
+                           "dispatch_budget": budget.report()}
     track_source(root, row, "reserved", ref.call_id)
 
 
@@ -188,7 +188,7 @@ def settle_source(root, row, budget):
     call = state["calls"][budget.source_call]
     if call["owner"] != budget.worker_id or call["status"] != "reserved":
         raise ProviderDataError("章节请求不匹配")
-    previous = row.storyboard_interaction["budget_usage"]
+    previous = row.execution_state["budget_usage"]
     settled = dict(requests=1, input=budget.usage["input"] - previous["input"] + call["input"],
                    output=budget.usage["output"] - previous["output"])
     if budget.current_response:
@@ -220,8 +220,8 @@ def source_tool_decision(root, row, principal, budget):
     # 仅供探索的工具不能借用必要复核的读取机会，已有候选仍可独立交付。
     planned = len((root.execution_progress or {}).get("reviews", {})) if budget.tool_value == "inference" else 0
     ledger = CallLedger(ExecutionBudget({
-        "operation": layer(budget.operation_limits, root.storyboard_interaction["operation_usage"]),
-        "task": layer(budget.task_limits, row.storyboard_interaction["budget_usage"], task=True),
+        "operation": layer(budget.operation_limits, root.execution_state["operation_usage"]),
+        "task": layer(budget.task_limits, row.execution_state["budget_usage"], task=True),
     }, other_planned={"requests": planned}))
     return reserve_work(admission, ledger, facts, WorkRequest(ref, tool_value=budget.tool_value)).decision
 
@@ -260,8 +260,8 @@ def settle_late_source(root, row, budget, worker_id):
     updated = result.ledger.calls[key]
     if updated == record:
         return None
-    operation = dict(root.storyboard_interaction["operation_usage"])
-    task = dict(row.storyboard_interaction["budget_usage"])
+    operation = dict(root.execution_state["operation_usage"])
+    task = dict(row.execution_state["budget_usage"])
     for resource, amount in updated.settled.items():
         if resource in settled:
             continue
@@ -276,8 +276,8 @@ def settle_late_source(root, row, budget, worker_id):
             if resource != "requests":
                 released = "released_" + resource
                 usage[released] = usage.get(released, 0) + max(0, reserved - amount)
-    root.storyboard_interaction = {**root.storyboard_interaction, "operation_usage": operation}
-    interaction = {**row.storyboard_interaction, "budget_usage": task}
+    root.execution_state = {**root.execution_state, "operation_usage": operation}
+    interaction = {**row.execution_state, "budget_usage": task}
     if (row.worker_instance_id == worker_id and interaction.get("request_state") == "pending"
             and call["status"] == "reserved"):
         # 请求已送达，后续重试不必再交付原工具消息。只确认发送时记录的摘要。
@@ -287,9 +287,9 @@ def settle_late_source(root, row, budget, worker_id):
                 task["delivery"][index] = dict(task["delivery"][index], material=digest, received=task["requests"])
         interaction["request_state"] = "received"
         interaction.pop("dispatch_budget", None)
-    row.storyboard_interaction = interaction
+    row.execution_state = interaction
     receipt = dict(call, status="late", settled=updated.settled)
-    row.execution_progress = {**state, "calls": {**calls, key: receipt}}
+    row.execution_progress = {**row.execution_progress, "calls": {**calls, key: receipt}}
     current = root.execution_progress.get("source_pending", {}).get(row.id)
     if current and current["call_id"] == key and not updated.pending:
         track_source(root, row, None)

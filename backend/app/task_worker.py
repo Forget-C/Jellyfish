@@ -618,7 +618,7 @@ class TaskWorker:
                 return
             task = await db.get(Task, task_id, with_for_update=True)
             if (budget.source_agent and budget.interactive and reason == budget.time_error
-                    and (task.storyboard_interaction or {}).get('request_state') != 'pending'):
+                    and (task.execution_state or {}).get('request_state') != 'pending'):
                 scope = 'operation' if reason.startswith('操作总预算') else 'task'
                 await TaskService(db).pause_source(task_id, self.worker_id,
                     dict(question=reason, scope=scope, resource='seconds'))
@@ -626,7 +626,7 @@ class TaskWorker:
             result = dict(task.result or {})
             if task.target_type == 'storyboard_draft':
                 result.update(stop_reason=reason, request_limit=budget.requests, seconds_limit=budget.limit_seconds,
-                              pending_request=(task.storyboard_interaction or {}).get('request_state') == 'pending')
+                              pending_request=(task.execution_state or {}).get('request_state') == 'pending')
             await TaskService(db).finish(task_id, error_code='chapter_budget_exhausted', error=reason, result=result)
 
     async def _preserve_unknown_submission(self, task_id: str) -> bool:
@@ -634,7 +634,7 @@ class TaskWorker:
             if await preserve_approved_provider_submission(db, task_id):
                 return True
             task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
-            if task and (task.storyboard_interaction or {}).get('request_state') == 'pending':
+            if task and (task.execution_state or {}).get('request_state') == 'pending':
                 return await TaskService(db).requeue_storyboard(task_id, worker_id=self.worker_id)
             if task is None or (task.execution_mode != "remote" and task.target_type not in APPEARANCE_IMAGE_TARGETS):
                 return False
@@ -864,7 +864,7 @@ class TaskWorker:
                 await db.commit()
         if task.kind == 'directing_storyboard':
             harness = StoryboardHarness(llm, self.limits.execution_seconds, budget=budget,
-                used_seconds=(task.storyboard_interaction or {}).get('used_seconds', 0),
+                used_seconds=(task.execution_state or {}).get('used_seconds', 0),
                 tools_available=capability.tool_results, max_input_tokens=capability.max_input_tokens) if interactive else None
             await self._storyboard_task(task, harness or llm, stopped, harness=harness)
             return
