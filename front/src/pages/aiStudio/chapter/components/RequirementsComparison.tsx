@@ -79,7 +79,7 @@ export function RequirementsComparison({ plan, projectId, disabled, apply }: {
           <LinkedComparison navigate groups={groups} onSubmit={({ decisions }) => {
             trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
             const next = { ...plan.requirements }
-            for (const { id, values } of decisions) next[id as keyof PlanRequirements] = values[0].value
+            for (const { id, values } of decisions) next[id as (typeof fields)[number][0]] = values[0].value
             setPreview(next)
           }}
           labels={{ before: t('本方案'), after: t('项目最新'), custom: t('自定义'), filter: t('筛选要求'),

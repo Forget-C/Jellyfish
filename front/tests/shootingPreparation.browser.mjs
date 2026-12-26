@@ -4,14 +4,15 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const directing = process.argv.includes('--direction')
-for (const failure of directing ? [false] : [true, false]) {
+const timing = process.argv.includes('--timing')
+for (const failure of directing || timing ? [false] : [true, false]) {
   const env = failure
     ? { CANVAS_BROWSER_ANALYSIS_TIMEOUT: '1', CANVAS_BROWSER_ANALYSIS: '{}' }
     : { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: directing ? 16928 : 16807, apiPort: directing ? 17928 : 17807, env,
+    prefix: 's08-preparation-', port: timing ? 16910 : directing ? 16926 : 16807, apiPort: timing ? 17910 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -42,7 +43,13 @@ for (const failure of directing ? [false] : [true, false]) {
     await click('添加动作')
     await page.getByRole('textbox', { name: '动作', exact: true }).fill('灯灭。')
     if (!failure) {
-      for (let n = 2; n <= 20; n++) {
+      if (timing) {
+        await page.getByText('动作详情', { exact: true }).click()
+        await page.getByRole('textbox', { name: '原稿时长' }).fill('6秒')
+        await click('添加对白')
+        await page.getByRole('textbox', { name: '对白', exact: true }).fill('别开灯。')
+      }
+      for (let n = 2; n <= (timing ? 2 : 20); n++) {
         await click('插入空场')
         await page.getByRole('textbox', { name: '场头', exact: true }).last().fill('夜景')
         if (n === 8) {
@@ -108,6 +115,57 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   const initial = await field(page).inputValue({ timeout: 4000 })
   assert.deepEqual(await send(plans), [])
   await check(page, '克制', '雨声', '', '动漫')
+  if (timing) {
+    await value(page, '风格参考').fill('雨夜霓虹', { timeout: 2500 })
+    await value(page, '画幅比例').fill('16:9')
+    await saved(page)
+    const active = plans + '/' + (await send(plans))[0].id
+    assert.equal((await send(active)).requirements.target_video_model, '')
+    await value(page, '目标视频模型').fill('备选 A')
+    await value(page, '摄影要求').fill('逆光')
+    const scope = page.getByRole('combobox', { name: '时长范围' })
+    const seconds = name => page.getByRole('spinbutton', { name })
+    await seconds('目标秒数').fill('10')
+    await value(page, '节奏倾向').fill('先缓后急')
+    const [scene] = before.structured_script.scenes
+    await scope.selectOption(scene.id)
+    await seconds('目标秒数').fill('4')
+    await scope.selectOption(scene.items[1].id)
+    await seconds('硬性秒数').fill('2.5')
+    await saved(page)
+    await button(page, '返回画布列表').click()
+    await page.setViewportSize({ width: 375, height: 812 })
+    await button(page, initial).click()
+    await page.getByText(/第 1 场.*灯灭。.*6 秒.*4 秒/).first().waitFor()
+    assert.equal(await seconds('目标秒数').inputValue(), '10')
+    assert.equal(await value(page, '节奏倾向').inputValue(), '先缓后急')
+    await scope.selectOption(scene.id)
+    assert.equal(await seconds('目标秒数').inputValue(), '4')
+    await scope.selectOption(scene.items[1].id)
+    assert.equal(await seconds('硬性秒数').inputValue(), '2.5')
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375)
+    const plan = await send(active)
+    assert.deepEqual(plan.structured_script, before.structured_script)
+    assert.deepEqual((await send(path)).structured_script, before.structured_script)
+    assert.equal(plan.requirements.video_ratio, '16:9')
+    assert.equal(plan.requirements.style_reference, '雨夜霓虹')
+    assert.equal(plan.requirements.target_video_model, '备选 A')
+    assert.equal(plan.requirements.cinematography_requirements, '逆光')
+    for (const timings of [{ unknown: { exact: 2 } }, { '': { target: -1 } }]) {
+      const data = { name: plan.name, revision: plan.revision, basis_version: plan.basis_version, requirements: { timings } }
+      assert.equal((await page.request.put(active, { data })).status(), 422)
+    }
+    assert.deepEqual(await send(active), plan)
+    assert.deepEqual(await tasks(), originalTasks)
+    assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
+    await scope.selectOption(scene.id)
+    await seconds('目标秒数').fill('9')
+    await saved(page)
+    assert.equal(await page.getByText('时长冲突', { exact: true }).count(), 0)
+    assert.deepEqual((await send(active)).structured_script, before.structured_script)
+    console.log('timing', plan.id, plan.requirements)
+    return
+  }
   await send(project, { unify_style: false, creative_direction: '明快' }, 'PATCH')
   await check(page, '克制', '雨声', '', '动漫')
   let created
@@ -144,7 +202,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   const fresh = await device({ viewport: { width: 375, height: 812 } })
   await fresh.goto(listUrl)
   await button(fresh, '夜色版').nth(1).click()
-  await fresh.getByRole('dialog', { name: '拍摄准备' }).getByText('灯灭。').waitFor()
+  await fresh.getByRole('dialog', { name: '拍摄准备' }).getByText('灯灭。', { exact: true }).waitFor()
   await check(fresh, '慢速', '', '留白', '动漫')
   await field(fresh).fill('另一套')
   await saved(fresh)

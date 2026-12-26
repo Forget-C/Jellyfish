@@ -58,7 +58,12 @@ def direction_scope(plan, target, redo=False):
                                requirements=scene.get('requirements'), items=items))
     if not scenes:
         raise HTTPException(422, '请选择方案内有效的场次或条目')
-    return DirectionScope(redo=redo, target=target, scenes=scenes, requirements=plan.requirements or {},
+    requirements = dict(plan.requirements or {})
+    if requirements.get('timings'):
+        included = {row['id'] for scene in scenes for row in [scene, *scene['items']]}
+        requirements['timings'] = {key: value for key, value in requirements['timings'].items()
+                                   if not key or key in included}
+    return DirectionScope(redo=redo, target=target, scenes=scenes, requirements=requirements,
                           script_requirements=script.get('requirements') or '', statement=statement, decisions=related)
 
 
