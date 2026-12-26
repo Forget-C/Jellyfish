@@ -29,6 +29,15 @@ def _input(script_text: str) -> SimplificationInput:
         raise HTTPException(422, '请先提供需要精简的原文') from error
 
 
+def _complete_draft(result) -> dict:
+    """即时返回与接管复用都须核实正文和说明，结构合法仍可能只有空白。"""
+    if not result.simplified_script_text.strip():
+        raise HTTPException(422, '精简正文为空，请核对原文后重新提交')
+    if not result.simplification_summary.strip():
+        raise HTTPException(422, '缺少精简说明，请核对模型输出后重新提交')
+    return result.model_dump(mode='json')
+
+
 def laboratory_analysis_tools(turn, user_sources):
     """Only this scenario authorizes simplification of the text provided to the tool."""
 
@@ -59,7 +68,7 @@ def laboratory_analysis_tools(turn, user_sources):
                     if call['function']['name'] != SCRIPT_SIMPLIFICATION.output_type.__name__:
                         raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
                     raw = call['function']['arguments']
-                return ScriptSimplifierAgent(llm).format_output(raw).model_dump(mode='json')
+                return _complete_draft(ScriptSimplifierAgent(llm).format_output(raw))
             # 同一条指令接管后可能尚未预占内层模型，只补办未完成的模型请求。
             charged = state.get('inference_tools', {})
             digest = sha256(script_text.encode()).hexdigest()
@@ -74,7 +83,7 @@ def laboratory_analysis_tools(turn, user_sources):
         result = await asyncio.to_thread(SCRIPT_SIMPLIFICATION.invoke, llm, inputs.model_dump(mode='json'))
         async with turn.sessions.begin() as db:
             await turn.require_active(db)
-        return result.model_dump(mode='json')
+        return _complete_draft(result)
 
     @tool
     async def submit_analysis_task(runtime: ToolRuntime, operation: Literal['script_simplify'], script_text: str,
