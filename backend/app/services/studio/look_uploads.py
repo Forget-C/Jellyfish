@@ -11,7 +11,10 @@ from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import ActorImage, Character, FileUsage
 from app.schemas.studio.character_looks import CharacterLookRead, ConfirmLookUploads, LookUploadBatch, ProfileLook
-from app.services.studio.asset_access import require_asset_scope
+from app.services.generation_canvas.files import canvas_locations
+from app.services.studio.asset_access import require_asset_image, require_asset_scope
+from app.services.studio.file_locations import asset_locations, fixed_locations, verified_registrations
+from app.services.studio.image_upload import require_readable_image
 from app.services.studio.character_looks import list_looks, look_actor_snapshot, require_character, require_look_file, validated_upload, verify_image_storage
 from app.services.studio.files import require_available_file, upload_file
 
@@ -35,25 +38,50 @@ async def stage_upload(db: TenantAsyncSession, character_id: str, file: UploadFi
     return upload_id
 
 
+async def _adopt_file(db, role, look_id, row, index):
+    """只复用可核实的项目原件，文件可下载本身不能授予入套资格。"""
+    image_id = str(row.upload_id)
+    _, replay = await claim_person_request(db, image_id, "look_file", look_id, row.model_dump(mode="json"))
+    if replay or row.upload_id.version != 4 or await db.get(CharacterLookImage, image_id):
+        raise HTTPException(409, "请重新选择文件")
+    item = await require_asset_image(db, role.project_id, row.file_id)
+    usages = list(await db.scalars(select(FileUsage).where(
+        FileUsage.file_id == item.id, FileUsage.project_id == role.project_id,
+    ).with_for_update()))
+    if not usages or item.id != row.file_id:
+        raise HTTPException(403, "请选择当前项目文件")
+    assets, _ = await asset_locations(db, item.id)
+    fixed, pending = await fixed_locations(db, item.id, usages)
+    canvases, incomplete = await canvas_locations(db, {item.id: {role.project_id}})
+    if pending or incomplete or not await verified_registrations(db, canvases[item.id], fixed, usages, assets):
+        raise HTTPException(409, f"第 {index + 1} 张图片来源无法核实，请重新选择")
+    await require_readable_image(db.access.storage, item, f"第 {index + 1} 张图片")
+    db.add(FileUsage(file_id=item.id, project_id=role.project_id, usage_kind="character_look", source_ref=image_id))
+    return item
+
+
 async def _publish(db: TenantAsyncSession, role: Character, look_id: str, batch: LookUploadBatch,
                    existing: CharacterLookRead | None = None):
     """在同一事务将上传保留转为正式使用，不以存储完成时间排序。"""
     defaults = {row.view_angle for row in existing.images if row.is_view_default} if existing else set()
     for index, row in enumerate(batch.images):
-        file_id = _file_id(db, role, row.upload_id)
-        item = await require_available_file(db, file_id=file_id, expected_type="image")
         image_id = str(row.upload_id)
-        usage = await db.scalar(select(FileUsage).where(
-            FileUsage.file_id == item.id, FileUsage.project_id == role.project_id,
-            FileUsage.usage_kind == "generation_upload", FileUsage.source_ref == image_id,
-        ).with_for_update())
-        if usage is None:
-            raise HTTPException(409, "请重新核对上传图片")
-        await verify_image_storage(db.access.storage, item, "上传文件")
+        if row.file_id:
+            item = await _adopt_file(db, role, look_id, row, index)
+        else:
+            file_id = _file_id(db, role, row.upload_id)
+            item = await require_available_file(db, file_id=file_id, expected_type="image")
+            usage = await db.scalar(select(FileUsage).where(
+                FileUsage.file_id == item.id, FileUsage.project_id == role.project_id,
+                FileUsage.usage_kind == "generation_upload", FileUsage.source_ref == image_id,
+            ).with_for_update())
+            if usage is None:
+                raise HTTPException(409, "请重新核对上传图片")
+            await verify_image_storage(db.access.storage, item, "上传文件")
+            usage.usage_kind = "character_look"
         actor = await look_actor_snapshot(db, role, row.actual_actor_id) if row.actual_actor_id else None
-        usage.usage_kind = "character_look"
         db.add(CharacterLookImage(id=image_id, look_id=look_id, file_id=item.id,
-                                  source="upload", actual_actor=actor, view_angle=row.view_angle, is_primary=not existing and index == 0,
+                                  source="file" if row.file_id else "upload", actual_actor=actor, view_angle=row.view_angle, is_primary=not existing and index == 0,
                                   is_view_default=row.view_angle != "UNKNOWN" and row.view_angle not in defaults))
         defaults.add(row.view_angle)
     await db.flush()
@@ -99,8 +127,11 @@ async def append_uploads(db: TenantAsyncSession, character_id: str, look_id: str
     if current and any(str(row.upload_id) in members for row in batch.images):
         for row in batch.images:
             image = members.get(str(row.upload_id))
-            actor_id = image.actual_actor.id if image and image.actual_actor else None
-            if (not image or image.file_id != _file_id(db, role, row.upload_id)
+            if not image:
+                raise HTTPException(409, "追加内容已变更，请重新核对")
+            actor_id = image.actual_actor.id if image.actual_actor else None
+            if (image.source != ("file" if row.file_id else "upload")
+                    or image.file_id != (row.file_id or _file_id(db, role, row.upload_id))
                     or image.view_angle != row.view_angle
                     or (row.actual_actor_id and actor_id != row.actual_actor_id)):
                 raise HTTPException(409, "追加内容已变更，请重新核对")

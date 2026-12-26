@@ -19,7 +19,7 @@ function FilePickerThumbnail({ file }: { file: FileRead }) {
 }
 
 export function FileLibraryImagePicker({ onSelect, disabled, autoFocus, canvas, projectId, selectedId, currentScopeOnly }: {
-  onSelect: (id: string) => void; disabled: boolean; autoFocus?: boolean; canvas?: boolean; projectId?: string
+  onSelect: (id: string, name: string) => void; disabled: boolean; autoFocus?: boolean; canvas?: boolean; projectId?: string
   selectedId?: string | null
   currentScopeOnly?: boolean
 }) {
@@ -62,7 +62,7 @@ export function FileLibraryImagePicker({ onSelect, disabled, autoFocus, canvas, 
       {!result ? !failed && <Spin aria-label={uiText("正在加载图片")} />
         : result.rows.length ? <div className="file-library-image-picker-grid">
           {result.rows.map(file => <div className="file-library-image-picker-item" key={file.id}>
-            <Button disabled={disabled} onClick={() => onSelect(file.id)} title={file.name}
+            <Button disabled={disabled} onClick={() => onSelect(file.id, file.name)} title={file.name}
               aria-label={canvas ? `${uiText("选用")} ${file.name}` : undefined} aria-pressed={canvas ? selectedId === file.id : undefined}>
               {canvas ? <FilePickerThumbnail file={file} /> : <img src={buildFileDownloadUrl(file.id)} loading="lazy" alt="" />}
               <span className="file-library-image-picker-name">{file.name}</span>
