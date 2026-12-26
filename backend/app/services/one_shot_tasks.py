@@ -151,7 +151,7 @@ async def create_one_shot_task(
                 task_service.require_task_initiator(db, previous)
             if accepted and not unresolved:
                 raise HTTPException(409, '原请求没有待确认的重复计费风险')
-            if target_type == 'chapter_analysis':
+            if target_type in ('chapter_analysis', 'chapter_draft_analysis'):
                 await _check_pending_source(db, previous, payload, accepted)
             prior_request = previous.input_snapshot.get('agent_request') or {}
             # 技术重试复用原建议。显式改写仍由下方的完整依据比较拒绝。
