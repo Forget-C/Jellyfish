@@ -122,9 +122,28 @@ class ContinuityNote(BaseModel):
         return self
 
 
+class CuePlacement(BaseModel):
+    """相对场首的播放区间。重现引用原次序，只占用播放时间。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True, allow_inf_nan=False)
+    ordinal: int = Field(ge=1, le=100)
+    position: str = Field(min_length=1, max_length=200)
+    start: float = Field(ge=0, le=86400)
+    duration: float = Field(gt=0, le=86400)
+    replay: bool
+
+
+class SharedCue(BaseModel):
+    """按剧本条目共享剧情次数，反应须等触发条目的最后一次发生结束。"""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    count: int = Field(ge=1, le=100)
+    after: str
+    placements: list[CuePlacement] = Field(min_length=1, max_length=200)
+
+
 class PlanDirection(BaseModel):
     """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、剪辑、按条目定位的声音与走位及按参与者定位的临场表演。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation")
+    cues: dict[str, SharedCue] = Field(default_factory=dict, exclude_if=lambda value: not value)
     continuity: list[ContinuityNote] = Field(default_factory=list, exclude_if=lambda value: not value)
     blocking: dict[str, BlockingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     editing: dict[str, EditingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)

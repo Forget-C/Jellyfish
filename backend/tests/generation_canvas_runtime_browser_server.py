@@ -219,6 +219,14 @@ class ControlledModel:
                     coverage='首段至省略号，铃声打断，次段续至句末，末字与列车声重叠',
                     audience='观众独听完整澄清', audible='阿青在隔音门外不可听', heard='阿青没听到',
                     understood='阿青未获澄清', believed='阿青原判断不变', implementation='后期混录'))
+            if any(row.get('cue') for row in scope['scenes'][0]['items']) and status == 'candidate':
+                if scope.get('sound'):
+                    candidate.update(text='第三声拉近', sound=dict(layers='第三声拉近'))
+                if scope.get('performance'):
+                    candidate.update(text='第三声结束后停半秒再转身')
+                if scope.get('editing'):
+                    candidate.pop('story_change', None)
+                    candidate.update(text='第三声切门内', editing=dict(coverage='第三声切门内'))
             if scope.get('camera', {}).get('reveal'):
                 check = dict(conflict='清晰露脸或画面文字、字幕出现姓名违反本场禁令',
                              risk='玻璃反光、对白称呼与沙哑尾音可能泄露身份',

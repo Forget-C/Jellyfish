@@ -31,6 +31,9 @@ def _dependencies(part, key, scene, direction):
     """只比较专业直接读取的已采用内容，未采用的修改和待复查提示不进入下游依据。"""
     sid = scene["id"]
     inputs = {}
+    if part in ("editing", "performance", "sound"):
+        inputs["cues"] = {item["id"]: direction.get("cues", {}).get(item["id"]) for item in scene["items"]
+                          if part != "sound" or item["id"] == key}
     if part in ("camera", "performance"):
         inputs["art"] = direction.get("art", {}).get(sid, {}).get("text")
     if part in ("camera", "performance", "blocking"):

@@ -1,3 +1,4 @@
+import { CueSummary } from './ShootingCues'
 import { Button, Checkbox, Input, Space } from 'antd'
 import { useState } from 'react'
 import { usePlanSuggestion } from './usePlanSuggestion'
@@ -117,6 +118,7 @@ export function ShootingDecision({ editing, scenes, order, plan, busy: saving, a
       <strong>{t(editing ? '剪辑覆盖与切换' : '声音与留白')}</strong>
       {!target && <Button disabled={busy || !available.length} onClick={() => choose(available[0].id)}>{t(editing ? '编辑剪辑覆盖与切换' : '编辑声音与留白')}</Button>}
     </Space>
+    <CueSummary plan={plan} />
     {rows.map(({ id, label, active }) => Object.prototype.hasOwnProperty.call(saved, id) && <div key={id}>
       <strong style={{ whiteSpace: 'pre-wrap' }}>{active ? t('已采用') : t('范围外')} · {label}</strong>
       {fields.map(key => saved[id][key] && <div key={key}>{t(labels[key])} · <span style={{ whiteSpace: 'pre-wrap' }}>{saved[id][key]}</span></div>)}
@@ -140,6 +142,7 @@ export function ShootingDecision({ editing, scenes, order, plan, busy: saving, a
           }} />
       </label>)}
       {!saved[target] && !dirty(draft) && !candidate && <>
+        {plan?.direction?.cues && <p>{t('同时读取所选范围的共用声画时机。')}</p>}
         <p>{t(editing ? '只查本场剧本、导演决定、表演、声音与相关要求。最多两次文本请求，费用未知。首次授权会保存方案，不生成镜头或成片。' : '只查本条剧本、人物位置、导演决定与相关要求。最多两次文本请求，费用未知。首次授权会保存方案，不生成音频或其他媒体。')}</p>
         {advice.field}
         <Button loading={running} disabled={busy || changed || !available.some(row => row.id === target)}

@@ -134,6 +134,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
           Object.keys(art).length !== Object.keys(direction.art ?? {}).length ||
           Object.entries(direction.art ?? {}).some(([id, row]) => row.text !== art[id]?.text || row.place_id !== art[id]?.place_id) ||
           direction.statement !== data.direction?.statement ||
+          JSON.stringify(direction.cues ?? {}) !== JSON.stringify(data.direction?.cues ?? {}) ||
           JSON.stringify(direction.continuity ?? []) !== JSON.stringify(data.direction?.continuity ?? []) ||
           JSON.stringify(direction.blocking ?? {}) !== JSON.stringify(data.direction?.blocking ?? {}) ||
           JSON.stringify(direction.spaces ?? []) !== JSON.stringify(data.direction?.spaces ?? []) ||

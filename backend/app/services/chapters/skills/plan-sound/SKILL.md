@@ -12,3 +12,5 @@ sound 对象只含以下字符串，layers 必填，其余按需。不要另写�
 - delivery 结合原有语气安排方向、距离、遮挡、电话音与清晰度。coverage 标明起止、延续、打断、重叠位置和触发，同一句跨段不漏字或重复。
 - audience 写观众可听内容。按人物分别写 audible 所处位置可听、heard 实际听见、understood 理解、believed 相信。没有依据留空，不因可听推断知情，不把观众独听的澄清传给人物。
 - implementation 写拟用方式、限制及后期处理。没有音轨不能证明有意静音或效果已实现。
+
+条目有 cue 时沿用已采用的共用时机。count 是剧情次数，placements 的 start、duration 为场内起秒和持续秒，ordinal 标明第几次，replay 只重现该次。after 所指条目的最后一次发生结束后才反应。只补本专业实现，不增加次数或重复跨段对白。
