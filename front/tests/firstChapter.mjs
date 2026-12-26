@@ -20,7 +20,7 @@ try {
   context.setDefaultTimeout(35000)
   await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const button = name => page.getByRole('button', { name, exact: true })
-  try {
+  async function run() {
     await page.goto(origin + '/projects/project?tab=chapters')
     const chapter = '/api/v1/studio/chapters/chapter'
     const read = async path => (await (await page.request.get(origin + path)).json()).data
@@ -102,6 +102,24 @@ try {
       console.log('查回', reopened)
       assert.deepEqual(await read(chapter + '/history'), history)
       console.log('运行中重开', task, reopened.stage)
+      if (process.argv[7] === 'cancel') {
+        const cancel = page.waitForResponse(r => r.url().endsWith(task + '/cancel'))
+        await button('取消分析').click()
+        assert.equal((await (await cancel).json()).data.cancel_requested, true)
+        await page.getByText(/正在核实分析停止状态/).first().waitFor()
+        assert.deepEqual(await read(chapter + '/history'), history)
+        writeFileSync(process.argv[6], '')
+        await button('分析原文').waitFor()
+        const receipt = await read('/api/v1/film/tasks/' + task + '/result')
+        assert.equal(receipt.status, 'cancelled')
+        assert.equal(receipt.result.budget.operation.used.requests, 1)
+        await page.reload()
+        await button('分析原文').waitFor()
+        assert.deepEqual(await read(chapter + '/history'), history)
+        assert.deepEqual(await read('/api/v1/film/tasks/' + task + '/result'), receipt)
+        console.log('停止后重开', task, receipt.status)
+        return
+      }
       writeFileSync(process.argv[6], '')
     }
     await page.getByText('待核对 0', { exact: true }).waitFor()
@@ -175,7 +193,60 @@ try {
       assert.deepEqual((await read('/api/v1/film/tasks/' + task + '/result')).result, result)
       assert.equal((await read(chapter)).source_classifications[0].category, '背景设定')
       console.log('独立分类', id, child.result.goal)
+      if (process.argv[7] !== 'selection') return
+      const edited = await page.request.patch(origin + chapter, { data: {
+        expected_basis_version: (await read(chapter)).basis_version, raw_text: '夜深了。\n雨停了。\n灯亮了。',
+      } })
+      assert.ok(edited.ok(), await edited.text())
+      await page.reload()
+      const raw = page.getByRole('textbox', { name: '章节原文', exact: true })
+      await raw.focus()
+      await raw.evaluate(node => node.setSelectionRange(10, 14))
+      await button('故事理解').click()
+      await button('更新分析').click()
+      const firstGap = page.getByRole('checkbox', { name: /1–4 · 夜深了。/ })
+      const lastGap = page.getByRole('checkbox', { name: /11–14 · 灯亮了。/ })
+      await firstGap.waitFor({ timeout: 4000 })
+      await lastGap.waitFor({ timeout: 4000 })
+      const acceptedSelection = page.waitForResponse(r => r.url() === response.url())
+      await button('重新分析选段').click()
+      const selection = await acceptedSelection
+      assert.equal(selection.status(), 201, await selection.text())
+      const submitted = selection.request().postDataJSON()
+      assert.equal(submitted.scope, 'selection')
+      assert.deepEqual(submitted.spans, [{ start: 10, end: 14 }])
+      const selected = (await selection.json()).data.task_id
+      await button('取消分析').waitFor({ state: 'hidden' })
+      const local = await read('/api/v1/film/tasks/' + selected + '/result')
+      assert.equal(local.status, 'succeeded', local.error)
+      assert.deepEqual(local.result.goal, {
+        target: [[10, 14]], adopted_events: [[10, 14]], remaining: [], complete: true,
+      })
+      assert.equal(local.result.applied, true)
+      console.log('选段', selected, local.result.goal)
+      await page.reload()
+      await button('故事理解').click()
+      await button('更新分析').click()
+      await firstGap.waitFor({ timeout: 4000 })
+      assert.equal(await lastGap.count(), 0)
+      await button('暂不分析').click()
+      const finalSave = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith(chapter))
+      await button('保存').click()
+      assert.ok((await finalSave).ok())
+      await page.reload()
+      await button('故事理解').click()
+      await button('更新分析').click()
+      await firstGap.waitFor({ timeout: 4000 })
+      assert.equal(await lastGap.count(), 0)
+      const stored = await read(chapter)
+      assert.equal(stored.understanding_unsaved, false)
+      assert.equal(stored.understanding.needs_update, true)
+      assert.ok(stored.understanding.events.some(e => e.start === 10 && e.action === '亮灯'))
+      assert.deepEqual((await read(chapter + '/history'))[0].understanding.events, stored.understanding.events)
     }
+  }
+  try {
+    await run()
   } catch (error) {
     console.error(await page.locator('body').innerText())
     throw error
