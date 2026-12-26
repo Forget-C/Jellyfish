@@ -1,15 +1,21 @@
 """实验室短事务在每次实际发送前按原受理身份重查模型、会话及文件。"""
 
 from fastapi import HTTPException
+from langchain_core.messages import convert_to_messages
 
+from app.agent_execution import ExecutionContext, ExecutionPolicy, admit
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.models.llm import ModelCategoryKey
+from app.services.chat.artifact_revisions import user_turn
+from app.services.chat.tool_results import model_input_tokens
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
+from app.services.llm.execution_ledger import reserve_request, settle_request, has_pending_dispatch
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category, get_provider_by_model_or_id
 from app.services.llm.task_dispatch import on_dispatch_loop
 from app.services.llm.task_execution import freeze_model_execution
 from app.services.studio.experiment_access import require_experiment
+from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, lock_experiment_session
 
 
 async def verify_member(access):
@@ -31,7 +37,7 @@ def text_authorization(access, session_id, model, provider, *, kind='chat', file
 
 
 def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(),
-                 generation=None, turn_id=None, owner=None):
+                 generation=None, turn_id=None, owner=None, reply_caps=None):
     """同一次解析提供外发核验和不含凭据的可持久化依据。"""
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
@@ -39,6 +45,9 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
     async def verify(body):
         await verify_member(access)
         async with access.session() as reader:
+            dispatch = body is not None and reply_caps is not None
+            if dispatch:
+                await lock_experiment_session(reader, session_id)
             session = await require_experiment(reader, session_id, kind)
             if generation is not None and session.conversation_generation != generation:
                 raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
@@ -54,4 +63,60 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
             if file_ids and set(await resolve_assistant_media(reader, None, list(file_ids))) != set(file_ids):
                 raise HTTPException(403, 'LAB_ATTACHMENT_UNAVAILABLE')
 
+            if dispatch:
+                row = await user_turn(reader, session_id, turn_id)
+                state = row.payload[LAB_PROGRESS_KEY]
+                principal = access.principal
+                if (state['initiator'] != principal.user.user_id or state['tenant_id'] != principal.membership.tenant_id
+                        or state['model'] != basis.model_dump(mode='json')
+                        or state['scope'] != f'chat:{session_id}:{session.conversation_generation}:{turn_id}'
+                        or has_pending_dispatch(state)):
+                    raise HTTPException(409, 'CHAT_TURN_CHANGED')
+                decision = reply_decision(principal, state, owner, reply_caps.tool_results)
+                estimate = None
+                if 'messages' in body:
+                    messages = convert_to_messages(body['messages'])
+                    estimate = ('chat_messages', model_input_tokens(messages, None, body.get('tools', [])))
+                state, ref = reserve_request(state, decision, body, reply_caps, owner, session.chat_execution['owner'],
+                                             input_estimate=estimate)
+                row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
+                await reader.commit()
+                return reply_receipt(access, session_id, turn_id, ref)
+        return None
+
     return on_dispatch_loop(verify), basis
+
+
+def reply_decision(principal, progress, owner, supports_tools):
+    """受理与每次外发按同一轮次和操作限制核准。"""
+    target = progress['scope']
+    scope = frozenset({target})
+    context = ExecutionContext(
+        principal=principal, carrier='turn', carrier_id=target, operation_id=progress['operation_id'],
+        goal=progress['goal'], scope=scope, authorized_scope=scope, basis=progress['input'],
+        supports_tools=supports_tools, claim_id=owner,
+    )
+    # 普通实验室答复没有额外的局部次数上限，沿用操作上限及原有的模型上下文检查。
+    limits = progress['limits']
+    policy = ExecutionPolicy(requests=limits['requests'], tools=limits['tools'], corrections=limits['corrections'])
+    decision = admit(context, policy)
+    if decision.action != 'request':
+        raise HTTPException(409, 'LAB_ACCESS_DENIED')
+    return decision
+
+
+def reply_receipt(access, session_id, turn_id, ref):
+    """外部等待结束后才重取会话锁。迟到用量仅结算原调用。"""
+    async def receive(response):
+        async with access.session() as db, db.begin():
+            session = await lock_experiment_session(db, session_id)
+            row = await user_turn(db, session_id, turn_id)
+            if not session or not row:
+                raise HTTPException(409, 'CHAT_TURN_CHANGED')
+            active = session.active_turn == turn_id and (session.chat_execution or {}).get('owner') == ref.owner
+            state, reason = settle_request(row.payload[LAB_PROGRESS_KEY], ref, response, active)
+            row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
+        if not active or reason not in ('stop', 'tool_calls'):
+            raise HTTPException(409, 'CHAT_TURN_CHANGED' if not active else 'LAB_REPLY_INCOMPLETE')
+
+    return on_dispatch_loop(receive)
