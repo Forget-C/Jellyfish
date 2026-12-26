@@ -116,3 +116,72 @@ def test_compaction_usage(segments):
         snapshot = client.get(url + '/snapshot').json()['data']
         assert '_compaction_progress' not in str(snapshot)
         assert snapshot['history']['messages'][-1]['content'] == '请确认颜色'
+
+
+@pytest.mark.parametrize('fault', ['unknown', 'error', 'length', 'budget', 'cut_body'])
+def test_compaction_failure_preserves_history(fault):
+    cases = []
+
+    usage = {}
+
+    def handler(receipts, scenario):
+        return provider(receipts, scenario, usage=usage)
+
+    with workload(iter(cases), provider_handler=handler) as (client, database, receipts, _):
+        def profile(**limits):
+            with closing(sqlite3.connect(database)) as db:
+                caps = {'native_streaming': {'declaration': 'unsupported'}, **limits}
+                db.execute("UPDATE models SET capability_profile=?", (json.dumps(caps),))
+                db.commit()
+
+        profile()
+        base = '/api/v1/studio'
+        session = client.post(base + '/experiment-sessions', json={'lab_type': 'chat'}).json()['data']['id']
+        url = base + '/chat/sessions/chat/' + session
+        questions = ['未决颜色' + str(i) + '蓝' * 320 for i in range(3)] + ['海岸', '新版本', '待定服装']
+        for i, text in enumerate(questions):
+            cases.append(('答复' + text, 'stop'))
+            ask(client, url, i, text)
+        before = client.get(url + '/snapshot').json()['data']['history']
+        profile(max_input_tokens=560)
+        if fault == 'budget':
+            # 16 次主动重试，每次实报用满获准输出。第 17 次不应送达。
+            usage['completion_tokens'] = 65536
+            for _ in range(15):
+                cases.append(('截断材料', 'length'))
+                assert 'CHAT_COMPACTION_FAILED' in client.post(url + '/compact').text
+            cases.append(('截断材料', 'length'))
+        else:
+            cases.extend([('半份摘要', 'stop'), ('截断材料', fault)])
+        result = client.post(url + '/compact')
+        state = payload(database, session, 0)['_compaction_progress']
+        print(result.text, state['layers']['operation'], [c['status'] for c in state['calls'].values()])
+        usage.clear()
+        layer = state['layers']['operation']
+        statuses = [c['status'] for c in state['calls'].values()]
+        if fault == 'budget':
+            assert statuses == ['failed'] * 16
+            assert layer['settled']['requests'] == 16 and layer['settled']['output'] == 1048576
+        else:
+            assert statuses == ['success', {'unknown': 'unknown', 'cut_body': 'partial'}.get(fault, 'failed')]
+            assert layer['settled']['requests'] == (1 if fault == 'unknown' else 2)
+            assert layer['reserved']['requests'] == int(fault == 'unknown')
+            assert layer['reserved']['output'] == 65536
+        assert 'CHAT_COMPACTION_FAILED' in result.text
+        if fault == 'unknown':
+            assert 'LAB_DISPATCH_UNKNOWN' in client.post(url + '/compact').text
+        if fault == 'budget':
+            assert 'CHAT_COMPACTION_LIMIT' in client.post(url + '/compact').text
+        assert len(receipts) == len(questions) + (16 if fault == 'budget' else 2)
+        after = client.get(url + '/snapshot').json()['data']['history']
+        for current, original in zip(after['messages'], before['messages'], strict=True):
+            current.pop('updated_at', None)
+            original.pop('updated_at', None)
+        assert after == before
+        profile()
+        cases.append(('请确认颜色', 'stop'))
+        ask(client, url, 10, '下一步')
+        request = str(receipts[-1]['request'])
+        assert all(q in request for q in questions + ['下一步'])
+        assert '半份摘要' not in request and '截断材料' not in request
+        assert payload(database, session, 0)['_compaction_progress'] == state
