@@ -147,9 +147,10 @@ export default function ExperimentLabPage() {
   )
 
   const requestedSession = searchParams.get('session')
-  if (loading && requestedSession && selectedSessionId !== requestedSession) {
+  // 指定会话的类型仍待核实时，不在原地址挂载其他模态的发送入口。
+  if (requestedSession && selectedSessionId !== requestedSession && (loading || failedTypes.length > 0)) {
     return renderLayout(uiText("实验室"))({
-      history: <span role="status">{uiText("加载中")}</span>,
+      history: <span role="status">{loading ? uiText("加载中") : uiText("读取会话失败")}</span>,
       composer: null,
     })
   }

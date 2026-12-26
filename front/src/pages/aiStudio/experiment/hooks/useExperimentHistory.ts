@@ -90,6 +90,7 @@ export function useExperimentHistory(
   const [hasLoadedHistory, setHasLoadedHistory] = useState(false)
   const [errorOnLoadMore, setErrorOnLoadMore] = useState(false)
   const requestVersionRef = useRef(0)
+  const pagingVersionRef = useRef(0)
   const historySessionIdRef = useRef(sessionId)
   const historyPageRef = useRef(1)
   const currentSessionIdRef = useRef(sessionId)
@@ -136,6 +137,7 @@ export function useExperimentHistory(
     setCheckpointEpoch(epoch => epoch + 1)
     eventCursorRef.current = undefined
     requestVersionRef.current += 1
+    pagingVersionRef.current += 1
     setMessages([])
     setEventCursor(undefined)
     setActiveTurnIds(undefined)
@@ -160,7 +162,6 @@ export function useExperimentHistory(
     const requestVersion = requestVersionRef.current + 1
     requestVersionRef.current = requestVersion
     setLoading(true)
-    setLoadingMore(false)
     setErrorOnLoadMore(false)
     setError(null)
 
@@ -203,14 +204,15 @@ export function useExperimentHistory(
     if (!sessionId || !hasMoreHistory || loadingMore || loading) return
 
     const nextPage = historyPage + 1
-    const requestVersion = requestVersionRef.current
+    // 重连会刷新第一页，仅切换或清空会话才作废在途的历史分页。
+    const requestVersion = pagingVersionRef.current
     setLoadingMore(true)
     setErrorOnLoadMore(false)
     setError(null)
 
     try {
       const response = await requestPage(sessionId, nextPage)
-      if (sessionId !== currentSessionIdRef.current || requestVersion !== requestVersionRef.current) return
+      if (sessionId !== currentSessionIdRef.current || requestVersion !== pagingVersionRef.current) return
 
       const items = response.data ?? []
       setMessages((current) => mergeExperimentMessages(items, current))
@@ -218,15 +220,17 @@ export function useExperimentHistory(
       setHistoryPage(nextPage)
       setHasMoreHistory(items.length === pageSize)
     } catch (reason) {
-      if (sessionId !== currentSessionIdRef.current || requestVersion !== requestVersionRef.current) return
+      if (sessionId !== currentSessionIdRef.current || requestVersion !== pagingVersionRef.current) return
       setErrorOnLoadMore(true)
       setError(reason instanceof Error ? reason : new Error(uiText("加载更早实验室历史失败")))
     } finally {
-      if (sessionId === currentSessionIdRef.current && requestVersion === requestVersionRef.current) setLoadingMore(false)
+      if (sessionId === currentSessionIdRef.current && requestVersion === pagingVersionRef.current) setLoadingMore(false)
     }
   }, [uiText, hasMoreHistory, historyPage, loading, loadingMore, pageSize, requestPage, sessionId])
 
   useEffect(() => {
+    pagingVersionRef.current += 1
+    setLoadingMore(false)
     historySessionIdRef.current = sessionId
     eventCursorRef.current = undefined
     historyPageRef.current = 1

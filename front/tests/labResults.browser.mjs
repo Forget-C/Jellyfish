@@ -22,6 +22,11 @@ let browser
 let failTextHistory = true
 let textHistoryReads = 0
 let failEarlier = true
+const paging = Promise.withResolvers()
+const refreshed = Promise.withResolvers()
+let stopped = false
+const textCursors = []
+
 let imageReadsFail = false
 let failPortrait = true
 const imageUrls = ['/lab-test-media/landscape.svg', '/lab-test-media/portrait.svg']
@@ -133,10 +138,30 @@ try {
     if (url.pathname.endsWith('/chat/sessions/text/text-long/snapshot')) {
       const earlier = url.searchParams.get('page') === '2'
       if (earlier && failEarlier) return route.fulfill({ status: 503, json: { detail: '更早消息暂不可用' } })
-      return textTrialSnapshot(route, Array.from({ length: 50 }, (_, index) => {
+      if (earlier) {
+        paging.resolve()
+        await refreshed.promise
+      }
+      const messages = Array.from({ length: 50 }, (_, index) => {
         const sequence = (earlier ? 50 : 100) - index
         return item('long-' + sequence, 'text-long', 'assistant', `第 ${sequence} 条历史`, sequence)
-      }))
+      })
+      if (!earlier) messages[0] = item('long-100', 'text-long', 'user', '本轮提示', 100,
+        {payload: {interaction_run_id: 'live'}})
+      const snapshot = boundTrialSnapshot(url, messages, earlier ? 99 : stopped ? 11 : 10)
+      snapshot.history.active_turn_ids = stopped ? [] : ['live']
+      await respond(snapshot)
+      if (!earlier && stopped) refreshed.resolve()
+      return
+    }
+    if (url.pathname.endsWith('/chat/sessions/text/text-long/events')) {
+      const after = Number(url.searchParams.get('after'))
+      textCursors.push(after)
+      await paging.promise
+      stopped = true
+      const frame = encodeEvent({session_id: 'text-long', turn_id: 'live', cursor: 11,
+        category: 'turn', type: 'turn.stopped', payload: {}})
+      return route.fulfill({contentType: 'text/event-stream', body: frame + frame})
     }
     if (url.pathname.endsWith('/chat/sessions/image/image-failed/snapshot')) {
       return respond(boundTrialSnapshot(url, [item('failed-image', 'image-failed', 'task', '', 1, {
@@ -395,11 +420,14 @@ try {
   await history.getByRole('button', { name: '加载更早消息' }).click()
   await history.getByText('更早消息读取失败', { exact: true }).waitFor()
   await firstVisible.waitFor()
+  const resumed = page.waitForResponse(response => response.url().includes('/text-long/events?after=11'))
   failEarlier = false
   const prior = (await firstVisible.boundingBox()).y
   await history.getByRole('button', { name: '重试加载更早消息' }).click()
   await history.getByText('第 1 条历史', { exact: true }).waitFor()
   assert.ok(Math.abs((await firstVisible.boundingBox()).y - prior) < 5, 'prepend preserves the reading position')
+  await resumed
+  assert.deepEqual(textCursors.slice(0, 2), [10, 11])
   await latest.click()
   assert.ok(await history.evaluate(region => region.scrollHeight - region.clientHeight - region.scrollTop < 3))
 
