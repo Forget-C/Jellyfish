@@ -23,6 +23,7 @@ class DirectionScope(BaseModel):
     """不携带原文、未采纳记录或完整的身份依据。"""
     target: str
     excluded: list[CameraMethod] = Field(default_factory=list, exclude_if=lambda value: not value)
+    problem_excerpt: str = Field('', exclude_if=lambda value: not value)
     problem: str = Field('', exclude_if=lambda value: not value)
     suggestion: str = Field(default='', max_length=2000)
     redo: bool = False
@@ -158,6 +159,9 @@ def _ask(llm, scope, subjects, candidate=None):
     if call['name'] != read_direction_scope.name or call['args'] or not call.get('id'):
         raise DirectingOutputError(f'{subject}查阅超出授权范围')
     reply = llm.invoke([*messages, request, read_direction_scope.invoke(call)], tools=tools)
+    if scope.problem and reply.tool_calls:
+        # 协调授权只覆盖查阅和提交。即使模型再次请求相同工具，也不再执行或向模型确认。
+        return None
     if reply.tool_calls or reply.invalid_tool_calls or reply.response_metadata.get('finish_reason') not in (None, 'stop'):
         raise DirectingOutputError(f'{subject}决定未完整提交')
     return reply.text
@@ -166,8 +170,13 @@ def _ask(llm, scope, subjects, candidate=None):
 def direct(llm, scope: DirectionScope) -> DirectionResult:
     """组合工作共享一次查阅，各职责仍分别校验原位置和依据。"""
     if scope.problem:
+        content = _ask(llm, scope, ['blocking', 'direction', 'camera'])
+        if content is None:
+            return DirectionResult(target=scope.target, status='blocked', excerpt=scope.problem_excerpt,
+                                   excluded=scope.excluded,
+                                   text=f'协调请求已达上限。{scope.problem}。请补充新依据后再授权')
         try:
-            advice = Consultation.model_validate_json(_ask(llm, scope, ['blocking', 'direction', 'camera']))
+            advice = Consultation.model_validate_json(content)
         except ValidationError as exc:
             raise DirectingOutputError('请分别提交协调意见与本场摄影处理') from exc
         result = _validate(scope, 'camera', advice.camera.model_dump_json())

@@ -141,6 +141,9 @@ class ControlledModel:
                                  response_metadata={'finish_reason': 'tool_calls'})
             scope = json.loads(messages[-1].content)
             if 'problem' in scope:
+                if '再查' in scope['suggestion']:
+                    return AIMessage(content='', tool_calls=[dict(id='again', name='read_direction_scope', args={})],
+                                     response_metadata={'finish_reason': 'tool_calls'})
                 advice = dict(requires=[], item='pass', method='focus', evidence='沿桌后向窗边，眼镜保持镜脚朝右',
                               staging='保持桌边站位与先后顺序', director='保留交接节奏，允许偏离正面',
                               impact='放宽正面要求后可以看清镜脚', alternative='移动设备会增加费用',

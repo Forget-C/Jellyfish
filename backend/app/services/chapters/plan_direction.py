@@ -299,6 +299,7 @@ async def _coordinate(db, chapter, plan, scope, task_id):
     if not scope.excluded:
         raise HTTPException(409, '缺少已排除的拍法，请先核对本场摄影')
     scope.problem = result['text']
+    scope.problem_excerpt = result['excerpt']
 
 
 async def submit_direction(db, chapter, plan_id, body):
@@ -385,6 +386,7 @@ async def check_choice(db, chapter, plan, task_id, direction, exclude_story_chan
                                    camera=bool(scope.camera), sound=scope.sound, performance=bool(scope.performance), blocking=bool(scope.blocking), editing=scope.editing)
     # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
     actual.problem = scope.problem
+    actual.problem_excerpt = scope.problem_excerpt
     actual.excluded = scope.excluded
     if (meta['chapter_id'] != chapter.id or result.get('status') != 'candidate'
             or result.get('target') != target or scope != actual):
