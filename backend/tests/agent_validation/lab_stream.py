@@ -78,7 +78,9 @@ def test_weather():
         assert read() == events
         assert payload(database, session, 'stream')['_execution_progress'] == state
         request, = requests
-        assert request['stream'] and len(request['tools']) == 5
+        assert request['stream']
+        assert {t['function']['name'] for t in request['tools']} == {
+            'read_tool_result', 'simplify_script', 'submit_analysis_task'}
         assert request['messages'][-1]['content'] == 'weather'
         for field in ('_execution_progress', 'operation_id', 'initiator', 'authorized_scope'):
             assert field not in str((events, snapshot))
