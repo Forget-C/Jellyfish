@@ -88,8 +88,9 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
             source = await get_provider_by_model_or_id(reader, current)
             active = resolve_provider_config_from_provider(provider=source, category=ModelCategoryKey.text)
             # 仅采用已收回复时无需继续使用旧凭据。外发必须匹配刚构建的客户端。
+            if active != config and (body is not None or not reply_caps or compact):
+                raise HTTPException(409, 'LAB_MODEL_CHANGED')
             if (freeze_model_execution(current, source, active) != basis
-                    or (active != config and (body is not None or not reply_caps or compact))
                     or (body is not None and body.get('model') != basis.model_name)):
                 raise HTTPException(409, 'LAB_MODEL_CHANGED')
             if file_ids and set(await resolve_assistant_media(reader, None, list(file_ids))) != set(file_ids):
