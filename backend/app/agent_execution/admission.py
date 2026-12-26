@@ -5,6 +5,8 @@ from typing import Literal
 
 from app.core.identity import Principal
 
+from .evidence import ExecutionProgress, Finding
+
 
 @dataclass(frozen=True)
 class ExecutionContext:
@@ -41,6 +43,7 @@ class ExecutionFeedback:
 
     verified: frozenset[str]
     dependencies: frozenset[str] = frozenset()
+    findings: tuple[Finding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,7 @@ class ExecutionDecision:
     reason: str
     scope: frozenset[str]
     outcome: ExecutionOutcome | None = None
+    progress: ExecutionProgress = ExecutionProgress()
 
 
 def admit(context: ExecutionContext, policy: ExecutionPolicy | None) -> ExecutionDecision:
@@ -98,10 +102,17 @@ def verify(accepted: ExecutionDecision, feedback: ExecutionFeedback) -> Executio
         return accepted
     if not feedback.verified <= accepted.context.scope:
         return replace(accepted, action="reject", reason="unauthorized_scope")
+    if any(
+        f.problem.goal != accepted.context.goal or f.problem.basis != accepted.context.basis
+        for f in feedback.findings
+    ):
+        return replace(accepted, action="reject", reason="invalid_problem_basis")
+    progress = accepted.progress.observe(feedback)
     pending = accepted.context.scope - feedback.verified
-    complete = not pending and not feedback.dependencies
+    complete = not pending and not feedback.dependencies and not progress.unresolved
     return replace(
         accepted, action="finish", reason="goal_met" if complete else "unresolved",
         scope=pending or accepted.context.scope,
+        progress=progress,
         outcome=ExecutionOutcome(complete, feedback.verified, feedback.dependencies),
     )
