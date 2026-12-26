@@ -602,9 +602,11 @@ async def recover_turn(sessions, session_id, turn_id):
             except SQLAlchemyError:
                 await db.rollback()
                 raise
-            except Exception:
+            except Exception as error:
                 await db.rollback()
-                await finish(db, session_id, turn_id, 'failed', owner=owner)
+                code = 'LAB_REPLY_INCOMPLETE' if (
+                    isinstance(error, HTTPException) and error.detail == 'LAB_REPLY_INCOMPLETE') else None
+                await finish(db, session_id, turn_id, 'failed', owner=owner, error_code=code)
                 raise
 
 
@@ -648,6 +650,23 @@ def _previous_source(principal, session, question):
         # 旧记录仍可按历史规则显示，不作为本轮任务授权。
         return None
     return None
+
+
+def _saved_reply(execution, progress):
+    """先对照本轮最后一次主请求，已结算却缺正文时也不能重新生成。"""
+    saved = execution.get('received')
+    call = progress.get('reply_request')
+    request = progress.get('requests', {}).get(call, {})
+    if not saved and request.get('finish_reason') != 'stop':
+        return None
+    text = saved.get('text') if saved else None
+    if (not isinstance(text, str) or not text.strip() or saved.get('call_id') != call
+            or request.get('finish_reason') != 'stop' or request.get('operation') != progress['operation_id']
+            or request.get('basis') != progress['input']
+            or request.get('reply_digest') != sha256(text.encode()).hexdigest()
+            or progress.get('calls', {}).get(call, {}).get('status') != 'success'):
+        raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
+    return text
 
 
 async def send(db, session_id, body, *, recovering=None, on_accepted=None, conversation_generation=0):
@@ -695,15 +714,12 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         await finish(db, session_id, body.request_id, 'failed', pending.partial_reply, owner,
                      error_code='LAB_DISPATCH_UNKNOWN')
         return
-    if recovering and (saved := execution.get('received')):
-        call = saved['call_id']
-        if (progress['requests'][call]['finish_reason'] != 'stop'
-                or progress['calls'][call]['status'] != 'success'
-                or (reference_only and not execution['steps'])):
+    if recovering and (saved := _saved_reply(execution, progress)):
+        if reference_only and not execution['steps']:
             raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
         await db.commit()
         await reply.authorize(None)
-        text = await _reference_notice(db, session_id, body.request_id) if reference_only else saved['text']
+        text = await _reference_notice(db, session_id, body.request_id) if reference_only else saved
         await finish(db, session_id, body.request_id, 'completed', text, owner)
         return
     if not recovering:

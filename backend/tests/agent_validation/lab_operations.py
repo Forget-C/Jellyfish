@@ -131,3 +131,27 @@ def test_readable_unlinked_history_does_not_grant_continuation():
         linked = {**original, 'request_id': '1', 'operation_link': {'turn_id': '0', 'intent': 'continue'}}
         assert client.post(url + '/turns', json=linked).status_code == 409
         assert len(receipts) == 1
+
+
+def test_only_local_request_construction_failure_releases_the_hold():
+    with workload(iter([('晴', 'stop')]), provider_handler=provider) as (client, database, receipts, _):
+        profile(database)
+        session, url = _chat(client)
+        with closing(sqlite3.connect(database)) as db:
+            # httpx 构建请求头时拒绝非 ASCII 值，尚未进入 send。
+            db.execute("UPDATE models SET params=?", (json.dumps({'default_headers': {'X-Local': '雨'}}),))
+            db.commit()
+        original = {'request_id': '0', 'text': '描述天气'}
+        assert client.post(url + '/turns', json=original).status_code == 202
+        assert _finished(client, url)[-1]['type'] == 'turn.failed'
+        progress = payload(database, session, 0)['_execution_progress']
+        call, = progress['calls'].values()
+        assert not receipts and call['status'] == 'unsent'
+        for layer in progress['layers'].values():
+            assert not any(layer['reserved'].values()) and not any(layer['settled'].values())
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("UPDATE models SET params='{}'")
+            db.commit()
+        assert client.post(url + '/turns', json={**original, 'request_id': '1'}).status_code == 202
+        assert _finished(client, url)[-1]['type'] == 'turn.completed'
+        assert len(receipts) == 1

@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import replace
+from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -383,6 +384,10 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs, draft=No
             followup = None
             if active and draft:
                 followup = draft.assess(state['requests'][ref.call_id], ref.call_id, reason, response)
+            if active and not nested and reason == 'stop':
+                # 同事务将最终正文指纹留在原调用上，接管不只凭会话中的可见正文交付。
+                text = response.choices[0].text
+                state['requests'][ref.call_id]['reply_digest'] = sha256(text.encode()).hexdigest()
             save_reply(row, root, state)
             if active and outputs and reason in ('stop', 'tool_calls'):
                 _confirm_delivery(row, outputs, ref.call_id)
