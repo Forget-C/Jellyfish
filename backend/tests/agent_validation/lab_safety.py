@@ -277,3 +277,53 @@ async def test_read_old_media_without_resuming_a_failed_task(lab, local_agent, m
     async with client.canvas_sessions() as db:
         for task_id in (original['task_id'], failed_id):
             assert not (await db.get(Task, task_id)).execution_progress
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_takeover_between_index_and_corrected_read(lab, local_agent, monkeypatch):
+    """补查已完成但尚未交给主模型，接管只需送达和复核，不重开修正。"""
+    from app.agent_execution import ExecutionFeedback, ExecutionProgress
+    from app.services.chat.lab_findings import read_findings
+    from tests.agent_validation.lab_tool_calls import read
+    from tests.lab_interruption import interrupt_next_request
+
+    async def review():
+        async with client.canvas_sessions() as db:
+            row = await user_turn(db, url.rsplit('/', 1)[1], 'recover')
+            findings = tuple(read_findings(row.payload['_execution_progress'], row.payload))
+            return ExecutionProgress().observe(ExecutionFeedback(frozenset(), findings=findings, local=True))
+
+    client, url = lab
+    _, requests, cases, endpoint = local_agent
+    await setup(client, endpoint)
+    draft = {'simplified_script_text': '雨停。', 'simplification_summary': '保留转折。'}
+
+    def structured(request):
+        return tool(request['tools'][0]['function']['name'], **draft)
+
+    cases.extend([(tool('simplify_script', script_text='天亮时雨停了。'), 'tool_calls'), (structured, 'tool_calls'),
+                  (read('mistake', turn_id='recover', tool_call_id='wrong'), 'tool_calls'),
+                  (read('catalogue', turn_id='recover'), 'tool_calls'),
+                  (read('check', turn_id='recover', tool_call_id='rain-one'), 'tool_calls'), ('已核实', 'stop')])
+    resume = interrupt_next_request(client, 4)
+    body = {'request_id': 'recover', 'text': '精简天亮时雨停了。然后查回核实。'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    await resume()
+    assert len(requests) == 4
+    current = await state(client, url, body)
+    assert current['layers']['operation']['settled']['corrections'] == 1
+    pending = await review()
+    assert len(pending.unresolved) == len(pending.awaiting_delivery) == 1
+    assert {item.kind for item in pending.facts} == {'diagnosis', 'exclusion', 'obtained'}
+    await take_over(client, monkeypatch)
+    end = await wait_for_chat_event(client, url, 'recover', 'turn.completed', 'turn.failed')
+    assert end['type'] == 'turn.completed'
+    assert len(requests) == 6
+    assert '雨停。' in requests[-1]['request']['messages'][-1]['content']
+    final = await state(client, url, body)
+    for layer in final['layers'].values():
+        assert layer['settled']['corrections'] == 1 and layer['settled']['tools'] == 4
+    verified = await review()
+    assert not verified.unresolved and not verified.awaiting_delivery
+    assert {fact.kind for fact in verified.facts - pending.facts} == {'delivered', 'coverage', 'obtained', 'resolved'}

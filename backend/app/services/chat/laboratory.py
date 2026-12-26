@@ -875,8 +875,8 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         conversation.append(HumanMessage(content=content))
         async with turn_recovery.heartbeat(sessions, session_id, body.request_id, owner):
             media = LaboratoryMediaTools(sessions,
-                                        session_id, body.request_id, choices, [*body.file_ids, *(a.file_id for a in artifacts)],
-                                        owner, generation, references)
+                                        session_id, body.request_id, choices, body.file_ids,
+                                        owner, generation, references, artifacts)
             read_budget = LaboratoryReadBudget(read_input_limit(reply.capabilities, reply.basis),
                                                prior.payload.get(LAB_TOOL_RESULTS_KEY, {}) if prior else {})
             tools, prompt = _reply_tools(media, read_budget, reply, available_media, artifacts, user_sources)

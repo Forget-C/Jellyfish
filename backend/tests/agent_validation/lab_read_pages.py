@@ -88,6 +88,7 @@ def test_index_offset_and_repeated_read():
         assert sent['again'] == {'status': 'already_read', 'next_offset': sent['first']['next_offset']}
         row = payload(database, session, 0)
         assert row['_execution_progress']['layers']['operation']['settled']['tools'] == 5
+        assert not row['_execution_progress']['layers']['operation']['settled'].get('corrections')
 
 
 def test_read_with_another_required_result():

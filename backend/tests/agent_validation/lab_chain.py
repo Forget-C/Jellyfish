@@ -1,6 +1,7 @@
-"""同轮图片归档完成后，视频首帧必须仍属于原工具输出。"""
+"""同轮及跨轮归档后，视频首帧必须仍属于原工具输出。"""
 import asyncio
 import base64
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
@@ -14,9 +15,10 @@ from PIL import Image
 from app.core.storage import StoredFileInfo
 from app.models.llm import Model, Provider
 from app.models.task import Task, TaskOutput
+from app.models.studio_prompts_files_timeline import FileItem
 from app.task_worker import TaskWorker
 from tests.agent_validation.lab_media_submission import _prepare
-from tests.agent_validation.lab_safety import tool
+from tests.agent_validation.lab_safety import state, tool
 from tests.chat_events import read_chat_events, wait_for_chat_event
 from tests.test_agent_tool_access import local_agent
 from tests.test_lab_chat_compaction_api import canvas_client, canvas_file_store, lab
@@ -260,3 +262,104 @@ async def test_blocked_frame_keeps_independent_image(lab, local_agent, video_end
     error, = [e['payload']['error'] for e in events if e['type'] == 'turn.failed']
     assert '视频' in error and '首帧' in error
     assert any(m['content'] == error for m in history['messages'] if m['role'] == 'assistant')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('change', ['removed', 'attached-removed', 'withdrawn', 'other-session', 'none'])
+async def test_new_turn_uses_original_archived_frame(lab, local_agent, video_endpoint, monkeypatch, tmp_path, change):
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    await _prepare(client, endpoint, 'video')
+    video_url, posts = video_endpoint
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'local-video')).base_url = video_url
+    image = BytesIO()
+    Image.new('RGB', (8, 8), 'blue').save(image, format='PNG')
+    encoded = base64.b64encode(image.getvalue()).decode()
+    _, release = delayed_archive(monkeypatch, tmp_path / 'files')
+    release.set()
+
+    async def cards(session_url):
+        history = (await client.get(session_url + '/snapshot')).json()['data']['history']
+        return [m for m in history['messages'] if m['role'] == 'task']
+
+    async def finish(worker, session_url, turn):
+        async with asyncio.timeout(12):
+            while True:
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+                for event in await read_chat_events(client, session_url):
+                    if event['turn_id'] == turn and event['type'] in ('turn.completed', 'turn.failed'):
+                        return event
+                await asyncio.sleep(.05)
+
+    async with httpx.AsyncClient(trust_env=False) as http:
+        worker = TaskWorker(client.canvas_sessions, client=http)
+        try:
+            cases.extend([(tool('generate_image', prompt='rain'), 'tool_calls'), (encoded, 'image'), ('已归档', 'stop')])
+            first = {'request_id': 'rain', 'text': '生成雨景'}
+            assert (await client.post(url + '/turns', json=first)).status_code == 202
+            assert (await finish(worker, url, 'rain'))['type'] == 'turn.completed'
+            original, = await cards(url)
+            file_id = original['media_receipt']['artifacts'][0]['file_id']
+            previous = await state(client, url, first)
+            choice = file_id
+            if change == 'other-session':
+                base = '/api/v1/studio'
+                session = await client.post(base + '/experiment-sessions', json={'lab_type': 'chat'})
+                other = session.json()['data']['id']
+                other_url = f'{base}/chat/sessions/chat/{other}'
+                assert (await client.patch(f'{base}/chat/sessions/lab/{other}/models', json={'text': 'lab-text'})).is_success
+                cases.extend([(tool('generate_image', prompt='rain'), 'tool_calls'), (encoded, 'image'), ('已归档', 'stop')])
+                assert (await client.post(other_url + '/turns', json=first)).status_code == 202
+                assert (await finish(worker, other_url, 'rain'))['type'] == 'turn.completed'
+                other_card, = await cards(other_url)
+                choice = other_card['media_receipt']['artifacts'][0]['file_id']
+                assert choice != file_id
+                async with client.canvas_sessions.begin() as db:
+                    (await db.get(FileItem, choice)).name = (await db.get(FileItem, file_id)).name
+            before = len(receipts)
+            observed, decide = Event(), Event()
+
+            def video(request):
+                observed.set()
+                assert decide.wait(10)
+                return tool('generate_video', prompt='push', seconds=5, first_frame_id=choice)
+
+            cases.extend([(video, 'tool_calls'), ('已生成视频', 'stop')])
+            body = {'request_id': 'push', 'text': '用上轮的雨景作为首帧推进五秒'}
+            if change == 'attached-removed':
+                body['file_ids'] = [file_id]
+            assert (await client.post(url + '/turns', json=body)).status_code == 202
+            assert await asyncio.to_thread(observed.wait, 8)
+            if change in ('removed', 'attached-removed'):
+                async with client.canvas_sessions.begin() as db:
+                    (await db.get(Task, original['task_id'])).target_removed = True
+            if change == 'withdrawn':
+                async with client.canvas_sessions.begin() as db:
+                    (await db.get(FileItem, file_id)).delete_requested_at = datetime.now(UTC)
+            decide.set()
+            end = await finish(worker, url, 'push')
+        finally:
+            worker.text_pool.shutdown(wait=True)
+    prompt = str(receipts[before]['request']['messages'])
+    assert file_id in prompt and original['task_id'] in prompt
+    if change == 'other-session':
+        assert choice not in prompt
+    assert await state(client, url, first) == previous
+    if change != 'none':
+        assert not posts and len(await cards(url)) == 1
+        assert end['type'] == 'turn.failed' and end['payload']['error']
+        return
+    assert end['type'] == 'turn.completed' and len(receipts) == 5
+    source, clip = await cards(url)
+    assert source == original and clip['status'] == 'succeeded'
+    assert clip['media_receipt']['references'] == [{'role': 'frames.first', 'ordinal': 0, 'file_id': file_id}]
+    sent, = posts
+    assert sent['images'] == ['data:image/png;base64,' + encoded]
+    current = await state(client, url, body)
+    assert current['operation_id'] != previous['operation_id']
+    for progress in (previous, current):
+        settled = progress['layers']['operation']['settled']
+        assert (settled['requests'], settled['tools']) == (2, 1)

@@ -15,6 +15,7 @@ from app.models.experiment_sessions import ExperimentMessage
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.lab_access import admit_turn_tool
+from app.services.chat.lab_findings import lookup, read_feedback
 from app.services.chat.lab_operations import load_reply
 from app.services.chat.media_tools import ChatTurnStopped
 from app.services.chat.turn_recovery import checkpoint_digest
@@ -144,6 +145,10 @@ def capture_lab_tool_results(media, max_input_tokens):
             record = _media_result(result.content, result.status, reference, max_input_tokens)
         else:
             record = {'content': result.content}
+            if call['name'] == 'read_tool_result' and result.status == 'success':
+                record['lookup'] = read_feedback(
+                    turn.payload.get(LAB_TOOL_RESULTS_KEY, {}), call['args'], result.content,
+                )
         try:
             await _save_tool_result(
                 media, call['id'], {'tool': call['name'], 'status': result.status, **record}, result.content,
@@ -411,8 +416,8 @@ def lab_result_reader(media, budget):
         async with budget.lock:
             async with media.sessions.begin() as db:
                 session = await media.require_active(db)
-                # 页片只供模型继续判断，缺少下一次推理机会时不执行读取。
-                await admit_turn_tool(db, session, media, value='inference')
+                target = lookup(dict(turn_id=turn_id, tool_call_id=tool_call_id, file_id=file_id, offset=offset, view=view))
+                await admit_turn_tool(db, session, media, value='inference', lookup=target)
                 if tool_call_id:
                     turn = await user_turn(db, media.session_id, turn_id) if turn_id else None
                     records = _visible_records(db, media, [turn.payload] if turn else [], file_id, tool_call_id)
