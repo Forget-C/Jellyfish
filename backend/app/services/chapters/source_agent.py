@@ -290,10 +290,10 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                 return json.dumps({'stop': reason}, ensure_ascii=False) if reason else denied(None)
             if writing:
                 try:
-                    candidate_args[name].model_validate(args, strict=True)
+                    valid = candidate_args[name].model_validate(args, strict=True)
                 except ValidationError:
-                    return denied(None)
-                if not args['request'].strip():
+                    valid = None
+                if valid is None or not args['request'].strip():
                     return denied(None)
                 if name == 'edit_event':
                     receipt = events.book.read(events.owner)
