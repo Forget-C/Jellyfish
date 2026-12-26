@@ -70,8 +70,8 @@ try {
     const button = name => page.getByRole('button', { name: t(name), exact: true })
     const act = async item => {
       if (keyboard) {
-        await item.focus()
-        await page.keyboard.press('Enter')
+        // 加载期间控件可见但尚未启用，键盘与鼠标同样等待可操作。
+        await item.and(page.locator(':not(:disabled)')).press('Enter')
       } else if (touch) await item.tap()
       else await item.click()
     }
