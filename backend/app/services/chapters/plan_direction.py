@@ -336,6 +336,9 @@ async def submit_direction(db, chapter, plan_id, body):
         await _coordinate(db, chapter, plan, scope, body.coordinate_from)
     await _require_independent(db, plan.id, scope)
     metadata = dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision)
+    if scope.parts:
+        # 发起人可经只读任务回执核对丢失的受理响应，不必再次提交。
+        metadata['collaboration_request'] = str(body.request_id)
     visual = scope.parts.get('camera', scope)
     if (visual.camera or visual.performance or visual.blocking or {}).get('space'):
         metadata['uses_space'] = True
