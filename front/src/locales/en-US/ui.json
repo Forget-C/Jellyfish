@@ -1,4 +1,12 @@
 {
+  "核对剧本差异": "Compare scripts",
+  "剧本变化": "Script changes",
+  "方案留存稿": "Script used by this plan",
+  "方案继续使用留存稿及其身份依据。此处仅供核对。": "This plan keeps its script and identity evidence. This comparison is read-only.",
+  "顺序变化": "Order changed",
+  "内容变化": "Content changed",
+  "拆场": "Scene split",
+  "合场": "Scenes merged",
   "场记核对": "Continuity review",
   "剧本承接": "Script continuity",
   "受托者": "Custodian",

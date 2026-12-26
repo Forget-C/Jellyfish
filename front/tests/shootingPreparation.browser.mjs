@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const preview = process.argv.includes('--preview')
 const reveal = process.argv.includes('--reveal')
 const beats = process.argv.includes('--beats')
 const shared = process.argv.includes('--shared')
@@ -12,14 +13,14 @@ const guidance = process.argv.includes('--guidance')
 const directing = guidance || process.argv.includes('--direction')
 const multi = process.argv.includes('--multi')
 const timing = process.argv.includes('--timing')
-for (const failure of reveal || beats || shared || takeover || directing || recovery || timing ? [false] : [true, false]) {
+for (const failure of preview || reveal || beats || shared || takeover || directing || recovery || timing ? [false] : [true, false]) {
   const env = failure
     ? { CANVAS_BROWSER_ANALYSIS_TIMEOUT: '1', CANVAS_BROWSER_ANALYSIS: '{}' }
     : { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -49,6 +50,18 @@ for (const failure of reveal || beats || shared || takeover || directing || reco
     await page.getByRole('textbox', { name: '全章明确要求' }).fill('不可露出窗外。')
     await click('添加动作')
     await page.getByRole('textbox', { name: '动作', exact: true }).fill('灯灭。')
+    if (preview) {
+      await click('新增剧本对象')
+      await page.getByRole('textbox', { name: '对象名称' }).fill('阿旧')
+      await click('新增剧本对象')
+      await page.getByRole('textbox', { name: '对象名称' }).last().fill('江涛')
+      await click('添加参与者')
+      await page.getByRole('combobox', { name: '对应对象' }).selectOption({ label: '阿旧 · 人工创作' })
+      await page.getByRole('textbox', { name: '剧本称呼' }).fill('来人')
+      await click('添加对白')
+      await page.getByRole('textbox', { name: '对白', exact: true }).fill('在这里。')
+      await page.getByRole('combobox', { name: '引用参与者' }).last().selectOption({ index: 1 })
+    }
     if (!failure && !recovery && !takeover) {
       if (timing) {
         await page.getByText('动作详情', { exact: true }).click()
@@ -56,7 +69,7 @@ for (const failure of reveal || beats || shared || takeover || directing || reco
         await click('添加对白')
         await page.getByRole('textbox', { name: '对白', exact: true }).fill('别开灯。')
       }
-      for (let n = 2; n <= (timing ? 2 : 20); n++) {
+      for (let n = 2; n <= (preview ? 3 : timing ? 2 : 20); n++) {
         await click('插入空场')
         await page.getByRole('textbox', { name: '场头', exact: true }).last().fill('夜景')
         if (n === 8) {
@@ -134,6 +147,55 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   const initial = await field(page).inputValue({ timeout: 4000 })
   assert.deepEqual(await send(plans), [])
   await check(page, '克制', '雨声', '', '动漫')
+  if (preview) {
+    for (const name of ['对照方案', '沿用旧稿']) {
+      if (name === '沿用旧稿') await button(page, '新建拍摄方案').click()
+      await field(page).fill(name)
+      await saved(page)
+      assert.equal(await page.getByText('核对剧本差异').count(), 0)
+      await button(page, '返回画布列表').click()
+    }
+    const snapshots = () => send(plans).then(rows => Promise.all(rows.map(row => send(plans + '/' + row.id))))
+    const old = await snapshots()
+    assert.equal(old.length, 2)
+    await page.goto(listUrl.split('&canvases=')[0] + '&edit=' + before.id + '&panel=script')
+    await value(page, '动作').first().fill('灯亮。')
+    await button(page, '上移本场').last().click()
+    await page.getByRole('combobox', { name: '对应对象' }).selectOption({ label: '江涛 · 人工创作' })
+    await button(page, '从本项另起一场').first().click()
+    await button(page, '与下一场合并').last().click()
+    await button(page, '插入空场').click()
+    await button(page, '添加对白').last().click()
+    await value(page, '对白').last().fill('别开灯。')
+    const savedScript = page.waitForResponse(r => r.url().endsWith('/chapters/' + before.id) && r.request().method() === 'PATCH')
+    await button(page, '保存').click()
+    assert.ok((await savedScript).ok())
+    const adopted = await send(path)
+    await send(path, { expected_basis_version: adopted.basis_version, raw_text: '黑场。远处传来脚步声。' }, 'PATCH')
+    const current = await send(path)
+    assert.deepEqual(current.structured_script, adopted.structured_script)
+    await page.goto(listUrl)
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 812 })
+      await button(page, '沿用旧稿').click()
+      await page.getByText('核对剧本差异', { exact: true }).click({ timeout: 4000 })
+      const diff = page.getByRole('region', { name: '剧本变化' })
+      const summary = await diff.innerText()
+      for (const word of ['已确认空清单', '灯灭。', '灯亮。', '新增场次', '移除场次', '阿旧', '江涛', '拆场', '合场', '别开灯。']) {
+        assert.ok(summary.includes(word), word)
+      }
+      assert.ok(!summary.includes('脚步声'))
+      await page.getByText(/当前原文已变化，可继续使用/).waitFor()
+      assert.ok(await field(page).isEditable())
+      await page.getByText('核对剧本差异', { exact: true }).click()
+      await button(page, '返回画布列表').click()
+    }
+    assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
+    assert.deepEqual(await snapshots(), old)
+    assert.deepEqual(await send(path), current)
+    assert.deepEqual(await tasks(), originalTasks)
+    return
+  }
   if (timing) {
     await value(page, '风格参考').fill('雨夜霓虹', { timeout: 2500 })
     await value(page, '画幅比例').fill('16:9')
