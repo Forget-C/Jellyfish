@@ -35,7 +35,7 @@ for (const failure of [true, false]) {
       await page.goto(url + '&edit=' + id + '&panel=script')
     }
     await click('手动编写')
-    if (failure) await click('继续手写')
+    await click('继续手写')
     await click('插入空场')
     await click('添加动作')
     await page.getByRole('textbox', { name: '动作', exact: true }).fill('灯灭。')

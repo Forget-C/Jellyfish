@@ -66,7 +66,7 @@ export function ShootingPreparation({ chapter, close, edit, open = true }: {
     styles={{ body: { maxHeight: '65dvh', overflowY: 'auto', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' } }}
     footer={<Space wrap>
       {edit && <Button onClick={close}>{t('返回画布列表')}</Button>}
-      <Button onClick={() => edit ? edit(missing ? 'story' : 'script') : close}>
+      <Button onClick={() => edit ? edit(missing ? 'story' : 'script') : close()}>
         {missing ? t('前往故事理解补齐身份') : edit && !ready ? t('前往剧本') : t('返回剧本')}
       </Button>
     </Space>}>
