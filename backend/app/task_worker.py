@@ -363,8 +363,6 @@ class TaskWorker:
                 await TaskService(db).finish(task_id, cancelled=True)
                 await db.commit()
                 return None
-            if chapter_entry(task) or (task.execution_progress or {}).get("source_basis"):
-                source_admission(task, db.access.principal)
             return task
 
     async def _execute(self, task_id: str) -> None:
@@ -376,6 +374,9 @@ class TaskWorker:
                 task = await self._load(task_id)
                 if task is None:
                     return
+                if chapter_entry(task) or (task.execution_progress or {}).get("source_basis"):
+                    async with self.sessions() as db:
+                        source_admission(task, db.access.principal)
                 if task.kind not in MEDIA_KINDS:
                     if task.kind == CANVAS_MEDIA_PROCESSING:
                         from app.services.generation_canvas.media_processing import execute_processing

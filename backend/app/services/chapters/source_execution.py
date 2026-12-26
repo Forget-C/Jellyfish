@@ -103,6 +103,7 @@ def reserve_source(root, row, principal, budget, body, output):
         usage["pending_input"] += delta
     budget.operation_used.update(operation)
     budget.estimate = len(payload)
+    budget.current_response = None
     budget.source_call = ref.call_id
     root.storyboard_interaction = {**root.storyboard_interaction, "operation_usage": operation}
     row.storyboard_interaction = {**row.storyboard_interaction, "budget_usage": budget.usage,

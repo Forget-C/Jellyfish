@@ -1122,8 +1122,10 @@ class TaskService:
         """与原章节预占相同的锁顺序，在提交后才允许真实外发。"""
         root = await self._operation_root(budget.operation_root)
         row = await self._lock(budget.task_id)
-        if (not root or not row or row.worker_instance_id != budget.worker_id or row.cancel_requested_at
-                or row.status != TaskStatus.running or row.target_removed or row.deadline_at <= utcnow()):
+        if not root or not row or row.worker_instance_id != budget.worker_id:
+            raise HTTPException(409, "章节任务领取已失效")
+        if (row.cancel_requested_at or row.status != TaskStatus.running or row.target_removed
+                or row.deadline_at and row.deadline_at <= utcnow()):
             raise HTTPException(409, "章节执行权已失效")
         reserve_source(root, row, self.db.access.principal, budget, body, output)
 

@@ -14,6 +14,7 @@ from app.models.llm import ModelCategoryKey
 from app.models.task import Task
 from app.services.chapters.source_execution import chapter_entry
 from app.services.chapters.editor_usage import active_editor_usage
+from app.services.directing.errors import AnalysisBasisChanged
 from app.services.llm.execution_ledger import settle_model
 from app.services.llm.task_execution import resolve_task_model_execution, without_model_credentials
 from app.services.task_service import TaskService, require_task_access, utcnow
@@ -172,14 +173,14 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None):
                         await verify_analysis_basis(db, task)
                         await TaskService(db).approve_chapter_dispatch(budget, body, limits[0])
                         await db.commit()
-                    except (HTTPException, ProviderDataError) as exc:
+                    except (HTTPException, ProviderDataError, AnalysisBasisChanged) as exc:
                         raise DispatchDenied("task_input_denied", str(exc)) from exc
 
     async def verify(body):
         try:
             return await check(body)
         except (DispatchDenied, TimeoutError):
-            if budget:
+            if budget and not budget.source_call:
                 await budget.unsent()
             if editor and not reserve:
                 editor.stage.requests -= 1

@@ -9,14 +9,21 @@ import pytest
 
 from tests.simplification_baseline import workload, wait_for
 from .controlled import CHAPTER, analyze
-from .handover import inputs
+from .handover import candidate, inputs
 from .test_owner_correction import call, feedback
 
 
 def test_default_chapter_search():
     search = call("search_source", query="工程师")
-    with analyze(inputs(True), {}, merge_owner=True, verify_scope=True, rounds=[(search, "tool_calls")],
-                 final_reply=lambda _: "{}") as run:
+
+    def read_search(request):
+        matches = feedback(request, "search_source").get("matches", [])
+        if [m["start"] for m in matches] != [0, 11, 42]:
+            return "{}"
+        return json.dumps(candidate(), ensure_ascii=False)
+
+    with analyze(inputs(True), candidate(), merge_owner=True, verify_scope=True, rounds=[(search, "tool_calls")],
+                 final_reply=read_search) as run:
         first, second = run.requests
         assert first["model"] == "gpt-4o"
         assert {t["function"]["name"] for t in first["tools"]} == {
@@ -26,6 +33,13 @@ def test_default_chapter_search():
         assert "逐项核对事件前后状态" in run.first_system
         assert "模型请求 1/3" in second["messages"][0]["content"]
         assert [m["start"] for m in feedback(second, "search_source")["matches"]] == [0, 11, 42]
+        assert run.result["status"] == "succeeded"
+        report = run.result["result"]["budget"]
+        for scope in ("task", "operation"):
+            used = report[scope]["used"]
+            assert (used["requests"], used["tools"]) == (2, 1)
+            assert used["input"] == sum(len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode())
+                                        for body in run.requests)
 
 
 @pytest.mark.parametrize("case", ["policy", "tools", "changed", "receipt"])
