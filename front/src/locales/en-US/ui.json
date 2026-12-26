@@ -275,6 +275,7 @@
   "为「{{character}}」指定项目副本，当前默认演员为「{{current}}」。": "Assign the project copy to {{character}}. Current default actor: {{current}}.",
   "已导入项目演员「{{name}}」，指定尚未确认。": "Imported {{name}} into this project. Assignment is unconfirmed. ",
   "定妆照已变化，请核对后重试。": "Look changed. Review the current values before retrying.",
+  "保留最新选角": "Keep latest casting",
   "核对后保存": "Review and save",
   "当前选角已变化，请核对后重试。": "Casting changed. Review the current actor before retrying.",
   "当前范围内已存在同名对象或重复身份": "An asset with this name or ID already exists here.",

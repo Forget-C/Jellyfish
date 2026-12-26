@@ -5,7 +5,7 @@ import { storyboardRequests } from './browser-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 's05a4_t07-', port: 25072, apiPort: 25073,
+  prefix: 's05a4_t07-', port: 25072, apiPort: 25073, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1366, height: 768 } })
@@ -54,7 +54,23 @@ try {
   assert.equal(manual.project_id, project.id)
   assert.equal(await current(), original.id)
   await page.getByRole('radio', { name: manual.name }).waitFor()
-  await page.keyboard.press('Escape')
+  const tasks = api + '/api/v1/film/tasks'
+  const beforeTasks = await send(tasks)
+  const writes = []
+  page.on('request', request => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === new URL(role).pathname + '/default-actor') writes.push(request.postDataJSON())
+  })
+  await assignActor(send, role, null)
+  await button('保存选角').click()
+  const picker = page.getByRole('dialog', { name: '选择本项目演员' })
+  await picker.getByText(/江海.*已建档.*核对/).waitFor()
+  await picker.getByText('默认演员 · 未选角', { exact: true }).waitFor()
+  await button('保留最新选角').click({ timeout: 4000 })
+  await picker.waitFor({ state: 'hidden' })
+  assert.equal(await current(), null)
+  assert.deepEqual(writes.map(row => [row.actor_id, row.expected_actor_id]), [[manual.id, original.id]])
+  assert.equal((await send(actors + '/' + manual.id)).name, manual.name)
+  await assignActor(send, role, original.id)
   await page.setViewportSize({ width: 390, height: 844 })
   await open(original.name)
   assert.equal(await current(), original.id)
@@ -70,7 +86,9 @@ try {
   const id = created.request().postDataJSON().id
   await page.getByText(/已建档.*江川.*取消/).waitFor()
   assert.equal(await current(), original.id)
-  await assignActor(send, role, manual.id)
+  const decision = { request_id: crypto.randomUUID(), actor_id: manual.id, expected_actor_id: original.id }
+  const replay = () => send(role + '/default-actor', decision, 'PUT')
+  await replay()
   await button('保存选角').click()
   await page.getByText(/江川.*已建档.*核对/).waitFor()
   assert.equal(await current(), manual.id)
@@ -85,6 +103,18 @@ try {
   assert.equal((await send(actors + '/' + original.id)).hair, '黑发')
   assert.equal((await send(roles + '/' + other.id)).default_actor_id, original.id)
   assert.deepEqual(await send(looks), before)
+  assert.deepEqual(await send(tasks), beforeTasks)
+  const controls = api + '/test/runtime-controls'
+  await send(controls, { subject: ['default', 'admin'], denied_actions: ['update'] })
+  await assert.rejects(replay(), /403/)
+  await send(controls, { subject: ['default', 'admin'] })
+  await replay()
+  assert.equal(await current(), id)
+  const deleted = actors + '/' + manual.id
+  await send(deleted + '?review=' + (await send(deleted + '/removal')).review, undefined, 'DELETE')
+  await assert.rejects(replay(), /422/)
+  await assert.rejects(assignActor(send, role, crypto.randomUUID()), /422/)
+  assert.equal(await current(), id)
   process.stdout.write(JSON.stringify({ role, manual: manual.id, uploaded: id, image: members[0].file_id }) + '\n')
 } finally {
   await cleanup()

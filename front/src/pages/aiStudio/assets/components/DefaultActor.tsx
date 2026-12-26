@@ -265,6 +265,7 @@ export function DefaultActor({ renderActorEditor, appearance, onAppearance, onLo
         </div>
         {buttons}
       </> : undefined}
+      cancelText={conflict ? t('保留最新选角') : undefined}
       okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={() => save()}
       okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading || awaitingReview || !!preset && !!actorId && (!current || current.failed) }}>
       <Space direction="vertical" className="w-full">
