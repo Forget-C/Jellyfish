@@ -19,6 +19,9 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if (sys.argv[1] == "source-unsent" and event == "call" and frame.f_code.co_name == "check"
+            and frame.f_back.f_code is BudgetedModel.invoke.__code__):
+        os._exit(81)
     if sys.argv[1].startswith('last-') and frame.f_code in (
             BudgetedModel.invoke.__code__, BudgetedModel.search.__code__):
         _, resource, winner = sys.argv[1].split('-')

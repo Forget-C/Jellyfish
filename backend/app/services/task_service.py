@@ -1477,7 +1477,8 @@ class TaskService:
             if not root or not consistent_source_usage(root, row):
                 await self.finish(row.id, error_code='execution_progress_invalid', error='章节回执与执行累计不一致，已停止恢复')
                 return True
-        if request_state == 'pending' and await self._release_unsent_source(row):
+        # 原执行者报告传输异常时仍按未知处理，只有启动接管才从持久化核准状态还原。
+        if not stopped and request_state == 'pending' and await self._release_unsent_source(row):
             request_state = 'ready'
         if row.cancel_requested_at:
             return False
