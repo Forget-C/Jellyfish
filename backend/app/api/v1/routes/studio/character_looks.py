@@ -6,10 +6,11 @@ from fastapi import APIRouter, Depends, Form, UploadFile
 
 from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
-from app.schemas.studio.character_looks import LookAngleCorrection, LookViewAngle
-from app.schemas.task import TaskCreatedRead
+from app.schemas.studio.character_looks import AdoptLookOutput, LookAngleCorrection, LookViewAngle
+from app.schemas.task import TaskCreatedRead, TaskOutputRead
+from app.services.studio.portrait_delivery import recover_portrait
 from app.schemas.studio.character_looks import CastingDifference, DeriveLook, GenerateLook, LookRemoval, PreferredLookChoice, PrepareLook, ProfileLook
-from app.services.studio.look_generation import generation_looks, prepare_look, submit_look
+from app.services.studio.look_generation import adopt_look_output, generation_looks, prepare_look, submit_look
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.character_looks import (
     BorrowedLookRead, BorrowLookImage, CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
@@ -215,4 +216,23 @@ async def remove_set(
 ) -> ApiResponse[bool]:
     """核对确认时的范围，移除整套并保留原件。"""
     await remove_look(db, character_id, look_id, confirmed)
+    return success_response(True)
+
+
+@router.post("/{look_id}/tasks/{task_id}/delivery", operation_id="recover_look_delivery")
+async def recover_look_delivery(
+    character_id: str, look_id: str, task_id: str, file_id: str,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[TaskOutputRead]:
+    """核对原角色、套别与归档原件，仅补交同一张图。"""
+    return success_response(await recover_portrait(db, task_id, look=(character_id, look_id, file_id)))
+
+
+@router.post("/{look_id}/tasks/{task_id}/adopt", operation_id="adopt_look_output")
+async def adopt_output(
+    character_id: str, look_id: str, task_id: str, body: AdoptLookOutput,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[bool]:
+    """将原图另行采用到该角色其他套别，不改原任务交付记录。"""
+    await adopt_look_output(db, character_id, look_id, task_id, body)
     return success_response(True)

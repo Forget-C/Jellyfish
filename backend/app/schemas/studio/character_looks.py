@@ -147,6 +147,15 @@ class LookTaskBasis(LookGenerationRead):
     reference_file_ids: list[str]
 
 
+class AdoptLookOutput(BaseModel):
+    """改投仅接受用户明确核对的另一套和原任务图片。"""
+
+    model_config = ConfigDict(extra="forbid")
+    file_id: str
+    target_look_id: str
+    request_id: UUID
+
+
 class LookTaskRead(BaseModel):
     """套别下可恢复的任务进度。"""
 
@@ -154,6 +163,11 @@ class LookTaskRead(BaseModel):
     view_angle: AssetViewAngle
     status: str
     delivery_status: str | None = None
+    archive_action: Literal["retrieve", "check_storage", "unavailable"] | None = None
+    archive_source: str | None = None
+    archive_successor: str | None = None
+    submission_unknown: bool = False
+    archived_file_id: str | None = None
     error: str | None = None
     generation: LookGenerationRead | None = None
 

@@ -60,11 +60,12 @@ async def appearance_receipt(
     return None, rows
 
 
-async def _failed_image(db: TenantAsyncSession, task_id: str) -> Task:
+async def _failed_image(db: TenantAsyncSession, task_id: str, *, archive=False) -> Task:
     """锁定本人实际失败的单张任务，避免重试和取回并发生成多个后继。"""
     source = await db.get(Task, task_id, with_for_update=True)
     if (not source or source.id != task_id or source.kind != "image_generation"
-            or source.target_type not in APPEARANCE_IMAGE_TARGETS
+            or (source.target_type not in APPEARANCE_IMAGE_TARGETS
+                and not (archive and source.target_type == "character_look_image_slot"))
             or await task_read(db, task_id) != TaskRead.PRIVATE):
         raise HTTPException(404, "找不到对应的外貌任务")
     await require_task_access(db, source.project_id, task_id=task_id)
@@ -102,7 +103,7 @@ async def _generated(db, original):
 
 async def recover_appearance(db: TenantAsyncSession, task_id: str) -> TaskCreatedRead:
     """保留失败终态，以同一批次和原始视角另记一次取回，不走生成重试。"""
-    source = await _failed_image(db, task_id)
+    source = await _failed_image(db, task_id, archive=True)
     original = await archive_basis(db, source)
     if source.error_code in {"archive_expired", "archive_missing"} or not await _generated(db, original):
         raise HTTPException(409, "无法按原任务取回图片")

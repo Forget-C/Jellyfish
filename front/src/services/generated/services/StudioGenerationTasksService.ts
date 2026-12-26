@@ -143,7 +143,7 @@ export class StudioGenerationTasksService {
     }
     /**
      * Recover Appearance Archive
-     * 只取回这一张已生成的原图。重复提交查回同一归档操作，不创建新的提供方任务。
+     * 仅取回已生成的外貌或定妆照原图。重复提交查回同一归档操作，不创建新的提供方任务。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */

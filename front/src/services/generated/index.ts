@@ -28,6 +28,7 @@ export type { AddTextCard } from './models/AddTextCard';
 export type { AdoptedObject } from './models/AdoptedObject';
 export type { AdoptedScript } from './models/AdoptedScript';
 export type { AdoptFirstFrameTarget } from './models/AdoptFirstFrameTarget';
+export type { AdoptLookOutput } from './models/AdoptLookOutput';
 export type { AdoptReferenceMainRequest } from './models/AdoptReferenceMainRequest';
 export type { AliasCondition } from './models/AliasCondition';
 export type { AnalysisFollowup } from './models/AnalysisFollowup';
