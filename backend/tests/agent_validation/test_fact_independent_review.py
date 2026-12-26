@@ -27,6 +27,7 @@ def test_independent_review(verdict):
         result = task['result']
         stage, = result['stages']
         print(task['task_id'], stage, result['budget']['task']['used'])
+        assert result['budget']['task']['used']['corrections'] == 0
         assert len(receipts) == 4
         initial = json.loads(receipts[2]['request']['messages'][-1]['content'])
         system, user = receipts[3]['request']['messages']

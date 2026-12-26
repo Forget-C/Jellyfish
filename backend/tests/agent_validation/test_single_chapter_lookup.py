@@ -8,7 +8,7 @@ import pytest
 
 from .handover import inputs
 from .test_fact_batches import facts_task
-from .test_fact_handover import identities, original
+from .test_fact_handover import handover_basis, identities, original
 from .test_owner_correction import call, feedback
 from .test_story_new_evidence import check_pair, confirm, paired, repair
 from .test_story_release import measure
@@ -43,7 +43,7 @@ def test_unprompted_relation(tail, name, kind):
 def test_formal_source_endpoint_repair(cap, short):
     """正式剧情事实专项首轮已见全文，第二次查询只能证明重新定位。"""
     raw = inputs().raw_text[:22] if short else inputs().raw_text
-    with facts_task(raw, identities(raw), request_cap=cap) as (read, analyze, event, _, replies, receipts):
+    with facts_task(raw, identities(raw), request_cap=cap, interrupt='return-3' if short and cap is None else None) as (read, analyze, event, _, replies, receipts):
         before = read()['understanding']
         ids = {p['name']: p['id'] for p in before['identity_reading']['identities']}
         body, review = original(event, ids, False, transfer_only=short)
@@ -64,7 +64,9 @@ def test_formal_source_endpoint_repair(cap, short):
             return call('submit_facts', body=json.dumps(first))
 
         def lookup(request):
-            assert '关系端点 source [19]' in feedback(request, 'submit_facts')['issue']
+            issue = feedback(request, 'submit_facts')['issue']
+            assert '事件 [8] 的关系端点 source [19]' in issue
+            assert ids['工程师'] in issue and '只修正' in issue and '不匹配' in issue
             return call('search_source', query='工程师')
 
         def repair_endpoint(request):
@@ -84,6 +86,10 @@ def test_formal_source_endpoint_repair(cap, short):
         task = analyze('story_facts')
         print(task['task_id'], task['error'], task['result']['budget']['task'])
         result = task['result']
+        used = result['budget']['task']['used']
+        assert (used['tools'], used['corrections']) == (3, 1)
+        for row, rounds in zip(receipts[2:], [0, 0, 1, 1, 1]):
+            assert f'自主修正 {rounds}/' in row['request']['messages'][0]['content']
         assert result['budget']['task']['limits']['requests'] == (cap or 8)
         assert result['budget']['task']['used']['requests'] == len(receipts) - 2 == min(cap or 8, 5)
         saved = read()['understanding']
@@ -105,3 +111,51 @@ def test_formal_source_endpoint_repair(cap, short):
         assert delivery['transfer'] == dict(ended=ids['林渡'], item=ids['眼镜'], started=ids['阿旧'])
         participant = delivery['participants'][-1]
         assert participant['role'] == '仅关联' and participant['identity_id'] == ids['工程师']
+
+
+@pytest.mark.parametrize('second', ['repeat', 'target', 'structure'])
+def test_fact_diagnosis_after_reclaim(second):
+    raw = inputs().raw_text
+    with facts_task(raw, identities(raw), defaults=True, interrupt='return-2') as (
+            read, analyze, event, _, replies, receipts):
+        ids = {p['name']: p['id'] for p in read()['understanding']['identity_reading']['identities']}
+        body, review = original(event, ids, False)
+        wrong = deepcopy(body)
+        wrong['relations'][0]['event_links'][0]['source_start'] = 19
+        if second == 'repeat':
+            wrong['relations'][0]['event_links'][0]['target_start'] = 8
+        again = deepcopy(wrong)
+        if second == 'target':
+            again = deepcopy(body)
+            again['relations'][0]['event_links'][0]['target_start'] = 19
+        for index, candidate in enumerate((json.dumps(wrong), '{' if second == 'structure' else json.dumps(again))):
+            submission = call('submit_facts', body=candidate)
+            submission[0]['id'] = f'batch-{index}'
+            replies.append((submission, 'tool_calls'))
+        replies.extend([(json.dumps(body), 'stop'), (json.dumps(review), 'stop')])
+        task = analyze('story_facts')
+        assert task['status'] == 'succeeded', task.get('error')
+        budget = task['result']['budget']
+        print(task['task_id'], second, budget['stages'])
+        rounds = 1 if second == 'repeat' else 2
+        assert len(receipts) == 6
+        for layer in ('task', 'operation'):
+            used = budget[layer]['used']
+            assert (used['requests'], used['tools'], used['corrections']) == (4, 2, rounds)
+        for row, count in zip(receipts[2:], [0, 1, rounds, rounds], strict=True):
+            assert f'自主修正 {count}/' in row['request']['messages'][0]['content']
+        assert budget['stages']['semantic']['corrections'] == (2 if second == 'target' else 1)
+        if second == 'structure':
+            assert budget['stages']['structure']['corrections'] == 1
+        relation, = read()['understanding']['relations']
+        assert not relation.get('pending_review') and relation['source'] == ids['工程师']
+
+
+def test_both_wrong_endpoints_are_reported_together():
+    from app.services.chapters.story_analysis import FactBatches
+    from app.services.directing.errors import DirectingOutputError
+
+    basis, _, body, _ = handover_basis(True)
+    body['relations'][0]['event_links'][0].update(source_start=19, target_start=8)
+    with pytest.raises(DirectingOutputError, match=r'关系端点 source \[19\].*关系端点 target \[8\]'):
+        FactBatches(basis).submit(json.dumps(body))
