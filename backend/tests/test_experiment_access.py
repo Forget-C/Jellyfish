@@ -3,12 +3,12 @@
 import pytest
 
 from app.api.identity import get_identity_provider
-from app.core.identity import Principal, TenantMembership, UserIdentity
+from app.core.identity import Principal, SingleUserIdentityProvider, TenantMembership, UserIdentity
 from app.main import app
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
 
 
-class Members:
+class Members(SingleUserIdentityProvider):
     tenant = 'a'
     user = 'Alice'
     admin = False
@@ -32,6 +32,10 @@ async def test_history_follows_membership_and_creator(canvas_client, kind):
     session_id = created.json()['data']['id']
     item = f'{base}/{session_id}'
     chat = f'/api/v1/studio/chat/sessions/{kind}/{session_id}'
+    wrong = 'chat' if kind != 'chat' else 'text'
+    wrong_url = f'/api/v1/studio/chat/sessions/{wrong}/{session_id}'
+    for path in ['/snapshot', '/events?follow=false']:
+        assert (await client.get(wrong_url + path)).status_code == 404
     members.user = 'alice'
     for members.tenant, members.admin in [('a', False), ('A', True)]:
         assert (await client.get(listing)).json()['data'] == []

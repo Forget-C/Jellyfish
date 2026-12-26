@@ -87,17 +87,14 @@ def revision_tool(media):
     return revise_artifact
 
 
-async def record_answer(db, session, turn_id, answer):
+async def record_answer(db, session, turn_id, answer, row):
     """Commit one validated choice under the session lock before resuming the graph."""
-    row = await user_turn(db, session.id, turn_id)
-    if row is None:
-        raise HTTPException(404, 'Chat turn not found')
     answers = row.payload.get('artifact_answers', {})
     prior = answers.get(answer.question_id)
     if prior is not None:
         if prior != answer.file_id:
             raise HTTPException(409, 'Conflicting answer')
-        return row, False
+        return False
     question = row.payload.get('artifact_question')
     if session.active_turn != turn_id or not question or question['id'] != answer.question_id:
         raise HTTPException(409, 'Chat question no longer active')
@@ -106,4 +103,4 @@ async def record_answer(db, session, turn_id, answer):
     row.payload = {**row.payload, 'artifact_question': None,
                    'artifact_answers': {**answers, answer.question_id: answer.file_id}}
     await append_session_event(db, session.id, turn_id, 'question.answered', answer.model_dump())
-    return row, True
+    return True

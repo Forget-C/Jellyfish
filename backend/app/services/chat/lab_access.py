@@ -4,15 +4,17 @@ import asyncio
 
 from fastapi import HTTPException
 from langchain_core.messages import convert_to_messages
+from sqlalchemy import select
 
 from app.agent_execution import ExecutionContext, ExecutionPolicy, admit
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.core.integrations.media_provider import ProviderDataError
+from app.models.experiment_sessions import ExperimentSession
 from app.models.llm import ModelCategoryKey
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR, model_input_tokens
-from app.services.chat.turn_recovery import tool_step
+from app.services.chat.turn_recovery import now, tool_step
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.llm.execution_ledger import OUTPUT_KEYS, execute_turn_tool, reserve_request, settle_request, has_pending_dispatch
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
@@ -33,6 +35,32 @@ async def verify_member(access):
         raise HTTPException(503, 'LAB_ACCESS_UNAVAILABLE') from error
 
 
+async def verify_turn_member(access, session_id, turn_id, owner):
+    """仅在原租约内等待身份服务恢复。等待不持锁、不重发，也不借续租延长等待。"""
+    deadline = None
+    while True:
+        try:
+            await verify_member(access)
+            return
+        except HTTPException as error:
+            if error.status_code != 503 or not owner:
+                raise
+            async with access.session() as reader:
+                until = await reader.scalar(select(ExperimentSession.chat_lease_until).where(
+                    ExperimentSession.id == session_id, ExperimentSession.active_turn == turn_id,
+                    ExperimentSession.chat_execution['owner'].as_string() == owner,
+                ))
+            if not until:
+                raise
+            deadline = min(deadline or until, until)
+            remaining = (deadline - now()).total_seconds()
+            if remaining <= 0:
+                raise
+            await asyncio.sleep(min(1, remaining))
+            if now() >= deadline:
+                raise
+
+
 def text_authorization(access, session_id, model, provider, *, kind='chat', file_ids=(),
                        generation=None, turn_id=None, owner=None):
     """冻结实际选定的模型，工具线程的异步数据库检查仍在原事件循环进行。"""
@@ -48,7 +76,7 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
     basis = freeze_model_execution(model, provider, config)
 
     async def verify(body):
-        await verify_member(access)
+        await verify_turn_member(access, session_id, turn_id, owner)
         async with access.session() as reader:
             dispatch = body is not None and reply_caps is not None
             if dispatch:
@@ -143,7 +171,7 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested):
         # 租约仍在时成员资格也可能已变。先核实，失权后仅记原调用消耗。
         denial = None
         try:
-            await verify_member(access)
+            await verify_turn_member(access, session_id, turn_id, ref.owner)
         except HTTPException as error:
             denial = error
         async with access.session() as db, db.begin():
