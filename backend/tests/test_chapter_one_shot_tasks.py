@@ -1841,20 +1841,22 @@ async def test_selected_reanalysis_limits_provider_and_keeps_other_results(chapt
         assert response.status_code == 201, response.text
         result = json.dumps(dict(classifications=rows))
         await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(result))
-        return (await client.get(path)).json()['data']['source_classifications']
+        return (await client.get(path)).json()['data']['source_classifications'], response.json()['data']['task_id']
 
-    first = await analyze('first', [dict(excerpt='旧城下雨。', category='剧情正文'),
-                                    dict(excerpt='天晴。', category='剧情正文')])
-    second = await analyze('second', [dict(excerpt='天晴。', category='拍摄要求')],
-                           scope='selection', spans=[dict(start=5, end=8)],
-                           basis_version=(await client.get(path)).json()['data']['basis_version'])
+    first, _ = await analyze('first', [dict(excerpt='旧城下雨。', category='剧情正文'),
+                                       dict(excerpt='天晴。', category='剧情正文')])
+    second, prior = await analyze('second', [dict(excerpt='天晴。', category='拍摄要求')],
+                                  scope='selection', spans=[dict(start=5, end=8)],
+                                  basis_version=(await client.get(path)).json()['data']['basis_version'])
     assert len(messages) == 2 and '旧城' not in messages[-1] and '天晴' in messages[-1]
     assert second[0] == first[0] and second[1]['category'] == '拍摄要求'
     assert json.loads(messages[-1])['raw_text'] == '天晴。'
-    failed = await analyze('third', [dict(excerpt='不存在', category='剧情正文')],
-                           scope='selection', spans=[dict(start=5, end=8)],
-                           basis_version=(await client.get(path)).json()['data']['basis_version'])
-    assert failed == second
+    again = dict(scope='selection', spans=[dict(start=5, end=8)],
+                 basis_version=(await client.get(path)).json()['data']['basis_version'])
+    assert (await client.post(path + '/analysis/tasks', json=dict(request_id='third', **again))).status_code == 409
+    again['followup'] = dict(task_id=prior, intent='reanalyze_with_new_budget')
+    failed, _ = await analyze('third', [dict(excerpt='不存在', category='剧情正文')], **again)
+    assert len(messages) == 3 and failed == second
 
 
 @pytest.mark.asyncio
