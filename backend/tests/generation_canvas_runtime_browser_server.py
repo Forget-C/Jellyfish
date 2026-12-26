@@ -178,6 +178,10 @@ class ControlledModel:
                                 speed='慢', contact='递出', reaction='松指', end='留在桌左'),
                            dict(participant='right', start='桌右', facing='朝左', focus='眼镜', path='避开窗框沿桌后靠近',
                                 speed='迟半拍', contact='接取', reaction='低头观察', end='窗边', needs_passage=True)]))
+            if scope.get('editing') and status == 'candidate':
+                coverage = '听筒细节、站台环境和阿青反应'
+                candidate.update(text=coverage, editing=dict(coverage=coverage, transition='尾音桥接，停顿后切阿青反应'),
+                                 story_change='提前揭示来电者身份？')
             if scope.get('sound') and status == 'candidate':
                 candidate.update(text='听筒人声优先，远处列车声压低', sound=dict(
                     layers='听筒人声优先，远处列车声压低', delivery='急促，右侧电话音，字音清晰',
