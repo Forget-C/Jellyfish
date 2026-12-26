@@ -37,7 +37,7 @@ function sortSessions(sessions: ExperimentSessionRead[]): ExperimentSessionRead[
 /**
  * 管理实验室跨模态会话的加载、草稿选择和服务端 CRUD。
  *
- * @param options.initialSessionId - 页面从 URL 解析出的待恢复会话 ID；不存在时保持文本草稿。
+ * @param options.initialSessionId - 页面从 URL 解析出的待恢复会话 ID；不存在时保持指定模态或多模态草稿。
  * @returns 会话列表、当前选择，以及供页面壳和模态组件调用的操作。
  */
 export function useExperimentSessions(options: UseExperimentSessionsOptions = {}) {
@@ -48,7 +48,7 @@ export function useExperimentSessions(options: UseExperimentSessionsOptions = {}
   const [selectedLabType, setSelectedLabType] = useState<ExperimentLabType>(initialLabType ?? 'chat')
   const [loading, setLoading] = useState(true)
   const [failedTypes, setFailedTypes] = useState<ExperimentLabType[]>([])
-  const loadRevision = useRef(0)
+  const createdDuringLoad = useRef<Set<string>>()
   const selectionRevision = useRef(0)
   const creatingSessionsRef = useRef<Partial<Record<ExperimentLabType, { selection: number; promise: Promise<ExperimentSessionRead> }>>>({})
 
@@ -58,7 +58,8 @@ export function useExperimentSessions(options: UseExperimentSessionsOptions = {}
   const reloadSessions = useCallback(async (
     target: { sessionId?: string; labType?: ExperimentLabType; currentSession?: ExperimentSessionRead } = { sessionId: initialSessionId, labType: initialLabType },
   ) => {
-    const request = ++loadRevision.current
+    const created = new Set<string>()
+    createdDuringLoad.current = created
     const selection = selectionRevision.current
     setLoading(true)
     setFailedTypes([])
@@ -68,7 +69,7 @@ export function useExperimentSessions(options: UseExperimentSessionsOptions = {}
           StudioExperimentSessionsService.listExperimentSessionsApiV1StudioExperimentSessionsGet({ labType }),
         ),
       )
-      if (request !== loadRevision.current) return
+      if (created !== createdDuringLoad.current) return
       const failures: ExperimentLabType[] = []
       const nextSessions = sortSessions(responses.flatMap((response, index) => {
         const labType = labTypes[index]
@@ -78,9 +79,11 @@ export function useExperimentSessions(options: UseExperimentSessionsOptions = {}
         failures.push(labType)
         return []
       }))
+      // 其他类型的慢请求可能让旧列表晚于首提返回，保留此间创建且尚未列出的会话。
+      for (const session of nextSessions) created.delete(session.id)
       setSessions(current => sortSessions([
         ...nextSessions,
-        ...current.filter(session => failures.includes(session.lab_type)),
+        ...current.filter(session => created.has(session.id) || failures.includes(session.lab_type)),
       ]))
       setFailedTypes(failures)
       if (selection !== selectionRevision.current) return
@@ -94,13 +97,16 @@ export function useExperimentSessions(options: UseExperimentSessionsOptions = {}
       setSelectedSessionId(restored?.id)
       setSelectedLabType(restored?.lab_type ?? target.labType ?? 'chat')
     } finally {
-      if (request === loadRevision.current) setLoading(false)
+      if (created === createdDuringLoad.current) {
+        createdDuringLoad.current = undefined
+        setLoading(false)
+      }
     }
   }, [initialLabType, initialSessionId])
 
   useEffect(() => {
     void reloadSessions()
-    return () => { loadRevision.current += 1 }
+    return () => { createdDuringLoad.current = undefined }
   }, [reloadSessions])
 
   /** 进入指定模态的未持久化草稿；不会触发创建接口。 */
@@ -135,6 +141,7 @@ export function useExperimentSessions(options: UseExperimentSessionsOptions = {}
       .then((response) => {
         const session = response.data
         if (!session) throw new Error(uiText("创建实验室会话失败"))
+        createdDuringLoad.current?.add(session.id)
         setSessions((current) => sortSessions([session, ...current.filter((item) => item.id !== session.id)]))
         if (selection === selectionRevision.current) {
           selectionRevision.current += 1
@@ -166,7 +173,7 @@ export function useExperimentSessions(options: UseExperimentSessionsOptions = {}
   }, [])
 
   /**
-   * 删除会话，并在删除当前会话时退回默认文本草稿。
+   * 删除会话，并在删除当前会话时退回默认多模态草稿。
    *
    * @returns 删除后全局最近的剩余会话，供页面壳决定是否跳转。
    */
