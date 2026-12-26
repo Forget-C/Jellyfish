@@ -153,7 +153,7 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
     if variant and (variant not in ('C', 'D', 'E', 'F') or candidate_requests is None):
@@ -173,6 +173,10 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
         if not mysql or variant != 'C':
             raise ValueError('共享草稿只适用于隔离 MySQL')
         api_module.append('--shared-drafts')
+    if shared_chapters:
+        if not mysql or candidate_requests is not None:
+            raise ValueError('正式章竞争须使用独立 MySQL 及默认策略')
+        api_module = ["tests.agent_validation.candidate_api", "3", "--shared-chapters"]
     requests = []
     with ExitStack() as stack:
         root = Path(stack.enter_context(TemporaryDirectory())).resolve()
