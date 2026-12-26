@@ -673,6 +673,11 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
                 if watch.observe([(method,)], 'search_source', results[0]):
                     raise DirectingOutputError('补查无进展，请核对原文依据后再继续')
         prompt = batch_prompt(system) if clues and len(active) == 1 else system
+        if method == 'story-facts' and llm.budget.source_agent:
+            protect = submissions.plan_collection(llm.budget) if submissions else False
+            if not llm.budget.recovering:
+                kind = 'review' if ownership_review else 'target' if len(request.messages) > 1 else 'independent'
+                llm.plan_facts(request.messages[-1], kind, protect)
         correction = submissions and submissions.correcting
         if submissions and method == 'story-facts':
             # 同一诊断只在第一次处理时计量，补查送达后仍属本轮。

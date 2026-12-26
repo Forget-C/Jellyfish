@@ -24,7 +24,8 @@ def compact_search(result):
 
 def delivery_plan(messages, records):
     """仅用末轮实际工具消息匹配待送达材料。历史重复引用、模型自述不能代替工具回执。"""
-    pending = {i: record for i, record in enumerate(records) if record["received"] is None}
+    pending = {i: record for i, record in enumerate(records)
+               if record["received"] is None and not record.get("retained_only")}
     plan = []
     for message in reversed(messages):
         if message.get("role") != "tool" or not pending:

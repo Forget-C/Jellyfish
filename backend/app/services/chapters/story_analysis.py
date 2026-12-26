@@ -335,6 +335,10 @@ def _check_time_links(events):
                 raise ValueError('时间参照须指向另一件可辨事件')
 
 
+class _FactsReady(Exception):
+    """候选已核验，结束当前收集阶段，后续仍须检查独立复核。"""
+
+
 def read_facts(llm, inputs):
     """与上游共用查证工具、预算和停止规则，不启动身份重读。"""
     inputs.identities = reading_identities(inputs)
@@ -349,6 +353,8 @@ def read_facts(llm, inputs):
     try:
         reply = ask(payload)
         result = batches.submit(reply)
+    except _FactsReady:
+        result = batches.result
     except DirectingOutputError as error:
         if isinstance(error, BudgetExceeded) or not batches.result:
             raise
@@ -432,7 +438,7 @@ class FactBatches:
             response = llm.budget.current_response
             if not response.get('facts_metered'):
                 response['facts_metered'] = True
-                llm.tool()
+                llm.tool(value="candidate")
             try:
                 result = self.submit(body)
             except DirectingOutputError as error:
@@ -445,6 +451,27 @@ class FactBatches:
             llm.budget.verified_batch = (0, result)
             return result.stages[0]
         return submit_facts
+
+    def plan_collection(self, budget):
+        """重放沿用原分流。每次候选或查证后，先保护已知必要的物主复核。"""
+        if not self.result:
+            return False
+        response = budget.current_response
+        if response.get('collection_done'):
+            raise _FactsReady
+        stage = self.result.stages[0]
+        reserve = bool(stage['pending_review'])
+        if not budget.recovering:
+            view = budget.report()
+            if (stage['complete'] or reserve and not stage['questions']
+                    or any(view[scope]['remaining']['requests'] <= int(reserve) for scope in ('task', 'operation'))):
+                # 首判的查证材料不能泄入盲审。保留出处及未送达状态，不计为复核输入。
+                for receipt in budget.usage.get('delivery', ()):
+                    if receipt['received'] is None:
+                        receipt['retained_only'] = True
+                response['collection_done'] = True
+                raise _FactsReady
+        return reserve
 
     def submit(self, reply):
         """只在完整校验通过后替换进度。"""
