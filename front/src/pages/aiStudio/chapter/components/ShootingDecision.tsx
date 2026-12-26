@@ -114,7 +114,7 @@ export function ShootingDecision({ editing, scenes, order, plan, busy: saving, a
       reportRisk(false)
     }
   }
-  const focus = useDesignFocus(kind, choose, busy)
+  const focus = useDesignFocus(kind, choose, busy, target)
   return <section ref={focus} tabIndex={-1} aria-label={t(editing ? '剪辑覆盖与切换' : '声音与留白')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>
       <strong>{t(editing ? '剪辑覆盖与切换' : '声音与留白')}</strong>

@@ -120,7 +120,7 @@ export function ShootingBlocking({ scenes, order, plan, busy: saving, adopt, rep
     && !(draft.outcome === 'caught' && passageMissing)
     && (draft.outcome === 'none' || draft.moves.filter(m => m.contact?.trim()).length >= 2)
   const waiting = t('通道待核实，暂停此段移动')
-  const focus = useDesignFocus('blocking', choose, busy)
+  const focus = useDesignFocus('blocking', choose, busy, target)
   return <section ref={focus} tabIndex={-1} aria-label={t('走位与交接')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>
       <strong>{t('走位与交接')}</strong>

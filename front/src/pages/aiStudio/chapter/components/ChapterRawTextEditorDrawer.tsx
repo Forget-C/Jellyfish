@@ -30,7 +30,7 @@ import { reviewIndex, type Judgment } from './ReviewNavigation'
 import { undoReferenceBatch } from './ReferenceDecision'
 import type { ClassificationReceipt } from './ClassificationProgress'
 import { TaskResultDialog } from '../../components/TaskResultDialog'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { IdeaGeneration, useIdeaGeneration, type IdeaWork } from './IdeaGeneration'
 import { TextComparison } from "../../../../components/TextComparison"
 import { GenerationComparison } from "../../../../components/GenerationComparison"
@@ -258,7 +258,7 @@ type ChapterEditorProps = {
   projectId: string
   onSaved?: (next: { title?: string; rawText?: string; condensedText?: string }) => void
   onReadDenied?: () => void
-  onReviewCanvases?: () => void
+  onReviewCanvases?: (position?: { cursor?: ScriptCursor; top: number }) => void
   onCreate?: (chapter: ChapterRead, enter: boolean, continued: boolean) => void
 }
 
@@ -603,6 +603,8 @@ function ChapterEditor({
     }
   }, [])
   const scriptCursor = useRef<ScriptCursor>()
+  const { state } = useLocation()
+  const scriptPosition = useRef<{ cursor?: ScriptCursor; top: number } | undefined>(state?.scriptPosition)
   // 区域偏好不产生未保存稿。定向进入原文时跳过上次区域。
   const [area, setArea] = useState<'source' | 'story' | 'script'>(() => {
     if (sourceTask || params.has('sourceStart') || params.has('sourceEnd')) return 'source'
@@ -2662,6 +2664,25 @@ function ChapterEditor({
       }
       flushSync(() => setLeaving(true))
     } })
+  useEffect(() => {
+    const position = scriptPosition.current
+    if (!position || !drawerBody || loading || area !== 'script' || !base) return
+    const frame = requestAnimationFrame(() => {
+      scriptPosition.current = undefined
+      drawerBody.scrollTop = position.top
+      const cursor = position.cursor
+      if (!cursor) return
+      const field = document.getElementById(cursor.id)
+      if (!field || !drawerBody.contains(field)) {
+        message.warning(uiText('原位置已变化，请在剧本中重新选择。'))
+        return
+      }
+      field.focus()
+      if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.setSelectionRange(cursor.start, cursor.end)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [drawerBody, loading, area, base, uiText])
+
   const handleRequestClose = () => guard(onClose)
   const requestDiscard = () => {
     flushSync(() => setReviewExit(true))
@@ -3185,7 +3206,7 @@ function ChapterEditor({
           {area === 'script' && !restore && base?.structured_script && onReviewCanvases &&
             <ScriptShooting chapter={base} dirty={hasUnsavedChanges || !!base.understanding_unsaved}
               disabled={editingLocked || !!conflict || actionsLoading || analysisBusy || !!pending}
-              save={afterSave => void handleSave(false, undefined, afterSave)} canvases={onReviewCanvases} />}
+              save={afterSave => void handleSave(false, undefined, afterSave)} canvases={() => onReviewCanvases({ cursor: scriptCursor.current, top: drawerBody?.scrollTop ?? 0 })} />}
           {area === 'script' && base && !restore && <ScriptBasis chapter={base}
             disabled={editingLocked || !!conflict || actionsLoading || hasUnsavedChanges || !!base.understanding_unsaved || analysisBusy}
             story={() => setArea('story')} confirm={() => void handleSave(false, 'identities')} />}

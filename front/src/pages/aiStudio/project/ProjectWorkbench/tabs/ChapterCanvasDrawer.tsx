@@ -14,7 +14,7 @@ import { ChapterCanvasActions } from './ChapterCanvasActions'
 import { CloseOutlined, SyncOutlined } from '@ant-design/icons'
 import { Alert, Button, Dropdown, Input, Modal, Popover, Typography } from 'antd'
 import { useRef, useState, useEffect } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ResourceEditorFrame } from '../../../assets/components/ResourceEditorFrame'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { ApiError, StudioChaptersService, type DraftRead, type SourceSpan, type SyncPreview, type SyncRequest, type StoryboardDraftSummary } from '../../../../../services/generated'
@@ -221,20 +221,17 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
   const destination = useRef<string>()
   const restore = useRef<string>()
   const object = useRef<string>()
-  const [planId, setPlanId] = useState<string | undefined>(() => !draftId && params.get('prepare') === 'new' ? 'new' : undefined)
-  const [directionTask, setDirectionTask] = useState<string>()
-  // 从独立画布另开标签页时仅消费一次入口，刷新列表不再次发起准备。
+  const { state } = useLocation()
+  const [localPlan, setPlanId] = useState<string | undefined>(() => !draftId && params.get('prepare') === 'new' ? 'new' : undefined)
+  const planId = !draftId && params.get('prepare') !== 'new' && params.get('prepare') || localPlan
+  const directionTask = params.get('directionTask') || undefined
+  // 新建入口仅消费一次。任务与返回位置保留到主动关闭，刷新时仍由服务端核对标识。
   useEffect(() => {
-    if (!params.has('prepare')) return
+    if (params.get('prepare') !== 'new') return
     const next = new URLSearchParams(params)
-    if (!draftId && params.has('directionTask') && !planId) {
-      setPlanId(params.get('prepare') || undefined)
-      setDirectionTask(params.get('directionTask') || undefined)
-    }
-    next.delete('directionTask')
     next.delete('prepare')
-    setParams(next, { replace: true })
-  }, [params, setParams, draftId, planId])
+    setParams(next, { replace: true, state })
+  }, [params, setParams, state])
   const [planRefresh, setPlanRefresh] = useState(0)
   const [search, setSearch] = useState(params.get('canvasSearch') || '')
   const [canvasPage, setCanvasPage] = useState<number>()
@@ -498,9 +495,25 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
       },
     }}><Button id="chapter-new-canvas" type="primary">{uiText("新建画布")}</Button></Dropdown></>}>
     <div ref={frame}>
-      {planId && <OpenShootingPlan directionTask={directionTask} chapterId={chapter.id} planId={planId}
-        close={() => { setDirectionTask(undefined); setPlanId(undefined); setPlanRefresh(value => value + 1) }}
-        edit={panel => setParams({ tab: 'chapters', edit: chapter.id, panel })} />}
+      {planId && <OpenShootingPlan key={planId} directionTask={directionTask} chapterId={chapter.id} planId={planId}
+        close={() => {
+          setPlanId(undefined)
+          setPlanRefresh(value => value + 1)
+          if (params.has('prepare')) {
+            const next = new URLSearchParams(params)
+            next.delete('prepare')
+            next.delete('directionTask')
+            setParams(next, { replace: true, state })
+          }
+        }}
+        edit={(panel, savedId, focus) => {
+          const back = new URLSearchParams(params)
+          back.set('canvasSearch', search)
+          if (savedId) back.set('prepare', savedId)
+          setParams({ tab: 'chapters', edit: chapter.id, panel }, {
+            state: { canvasReturn: back.toString(), returnPlan: savedId, designFocus: focus, scriptReturn: state?.scriptReturn },
+          })
+        }} />}
       {error && <Alert type="error" message={error} />}
       {pending && <Button loading={saving} onClick={() => void create()}>{uiText("核实创建结果")}</Button>}
       <Input allowClear aria-label={uiText("搜索画布名称")} placeholder={uiText("搜索画布名称")}

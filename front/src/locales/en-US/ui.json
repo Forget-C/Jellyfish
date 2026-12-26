@@ -1,4 +1,9 @@
 {
+  "专业设计有更新": "Design update",
+  "查看任务进度": "View task progress",
+  "原位置已变化，请在剧本中重新选择。": "The original location has changed. Choose another place in the script.",
+  "原设计位置已变化，请在当前方案中重新选择。": "The original design location has changed. Choose another location in this plan.",
+  "方案已删除或无权访问": "The plan was deleted or you no longer have access",
   "必要待办": "Required actions",
   "尚未处理": "Not started",
   "续办待授权": "Authorization needed to retry",

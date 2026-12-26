@@ -102,6 +102,22 @@ export function TaskCenter({ workbench = false }: { workbench?: boolean }) {
     const draft = new URLSearchParams(location.search).get('draft')?.replace(/-/g, '')
     for (const task of resolvedTasks) {
       const source = task.source
+      if (source?.kind === 'shooting_direction' && source.project_id && task.onNavigate &&
+        ['succeeded', 'failed'].includes(task.status) && !shown.current.has(task.taskId)) {
+        shown.current.add(task.taskId)
+        if (location.pathname !== '/projects/' + encodeURIComponent(source.project_id) ||
+          task.finishedAtTs && task.finishedAtTs * 1000 < performance.timeOrigin ||
+          new URLSearchParams(location.search).get('directionTask') === task.taskId) continue
+        // 同套方案连续返回的结果共用一个提醒，历史和进度保留逐项回执。
+        const key = 'shooting:' + source.id
+        notices.open({
+          key, duration: 6, message: uiText('专业设计有更新'), description: source.title,
+          btn: <Button onClick={() => { notices.destroy(key); setOpen(false); task.onNavigate?.() }}>
+            {uiText('查看任务进度')}
+          </Button>,
+        })
+        continue
+      }
       if (source?.kind !== 'storyboard_draft' || !source.project_id || !task.onNavigate ||
         location.pathname !== '/projects/' + encodeURIComponent(source.project_id) || draft ||
         (!source.question_id && task.status !== 'failed')) continue

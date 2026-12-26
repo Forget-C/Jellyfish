@@ -49,7 +49,7 @@ export function ShootingObjectCheck({ plan, start, save, busy }: {
     finally { setRunning(false) }
   }
   const locked = busy || running || !!job
-  const focus = useDesignFocus('objects', setTarget, locked)
+  const focus = useDesignFocus('objects', setTarget, locked, target)
   return <section ref={focus} tabIndex={-1} aria-label={t('制作对象补查')} style={{ overflowWrap: 'anywhere' }}>
     <h4>{t('制作对象补查')}</h4>
     <label>{t('补查位置')} <select style={{ maxWidth: '100%' }} disabled={locked} value={target}

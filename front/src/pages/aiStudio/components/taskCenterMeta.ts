@@ -241,7 +241,7 @@ export function useResolvedTaskCenterTasks(
           const meta = sourceMeta(task.source, task)
           return {
             ...task,
-            sourceLabel: meta.sourceLabel ?? null,
+            sourceLabel: meta.sourceLabel ?? (task.taskKind === 'shooting_direction' ? uiText('方案已删除或无权访问') : null),
             onNavigate: meta.navigateTo ? () => navigate(meta.navigateTo!) : null,
           }
         }

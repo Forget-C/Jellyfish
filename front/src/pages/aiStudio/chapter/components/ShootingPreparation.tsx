@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router-dom'
 import { DesignLocation, type DesignFocus } from './designFocus'
 import { ShootingHandoff } from './ShootingHandoff'
 import { ShootingCues } from './ShootingCues'
@@ -25,7 +26,7 @@ import { BasisComparison } from './ScriptBasis'
 import { withPieces } from './scriptCuts'
 
 export function OpenShootingPlan({ directionTask, chapterId, edit, planId, close }: {
-  directionTask?: string; chapterId: string; edit: (panel: 'script' | 'story') => void; planId: string; close: () => void
+  directionTask?: string; chapterId: string; edit: (panel: 'script' | 'story', planId?: string, focus?: DesignFocus) => void; planId: string; close: () => void
 }) {
   const t = useUiText()
   const [chapter, setChapter] = useState<ChapterRead>()
@@ -45,7 +46,7 @@ export function OpenShootingPlan({ directionTask, chapterId, edit, planId, close
     return () => request.cancel()
   }, [chapterId, planId, t])
   return chapter ? <ShootingPreparation directionTask={directionTask} initial={plan} chapter={chapter} close={close} edit={edit} />
-    : <Modal open title={t('拍摄准备')} onCancel={close} footer={null}>
+    : <Modal open title={t('拍摄准备')} onCancel={close} footer={error ? <Button onClick={close}>{t('返回画布列表')}</Button> : null}>
       {error ? <Alert type="error" message={error} /> : t('加载中…')}
     </Modal>
 }
@@ -72,7 +73,7 @@ type PreparationProps = {
   onSaved?: () => void
   chapter: ChapterRead
   close: () => void
-  edit?: (panel: 'script' | 'story') => void
+  edit?: (panel: 'script' | 'story', planId?: string, focus?: DesignFocus) => void
 }
 
 // 两个入口共用一次项目预填。已建方案（包括旧稿）只读自己的要求。
@@ -103,7 +104,12 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   const { latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
-  const [focus, setFocus] = useState<DesignFocus>()
+  const { state } = useLocation()
+  const returning: DesignFocus | undefined = !directionTask && state?.returnPlan === initial?.id ? state?.designFocus : undefined
+  const valid = !returning || script?.scenes.some(scene => shootingOrder.includes(scene.id) && (scene.id === returning.target ||
+    scene.items.some(item => item.id === returning.target) || scene.participants?.some(person => person.id === returning.target)))
+  const [focus, setFocus] = useState<DesignFocus | undefined>(valid ? returning : undefined)
+  const last = useRef<DesignFocus>()
   const [work, setWork] = useState<string[]>([])
   const [delivery, setDelivery] = useState<string[]>([])
   const changeOrder = (order: string[]) => {
@@ -159,7 +165,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
     styles={{ body: { maxHeight: '65dvh', overflowY: 'auto', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' } }}
     footer={<Space wrap>
       {edit && <Button disabled={busy} onClick={() => leave(close)}>{t('返回画布列表')}</Button>}
-      <Button disabled={busy} onClick={() => leave(() => edit ? edit(missing ? 'story' : 'script') : close())}>
+      <Button disabled={busy} onClick={() => leave(() => edit ? edit(missing ? 'story' : 'script', plan?.id, last.current) : close())}>
         {missing ? t('前往故事理解补齐身份') : edit && !ready ? t('前往剧本') : t('返回剧本')}
       </Button>
     </Space>}>
@@ -182,7 +188,8 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       {copy !== undefined && <textarea readOnly aria-label={t('本窗口输入')} value={copy}
         rows={5} style={{ width: '100%' }} onFocus={event => event.target.select()} />}
     </>}
-    <DesignLocation.Provider value={focus}>
+    {!valid && <p role="status">{t('原设计位置已变化，请在当前方案中重新选择。')}</p>}
+    <DesignLocation.Provider value={{ location: focus, last }}>
     <fieldset ref={fields} disabled={!ownership.writable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
     {ready && editor}
     {ready && plan && <DesignReviews plan={plan} />}

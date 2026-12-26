@@ -202,7 +202,7 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
   }))
   const review = limits.length ? JSON.stringify([revision, target, common, extra, draft, limits]) : ''
   const needsReview = !!review && reviewed !== review
-  const focus = useDesignFocus('direction', id => { choose(id); edit(true) }, busy || running)
+  const focus = useDesignFocus('direction', id => { choose(id); edit(true) }, busy || running, target)
   return <section ref={focus} tabIndex={-1} aria-label={t('导演决定')} style={{ marginBlock: 16 }}>
     <Space wrap>
       <strong>{t('导演决定')}</strong>

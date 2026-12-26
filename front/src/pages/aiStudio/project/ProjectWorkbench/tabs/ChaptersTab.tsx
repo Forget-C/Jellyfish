@@ -87,7 +87,7 @@ function ChaptersContent() {
       .find(item => item.dataset.chapterCanvas === returnedChapter)
     if (!button) return
     focusedReturn.current = locationKey
-    if (!root.current.contains(document.activeElement)) button.focus()
+    if (!root.current.contains(document.activeElement) && !document.activeElement?.matches('input, textarea, [contenteditable=true]')) button.focus()
   }, [loading, returnedChapter, returnIsListed, showOffPageChapter, locationKey])
   useEffect(() => {
     if (params.get('create') === '1') {
@@ -100,7 +100,9 @@ function ChaptersContent() {
     navigate(`${chapterLocation(projectId)}&edit=${encodeURIComponent(id)}`)
   }
   const openCanvases = (id: string) => setParams({ tab: 'chapters', canvases: id })
-  const closeEditor = () => setParams(previous => {
+  const closeEditor = () => state?.canvasReturn
+    ? setParams(state.canvasReturn, { replace: true, state: { returnPlan: state.returnPlan, designFocus: state.designFocus, scriptReturn: state.scriptReturn } })
+    : setParams(previous => {
     const next = new URLSearchParams(previous)
     for (const key of ['chapter', 'sequence', 'panel', 'edit', 'mode', 'newDraft', 'sourceTask', 'sourceIssue', 'sourceVersion', 'sourceStart', 'sourceEnd']) next.delete(key)
     return next
@@ -172,10 +174,15 @@ function ChaptersContent() {
       onDeleted={() => void refresh()}
       onClose={() => {
         void refresh()
-        setParams({ tab: 'chapters' }, { replace: true, state: { chapterReturn: canvasChapter.id } })
+        if (state?.scriptReturn) setParams({ tab: 'chapters', edit: canvasChapter.id, panel: 'script' },
+          { replace: true, state: { scriptPosition: state.scriptReturn } })
+        else setParams({ tab: 'chapters' }, { replace: true, state: { chapterReturn: canvasChapter.id } })
       }} />}
     {editingId && <ChapterRawTextEditorDrawer key={editingId} sourceTask={sourceTask} open chapterId={editingId} projectId={projectId} onClose={closeEditor}
-      onReadDenied={denyRead} onReviewCanvases={() => openCanvases(editingId)}
+      onReadDenied={denyRead} onReviewCanvases={position => {
+        if (state?.canvasReturn) closeEditor()
+        else setParams({ tab: 'chapters', canvases: editingId }, { state: { scriptReturn: position } })
+      }}
       onSaved={({ rawText }) => {
         void refresh()
         if (rawText?.trim() && canvasChapter?.id === editingId) {

@@ -162,7 +162,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
     }
   }
   const heading = acting ? t('人物表演') : camera ? t('摄影方向') : t('美术与环境')
-  const focus = useDesignFocus(acting ? 'performance' : camera ? 'camera' : 'art', choose, busy)
+  const focus = useDesignFocus(acting ? 'performance' : camera ? 'camera' : 'art', choose, busy, target)
   if (acting && !targets.length) return null
   return <section ref={focus} tabIndex={-1} aria-label={heading} style={{ marginBlock: 16 }}>
     <Space wrap>
