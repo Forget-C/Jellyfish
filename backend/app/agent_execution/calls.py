@@ -5,7 +5,7 @@ from typing import Literal
 
 from .corrections import Correction
 from .tokens import TokenRequest, TokenUsage
-from .budget import ExecutionBudget, reserve_budget
+from .budget import BudgetDecision, ExecutionBudget, reserve_budget
 
 
 @dataclass(frozen=True)
@@ -51,6 +51,7 @@ class CallDecision:
 
     reason: str
     ledger: CallLedger
+    capacity: BudgetDecision | None = None
 
 
 def _save(ledger, budget, record):
@@ -146,8 +147,9 @@ def _reserve(ledger, ref, approved, tokens, step, correction):
             return CallDecision(reason, ledger)
     decision = reserve_budget(ledger.budget, required, step=step)
     if decision.reason != "allow":
-        return CallDecision(decision.reason, ledger)
-    return _save(ledger, decision.budget, CallRecord(ref, required, correction=correction))
+        return CallDecision(decision.reason, ledger, decision)
+    saved = _save(ledger, decision.budget, CallRecord(ref, required, correction=correction))
+    return replace(saved, capacity=decision)
 
 
 def _correction_reason(ledger, correction):

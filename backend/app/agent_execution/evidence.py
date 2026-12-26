@@ -20,6 +20,15 @@ class Problem:
 
 
 @dataclass(frozen=True)
+class HumanAnswer:
+    """业务已核实来源的人工决定，meaning 是明确答复的稳定引用。"""
+
+    problem: Problem
+    kind: Literal["answer", "negative", "unknown", "refuse", "defer", "abandon"]
+    meaning: str = ""
+
+
+@dataclass(frozen=True)
 class Search:
     """空查是否查完获准范围并确实缩小必要范围。"""
 
@@ -52,6 +61,8 @@ class ExecutionProgress:
     gains: frozenset[Finding] = frozenset()
     unresolved: frozenset[Problem] = frozenset()
     neutral: frozenset[Problem] = frozenset()
+
+    answers: frozenset[HumanAnswer] = frozenset()
 
     @property
     def awaiting_delivery(self) -> frozenset[Finding]:
@@ -89,4 +100,4 @@ class ExecutionProgress:
         pending = self.unresolved | {f.problem for f in active}
         solved = {f.problem for f in facts if f.kind == "resolved"}
         neutral = frozenset(f.problem for f in feedback.findings) - {f.problem for f in active}
-        return ExecutionProgress(facts, facts - self.facts, pending - solved, neutral)
+        return ExecutionProgress(facts, facts - self.facts, pending - solved, neutral, self.answers)
