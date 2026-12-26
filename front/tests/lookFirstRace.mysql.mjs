@@ -115,9 +115,20 @@ try {
     await wait(async () => (await calls()).length === count)
     const append = () => read(target + '/uploads', { images: [input] })
     const first = uploadFirst && await append()
-    await send(controls, { media_hold: false })
-    const done = await wait(async () => (await read(url + '?include_pending=true')).find(i => i.id === look.id).tasks.find(t =>
-      t.task_id === job.task_id && t.status === 'succeeded'))
+    // 在首图及追加交付的同一窗口持续读取，不能出现套别消失或任务已写入但缺少成员。
+    const poll = async () => {
+      for (let n = 0; n < 100; n++) {
+        const current = (await read(url + '?include_pending=true')).find(i => i.id === look.id)
+        assert.ok(current, '交付期间套别消失 ' + look.id)
+        const task = current.tasks.find(item => item.task_id === job.task_id)
+        if (task.delivery_status === 'published') {
+          assert.ok(current.images.some(image => image.file_id === task.generation.file_id), JSON.stringify(current))
+          return task
+        }
+      }
+      assert.fail('交付未完成')
+    }
+    const [done] = await Promise.all([poll(), poll(), poll(), poll(), send(controls, { media_hold: false })])
     const saved = uploadFirst ? await lookup(look.id) : await append()
     report({ first, done, saved, calls: await calls() })
     assert.equal(saved.images.length, 2)

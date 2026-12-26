@@ -22,9 +22,10 @@ from app.services.studio.resource_references import validate_resource_references
 from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
 
 
-async def require_character(db: TenantAsyncSession, character_id: str, *, write: bool) -> Character:
-    """沿角色实际项目核权，正式写入前锁定角色。"""
-    role = await db.get(Character, character_id, with_for_update=write, populate_existing=write)
+async def require_character(db: TenantAsyncSession, character_id: str, *, write: bool, stable_read: bool = False) -> Character:
+    """沿角色核权。多次查询交付状态时持共享锁，与同一角色的写入互斥。"""
+    lock = {"read": True} if stable_read and not write else write
+    role = await db.get(Character, character_id, with_for_update=lock, populate_existing=bool(lock))
     if role is None or role.id != character_id:
         raise HTTPException(404, "角色不存在")
     await require_asset_scope(db, role.project_id, "update" if write else "read")

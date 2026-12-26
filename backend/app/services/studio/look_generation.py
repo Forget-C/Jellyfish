@@ -70,7 +70,8 @@ def _archive_action(row, saving, successors):
 
 async def generation_looks(db, character_id):
     """管理列表额外返回准备中的套和任务回执。默认查询仍只返回可用图片。"""
-    role = await require_character(db, character_id, write=False)
+    # READ COMMITTED 下，不能让交付在成员和任务两次读取之间提交。
+    role = await require_character(db, character_id, write=False, stable_read=True)
     looks = {item.id: item for item in await list_looks(db, character_id)}
     pending = await db.scalars(select(CharacterLook).where(
         CharacterLook.character_id == character_id, CharacterLook.awaiting_first_image.is_(True)))

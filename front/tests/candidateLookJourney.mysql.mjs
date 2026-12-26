@@ -204,6 +204,7 @@ try {
     const result = await send(tasks + '/' + task_id + '/result')
     const basis = result.look_basis
     const member = look.images.find(row => row.file_id === result.outputs[0].file_id)
+    assert.ok(member, JSON.stringify({ task_id, job, images: look.images }))
     const { media_calls } = await send(controls)
     const { body } = media_calls.at(-1)
     recordEvidence({ task_id, job, member, result, body })
