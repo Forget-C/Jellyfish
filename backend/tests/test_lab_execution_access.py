@@ -199,3 +199,79 @@ async def test_replay_receipt_belongs_to_the_admitting_member(lab, local_agent):
     for text in ('天气', '改文'):
         assert (await client.post(url + '/turns', json=body | {'text': text})).status_code == 403
     assert len(receipts) == 1
+
+
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('segments', [1, 3])
+async def test_compact_then_ask_with_pending_choice(lab, local_agent, segments):
+    from app.models.llm import Model
+
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).base_url = endpoint
+    questions = ['旧稿已失效，待定蓝色' + str(i) + '云' * 320 for i in range(segments)]
+    questions += ['保留山景', '最近两人', '傍晚']
+    for i, question in enumerate(questions):
+        cases.append(('答复 ' + question, 'stop'))
+        await send(lab, i, question)
+    async with client.canvas_sessions.begin() as db:
+        if segments > 1:
+            (await db.get(Model, 'lab-text')).capability_profile = {
+                'max_input_tokens': 560, 'native_streaming': {'declaration': 'unsupported'}}
+    cases.extend([(f'待定蓝色第{i}段', 'stop') for i in range(segments)])
+    result = await client.post(url + '/compact')
+    assert result.json()['data'] is True, result.text
+    assert (await client.post(url + '/compact')).json()['data'] is False
+    snapshot = (await client.get(url + '/snapshot')).json()['data']
+    assert '_compaction_progress' not in str(snapshot)
+    compressed = receipts[len(questions):]
+    assert len(compressed) == segments
+    for i, receipt in enumerate(compressed):
+        request = receipt['request']
+        assert request['max_tokens'] > 0
+        assert questions[i] in str(request['messages'])
+        if i:
+            assert f'待定蓝色第{i-1}段' in str(request['messages'])
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Model, 'lab-text')).capability_profile = {'native_streaming': {'declaration': 'unsupported'}}
+    cases.append(('答复 接着做什么', 'stop'))
+    await send(lab, len(questions), '接着做什么')
+    following = receipts[-1]['request']
+    assert following['tools']
+    history = str(following['messages'])
+    assert f'待定蓝色第{segments-1}段' in history and '旧稿已失效' not in history
+    assert all(q in history for q in ['保留山景', '最近两人', '傍晚', '接着做什么'])
+
+
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_changed_compaction_model_cannot_publish_stale_summary(lab, local_agent):
+    import asyncio
+    from threading import Event
+
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).base_url = endpoint
+    for i in range(4):
+        cases.append((f'答复 镜头{i}', 'stop'))
+        await send(lab, i, f'镜头{i}')
+    entered, release = Event(), Event()
+
+    def hold(_request):
+        entered.set()
+        assert release.wait(10)
+        return '旧模型摘要'
+
+    cases.append((hold, 'stop'))
+    attempt = asyncio.create_task(client.post(url + '/compact'))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        assert (await client.post(url + '/compact')).status_code == 409
+        models = url.replace('/sessions/chat/', '/sessions/lab/') + '/models'
+        assert (await client.patch(models, json={'text': 'canvas-text'})).is_success
+    finally:
+        release.set()
+        result = await attempt
+    assert len(receipts) == 5
+    assert result.status_code == 409, result.text

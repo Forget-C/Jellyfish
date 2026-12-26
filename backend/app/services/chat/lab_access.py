@@ -37,7 +37,7 @@ def text_authorization(access, session_id, model, provider, *, kind='chat', file
 
 
 def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(),
-                 generation=None, turn_id=None, owner=None, reply_caps=None):
+                 generation=None, turn_id=None, owner=None, reply_caps=None, compact=None):
     """同一次解析提供外发核验和不含凭据的可持久化依据。"""
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
@@ -51,7 +51,7 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
             session = await require_experiment(reader, session_id, kind)
             if generation is not None and session.conversation_generation != generation:
                 raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
-            if turn_id is not None and (session.active_turn != turn_id
+            if not compact and turn_id is not None and (session.active_turn != turn_id
                                         or (session.chat_execution or {}).get('owner') != owner):
                 raise HTTPException(409, 'CHAT_TURN_CHANGED')
             current = await get_model_by_category(reader, ModelCategoryKey.text, model_or_id=basis.model_id)
@@ -65,6 +65,12 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
 
             if dispatch:
                 row = await user_turn(reader, session_id, turn_id)
+                estimate = None
+                if 'messages' in body:
+                    messages = convert_to_messages(body['messages'])
+                    estimate = ('chat_messages', model_input_tokens(messages, None, body.get('tools', [])))
+                if compact:
+                    return await compact(reader, session, row, body, estimate, basis)
                 state = row.payload[LAB_PROGRESS_KEY]
                 principal = access.principal
                 if (state['initiator'] != principal.user.user_id or state['tenant_id'] != principal.membership.tenant_id
@@ -73,10 +79,6 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                         or has_pending_dispatch(state)):
                     raise HTTPException(409, 'CHAT_TURN_CHANGED')
                 decision = reply_decision(principal, state, owner, reply_caps.tool_results)
-                estimate = None
-                if 'messages' in body:
-                    messages = convert_to_messages(body['messages'])
-                    estimate = ('chat_messages', model_input_tokens(messages, None, body.get('tools', [])))
                 state, ref = reserve_request(state, decision, body, reply_caps, owner, session.chat_execution['owner'],
                                              input_estimate=estimate)
                 row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
