@@ -2655,3 +2655,35 @@ async def test_stale_summary_save(chapter_task_client):
     stale = dict(payload, request_id='summary-old', summary='迟到摘要')
     assert (await client.patch(path, json=stale)).status_code == 409
     assert (await client.get(path)).json()['data']['summary'] == '当前摘要'
+
+
+@pytest.mark.asyncio
+async def test_simplification_receipt_is_private_and_access_is_rechecked(chapter_task_client):
+    from app.api.identity import current_principal
+    from app.api.permissions import get_permission_policy
+    from app.core.identity import Principal, TenantMembership, UserIdentity
+    from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+
+    class Grants(ProjectPermissionPolicy):
+        level = ProjectAccess.OPERATE
+
+        async def access_for(self, principal, project_id):
+            return self.level
+
+    client, _ = chapter_task_client
+    grants = Grants()
+    overrides = client._transport.app.dependency_overrides
+    overrides[get_permission_policy] = lambda: grants
+    path = "/api/v1/text/simplification/tasks"
+    body = {"request_id": "lost", "chapter_id": "chapter", "script_text": "灯亮了。"}
+    task_id = (await client.post(path, json=body)).json()["data"]["task_id"]
+    overrides[current_principal] = lambda: Principal(
+        user=UserIdentity(user_id="other", display_name="Other"),
+        membership=TenantMembership(tenant_id="default", is_tenant_admin=False),
+    )
+    foreign = await client.post(path, json=body)
+    assert foreign.status_code == 409 and task_id not in foreign.text
+    del overrides[current_principal]
+    grants.level = ProjectAccess.NONE
+    assert (await client.get(f"/api/v1/film/tasks/{task_id}/result")).status_code == 404
+    assert (await client.post(path, json=body)).status_code in (403, 404)

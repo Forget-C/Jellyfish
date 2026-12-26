@@ -40,6 +40,7 @@ class Task(Base, TimestampMixin):
     execution_mode: Mapped[str] = mapped_column(String(16), nullable=False, default=TaskExecutionMode.direct)
     worker_instance_id: Mapped[str | None] = mapped_column(String(64))
     input_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    execution_progress: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     storyboard_interaction: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     provider_id: Mapped[str | None] = mapped_column(ForeignKey("providers.id", ondelete="RESTRICT"))

@@ -89,7 +89,8 @@ from app.services.generation_canvas.model_options import get_canvas_model_option
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.task_dispatch import DispatchDenied, text_dispatch, verify_execution
 from app.services.llm.task_execution import freeze_model_execution, ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
-from app.services.one_shot_agents import ONE_SHOT_AGENTS
+from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
+from app.services.chapters.simplification import simplification_admission
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.appearance_receipts import archive_basis
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
@@ -763,6 +764,8 @@ class TaskWorker:
         if version is not None and operation is None:
             raise ProviderDataError("task_agent_version_unavailable")
         async with self.sessions() as db:
+            if operation is SCRIPT_SIMPLIFICATION:
+                simplification_admission(task, db.access.principal)
             agent_input = task.input_snapshot.get('agent_input', {})
             if task.input_snapshot.get('prior_members'):
                 agent_input = {**agent_input, 'prior_members': task.input_snapshot['prior_members']}
