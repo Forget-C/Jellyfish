@@ -82,6 +82,11 @@ try {
       }
       const status = '/api/v1/film/tasks/' + task + '/status'
       assert.equal((await read(status)).status, 'running')
+      const replay = await page.request.post(response.url(), { data: body })
+      const lookup = (await replay.json()).data
+      assert.equal(lookup.task_id, task)
+      assert.equal(lookup.reused, true)
+      const running = await read(status)
       const url = page.url()
       await page.close()
       page = await context.newPage()
@@ -90,6 +95,11 @@ try {
       const reopened = await read(status)
       assert.equal(reopened.status, 'running')
       assert.ok(!reopened.cancel_requested)
+      assert.equal(reopened.stage, running.stage)
+      assert.equal(reopened.progress, running.progress)
+      const tasks = await read('/api/v1/film/tasks')
+      assert.deepEqual(tasks.items.map(item => item.task_id), [task])
+      console.log('查回', reopened)
       assert.deepEqual(await read(chapter + '/history'), history)
       console.log('运行中重开', task, reopened.stage)
       writeFileSync(process.argv[6], '')
@@ -112,6 +122,33 @@ try {
     assert.equal(after.length, history.length + 1)
     assert.deepEqual(after[0].understanding.events, result.events)
     console.log('保存记录', history.length, after.length)
+    if (!retry && process.argv[5]) {
+      await page.reload()
+      await button('分析设置').click()
+      await page.getByText('以下各项均独立分析，会新增消耗，费用未知。', { exact: true }).first().waitFor()
+      const next = page.waitForResponse(r => r.url() === response.url())
+      await button('仅内容分类').click()
+      const switched = await next
+      assert.equal(switched.status(), 201, await switched.text())
+      const sent = switched.request().postDataJSON()
+      assert.equal(sent.scope, 'classification')
+      assert.deepEqual(sent.followup, { task_id: task, intent: 'reanalyze_with_new_budget' })
+      const id = (await switched.json()).data.task_id
+      assert.notEqual(id, task)
+      const path = '/api/v1/film/tasks/' + id
+      const deadline = Date.now() + 20000
+      while (!['succeeded', 'failed'].includes((await read(path + '/status')).status)) {
+        assert.ok(Date.now() < deadline)
+        await page.waitForTimeout(100)
+      }
+      const child = await read(path + '/result')
+      assert.equal(child.status, 'succeeded')
+      assert.equal(child.result.budget.operation.used.requests, 1)
+      assert.deepEqual(child.result.goal.target, [[0, 4]])
+      assert.deepEqual((await read('/api/v1/film/tasks/' + task + '/result')).result, result)
+      assert.equal((await read(chapter)).source_classifications[0].category, '背景设定')
+      console.log('独立分类', id, child.result.goal)
+    }
   } catch (error) {
     console.error(await page.locator('body').innerText())
     throw error

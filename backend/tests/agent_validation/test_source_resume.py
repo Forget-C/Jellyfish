@@ -38,8 +38,15 @@ def test_first_resume(point, count):
         assert launch(interrupt=interrupt).wait(timeout=45) == 81
         checkpoint = progress()
         assert len(calls) == count and read(CHAPTER) == before
-        assert client.post(path, json=body).raise_for_status().json()["data"]["task_id"] == task_id
         task = "/api/v1/film/tasks/" + task_id
+        stopped = read(task + "/status")
+        replay = client.post(path, json=body).raise_for_status().json()["data"]
+        assert replay["reused"] and replay["task_id"] == task_id
+        current = read(task + "/status")
+        assert current["status"] == stopped["status"] == "running"
+        assert (current["stage"], current["progress"]) == (stopped["stage"], stopped["progress"])
+        assert progress() == checkpoint and len(calls) == count
+        print(point, "lookup", task_id, current["stage"], current["progress"], len(calls))
         if point == "fork":
             # 另一连接仅注入累计丢失。响应和调用号均来自已退出的真实 Worker。
             with closing(sqlite3.connect(database)) as db:
