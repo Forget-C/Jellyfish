@@ -249,6 +249,8 @@ const checkTime = () => new Intl.DateTimeFormat(currentLanguage(), {
   hour: '2-digit', minute: '2-digit', hour12: false,
 })
 
+type ScriptPosition = { cursor?: ScriptCursor; readingScene?: string; top: number }
+
 type ChapterEditorProps = {
   open: boolean
   onClose: () => void
@@ -258,7 +260,7 @@ type ChapterEditorProps = {
   projectId: string
   onSaved?: (next: { title?: string; rawText?: string; condensedText?: string }) => void
   onReadDenied?: () => void
-  onReviewCanvases?: (position?: { cursor?: ScriptCursor; top: number }) => void
+  onReviewCanvases?: (position?: ScriptPosition) => void
   onCreate?: (chapter: ChapterRead, enter: boolean, continued: boolean) => void
 }
 
@@ -602,9 +604,10 @@ function ChapterEditor({
       } else if (!request.scriptOnly) setGuidance(undefined)
     }
   }, [])
-  const scriptCursor = useRef<ScriptCursor>()
   const { state } = useLocation()
-  const scriptPosition = useRef<{ cursor?: ScriptCursor; top: number } | undefined>(state?.scriptPosition)
+  const scriptPosition = useRef<ScriptPosition | undefined>(state?.scriptPosition)
+  const scriptCursor = useRef<ScriptCursor | undefined>(scriptPosition.current?.cursor)
+  const readingScene = useRef<string | undefined>(scriptPosition.current?.readingScene)
   // 区域偏好不产生未保存稿。定向进入原文时跳过上次区域。
   const [area, setArea] = useState<'source' | 'story' | 'script'>(() => {
     if (sourceTask || params.has('sourceStart') || params.has('sourceEnd')) return 'source'
@@ -2670,15 +2673,16 @@ function ChapterEditor({
     const frame = requestAnimationFrame(() => {
       scriptPosition.current = undefined
       drawerBody.scrollTop = position.top
-      const cursor = position.cursor
-      if (!cursor) return
-      const field = document.getElementById(cursor.id)
+      const cursor = position.readingScene === undefined ? position.cursor : undefined
+      const id = position.readingScene ? 'reading-' + position.readingScene : cursor?.id
+      if (!id) return
+      const field = document.getElementById(id)
       if (!field || !drawerBody.contains(field)) {
         message.warning(uiText('原位置已变化，请在剧本中重新选择。'))
         return
       }
       field.focus()
-      if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.setSelectionRange(cursor.start, cursor.end)
+      if (cursor && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) field.setSelectionRange(cursor.start, cursor.end)
     })
     return () => cancelAnimationFrame(frame)
   }, [drawerBody, loading, area, base, uiText])
@@ -3206,7 +3210,7 @@ function ChapterEditor({
           {area === 'script' && !restore && base?.structured_script && onReviewCanvases &&
             <ScriptShooting chapter={base} dirty={hasUnsavedChanges || !!base.understanding_unsaved}
               disabled={editingLocked || !!conflict || actionsLoading || analysisBusy || !!pending}
-              save={afterSave => void handleSave(false, undefined, afterSave)} canvases={() => onReviewCanvases({ cursor: scriptCursor.current, top: drawerBody?.scrollTop ?? 0 })} />}
+              save={afterSave => void handleSave(false, undefined, afterSave)} canvases={() => onReviewCanvases({ readingScene: readingScene.current, cursor: scriptCursor.current, top: drawerBody?.scrollTop ?? 0 })} />}
           {area === 'script' && base && !restore && <ScriptBasis chapter={base}
             disabled={editingLocked || !!conflict || actionsLoading || hasUnsavedChanges || !!base.understanding_unsaved || analysisBusy}
             story={() => setArea('story')} confirm={() => void handleSave(false, 'identities')} />}
@@ -3267,7 +3271,7 @@ function ChapterEditor({
             basis={rewriteBasis} locate={selectInRaw}
             apply={next => { if (canWrite()) { setScript(next); closeRewrite(); setSaveError('') } }}
             submit={rewrite => void startAnalysis({ scope: 'script', rewrite })} />}
-          {area === 'script' ? <ChapterScriptEditor cursor={scriptCursor} semantic={semantic} chapter={scriptChapter} draft={script ?? adoptedScript ?? undefined}
+          {area === 'script' ? <ChapterScriptEditor readingScene={readingScene} cursor={scriptCursor} semantic={semantic} chapter={scriptChapter} draft={script ?? adoptedScript ?? undefined}
             adopted={adoptedScript} editing={!!script || !!restore} disabled={!!restore || editingLocked || !!conflict}
             change={next => { if (!restore && canWrite()) {
               setSaveError('')

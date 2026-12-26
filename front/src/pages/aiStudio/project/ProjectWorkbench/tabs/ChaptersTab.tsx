@@ -100,13 +100,16 @@ function ChaptersContent() {
     navigate(`${chapterLocation(projectId)}&edit=${encodeURIComponent(id)}`)
   }
   const openCanvases = (id: string) => setParams({ tab: 'chapters', canvases: id })
-  const closeEditor = () => state?.canvasReturn
-    ? setParams(state.canvasReturn, { replace: true, state: { returnPlan: state.returnPlan, designFocus: state.designFocus, scriptReturn: state.scriptReturn } })
-    : setParams(previous => {
-    const next = new URLSearchParams(previous)
+  const closeEditor = () => {
+    if (state?.canvasReturn) {
+      const { returnPlan, designFocus, scriptReturn } = state
+      setParams(state.canvasReturn, { replace: true, state: { returnPlan, designFocus, scriptReturn } })
+      return
+    }
+    const next = new URLSearchParams(params)
     for (const key of ['chapter', 'sequence', 'panel', 'edit', 'mode', 'newDraft', 'sourceTask', 'sourceIssue', 'sourceVersion', 'sourceStart', 'sourceEnd']) next.delete(key)
-    return next
-  }, { replace: true })
+    setParams(next, { replace: true })
+  }
   const restoreFocus = () => {
     if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true })
     else root.current?.querySelector<HTMLInputElement>('input[data-chapter-search]')?.focus({ preventScroll: true })
