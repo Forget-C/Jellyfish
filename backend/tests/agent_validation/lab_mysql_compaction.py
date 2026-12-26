@@ -166,11 +166,12 @@ def test_compaction_races():
                 db.commit()
             _race(client, db, cases, receipts)
             receipts.clear()
-            _revoke_at_commit(client, db, target, cases, receipts)
-            receipts.clear()
             _new_generation(client, cases, receipts)
             for new_turn in (False, True):
                 # 两组共享独立库，上一组的 Worker 必须先停止。
                 receipts.clear()
                 check_compaction_delivery(client, cases, receipts, launch, new_turn)
                 print('task', new_turn, len(receipts))
+            # 合成文件只有元数据。撤回放在实际 Worker 全部退出后，避免触发对象清理。
+            receipts.clear()
+            _revoke_at_commit(client, db, target, cases, receipts)
