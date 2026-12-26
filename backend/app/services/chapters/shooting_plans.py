@@ -125,8 +125,14 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         targets = {row["id"] for scene in plan.structured_script["scenes"] for row in [scene, *scene["items"]]}
         if body.requirements and not (targets | {""}).issuperset(body.requirements.timings):
             raise HTTPException(422, "时长要求须属于本方案的场次或剧情条目")
-        if direction and not targets.issuperset(direction["decisions"]):
-            raise HTTPException(422, "局部决定须属于本方案的场次或剧情条目")
+        if direction:
+            shared = [key for group in direction.get("shared", []) for key in group["targets"]]
+            if len(shared) != len(set(shared)) or not targets.issuperset(shared):
+                raise HTTPException(422, "共同设计的位置须属于本方案且不能重复")
+            if not targets.issuperset(direction["decisions"]):
+                raise HTTPException(422, "局部决定须属于本方案的场次或剧情条目")
+            if set(direction.get("reasons", {})) - (set(shared) & direction["decisions"].keys()):
+                raise HTTPException(422, "仅共同设计的局部例外可以填写原因")
     if direction is not None:
         plan.direction = direction
     if not body.revision:

@@ -1,4 +1,12 @@
 {
+  "共同设计": "Shared design",
+  "共用至第 {{count}} 场": "Share with scene {{count}}",
+  "本场例外": "Local exception",
+  "例外原因": "Reason for exception",
+  "保留例外": "Keep exception",
+  "默认只改此处": "Changes apply only here by default",
+  "修改共同设计": "Edit shared design",
+  "撤销例外": "Remove exception",
   "筛选核对范围": "Filter review scopes",
   "核对下一项": "Review next",
   "最终预览": "Final preview",

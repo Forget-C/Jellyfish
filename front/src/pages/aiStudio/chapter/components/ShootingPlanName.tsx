@@ -119,7 +119,11 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
       if (direction) {
         const actual = data.direction?.decisions ?? {}
         const expected = direction.decisions ?? {}
+        const reasons = data.direction?.reasons ?? {}
         if (direction.statement !== data.direction?.statement ||
+          JSON.stringify(direction.shared ?? []) !== JSON.stringify(data.direction?.shared ?? []) ||
+          Object.keys(reasons).length !== Object.keys(direction.reasons ?? {}).length ||
+          Object.entries(direction.reasons ?? {}).some(([key, text]) => reasons[key] !== text) ||
           Object.keys(actual).length !== Object.keys(expected).length ||
           Object.entries(expected).some(([key, text]) => actual[key] !== text)) throw new Error(t('保存失败'))
       }
