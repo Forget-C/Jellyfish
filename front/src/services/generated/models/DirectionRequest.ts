@@ -37,7 +37,7 @@ export type DirectionRequest = {
      */
     camera?: boolean;
     /**
-     * 美术任务传项目场所编号或空串表示仅用文字，与摄影、声音和表演互斥
+     * 单项美术或协作补缺美术可指定项目场所编号，空串表示仅用文字，不可借协作更换已有场所
      */
     art_place?: (string | null);
     /**

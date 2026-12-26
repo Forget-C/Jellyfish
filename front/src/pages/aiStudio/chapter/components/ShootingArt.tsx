@@ -1,14 +1,14 @@
+import { ProjectPlaceSelect } from './ProjectPlaceSelect'
+import { useProjectPlaces } from './useProjectPlaces'
 import { useDesignFocus } from './designFocus'
 import { CueSummary } from './ShootingCues'
 import { TextComparison } from '../../../../components/TextComparison'
 import { usePlanSuggestion } from './usePlanSuggestion'
 import { Button, Input, Space } from 'antd'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
-import { FilmService, StudioEntitiesService, type PlanDirection, type PlanRead } from '../../../../services/generated'
+import { FilmService, type PlanDirection, type PlanRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-
-type Place = { id: string; name: string; description: string }
 
 /** 美术、摄影和人物表演共用授权与采用操作，仅美术可以额外选择项目场所。 */
 export function ShootingArt({ camera = false, acting = false, draftKey, projectId, scenes, order, plan, busy: saving, adopt, reportRisk, start, changed }: {
@@ -28,7 +28,6 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
 }) {
   const t = useUiText()
   const [target, setTarget] = useState('')
-  const [places, setPlaces] = useState<Place[]>([])
   const [place, setPlace] = useState('')
   const [text, setText] = useState('')
   const [notice, setNotice] = useState('')
@@ -84,24 +83,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
     reportRisk(false)
   }
   const needPlaces = artOnly && (!!target || Object.values(art).some(row => row.place_id))
-  useEffect(() => {
-    if (!needPlaces) return
-    let active = true
-    const load = async () => {
-      const rows: Place[] = []
-      for (let page = 1; active; page++) {
-        const { data } = await StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
-          projectId, entityType: 'scene', page, pageSize: 50,
-        })
-        if (!data) throw new Error(t('读取场所失败'))
-        rows.push(...data.items.map(({ id, name, description }) => ({ id, name, description })))
-        if (page >= data.pagination.max_page) break
-      }
-      if (active) setPlaces(rows)
-    }
-    void load().catch(error => { if (active) setNotice(apiErrorMessage(error)) })
-    return () => { active = false }
-  }, [needPlaces, projectId, t])
+  const places = useProjectPlaces(projectId, needPlaces, setNotice)
   const selected = places.find(row => row.id === place)
   const generate = async (coordinateFrom?: string, revealCheck = false) => {
     setRunning(true)
@@ -182,15 +164,8 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
           {available.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
         </select>
       </label>
-      {artOnly && <label>{t('项目场所')}
-        <select style={{ width: '100%', minHeight: 36 }} value={place} disabled={busy || !!candidate}
-          onChange={e => { setPlace(e.target.value); setRequestId(crypto.randomUUID()); reportRisk(true) }}>
-          <option value="">{t('仅用文字设计')}</option>
-          {place && !selected && <option value={place}>{place} · {t('待核实')}</option>}
-          {places.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
-        </select>
-      </label>}
-      {selected?.description && <span>{selected.description}</span>}
+      {artOnly && <ProjectPlaceSelect places={places} place={place} disabled={busy || !!candidate}
+        onChange={id => { setPlace(id); setRequestId(crypto.randomUUID()); reportRisk(true) }} />}
       {camera && <span>{[ratio, plan?.requirements?.cinematography_requirements].filter(Boolean).join(' · ')}</span>}
       <Input.TextArea aria-label={acting ? t('本场表演决定') : camera ? t('本场摄影方向') : t('本场美术决定')} value={text} autoSize={{ minRows: 3, maxRows: 10 }}
         readOnly={!!review || !!reveal} placeholder={acting ? t('写下人物当时所知、目标、阻碍和临场反应') : camera ? t('写下构图、机位、运动、焦点、光影和限制') : t('写下陈设、材质、光源位置、本场变化和待核实项')} disabled={busy}

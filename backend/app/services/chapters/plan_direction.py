@@ -29,7 +29,7 @@ class DirectionRequest(BaseModel):
     sound: bool = Field(False, description='仅为指定剧本条目生成声音候选')
     reveal_check: bool = Field(False, description="摄影单项另授权核对本场声音、剪辑和参考用途文字，不发送图片")
     camera: bool = Field(False, description="为指定场次单独生成摄影方向")
-    art_place: str | None = Field(None, max_length=64, description='美术任务传项目场所编号或空串表示仅用文字，与摄影、声音和表演互斥')
+    art_place: str | None = Field(None, max_length=64, description='单项美术或协作补缺美术可指定项目场所编号，空串表示仅用文字，不可借协作更换已有场所')
     suggestion: str = Field(default='', max_length=2000, description='只指导本次所选专业和位置的判断')
     edit_token: UUID
     redo: bool = False

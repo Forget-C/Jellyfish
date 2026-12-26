@@ -37,6 +37,7 @@ def lookup(request):
 def propose(request):
     scope = json.loads(request['messages'][-1]['content'])
     print('反馈', scope, flush=True)
+
     def decide(part):
         text = part['scenes'][0]['items'][0]['text']
         style = part['requirements'].get('visual_style')
@@ -98,6 +99,9 @@ def run(client, chapter, project, replies, receipts, worker, selection, roles):
     before = len(receipts)
     replies.queue.extend([(lookup, 'tool_calls'), (propose, 'stop')])
     body = dict(edit_token=token, request_id=str(uuid4()), revision=1, **selection)
+    if len(roles) > 1:
+        missing = dict(body, request_id=str(uuid4()), art_place='unknown')
+        assert client.post(path + '/direction-tasks', json=missing).status_code == 422
     started = monotonic()
     accepted = client.post(path + '/direction-tasks', json=body)
     data(accepted)
@@ -137,6 +141,10 @@ def run(client, chapter, project, replies, receipts, worker, selection, roles):
         part = scope[role]
         item, = part['scenes'][0]['items']
         assert item['text'] == TEXT and item['participants'] == []
+        if role != 'sound':
+            assert [obj['source'] for obj in part[role]['objects']] == ['location']
+            assert part[role]['designs'] == part[role]['looks'] == []
+            assert part['requirements']['visual_style'] == '动漫'
         assert not any(key in part for key in ('blocking', 'performance', 'objects'))
         assert part['requirements'] == (dict(creative_direction='克制') if role == 'sound' else requirements)
         assert row['status'] == 'candidate' and row['excerpt'] == TEXT
@@ -162,4 +170,7 @@ def run(client, chapter, project, replies, receipts, worker, selection, roles):
     assert reopened['production_objects'] == initial['production_objects']
     again = dict(body, revision=2, request_id=str(uuid4()))
     assert client.post(path + '/direction-tasks', json=again).status_code == 409
+    if roles == {'art'}:
+        change = dict(again, request_id=str(uuid4()), target='dawn', collaboration='combined', art_place='')
+        assert client.post(path + '/direction-tasks', json=change).status_code == 409
     assert len(receipts) == before + 2
