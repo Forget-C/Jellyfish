@@ -16,9 +16,13 @@ from app.services.generation_canvas.assistant_skills import skill_catalog
 LABELS = {'editing': '剪辑', 'blocking': '走位', 'performance': '表演', 'camera': '摄影', 'art': '美术', 'sound': '声音', 'direction': '导演'}
 
 
+CameraMethod = Literal['raise', 'lower', 'shift', 'crop', 'move', 'focus', 'angle', 'light', 'lens', 'staging']
+
+
 class DirectionScope(BaseModel):
     """不携带原文、未采纳记录或完整的身份依据。"""
     target: str
+    excluded: list[CameraMethod] = Field(default_factory=list, exclude_if=lambda value: not value)
     problem: str = Field('', exclude_if=lambda value: not value)
     suggestion: str = Field(default='', max_length=2000)
     redo: bool = False
@@ -63,13 +67,14 @@ class CameraCoordination(BaseModel):
 class CameraProposal(Decision):
     coordination: CameraCoordination | None = None
     attempts: str = ''
+    excluded: list[CameraMethod] = Field(default_factory=list)
 
     def decision(self):
         """将核对内容纳入同一份可比较、可采用的摄影文字。"""
-        result = Decision.model_validate(self.model_dump(exclude={'coordination', 'attempts'}))
+        result = DirectionResult.model_validate(self.model_dump(exclude={'coordination', 'attempts'}))
         review = self.coordination
         attempts = self.attempts.strip()
-        if (result.status == 'blocked') != bool(attempts):
+        if (result.status == 'blocked') != bool(attempts) or bool(attempts) != bool(self.excluded):
             raise DirectingOutputError('摄影受阻须说明已试处理')
         if attempts:
             result.text = f'{result.text.strip()}。已试处理：{attempts}'
@@ -84,6 +89,9 @@ class CameraProposal(Decision):
 class Tradeoff(BaseModel):
     """这些意见只在核对时展示，不进入任何专业的正式决定。"""
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True, str_min_length=1)
+    method: CameraMethod
+    item: str
+    evidence: str
     requires: list[Literal['story', 'reveal', 'cast', 'manual', 'cost']]
     staging: str
     director: str
@@ -99,6 +107,7 @@ class Consultation(BaseModel):
 
 
 class DirectionResult(Decision):
+    excluded: list[CameraMethod] = Field(default_factory=list, exclude_if=lambda value: not value)
     review: Tradeoff | None = Field(None, exclude_if=lambda value: value is None)
     parts: dict[str, dict] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
@@ -110,7 +119,7 @@ def _ask(llm, scope, subjects, candidate=None):
         """读取此次授权的正式正文、相关决定与方案要求。"""
         llm.tool()
         if scope.problem:
-            evidence = scope.model_dump(include={'target', 'suggestion', 'problem', 'scenes', 'requirements',
+            evidence = scope.model_dump(include={'target', 'suggestion', 'problem', 'excluded', 'scenes', 'requirements',
                                                  'script_requirements', 'statement', 'decisions'})
             evidence.update({key: scope.camera[key] for key in ('blocking', 'space', 'previous', 'environment')
                              if key in scope.camera})
@@ -126,7 +135,9 @@ def _ask(llm, scope, subjects, candidate=None):
     instructions = [key + '：' + catalog['plan-' + key].instructions() for key in subjects]
     if scope.problem:
         instructions.append('本次只核对 problem 中的摄影矛盾，不重复已试办法。以上技能按职责提供意见，'
-                            '统一改用以下 JSON 输出。review 内 staging 为调度建议，director 为导演统筹，'
+                            '统一改用以下 JSON 输出。review.item 为受影响的走位条目 id，camera.excerpt 引用同一条。'
+                            'review.evidence 逐字引用该条走位的 continuity 或 trigger。review.method 按 excluded 的分类标注推荐处理。'
+                            'review 内 staging 为调度建议，director 为导演统筹，'
                             'impact 为改变建议或保留现状的影响，alternative 为其他办法及代价，recommendation 为推荐及原因。'
                             'review.requires 列出采用候选须先改动的条件，剧情 story、揭示 reveal、演员 cast、人工决定 manual 或费用 cost，'
                             '无此依赖时给空数组。共同取舍只问一次，不追问依赖项。camera 按有走位的摄影格式提交独立候选，'
@@ -160,6 +171,20 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
         except ValidationError as exc:
             raise DirectingOutputError('请分别提交协调意见与本场摄影处理') from exc
         result = _validate(scope, 'camera', advice.camera.model_dump_json())
+        review = advice.review
+        result.excluded = list(dict.fromkeys([*scope.excluded, *result.excluded]))
+        staging = scope.camera['blocking'].get(review.item, {})
+        # 以正式走位及对应条目锚定影响范围，不能靠改写建议或改换职责制造进展。
+        if (review.evidence not in (staging.get('continuity'), staging.get('trigger'))
+                or not any(item['id'] == review.item and item['text'] == result.excerpt
+                           for scene in scope.scenes for item in scene['items'])):
+            result.status = 'blocked'
+            result.text = f'未核实受影响的走位。{scope.problem}。请补充对应条目依据后再协调'
+            return result
+        if review.method in scope.excluded:
+            result.status = 'blocked'
+            result.text = f'该拍法已排除。{scope.problem}。请补充新依据或调整限制后再协调'
+            return result
         # 即使摄影同时提交了候选，涉及上游或额外授权的决定也只允许查阅。
         if advice.review.requires:
             result.status = 'blocked'

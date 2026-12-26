@@ -141,12 +141,16 @@ class ControlledModel:
                                  response_metadata={'finish_reason': 'tool_calls'})
             scope = json.loads(messages[-1].content)
             if 'problem' in scope:
-                advice = dict(requires=[], staging='保持桌边站位与先后顺序', director='保留交接节奏，允许偏离正面',
+                advice = dict(requires=[], item='pass', method='focus', evidence='沿桌后向窗边，眼镜保持镜脚朝右',
+                              staging='保持桌边站位与先后顺序', director='保留交接节奏，允许偏离正面',
                               impact='放宽正面要求后可以看清镜脚', alternative='移动设备会增加费用',
                               recommendation='保持站位，等待递出时跟焦，避免改变剧情')
                 camera = dict(status='candidate', target=scope['target'], excerpt=scope['scenes'][0]['items'][0]['text'],
                               text='从侧窗拍交接', coordination=dict(gaze='目光跟随眼镜', movement='沿桌后入画',
                                                               axis='桌边同框', visibility='绕开南窗设备'))
+                if '升高' in scope['suggestion']:
+                    camera['text'] = '升高镜头俯拍交接'
+                    advice.update(method='raise', recommendation='改为从上方观察')
                 if '提前揭示' in scope['suggestion']:
                     advice.update(requires=['reveal', 'cost'], impact='提前露脸会改变揭示时机，移动设备还需追加费用',
                                   recommendation='保留原处理，先核实是否允许提前揭示')
@@ -190,7 +194,7 @@ class ControlledModel:
                 if status == 'blocked':
                     candidate.pop('coordination')
                     candidate.update(text='限定南窗正面与设备遮挡冲突，无法看清递出眼镜',
-                                     attempts='试过抬高机位仍受挡，横移会偏离正面，缩紧构图会丢失交接')
+                                     excluded=['raise', 'shift', 'crop'], attempts='试过抬高机位仍受挡，横移会偏离正面，缩紧构图会丢失交接')
                 if mode == 'malformed':
                     candidate['coordination']['axis'] = ' '
             if scope.get('performance') and scope['target'] == 'voice' and status == 'candidate':

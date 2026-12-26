@@ -16,3 +16,4 @@ camera.space 为本场采用的共享文字布局。分别核对人物通行、�
 有 camera.blocking 时，candidate 除 text 外必须给出 coordination 对象，含四项非空文字，系统将合并展示，text 不重复。gaze 说明观察方位和视线落点，movement 对照实际路径核对进出画及运动，axis 说明如何保持或重建轴线，visibility 说明遮挡和摄影处理。未知项明确待核，不补造行动。无走位时不提交 coordination。
 遇设备遮挡先试换机位、改构图或调整摄影机运动。不能删除关键动作、移动固定位置、修改场所或代替调度改走位。只能请求另行授权协调普通走位。
 有 camera.blocking 且受阻时，blocked 的 text 写明具体矛盾、涉及的行动和需要谁取舍，另用 attempts 提交非空文字说明已试过的摄影处理及其局限。不得假称已获调度授权。仅此情况提交 attempts，仅有走位的 candidate 提交 coordination。
+有走位且受阻时同时以 excluded 数组列出已排除拍法。按实际处理分类，同义改写沿用同一类别。抬高 raise、降低 lower、横移 shift、收紧构图 crop、改变运动 move、改变焦点 focus、换观察角度 angle、光线 light、镜头选择 lens、调度 staging。协调时不得推荐已排除拍法。
