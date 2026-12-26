@@ -52,14 +52,15 @@ async def test_script_worker_preserves_inputs_and_result_or_fails_missing_data(m
             await db.flush()
             db.add(Model(id="model", provider_id="provider", category="text", name="text-model"))
             await db.flush()
-            task = await TaskService(db).submit(kind=kind, provider_id="provider", snapshot={
-                "agent_output_version": 1,
-                "agent_input": {} if missing else args,
-                "model_execution_basis": {
-                    "model_id": "model", "model_name": "text-model", "provider_id": "provider",
-                    "provider_key": "openai", "base_url": "https://provider.invalid", "model_params": {},
-                },
-            })
+            task = await TaskService(db).submit(
+                kind=kind, provider_id="provider", target_type="text_consistency_check", target_id="draft", snapshot={
+                    "agent_output_version": 1,
+                    "agent_input": {} if missing else args,
+                    "model_execution_basis": {
+                        "model_id": "model", "model_name": "text-model", "provider_id": "provider",
+                        "provider_key": "openai", "base_url": "https://provider.invalid", "model_params": {},
+                    },
+                })
             await TaskService(db).claim(task.id, worker_id=worker.worker_id)
             await db.commit()
         await worker._execute(task.id)
