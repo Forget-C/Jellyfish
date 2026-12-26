@@ -161,6 +161,9 @@ try {
   await field('位置 3').fill('门内近景')
   await adopt()
   const revised = await send(detail)
+  assert.equal(revised.direction.sound.pause.layers, '第三声拉近')
+  assert.equal(revised.direction.performance.caller, '第三声结束后停半秒再转身')
+  assert.equal(revised.direction.editing.call.coverage, '第三声切门内')
   assert.deepEqual(revised.structured_script, chapter.structured_script)
   assert.deepEqual(revised.design_reviews.sound.pause, ['cues'])
   assert.deepEqual(revised.design_reviews.editing.call, ['cues'])
@@ -177,8 +180,13 @@ try {
   }
   await edit('pause')
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375)
-  if (process.env.JELLYFISH_BROWSER_OUTPUT) await panel.screenshot({ path: process.env.JELLYFISH_BROWSER_OUTPUT + '/mobile.png' })
+  await field('位置 3').scrollIntoViewIfNeeded()
+  assert.equal(await field('位置 3').inputValue(), '门内近景')
+  if (process.env.JELLYFISH_BROWSER_OUTPUT) await page.screenshot({ path: process.env.JELLYFISH_BROWSER_OUTPUT + '/mobile.png' })
   assert.deepEqual(await send(detail), revised)
   assert.deepEqual((await send(controls)).media_calls, [])
   console.log(id, plan.id, receipts, revised.revision, revised.direction.cues)
+  const copied = await send(detail + '/copies', { target_id: crypto.randomUUID(), name: '时机副本',
+    revision: revised.revision, basis_version: revised.basis_version, requirements: false, statement: false, designs: true, objects: false })
+  assert.deepEqual(copied.direction.cues, revised.direction.cues)
 } finally { await cleanup() }
