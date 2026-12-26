@@ -192,3 +192,75 @@ def test_text_trial_resumes_committed_batches():
             assert prefix + ''.join(e['payload']['text'] for e in tail[:-1]) == expected
             assert len(tail) < 100
         assert len(requests) == 1
+
+
+def _terminal_stream(requests, delay):
+    class Terminal(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            requests.append(body)
+            case = body['messages'][0]['content']
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+
+            def emit(chunk):
+                self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+                self.wfile.flush()
+
+            def part(text, reason=None):
+                emit({'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': reason}]})
+
+            if case == 'blank':
+                part('   ', 'stop')
+                return
+            part('雨')
+            sleep(delay or .4)
+            if case == 'failed':
+                emit({'error': {'message': 'private'}})
+            elif case == 'disconnect':
+                return
+            elif case == 'partial':
+                part('停')
+                self.wfile.write(b'data: [DONE]\n\n')
+            elif case == 'refusal':
+                emit({'choices': [{'index': 0, 'delta': {'refusal': '无法继续'}, 'finish_reason': 'stop'}]})
+            else:
+                part('停', case)
+    return Terminal
+
+
+def test_text_trial_requires_complete_result():
+    with workload(None, provider_handler=_terminal_stream) as (client, database, requests, _):
+        session = client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'text'}).json()['data']['id']
+        url = '/api/v1/studio/chat/sessions/text/' + session
+        cases = (
+            ('length', 'response_truncated', '雨停'),
+            ('content_filter', 'provider_refused', '雨停'),
+            ('refusal', 'provider_refused', '雨'),
+            ('blank', 'empty_response', '   '),
+            ('failed', 'provider_failed', '雨'),
+            ('disconnect', 'stream_result_unknown', '雨'),
+            ('partial', 'stream_result_unknown', '雨停'),
+            ('stop', None, '雨停'),
+        )
+        for case, code, content in cases:
+            event = _submit(client, url, case, 'model', case)
+            assert event['type'] == ('turn.failed' if code else 'turn.completed'), case
+            message = event['payload']['message']
+            assert message['payload'].get('error', {}).get('code') == code
+            assert 'private' not in json.dumps(event)
+            history = client.get(url + '/snapshot').json()['data']['history']
+            saved = history['messages'][-1]
+            assert saved['content'] == message['content'] == content
+            assert saved['payload'].get('error') == message['payload'].get('error')
+            assert saved['payload']['interaction_run_id'] == event['turn_id']
+            assert saved['status'] == ('failed' if code else 'succeeded')
+        assert len(requests) == len(cases)
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute('SELECT count(*) FROM tasks').fetchone()[0] == 0
+            progress = [json.loads(row[0])['_execution_progress'] for row in db.execute(
+                "SELECT payload FROM experiment_messages WHERE role='user' ORDER BY sequence")]
+            assert [next(iter(state['requests'].values()))['finish_reason'] for state in progress] == [
+                'length', 'content_filter', 'refusal', 'stop', 'failed', 'partial', 'partial', 'stop']
+            assert progress[-1]['layers']['operation']['settled']['output'] == 6
