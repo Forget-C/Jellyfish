@@ -207,3 +207,33 @@ def test_tool_delivery_requires_the_matching_main_response():
             assert saved['content'] == request['messages'][-1]['content']
             raw = json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode()
             assert state['requests'][saved['delivered_by']]['digest'] == sha256(raw).hexdigest()
+
+
+@pytest.mark.parametrize('reference', ['上轮原文', '未经引用'])
+def test_immediate_simplification_requires_an_explicit_previous_source(reference):
+    from tests.agent_validation.lab_compaction import profile
+    from tests.agent_validation.lab_reply import _chat, _finished
+
+    source = '暮色里，一群飞鸟渐渐远去。'
+    args = {'script_text': source, 'previous_reference': reference}
+    tool = [{'id': 'previous', 'type': 'function', 'function': {
+        'name': 'simplify_script', 'arguments': json.dumps(args),
+    }}]
+    draft = {'simplified_script_text': '暮色中群鸟飞远。', 'simplification_summary': '保留时序。'}
+    cases = [('收到原文。', 'stop'), (tool, 'tool_calls'), (json.dumps(draft), 'stop'),
+             (draft['simplified_script_text'], 'stop')]
+    with workload(iter(cases), provider_handler=provider) as (client, database, receipts, _):
+        profile(database, tool_calling=True)
+        session, url = _chat(client)
+        ask(client, url, 0, source)
+        cmd = {'request_id': '1', 'text': '请直接精简上轮原文。'}
+        assert client.post(url + '/turns', json=cmd).status_code == 202
+        event = _finished(client, url)[-1]
+        settled = payload(database, session, 1)['_execution_progress']['layers']['operation']['settled']
+        if reference == '上轮原文':
+            assert event['type'] == 'turn.completed' and event['payload']['text'] == draft['simplified_script_text']
+            assert len(receipts) == 4 and source in str(receipts[2]['request']['messages'])
+            assert settled['tools'] == 1
+        else:
+            assert event['type'] == 'turn.failed' and len(receipts) == 2
+            assert not settled.get('tools')

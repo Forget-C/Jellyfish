@@ -87,7 +87,11 @@ async def test_read_archived_observation_after_recovery(lab, local_agent, monkey
 
     async with client.canvas_sessions.begin() as db:
         await db.delete(await db.scalar(select(TaskOutput).where(TaskOutput.file_id == file_id)))
-    cases.extend([(read('again', **ref, offset=len(prefix)), 'tool_calls'), ('已失效', 'stop')])
+    retry = read('again', **ref, offset=len(prefix)) + read('list', turn_id='look')
+    cases.extend([(retry, 'tool_calls'), ('已失效', 'stop')])
     assert (await client.post(url + '/turns', json=dict(body, request_id='withdrawn'))).status_code == 202
     await wait_for_chat_event(client, url, 'withdrawn', 'turn.completed', 'turn.failed')
-    assert '左下角蓝色' not in str(receipts[8:])
+    assert len(receipts) == 10 and '左下角蓝色' not in str(receipts[8:])
+    outputs = {m['tool_call_id']: json.loads(m['content']) for m in receipts[-1]['request']['messages']
+               if m['role'] == 'tool'}
+    assert outputs['again']['status'] == 'unavailable' and outputs['list']['results'] == []
