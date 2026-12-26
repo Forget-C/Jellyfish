@@ -50,6 +50,7 @@ services/chat/laboratory.py inspect_artifact model.astream
 services/chat/laboratory.py _bound_chat_model build_provider_agent_model
 services/chat/laboratory.py recover_turn send
 services/chat/laboratory.py select_tools checkpoint.invoke
+services/chat/laboratory.py summarize client.ainvoke
 services/chat/laboratory.py send agent.ainvoke
 services/chat/laboratory.py send agent.astream
 services/chat/laboratory.py send build_chat_agent

@@ -60,8 +60,10 @@ def delayed_archive(monkeypatch, root):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data.read())
 
-    async def download(*, key):
-        return (root / key).read_bytes()
+    async def download(*, key, max_bytes=None):
+        if not (root / key).exists():
+            raise ClientError({'Error': {'Code': 'NoSuchKey'}}, 'GetObject')
+        return (root / key).read_bytes()[:max_bytes]
 
     async def head(*, key):
         if not (root / key).exists():
@@ -175,3 +177,86 @@ async def test_first_frame_after_late_archive(lab, local_agent, video_endpoint, 
     assert clip['media_receipt']['references'] == [
         {'role': 'frames.first', 'ordinal': 0, 'file_id': artifact['file_id']}]
     assert (await client.get('/api/v1/studio/files/' + artifact['file_id'] + '/download')).content == image.getvalue()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('blocked', ['failed', 'cancelled', 'unreadable'])
+async def test_blocked_frame_keeps_independent_image(lab, local_agent, video_endpoint, monkeypatch, tmp_path, blocked):
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    await _prepare(client, endpoint, 'video')
+    video_url, posts = video_endpoint
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'local-video')).base_url = video_url
+    image = BytesIO()
+    Image.new('RGB', (8, 8), 'blue').save(image, format='PNG')
+    encoded = base64.b64encode(image.getvalue()).decode()
+    root = tmp_path / 'files'
+    _, release = delayed_archive(monkeypatch, root)
+    release.set()
+    independent = tool('generate_image', prompt='rain', submit_only=blocked == 'cancelled')
+    independent[0]['id'] = 'independent'
+    cases.append((independent, 'tool_calls'))
+    if blocked != 'cancelled':
+        cases.append((encoded, 'image'))
+    cases.append((tool('generate_image', prompt='rain'), 'tool_calls'))
+    original = set()
+    if blocked == 'failed':
+        cases.append(('rejected', 400))
+    elif blocked == 'unreadable':
+        cases.append((encoded, 'image'))
+
+    def video(request):
+        result = json.loads(request['messages'][-1]['content'])
+        frame = ''
+        if blocked == 'unreadable':
+            frame = result['artifacts'][0]['file_id']
+            path, = {p for p in root.rglob('*') if p.is_file()} - original
+            path.unlink()
+        calls = tool('generate_video', prompt='push', seconds=5, first_frame_id=frame)
+        calls[0]['id'] = 'push'
+        return calls
+
+    cases.append((video, 'tool_calls'))
+    if blocked == 'cancelled':
+        cases.append((encoded, 'image'))
+    goal = '只提交' if blocked == 'cancelled' else '单独交付'
+    body = {'request_id': 'chain', 'text': f'两张雨景，第一张{goal}，第二张作为视频首帧'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    first = await wait_for_chat_event(client, url, 'chain', 'task.accepted')
+    async with httpx.AsyncClient(trust_env=False) as http:
+        worker = TaskWorker(client.canvas_sessions, client=http)
+        try:
+            if blocked != 'cancelled':
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+            second = await wait_for_chat_event(client, url, 'chain', 'task.accepted', after=first['cursor'])
+            original.update(p for p in root.rglob('*') if p.is_file())
+            if blocked == 'cancelled':
+                assert (await client.post('/api/v1/film/tasks/' + second['payload']['task_id'] + '/cancel', json={})).is_success
+                await wait_for_chat_event(client, url, 'chain', 'turn.failed', 'turn.completed')
+                assert json.loads(receipts[1]['request']['messages'][-1]['content'])['status'] == 'queued'
+            async with asyncio.timeout(12):
+                while True:
+                    await worker.tick()
+                    await asyncio.gather(*worker.jobs.values())
+                    events = await read_chat_events(client, url)
+                    if any(e['type'] in ('turn.completed', 'turn.failed') for e in events):
+                        break
+                    await asyncio.sleep(.05)
+        finally:
+            worker.text_pool.shutdown(wait=True)
+    history = (await client.get(url + '/snapshot')).json()['data']['history']
+    assert not posts and sum(e['type'] == 'task.accepted' for e in events) == 2
+    assert any(e['type'] == 'turn.failed' for e in events)
+    assert not any(e['type'] == 'turn.completed' for e in events)
+    source, frame = [m for m in history['messages'] if m['role'] == 'task']
+    assert source['status'] == 'succeeded'
+    assert frame['status'] == ('succeeded' if blocked == 'unreadable' else blocked)
+    assert len(receipts) == (4 if blocked == 'cancelled' else 5)
+    file_id = source['media_receipt']['artifacts'][0]['file_id']
+    assert (await client.get('/api/v1/studio/files/' + file_id + '/download')).content == image.getvalue()
+    error, = [e['payload']['error'] for e in events if e['type'] == 'turn.failed']
+    assert '视频' in error and '首帧' in error
+    assert any(m['content'] == error for m in history['messages'] if m['role'] == 'assistant')

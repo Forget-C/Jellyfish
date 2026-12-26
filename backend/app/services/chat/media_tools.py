@@ -13,9 +13,11 @@ from app.core.contracts.generation import (
     GenerationSubmitRequest, GenerationTarget, GenerationTargetKind, ImageGenerationOperationInput, VideoGenerationOperationInput,
 )
 from app.core.contracts.media import ImageMediaInput, MediaReference, VideoFrameMediaReferences, VideoMediaInput
+from app.core.contracts.storage import StorageFailure
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession, ExperimentSessionEvent
 from app.models.task import Task, TaskOutput
 from app.schemas.interaction import ChatToolCall
+from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
 from app.services.studio.experiment_messages import (
@@ -33,6 +35,9 @@ from app.services.studio.experiment_access import require_experiment
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
 
 
+_FRAME_UNAVAILABLE = '首帧图片不可用，视频未提交。请核对图片任务状态或重新选择可用的首帧。'
+
+
 class ChatTurnStopped(Exception):
     """The active tool loop was ended through the session stop operation."""
 
@@ -43,12 +48,12 @@ async def _verify_frame(db, session, file_id):
     matches = [(key, result['task_id']) for key, result in turn.payload.get(LAB_TOOL_RESULTS_KEY, {}).items()
                if file_id in result.get('artifact_ids', ())]
     if len(matches) != 1:
-        raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
+        raise HTTPException(422, _FRAME_UNAVAILABLE)
     call_id, task_id = matches[0]
     accepted = session.chat_execution.get('accepted_tasks', {}).get(call_id, {})
     receipt = await recorded_media_task_receipt(db, session.id, session.active_turn, task_id, status='succeeded')
     if not receipt or accepted.get('task_id') != task_id:
-        raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
+        raise HTTPException(422, _FRAME_UNAVAILABLE)
     ordinals = [item.ordinal for item in receipt[1].artifacts
                 if item.file_id == file_id and item.media_type == 'image' and not item.deleted]
     current = await db.scalars(select(TaskOutput.ordinal).join(Task, Task.id == TaskOutput.task_id).where(
@@ -57,7 +62,17 @@ async def _verify_frame(db, session, file_id):
         Task.initiator_user_id == session.chat_execution['initiator'], TaskOutput.file_id == file_id,
     ).with_for_update())
     if len(ordinals) != 1 or current.all() != ordinals:
-        raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
+        raise HTTPException(422, _FRAME_UNAVAILABLE)
+    # 归档映射存在时，实际文件仍可能失效。这里只探读一个字节，完整素材仍由 Worker 加载。
+    files = await resolve_assistant_media(db, None, [file_id], lock=True)
+    frame = files.get(file_id)
+    if not frame or frame.file_type != 'image':
+        raise HTTPException(422, _FRAME_UNAVAILABLE)
+    try:
+        if not await frame.backend.download_file(key=frame.storage_key, max_bytes=1):
+            raise HTTPException(422, _FRAME_UNAVAILABLE)
+    except StorageFailure as error:
+        raise HTTPException(422, _FRAME_UNAVAILABLE) from error
 
 
 class LaboratoryMediaTools:
@@ -237,9 +252,9 @@ class LaboratoryMediaTools:
             if not self.models.video:
                 raise HTTPException(422, 'CHAT_VIDEO_MODEL_REQUIRED')
             media = None
-            if first_frame_id:
+            if first_frame_id is not None:
                 if first_frame_id not in self.file_ids:
-                    raise HTTPException(422, 'Unknown first frame')
+                    raise HTTPException(422, _FRAME_UNAVAILABLE)
                 media = VideoMediaInput(frames=VideoFrameMediaReferences(
                     first=MediaReference(file_id=first_frame_id, media_kind='image')))
             request = GenerationSubmitRequest(
