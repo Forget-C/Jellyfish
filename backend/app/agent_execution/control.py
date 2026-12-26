@@ -80,6 +80,10 @@ class ExecutionRules:
             return result(replace(current, action="verify", reason=pending))
         if any(f.problem.object_ref not in current.context.scope for f in feedback.findings):
             return result(replace(current, action="stop", reason="unauthorized_scope"))
+        if (evidence and evidence.kind == "effective_decision"
+                and evidence.problem.object_ref in current.scope
+                and evidence.problem == (problem or (question and question.problem))):
+            feedback = replace(feedback, findings=(*feedback.findings, evidence))
         review = verify(accepted, feedback)
         if review.action == "reject" or (review.outcome and review.outcome.goal_met):
             return result(review)

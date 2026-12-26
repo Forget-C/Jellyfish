@@ -58,6 +58,7 @@ class Operation:
     assignments: dict[str, Assignment] = field(default_factory=dict)
     quotas: dict[tuple[Carrier, tuple[str, ...]], BudgetLayer] = field(default_factory=dict)
     approvals: dict[str, "BudgetApproval"] = field(default_factory=dict)
+    quota_activity: dict[tuple[Carrier, tuple[str, ...]], tuple[tuple[int, int], ...]] = field(default_factory=dict)
 
     def ledger(self, work: ExecutionDecision) -> CallLedger:
         """组装当前载体与最新操作层。直接执行以轮次或请求作为 task 层。"""
@@ -93,21 +94,28 @@ class Operation:
         carrier = work.context.carrier, work.context.carrier_id
         if ledger == current and (carrier in self.carriers or not ledger.budget.plan):
             return self
+        operation = self
         for key, record in current.calls.items():
             assignment = self.assignments.get(key)
             if assignment and assignment.bounds and ledger.calls.get(key) != record:
-                raise ValueError("委派回执须按原分工核算")
+                receipt = ledger.calls[key]
+                operation = operation.record(work, record.ref, receipt.status, usage=receipt.usage).operation
+                if operation.ledger(work).calls[key] != receipt:
+                    raise ValueError("委派回执与原调用冲突")
         owners = self.owners | dict.fromkeys(ledger.calls, carrier)
-        return replace(self, total=ledger.budget.layers["operation"], owners=owners,
+        return replace(operation, total=ledger.budget.layers["operation"], owners=owners,
                        carriers=self.carriers | {carrier: ledger.local()})
 
-    def record_time(self, work: ExecutionDecision, *activities: Activity) -> "Operation":
-        """仅结算本载体新增的活跃时间，不改变已发生的其他消耗。"""
-        ledger = self.ledger(work)
+    def record_time(
+        self, work: ExecutionDecision, *activities: Activity, assignment: Assignment | None = None,
+    ) -> "Operation":
+        """任务内按并集核算。多条限时委派路径并存时，宿主须明确本段活动归属。"""
+        operation = self._time_quotas(work, activities, assignment)
+        ledger = operation.ledger(work)
         active = merge_activity(ledger.active, activities)
         if active == ledger.active:
-            return self
-        delta = sum(b - a for a, b in active) - sum(b - a for a, b in ledger.active)
+            return operation
+        delta = _duration(active) - _duration(ledger.active)
         layers = ledger.budget.layers.copy()
         for name in ("task", "operation"):
             layer = layers[name]
@@ -115,7 +123,27 @@ class Operation:
                 raise ValueError("计时须有任务及操作时间上限")
             settled = layer.settled | {"seconds": layer.settled.get("seconds", 0) + delta}
             layers[name] = replace(layer, settled=settled)
-        return self.apply(work, replace(ledger, active=active, budget=replace(ledger.budget, layers=layers)))
+        return operation.apply(work, replace(ledger, active=active, budget=replace(ledger.budget, layers=layers)))
+
+    def _time_quotas(self, work, activities, assignment):
+        carrier = work.context.carrier, work.context.carrier_id
+        timed = {key for key, layer in self.quotas.items()
+                 if key[0] == carrier and "seconds" in layer.limits}
+        if not timed:
+            return self
+        if assignment:
+            if assignment.context != work.context:
+                raise ValueError("委派归属不匹配")
+            timed = {key for key in timed if assignment.path[:len(key[1])] == key[1]}
+        elif len(timed) > 1:
+            raise ValueError("须明确限时委派归属")
+        quotas = self.quotas.copy()
+        intervals = self.quota_activity.copy()
+        for key in timed:
+            intervals[key] = merge_activity(intervals.get(key, ()), activities)
+            layer = quotas[key]
+            quotas[key] = replace(layer, settled=layer.settled | {"seconds": _duration(intervals[key])})
+        return replace(self, quotas=quotas, quota_activity=intervals)
 
     def record(
         self, work: ExecutionDecision, ref: CallRef, event: str, *,
@@ -163,6 +191,10 @@ class Operation:
         updated = replace(self, total=total, owners=owners, carriers=self.carriers | {carrier: local},
                           quotas=quotas, assignments=self.assignments | {ref.call_id: assignment})
         return OperationResult(result.reason, updated, work)
+
+
+def _duration(intervals):
+    return sum(end - start for start, end in intervals)
 
 
 def _restriction(work, ref, eligibility, assignment, tool, action, dependencies):

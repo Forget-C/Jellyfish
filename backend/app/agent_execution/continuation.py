@@ -5,6 +5,7 @@ from typing import Literal
 
 from .admission import ExecutionContext, ExecutionDecision, admit
 from .basis import AdoptionReceipt, BasisCheck
+from .calls import record_call
 from .checkpoint import ExecutionCheckpoint, resume
 from .eligibility import Eligibility, check_eligibility
 from .exploration import Exploration
@@ -45,17 +46,22 @@ def continue_work(
     result = Continuation(point, operation, old, history, completed)
     if intent in ("refresh", "double_click", "resubmit", "lookup"):
         return replace(result, decision=replace(old, action="lookup", reason="original_submission"))
-    if point.ledger.source == latest.source:
-        operation = operation.apply(old, point.ledger)
-        latest = operation.ledger(old)
-        result = replace(result, operation=operation)
-    elif _conflicting_calls(point, latest):
+    operation = _reconcile(point, operation, latest)
+    if operation is None:
         return replace(result, decision=replace(old, action="verify", reason="ledger_conflict"))
+    latest = operation.ledger(old)
+    result = replace(result, operation=operation)
     # 原检查点可能早于其他载体的未决调用或原调用的最新回执。
     uncertain = {k: r for ledger in operation.carriers.values() for k, r in ledger.calls.items()
                  if r.pending}
     calls = latest.calls | uncertain
-    point = replace(point, ledger=replace(latest, calls=calls), exploration=history)
+    responses = point.pending_responses
+    if responses is not None:
+        saved = {r.ref for r in point.ledger.calls.values() if r.status == "saved"}
+        responses = responses.union(r.ref for r in latest.calls.values()
+                                    if r.status == "saved" and r.ref not in saved)
+    point = replace(point, ledger=replace(latest, calls=calls), exploration=history,
+                    pending_responses=responses)
     if intent == "resume":
         if old.action == "finish":
             return replace(result, decision=replace(old, action="stop", reason="terminal"))
@@ -63,17 +69,33 @@ def continue_work(
     return _continue_as_new(result, point, eligibility, basis, intent, target, authorized_intent)
 
 
-def _conflicting_calls(point, latest):
-    """操作已更新时，拒绝丢弃检查点尚未写回的调用，已核清的迟到回执优先。"""
+def _reconcile(point, operation, latest):
+    """仅重用能按原调用核实的回执。分叉计划、占用或矛盾回执须先核实。"""
     source = point.ledger.source
-    original = source[0].ledger(point.accepted).calls if source else {}
+    if source == latest.source:
+        return operation.apply(point.accepted, point.ledger)
+    original = source[0].ledger(point.accepted) if source else None
+    plan = point.ledger.budget.plan
+    if plan != latest.budget.plan and (not original or plan != original.budget.plan):
+        return None
     for key, record in point.ledger.calls.items():
         current = latest.calls.get(key)
+        prior = original.calls.get(key) if original else None
         if not current or record.ref != current.ref:
-            return True
-        if current == original.get(key) and record != current:
-            return True
-    return False
+            return None
+        if record in (current, prior):
+            continue
+        # 检查点可能在写回之前保存。若按原调用能推进到操作的最新结果，沿用已结算事实。
+        advanced = record_call(point.ledger, record.ref, current.status, usage=current.usage)
+        if advanced.ledger.calls[key] == current:
+            continue
+        if current == prior or not current.pending:
+            return None
+        result = operation.record(point.accepted, record.ref, record.status, usage=record.usage)
+        if result.operation.ledger(point.accepted).calls[key] != record:
+            return None
+        operation = result.operation
+    return operation
 
 
 def _continue_as_new(result, point, eligibility, basis, intent, target, authorized_intent):

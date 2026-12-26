@@ -215,3 +215,31 @@ def test_inference_only_tool_requires_available_model():
     assert result.decision.reason == "model_disabled" and result.ledger == rules.ledger
     useful = replace(tool, tool_value="evidence")
     assert rules.decide(CURRENT, basis, ORIGINAL, work=useful).decision.reason == "reserved"
+
+
+def test_active_problem_also_respects_effective_decision():
+    rules = original()
+    fact = ae.Finding(FIRST, "effective_decision", "answer:a")
+    result = rules.decide(CURRENT, BASIS, ORIGINAL, work=LOOKUP, problem=FIRST, evidence=fact)
+    assert result.decision.reason == "decision_protected" and result.ledger == rules.ledger
+    assert fact in result.exploration.progress.facts
+
+
+def test_replayed_material_keeps_resolution_until_a_new_diagnosis():
+    page = ae.Finding(FIRST, "obtained", "page")
+    diagnosis = ae.Finding(FIRST, "diagnosis")
+    local = ae.ExecutionFeedback(VERIFIED, local=True, findings=(diagnosis, page, ae.Finding(FIRST, "resolved")))
+    accepted = ae.verify(original().accepted, local)
+    replay = ae.verify(accepted, ae.ExecutionFeedback(VERIFIED | PENDING, findings=(page,)))
+    assert replay.outcome.goal_met and not replay.progress.unresolved and not replay.progress.gains
+    regression = ae.verify(accepted, ae.ExecutionFeedback(VERIFIED | PENDING, findings=(diagnosis,)))
+    assert regression.progress.unresolved == {FIRST} and not regression.progress.gains
+    assert not regression.outcome.goal_met
+
+
+def test_same_normalized_exclusion_does_not_reopen_after_resolution():
+    empty = ae.Finding(FIRST, "empty", "index", search=ae.Search(True, True, True))
+    local = ae.ExecutionFeedback(VERIFIED, local=True, findings=(empty, ae.Finding(FIRST, "resolved")))
+    accepted = ae.verify(original().accepted, local)
+    replay = ae.verify(accepted, ae.ExecutionFeedback(VERIFIED | PENDING, findings=(empty,)))
+    assert replay.outcome.goal_met and not replay.progress.gains

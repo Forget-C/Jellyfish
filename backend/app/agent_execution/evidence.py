@@ -97,7 +97,11 @@ class ExecutionProgress:
                 ):
                     accepted.add(replace(finding, search=None))
         facts = self.facts | accepted
-        pending = self.unresolved | {f.problem for f in active}
+        # 旧材料重放不撤销解决结论。再次确诊仍是当前缺口，即使同一位置已诊断过。
+        gains = facts - self.facts
+        known = {f.problem for f in self.facts if f.kind == "resolved"}
+        pending = self.unresolved | {f.problem for f in gains}
+        pending |= {f.problem for f in active if f.problem not in known or f.kind in ("failure", "diagnosis")}
         solved = {f.problem for f in accepted if f.kind == "resolved"}
         neutral = frozenset(f.problem for f in feedback.findings) - {f.problem for f in active}
-        return ExecutionProgress(facts, facts - self.facts, pending - solved, neutral, self.answers)
+        return ExecutionProgress(facts, gains, pending - solved, neutral, self.answers)

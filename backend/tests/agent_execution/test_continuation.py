@@ -243,3 +243,71 @@ def test_stale_checkpoint_cannot_drop_uncommitted_unknown_or_spend_new_grant():
     result = ae.continue_work("resume", point, updated, CURRENT, BASIS)
     assert result.operation == updated and result.decision.action == "verify"
     assert result.decision.reason == "ledger_conflict"
+
+
+def test_checkpoint_plan_is_not_lost_after_another_carrier_reserves():
+    op = ae.Operation(ae.operation_key(OLD, "首轮"), "op", ae.BudgetLayer({"requests": 2}))
+    first, second = (ae.admit(ctx, ae.ExecutionPolicy(2, 1, 1)) for ctx in (OLD, NEXT))
+    ledger = op.ledger(first)
+    plan = {"review": ae.NecessaryStep({"requests": 1}, kind="review")}
+    point = ae.ExecutionCheckpoint(first, replace(ledger, budget=ae.plan_budget(ledger.budget, plan).budget))
+    updated = op.record(second, ae.CallRef("other", "owner", "model", B), "reserve",
+                        eligibility=replace(CURRENT, scope=B),
+                        assignment=ae.Assignment.main(second, "main", frozenset())).operation
+    result = ae.continue_work("resume", point, updated, CURRENT, BASIS)
+    assert result.decision.reason == "ledger_conflict" and result.operation == updated
+    assert result.original.ledger.budget.plan == plan
+
+
+@pytest.mark.parametrize("event,reason", [("sent", "saved"), ("unsent", "ledger_conflict")])
+def test_saved_checkpoint_reconciles_sent_but_conflicts_with_unsent(event, reason):
+    point, op = start("reserve")
+    ref = point.ledger.calls["model1"].ref
+    saved = ae.ExecutionRules(point.accepted, point.ledger).receipt(ref, "saved")
+    point = replace(point, ledger=saved.ledger, pending_responses=None)
+    updated = op.record(point.accepted, ref, event).operation
+    result = ae.continue_work("resume", point, updated, CURRENT, BASIS)
+    assert result.decision.reason == reason
+    assert result.original.ledger.calls[ref.call_id].status == "saved"
+    if event == "sent":
+        assert result.decision.action == "verify_response"
+        assert result.operation.total.settled == {"requests": 1}
+        assert result.operation.ledger(point.accepted).calls[ref.call_id].status == "saved"
+    else:
+        assert result.decision.action == "verify" and result.operation == updated
+
+
+def test_newly_saved_response_is_not_hidden_by_old_review_list():
+    point, op = start("sent")
+    ref = point.ledger.calls["model1"].ref
+    updated = op.record(point.accepted, ref, "saved").operation
+    result = ae.continue_work("resume", point, updated, CURRENT, BASIS)
+    assert result.decision.action == "verify_response"
+    reviewed = replace(point, ledger=updated.ledger(point.accepted))
+    assert ae.continue_work("resume", reviewed, updated, CURRENT, BASIS).decision.action == "continue"
+
+
+def test_checkpoint_settles_delegated_receipt_on_the_original_quota():
+    accepted = ae.admit(OLD, ae.ExecutionPolicy(3, 1, 1))
+    op = ae.Operation(ae.operation_key(OLD, "首轮"), "op", ae.BudgetLayer({"requests": 3}))
+    child = ae.Assignment.main(accepted, "main", frozenset()).delegate("child", limits={"requests": 1})
+    ref = ae.CallRef("child-call", "owner", "model", B)
+    op = op.record(accepted, ref, "reserve", assignment=child, eligibility=replace(CURRENT, scope=B)).operation
+    saved = ae.ExecutionRules(accepted, op.ledger(accepted)).receipt(ref, "saved")
+    point = ae.ExecutionCheckpoint(accepted, saved.ledger)
+    result = ae.continue_work("resume", point, op, CURRENT, BASIS)
+    assert result.decision.action == "verify_response"
+    quota = result.operation.quotas[(("task", "first"), child.path)]
+    assert quota.settled["requests"] == 1 and quota.reserved["requests"] == 0
+    assert result.operation.total.settled == {"requests": 1}
+
+
+def test_checkpoint_generated_before_apply_recognizes_later_saved_response():
+    accepted = ae.admit(OLD, ae.ExecutionPolicy(3, 1, 1))
+    op = ae.Operation(ae.operation_key(OLD, "首轮"), "op", ae.BudgetLayer({"requests": 3}))
+    ref = ae.CallRef("call", "owner", "model", B)
+    reserved = ae.record_call(op.ledger(accepted), ref, "reserve", approved=True)
+    point = ae.ExecutionCheckpoint(accepted, reserved.ledger, pending_responses=frozenset())
+    updated = op.apply(accepted, reserved.ledger).record(accepted, ref, "saved").operation
+    result = ae.continue_work("resume", point, updated, CURRENT, BASIS)
+    assert result.decision.action == "verify_response" and result.operation == updated

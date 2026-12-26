@@ -223,3 +223,27 @@ def test_register_and_release_plan_before_a_call_preserves_other_carrier():
     released = op.apply(task, replace(latest, budget=ae.plan_budget(latest.budget, {}).budget))
     assert released.total.reserved == {"requests": 1}
     assert ae.check_budget(released.ledger(turn).budget, {"requests": 1}).reason == "allow"
+
+
+def test_delegated_time_limits_follow_assignment_and_merge_parallel_activity():
+    total = ae.BudgetLayer({"requests": 3, "seconds": 60})
+    op = replace(operation(), total=total)
+    budget = ae.ExecutionBudget({"task": total, "operation": total})
+    task = ae.admit(TASK, ae.ExecutionPolicy(3, 1, 1), budget=budget)
+    main = ae.Assignment.main(task, "main", frozenset())
+    first = main.delegate("first", limits={"seconds": 1})
+    second = main.delegate("second", limits={"seconds": 2})
+    ref = ae.CallRef("one", "batch", "model", SCOPE)
+    op = reserve(op, task, ref, assignment=first).operation.record(task, ref, "success").operation
+    activity = ae.Activity("model", 0, 1)
+    op = op.record_time(task, activity)
+    other = replace(ref, call_id="two")
+    assert reserve(op, task, other, assignment=first).reason == "exhausted"
+    op = reserve(op, task, other, assignment=second).operation
+    with pytest.raises(ValueError):
+        op.record_time(task, ae.Activity("model", 1, 2))
+    op = op.record_time(task, activity, assignment=second)
+    assert op.total.settled["seconds"] == 1
+    assert op.quotas[(("task", "1"), second.path)].settled["seconds"] == 1
+    assert op.record_time(task, activity, assignment=second) == op
+    assert reserve(op, task, replace(ref, call_id="three"), assignment=second).reason == "reserved"
