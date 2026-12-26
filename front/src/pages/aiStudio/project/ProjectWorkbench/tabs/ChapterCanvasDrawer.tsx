@@ -262,7 +262,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
       sessionStorage.removeItem(storageKey)
       if (frame.current) navigate(chapterCanvasLocation(projectId, chapter.id, data.id))
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 422) {
+      if (cause instanceof ApiError && [403, 422].includes(cause.status)) {
         sessionStorage.removeItem(storageKey)
         setPending(null)
       }

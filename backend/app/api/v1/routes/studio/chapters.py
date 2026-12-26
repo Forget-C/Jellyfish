@@ -469,7 +469,7 @@ async def latest_canvas_basis(chapter_id: str, storyboard: bool,
 async def direct_create_canvas(
     chapter_id: str, project_id: str, request_id: UUID, db: AsyncSession = Depends(workbench_db("create", detail=True), scope="function"),
 ) -> ApiResponse[CanvasRead]:
-    """从本章已保存原文直接创建画布，重复请求返回同一画布。"""
+    """直接创建章节画布，允许原文为空，重复请求返回同一画布。"""
     return created_response(await create_chapter_canvas(db, project_id, chapter_id, request_id))
 
 
