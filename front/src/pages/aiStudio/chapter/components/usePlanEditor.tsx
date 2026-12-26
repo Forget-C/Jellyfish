@@ -16,7 +16,8 @@ export function usePlanEditor(chapterId: string, planId: string, draftKey: strin
   const t = useUiText()
   const key = draftKey && draftKey + 'editor'
   const [previous] = useState(() => previousToken(key))
-  const [editToken, setToken] = useState(() => crypto.randomUUID())
+  const [initial] = useState(() => crypto.randomUUID())
+  const [editToken, setToken] = useState(initial)
   const [state, setState] = useState<PlanEditorRead>()
   const [failed, setFailed] = useState(false)
   const [denied, setDenied] = useState(false)
@@ -44,10 +45,8 @@ export function usePlanEditor(chapterId: string, planId: string, draftKey: strin
 
   useEffect(() => {
     if (!saved) return
-    void check({ action: 'open', edit_token: editToken, previous_token: previous })
-    return () => { sequence.current++ }
-    // 仅首次打开或首次创建时申请，后续手动接管使用新的凭据。
-  }, [saved, check, previous]) // eslint-disable-line react-hooks/exhaustive-deps
+    void check({ action: 'open', edit_token: initial, previous_token: previous })
+  }, [saved, check, previous, initial])
 
   useEffect(() => {
     if (!saved || claiming || denied) return
@@ -70,7 +69,7 @@ export function usePlanEditor(chapterId: string, planId: string, draftKey: strin
   }
   const writable = !saved || (!!state?.writable && !failed && !claiming)
   return {
-    writable, editToken, release,
+    writable, editToken, release, paused: !writable && (failed || !!state),
     status: saved && <Space wrap role="status">
       {writable ? t('本窗口正在编辑') : denied ? t('当前无方案编辑权限')
         : failed ? t('无法确认编辑权，已暂停保存') : !state ? t('正在核对编辑权…')

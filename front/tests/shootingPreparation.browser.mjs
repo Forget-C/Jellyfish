@@ -6,6 +6,7 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const takeover = process.argv.includes('--takeover')
 const recovery = process.argv.includes('--recovery')
 const directing = process.argv.includes('--direction')
+const multi = process.argv.includes('--multi')
 const timing = process.argv.includes('--timing')
 for (const failure of takeover || directing || recovery || timing ? [false] : [true, false]) {
   const env = failure
@@ -14,7 +15,7 @@ for (const failure of takeover || directing || recovery || timing ? [false] : [t
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: takeover ? 16913 : recovery ? 16912 : timing ? 16910 : directing ? 16926 : 16807, apiPort: takeover ? 17913 : recovery ? 17912 : timing ? 17910 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -258,7 +259,25 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     await button(other, '已接管').click()
     await other.getByText('本窗口正在编辑').waitFor()
     assert.equal(await value(other, '决定内容').inputValue(), '新窗口暂存')
-    console.log('takeover', first.id, original.revision, (await send(detail)).revision)
+    const independent = (await send(plans)).find(row => row.id !== first.id)
+    const independentUrl = plans + '/' + independent.id
+    const editorUrl = independentUrl + '/editor'
+    const token = crypto.randomUUID()
+    assert.ok((await send(editorUrl, { action: 'open', edit_token: token })).writable)
+    const save = { edit_token: token, name: '另案', basis_version: original.basis_version, revision: independent.revision }
+    const written = await send(independentUrl, save, 'PUT')
+    await delay(31000)
+    const retry = { ...save, name: '过期重试', revision: written.revision }
+    assert.equal((await page.request.put(independentUrl, { data: retry })).status(), 409)
+    assert.equal((await send(editorUrl, { action: 'renew', edit_token: token })).writable, false)
+    const freshToken = crypto.randomUUID()
+    assert.ok((await send(editorUrl, { action: 'open', edit_token: freshToken })).writable)
+    assert.equal((await page.request.put(independentUrl, { data: retry })).status(), 409)
+    assert.equal((await send(independentUrl)).name, '另案')
+    await field(other).fill('续期仍可写')
+    await saved(other)
+    assert.equal((await send(detail)).name, '续期仍可写')
+    console.log('takeover', first.id, original.revision, (await send(detail)).revision, independent.id)
     assert.deepEqual(await tasks(), originalTasks)
     assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
     return
@@ -390,7 +409,6 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   await button(fresh, '夜色版').nth(1).click()
   await fresh.getByRole('dialog', { name: '拍摄准备' }).getByText('灯灭。', { exact: true }).waitFor()
   await check(fresh, '慢速', '', '留白', '动漫')
-  await button(fresh, '接管方案').click()
   await field(fresh).fill('另一套')
   await saved(fresh)
   assert.deepEqual((await send(plans)).map(p => p.name).sort(), ['另一套', '夜色版'].sort())
@@ -439,12 +457,13 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   assert.deepEqual(current.structured_script, before.structured_script)
   assert.deepEqual((await send(path)).structured_script, before.structured_script)
   assert.deepEqual(await send(otherUrl), otherPlan)
+  await button(page, '另一套').click()
+  await page.getByText('本窗口正在编辑').waitFor()
   for (const shooting_order of [['unknown'], [ids[0], ids[0]]]) {
     const data = { edit_token: editToken, name: current.name, revision: current.revision, basis_version: current.basis_version, shooting_order }
     assert.equal((await page.request.put(active, { data })).status(), 422)
   }
   assert.deepEqual(await send(active), current)
-  await button(page, '另一套').click()
   const local = '让观众先听见开关声。必须留白，避免提前露出灯。'
   await button(page, '编辑导演决定').click({ timeout: 3000 })
   const scope = page.getByRole('combobox', { name: '决定范围' })
@@ -641,7 +660,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   await send(controls, { subject: ['default', 'admin'] })
   assert.deepEqual(await send(active), final)
   await button(page, '选择备选 2').click()
-  if (process.argv.includes('--multi')) {
+  if (multi) {
     assert.ok(await scope.isEnabled(), '选好备选后应能切换范围')
     await scope.selectOption(ids[2])
     const custom = '阿旧把钥匙交给阿新，二人同时出画。'
@@ -664,8 +683,9 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     assert.equal((await saved).status(), 200)
     const partial = await send(active)
     assert.deepEqual(partial.direction, { statement, decisions: manualFirst ? { [item]: local, [ids[2]]: custom } : { [item]: second } })
-    await page.goto(listUrl)
+    await page.reload()
     await button(page, partial.name).click()
+    await page.getByText('本窗口正在编辑').waitFor()
     await editor.waitFor({ timeout: 5000 })
     assert.equal(await editor.inputValue(), manualFirst ? second : custom)
     assert.ok(await button(page, '保存并采用').isEnabled(), '不同场的有效候选应可继续采用')
@@ -707,6 +727,15 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   assert.equal((await savedManual).status(), 200)
   const latest = await send(active)
   assert.deepEqual(latest.direction, { statement, decisions: { [item]: manual } })
+  // 已受理任务在两次移交后仍能完成，重放只返回原任务和原用量。
+  const editorUrl = active + '/editor'
+  const currentOwner = await send(editorUrl, { action: 'renew', edit_token: data.edit_token })
+  assert.ok(currentOwner.writable)
+  const taken = await send(editorUrl, { action: 'takeover', expected: currentOwner.version, edit_token: crypto.randomUUID() })
+  assert.ok(taken.writable)
+  await page.getByText(/其他窗口正在编辑/).waitFor({ timeout: 8000 })
+  await button(page, '接管方案').click()
+  await page.getByText('本窗口正在编辑').waitFor()
   await send(controls, { report_mode: 'done' })
   const taskUrl = api + '/api/v1/film/tasks/' + task + '/result'
   await page.getByText(/查看生成核对/).click().catch(async error => {
@@ -729,7 +758,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   const result = await page.getByLabel('新结果').inputValue()
   assert.equal(result, '贴近阿旧，保持环境静默。')
   assert.ok(await button(page, '选择备选 1').isDisabled())
-  const late = { ...data, direction_task_id: task, revision: latest.revision,
+  const late = { ...data, edit_token: editToken, direction_task_id: task, revision: latest.revision,
     direction: { statement, decisions: { [item]: result } } }
   assert.equal((await page.request.put(active, { data: late })).status(), 409)
   await button(page, '保留当前决定').click()

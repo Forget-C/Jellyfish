@@ -83,10 +83,11 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     name.trim() !== (plan?.name ?? defaultName) || !matchesOrder(plan?.shooting_order ?? defaultOrder)
   // 刷新找回的输入先核对，避免打开页面就把本机文字写成正式要求。
   useLayoutEffect(() => {
-    if (outdated || !plan) return
+    if (ownership.paused && changed) setReviewing(true)
+    if (outdated || !plan || !writable) return
     persist(changed ? { revision: plan.revision, name, order: shootingOrder, requirements } : undefined)
     if (!changed) setReviewing(false)
-  }, [outdated, plan, changed, name, shootingOrder, requirements, persist])
+  }, [outdated, plan, changed, name, shootingOrder, requirements, persist, ownership.paused, writable])
   const save = async ({ addition, direction, taskId, arrangement, design, review }: {
     design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
   } = {}) => {
