@@ -167,9 +167,16 @@ def check_budget(
 
 def reserve_budget(
     budget: ExecutionBudget, required: dict[str, int], *, step: str | None = None,
+    active_call: bool = False,
 ) -> BudgetDecision:
-    """全部层级允许时才将整笔需求计入实际占用，移除已开始步骤的计划。"""
-    decision = check_budget(budget, required, step=step)
+    """活跃调用须有正时间余量。并行调用不各自占时，另按载体的实际区间结算。"""
+    needs = required
+    if active_call and any("seconds" in layer.limits for layer in budget.layers.values()):
+        _validate_units(required)
+        planned = budget.plan.get(step)
+        minimum = planned.minimum.get("seconds", 0) if planned else 0
+        needs = required | {"seconds": max(1, minimum, required.get("seconds", 0))}
+    decision = check_budget(budget, needs, step=step)
     if decision.reason != "allow":
         return decision
     updated = {}

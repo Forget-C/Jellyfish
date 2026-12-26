@@ -43,6 +43,7 @@ class CallLedger:
     budget: ExecutionBudget
     calls: dict[str, CallRecord] = field(default_factory=dict)
     rounds: dict[str, Correction] = field(default_factory=dict)
+    active: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -58,7 +59,8 @@ def _save(ledger, budget, record):
     rounds = ledger.rounds
     if "corrections" in record.settled:
         rounds = rounds | {record.correction.diagnosis_id: record.correction}
-    return CallDecision(record.status, CallLedger(budget, ledger.calls | {record.ref.call_id: record}, rounds))
+    calls = ledger.calls | {record.ref.call_id: record}
+    return CallDecision(record.status, replace(ledger, budget=budget, calls=calls, rounds=rounds))
 
 
 def _account(budget, released, charged):
@@ -145,7 +147,7 @@ def _reserve(ledger, ref, approved, tokens, step, correction):
             required["corrections"] = 1
         elif reason != "continue":
             return CallDecision(reason, ledger)
-    decision = reserve_budget(ledger.budget, required, step=step)
+    decision = reserve_budget(ledger.budget, required, step=step, active_call=True)
     if decision.reason != "allow":
         return CallDecision(decision.reason, ledger, decision)
     saved = _save(ledger, decision.budget, CallRecord(ref, required, correction=correction))

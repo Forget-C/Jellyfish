@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field, replace
 
+from .activity import Activity, merge_activity
 from .admission import ExecutionContext, ExecutionDecision
 from .assignment import Assignment
 from .budget import BudgetLayer, ExecutionBudget
@@ -70,6 +71,25 @@ class Operation:
                 local = CallLedger(ExecutionBudget({"task": BudgetLayer(limits)}))
         layers = local.budget.layers | {"operation": self.total}
         return replace(local, budget=replace(local.budget, layers=layers))
+
+    def record_time(self, work: ExecutionDecision, *activities: Activity) -> "Operation":
+        """仅结算本载体新增的活跃时间，不改变已发生的其他消耗。"""
+        ledger = self.ledger(work)
+        active = merge_activity(ledger.active, activities)
+        if active == ledger.active:
+            return self
+        delta = sum(b - a for a, b in active) - sum(b - a for a, b in ledger.active)
+        layers = ledger.budget.layers.copy()
+        for name in ("task", "operation"):
+            layer = layers[name]
+            if "seconds" not in layer.limits:
+                raise ValueError("计时须有任务及操作时间上限")
+            settled = layer.settled | {"seconds": layer.settled.get("seconds", 0) + delta}
+            layers[name] = replace(layer, settled=settled)
+        total = layers.pop("operation")
+        local = replace(ledger, active=active, budget=replace(ledger.budget, layers=layers))
+        carrier = work.context.carrier, work.context.carrier_id
+        return replace(self, total=total, carriers=self.carriers | {carrier: local})
 
     def record(
         self, work: ExecutionDecision, ref: CallRef, event: str, *,
