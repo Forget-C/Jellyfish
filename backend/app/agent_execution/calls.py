@@ -14,6 +14,7 @@ class CallRef:
     call_id: str
     owner: str
     kind: Literal["model", "tool"]
+    scope: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -61,15 +62,20 @@ def _account(budget, released, charged):
     return replace(budget, layers=layers)
 
 
-MODEL_RESULTS = frozenset(("rejected", "failed", "rate_limited", "timeout", "success"))
+MODEL_RESULTS = frozenset(("rejected", "failed", "rate_limited", "timeout", "success", "late", "saved"))
 
 
 def record_call(
     ledger: CallLedger, ref: CallRef, event: str, *, approved: bool = False,
     tokens: TokenRequest | None = None, step: str | None = None,
     usage: TokenUsage | None = None,
+    accepted_risks: tuple[CallRef, ...] = (),
 ) -> CallDecision:
-    """只接受本次尝试的核准，回执只能更新原调用。"""
+    """只接受本次尝试的核准，回执只能更新原调用。
+
+    saved 表示资格有效时完整接收并可靠保存，late 表示失权后才收到的可信事实。
+    unverified 无法核实，保留全部占用。accepted_risks 仅解除指定调用的重复风险。
+    """
     if ref.kind not in ("model", "tool") or not all(
         isinstance(value, str) and value.strip() for value in (ref.call_id, ref.owner)
     ):
@@ -79,13 +85,33 @@ def record_call(
     if event in unmetered or (event == "blocked" and not record):
         return CallDecision("unmetered", ledger)
     if event == "reserve" and not record:
-        return _reserve(ledger, ref, approved, tokens, step)
+        decision = _reserve(ledger, ref, approved, tokens, step)
+        if decision.reason == "reserved" and _duplicate_risk(ledger, ref, accepted_risks):
+            return CallDecision("duplicate_risk", ledger)
+        return decision
     if not record or record.ref != ref:
         return CallDecision("unmatched", ledger)
+    if event == "unverified":
+        return CallDecision("unverified", ledger)
     decision = _receipt(ledger, record, event)
     if usage is None or event not in MODEL_RESULTS or decision.reason == "conflict":
         return decision
     return _usage(decision, ref, usage)
+
+
+def _duplicate_risk(ledger, ref, accepted):
+    """按业务给出的重复风险范围核对。未标范围时不能推断与已标范围独立。"""
+    if ref.kind != "model":
+        return False
+    for record in ledger.calls.values():
+        old = record.ref
+        if old.kind != "model" or record.status not in ("unknown", "sent", "partial"):
+            continue
+        if old.scope and ref.scope and old.scope.isdisjoint(ref.scope):
+            continue
+        if not old.scope or not ref.scope or old not in accepted:
+            return True
+    return False
 
 
 def _reserve(ledger, ref, approved, tokens, step):
@@ -129,7 +155,7 @@ def _usage(decision, ref, usage):
 def _receipt(ledger, record, event):
     if event == record.status or event == "reserve" or (event == "sent" and "requests" in record.settled):
         return CallDecision("duplicate", ledger)
-    if record.status == "sent" and event in MODEL_RESULTS:
+    if record.status in ("sent", "partial") and event in MODEL_RESULTS | {"partial"}:
         return _save(ledger, ledger.budget, replace(record, status=event))
     if record.status not in ("reserved", "unknown"):
         return CallDecision("conflict", ledger)
@@ -143,7 +169,7 @@ def _settle(ledger, record, event):
     if event == "unsent" or (event == "blocked" and ref.kind == "tool"):
         budget = _account(ledger.budget, record.reserved, {})
         return _save(ledger, budget, replace(record, reserved={}, status=event))
-    confirmed = MODEL_RESULTS | {"sent"} if ref.kind == "model" else {"executed"}
+    confirmed = MODEL_RESULTS | {"sent", "partial"} if ref.kind == "model" else {"executed"}
     if event in confirmed:
         charged = {"requests" if ref.kind == "model" else "tools": 1}
         budget = _account(ledger.budget, charged, charged)
