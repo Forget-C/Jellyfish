@@ -992,6 +992,8 @@ async def answer_turn(db, session_id, turn_id, body, *, on_accepted, conversatio
         ExperimentSessionEvent.kind == 'question.answered',
         ExperimentSessionEvent.payload['question_id'].as_string() == body.question_id,
     ))
+    # 等待会话或文件锁时原成员可能已失权，提交选择和查回回执都要复核。
+    await verify_member(db.access)
     if not changed:
         await db.commit()
         on_accepted(cursor - 1)
