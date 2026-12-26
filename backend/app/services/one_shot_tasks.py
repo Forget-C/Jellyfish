@@ -152,7 +152,7 @@ async def create_one_shot_task(
                 await _check_pending_source(db, previous, payload, accepted)
             prior_request = previous.input_snapshot.get('agent_request') or {}
             # 技术重试复用原建议。显式改写仍由下方的完整依据比较拒绝。
-            if followup['intent'] == 'retry' and 'suggestion' not in payload:
+            if followup['intent'] == 'retry' and 'suggestion' not in request_payload:
                 if advice := previous.input_snapshot['agent_input'].get('suggestion'):
                     payload['suggestion'] = advice
             same_basis = (previous.input_snapshot['agent_input'] == payload
@@ -174,6 +174,11 @@ async def create_one_shot_task(
                     raise HTTPException(409, '请核对变更后的分析依据')
                 snapshot['source_revision_from'] = previous.id
             elif followup['intent'] == 'retry':
+                if target_type == 'chapter_draft_analysis' and any(
+                    previous.input_snapshot.get(key) != snapshot.get(key)
+                    for key in ('draft_basis_version', 'last_restoration')
+                ):
+                    raise HTTPException(409, '草稿对应的正式章节已变化，请重新确认')
                 if not task_service.retryable_analysis(previous, snapshot) or not same_basis:
                     raise HTTPException(409, '原任务状态或分析依据不适用，请重新确认')
                 retry_of_task_id = previous.id

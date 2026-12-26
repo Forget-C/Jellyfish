@@ -19,7 +19,7 @@ def test_answer(action):
 
 def exercise(action, *, race=None):
     assert not (BACKEND / '.env').exists()
-    options = {'JELLYFISH_SOURCE_AGENT': '1'}
+    options = {}
     args = dict(excerpt='林渡', question='此处指谁？', dependency='participant')
     call = dict(type='function', id='ask', function=dict(name='ask_creator', arguments=json.dumps(args)))
     if action == 'exhausted':
@@ -107,7 +107,12 @@ def exercise(action, *, race=None):
             cancelled = client.post(task + '/cancel', json=dict(reason='撤回授权')).raise_for_status()
             assert cancelled.json()['data']['effective_immediately']
             wait_for(worker, lambda: get(task + '/status')['status'] == 'cancelled')
-            assert get(task + '/status')['status'] == 'cancelled'
+            terminal = get(task + '/result')
+            assert terminal['status'] == 'cancelled'
+            assert 'pending' not in terminal['result']
+            assert terminal['result']['verified'] == waiting['verified']
+            assert terminal['result']['budget']['stop_reason'] == '撤回授权'
+            assert get(CHAPTER)['understanding'] == before['understanding']
             assert submit(interactive=True, followup=dict(task_id=task_id, intent='retry')).status_code == 409
             reject_old_answer()
             assert len(receipts) == count

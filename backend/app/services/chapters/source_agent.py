@@ -229,6 +229,10 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                                'refuse': '拒答', 'defer': '暂缓'}
                     return dict(action=decision['action'], answer=decision['answer'],
                                 meaning=meaning[decision['action']], events=item['events'])
+            # 没有下一轮时，工具准入会提前拒绝读取。先保留独立核验的事件。
+            view = llm.budget.report()
+            if item.get('events') and any(not view[layer]['remaining']['requests'] for layer in ('task', 'operation')):
+                raise StopCorrection('无剩余请求读取人工答复')
             llm.tool()
             if not item.get('events'):
                 if item not in llm.budget.questions:
