@@ -1,10 +1,13 @@
+import { readResourceImages } from '../resourceImages'
+import { personDraftScope } from './personDraft'
+import { readWorkDraft, removeWorkDraft, workDraftKeys, writeWorkDraft } from '../../../../store/workDraft'
 import { LookSource } from './LookSource'
 import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Alert, message, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
-import { ApiError, StudioCharacterLooksService, type LookAngleCorrection, type LookImageRead, type CastingDifference, type DeriveLook, type AssetViewAngle, type LookEditValues, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
+import { ApiError, StudioFilesService, StudioCharacterLooksService, type LookAngleCorrection, type LookImageRead, type CastingDifference, type DeriveLook, type AssetViewAngle, type LookEditValues, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
 import { ResourceComparison } from '../../../../components/ResourceComparison'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
@@ -117,11 +120,39 @@ function LookAngleEditor({ image, images, disabled, onConfirm }: {
   </>
 }
 
+type LookDraft = {
+  draftKey: string
+  updated: number
+  preparation?: { name: string; request_id: string }
+  changes: LookEditValues
+  original: LookEditValues
+}
+
+function lookFields(look: CharacterLookRead): LookEditValues {
+  return { name: look.name, references: look.references,
+    ...Object.fromEntries(notes.map(([key]) => [key, look[key]])) }
+}
+
+/** 核实原成员和原件，不用新主图代替旧选择。 */
+async function verifyReferences(references: LookEditValues['references']) {
+  for (const ref of references ?? []) {
+    if (ref.source_image_id) {
+      if (!ref.source_kind || !ref.source_id) throw new Error()
+      const images = await readResourceImages(ref.source_kind, ref.source_id)
+      if (!images.some(image => image.id === ref.source_image_id && image.file_id === ref.file_id
+        && (!ref.view_angle || image.view_angle === ref.view_angle))) throw new Error()
+    }
+    await StudioFilesService.downloadFileApiApiV1StudioFilesFileIdDownloadGet({ fileId: ref.file_id, range: 'bytes=0-0' })
+  }
+}
+
 /** 定妆照单独提交，上传中的文件不进入正式套别。 */
-export function CharacterLooks({ panel, onOpen, profileLook, projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
+export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profileLook, projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
   panel: HTMLElement | null
   onOpen: () => void
-  profileLook?: CharacterLookRead
+  profileLook?: Pick<CharacterLookRead, 'id' | 'character_id'>
+  onCommitted: (label: string) => void
+  onSelection: (id: string) => void
   open: boolean
   onClose: () => void
   onState: (state: { dirty: boolean; busy: boolean }) => void
@@ -148,6 +179,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
   useEffect(() => {
     if (profileLook?.character_id === characterId) setSelectedId(profileLook.id)
   }, [profileLook, characterId])
+  useLayoutEffect(() => onSelection(selectedId), [onSelection, selectedId])
   const locating = !!requested && selectedId === requested
   const selected = looks?.find(item => item.id === selectedId)
   const targetImage = locating && selected?.images.find(image =>
@@ -225,7 +257,78 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       const value = draft[field]?.trim() || null
       if (value !== selected[field]) requestBody[field] = value
     }
-    if (draft.references && draft.references !== selected.references) requestBody.references = draft.references
+    if (draft.references && JSON.stringify(draft.references) !== JSON.stringify(selected.references ?? [])) requestBody.references = draft.references
+  }
+  const [scope, setScope] = useState('')
+  const [entries, setEntries] = useState<LookDraft[]>([])
+  const active = useRef('')
+  const restoredBase = useRef<LookEditValues>()
+  useEffect(() => {
+    setScope('')
+    setEntries([])
+    if (!open || !projectId) return
+    let current = true
+    personDraftScope('look', projectId, characterId).then(prefix => {
+      if (!current) return
+      setEntries(workDraftKeys(prefix).map(readWorkDraft).filter(Boolean))
+      setScope(prefix)
+    }).catch(() => { if (current) setError(t('暂时无法核实本机草稿，重新打开后可重试')) })
+    return () => { current = false }
+  }, [open, projectId, characterId, t])
+  const prefix = scope && selected && scope + selected.id + ':'
+  // 只记录待修改字段及其原值。卸载时保留，主动放弃或保存后清除。
+  const changes = JSON.stringify(requestBody)
+  useLayoutEffect(() => {
+    try {
+      if (preparation?.name.trim() && scope) {
+        active.current ||= scope + 'new:' + preparation.request_id
+        writeWorkDraft(active.current, { preparation, updated: Date.now() })
+      } else if (!draft || changes === '{}') {
+        if (active.current) removeWorkDraft(active.current)
+        active.current = ''
+        restoredBase.current = undefined
+      } else if (prefix && selected) {
+        active.current ||= prefix + crypto.randomUUID()
+        const original = Object.fromEntries(Object.keys(JSON.parse(changes)).map(key => [
+          key, restoredBase.current && key in restoredBase.current
+            ? restoredBase.current[key as keyof LookEditValues] : selected[key as keyof LookEditValues],
+        ]))
+        writeWorkDraft(active.current, { original, changes: JSON.parse(changes), updated: Date.now() })
+      }
+    } catch { setError(t('无法暂存到本机，请及时保存')) }
+  }, [draft, preparation, scope, changes, selected, prefix, t])
+  const restore = async (entry: LookDraft) => {
+    if (saving || editor || !scope || !entry.draftKey.startsWith(scope)) return
+    setSaving(true)
+    try {
+      const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId, includePending: true })
+      if (!data || !projectId || await personDraftScope('look', projectId, characterId) !== scope) throw new Error()
+      const saved: LookDraft = readWorkDraft(entry.draftKey)
+      if (!saved || saved.updated !== entry.updated) throw new Error()
+      if (saved.preparation && entry.draftKey === scope + 'new:' + saved.preparation.request_id) {
+        setEntries(previous => previous.filter(item => item !== entry))
+        active.current = saved.draftKey
+        setPreparation(saved.preparation)
+        setError('')
+        return
+      }
+      const latest = data.find(row => row.id === selected?.id && row.character_id === characterId)
+      if (!latest || !prefix || !entry.draftKey.startsWith(prefix)) throw new Error()
+      await verifyReferences(saved.changes.references ?? latest.references)
+      const disputed = Object.keys(saved.changes).some(key => {
+        const field = key as keyof LookEditValues
+        const value = JSON.stringify(latest[field])
+        return value !== JSON.stringify(saved.original[field]) && value !== JSON.stringify(saved.changes[field])
+      })
+      setLooks(data ?? [])
+      setConflict(disputed ? latest : undefined)
+      setEntries(previous => previous.filter(item => item !== entry))
+      active.current = saved.draftKey
+      restoredBase.current = saved.original
+      setDraft({ ...lookFields(latest), ...saved.changes })
+      setError('')
+    } catch { setError(t('暂时无法恢复本机草稿，请重新打开核实')) }
+    finally { setSaving(false) }
   }
   const canDerive = !!derivation?.name.trim() && !!(derivation.images.length || derivation.remake_actor_id) && !selectionDisabled
   const editingPurpose = borrow?.choice && borrow.choice.image_id === borrow.replacing?.image_id
@@ -271,6 +374,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       setLooks(previous => previous?.map(item => item.id === data.id ? data : item))
       setConflict(undefined)
       // 保存期间可继续打字。只把提交后改过的文字叠到回执上，避免带回未编辑的旧字段。
+      onCommitted(t('编辑定妆照'))
       const latest = latestDraft.current
       if (latest && latest !== draft) {
         const next: LookEditValues = {
@@ -314,6 +418,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
     try {
       const { data } = await StudioCharacterLooksService.prepareCharacterLook({ characterId, requestBody: preparation })
       if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      onCommitted(t('新建定妆照'))
       setSelectedId(data.id)
       setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
       leave()
@@ -352,6 +457,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
         characterId, lookId: selected.id, requestBody: derivation,
       })
       if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      onCommitted(t('新建定妆照'))
       if (data.character_id !== characterId) {
         leave(selected.id)
         void message.success(t('新套已保存到目标角色'))
@@ -447,6 +553,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
         ? await StudioCharacterLooksService.selectCharacterLookImage({ ...member, choice })
         : await StudioCharacterLooksService.correctCharacterLookAngle({ ...member, requestBody: choice })
       if (!data) throw new Error(t('结果不明，请用原请求重试'))
+      if (choice === 'primary') onCommitted(t('定妆照主图'))
       setLooks(previous => previous?.map(item => item.id === data.id ? data : item))
     } catch (e) {
       setError(apiErrorMessage(e))
@@ -530,9 +637,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
         <Button type="primary" loading={saving} form={upload.id} htmlType="submit">{t('保存定妆照')}</Button>
       </Space> : <Space key="browse" wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t("返回档案照")}</Button>
-        {!!selected?.images.length && <Button disabled={saving} onClick={() => setDraft({ name: selected.name, references: selected.references,
-          ...Object.fromEntries(notes.map(([key]) => [key, selected[key]])),
-        })}>{t('编辑定妆照')}</Button>}
+        {!!selected?.images.length && <Button disabled={saving} onClick={() => setDraft(lookFields(selected))}>{t('编辑定妆照')}</Button>}
         {!!selected?.images.length && <Button disabled={saving || selectionDisabled} onClick={() => {
           setError('')
           const { tasks: _tasks, derived_from: _origin, ...expected_source } = selected
@@ -560,6 +665,9 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       </Space>}>
       {missing && <Alert type="warning" message={t('未找到指定图片，请重新核对用途')} />}
       {!derivation && !borrow && !upload && !preparation && switcher}
+      {!editor && scope && entries.filter(item => item.preparation || prefix && item.draftKey.startsWith(prefix)).map(item =>
+        <Button key={item.draftKey} disabled={saving} onClick={() => void restore(item)}
+          title={new Date(item.updated).toLocaleString()}>{t(item.preparation ? '恢复新套草稿' : '恢复套内草稿')}</Button>)}
       {conflict && draft && <Alert type="warning" message={t('定妆照已变化，请核对后重试。')} description={<div className="break-all">
         <div>{t('套名')} · {conflict.name}</div>
         {notes.map(([key, title]) => <div key={key}>{t(title)} · {conflict[key] || '—'}</div>)}
@@ -584,6 +692,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
         </label>)}
       </Space> : upload ? <LookUploadForm projectId={projectId} characterId={characterId} views={views} target={upload.target}
         key={upload.id} formId={upload.id} saveRef={submitUpload} onDirty={setUploadDirty} saving={saving} setSaving={setSaving} onSaved={data => {
+          onCommitted(t(upload.target ? '追加图片' : '新建定妆照'))
           setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
           setSelectedId(data.id)
           setUploadDirty(false)

@@ -1,3 +1,4 @@
+import { useLookSettings } from './useLookSettings'
 import { ActorLibraryReview, type ActorReviewEntry } from './ActorLibraryReview'
 import { ActorCopyPhotos, ActorCopyReview, useActorCopyReview } from './ActorCopyReview'
 import { ActorRelation } from './ActorRelation'
@@ -244,8 +245,9 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [generating, setGenerating] = useState(false)
   const generationLock = useRef(false)
   const [savedActions, setSavedActions] = useState<string[]>([])
+  const rememberSave = (action: string) => setSavedActions(current => current.includes(action) ? current : [...current, action])
   const recordSave = (action: string) => {
-    setSavedActions(current => current.includes(action) ? current : [...current, action])
+    rememberSave(action)
     void message.success(uiText("{{action}}已保存", { action }))
   }
   const savedResource = useRef<Resource>()
@@ -332,6 +334,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   }
   const dirty = creatingWithActor || openingDetails && !resource?.details_editable || !!baseline && serialized !== baseline
 
+  const [lookId, setLookId] = useState('')
   const [draftScope, setDraftScope] = useState('')
   const [recoverable, setRecoverable] = useState<PersonDraft[]>([])
   const [conflicts, setConflicts] = useState<Fields>({})
@@ -396,9 +399,9 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     if (!Object.keys(diff.changes).length && !creatingWithActor && !openingUnsaved && !diff.reselect) { clearDraft(); return }
     activeDraft.current ||= draftScope + draftId.current
     try {
-      writeWorkDraft(activeDraft.current, { ...diff, actorId: creatingWithActor ? draftActor : null, opening: openingUnsaved, updated: Date.now() })
+      writeWorkDraft(activeDraft.current, { ...diff, lookId, actorId: creatingWithActor ? draftActor : null, opening: openingUnsaved, updated: Date.now() })
     } catch { void message.warning(uiText('无法暂存到本机，请及时保存')) }
-  }, [open, baseline, comparison, conflicts, clearDraft, serialized, draftScope, loadFailed, dirty, creatingWithActor, draftActor, openingUnsaved, uiText])
+  }, [open, baseline, comparison, conflicts, clearDraft, serialized, lookId, draftScope, loadFailed, dirty, creatingWithActor, draftActor, openingUnsaved, uiText])
 
   const recover = async (entry: PersonDraft) => {
     if (busy || lock.current || dirty) return
@@ -434,6 +437,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         draftId.current = draft.draftKey.slice(scope.length) as ReturnType<typeof crypto.randomUUID>
         setDraftActor(actorId)
       }
+      if (kind === 'character' && latest && draft.lookId) setProfileLook({ id: draft.lookId, character_id: latest.id })
       setOpeningDetails(draft.opening)
       reconcile(latest, draft)
       if (latest && kind === 'actor') void reloadImages(latest.id)
@@ -455,6 +459,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     const epoch = ++loadEpoch.current
     const { seed, defaultVisualStyle, getDefaultStyle } = initialOptions.current
     setBusy(true); lock.current = true; setLoadFailed(false); setFollowupPending(false)
+    setProfileLook(undefined)
+    setLookId('')
     draftId.current = crypto.randomUUID()
     activeDraft.current = ''
     setDraftScope('')
@@ -619,7 +625,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [locationParams] = useSearchParams()
   const requestedLook = kind === 'character' && fullDetail && locationParams.has('file') ? locationParams.get('look') : null
   const [lookPanel, setLookPanel] = useState<HTMLDivElement | null>(null)
-  const [profileLook, setProfileLook] = useState<CharacterLookRead>()
+  const [profileLook, setProfileLook] = useState<Pick<CharacterLookRead, 'id' | 'character_id'>>()
   const [looksOpen, setLooksOpen] = useState(false)
   useEffect(() => {
     if (open && requestedLook && resource?.id === assetId) setLooksOpen(true)
@@ -729,6 +735,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     const timer = window.setInterval(() => void poll(), 2000)
     return () => { active = false; window.clearInterval(timer) }
   }, [open, activeTaskKey, reloadImages, loadCandidates])
+  const editSource = generationLook && editingGeneration.mode === 'edit' && editingImage && 'look_id' in editingImage
+    ? editingImage : undefined
+  const lookSettings = useLookSettings(draftScope, resource?.project_id ?? undefined,
+    open && (page === 'generation' || page === 'references') ? generationLook : undefined, batchActor, editSource,
+    { config: editingGeneration, appearance, roleNote, lookNote, angles: editingAngles, model: selectedModel }, setError)
   const generate = async (requested?: Angle[], config = generation) => {
     if (needsDecision || missingProfile || generationLock.current || analysisBusy || kind === 'actor' || (kind === 'character' && !generationLook)) return
     generationLock.current = true; setGenerating(true); setError('')
@@ -757,6 +768,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
               characterId: target.id, lookId: generationLook.id, requestBody: { ...input, request_id },
             })
             if (!data) throw new Error(uiText('任务未受理'))
+            rememberSave(uiText('定妆照生成任务'))
             acceptedAngles.current.add(view_angle)
             lookReceipts.current.delete(key)
           } catch (cause) {
@@ -768,6 +780,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           setEditingAngles(failed)
           setError(uiText('设定已保存，生成提交失败，可重试') + ' · ' + errors.join(' / '))
         } else {
+          lookSettings.clear()
           setPage('editor')
           setLooksOpen(true)
         }
@@ -1190,10 +1203,21 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           if (pickerReturn === 'generation') setEditingGeneration(value => ({ ...value, references: next })); else setReferences(next)
           setPage(pickerReturn)
         }} />
-  const editSource = generationLook && editingGeneration.mode === 'edit' && editingImage && 'look_id' in editingImage
-    ? editingImage : undefined
   const generationPanel = <div className="resource-editor-fields asset-generation-fields">
         {fullDetail && kind === 'character' && <strong className="break-all">{name} · {generationLook ? uiText("定妆照") + ' · ' + generationLook.name : uiText("档案照")}</strong>}
+        {lookSettings.entries.map(entry => <Alert key={entry.draftKey} type="info"
+          message={uiText('恢复文字、模型和角度，图片请按当前资料核对。')}
+          description={new Date(entry.updated).toLocaleString()}
+          action={<Button disabled={generating} onClick={async () => {
+            const saved = await lookSettings.restore(entry)
+            if (!saved) return
+            setEditingGeneration(current => ({ ...current, ...saved.config }))
+            setRoleNote(saved.roleNote)
+            setLookNote(saved.lookNote)
+            setAppearance(saved.appearance)
+            if (!editSource) setEditingAngles(saved.angles)
+            if (imageModels.some(item => item.id === saved.model)) setSelectedModel(saved.model)
+          }}>{uiText('恢复生成设置')}</Button>} />)}
         {editSource &&
           <div><Image width={90} src={buildFileDownloadUrl(editSource.file_id)} /> <span>{angleLabel(editSource.view_angle)}</span>
             <Tag>{editSource.actual_actor ? uiText('实际演员 · {{name}}', { name: editSource.actual_actor.name }) : uiText('实际演员未记录')}</Tag>
@@ -1391,7 +1415,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       {creatingWithActor && <Alert type="info" message={uiText("演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。")} />}
     </>}
     {resource?.project_id && (!assetId || resource.id === assetId) && (
-      <DefaultActor characterDescription={description} characterStyle={[visualStyle, style].filter(Boolean).join(' · ')} onLookCreated={setProfileLook} onManage={manageActor} key={resource.id + refreshVersion} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
+      <DefaultActor characterDescription={description} characterStyle={[visualStyle, style].filter(Boolean).join(' · ')} onLookCreated={look => { setProfileLook(look); rememberSave(uiText('档案照建套')) }} onManage={manageActor} key={resource.id + refreshVersion} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
       renderActorEditor={(select, closeActor) => <ResourceEditorDrawer open drawer forCasting kind="actor" projectId={resource.project_id!}
         onSaved={actor => { recordSave(uiText("项目演员")); select({ id: actor.id, name: actor.name }); closeActor() }} onClose={closeActor} />}
       disabled={controlsBusy} onConfirmed={() => recordSave(uiText("选角"))} onSaved={actorId => {
@@ -1589,12 +1613,15 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     {fullDetail && <Modal title={uiText("智能检测")} forceRender open={analysisOpen} onCancel={() => setAnalysisOpen(false)} footer={<Button aria-label={uiText("完成")} onClick={() => setAnalysisOpen(false)}>{uiText("完成")}</Button>}>{analysis}</Modal>}
     {fullDetail && <AssetGenerationDialog label={labels[kind]} referencePurpose={purpose} referenceUploading={referenceUploading || referencePreview || (savingReference && busy)} references={page === 'references'} editing={editingGeneration.mode === 'edit'} open={page === 'generation' || page === 'references'} generating={generating} dirty={dirty}
       disabled={needsDecision || missingProfile || profileBusy || (!!generationLook && !editingAngles.length) || (showPreview && (previewBusy || !!previewError)) || (imageBased && !editingGeneration.references?.some(reference => !['costume', 'prop', 'style'].includes(reference.role))) || busy || analysisBusy || loadFailed || !selectedModel || !imageModels.some(model => model.id === selectedModel) || !!activeTasks.length}
-      error={generationLook ? error : error && uiText("生成提交失败，请核对详情后重试")} onCancel={() => setPage(page === 'references' ? pickerReturn : 'editor')} onGenerate={() => { void generate(editingAngles, generationInputs) }}>
+      error={generationLook ? error : error && uiText("生成提交失败，请核对详情后重试")} onCancel={() => {
+        if (page === 'generation') lookSettings.clear()
+        setPage(page === 'references' ? pickerReturn : 'editor')
+      }} onGenerate={() => { void generate(editingAngles, generationInputs) }}>
       {error && <Alert type="error" message={error} />}{page === 'references' ? referencePicker : generationPanel}
       {Object.entries(tasks).filter(([, task]) => task?.status === 'failed').map(([angle, task]) => <Alert key={angle} type="error" message={`${angleLabel(angle)}：${task?.error}`} />)}
     </AssetGenerationDialog>}
     {open && kind === 'character' && (assetId || resource) && <CharacterLooks
-      panel={lookPanel} onOpen={() => setLooksOpen(true)} profileLook={profileLook} onGenerate={openGeneration}
+      panel={lookPanel} onCommitted={rememberSave} onSelection={setLookId} onOpen={() => setLooksOpen(true)} profileLook={profileLook} onGenerate={openGeneration}
       generationDisabled={page === 'publish' || openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length}
       key={assetId ?? resource!.id} characterId={assetId ?? resource!.id}
       projectId={resource?.project_id ?? undefined} characterName={resource?.name} views={views}
