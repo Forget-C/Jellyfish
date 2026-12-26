@@ -34,7 +34,7 @@ async function checkOutline(scenario) {
   const summary = first + '。'
   const { api, studio, origin, device, browser, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-outline-', port: 25616, apiPort: 28616,
-    env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+    env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_CONTEXT: '1',
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
       ...(detailed && { CANVAS_BROWSER_REFERENCES: JSON.stringify([{ excerpt: '陌生人', occurrence: 1, role: '主体',

@@ -27,7 +27,7 @@ const parts = lines.map((excerpt, i) => ({
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-recipient-', port: 16734, apiPort: 17734,
   env: { ...(process.env.CANVAS_BROWSER_DATABASE_URL && { CHAPTER_IDENTITY_TEST: '1' }),
-    JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+    CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: lines.map(excerpt => ({ excerpt, category: '剧情正文' })) }),
     CANVAS_BROWSER_REWRITE: JSON.stringify({ '': { changes: [

@@ -10,7 +10,7 @@ const references = [1, 2].map(occurrence => ({
 const variants = { 写废稿: '林渡离开。', 写车间: raw.replace('3.5', '10') }
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's07-creation-', port: 16745, apiPort: 17745,
-  env: { CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ idea: { variants } }), CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1',
+  env: { CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ idea: { variants } }), CANVAS_TEST_EMPTY_PROJECT: '1',
     CANVAS_BROWSER_REWRITE: JSON.stringify({ '': { changes: [{ index: 0, text: '林渡转过身来。' }] } }),
     CANVAS_BROWSER_SEMANTIC: JSON.stringify({ targeted: [{ index: 0, finding: '等价转述' }] }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }), CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },

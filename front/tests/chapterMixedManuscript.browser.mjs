@@ -43,7 +43,7 @@ const outside = repair === 'outside' || repair === 'long'
 const candidate = outside ? legal.replace('在吗', repair === 'long' ? '开门' + '风吹过。'.repeat(450) : '开门') : legal
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-mixed-', port, apiPort: port + 1000,
-  env: { CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
+  env: { CANVAS_TEST_EMPTY_PROJECT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
     ...(repair && { CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({
       check: { has_issues: true, issues: [{ excerpt, issue_type: 'fact', classification: 'ambiguity',
         description: '第二声询问不清楚', suggestion: '明确询问屋里是否有人' }] },

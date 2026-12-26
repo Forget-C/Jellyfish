@@ -42,7 +42,7 @@ for (const i of [0, 4, 5, 7, 9]) {
 }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-deliveries-', port: 15320, apiPort: 18320,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events: events.slice(0, 9) }),
     CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events }) },

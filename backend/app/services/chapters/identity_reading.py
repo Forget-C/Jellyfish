@@ -637,11 +637,7 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
     @tool(args_schema=SearchArgs)
     def search_source(query: str = '', reference: str = '', offset: int = 0) -> dict:
         """按 query 查授权原文或按 reference 回读。"""
-        if llm.budget.source_agent:
-            result = llm.search(evidence, query, reference, offset)
-        else:
-            llm.tool()
-            result = evidence.query(query, reference, offset)
+        result = llm.search(evidence, query, reference, offset)
         if method == 'chapter-outline' and (matches := result.get('matches')):
             # 仅命中本章原句时附上有效的全章解释与本处解释。
             notes = [note for note in inputs.explanations if note.get('start') is None or any(
@@ -686,7 +682,7 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
                 if watch.observe([(method,)], 'search_source', results[0]):
                     raise DirectingOutputError('补查无进展，请核对原文依据后再继续')
         prompt = batch_prompt(system) if clues and len(active) == 1 else system
-        if method == 'story-facts' and llm.budget.source_agent:
+        if method == 'story-facts':
             protect = submissions.plan_collection(llm.budget) if submissions else False
             if not llm.budget.recovering:
                 kind = 'review' if ownership_review else 'target' if len(request.messages) > 1 else 'independent'

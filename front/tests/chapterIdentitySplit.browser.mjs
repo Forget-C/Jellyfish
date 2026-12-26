@@ -20,7 +20,7 @@ const mentions = [2, 3].map(unit => ({ unit, excerpt: '林先生', kind: '姓名
 ] }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-split-', port: 15135, apiPort: 18135,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions), CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {

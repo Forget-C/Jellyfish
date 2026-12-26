@@ -33,7 +33,7 @@ const relations = [
 const summary = '林渡在甲厂两度担任顾问，1月4日离职，7日复任，9日再次离职。'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-periods-', port: sourceRace ? 35953 : withdrawal ? 35832 : 31615, apiPort: sourceRace ? 38953 : withdrawal ? 38832 : 32615,
-  env: { CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
+  env: { CANVAS_TEST_EMPTY_PROJECT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: lines.map(excerpt => ({ excerpt, category: '剧情正文' })) }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events: [], relations }),

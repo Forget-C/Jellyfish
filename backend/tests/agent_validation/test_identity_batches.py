@@ -30,7 +30,7 @@ def test_reconcile(same, profile):
         answers[2] = dict(groups=[dict(members=[1, 2, 3], primary=3, reason='疑似同一人')],
                           comparisons=[dict(left=2, right=3, unit=2, excerpt='林渡', reason='身份揭示', basis='明示同一'),
                                        dict(left=1, right=3, unit=2, excerpt='林渡并非黑衣人', reason='场记', basis='明确不同')])
-    with workload(iter((json.dumps(a), 'stop') for a in answers), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter((json.dumps(a), 'stop') for a in answers), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -95,7 +95,7 @@ def check_batch_gap(failure, *, mysql=False, handler=provider):
         answers[0] = (json.dumps(dict(identities=[], empty=[dict(unit=1, excerpt='黑衣人', reason='无对象')],
                                       comparisons=[dict(left=1, right=2, unit=1, excerpt='黑衣人',
                                                         basis='同名', reason='没有对应身份')])), 'stop')
-    with workload(iter(answers), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(answers), worker_env={},
                   provider_handler=handler, mysql=mysql) as (client, database, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

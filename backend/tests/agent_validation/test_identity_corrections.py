@@ -27,7 +27,7 @@ def test_identity_rounds(rounds):
     if rounds == 2:
         further = dict(doubt, left=2, right=3, excerpt='医生接诊', reason='是否同一人')
         replies[1:] = [dict(comparisons=[first], recheck=[further]), dict(comparisons=[last])]
-    with workload(iter((json.dumps(a), 'stop') for a in replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter((json.dumps(a), 'stop') for a in replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -94,9 +94,9 @@ def test_stage_end(mode):
 def check_stage_end(mode, *, mysql=False, handler=provider):
     assert not (BACKEND / '.env').exists()
     raw, replies = correction_sample(mode)
-    env = {'JELLYFISH_SOURCE_AGENT': '1'}
+    env = {}
     if mode == 'extend':
-        env['JELLYFISH_SOURCE_LIMITS'] = '{"task":{"requests":2}}'
+        env['tighten'] = '{"task":{"requests":2}}'
     with workload(iter(replies), worker_env=env,
                   provider_handler=handler, mysql=mysql) as (client, _, receipts, launch):
         def read():
@@ -174,7 +174,7 @@ def test_identity_early_stop(mode, reason):
     doubt = dict(unit=1, left=1, right=2, excerpt='黑衣人', reason='是否同一人')
     first = dict(doubt, unit=2, excerpt='黑衣人就是林渡', basis='明示同一')
     initial = dict(identities=people, recheck=[doubt])
-    env = {'JELLYFISH_SOURCE_AGENT': '1'}
+    env = {}
     manual = []
     replies = [initial]
     if mode in ('repeat', 'cycle'):
@@ -200,7 +200,7 @@ def test_identity_early_stop(mode, reason):
         replies.append(dict(comparisons=[dict(first, unit=3, right=3, excerpt='林渡就是护士'),
                                          dict(first, unit=4, left=3, excerpt='护士就是黑衣人')]))
     if mode == 'budget':
-        env['JELLYFISH_SOURCE_LIMITS'] = '{"operation":{"requests":1}}'
+        env['tighten'] = '{"operation":{"requests":1}}'
     with workload(iter((json.dumps(r), 'stop') for r in replies), worker_env=env,
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
@@ -249,7 +249,7 @@ def test_identity_correction_interrupted(mode):
                      arguments=json.dumps(dict(query='林渡'))))]
 
     replies = [(json.dumps(dict(identities=people, recheck=[doubt])), 'stop'), (hold, 'tool_calls')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']

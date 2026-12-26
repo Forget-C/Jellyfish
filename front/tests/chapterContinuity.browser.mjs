@@ -46,7 +46,7 @@ const cases = { 错误结果: misplaced, 错误因果: invalid, 共同条件: ca
 const plans = Object.fromEntries(Object.values(cases).map(rows => [source(rows), { parts: rows }]))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-continuity-', port: 16725, apiPort: 17725,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_SEMANTIC: JSON.stringify({ targeted: [{ index: 0, finding: '否定或条件变化' }] }),
     CANVAS_BROWSER_NOVEL: JSON.stringify(plans),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },

@@ -34,7 +34,7 @@ def check_resume_facts(interrupt, *, mysql=False, request_limit=3):
         (call('search_source', query='门开'), 'tool_calls'),
         (json.dumps(dict(events=[event('门开')], no_additions=[dict(start=0, excerpt='阿旧出场。', reason='无新增')])), 'stop'),
     ]
-    options = {'JELLYFISH_SOURCE_AGENT': '1'}
+    options = {}
     handler = provider
     if mysql:
         from .test_mysql_budget import from_source, measured
@@ -52,7 +52,7 @@ def check_resume_facts(interrupt, *, mysql=False, request_limit=3):
         replies = [(from_source(text, reply), delivery) for reply, delivery in replies[:3]]
         replies.extend([(search, 'tool_calls'), (complete, 'stop')])
         handler = measured
-        options['JELLYFISH_SOURCE_LIMITS'] = json.dumps({'operation': {'requests': request_limit}})
+        options['tighten'] = json.dumps({'operation': {'requests': request_limit}})
     with workload(iter(replies), worker_env=options, mysql=mysql, provider_handler=handler) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -176,7 +176,7 @@ def reference_chapter(*, mysql=False):
                                                  for line in text.splitlines()])), 'stop'),
                (json.dumps(dict(identities=[dict(unit=1, name=name, excerpt=name, reason='直接出现',
                                                  attributes=dict(kind='person')) for name in names])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider, mysql=mysql) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -232,7 +232,7 @@ def test_fact_draft_rechecks_inherited_clues(resume):
     replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop'),
                lookup(dict(name='医生', project=True, summary_index=2)),
                (json.dumps(dict(identities=[row])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         source = client.post(url, json=dict(id='other', project_id='project', index=2, title='前情',
                              summary=note, raw_text='资料正文')).raise_for_status().json()['data']

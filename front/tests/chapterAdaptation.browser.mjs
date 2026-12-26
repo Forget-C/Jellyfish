@@ -29,7 +29,7 @@ call[8].decisions = [{ suggestion: 6, kind: '剧情变更' }]
 const raw = call.map(part => part.excerpt).join('')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-adaptation-', port: 16730, apiPort: 17730,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_NOVEL: JSON.stringify({ [raw]: { parts: call } }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })

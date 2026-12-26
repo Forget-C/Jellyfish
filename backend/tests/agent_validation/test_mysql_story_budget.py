@@ -26,7 +26,7 @@ def test_last_tool():
 def check_contention(resource):
     """相同任务上限，操作只剩一次指定资源。"""
     limits = {'operation': {resource: 1}}
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps(limits)}
+    options = {'tighten': json.dumps(limits)}
     body = candidate()
     body['classifications'][1]['events'] *= 128
     answer = (json.dumps(body, ensure_ascii=False), 'stop')
@@ -34,7 +34,7 @@ def check_contention(resource):
     search = (call('search_source', 'read', query='林渡'), 'tool_calls')
     rounds = [search, search, answer] if tools else [answer]
     with workload(iter(rounds), worker_env=options, provider_handler=measured, mysql=True,
-                  candidate_requests=3, variant='C', shared_drafts=True) as (client, _, receipts, launch):
+                  shared_drafts=True) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 

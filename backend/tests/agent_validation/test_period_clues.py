@@ -29,7 +29,7 @@ def test_period_clues(relation):
     answer = json.dumps(dict(identities=[dict(name='江涛', unit=1, excerpt='江涛', reason='独立行动',
                                               attributes=dict(kind='person'))]))
     replies = [lookup(left, right), (expand, 'tool_calls'), (answer, 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
+    with workload(iter(replies), mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
         relations = PEOPLE.replace('story-identities', 'story-relations')
 

@@ -91,9 +91,9 @@ def source_admission(task, principal, *, budget=None):
     snapshot = task.input_snapshot
     state = task.execution_progress or {}
     limits = (snapshot.get("source_limits") or {}).get("task")
-    if not limits or not snapshot.get("source_agent"):
+    if not limits:
         raise ProviderDataError("章节查证缺少执行策略")
-    if (state.get("format_version") != 1 or state.get("source_basis") != _basis(task)
+    if (not chapter_entry(task) or state.get("format_version") != 1 or state.get("source_basis") != _basis(task)
             or task.tenant_id != principal.membership.tenant_id or task.initiator_user_id != principal.user.user_id):
         raise ProviderDataError("章节查证依据已失效")
     model = snapshot["model_execution_basis"]

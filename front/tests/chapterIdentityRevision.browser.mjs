@@ -17,7 +17,7 @@ const waits = [
 ]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-revise-', port: 31608, apiPort: 32608,
-  env: { CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
+  env: { CANVAS_TEST_EMPTY_PROJECT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: people, comparisons: [{ unit: 13, left: 1, right: 2, excerpt: '东侧黑衣林渡和西侧白衣林舟都在场', basis: '明确不同', reason: '同时分处东西' }] }),
     CANVAS_BROWSER_RECHECK_FACTS: JSON.stringify({ events: independent, waits }),

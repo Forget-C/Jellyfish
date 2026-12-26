@@ -18,7 +18,7 @@ const assessments = [{ start: 0, impact: '无新增', reason: '仅介绍人物' 
 const items = ['谁开灯？', '谁开门？'].map((text, i) => ({ kind: '未决线索', text, events: [i + 1] }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-outline-update-', port, apiPort: port + 3000,
-  env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+  env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_CONTEXT: '1',
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [kept, '门开。'].map(excerpt => ({ excerpt, category: '剧情正文' })) }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [
       { unit: 1, name: '阿旧', excerpt: '阿旧', reason: '原文出现', attributes: { kind: 'person' } },

@@ -35,7 +35,7 @@ const outline = { summary: '工程师在车间外，林渡把工程师的眼镜�
     { event: 5, field: 'statement', value: '对话', when: '待定', wording: '林渡澄清' }],
   items: [{ kind: '关键行动', text: '林渡把工程师的眼镜交给阿旧，阿旧接住了。', events: [2] }] }
 
-export const singleEnv = { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1',
+export const singleEnv = { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_EMPTY_PROJECT: '1',
     CANVAS_BROWSER_EXPECT_SOURCE: raw,
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: lines.map(excerpt => ({ excerpt, category: '剧情正文' })) }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }), CANVAS_BROWSER_REFERENCES: JSON.stringify(references),

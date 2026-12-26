@@ -19,7 +19,7 @@ def test_downstream_questions(kind):
     call = dict(type='function', id='read', function=dict(name='search_source',
                 arguments=json.dumps(dict(query='另一位'))))
     replies = [(json.dumps(dict(identities=[person])), 'stop'), ([call], 'tool_calls')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

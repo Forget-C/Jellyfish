@@ -41,7 +41,7 @@ def plan(*lines):
 def convert(raw, answers):
     assert not (BACKEND / '.env').exists()
     replies = [roster(raw), *answers]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         worker = launch()
         read, body = setup_script(client, worker, raw)

@@ -6,7 +6,7 @@ const raw = '阿旧出场。'
 const candidate = raw + '未取用的结尾。'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-outline-draft-', port: 25636, apiPort: 28636,
-  env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+  env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_CONTEXT: '1',
     CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ idea: { candidate } }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [

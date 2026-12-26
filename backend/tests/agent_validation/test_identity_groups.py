@@ -72,7 +72,7 @@ def test_worker_rechecks_ambiguous_scene_and_returns_targeted_review():
                     basis='不同时间', condition='需要核对是否同时')
     candidate = dict(identities=PEOPLE, comparisons=[*LINKS, contrast])
     replies = [([call], 'tool_calls'), (json.dumps(candidate), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -124,7 +124,7 @@ def test_creator_cannot_merge_through_disputed_third_identity():
     assert not (BACKEND / '.env').exists()
     conflict = dict(left=1, right=2, unit=5, excerpt=LINES[4], reason='分别开车', basis='同时独立行动')
     reply = json.dumps(dict(identities=PEOPLE, comparisons=[*LINKS, conflict]))
-    with workload(iter([(reply, 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter([(reply, 'stop')]), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

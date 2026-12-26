@@ -317,7 +317,7 @@ def _analyze_story(llm, inputs, *, forecast=False):
         prompt += '也可只补缺口，此时每项 start 必填全章从零起的字符位置，按序且不重叠。仅返回内容分类 JSON，units 是原文单元范围，structure 是已识别的标题字段。'
         prompt += json.dumps(ClassificationReading.model_json_schema(), ensure_ascii=False)
         local = None if forecast else _classify_numbers(inputs)
-        return local or read_source(llm, inputs, prompt, validate_reading, forecast=forecast)
+        return local or read_source(llm, inputs, prompt, forecast=forecast)
     prompt += ('mentions 按出现顺序逐处摘录姓名、稳定称谓和临时描述，略过孤立代词。name 写全章核对后的姓名或可辨认的匿名代称。'
               'conditions 记录称谓的说话人、关系、时间、地点及剧情阶段。即使同名或只有一位候选，也允许新身份。'
               '候选 target 写既有身份 id，也可填全章唯一的另一提及原词，每段关联须分别取证。在 clues 中逐条写唯一原句 quote 和比较实际候选后的适用条件 condition，留空 evidence。'
@@ -347,7 +347,7 @@ def _analyze_story(llm, inputs, *, forecast=False):
               '例如同一大屏正常显示、花屏、黑屏到破碎分别记录，不决定制作形象。未再提眼镜不记摘下，明确摘下才结束佩戴。'
               '文档信息不生成特征或事件，不参与后续判断。仅返回符合以下结构的 JSON：' +
               json.dumps(Reading.model_json_schema(), ensure_ascii=False, separators=(',', ': ')))
-    return read_source(llm, inputs, prompt, validate_reading, forecast=forecast)
+    return read_source(llm, inputs, prompt, forecast=forecast)
 
 
 def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
@@ -614,7 +614,7 @@ def classification_progress(inputs, rows, submitted):
     return progress
 
 
-async def _deliver_draft(db, task, result, scoped):
+async def _deliver_draft(db, task, result):
     inputs = task.input_snapshot['agent_input']
     result.update(task.input_snapshot['task_public_metadata'])
     if inputs.get('facts_only') or inputs.get('outline_only'):
@@ -641,7 +641,7 @@ async def _deliver_draft(db, task, result, scoped):
                 if key in kept:
                     result[key] = kept[key]
         elif not inputs.get('classification_only') and not inputs.get('identity_only'):
-            merge_reading(kept, result, inputs['authorized'], inputs['identities'], inputs['raw_text'], scoped)
+            merge_reading(kept, result, inputs['authorized'], inputs['identities'], inputs['raw_text'], True)
         for key in ('mentions', 'events', 'references', 'features'):
             result[key] = kept.get(key, [])
         if kept.get('outline'):
@@ -693,11 +693,10 @@ async def deliver_analysis(db, task, result):
             raise DirectingOutputError('身份查证依据已变化，请核对后重新提交')
     from app.services.chapters.source_execution import chapter_entry, source_admission, verify_draft_access
 
-    scoped = task.input_snapshot.get("source_agent", False)
     if task.target_type == "chapter_draft_analysis":
         if chapter_entry(task):
             await verify_draft_access(db, task, lock=True)
-        await _deliver_draft(db, task, result, scoped)
+        await _deliver_draft(db, task, result)
         return
     if db.bind.dialect.name == 'sqlite':
         # SQLite 忽略 FOR UPDATE，先取得写锁，防止同时交付时整份理解互相覆盖。
@@ -707,8 +706,7 @@ async def deliver_analysis(db, task, result):
     if not matches_analysis_basis(chapter, task):
         result['applied'] = False
         _record_goal(task.input_snapshot['agent_input'], result)
-        if scoped:
-            result['not_applied_reason'] = '原文分析依据已变化，请核对后重新提交'
+        result['not_applied_reason'] = '原文分析依据已变化，请核对后重新提交'
         return
 
     # 首交查证在任务与章节都已锁定时复核原主体和冻结依据。回执随终态提交。
@@ -720,12 +718,12 @@ async def deliver_analysis(db, task, result):
         if not await allows_chapter(db, chapter, 'execute') or not await allows_chapter(db, chapter, 'update'):
             raise HTTPException(403, '无权采用本章分析结果')
         before = ChapterRead.model_validate(chapter).basis_version
-    _apply_analysis(chapter, task, result, spans, scoped)
+    _apply_analysis(chapter, task, result, spans)
     if before and result.get('applied'):
         result['adoption'] = dict(before=before, after=ChapterRead.model_validate(chapter).basis_version)
 
 
-def _apply_analysis(chapter, task, result, spans, scoped):
+def _apply_analysis(chapter, task, result, spans):
     """在已锁定、依据一致的章节上仅更新本次任务负责的部分。"""
     existing = chapter.source_classifications
     result['applied'] = True
@@ -778,7 +776,7 @@ def _apply_analysis(chapter, task, result, spans, scoped):
         chapter.understanding = understanding
         return
     if not task.input_snapshot['agent_input'].get('classification_only'):
-        merge_reading(understanding, result, spans, chapter.source_identities, chapter.raw_text, scoped)
+        merge_reading(understanding, result, spans, chapter.source_identities, chapter.raw_text, True)
     _record_goal(task.input_snapshot['agent_input'], result)
     if spans:
         existing = list(retain(existing, spans, chapter.raw_text))
@@ -798,7 +796,7 @@ def _apply_analysis(chapter, task, result, spans, scoped):
     else:
         understanding.pop('needs_update', None)
     chapter.understanding = summarize({**understanding, 'classifications': rows, 'analyzed': True}, chapter.raw_text)
-    if scoped and result.get('correction_stop') and not result['goal']['complete']:
+    if result.get('correction_stop') and not result['goal']['complete']:
         # 仅本次局部采用产生的变化可与原始输入配对，后续编辑须重新授权。
         task.execution_state = {**(task.execution_state or {}),
                                        'partial_basis_version': ChapterRead.model_validate(chapter).basis_version}

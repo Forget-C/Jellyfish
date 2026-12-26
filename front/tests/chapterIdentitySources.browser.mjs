@@ -14,7 +14,7 @@ for (const excerpt of ['东站林先生', '西站林先生']) identities.push({
 })
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's06f-sources-', port: 26405, apiPort: 29405,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_EMPTY_PROJECT: '1',
+  env: { CANVAS_TEST_CONTEXT: '1', CANVAS_TEST_EMPTY_PROJECT: '1',
     CANVAS_BROWSER_EXPECT_SOURCE: text, CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_EXPLANATION_CONFLICTS: JSON.stringify({
       [claim]: { unit: 4, excerpt: scene, reason: '解释与两人同时握手冲突，请核对' },

@@ -64,7 +64,7 @@ def test_fact_delivery(monkeypatch):
         dict(classifications=[dict(excerpt=raw, category='剧情正文')]),
         dict(identities=[dict(unit=1, excerpt=name, name=name, reason='直接出现', attributes=dict(kind=kind))
                          for name, kind in [('林渡', 'person'), ('眼镜', 'object')]]))]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=measured, mysql=True) as (client, _, receipts, launch):
         def read(path=CHAPTER):
             return client.get(path).raise_for_status().json()['data']
@@ -281,7 +281,7 @@ def test_replay_during_correction():
 
 def test_same_second_analysis_history():
     """排队即取消，无需外发。原文分析仍需逐次确认上一次任务，列表每页只读一项。"""
-    with workload(iter(()), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(()), worker_env={},
                   provider_handler=measured, mysql=True) as (client, _, receipts, _):
         version = client.get(CHAPTER).raise_for_status().json()['data']['basis_version']
         client.patch(CHAPTER, json=dict(expected_basis_version=version, raw_text='门开。')).raise_for_status()

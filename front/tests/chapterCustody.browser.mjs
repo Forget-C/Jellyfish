@@ -93,7 +93,7 @@ async function verify(raw, names, events, claims, expected, transfers = [], deta
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-custody-', port: script ? 16725 : 35711, apiPort: script ? 19725 : 38711,
     env: { ...(script && { CANVAS_BROWSER_NOVEL: JSON.stringify({ [raw]: scriptPlan(raw) }) }),
-      CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1',
+      CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_EMPTY_PROJECT: '1',
       CANVAS_BROWSER_EXPECT_SOURCE: raw,
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }), CANVAS_BROWSER_REFERENCES: JSON.stringify(references),

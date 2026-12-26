@@ -14,7 +14,7 @@ const plan = raw => ({
 })
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-format-29-', port: 16729, apiPort: 17729,
-  env: { JELLYFISH_SOURCE_AGENT: '1',
+  env: {
     CANVAS_BROWSER_REWRITE: JSON.stringify({
       '按原来节奏': { changes: [{ index: 0, text: '树倒下了' }] },
       '将「树倒下」改为「树着火」': { changes: [{ index: 0, text: '树着火' }] },

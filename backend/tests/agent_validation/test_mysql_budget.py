@@ -46,7 +46,7 @@ def submit(client, *, draft_id=None, **options):
 
 @pytest.mark.parametrize('scope,reason', [('task', '任务工具次数已达上限'), ('operation', '操作总预算：工具次数已达上限')])
 def test_last_tool(scope, reason):
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps({scope: {'tools': 1}})}
+    options = {'tighten': json.dumps({scope: {'tools': 1}})}
     calls = [dict(type='function', id=key, function=dict(name='search_source', arguments=json.dumps(dict(query=key))))
              for key in ('工程师', '林渡')]
 
@@ -89,7 +89,7 @@ def test_search_restart(point):
         return json.dumps(candidate(), ensure_ascii=False)
 
     limits = {'operation': {'requests': 2, 'tools': 1, 'output': 150}}
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps(limits)}
+    options = {'tighten': json.dumps(limits)}
     call = dict(type='function', id='read', function=dict(name='search_source', arguments=json.dumps(dict(query='林渡'))))
     with workload(iter([([call], 'tool_calls'), (answer, 'stop')]), worker_env=options,
                   provider_handler=measured, mysql=True) as (client, _, receipts, launch):
@@ -138,7 +138,7 @@ def test_extension_during_takeover():
         assert release.wait(50)
         return json.dumps(candidate(), ensure_ascii=False)
 
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': '{"operation":{"requests":1}}'}
+    options = {'tighten': '{"operation":{"requests":1}}'}
     call = dict(type='function', id='method', function=dict(name='load_source_method', arguments='{}'))
     rounds = iter([(from_source(inputs().raw_text, [call]), 'tool_calls'), (delayed, 'stop')])
     with workload(rounds, worker_env=options, provider_handler=measured, mysql=True) as (client, _, receipts, launch):

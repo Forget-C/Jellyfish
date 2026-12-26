@@ -22,16 +22,15 @@ def test_resource_gap():
 
 @pytest.mark.parametrize('mode', ['deliver', 'repeat', 'empty', 'partial', 'all'])
 def test_evidence_then_extend(mode):
-    env = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': '{"operation":{"requests":1}}'}
+    env = {'tighten': '{"operation":{"requests":1}}'}
     if mode in ('partial', 'all'):
-        env['JELLYFISH_SOURCE_LIMITS'] = '{"task":{"requests":1,"output":256},"operation":{"requests":1}}'
+        env['tighten'] = '{"task":{"requests":1,"output":256},"operation":{"requests":1}}'
     rounds = [([call('first', query='工程师')], 'tool_calls'), (json.dumps(candidate(), ensure_ascii=False), 'stop')]
     if mode == 'repeat':
         rounds[1] = ([call('again', query='工程师')], 'tool_calls')
     if mode == 'empty':
         rounds[0] = ([call('empty', query='不存在')], 'tool_calls')
-    with workload(iter(rounds), worker_env=env, provider_handler=provider,
-                  variant='C', candidate_requests=3) as (client, database, receipts, launch):
+    with workload(iter(rounds), worker_env=env, provider_handler=provider) as (client, database, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -116,12 +115,11 @@ def test_repair_after_evidence(mode):
     ordinary = mode == "ordinary"
     rounds = [([call('first', query='工程师', offset=40)], 'tool_calls'), (submit, 'tool_calls'),
               (expand, 'tool_calls'), (verified_edit, 'tool_calls'), (finish, 'stop')]
-    env = {'JELLYFISH_SOURCE_AGENT': '1'}
+    env = {}
     if ordinary:
-        env['JELLYFISH_SOURCE_LIMITS'] = '{"task":{"tools":2,"corrections":0}}'
+        env['tighten'] = '{"task":{"tools":2,"corrections":0}}'
         rounds = rounds[:2] + [(repair, 'tool_calls'), (finish, 'stop')]
-    with workload(iter(rounds), worker_env=env, provider_handler=provider,
-                  variant='C', candidate_requests=3) as (client, _, receipts, launch):
+    with workload(iter(rounds), worker_env=env, provider_handler=provider) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 

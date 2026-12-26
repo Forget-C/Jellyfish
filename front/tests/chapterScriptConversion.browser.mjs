@@ -9,7 +9,7 @@ const references = [1, 2].map(occurrence => ({
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-conversion-', port: 16714, apiPort: 17714,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_REWRITE: JSON.stringify({
+  env: { CANVAS_BROWSER_REWRITE: JSON.stringify({
       '': { changes: [{ index: 0, text: '林渡回身。' }, { index: 1, text: '钥匙落地。' }],
         expansion: '重新划分门外与街角，需调整两场。' },
     }), CANVAS_BROWSER_SEMANTIC: JSON.stringify({

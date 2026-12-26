@@ -40,7 +40,7 @@ async function verify(stance, later = false, entry = 2) {
   const relations = [{ ...quote(believed || later ? proof : raw), source: 0, target: 1, code: 'owns', scope: '现实', period: { change: 'observed', when } }]
   const { api, studio, origin, device, browser, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-ownership-', port: 15332, apiPort: 18332,
-    env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+    env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_CONTEXT: '1',
       CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ idea: { candidate } }),
       CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: later && !draft ? identities.slice(1) : identities }),
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),

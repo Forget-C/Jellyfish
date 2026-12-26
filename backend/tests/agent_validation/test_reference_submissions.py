@@ -20,7 +20,7 @@ ACTION = dict(FIRST, excerpt='转身', evidence=[dict(excerpt='他', occurrence=
 
 def run_reading(replies, resume=False, truncated=False):
     assert not (BACKEND / '.env').exists()
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -157,7 +157,7 @@ def test_manual_decision_between_verification_and_adoption_wins():
 
     args = dict(body=json.dumps(dict(references=[FIRST], checked=[1])))
     call = dict(type='function', id='batch', function=dict(name='submit_references', arguments=json.dumps(args)))
-    with workload(iter([([call], 'tool_calls'), (confirm, 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter([([call], 'tool_calls'), (confirm, 'stop')]), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

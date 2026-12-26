@@ -12,7 +12,7 @@ const ref = { ...quote('他'), targets: ['林渡', '周宁'], certainty: '多候
 people[0].references = [ref, { ...quote('来者'), targets: [], certainty: '未知', reason: '没看清' }]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-reference-use-', port: 15130, apiPort: 18130,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: '{}' },
+  env: { CANVAS_BROWSER_ANALYSIS: '{}' },
 })
 try {
   const page = await device()

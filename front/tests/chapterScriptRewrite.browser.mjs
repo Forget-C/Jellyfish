@@ -4,7 +4,7 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-rewrite-', port: 16736, apiPort: 17736,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: '{}',
+  env: { CANVAS_BROWSER_ANALYSIS: '{}',
     CANVAS_BROWSER_REWRITE: JSON.stringify({
       '': { changes: [{ index: 0, text: '林渡转过身。' }] },
       '动作简练': { changes: [{ index: 0, text: '林渡止步。' }], expansion: '若移动到下一场，会改变进站时间。' },

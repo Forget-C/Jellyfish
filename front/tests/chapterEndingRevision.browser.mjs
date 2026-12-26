@@ -19,7 +19,7 @@ const events = [{ start: 0, excerpt: '门卫点头', action: '点头', nature: '
 const references = [{ excerpt: '他', occurrence: 1, targets: [0], role: '主体', certainty: '已确定', reason: '门卫点头', evidence: ['门卫点头'] }]
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'ending-', port: 31609, apiPort: 32609,
-  env: { CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
+  env: { CANVAS_TEST_EMPTY_PROJECT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: original }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }),

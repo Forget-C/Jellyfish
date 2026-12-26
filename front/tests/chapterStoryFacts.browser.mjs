@@ -22,7 +22,7 @@ const events = [{ start: 6, excerpt: lines[1], action: '递出', nature: '实际
   ] }]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-story-facts-', port: 15261, apiPort: 18261,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+  env: { CANVAS_TEST_CONTEXT: '1',
     CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ idea: { candidate } }),
     CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications }),

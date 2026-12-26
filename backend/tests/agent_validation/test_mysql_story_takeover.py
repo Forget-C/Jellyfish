@@ -18,7 +18,7 @@ def resume(timing, **kwargs):
     rounds = [(call('submit_events', request='first', body=body), 'tool_calls'),
               (lambda req: edit(req, owner), 'tool_calls')]
     return analyze(inputs(True), dict(done=True), shared=True, merge_owner=True, verify_scope=True,
-                   variant='C', candidate_requests=3, mysql=True, rounds=rounds, takeover=timing,
+                   mysql=True, rounds=rounds, takeover=timing,
                    final_reply=finish, **kwargs)
 
 

@@ -26,7 +26,7 @@ def test_project_clues():
     relation_id = str(uuid4())
     replies = [lookup(question, dict(question, source_id=foreign_id), dict(name='医生'), dict(name='诊室', project=True)),
                lookup(question, dict(question, source_id=counter_id), dict(question, source_id=relation_id)), (json.dumps(dict(identities=[row])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -89,7 +89,7 @@ def test_clue_boundaries():
                       dict(query, cursor='broken'), dict(query, summary_index=2)),
                lookup(dict(query, summary_index=2, summary_line=3), dict(query, summary_index=2, summary_line=2)),
                (json.dumps(dict(identities=[row])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -124,7 +124,7 @@ def test_prior_local_candidates_and_incomplete_page():
                 aliases=[dict(unit=1, excerpt='林工', conditions=dict(speaker='医生'))])
     reply = (json.dumps(dict(identities=[item])), 'stop')
     replies = [reply, lookup(dict(name='林工'), dict(name='他')), reply]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -152,7 +152,7 @@ def test_excluded_role_is_absent_from_prompt_and_lookup():
     role = dict(unit=2, name='值班者', excerpt='秘密夜班', reason='值班', scope='夜晚')
     replies = [(json.dumps(dict(identities=[dict(item, roles=[role])])), 'stop'),
                lookup(dict(name='医生')), (json.dumps(dict(identities=[item])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -178,7 +178,7 @@ def test_draft_requires_current_summary_at_save():
     row = dict(unit=1, name='林渡', excerpt='医生', reason=note, attributes=dict(kind='person'))
     replies = [lookup(dict(name='医生', project=True, summary_index=2)),
                (json.dumps(dict(identities=[row])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         url = '/api/v1/studio/chapters'
         source = client.post(url, json=dict(id='other', project_id='project', index=2, title='前情',
@@ -205,7 +205,7 @@ def test_confirmation_rechecks_clues_after_successful_analysis():
     row = dict(unit=1, name='林渡', excerpt='医生', reason=note, attributes=dict(kind='person'))
     replies = [lookup(dict(name='医生', project=True, summary_index=2)),
                (json.dumps(dict(identities=[row])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
