@@ -1,4 +1,8 @@
 {
+  "造型参考": "Look reference",
+  "本次演员外貌": "Actor appearance for this run",
+  "本次角色要求": "Character requirements for this run",
+  "本次造型说明": "Look notes for this run",
   "请选择本次演员或明确留空": "Choose an actor or explicitly leave this batch uncast.",
   "补图来源": "Supplement source images",
   "请重新选择补图来源": "Select the source images again.",

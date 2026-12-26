@@ -10,7 +10,7 @@ from app.services.studio.entity_specs import entity_spec
 from app.services.studio.files import require_available_file
 
 
-async def validate_resource_references(db, kind, project_id, references, *, saving=False, saved_references=None,
+async def validate_resource_references(db, kind, project_id, references, *, saving=False, saved_references=None, for_look=False,
                                        missing_image="参考图片不属于所选对象"):
     """校验明确图片来源；选择参考不创建资产或项目关联。"""
     subjects, costumes = set(), set()
@@ -89,7 +89,8 @@ async def validate_resource_references(db, kind, project_id, references, *, savi
         image = await db.scalar(query.limit(1))
         if image is None:
             raise HTTPException(400, missing_image)
-    if len(subjects) > 1 or len(costumes) > 1:
+    # 只有定妆照制作可组合不同演员的临时外貌参考，档案和套别保存仍限制单主体。
+    if len(costumes) > 1 or (len(subjects) > 1 and not (for_look and kind == "character")):
         raise HTTPException(400, "最多选择一个参考主体和一项参考服装")
     for file in new_files.values():
         await require_readable_image(db.access.storage, file, "参考图片")

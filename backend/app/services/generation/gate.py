@@ -60,7 +60,7 @@ class GenerationEntityGate:
                 raise HTTPException(400, "对象参考与实际生成图片不一致")
             from app.services.studio.resource_references import validate_resource_references
             await validate_resource_references(db, command.target.asset_type, asset.project_id,
-                [ref.model_dump(exclude_none=True) for ref in references])
+                [ref.model_dump(exclude_none=True) for ref in references], for_look=bool(command.target.look_angle))
         elif command.target.kind == GenerationTargetKind.asset_image_slot and command.request.media:
             # 未提供带来源的对象参考时，裸图片编号也必须符合实际目标项目。
             from app.services.studio.asset_access import require_asset_image

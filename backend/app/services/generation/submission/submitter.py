@@ -139,5 +139,5 @@ class GenerationSubmitter:
         if command.request.asset_references is not None:
             from app.services.studio.resource_references import validate_resource_references
             await validate_resource_references(db, command.target.asset_type, project_id,
-                [ref.model_dump(exclude_none=True) for ref in command.request.asset_references])
+                [ref.model_dump(exclude_none=True) for ref in command.request.asset_references], for_look=bool(command.target.look_angle))
         return GenerationAccepted(task_id=task.id, model_id=snapshot.model_id, status=TaskStatus(task.status))

@@ -191,7 +191,7 @@ async def _validate_look_inputs(db, role, snapshot):
             raise HTTPException(409, "局部修改原图已变化")
     if audit and audit.actual_actor:
         await look_actor_snapshot(db, role, audit.actual_actor.id)
-    await validate_resource_references(db, "character", role.project_id, refs, saving=True)
+    await validate_resource_references(db, "character", role.project_id, refs, saving=True, for_look=True)
 
 
 async def publish_look_image(db, snapshot, file_id):

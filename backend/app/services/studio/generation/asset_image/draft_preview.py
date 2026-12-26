@@ -113,8 +113,8 @@ async def render_draft_preview(db, *, entity_type, resource, view_angle, options
     if references is None:
         references = [AssetPromptReference.model_validate(value) for value in values.get("references", [])]
     await validate_resource_references(db, entity_type, asset.project_id,
-        [reference.model_dump(exclude_none=True) for reference in references])
-    files, instruction = await resolve_prompt_references(db, references)
+        [reference.model_dump(exclude_none=True) for reference in references], for_look=look_id is not None)
+    files, instruction = await resolve_prompt_references(db, references, for_look=look_id is not None)
     prompt, template_id, version, variables = await _build_asset_prompt(db,
         relation_type=f"{entity_type}_image", name=asset.name, description=description,
         tags=getattr(asset, "tags", None), visual_style=options.visual_style or asset.visual_style, style=options.style or asset.style,
