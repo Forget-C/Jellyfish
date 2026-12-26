@@ -241,6 +241,7 @@ def reserve_source(root, row, principal, budget, body, output):
     root.execution_state = {**root.execution_state, "operation_usage": operation}
     row.execution_state = {**row.execution_state, "budget_usage": budget.usage,
                            "dispatch_budget": budget.report()}
+    row.execution_state.pop("provisional_request", None)
     track_source(root, row, "reserved", ref.call_id)
 
 
