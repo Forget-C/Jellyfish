@@ -9,6 +9,7 @@ from app.core.contracts.generation import (
     FrozenGenerationConfig, GenerationModality, GenerationSubmitRequest,
     ImageGenerationOperationInput, VideoGenerationOperationInput,
 )
+from app.core.contracts.model_execution import ModelExecutionBasis
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.llm import Model, ModelCategoryKey
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSessionEvent
@@ -17,6 +18,7 @@ from app.models.task import Task, TaskOutput
 from app.schemas.studio.lab_chat import ArtifactOption, ArtifactQuestion
 from app.services.generation.media_execution import load_media_inputs
 from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
+from app.services.studio.experiment_messages import LAB_PROGRESS_KEY
 from app.services.studio.file_access import file_condition
 from app.services.studio.session_events import append_session_event
 
@@ -45,6 +47,14 @@ async def historical_artifacts(db, session_id, turn_id, *, selected_file=None):
     return [ArtifactOption(task_id=task_id, file_id=file_id, modality=kind, name=name,
                            prompt=prompt or '', sequence=sequence, ordinal=ordinal)
             for task_id, file_id, kind, name, prompt, sequence, ordinal in rows]
+
+
+async def verify_inspected_outputs(db, session):
+    """解读素材后仍须保有相同输出的访问权，文件存在不能替代已撤回的归档。"""
+    for file_id, source in (session.chat_execution or {}).get('inspected_outputs', {}).items():
+        current = await historical_artifacts(db, session.id, session.active_turn, selected_file=file_id)
+        if not any([item.task_id, item.ordinal, item.modality] == source for item in current):
+            raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
 
 
 async def user_turn(db, session_id, turn_id, *, refresh=False):
@@ -169,6 +179,13 @@ async def record_answer(db, session, turn_id, answer, row):
     if not any(o['file_id'] == answer.file_id for o in question['options']):
         raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
     await _answered_source(db, session.id, turn_id, answer.question_id, answer.file_id)
+    # 接回前重核原轮次，不能先把选择写成已答再发现原服务或工具能力失效。
+    await verify_inspected_outputs(db, session)
+    try:
+        basis = ModelExecutionBasis.model_validate(row.payload[LAB_PROGRESS_KEY].get('model'))
+        await resolve_task_model_execution(db, basis, ModelCategoryKey.text, for_dispatch=True)
+    except (ProviderDataError, ValueError) as error:
+        raise HTTPException(409, 'LAB_MODEL_CHANGED') from error
     row.payload = {**row.payload, 'artifact_question': None,
                    'artifact_answers': {**answers, answer.question_id: answer.file_id}}
     await append_session_event(db, session.id, turn_id, 'question.answered', answer.model_dump())
