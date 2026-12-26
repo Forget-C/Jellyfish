@@ -89,3 +89,37 @@ def test_nested(change):
         assert pending['reserved']['requests'] == pending['settled']['tools'] == 1
         assert pending['reserved']['output'] == inner['max_tokens'] + (0 if usage else outer['max_tokens'])
         assert client.get(url + '/snapshot').json()['data']['history']['messages'][-1]['content'] == '雨停。'
+
+
+@pytest.mark.parametrize('field, detail', [
+    ('simplified_script_text', '精简正文为空，请核对原文后重新提交'),
+    ('simplification_summary', '缺少精简说明，请核对模型输出后重新提交'),
+])
+def test_immediate_simplification_requires_complete_draft(field, detail):
+    """同步模型已回包不代表精简已交付，不能让主模型以残稿续答。"""
+    from tests.agent_validation.lab_compaction import profile
+    from tests.agent_validation.lab_reply import _chat, _finished
+
+    source = '天色渐亮，雨停了。'
+    call = [{'id': 'simplify', 'type': 'function', 'function': {
+        'name': 'simplify_script', 'arguments': json.dumps({'script_text': source}),
+    }}]
+    draft = {'simplified_script_text': '天亮雨停。', 'simplification_summary': '保留转折。'}
+    draft[field] = '  '
+    cases = iter([(call, 'tool_calls'), (json.dumps(draft), 'stop'), ('不应继续', 'stop')])
+    with workload(cases, provider_handler=provider) as (client, database, receipts, _):
+        profile(database, tool_calling={'declaration': 'supported'})
+        session, url = _chat(client)
+        body = {'request_id': '0', 'text': '现在精简原文：' + source}
+        assert client.post(url + '/turns', json=body).status_code == 202
+        events = _finished(client, url)
+        assert len(receipts) == 2
+        assert events[-1]['type'] == 'turn.failed'
+        assert events[-1]['payload']['error'] == detail
+        assert not any(event['type'] == 'tool.completed' for event in events)
+        state = payload(database, session, 0)['_execution_progress']
+        assert state['layers']['operation']['settled']['requests'] == 2
+        assert state['layers']['operation']['settled']['tools'] == 1
+        assert client.post(url + '/turns', json=body).status_code == 202
+        assert _finished(client, url) == events
+        assert len(receipts) == 2
