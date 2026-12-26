@@ -314,7 +314,7 @@ async def test_stopped_tool_accepts_late_terminal_without_reopening_turn(canvas_
         (await db.get(Provider, 'canvas-provider')).api_key = 'local'
         (await db.get(Model, 'canvas-text')).capability_profile = {
             'tool_calling': {'declaration': 'supported'}, 'native_streaming': {'declaration': 'unsupported'}}
-        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text', default_image_model_id='canvas-image'))
     entered, release = asyncio.Event(), asyncio.Event()
 
     def delayed_tool(_):
@@ -404,7 +404,7 @@ async def test_native_text_stream_publishes_real_model_chunks(canvas_client, mon
             return await original(client, request, **kwargs)
         body = json.loads(request.content)
         assert body['stream']
-        assert 'generate_image' in [tool['function']['name'] for tool in body['tools']]
+        assert not {'generate_image', 'generate_video'} & {tool['function']['name'] for tool in body['tools']}
         chunks = [{'choices': [{'index': 0, 'delta': {'content': part}}]} for part in ('rain', 'fall')]
         return httpx.Response(200, request=request, headers={'content-type': 'text/event-stream'},
                               content=''.join('data: ' + json.dumps(chunk) + '\n\n' for chunk in chunks)
@@ -451,7 +451,7 @@ async def test_chat_model_submits_requested_image_and_receives_task_receipt(canv
         body = json.loads(request.content)
         calls.append(body)
         assert [tool['function']['name'] for tool in body['tools']] == [
-            'generate_image', 'generate_video', 'read_tool_result', 'simplify_script', 'submit_analysis_task']
+            'generate_image', 'read_tool_result', 'simplify_script', 'submit_analysis_task']
         if body['messages'][-1]['role'] == 'tool':
             answer = {'role': 'assistant', 'content': '已提交'}
         elif body['messages'][-1]['content'] in ('查看受理回执', '查看任务进度'):

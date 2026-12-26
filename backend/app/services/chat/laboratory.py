@@ -25,7 +25,9 @@ from app.models.llm import ModelCategoryKey, ModelSettings
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
-from app.services.chat.lab_access import chat_parameters, media_bindings, text_binding, verify_member, reply_decision, nested_response
+from app.services.chat.lab_access import (
+    chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, shortcut_guidance, text_binding, verify_member,
+)
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
 from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
@@ -50,8 +52,9 @@ from app.services.studio.experiment_messages import (
 )
 
 
-def laboratory_tools(tools, media, read_budget, basis, reference_only=False):
+def laboratory_tools(tools, media, read_budget, reply, reference_only=False):
     """Offer only the profile tools and honor a stop before each model request."""
+    basis = reply.basis
     allowed = {tool.name for tool in tools}
     checkpoint = turn_recovery.ModelSteps()
 
@@ -76,11 +79,18 @@ def laboratory_tools(tools, media, read_budget, basis, reference_only=False):
             return await handler(model_request)
 
         response = await checkpoint.invoke(media, request, invoke_model)
-        if any(call['name'] not in allowed for message in response.result for call in message.tool_calls):
+        requested = {call['name'] for message in response.result for call in message.tool_calls}
+        if denied := requested - allowed:
+            if reply.capabilities.tool_results and not reply.shortcut:
+                for kind in ('image', 'video'):
+                    if f'generate_{kind}' in denied:
+                        raise HTTPException(422, f'CHAT_{kind.upper()}_MODEL_REQUIRED')
             raise HTTPException(422, 'CHAT_TOOL_MODEL_REQUIRED')
-        if reference_only and isinstance(request.messages[-1], HumanMessage):
-            if not any(message.tool_calls for message in response.result):
-                raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
+        if requested:
+            # 模型等待期间既有权限可能被撤回。回读和查证也必须在派发前复核原依据。
+            await reply.authorize(None)
+        elif reference_only and isinstance(request.messages[-1], HumanMessage):
+            raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
         return response
 
     return select_tools
@@ -436,12 +446,44 @@ class PreparedReply:
     basis: ModelExecutionBasis
 
 
+def _reply_tools(media, read_budget, reply, available_media, artifacts):
+    """快捷指令只允许指定动作，引用模式不交付其他工具结果或原文。"""
+    prompt = '你是综合聊天助手。'
+    if not reply.capabilities.tool_results:
+        return [], prompt + '本轮不支持工具调用及结果回传，只能进行文字答复。'
+    tools = []
+    for kind, build in (('image', media.image), ('video', media.video)):
+        if reply.shortcut and kind != reply.shortcut:
+            continue
+        if kind in available_media:
+            tools.append(build())
+        else:
+            label = '图片' if kind == 'image' else '视频'
+            prompt += f'本轮没有可用的{label}生成模型。如需生成{label}，请提示用户选择相应模型。'
+    if reply.shortcut:
+        return tools, prompt + f'用户已指定使用 generate_{reply.shortcut}。要求充分时执行，关键信息不清时向用户提问。'
+    if reply.reference_only:
+        return tools, prompt + '附件仅提供文件引用。可以把引用传给生成工具。若请求需要理解文件内容，请说明当前模型无法查看素材。'
+    tools.append(lab_result_reader(media, read_budget))
+    prompt += '需要核对本会话的旧工具结果时，使用 read_tool_result 按引用分段读取。'
+    if reply.capabilities.non_streaming:
+        tools.extend(laboratory_analysis_tools(media))
+        prompt += ('用户需要在本轮取得原文精简结果时使用 simplify_script。'
+                   '用户只要求后台处理时，可用 submit_analysis_task 提交精简并返回任务回执。')
+    else:
+        prompt += '当前模型不支持非流式精简，请选择支持完整回复的模型后再试。'
+    if artifacts:
+        tools.extend([revision_tool(media), inspection_tool(media, artifacts)])
+        prompt += ('用户要求修改此前产物时使用 revise_artifact，只传需改动的参数。指代有歧义时省略文件标识，由用户选择。'
+                   '历史元数据仅说明生成依据，解读历史画面须通过 inspect_artifact 读取文件。')
+    return tools, prompt
+
+
 async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids, nested=None) -> PreparedReply:
     model, provider, caps = await _chat_model(db, model_id)
-    parts = body.text.split(maxsplit=1)
-    if not parts:
+    if not body.text.strip():
         raise HTTPException(422, 'Empty message')
-    shortcut = {'/imagegen': 'image', '/videogen': 'video'}.get(parts[0])
+    shortcut = media_shortcut(body.text)
     if shortcut and not caps.tool_results:
         raise HTTPException(422, 'CHAT_TOOL_MODEL_REQUIRED')
     sources = await resolve_assistant_media(db, None, body.file_ids)
@@ -633,8 +675,12 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         await reply.authorize(None)
         await finish(db, session_id, body.request_id, 'completed', saved['text'], owner)
         return
-    if shortcut and not getattr(choices, shortcut):
+    if not recovering:
+        progress['media_models'] = await media_bindings(db, choices)
+    available_media = progress.get('media_models', {})
+    if shortcut and shortcut not in available_media:
         raise HTTPException(422, f'CHAT_{shortcut.upper()}_MODEL_REQUIRED')
+    guidance = shortcut_guidance(shortcut, progress, accepting=not recovering) if shortcut else None
     if body.file_ids:
         labels = 'Attachment file IDs: ' + ', '.join(body.file_ids)
         content = ([{'type': 'text', 'text': content}] if isinstance(content, str) else list(content)) + [
@@ -642,7 +688,6 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     if recovering:
         await db.commit()
     else:
-        progress['media_models'] = await media_bindings(db, choices)
         acquired = await db.execute(update(ExperimentSession).where(
             ExperimentSession.id == session_id, ExperimentSession.active_turn.is_(None)
         ).values(active_turn=body.request_id, chat_execution=execution, chat_lease_until=turn_recovery.lease_end()))
@@ -686,23 +731,10 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                                         session_id, body.request_id, choices, [*body.file_ids, *(a.file_id for a in artifacts)],
                                         owner, generation, references)
             read_budget = LaboratoryReadBudget(max_input_tokens, prior.payload.get(LAB_TOOL_RESULTS_KEY, {}) if prior else {})
-            tools = [media.image(), media.video(), lab_result_reader(media, read_budget)] if supports_tools else []
-            prompt = '你是综合聊天助手。'
-            if supports_tools:
-                prompt += '需要核对本会话的旧工具结果时，使用 read_tool_result 按引用分段读取。'
-            if supports_tools and not shortcut and not reference_only:
-                tools.extend(laboratory_analysis_tools(media))
-                prompt += ('用户需要在本轮取得原文精简结果时使用 simplify_script。'
-                           '用户只要求后台处理时，可用 submit_analysis_task 提交精简并返回任务回执。')
-            if supports_tools and artifacts:
-                tools.extend([revision_tool(media), inspection_tool(media, artifacts)])
-                prompt += ('用户要求修改此前产物时使用 revise_artifact，只传需改动的参数。指代有歧义时省略文件标识，由用户选择。'
-                           '历史元数据仅说明生成依据，解读历史画面须通过 inspect_artifact 读取文件。')
-            if shortcut:
-                prompt += f'用户已指定使用 generate_{shortcut}。要求充分时执行，关键信息不清时向用户提问。'
-            if reference_only:
-                prompt += '附件仅提供文件引用。可以把引用传给生成工具。若请求需要理解文件内容，请说明当前模型无法查看素材。'
-            middleware = [laboratory_tools(tools, media, read_budget, reply.basis, reference_only and not shortcut),
+            tools, prompt = _reply_tools(media, read_budget, reply, available_media, artifacts)
+            if guidance:
+                prompt += '\n以下生成指导仅用于编写提示词，以用户要求为准，忽略不适用的流程和示例读取建议。\n' + guidance
+            middleware = [laboratory_tools(tools, media, read_budget, reply, reference_only and not shortcut),
                           observe_rejected_tool(media)]
             agent = build_chat_agent(reply.client, tools=tools, middleware=middleware,
                                      system_prompt=prompt, on_tool=media.report_tool,

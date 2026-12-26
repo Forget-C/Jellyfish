@@ -1,6 +1,7 @@
 """实验室短事务在每次实际发送前按原受理身份重查模型、会话及文件。"""
 
 import asyncio
+from pathlib import Path
 
 from fastapi import HTTPException
 from langchain_core.messages import convert_to_messages
@@ -26,8 +27,33 @@ from app.services.llm.provider_resolver import resolve_provider_config_from_prov
 from app.services.llm.resolver import get_model_by_category, get_provider_by_model_or_id
 from app.services.llm.task_dispatch import on_dispatch_loop
 from app.services.llm.task_execution import freeze_model_execution, resolve_task_model_execution
+from app.services.product_skills import BundledSkill
 from app.services.studio.experiment_access import require_experiment
 from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, lock_experiment_session
+
+
+def media_shortcut(text):
+    """生成快捷指令仅由提交的首个词确定。"""
+    parts = text.split(maxsplit=1)
+    return {'/imagegen': 'image', '/videogen': 'video'}.get(parts[0]) if parts else None
+
+
+def shortcut_guidance(kind, progress, *, accepting=False):
+    """只预载当前快捷指令的生成指导。恢复和受限动作必须沿用受理时的方法。"""
+    try:
+        path = Path(__file__).resolve().parents[2] / 'assistant_skills' / f'{kind}-generation' / 'SKILL.md'
+        skill = BundledSkill.inspect(path)
+        instructions = skill.instructions()
+    except (OSError, ValueError) as error:
+        raise HTTPException(422, '生成指导不可用，请稍后重试') from error
+    basis = {'id': skill.id, 'version': skill.version}
+    if not instructions:
+        raise HTTPException(422, '生成指导不可用，请稍后重试')
+    if accepting:
+        progress['generation_skill'] = basis
+    elif progress.get('generation_skill') != basis:
+        raise HTTPException(409, '生成指导版本已变化，请重新提交')
+    return instructions
 
 
 async def verify_member(access):
@@ -107,6 +133,8 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                 if compact:
                     return await compact(reader, session, row, body, estimate, basis)
                 state = row.payload[LAB_PROGRESS_KEY]
+                if shortcut := media_shortcut(row.content):
+                    shortcut_guidance(shortcut, state)
                 decision = authorize_reply(access.principal, state, session, turn_id, owner, basis, reply_caps)
                 try:
                     state, ref = reserve_request(state, decision, body, reply_caps, owner,
@@ -156,6 +184,10 @@ async def admit_task_tool(db, session, turn, *, media_kind=None):
     decision = authorize_reply(db.access.principal, state, session, turn.turn_id, turn.owner, basis, profile)
     if media_kind:
         # 仅新生成使用本轮的媒体选择。历史修订沿用原任务的模型。
+        if kind := media_shortcut(row.content):
+            if media_kind != kind:
+                raise HTTPException(422, 'CHAT_TOOL_MODEL_REQUIRED')
+            shortcut_guidance(kind, state)
         selected = state.get('media_models', {}).get(media_kind)
         if not selected or selected['model_id'] != getattr(turn.models, media_kind):
             raise HTTPException(422, f'CHAT_{media_kind.upper()}_MODEL_REQUIRED')

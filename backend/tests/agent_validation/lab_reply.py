@@ -126,3 +126,15 @@ def test_task_events_visible_before_non_streaming_reply():
             release.set()
         assert _finished(client, url)[-1]['payload']['text'] == '已受理'
         assert len(receipts) == 2
+
+
+def test_stream_only_model_does_not_offer_non_streaming_analysis():
+    with workload(None, provider_handler=_weather) as (client, database, receipts, _):
+        profile(database, native_streaming=True, non_streaming=False)
+        _, url = _chat(client)
+        assert client.post(url + '/turns', json={'request_id': '0', 'text': 'weather'}).status_code == 202
+        assert _finished(client, url)[-1]['type'] == 'turn.completed'
+        request, = receipts
+        names = {entry['function']['name'] for entry in request.get('tools', [])}
+        assert 'read_tool_result' in names
+        assert not {'submit_analysis_task', 'simplify_script'} & names
