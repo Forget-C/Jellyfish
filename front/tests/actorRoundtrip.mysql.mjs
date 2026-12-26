@@ -52,14 +52,27 @@ try {
     studio + '/chapters/' + chapter.id, studio + '/entities/character?project_id=' + other].map(url => send(url)))
   const before = await untouched()
   await cast('林海', '未选角', actor)
+  for (const name of ['工装', '便装']) {
+    const response = await page.request.post(a + '/looks', { multipart: {
+      request_id: crypto.randomUUID(), name, view_angle: 'FRONT', file: pictures[0],
+    } })
+    assert.ok(response.ok(), await response.text())
+  }
   await cast('青年林渡', '未选角', actor)
+  const alternate = page.locator('button[aria-pressed="false"]').filter({ hasText: /^(工装|便装)$/ })
+  const chosen = (await alternate.innerText()).trim()
+  await alternate.click()
   const draft = page.getByRole('textbox', { name: '角色设定', exact: true })
   await draft.fill('二十岁')
   const manage = button('管理江涛的档案照')
   const list = page.getByRole('region', { name: '当前出演' })
   const files = []
   for (const [index, file] of pictures.entries()) {
+    await manage.evaluate(node => node.scrollIntoView({ block: 'center' }))
+    const top = (await manage.boundingBox()).y
     await manage.click({ timeout: 5000 })
+    await page.getByText('正在修改项目演员「江涛」，所有选用该演员的角色都会看到已保存的变更。').waitFor({ timeout: 5000 })
+    assert.equal(await draft.isVisible(), false)
     await list.getByText('青年林渡').waitFor()
     await list.getByText('林海').waitFor()
     assert.equal(await list.getByRole('button').count(), 2)
@@ -77,6 +90,13 @@ try {
     await page.getByRole('dialog', { name: '江涛', exact: true }).getByRole('button', { name: '返回', exact: true }).click()
     await button('默认演员 · ' + (index ? second.name : actor.name)).waitFor()
     assert.equal(await draft.inputValue(), '二十岁')
+    await page.getByRole('button', { name: chosen, pressed: true }).waitFor({ timeout: 5000 })
+    if (!index) {
+      await manage.waitFor()
+      assert.ok(Math.abs((await manage.boundingBox()).y - top) < 160)
+    } else {
+      await page.getByText('默认演员已变更，请核对当前选角。').waitFor({ timeout: 5000 })
+    }
     if (!index) {
       await open('林海', peer)
       for (const view of [page, peer]) {

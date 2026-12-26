@@ -113,12 +113,13 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [section, setSection] = useState('settings')
   const [page, setPage] = useState<'editor' | 'generation' | 'references' | 'adopt' | 'publish'>(initialPage)
   const isDrawer = drawer || !assetId || initialPage === 'publish' && page === 'publish'
+  const showingEditor = open && !managedActor && !castUnavailable
   const drawerId = useId()
   const fullDetail = (!assetId || !inline || fullDetails) && initialPage === 'editor'
   const [drawerBody, setDrawerBody] = useState<HTMLElement | null>(null)
   const [detailCompact, setDetailCompact] = useState(() => window.matchMedia('(max-width:1199px), (max-height:739px)').matches)
   useEffect(() => {
-    if (!fullDetail || !open || page === 'publish') return
+    if (!fullDetail || !showingEditor || page === 'publish') return
     const body = isDrawer ? drawerBody : document.getElementById(drawerId)?.querySelector<HTMLElement>('.resource-editor-body')
     if (!body) return
     const container = isDrawer ? null : body.closest<HTMLElement>('.project-workbench-content, .management-panel')
@@ -135,7 +136,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     if (toolbar) observer.observe(toolbar)
     window.addEventListener('resize', update); update()
     return () => { observer.disconnect(); window.removeEventListener('resize', update); body.style.height = '' }
-  }, [fullDetail, open, drawerId, assetId, kind, page, isDrawer, drawerBody])
+  }, [fullDetail, showingEditor, drawerId, assetId, kind, page, isDrawer, drawerBody])
   const [imageModels, setImageModels] = useState<{id:string;name:string}[]>([])
   const lookReceipts = useRef(new Map<string, string>())
   const [batchActor, setBatchActor] = useState<string | null>(null)
@@ -820,17 +821,21 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const previousScroll = useRef<number[]>()
   const editorPanels = useCallback(() => document.getElementById(drawerId)?.querySelectorAll<HTMLElement>(
     '.resource-editor-body, .ant-drawer-body, .actor-detail-layout > section, .actor-detail-tabs .ant-tabs-tabpane-active'), [drawerId])
-  const rememberScroll = () => {
+  const rememberScroll = useCallback(() => {
     previousScroll.current = Array.from(editorPanels() ?? [], panel => panel.scrollTop)
-  }
+  }, [editorPanels])
+  const manageActor = useCallback((id: string) => {
+    rememberScroll()
+    setManagedActor(id)
+  }, [rememberScroll])
   useEffect(() => {
-    if (!previousScroll.current || updatingCopy || page !== 'editor') return
+    if (!showingEditor || !previousScroll.current || updatingCopy || page !== 'editor') return
     const frame = requestAnimationFrame(() => {
       editorPanels()?.forEach((panel, i) => { panel.scrollTop = previousScroll.current?.[i] ?? 0 })
       previousScroll.current = undefined
     })
     return () => cancelAnimationFrame(frame)
-  }, [page, updatingCopy, editorPanels])
+  }, [page, updatingCopy, editorPanels, showingEditor])
   const publishReceipts = useRef(new Map<string, string>())
   const enterLibrary = () => {
     if (!resource) return
@@ -1234,7 +1239,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       {creatingWithActor && <Alert type="info" message={uiText("演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。")} />}
     </>}
     {resource?.project_id && (!assetId || resource.id === assetId) && (
-      <DefaultActor characterDescription={description} characterStyle={[visualStyle, style].filter(Boolean).join(' · ')} onLookCreated={setProfileLook} onManage={setManagedActor} key={resource.id + refreshVersion} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
+      <DefaultActor characterDescription={description} characterStyle={[visualStyle, style].filter(Boolean).join(' · ')} onLookCreated={setProfileLook} onManage={manageActor} key={resource.id + refreshVersion} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
       renderActorEditor={(select, closeActor) => <ResourceEditorDrawer open drawer forCasting kind="actor" projectId={resource.project_id!}
         onSaved={actor => { recordSave(uiText("项目演员")); select({ id: actor.id, name: actor.name }); closeActor() }} onClose={closeActor} />}
       disabled={controlsBusy} onConfirmed={() => recordSave(uiText("选角"))} onSaved={actorId => {
@@ -1283,7 +1288,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       }} />
   const libraryAction = resource?.project_id && (kind === 'character' ? (
     resource.default_actor_id
-      ? <Button disabled={controlsBusy} onClick={() => setManagedActor(resource.default_actor_id!)}>{uiText('从默认演员入库')}</Button>
+      ? <Button disabled={controlsBusy} onClick={() => manageActor(resource.default_actor_id!)}>{uiText('从默认演员入库')}</Button>
       : <Button disabled={dirty || controlsBusy} href={`/projects/${encodeURIComponent(resource.project_id)}?tab=actors`}>{uiText('选择或新建项目演员入库')}</Button>
   ) : resource.library_copy_id
     ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button>
@@ -1298,6 +1303,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       {objectKind !== kind && <Alert type="warning" message={uiText("资源类型与本场对象不同，创建后无法自动关联。改回同类即可自动关联。")} />}
     </>}
     {kind === "actor" && (detailsLocked || openingUnsaved) && <small>{uiText("外貌资料尚未生效，确认并保存后才会用于生成。")}</small>}
+    {forCasting && resource?.project_id && resource.id === assetId &&
+      <Alert type="info" message={uiText('正在修改项目演员「{{name}}」，所有选用该演员的角色都会看到已保存的变更。', { name: resource.name })} />}
     {open && kind === 'actor' && resource?.project_id && resource.id === assetId && !loadFailed && !creatingRole && !actingRole &&
       <ActingRoles key={resource.id} projectId={resource.project_id} actorId={resource.id} onOpen={setActingRole} />}
     {resource?.derived_from_name && <small>{uiText('衍生自「{{name}}」', { name: resource.derived_from_name })}</small>}
@@ -1309,7 +1316,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         {(!!images.length || imageError) && detailPictures}
       </div>
     : detailPictures} />
-  if (castUnavailable) return <ResourceEditorFrame id={drawerId} drawer={isDrawer} inline={inline}
+  const castCheck = castUnavailable && <ResourceEditorFrame id={drawerId} drawer={isDrawer} inline={inline}
     open={open} title={uiText('角色设定')} backLabel={uiText('返回')} onClose={onClose}
     actions={null} renderToolbar={renderToolbar}>
     <Alert type="info" message={busy ? uiText('正在核对资料') : error}
@@ -1326,7 +1333,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       busy={busy} setBusy={setBusy} />
   </ResourceEditorFrame>
   return <>
-    <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={open} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}</>}
+    {castCheck}
+    <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={showingEditor} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}</>}
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
       backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty || reviewDirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
       actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
@@ -1443,6 +1451,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     {open && deriving && resource && resource.id === assetId && <ActorDerivation onDenied={() => setLoadRetry(value => value + 1)} pictures={images} source={resource} onClose={() => setDeriving(false)} />}
     {open && managedActor && kind === 'character' && resource?.project_id && <ResourceEditorDrawer
       key={managedActor} open drawer forCasting kind="actor" projectId={resource.project_id} assetId={managedActor}
+      onSaved={() => recordSave(uiText('项目演员'))}
       onMainImageSaved={() => recordSave(uiText('演员档案照'))}
       onClose={refreshCast} />}
     {open && actorEditor && kind === 'character' && projectId && <ResourceEditorDrawer
