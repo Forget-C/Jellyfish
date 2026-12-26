@@ -203,6 +203,11 @@ class CandidateBook:
         result.pending_events = [dict(index=i, reasons=reasons) for i, reasons in checked.blockers.items()]
         result.events = list(checked.ready.values())
         result.stages = [deepcopy(self._current.stage)]
+        if result.pending_events and self._window != (0, len(owner.basis.raw_text)):
+            # 受阻事件不在交付列表里，保留原提交路径才能在合并后定位其原句。
+            result.stages[0]['event_sources'] = [
+                dict(index=index, classification=i, event=j)
+                for (i, j), index in self._current.event_indices.items()]
         return result
 
     def submitted(self, owner, request, body):
