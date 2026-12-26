@@ -134,3 +134,31 @@ def test_business_decision_already_in_progress_prevents_another_prompt():
     conflict = ae.check_human(resumed, CURRENT, BASIS, QUESTION, ae.HumanAnswer(A, "negative"))
     assert conflict.decision.reason == "answer_conflict" and not conflict.applied
     assert conflict.decision.progress == progress
+
+
+@pytest.mark.parametrize("kind", ["defer", "unknown"])
+def test_business_decision_supersedes_temporary_answer_after_wait(kind):
+    previous = ae.check_human(WORK, CURRENT, BASIS, QUESTION, ae.HumanAnswer(A, kind))
+    decision = ae.Finding(A, "effective_decision", "answer:角色一")
+    progress = previous.decision.progress.observe(ae.ExecutionFeedback(frozenset(), findings=(decision,)))
+    resumed = replace(WORK, progress=progress)
+    review = ae.check_human(resumed, CURRENT, BASIS, QUESTION)
+    assert review.decision.reason == "decision_reused"
+    assert not review.applied and not review.condition and not review.decision.progress.gains
+    conflict = ae.check_human(resumed, CURRENT, BASIS, QUESTION, ae.HumanAnswer(A, "negative"))
+    assert conflict.decision.reason == "answer_conflict"
+
+
+@pytest.mark.parametrize("changes,basis,reason", [
+    ({"current_claim": "replacement"}, BASIS, "claim_expired"),
+    ({"principal": None}, BASIS, "identity_unavailable"),
+    ({"approved": False}, BASIS, "approval_denied"),
+    ({}, replace(BASIS, terminal=True), "terminal"),
+    ({}, replace(BASIS, changed=frozenset({"原文"})), "basis_changed"),
+])
+def test_answer_does_not_restore_old_authority(changes, basis, reason):
+    waiting = ae.check_human(WORK, CURRENT, BASIS, QUESTION)
+    resumed = replace(WORK, progress=waiting.decision.progress)
+    result = ae.check_human(resumed, replace(CURRENT, **changes), basis, QUESTION, ae.HumanAnswer(A, "negative"))
+    assert result.decision.reason == reason
+    assert not result.applied and not result.decision.progress.answers

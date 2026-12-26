@@ -111,3 +111,12 @@ def test_readmission_with_prior_grant_preserves_fixed_policy():
     accepted = ae.admit(TASK, ae.ExecutionPolicy(8, 2, 0), budget=funded.capacity.budget)
     capacity = ae.check_budget(accepted.capacity.budget, {"requests": 1})
     assert capacity.checks["task", "requests"].limit == 8
+
+
+def test_task_approval_cannot_be_replayed_against_a_sibling():
+    first = ae.extend_budget(*start(), approval(), NEED)
+    sibling = replace(first.work, context=replace(TASK, carrier_id="two"))
+    result = ae.extend_budget(first.operation, sibling, approval(), NEED)
+    assert result.reason == "wrong_scope"
+    assert result.operation == first.operation
+    assert result.capacity.checks["task", "requests"].gap == 2

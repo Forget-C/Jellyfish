@@ -108,6 +108,7 @@ def test_local_stagnation_dependency_and_human_protection():
     question = ae.HumanQuestion(a, "choose", True)
     waiting = propose(a, question=question)
     assert waiting.decision.action == "wait" and waiting.condition == "choose"
+    assert waiting.ledger == rules.ledger
     evidence = ae.Finding(a, "counterevidence", "line1")
     retry = propose(a, evidence=evidence)
     assert retry.decision.action == "continue"

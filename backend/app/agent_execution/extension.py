@@ -62,12 +62,12 @@ def _review(operation, work, approval, layer):
     if (not isinstance(approval.approval_id, str) or not approval.approval_id.strip()
             or not isinstance(key, str) or not valid_amount or approval.amount <= 0):
         return "invalid_approval"
-    previous = operation.approvals.get(approval.approval_id)
-    if previous:
-        return "replayed" if approval == previous else "conflict"
     carrier = work.context.carrier, work.context.carrier_id
     if approval.operation_id != operation.operation_id or approval.carrier not in (None, carrier):
         return "wrong_scope"
+    previous = operation.approvals.get(approval.approval_id)
+    if previous:
+        return "replayed" if approval == previous else "conflict"
     if key not in layer.limits or key not in layer.extendable:
         return "fixed_resource"
     return _check_limits(work, approval, layer)
