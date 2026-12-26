@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_provider import UnsupportedModelInput
+from app.core.integrations.media_provider import ProviderDataError
 from app.models.experiment_sessions import ExperimentSessionEvent, ExperimentMessage, ExperimentSession
 from app.models.llm import ModelCategoryKey, ModelSettings
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
@@ -237,12 +238,19 @@ def _compaction_dispatch(access, session_id, generation, watermark, previous, tu
                 or state.get('initiator') != principal.user.user_id or state.get('tenant_id') != principal.membership.tenant_id):
             raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
         # 段间及摘要写回前仍属于原请求。超时后只能接续已无未决外发的操作。
+        if any(call['status'] == 'unknown' for call in state.get('calls', {}).values()):
+            raise HTTPException(409, 'LAB_DISPATCH_UNKNOWN')
         if has_pending_dispatch(state) or (state.get('owner') != owner and state.get('until', 0) > time()):
             raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
         state = {**state, 'input': digest, 'model': basis.model_dump(mode='json'),
                  'owner': owner, 'until': time() + COMPACTION_TIMEOUT_SECONDS}
         decision = reply_decision(principal, state, owner, False)
-        state, ref = reserve_request(state, decision, body, profile, owner, owner, input_estimate=estimate)
+        try:
+            state, ref = reserve_request(state, decision, body, profile, owner, owner, input_estimate=estimate)
+        except ProviderDataError as error:
+            if str(error) in ('exhausted', 'protected', 'verify'):
+                raise HTTPException(409, 'CHAT_COMPACTION_LIMIT') from error
+            raise
         row.payload = {**row.payload, LAB_COMPACTION_KEY: state}
         await reader.commit()
 

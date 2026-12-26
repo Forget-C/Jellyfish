@@ -35,6 +35,17 @@ def provider(receipts, case, *, usage=None):
             receipt = {'request': request}
             receipts.append(receipt)
             content, delivery = next(case)
+            if delivery == 'cut_body':
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', '1024')
+                self.end_headers()
+                self.wfile.write(b'{"choices":[{"message":{"content":"' + content.encode())
+                self.close_connection = True
+                return
+            if delivery == 'unknown':
+                self.close_connection = True
+                return
             if callable(content):
                 content = content(request)
             message = dict(role="assistant", content=content)
