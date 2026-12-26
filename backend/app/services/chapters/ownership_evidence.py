@@ -233,3 +233,29 @@ def review_candidates(inputs, result, reply):
     stage['semantic_checked'] = bool(reviews) and all(r['kind'] != '待辨' for r in reviews)
     stage['pending_review'] = [i for i, row in enumerate(result.relations) if row.get('pending_review')]
     stage['complete'] = not (stage['questions'] or stage['pending_review'] or result.fact_waits)
+
+
+def ownership_gaps(result, budget, first_seen):
+    """按现有误认疑问定位物件。独立复核后仅保留仍未解除的疑问，不重开同一次复核。"""
+    stage = result.stages[0]
+    stage.pop('ownership_gaps', None)
+    events = (event.model_dump() for event in result.events if event.cognition)
+    for event, mistaken, item in mistaken_ownership(events):
+        view = event['cognition']
+        question = dict(start=view['start'], excerpt=view['excerpt'], need='核实真实归属')
+        if question not in stage['questions']:
+            continue
+        report = budget.report()
+        remaining = {key: report[key]['remaining'] for key in ('task', 'operation')}
+        first = first_seen.setdefault((view['start'], item), report['task']['used']['requests'])
+        pending = 'ownership_reviews' not in stage and any(
+            row['code'] == 'owns' and row['target'] == item and not row.get('review_reason')
+            for row in result.relations)
+        available = all(row[key] > 0 for row in remaining.values() for key in ('requests', 'input', 'output', 'seconds'))
+        reason = 'missing_linked_counterevidence'
+        if pending:
+            reason = 'independent_review_pending' if available else 'review_budget_exhausted'
+        stage.setdefault('ownership_gaps', []).append(dict(
+            question, span=[view['start'], view['end']], basis=view['basis'], item=item, mistaken_owner=mistaken,
+            first_request=first, remaining=remaining, stalled=bool(result.correction_stop), reason=reason,
+            actions=['ownership_review'] if pending and available else []))

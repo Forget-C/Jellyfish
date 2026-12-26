@@ -15,7 +15,7 @@ from app.services.chapters.analysis_scope import covered
 from app.services.chapters.event_causes import check_causes, locate_causes
 from app.services.chapters.identity_reading import can_recheck, reading_agent
 from app.services.chapters.independent_relations import read_relations, review_ownership, same_relation_evidence
-from app.services.chapters.ownership_evidence import review_missing_transfer_participant, restore_owner, supplement_review
+from app.services.chapters.ownership_evidence import ownership_gaps, review_missing_transfer_participant, restore_owner, supplement_review
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_coverage import fact_stage, source_units
 from app.services.chapters.fact_references import (
@@ -458,7 +458,8 @@ class FactBatches:
         return submit_facts
 
     def preflight(self, result, budget):
-        """在隔离副本演算正式合并。仅为已有逐句缺项提供方向，不推断新的事实要求。"""
+        """按已有误认疑问记录复核方向，并在隔离副本演算逐句覆盖。"""
+        ownership_gaps(result, budget, self.first_gap)
         stage = result.stages[0]
         missing = [q for q in stage['questions'] if q['need'] == '核实有无新增']
         if not missing or not self.inputs.authorized:
