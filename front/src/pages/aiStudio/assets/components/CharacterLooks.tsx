@@ -21,11 +21,17 @@ import { LookUploadForm } from './LookUploadForm'
 import { DeriveLookForm, notes } from './DeriveLookForm'
 
 /** 仅按有效成员的实际演员 ID 去重，同名演员仍算多人。 */
-function LookPerformers({ images }: Pick<CharacterLookRead, 'images'>) {
+function LookPerformers({ images, compact }: Pick<CharacterLookRead, 'images'> & { compact?: boolean }) {
   const t = useUiText()
   const actors = new Map<string, string>()
   for (const { actual_actor: actor } of images) {
     if (actor) actors.set(actor.id, actor.name)
+  }
+  if (compact) {
+    if (!images.length) return t('待制作')
+    const names = [...actors.values()]
+    if (images.some(image => !image.actual_actor)) names.push(t('人选未记录'))
+    return names.join(' / ')
   }
   if (!images.length) return <Tag>{t('待制作')}</Tag>
   if (!actors.size) return <span>{t('整套演员未记录')}</span>
@@ -34,6 +40,51 @@ function LookPerformers({ images }: Pick<CharacterLookRead, 'images'>) {
     {actors.size > 1 && <Tag>{t('多人')}</Tag>}
     {images.some(image => !image.actual_actor) && <Tag>{t('部分未记录')}</Tag>}
   </span>
+}
+
+function lookTaskLabel(task: LookTaskRead) {
+  return ({
+    queued: '排队中', running: '生成中', succeeded: task.delivery_status === 'published' ? '生成成功' : '生成成功，结果未写入', failed: '生成失败', cancelled: '已取消',
+  } as Record<string, string>)[task.status] ?? task.status
+}
+
+function LookSwitcher({ looks, selected, disabled, onSelect }: {
+  looks: CharacterLookRead[]
+  selected?: CharacterLookRead
+  disabled: boolean
+  onSelect: (id: string) => void
+}) {
+  const t = useUiText()
+  const [query, setQuery] = useState('')
+  const searchable = looks.length > 3
+  const term = searchable ? query.trim().toLocaleLowerCase() : ''
+  const matches = looks.filter(item => item.name.toLocaleLowerCase().includes(term))
+  return <div className="mb-3 flex min-w-0 flex-col gap-2">
+    {searchable && <Input allowClear aria-label={t('搜索套名')} placeholder={t('搜索套名')}
+      value={query} onChange={event => setQuery(event.target.value)} />}
+    {selected && searchable && <strong className="break-all">{t('当前套 · {{name}}', { name: selected.name })}</strong>}
+    {!matches.length && <span>{t('没有匹配的套别')}</span>}
+    <div className="flex max-h-[30dvh] flex-wrap gap-2 overflow-y-auto">
+      {matches.map(item => {
+        // 任务已按时间倒序。优先显示未结束的任务，其余记录可在套内查看。
+        const task = item.tasks?.find(job => ['queued', 'running'].includes(job.status)) ?? item.tasks?.[0]
+        const cover = item.images.find(image => image.is_primary) ?? item.images[0]
+        return <div key={item.id} role="group" aria-label={item.name} className="flex max-w-full items-center gap-2">
+          {cover && <img loading="lazy" alt="" className="size-10 rounded object-cover" src={buildFileDownloadUrl(cover.file_id)} />}
+          <div className="min-w-0 break-all">
+            <Button autoInsertSpace={false} className="!h-auto max-w-full !whitespace-normal break-all"
+              aria-pressed={selected?.id === item.id} type={selected?.id === item.id ? 'primary' : 'default'}
+              disabled={disabled} onClick={() => onSelect(item.id)}>{item.name}</Button>
+            {item.preferred && <Tag>{t('常用')}</Tag>}
+            <small className="block">
+              {t('{{count}} 张', { count: item.images.length })} · <LookPerformers compact images={item.images} />
+              {task && <> · {t(lookTaskLabel(task))}</>}
+            </small>
+          </div>
+        </div>
+      })}
+    </div>
+  </div>
 }
 
 function LookAngleEditor({ image, images, disabled, onConfirm }: {
@@ -99,7 +150,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
     if (profileLook?.character_id === characterId) setSelectedId(profileLook.id)
   }, [profileLook, characterId])
   const locating = !!requested && selectedId === requested
-  const selected = looks?.find(item => item.id === selectedId) ?? (locating ? undefined : looks?.find(item => item.preferred) ?? looks?.[0])
+  const selected = looks?.find(item => item.id === selectedId)
   const targetImage = locating && selected?.images.find(image =>
     image.id === params.get('member') && image.file_id === params.get('file'))
   const targetReference = locating ? selected?.references?.find(ref =>
@@ -140,6 +191,8 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       StudioCharacterLooksService.listCharacterLooks({ characterId, includePending: true }).then(({ data }) => {
         if (!active) return
         setLooks(data ?? [])
+        // 首次进入才取常用或第一套，后续刷新按原 ID 核对。
+        setSelectedId(id => id || data?.find(item => item.preferred)?.id || data?.[0]?.id || '')
         if (data?.some(item => item.tasks?.some(task => ['queued', 'running'].includes(task.status)))) {
           timer = window.setTimeout(refresh, 1500)
         }
@@ -410,6 +463,9 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       setSaving(false)
     }
   }
+  const switcher = looks && looks.length > 0 && <LookSwitcher key={selected ? 'active' : 'missing'}
+    looks={looks} selected={selected} disabled={saving} onSelect={requestLeave} />
+  const empty = selectedId ? <Alert type="warning" message={t('当前套已失效，请重新选择')} /> : t('暂无定妆照')
   return <>
     {panel && !open && createPortal(<section className="flex flex-col gap-3">
       <div className="actor-picture-heading">
@@ -417,13 +473,8 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
         <Button onClick={onOpen}>{t('定妆照')}</Button>
       </div>
       {error && <Alert type="error" message={error} />}
-      {!looks ? !error && <Spin /> : !selected ? <span>{t('暂无定妆照')}</span> : <>
-        <Space wrap>{looks.map(item => <span key={item.id} className="flex max-w-full items-center gap-1">
-          <Button autoInsertSpace={false} className="!h-auto max-w-full whitespace-normal break-all"
-            aria-pressed={selected.id === item.id} type={selected.id === item.id ? 'primary' : 'default'}
-            onClick={() => setSelectedId(item.id)}>{item.name}</Button>
-          {item.preferred && <Tag>{t('常用')}</Tag>}
-        </span>)}</Space>
+      {switcher}
+      {!looks ? !error && <Spin /> : !selected ? empty : <>
         <LookPerformers images={selected.images} />
         {!selected.images.length && <span>{t('尚无可用图片')}</span>}
         <Image.PreviewGroup>
@@ -510,14 +561,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
         }}>{t('新建定妆照')}</Button>
       </Space>}>
       {missing && <Alert type="warning" message={t('未找到指定图片，请重新核对用途')} />}
-      {looks && !!looks.length && !derivation && !borrow && !upload && !preparation && (
-        <div className="mb-3 flex flex-wrap gap-2">
-          {looks.map(look => <Button key={look.id} autoInsertSpace={false} aria-pressed={look.id === selected?.id}
-            className="h-auto max-w-full whitespace-normal break-all"
-            type={look.id === selected?.id ? 'primary' : 'default'}
-            disabled={saving} onClick={() => requestLeave(look.id)}>{look.name}</Button>)}
-        </div>
-      )}
+      {!derivation && !borrow && !upload && !preparation && switcher}
       {conflict && draft && <Alert type="warning" message={t('定妆照已变化，请核对后重试。')} description={<div className="break-all">
         <div>{t('套名')} · {conflict.name}</div>
         {notes.map(([key, title]) => <div key={key}>{t(title)} · {conflict[key] || '—'}</div>)}
@@ -546,7 +590,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
           setSelectedId(data.id)
           setUploadDirty(false)
           setEditor(undefined)
-        }} /> : !looks ? !error && <Spin /> : !selected ? !missing && t('暂无定妆照') :
+        }} /> : !looks ? !error && <Spin /> : !selected ? !missing && empty :
         <section className="mb-3">
           {!!selected.images.length && <Button disabled={saving || selectionDisabled} onClick={async () => {
             setSaving(true)
@@ -577,9 +621,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
           <p><LookPerformers images={selected.images} /></p>
           {!selected.images.length && <p>{t('尚无可用图片')}</p>}
           {selected.tasks?.map(task => <div key={task.task_id} className="mb-2 break-all" role="status">
-            {t(views.find(([value]) => value === task.view_angle)?.[1] ?? task.view_angle)} · <Tag>{t(({
-              queued: '排队中', running: '生成中', succeeded: task.delivery_status === 'published' ? '生成成功' : '生成成功，结果未写入', failed: '生成失败', cancelled: '已取消',
-            } as Record<string, string>)[task.status] ?? task.status)}</Tag>{task.error} {task.task_id}
+            {t(views.find(([value]) => value === task.view_angle)?.[1] ?? task.view_angle)} · <Tag>{t(lookTaskLabel(task))}</Tag>{task.error} {task.task_id}
             {task.status === 'failed' && task.generation && selected.tasks?.find(item => item.view_angle === task.view_angle) === task &&
               <Button size="small" disabled={saving || generationDisabled} onClick={() => {
                 const sourceId = task.generation?.look_image_id
