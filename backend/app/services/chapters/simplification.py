@@ -147,12 +147,16 @@ def recover_simplification(task, principal):
     return result, validation
 
 
-def deliver_simplification(result, worker_id, *, validation=None):
+def deliver_simplification(result, worker_id, *, validation=None, checkpoint=None):
     """交付只核验已有稿和领取权，额度耗尽也不另发结束请求。"""
     async def deliver(db, task):
         accepted = simplification_admission(task, db.access.principal)
         if accepted.context.claim_id != worker_id:
             raise ProviderDataError("claim_expired")
+        # 恢复核验期间未持锁。终态事务须重读并核对原调用、累计和已收答复。
+        if checkpoint is not None and checkpoint != task.execution_progress:
+            from app.services.llm.task_dispatch import DispatchDenied
+            raise DispatchDenied("execution_progress_invalid", "恢复期间执行进展已变化，已暂停交付")
         _check_fields(result)
         decision = verify(accepted, ExecutionFeedback(verified=accepted.scope, deliverable=accepted.scope))
         if not decision.outcome or not decision.outcome.goal_met:

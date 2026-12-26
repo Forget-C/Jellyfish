@@ -294,7 +294,7 @@ class TaskWorker:
                     if task.execution_mode == "remote":
                         remote_count += 1
                     self._start(task.id, phase, self._dispatch(TaskClaim(
-                        engine, task.tenant_id, task.id, self.worker_id, False)))
+                        engine, task.tenant_id, task.id, uuid4().hex, False)))
             available = self.limits.poll - list(self.phases.values()).count("poll")
             due = list(await db.execute(select(Task.id, Task.tenant_id).where(Task.tenant_id.is_not(None),
                 Task.status == "running", Task.execution_mode == "remote", Task.id.not_in(list(self.jobs)),
@@ -319,6 +319,8 @@ class TaskWorker:
         if access is None:
             return
         executor = copy(self)
+        # 进程标识不能用作领取资格，同一进程重新领取也必须隔离旧响应。
+        executor.worker_id = claim.worker_id
         executor.sessions = access.sessions()
         if claim.poll:
             await executor._poll(claim.task_id)
@@ -543,7 +545,7 @@ class TaskWorker:
         result, validation = recover_simplification(task, access.principal)
         basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
         active_editor_usage.set(EditorUsage(task.id, basis.provider_key, basis.model_name))
-        deliver = deliver_simplification(result, self.worker_id, validation=validation)
+        deliver = deliver_simplification(result, self.worker_id, validation=validation, checkpoint=task.execution_progress)
         async with access.session() as db, db.begin():
             await TaskService(db).finish(task.id, result=result, deliver=deliver)
 

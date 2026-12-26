@@ -122,6 +122,20 @@ async def withdraw_later():
 
 
 if __name__ == '__main__':
+    if sys.argv[1] in ("simplification-pause", "simplification-fork"):
+        from app.services.chapters.simplification import deliver_simplification
+        pause_at = deliver_simplification if sys.argv[1] == "simplification-fork" else TaskWorker._recover_simplification
+
+        def pause_recovery(frame, event, _value):
+            if event == "call" and frame.f_code is pause_at.__code__:
+                sys.setprofile(None)
+                os.kill(os.getpid(), signal.SIGSTOP)
+
+        sys.setprofile(pause_recovery)
+    if sys.argv[1] == "simplification-reclaim":
+        from tests.agent_validation.simplification_takeover import reclaim
+        asyncio.run(reclaim())
+        sys.exit(0)
     if sys.argv[1] == 'withdraw-later':
         asyncio.run(withdraw_later())
         sys.exit(0)
