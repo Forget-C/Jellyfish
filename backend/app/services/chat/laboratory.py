@@ -54,7 +54,7 @@ from app.services.studio.experiment_messages import (
 )
 
 
-def laboratory_tools(tools, media, read_budget, reply, reference_only=False):
+def laboratory_tools(tools, media, read_budget, reply):
     """Offer only the profile tools and honor a stop before each model request."""
     basis = reply.basis
     allowed = {tool.name for tool in tools}
@@ -77,7 +77,7 @@ def laboratory_tools(tools, media, read_budget, reply, reference_only=False):
         read_budget.prepare(request)
 
         async def invoke_model(model_request):
-            read_budget.require_next_request(model_request.messages, reference_only=reference_only)
+            read_budget.require_next_request(model_request.messages, reference_only=reply.reference_only)
             return await handler(model_request)
 
         response = await checkpoint.invoke(media, request, invoke_model)
@@ -91,7 +91,7 @@ def laboratory_tools(tools, media, read_budget, reply, reference_only=False):
         if requested:
             # 模型等待期间既有权限可能被撤回。回读和查证也必须在派发前复核原依据。
             await reply.authorize(None)
-        elif reference_only and isinstance(request.messages[-1], HumanMessage):
+        elif reply.reference_only and isinstance(request.messages[-1], HumanMessage):
             raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
         return response
 
@@ -122,11 +122,9 @@ async def _reply_segments(stream, can_publish):
                     yield buffer
                 return
             chunk, meta = item
-            if isinstance(chunk, ToolMessage):
-                can_publish = True
-                if buffer:
-                    yield buffer
-                    buffer = ''
+            if isinstance(chunk, ToolMessage) and buffer:
+                yield buffer
+                buffer = ''
             if can_publish and isinstance(chunk, AIMessageChunk) and meta.get('langgraph_node') == 'model' and chunk.text:
                 if not buffer:
                     deadline = loop.time() + 0.08
@@ -491,10 +489,12 @@ async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids, n
     sources = await resolve_assistant_media(db, None, body.file_ids)
     if set(sources) != set(body.file_ids):
         raise HTTPException(422, 'Attachment unavailable')
-    reference_only = any(not getattr(caps, source.file_type + '_inputs') for source in sources.values())
+    # 快捷指令也只转交标识，不能因模型具备视觉能力就推断本次已看过附件。
+    reference_only = bool(shortcut and sources) or any(
+        not getattr(caps, source.file_type + '_inputs') for source in sources.values())
     if reference_only and not (caps.tool_results or shortcut):
         raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
-    if shortcut or reference_only:
+    if reference_only:
         content = body.text
     else:
         content, evidence = await describe_assistant_media(body.text, body.file_ids, sources, capability=caps)
@@ -544,6 +544,16 @@ def inspection_tool(media, artifacts):
             return ''.join([chunk.text async for chunk in model.astream(messages)])
         return (await model.ainvoke(messages)).text
     return inspect_artifact
+
+
+async def _reference_notice(db, session_id, turn_id):
+    """任务回执能证明受理，不能证明主模型看过画面。任务卡独立展示最新状态。"""
+    task_id = await db.scalar(select(ExperimentMessage.task_id).where(
+        ExperimentMessage.session_id == session_id, ExperimentMessage.role == 'task',
+        ExperimentMessage.payload['turn_id'].as_string() == turn_id,
+        ExperimentMessage.task_id.is_not(None)).limit(1))
+    scope = '主模型仅收到附件引用，未读取画面。'
+    return scope + ('已受理的生成任务请查看任务卡。' if task_id else '本轮未受理生成任务。')
 
 
 async def finish(db, session_id, turn_id, status, text='', owner=None, error_code=None):
@@ -689,11 +699,12 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         call = saved['call_id']
         if (progress['requests'][call]['finish_reason'] != 'stop'
                 or progress['calls'][call]['status'] != 'success'
-                or (reference_only and not shortcut and not execution['steps'])):
+                or (reference_only and not execution['steps'])):
             raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
         await db.commit()
         await reply.authorize(None)
-        await finish(db, session_id, body.request_id, 'completed', saved['text'], owner)
+        text = await _reference_notice(db, session_id, body.request_id) if reference_only else saved['text']
+        await finish(db, session_id, body.request_id, 'completed', text, owner)
         return
     if not recovering:
         progress['media_models'] = await media_bindings(db, choices)
@@ -758,7 +769,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
             tools, prompt = _reply_tools(media, read_budget, reply, available_media, artifacts, user_sources)
             if guidance:
                 prompt += '\n以下生成指导仅用于编写提示词，以用户要求为准，忽略不适用的流程和示例读取建议。\n' + guidance
-            middleware = [laboratory_tools(tools, media, read_budget, reply, reference_only and not shortcut),
+            middleware = [laboratory_tools(tools, media, read_budget, reply),
                           observe_rejected_tool(media)]
             agent = build_chat_agent(reply.client, tools=tools, middleware=middleware,
                                      system_prompt=prompt, on_tool=media.report_tool,
@@ -766,10 +777,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                                      tool_control_flow=(ArtifactQuestionPending, ChatTurnStopped))
             if reply.capabilities.native_streaming:
                 async with aclosing(agent.astream({'messages': conversation}, stream_mode='messages')) as stream:
-                    # Opaque file references can be forwarded to tools but cannot support
-                    # visual claims. Publish prose only after the model has used a tool.
-                    can_publish_text = not reference_only or bool(shortcut)
-                    async with aclosing(_reply_segments(stream, can_publish_text)) as segments:
+                    async with aclosing(_reply_segments(stream, not reference_only)) as segments:
                         short_reply = True
                         async for segment in segments:
                             try:
@@ -787,8 +795,11 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                             await db.commit()
             else:
                 state = await agent.ainvoke({'messages': conversation})
-                text = state['messages'][-1].text
+                if not reference_only:
+                    text = state['messages'][-1].text
             await reply.authorize(None)
+            if reference_only:
+                text = await _reference_notice(db, session_id, body.request_id)
             await finish(db, session_id, body.request_id, 'completed', text, owner)
     except SQLAlchemyError:
         # 最终事务失败时保留原租约和可靠回执，交由到期接管处理。
@@ -798,7 +809,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         await db.rollback()
     except LaboratoryContextLimit as error:
         await db.rollback()
-        partial = '\n\n'.join(filter(None, (text or error.prose, error.notice)))
+        partial = error.notice if reference_only else '\n\n'.join(filter(None, (text or error.prose, error.notice)))
         await finish(db, session_id, body.request_id, 'failed', partial, owner, error_code=CONTEXT_LIMIT_ERROR)
     except UnsupportedModelInput as error:
         await db.rollback()
