@@ -30,7 +30,9 @@ async def borrowed_images(db: TenantAsyncSession, character_id: str) -> list[Bor
 
 async def borrow_image(db: TenantAsyncSession, character_id: str, body: BorrowLookImage,
                        *, replace_id: str | None = None) -> None:
-    """目标角色锁串行化重放，成员锁与移除互斥。"""
+    """与衍生按相同顺序先锁角色，避免删除持有来源角色时反向等待套别锁。"""
+    for key in sorted({character_id, body.source_character_id}):
+        await db.scalar(select(Character.id).where(Character.id == key).with_for_update())
     target = await require_character(db, character_id, write=True)
     source = await require_character(db, body.source_character_id, write=False)
     if not target.project_id or source.project_id != target.project_id or source.id == target.id:
