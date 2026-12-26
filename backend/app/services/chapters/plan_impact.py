@@ -34,6 +34,9 @@ def _dependencies(part, key, scene, direction):
     if part in ("editing", "performance", "sound"):
         inputs["cues"] = {item["id"]: direction.get("cues", {}).get(item["id"]) for item in scene["items"]
                           if part != "sound" or item["id"] == key}
+    if part == "camera":
+        moves = direction.get("blocking", {})
+        inputs["blocking"] = {item["id"]: moves[item["id"]] for item in scene["items"] if item["id"] in moves}
     if part in ("camera", "performance"):
         inputs["art"] = direction.get("art", {}).get(sid, {}).get("text")
     if part in ("camera", "performance", "blocking"):
@@ -74,11 +77,11 @@ def _inputs(script, direction, requirements):
 def adopted_basis(plan, previous, direction, requirements):
     """只更新这次采用的成果，旧稿首次修改时从修改前的有效决定取得基线。"""
     script = plan.structured_script
-    old = (plan.design_data or {}).get("_basis")
-    if old is None:
-        old = {}
-        for part, key, inputs in _inputs(script, previous or {}, plan.requirements):
-            old.setdefault(part, {})[key] = inputs
+    saved = (plan.design_data or {}).get("_basis", {})
+    old = {}
+    for part, key, inputs in _inputs(script, previous or {}, plan.requirements):
+        # 旧稿缺少新增的依赖时，从修改前补齐，不刷新已有基线。
+        old.setdefault(part, {})[key] = {**inputs, **saved.get(part, {}).get(key, {})}
     basis = {}
     current = requirements.model_dump() if requirements else plan.requirements
     for part, key, inputs in _inputs(script, direction, current):

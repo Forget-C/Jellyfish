@@ -202,3 +202,18 @@ def test_waiting_is_limited_to_one_direct_source():
     assert '缺少指定前镜选用素材' in mixed and '主动继续' in mixed and '自动等待' not in mixed
     assert '缺少造型决定' in look and '主动继续' in look and '自动等待' not in look
     assert '来源不在可等待的前场范围内' in excluded and '自动等待' not in excluded
+
+
+def test_camera_reviews_only_changed_scene_blocking_until_restored():
+    current = sample()
+    current.structured_script['scenes'].append(dict(id='later', participants=[], items=[]))
+    current.direction = PlanDirection(
+        camera={key: dict(text='跟随', video_ratio='') for key in ('room', 'later')},
+        blocking={'offer': dict(trigger='伸手', outcome='none', moves=[
+            dict(participant='young', start='桌左', path='桌后绕行', end='门口')])}).model_dump()
+    current.design_data = adopted_basis(current, {}, current.direction, None)
+    move = current.direction['blocking']['offer']['moves'][0]
+    move['path'] = '桌前经过'
+    assert design_reviews(current) == {'camera': {'room': ['blocking']}}
+    move['path'] = '桌后绕行'
+    assert design_reviews(current) == {}
