@@ -82,12 +82,18 @@ def blocking_positions(item, people):
 def _validate_blocking(plan, direction, order):
     changed = {key: row for key, row in direction.get("blocking", {}).items()
                if row != (plan.direction or {}).get("blocking", {}).get(key)}
+    if not changed:
+        return
+    known = {key for space in direction.get("spaces", []) if not space["conflict"] and space["passage"]
+             for key in space["targets"]}
     for scene in plan.structured_script["scenes"]:
         if scene["id"] in order:
             for item in scene["items"]:
                 if row := changed.pop(item["id"], None):
                     positions = blocking_positions(item, scene["participants"])
                     for move in row["moves"]:
+                        if move["needs_passage"] and scene["id"] not in known and row["outcome"] == "caught":
+                            raise HTTPException(422, "通道待核实，交接请先保留未定")
                         key = move["participant"]
                         if key not in positions or positions[key] not in ("", move["start"]):
                             raise HTTPException(422, "请核对本条在场人物和指定位置")

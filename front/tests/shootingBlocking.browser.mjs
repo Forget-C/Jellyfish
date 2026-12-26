@@ -84,6 +84,12 @@ try {
     basis_version: before.basis_version, direction_task_id, direction: { ...before.direction, blocking: { pass: value } },
   } })).status()
   const [giver, receiver] = row.moves
+  assert.equal(row.outcome, space ? 'caught' : 'pending')
+  if (!space) assert.equal(await save({ ...row, outcome: 'caught' }), 422)
+  assert.equal(await save({ ...row, moves: [{ ...giver, start: '窗边' }, receiver] }), 422)
+  assert.deepEqual(row.moves.map(move => move.participant), ['left', 'right'])
+  assert.equal(result.usage.plan.tools, 1)
+  assert.equal(result.usage.plan.corrections, 0)
   assert.equal(await save({ ...row, moves: [giver, { ...receiver, participant: 'other' }] }), 422)
   assert.equal(await save({ ...row, moves: [giver, giver] }), 422)
   assert.equal(await save({ ...row, outcome: 'missed', completed: true }), 422)
@@ -102,5 +108,14 @@ try {
   const reopened = await send(detail)
   assert.deepEqual(reopened.direction, { ...before.direction, blocking: { pass: row } })
   assert.deepEqual((await send(controls)).media_calls, [])
+  await click('编辑走位与交接')
+  await page.getByLabel('交接结果').selectOption('missed')
+  await page.getByLabel('反应', { exact: true }).last().fill('收手望向地面')
+  const manual = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+  await click('采用走位决定')
+  assert.ok((await manual).ok())
+  await page.getByText('未接住', { exact: true }).waitFor()
+  assert.equal((await send(detail)).direction.blocking.pass.outcome, 'missed')
+  assert.equal((await send(controls)).direction_calls.length, 2)
   console.log('reopened', reopened.revision)
 } finally { await cleanup() }

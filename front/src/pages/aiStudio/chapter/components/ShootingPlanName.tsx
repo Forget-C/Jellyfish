@@ -171,12 +171,12 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
     key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
     adopt: (direction: PlanDirection, taskId?: string) => save({ direction, taskId }), shootingOrder, setShootingOrder,
-    async startDirection(target: string, requestId: string, redo: boolean, options?: { blocking?: boolean; sound?: boolean; artPlace?: string; camera?: boolean; performance?: boolean; suggestion?: string }) {
+    async startDirection(target: string, requestId: string, redo: boolean, options?: { blocking?: boolean; performance?: boolean; collaboration?: 'combined' | 'split'; sound?: boolean; artPlace?: string; camera?: boolean; suggestion?: string }) {
       if (!writable || (!plan && !await save())) return
       const revision = plan?.revision ?? 1
       const { data } = await StudioChaptersService.generatePlanDirection({
         chapterId, planId, requestBody: { edit_token: editToken, target, revision, redo, request_id: requestId,
-          blocking: options?.blocking, sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, performance: options?.performance, suggestion: options?.suggestion },
+          blocking: options?.blocking, performance: options?.performance, collaboration: options?.collaboration, sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, suggestion: options?.suggestion },
       })
       return data && { taskId: data.task_id, revision }
     },

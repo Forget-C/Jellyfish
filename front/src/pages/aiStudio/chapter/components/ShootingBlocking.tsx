@@ -114,7 +114,9 @@ export function ShootingBlocking({ scenes, order, plan, busy: saving, adopt, rep
       reportRisk(false)
     }
   }
+  const passageMissing = draft.moves.some(m => m.needs_passage && !selected?.space?.passage)
   const valid = draft.trigger.trim() && draft.moves.length && draft.moves.every(m => m.start.trim() && m.path.trim() && m.end.trim())
+    && !(draft.outcome === 'caught' && passageMissing)
     && (draft.outcome === 'none' || draft.moves.filter(m => m.contact?.trim()).length >= 2)
   const waiting = t('通道待核实，暂停此段移动')
   return <section aria-label={t('走位与交接')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
@@ -148,7 +150,7 @@ export function ShootingBlocking({ scenes, order, plan, busy: saving, adopt, rep
       <label>{t('交接结果')}
         <select disabled={busy} value={draft.outcome}
           onChange={e => update({ ...draft, outcome: e.target.value as BlockingDecision['outcome'] })}>
-          {Object.entries(outcomes).map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}
+          {Object.entries(outcomes).map(([key, label]) => <option key={key} value={key} disabled={key === 'caught' && passageMissing}>{t(label)}</option>)}
         </select>
       </label>
       <small>{t('按动作先后添加人物，填写触发、起点、路径和结束状态。交接需填写双方接触职责。')}</small>
