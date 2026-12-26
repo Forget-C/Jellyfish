@@ -1,3 +1,4 @@
+import { ShootingTiming } from './ShootingTiming'
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { ApiError, StudioChaptersService, type ProjectRead, type PlanRequirements, type ManualObject, type ParticipantArrangement, type PlanDirection, type PlanRead, type PlanSummary } from '../../../../services/generated'
@@ -60,12 +61,14 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
     order.every((id, index) => shootingOrder[index] === id)
   const [defaults] = useState(() => initial?.requirements ?? prefill(project))
   const [requirements, setRequirements] = useState(defaults)
-  const update = (key: keyof PlanRequirements, value: string) => {
+  const update = (key: keyof PlanRequirements, value: string | PlanRequirements["timings"]) => {
     setRequirements({ ...requirements, [key]: value })
     setError('')
   }
   const matches = (other: PlanRequirements) => Object.entries(requirements)
-    .every(([key, value]) => value === other[key as keyof PlanRequirements])
+    .every(([key, value]) => key === 'timings'
+      ? JSON.stringify(value) === JSON.stringify(other.timings ?? {})
+      : value === other[key as keyof PlanRequirements])
   const changed = !matches(plan?.requirements ?? defaults) ||
     name.trim() !== (plan?.name ?? defaultName) || !matchesOrder(plan?.shooting_order ?? defaultOrder)
   const save = async (addition?: ManualObject, direction?: PlanDirection, arrangement?: ParticipantArrangement) => {
@@ -134,11 +137,17 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
           onChange={event => update('video_ratio', event.target.value)} /></label>
         <label>{t('视觉风格')}<Input value={requirements.visual_style}
           onChange={event => update('visual_style', event.target.value)} /></label>
+        <label>{t('风格参考')}<Input value={requirements.style_reference ?? ''}
+          onChange={event => update('style_reference', event.target.value)} /></label>
+        <label>{t('目标视频模型')}<Input placeholder={t('选填意向名称，不启动制作')} value={requirements.target_video_model ?? ''}
+          onChange={event => update('target_video_model', event.target.value)} /></label>
         {textFields.map(([key, label]) => <label key={key} style={key === 'creative_direction' ? { gridColumn: '1 / -1' } : undefined}>
           {t(label)}<Input.TextArea rows={2} value={requirements[key] ?? ''}
             onChange={event => update(key, event.target.value)} />
         </label>)}
       </div>
+      <ShootingTiming scenes={scenes} order={shootingOrder} timings={requirements.timings ?? {}}
+        change={next => update('timings', next)} />
       {error && <Alert type="error" message={error} />}
     </Space>,
   }

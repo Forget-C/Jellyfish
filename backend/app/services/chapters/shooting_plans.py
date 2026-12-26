@@ -85,11 +85,14 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
         if not any(s["id"] == body.add_object.scene_id for s in plan.structured_script["scenes"]):
             raise HTTPException(422, "制作对象须属于本方案场次")
         plan.manual_objects = [*(plan.manual_objects or []), body.add_object.model_dump(mode="json")]
-    if direction is not None:
+    if direction is not None or (body.requirements and body.requirements.timings):
         # 场次和条目共用正式剧本的唯一编号空间，调整拍摄范围时保留已有决定。
         targets = {row["id"] for scene in plan.structured_script["scenes"] for row in [scene, *scene["items"]]}
-        if not targets.issuperset(direction["decisions"]):
+        if body.requirements and not (targets | {""}).issuperset(body.requirements.timings):
+            raise HTTPException(422, "时长要求须属于本方案的场次或剧情条目")
+        if direction and not targets.issuperset(direction["decisions"]):
             raise HTTPException(422, "局部决定须属于本方案的场次或剧情条目")
+    if direction is not None:
         plan.direction = direction
     if not body.revision:
         db.add(plan)

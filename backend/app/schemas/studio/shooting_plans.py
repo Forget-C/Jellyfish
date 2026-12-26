@@ -15,9 +15,19 @@ class PlanDirection(BaseModel):
     decisions: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict)
 
 
+class PlanTiming(BaseModel, extra="forbid"):
+    """同一位置的硬性秒数、可调整目标及文字节奏独立保留。"""
+    exact: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False)
+    target: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False)
+    pace: str = ""
+
+
 class PlanRequirements(ProjectRequirements):
     """本方案实际保留的整套要求，留空的字段不回退到项目设置。"""
     model_config = ConfigDict(extra="forbid")
+    style_reference: str = ""
+    target_video_model: str = Field("", description="创作者填写的意向名称，不授权调用")
+    timings: dict[str, PlanTiming] = Field(default_factory=dict, description="空键为全方案，其余为场次或剧情条目 ID")
     visual_style: str = ""
     video_ratio: str = Field(default="", max_length=16)
 
