@@ -76,8 +76,9 @@ async def sibling_calls(task):
                 row = Task(id=key, kind=template.kind, project_id=template.project_id, status="running",
                            initiator_user_id=template.initiator_user_id, target_id=template.target_id,
                            target_type=template.target_type, worker_instance_id=key,
-                           input_snapshot=template.input_snapshot, execution_state={})
+                           input_snapshot=template.input_snapshot)
                 freeze_source(row, principal)
+                row.execution_state = {}
                 db.add(row)
                 budget = ChapterBudget.for_task(row, 180)
                 budget.worker_id = key
