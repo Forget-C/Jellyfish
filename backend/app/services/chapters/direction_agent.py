@@ -18,6 +18,7 @@ class DirectionScope(BaseModel):
     suggestion: str = Field(default='', max_length=2000)
     redo: bool = False
     sound: bool = Field(False, exclude_if=lambda value: not value)
+    camera: dict | None = Field(None, exclude_if=lambda value: value is None)
     art: dict | None = Field(None, exclude_if=lambda value: value is None)
     scenes: list[dict]
     requirements: dict
@@ -44,9 +45,9 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
         llm.tool()
         return scope.model_dump_json()
 
-    name = 'plan-sound' if scope.sound else 'plan-art' if scope.art else 'plan-direction'
+    name = 'plan-sound' if scope.sound else 'plan-camera' if scope.camera else 'plan-art' if scope.art else 'plan-direction'
     skill = skill_catalog(Path(__file__).with_name('skills'))[name]
-    subject = '声音' if scope.sound else '美术与环境' if scope.art else '导演'
+    subject = '声音' if scope.sound else '摄影' if scope.camera else '美术与环境' if scope.art else '导演'
     messages = [SystemMessage(content=skill.instructions()), HumanMessage(content=f'请完成本次{subject}决定。')]
     tools = [convert_to_openai_tool(read_direction_scope)]
     request = llm.invoke(messages, tools=tools)
@@ -67,11 +68,16 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
         raise DirectingOutputError('声音候选与本次授权不符')
     if scope.sound and (result.alternatives or (result.sound and result.text != result.sound.layers)):
         raise DirectingOutputError('仅可提交一份一致的声音决定')
-    if scope.art and result.alternatives:
-        raise DirectingOutputError('本次仅允许一份本场美术决定')
+    if (scope.camera or scope.art) and result.alternatives:
+        raise DirectingOutputError(f'本次仅允许一份本场{subject}决定')
     if '' in options or len(set(options)) != len(options) or (result.alternatives and result.status != 'candidate'):
         raise DirectingOutputError(f'{subject}备选须为不同的有效决定')
     if result.target != scope.target or not any(
             item['text'] == result.excerpt for scene in scope.scenes for item in scene['items']):
         raise DirectingOutputError(f'{subject}决定与本次范围或依据不符')
+    if scope.camera and result.status == 'candidate':
+        # 模型可能省略技术要求。随候选保留创作者原话，不换算单位或填入默认值。
+        instruction = scope.requirements.get('cinematography_requirements', '').strip()
+        if instruction and instruction not in result.text:
+            result.text = f'{result.text.strip()}\n摄影要求：{instruction}'
     return result

@@ -67,6 +67,7 @@ try {
   assert.ok(receipt.ok(), await receipt.text())
   const taskId = (await receipt.json()).data.task_id
   await panel.getByText('声音候选待核对').waitFor({ timeout: 12000 })
+  if (process.env.JELLYFISH_BROWSER_OUTPUT) await panel.screenshot({ path: process.env.JELLYFISH_BROWSER_OUTPUT + '/desktop.png' })
   const result = await send(api + '/api/v1/film/tasks/' + taskId + '/result')
   assert.equal(result.usage.plan.requests, 2)
   assert.equal(result.usage.plan.tools, 1)
@@ -83,6 +84,11 @@ try {
   assert.equal(item.text, line)
   assert.equal(item.participants.find(p => p.roles.includes('speaker')).name, '林渡')
   assert.equal(item.participants[1].position, '隔音门外')
+  const request = receipt.request().postDataJSON()
+  for (const patch of [{ camera: true }, { art_place: '' }, { target: 'call' }]) {
+    const data = { ...request, request_id: crypto.randomUUID(), ...patch }
+    assert.equal((await page.request.post(detail + '/direction-tasks', { data })).status(), 422)
+  }
   const put = page.waitForRequest(r => r.url().endsWith(plan.id) && r.method() === 'PUT')
   await click('采用声音决定')
   const body = (await put).postDataJSON()
@@ -102,6 +108,7 @@ try {
   assert.match(await panel.innerText(), /静音留待后期处理，时长待定/)
   const final = await send(detail)
   assert.deepEqual(final.structured_script, chapter.structured_script)
+  if (process.env.JELLYFISH_BROWSER_OUTPUT) await panel.screenshot({ path: process.env.JELLYFISH_BROWSER_OUTPUT + '/mobile.png' })
   const decision = final.direction.sound.line
   assert.match(await panel.innerText(), /林渡 · 等等……那不是我！/)
   assert.equal(decision.delivery, '急促，右侧电话音，字音清晰')

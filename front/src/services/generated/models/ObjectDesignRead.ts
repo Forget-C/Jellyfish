@@ -12,6 +12,8 @@ export type ObjectDesignRead = {
     members: Array<string>;
     relations: Array<PropRelation>;
     look_id?: (string | null);
+    reference_file_id?: (string | null);
+    reference_note?: string;
     variation?: string;
     choice?: (ObjectChoice | null);
 };

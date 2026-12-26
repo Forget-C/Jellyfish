@@ -151,6 +151,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             check_batch(objects, plan.object_designs or [], body.object_decision)
         validate_designs(objects, designs)
         validate_looks(objects, shared, designs)
+        if body.object_design and body.object_design.reference_file_id:
+            from app.services.studio.plan_references import require_plan_image
+            await require_plan_image(db, chapter, body.object_design.reference_file_id)
         if body.shared_look:
             plan.shared_looks = shared
         if body.object_design or body.object_decision:
@@ -168,6 +171,14 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             if not set(direction.get("sound", {})).issubset(
                     item["id"] for scene in plan.structured_script["scenes"] for item in scene["items"]):
                 raise HTTPException(422, "声音决定须属于本方案的剧本条目")
+            ratio = (body.requirements.video_ratio if body.requirements else
+                     (plan.requirements or {}).get("video_ratio", "")).strip()
+            for key, row in direction.get("camera", {}).items():
+                if row != (plan.direction or {}).get("camera", {}).get(key):
+                    if key not in (body.shooting_order if body.shooting_order is not None else plan.shooting_order):
+                        raise HTTPException(422, "请选择拍摄范围内的摄影场次")
+                    if row["video_ratio"] != ratio:
+                        raise HTTPException(422, "摄影决定须按当前方案画幅核对")
             art = direction.get("art", {})
             if not set(art).issubset(scene["id"] for scene in plan.structured_script["scenes"]):
                 raise HTTPException(422, "美术决定须属于本方案场次")

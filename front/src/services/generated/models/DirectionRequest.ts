@@ -8,7 +8,11 @@ export type DirectionRequest = {
      */
     sound?: boolean;
     /**
-     * 美术任务传项目场所编号或空串表示仅用文字，
+     * 为指定场次单独生成摄影方向
+     */
+    camera?: boolean;
+    /**
+     * 美术任务传项目场所编号或空串表示仅用文字，与摄影、声音互斥
      */
     art_place?: (string | null);
     /**

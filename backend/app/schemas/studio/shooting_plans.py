@@ -38,9 +38,17 @@ class SoundDecision(BaseModel):
     implementation: str = ""
 
 
-class PlanDirection(BaseModel):
-    """方案采用的整体阐述、局部导演决定、场次美术与条目声音。"""
+class CameraDecision(BaseModel):
+    """保留采用时的画幅供后续比较，改变方案要求不重写决定。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    video_ratio: str = Field(max_length=16)
+    text: str = Field(min_length=1)
+
+
+class PlanDirection(BaseModel):
+    """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影及按条目定位的声音。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    camera: dict[str, CameraDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     sound: dict[str, SoundDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     art: dict[str, ArtDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shared: list[SharedDirection] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -83,7 +91,7 @@ class PlanEditorRead(BaseModel):
 
 class PlanSave(BaseModel):
     edit_token: UUID
-    direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用导演或美术候选时传入原任务编号")
+    direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用导演、美术或摄影候选时传入原任务编号")
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     expected_project_requirements: PlanRequirements | None = Field(
         None, description="主动核对时提交所见项目要求，仅用于写入前检查，不存入方案")
