@@ -258,6 +258,8 @@
   "暂无定妆照": "No looks yet",
   "请输入套名": "Enter a look name",
   "请上传定妆照图片": "Upload an image for this look",
+  "正在修改项目演员「{{name}}」，所有选用该演员的角色都会看到已保存的变更。": "Editing project actor “{{name}}”. Saved changes are visible to all characters cast with this actor.",
+  "默认演员已变更，请核对当前选角。": "The default actor has changed. Check the current casting.",
   "管理{{name}}的档案照": "Manage photos for {{name}}",
   "演员档案照": "Actor photos",
   "重新读取选角": "Reload casting",
