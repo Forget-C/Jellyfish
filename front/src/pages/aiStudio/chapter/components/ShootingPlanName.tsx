@@ -107,6 +107,14 @@ export function usePlanName(chapterId: string, projectId: string, version: strin
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
     plan, busy, changed, addObject: (addition: ManualObject) => save({ addition }),
     adopt: (direction: PlanDirection) => save({ direction }), shootingOrder, setShootingOrder,
+    async startDirection(target: string, requestId: string) {
+      if (!plan && !await save()) return
+      const revision = plan?.revision ?? 1
+      const { data } = await StudioChaptersService.generatePlanDirection({
+        chapterId, planId, requestBody: { target, revision, request_id: requestId },
+      })
+      return data && { taskId: data.task_id, revision }
+    },
     editor: <Space direction="vertical" style={{ width: '100%', marginBlock: 12 }}>
       <Space wrap>
         <label>{t('方案名称')} <Input style={{ width: 195 }} value={name} maxLength={128}

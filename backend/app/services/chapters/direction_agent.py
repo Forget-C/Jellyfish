@@ -1,0 +1,59 @@
+"""一次性导演任务只允许通过无参数工具读取服务器裁定的正式范围。"""
+from pathlib import Path
+from typing import Literal
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.tools import tool
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from app.services.directing.errors import DirectingOutputError
+from app.services.generation_canvas.assistant_skills import skill_catalog
+
+
+class DirectionScope(BaseModel):
+    """不携带原文、未采纳记录或完整的身份依据。"""
+    target: str
+    scenes: list[dict]
+    requirements: dict
+    script_requirements: str
+    statement: str
+    decisions: dict[str, str]
+
+
+class DirectionResult(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    target: str
+    status: Literal['candidate', 'blocked', 'unnecessary']
+    excerpt: str = Field(pattern=r'\S')
+    text: str = Field(pattern=r'\S')
+
+
+def direct(llm, scope: DirectionScope) -> DirectionResult:
+    """一次查证后只允许提交本次判断。查证和最终提交均消耗同一任务的额度。"""
+    @tool
+    def read_direction_scope() -> str:
+        """读取此次授权的正式正文、相关决定与方案要求。"""
+        llm.tool()
+        return scope.model_dump_json()
+
+    skill = skill_catalog(Path(__file__).with_name('skills'))['plan-direction']
+    messages = [SystemMessage(content=skill.instructions()), HumanMessage(content='请完成本次导演决定。')]
+    tools = [convert_to_openai_tool(read_direction_scope)]
+    request = llm.invoke(messages, tools=tools)
+    if request.invalid_tool_calls or len(request.tool_calls) != 1:
+        raise DirectingOutputError('未按授权查阅导演依据')
+    call = request.tool_calls[0]
+    if call['name'] != read_direction_scope.name or call['args'] or not call.get('id'):
+        raise DirectingOutputError('导演查阅超出授权范围')
+    reply = llm.invoke([*messages, request, read_direction_scope.invoke(call)], tools=tools)
+    if reply.tool_calls or reply.invalid_tool_calls or reply.response_metadata.get('finish_reason') not in (None, 'stop'):
+        raise DirectingOutputError('导演决定未完整提交')
+    try:
+        result = DirectionResult.model_validate_json(reply.text)
+    except ValidationError as exc:
+        raise DirectingOutputError('导演决定格式不完整') from exc
+    if result.target != scope.target or not any(
+            item['text'] == result.excerpt for scene in scope.scenes for item in scene['items']):
+        raise DirectingOutputError('导演决定与本次范围或依据不符')
+    return result

@@ -1,10 +1,15 @@
 import { Button, Input, Space } from 'antd'
 import { useState } from 'react'
-import type { PlanDirection, PlanRead } from '../../../../services/generated'
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { FilmService, type PlanDirection, type PlanRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 /** 草稿与方案自动保存隔离，一次只采用一个范围的决定。 */
-export function ShootingDirection({ scenes, order, value, busy, editing, edit, adopt }: {
+export function ShootingDirection({ scenes, order, value, busy, editing, edit, adopt, start, revision, changed, pending }: {
+  start: (target: string, requestId: string) => Promise<{ taskId: string; revision: number } | null | undefined>
+  revision?: number
+  changed: boolean
+  pending?: Set<string> | null
   scenes: PlanRead['structured_script']['scenes']
   order: string[]
   value?: PlanDirection | null
@@ -16,6 +21,10 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
   const t = useUiText()
   const [target, setTarget] = useState('')
   const [draft, setDraft] = useState('')
+  const [running, setRunning] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [candidate, setCandidate] = useState<number>()
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   const statement = value?.statement ?? ''
   const decisions = value?.decisions ?? {}
   const targets = scenes.flatMap((scene, index) => {
@@ -26,7 +35,44 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
         label: [name, i + 1, item.text.slice(0, 40)].join(' · ') }))]
   })
   const original = (id: string) => !id ? statement : Object.prototype.hasOwnProperty.call(decisions, id) ? decisions[id] : ''
-  const choose = (id: string) => { setTarget(id); setDraft(original(id)) }
+  const choose = (id: string) => {
+    setTarget(id)
+    setDraft(original(id))
+    setNotice('')
+    setCandidate(undefined)
+    setRequestId(crypto.randomUUID())
+  }
+  const blocked = scenes.some(scene => order.includes(scene.id) && scene.items.some(item =>
+    (!target || target === scene.id || target === item.id) && pending?.has(item.id)))
+  const stale = candidate !== undefined && (candidate !== revision || changed)
+  const generate = async () => {
+    setRunning(true)
+    setNotice('')
+    try {
+      const job = await start(target, requestId)
+      if (!job) throw new Error(t('启动导演任务失败'))
+      for (;;) {
+        const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: job.taskId })
+        if (!data) throw new Error(t('读取任务失败'))
+        if (data.status === 'queued' || data.status === 'running') {
+          await new Promise(resolve => window.setTimeout(resolve, 900))
+          continue
+        }
+        if (data.status !== 'succeeded') {
+          setNotice(data.error || t('导演任务未完成'))
+        } else if (data.result?.status === 'candidate' && data.result.target === target) {
+          setDraft(data.result.text)
+          setCandidate(job.revision)
+          setNotice(t('导演候选待核对'))
+        } else {
+          setNotice([data.result?.status === 'unnecessary' ? t('无需设计') : t('导演设计受阻'), data.result?.text].join(' · '))
+        }
+        setRequestId(crypto.randomUUID())
+        break
+      }
+    } catch (error) { setNotice(apiErrorMessage(error)) }
+    finally { setRunning(false) }
+  }
   const submit = async () => {
     const text = draft.trim()
     if (await adopt(target ? { statement, decisions: { ...decisions, [target]: text } } : { statement: text, decisions })) {
@@ -45,17 +91,27 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
     {editing && <>
       <label style={{ display: 'block', marginBlock: 8 }}>{t('决定范围')}
         <select style={{ width: '100%', minHeight: 36 }} value={target}
-          disabled={busy || draft !== original(target)} onChange={event => choose(event.target.value)}>
+          disabled={busy || running || draft !== original(target)} onChange={event => choose(event.target.value)}>
           <option value="">{t('整体导演阐述')}</option>
           {targets.filter(row => row.included || row.id === target).map(({ id, label }) =>
             <option value={id} key={id}>{label}</option>)}
         </select>
       </label>
-      <Input.TextArea aria-label={t('决定内容')} value={draft} disabled={busy} autoSize={{ minRows: 3, maxRows: 10 }}
+      <Input.TextArea aria-label={t('决定内容')} value={draft} disabled={busy || running} autoSize={{ minRows: 3, maxRows: 10 }}
         placeholder={t('写下表达目标、必须遵守或避免的处理')} onChange={event => setDraft(event.target.value)} />
+      {original(target) ? <p>{t('复用已采用的决定，无需再次生成。')}</p> : blocked
+        ? <p>{t('本次范围有未决剧情，请先核对或缩小范围。')}</p>
+        : !draft && <>
+          <p>{target ? t('只补所选位置的局部决定。') : t('为方案拍摄范围内的全部场次生成完整阐述。')}
+            {t('沿用方案要求和相关决定，查阅所选正式剧本。最多两次文本模型请求，费用未知。首次授权会保存方案。')}</p>
+          <Button disabled={busy || changed || !order.length} loading={running} onClick={() => void generate()}>
+            {t('授权生成导演决定')}
+          </Button>
+        </>}
+      {notice && <p role="status">{stale ? t('方案已变化，请重新核对。') : notice}</p>}
       <Space wrap style={{ marginTop: 8 }}>
-        <Button disabled={busy} onClick={() => edit(false)}>{t('取消编辑')}</Button>
-        <Button type="primary" disabled={busy || !draft.trim() || draft.trim() === original(target) ||
+        <Button disabled={busy || running} onClick={() => edit(false)}>{t('取消编辑')}</Button>
+        <Button type="primary" disabled={busy || running || stale || !draft.trim() || draft.trim() === original(target) ||
           (!!target && !targets.some(row => row.id === target && row.included))}
           onClick={() => void submit()}>{t('保存并采用')}</Button>
       </Space>

@@ -72,6 +72,9 @@ async def _verify_current(worker, task):
             if (current.kind, current.operation_source, current.target_type, current.target_id, current.input_snapshot) != (
                     task.kind, task.operation_source, task.target_type, task.target_id, task.input_snapshot):
                 raise DispatchDenied("task_basis_changed", "原任务依据已变化，请核实后重新提交")
+            if task.kind == 'shooting_direction':
+                from app.services.chapters.plan_direction import verify_direction
+                await verify_direction(db, task.project_id, task.target_id, task.input_snapshot['task_public_metadata'])
             if task.input_snapshot.get('chapter_batch'):
                 if (current.storyboard_interaction or {}).get('batch_pause'):
                     raise DispatchDenied('batch_paused', '已按要求暂停核对')
