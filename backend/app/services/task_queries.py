@@ -437,6 +437,11 @@ class TaskQueries:
                        for task_id, text in pieces.items()}
         results = {task.id: _result_view(task, grouped.get(task.id, []), partial.get(task.id)) for task in tasks}
         # 只为获准查看原输入的发起人投影业务字段，不返回执行配置或凭据。
+        look_ids = [task.id for task in tasks if task.target_type == "character_look_image_slot"]
+        if look_ids:
+            from app.services.studio.look_generation import private_look_bases
+            async for task_id, basis in private_look_bases(self.db, look_ids):
+                results[task_id].look_basis = basis
         candidate_ids = [task.id for task in tasks if task.target_type in APPEARANCE_IMAGE_TARGETS]
         if candidate_ids:
             # 同步图片在收到生成结果后才进入 saving。终态会覆盖 stage，失败码也可能与提交失败共用。

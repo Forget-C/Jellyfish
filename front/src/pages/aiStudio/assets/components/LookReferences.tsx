@@ -8,6 +8,9 @@ import { ResourceDetails } from './ResourceDetails'
 import './assetGeneration.css'
 
 const labels = { subject: '参考主体', costume: '参考服装', prop: '参考道具' }
+const submittedRoles = {
+  identity: '身份参考', design: '造型参考', costume: '参考服装', prop: '参考道具', layout: '构图参考', style: '风格参考',
+}
 type Purpose = keyof typeof labels
 
 /** 选择只应用到套别草稿，正式保存前允许继续核对或取消。 */
@@ -27,7 +30,7 @@ export function LookReferences({ projectId, value = [], onChange, disabled, hist
     )}</Space>}
     {value.map((ref, i) => {
       const source = `${ref.source_kind}:${ref.source_id}`
-      const label = t(labels[ref.role === 'prop' || ref.role === 'costume' ? ref.role : 'subject'])
+      const label = t(historicalNames ? submittedRoles[ref.role] : labels[ref.role === 'prop' || ref.role === 'costume' ? ref.role : 'subject'])
       const caption = label + ' · ' + t(angleLabels[ref.view_angle ?? ''] ?? '图片') +
         (ref.source_image_id ? ' #' + ref.source_image_id : '')
       return <div key={ref.file_id + ':' + ref.role} className="mt-2 flex items-center gap-2">

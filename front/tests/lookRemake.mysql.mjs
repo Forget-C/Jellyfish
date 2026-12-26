@@ -66,6 +66,8 @@ try {
   await assert.rejects(send(tasks, { ...generation, request_id: crypto.randomUUID(), references: [] }), /422/)
   await assert.rejects(send(tasks, { ...generation, request_id: crypto.randomUUID(), actual_actor_id: a.id,
     references: [{ file_id: front.file_id, source_id: b.id, source_kind: 'actor', source_image_id: front.id, role: 'identity' }] }), /422/)
+  await assert.rejects(send(tasks, { ...generation, request_id: crypto.randomUUID(), in_place_trial: true,
+    references: [{ file_id: front.file_id, source_id: b.id, source_kind: 'actor', source_image_id: front.id, role: 'identity' }] }), /422/)
   assert.equal((await open()).length, 1)
   const all = () => send(looks + '?include_pending=true')
   bytes.set(work.images[0].file_id, file.buffer)
@@ -105,6 +107,8 @@ try {
     const inPlace = target.id === work.id
     assert.equal(target.tasks.length, inPlace ? 2 : 1)
     assert.equal(target.images.length, inPlace ? 2 : 1)
+    const { look_basis } = await send(api + '/api/v1/film/tasks/' + task + '/result')
+    assert.equal(look_basis.action, inPlace ? 'trial' : 'remake')
     const record = target.tasks.find(row => row.task_id === task).generation
     const result = target.images.find(row => row.id !== work.images[0].id)
     assert.deepEqual(record.references, input.references.map(ref =>

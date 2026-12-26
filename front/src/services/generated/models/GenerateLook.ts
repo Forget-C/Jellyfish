@@ -52,6 +52,10 @@ export type GenerateLook = {
     additional_instruction?: string;
     request_id: string;
     /**
+     * 明确在原套试做新人，区分普通补图与换角重制
+     */
+    in_place_trial?: boolean;
+    /**
      * 已核对的定妆照预览，输入变化后须重新预览
      */
     expected_render_id?: (string | null);

@@ -758,6 +758,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         // 每个角度独立受理。回执不明时保留原请求编号，避免重复生成。
         for (const view_angle of selected) {
           const input = { ...config, expected_render_id: previews[view_angle]?.render_id, model_id: selectedModel, view_angle, actual_actor_id: batchActor,
+            in_place_trial: trialActorId ? true : undefined,
             supplement_sources: supplementSources?.map(image => ({ image_id: image.id, actor_id: image.actual_actor?.id ?? null })),
             look_image_id: editing && typeof editingImage?.id === 'string' ? editingImage.id : undefined }
           const key = JSON.stringify([target.id, generationLook.id, input])
