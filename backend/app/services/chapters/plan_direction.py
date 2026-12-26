@@ -245,7 +245,7 @@ async def submit_direction(db, chapter, plan_id, body):
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
     if body.collaboration:
-        if body.performance or body.camera or body.sound or body.art_place is not None or body.redo or body.suggestion:
+        if any((body.performance, body.camera, body.sound, body.art_place is not None, body.redo, body.suggestion)):
             raise HTTPException(422, '协作任务不可混合单项授权')
         scope = await collaboration_scope(db, chapter.project_id, plan, body.target, body.collaboration == 'split')
     else:
