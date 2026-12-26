@@ -66,6 +66,17 @@ try {
   await click('第 2 场 · 钥匙用途')
   await page.getByLabel('本场默认形象').selectOption({ label: '铜钥匙' })
   await page.getByRole('checkbox', { name: '道具', exact: true }).check()
+  let reference
+  if (!textOnly) {
+    const png = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1])
+    const uploaded = await page.request.post(studio + '/files/upload', { multipart: {
+      project_id: 'canvas-project', file: { name: 'key.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') },
+    } })
+    reference = (await uploaded.json()).data.id
+    await page.getByLabel('参考用途与待核实项').fill('仅供制作者核对刻痕')
+    await click('选择项目参考图')
+    await click('选用 key')
+  }
   const savePurpose = page.waitForResponse(r => r.url() === detail.replace(api, origin) && r.request().method() === 'PUT')
   await click('保存用途')
   assert.ok((await savePurpose).ok())
@@ -88,6 +99,11 @@ try {
   assert.deepEqual((await send(detail)).direction.art, { day })
   const { direction_calls: calls } = await send(controls)
   assert.equal(calls.length, 2)
+  if (reference) {
+    assert.equal((await send(detail)).object_designs[0].reference_file_id, reference)
+    assert.ok(!JSON.stringify(calls).includes(reference))
+    assert.doesNotMatch(JSON.stringify(calls), /仅供制作者核对刻痕/)
+  }
   assert.match(calls[0][0], /光源位置/)
   assert.doesNotMatch(JSON.stringify(calls), /旧木箱|机器停转|南门是死路|黑场。/)
   const scope = JSON.parse(calls[1].at(-1))

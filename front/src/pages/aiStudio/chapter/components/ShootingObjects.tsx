@@ -26,8 +26,8 @@ export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, ba
   const { restored, persist, failed } = usePlanDraft<{ look?: SharedLook; design?: ObjectDesign; addition?: ManualObject; edit?: ParticipantArrangement }>(
     draftKey, input => !!input && !!(input.addition || input.edit || input.design || input.look) &&
       (!input.look || [input.look.id, input.look.object_id, input.look.name, input.look.description].every(v => typeof v === 'string')) &&
-      (!input.design || ((input.design.reference_note == null || typeof input.design.reference_note === 'string') &&
-        (input.design.reference_file_id == null || typeof input.design.reference_file_id === 'string') &&
+      (!input.design || ((input.design.reference_note === undefined || typeof input.design.reference_note === 'string') &&
+        (input.design.reference_file_id === undefined || input.design.reference_file_id === null || typeof input.design.reference_file_id === 'string') &&
         Array.isArray(input.design.members) && Array.isArray(input.design.purposes) &&
         Array.isArray(input.design.relations) && input.design.relations.every(row =>
           row && relationKeys.every(field => typeof row[field] === 'string')) &&

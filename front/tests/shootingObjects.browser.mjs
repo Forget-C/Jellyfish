@@ -17,7 +17,8 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
 })
 try {
   const page = await device()
-  const { send } = storyboardRequests(page, api + "/test/runtime-controls")
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
   const resources = () => Promise.all(['actor', 'character', 'scene', 'prop', 'costume'].map(kind =>
     send(studio + '/entities/' + kind + '?project_id=canvas-project')))
   const before = await resources()
@@ -396,6 +397,10 @@ try {
     const data = changeDesign({ ...oldDesign, reference_file_id, reference_note, ...patch })
     assert.equal((await page.request.put(target, { data })).status(), status)
   }
+  await send(controls, { unavailable_media_key: 'files/' + front + '.png' })
+  const unavailableImage = changeDesign({ ...oldDesign, reference_file_id, reference_note: '不可读取时不能改用' })
+  assert.equal((await page.request.put(target, { data: unavailableImage })).status(), 409)
+  await send(controls, { unavailable_media_key: '' })
   assert.deepEqual(await send(target), referenced)
   await useImage('第 2 场 · 护士', 'front')
   const two = await send(file(front))
@@ -444,5 +449,15 @@ try {
   assert.deepEqual(await resources(), before)
   assert.equal(await calls(), count)
   assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
-  console.log(plan.id, await objects(next).innerText())
+  await send(controls, { denied_chapter: chapter.id })
+  const hidden = await send(file(front))
+  assert.equal(hidden.visible_usage_count, 0)
+  assert.deepEqual(hidden.plan_locations, [])
+  assert.equal((await page.request.delete(file(front) + '?project_id=canvas-project')).status(), 409)
+  await send(controls, { subject: ['other', 'admin'] })
+  assert.equal((await page.request.get(file(front))).status(), 404)
+  assert.equal((await page.request.get(target)).status(), 404)
+  await send(controls, { subject: ['default', 'admin'] })
+  assert.equal((await send(file(front))).usage_count, 1)
+  console.log(plan.id, reopened)
 } finally { await cleanup() }
