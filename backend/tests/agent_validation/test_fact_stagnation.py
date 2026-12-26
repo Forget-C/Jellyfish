@@ -8,7 +8,8 @@ from .test_fact_handover import identities, original
 
 
 def test_parallel_search_stalls_after_two_rounds():
-    with facts_task('阿旧进门。灯亮。', defaults=True) as (read, analyze, event, batch, replies, receipts):
+    with facts_task('阿旧进门。灯亮。', defaults=True, interrupt='return-3') as (
+            read, analyze, event, batch, replies, receipts):
         batch(event('灯亮'))
         for terms in (('关门', '出门'), ('关门',)):
             searches = [dict(call('search_source', query=q)[0], id=str(len(replies)) + q) for q in terms]
@@ -25,6 +26,7 @@ def test_parallel_search_stalls_after_two_rounds():
         assert not result['goal']['complete']
         assert result['correction_stop'] == '无进展'
         gap, = result['stages'][0]['coverage_gaps']
+        assert gap['first_request'] == 1
         assert gap['span'] == [0, 5] and gap['stalled'] and not gap['actions']
         assert read()['understanding']['events'] == result['events']
         assert result['events'][0]['action'] == '灯亮'

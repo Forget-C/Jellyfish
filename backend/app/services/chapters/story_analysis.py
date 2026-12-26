@@ -476,6 +476,9 @@ class FactBatches:
             for key in ('coverage_gaps', 'ownership_gaps'):
                 if gaps := stage.get(key):
                     stage[key] = json.loads(response.setdefault(key, json.dumps(gaps, ensure_ascii=False)))
+                    for gap in stage[key]:
+                        anchor = (gap['start'], gap['item']) if key == 'ownership_gaps' else gap['start']
+                        self.first_gap[anchor] = gap['first_request']
             return stage
         return submit_facts
 
