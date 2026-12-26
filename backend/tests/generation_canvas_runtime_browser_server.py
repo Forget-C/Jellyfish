@@ -142,6 +142,8 @@ class ControlledModel:
             scope = json.loads(messages[-1].content)
             item = scope['scenes'][0]['items'][0]
             text = '贴近阿旧，保持环境静默。' if scope['target'] else '以眼镜交接引导视线，保持克制的环境声。'
+            if scope.get('art'):
+                text = '九十年代，灰砖旧厂。磨损的铁架边挂着湿工装，入口上方钨丝灯照着积水，钥匙独立备道具。待核实灯架高度。'
             mode = control.get('report_mode')
             status = mode if mode in ('blocked', 'unnecessary') else 'candidate'
             excerpt = '不属于该稿' if mode == 'wrong-excerpt' else item['text']

@@ -59,7 +59,9 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
     except ValidationError as exc:
         raise DirectingOutputError(f'{subject}决定格式不完整') from exc
     options = [result.text.strip(), *(text.strip() for text in result.alternatives)]
-    if (scope.art and result.alternatives) or '' in options or len(set(options)) != len(options) or (result.alternatives and result.status != 'candidate'):
+    if scope.art and result.alternatives:
+        raise DirectingOutputError('本次仅允许一份本场美术决定')
+    if '' in options or len(set(options)) != len(options) or (result.alternatives and result.status != 'candidate'):
         raise DirectingOutputError(f'{subject}备选须为不同的有效决定')
     if result.target != scope.target or not any(
             item['text'] == result.excerpt for scene in scope.scenes for item in scene['items']):

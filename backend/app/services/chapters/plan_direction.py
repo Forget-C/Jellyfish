@@ -87,11 +87,14 @@ async def requested_scope(db, project_id, plan, target, redo, art_place):
     place = await project_place(db, project_id, art_place) if art_place else None
     objects = []
     for obj in detail(plan).production_objects:
-        uses = [row.model_dump(exclude_defaults=True) for row in obj.uses if row.scene_id == target]
+        uses = [row.model_dump(mode="json", exclude_defaults=True) for row in obj.uses if row.scene_id == target]
         if uses:
             objects.append(dict(id=obj.id, name=obj.name, source=obj.source, uses=uses))
     designs = [row for row in plan.object_designs or [] if row['scene_id'] == target]
-    scope.art = dict(place=place, objects=objects, designs=designs)
+    look_ids = {row.get('look_id') for row in designs}
+    look_ids.update(use.get('look_id') for obj in objects for use in obj['uses'])
+    looks = [row for row in plan.shared_looks or [] if row['id'] in look_ids]
+    scope.art = dict(place=place, objects=objects, designs=designs, looks=looks)
     scope.requirements = {key: value for key, value in scope.requirements.items()
                           if key in ('creative_direction', 'directing_requirements', 'art_requirements',
                                      'style_reference', 'visual_style') and value}
