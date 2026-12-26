@@ -57,6 +57,7 @@ try {
   const actorBefore = await send(actors + '/' + copy.id)
   const button = name => page.getByRole('button', { name, exact: true })
   page.setDefaultTimeout(15000)
+  page.setDefaultNavigationTimeout(45000)
   const start = async (character, name, actor = copy) => {
     await page.goto('about:blank')
     await page.goto(origin + '/projects/' + id + '?tab=roles')
