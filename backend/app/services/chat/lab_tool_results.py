@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app.models.experiment_sessions import ExperimentMessage
 from app.services.chat.artifact_revisions import user_turn
+from app.services.chat.lab_access import admit_turn_tool
 from app.services.chat.media_tools import ChatTurnStopped
 from app.services.chat.tool_results import (
     largest_tool_result_fragment, model_input_tokens, model_message_tokens, present_tool_result,
@@ -292,7 +293,8 @@ def lab_result_reader(media, budget):
         async with budget.lock:
             fits_request = budget.fits_page(runtime)
             async with media.sessions.begin() as db:
-                await media.require_active(db)
+                session = await media.require_active(db)
+                await admit_turn_tool(db, session, media, value='evidence')
                 if tool_call_id:
                     turn = await user_turn(db, media.session_id, turn_id) if turn_id else None
                     result = turn.payload.get(LAB_TOOL_RESULTS_KEY, {}).get(tool_call_id) if turn else None

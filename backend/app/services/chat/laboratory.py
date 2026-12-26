@@ -22,12 +22,13 @@ from app.core.contracts.model_provider import UnsupportedModelInput
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.experiment_sessions import ExperimentSessionEvent, ExperimentMessage, ExperimentSession
 from app.models.llm import ModelCategoryKey, ModelSettings
+from app.schemas.canvas_assistant import CanvasAssistantSkillLoad
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
 from app.services.chat.lab_operations import link_reply, original_command
 from app.services.chat.lab_access import (
-    chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, shortcut_guidance, text_binding, verify_member,
+    admit_turn_tool, chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, shortcut_guidance, text_binding, verify_member,
 )
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
@@ -532,10 +533,11 @@ def inspection_tool(media, artifacts):
             reply = await prepare(
                 reader, media.models.text, body, session_id=media.session_id, turn_id=media.turn_id,
                 owner=media.owner, file_ids=body.file_ids, nested=nested)
-        if reply.reference_only:
-            raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
-        if saved:
-            return saved['text']
+            if reply.reference_only:
+                raise HTTPException(422, 'ASSISTANT_MODEL_INPUT_UNSUPPORTED')
+            if saved:
+                return saved['text']
+            await admit_turn_tool(reader, session, media, value='inference', inference=runtime.tool_call_id)
         messages = [HumanMessage(content=reply.content)]
         model = reply.client
         if reply.capabilities.native_streaming:
@@ -561,6 +563,8 @@ async def finish(db, session_id, turn_id, status, text='', owner=None, error_cod
             ExperimentMessageDraft(role='assistant', content=text, status=status, payload=message_payload)])
         await db.flush()
         origin = await user_turn(db, session_id, turn_id)
+        if origin and (load := origin.payload.get(LAB_PROGRESS_KEY, {}).get('skill_load')):
+            message_payload['skill_loads'] = [CanvasAssistantSkillLoad.model_validate(load).model_dump(mode='json')]
         messages[0].payload = {**message_payload, **turn_timing(origin)}
         reply, = await read_experiment_messages(db, messages)
         payload = {'text': text, 'assistant_message': reply.model_dump(mode='json')}
@@ -683,7 +687,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     available_media = progress.get('media_models', {})
     if shortcut and shortcut not in available_media:
         raise HTTPException(422, f'CHAT_{shortcut.upper()}_MODEL_REQUIRED')
-    guidance = shortcut_guidance(shortcut, progress, accepting=not recovering) if shortcut else None
+    guidance = await shortcut_guidance(shortcut, progress, accepting=not recovering) if shortcut else None
     if body.file_ids:
         labels = 'Attachment file IDs: ' + ', '.join(body.file_ids)
         content = ([{'type': 'text', 'text': content}] if isinstance(content, str) else list(content)) + [

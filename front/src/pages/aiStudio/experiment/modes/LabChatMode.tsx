@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, ty
 import { CompressOutlined, MessageOutlined, PlusOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { Suggestion } from '@ant-design/x'
 import { Alert, Button, Input, Upload } from 'antd'
+import { AssistantSkillDetails } from '../../generationCanvas/AssistantSkillDetails'
 import { ExperimentHistory } from '../components/ExperimentHistory'
 import { WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../../components/workbench/WorkbenchChatTurn'
 import { WorkbenchChatChoice, WorkbenchChatDecision, WorkbenchChatDecisionEntry } from '../../../../components/workbench/WorkbenchChatDecision'
@@ -415,6 +416,7 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
     history: <ExperimentHistory messageCount={messages.length || Number(hasMessages)} emptyDescription={uiText('暂无会话消息')}>
       {messages.map(row => {
         const calls = callsForReply(row)
+        const loads = row.payload?.skill_loads
         return <Fragment key={row.id}>
           {firstActiveMedia?.id === row.id && partialReply}
           <ExperimentMessageBubble
@@ -422,7 +424,10 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
               ? row.payload?.modality === 'analysis' ? '原文精简' : mediaKind(row) === 'video' ? '视频生成' : '图片生成' : '模型')}
             footer={row.role === 'assistant' && !row.payload?.tool_error
               ? <WorkbenchChatReplyFooter text={row.content}
-                details={calls.length > 0 ? <WorkbenchChatToolCalls calls={calls} /> : undefined}
+                details={calls.length > 0 || loads?.length ? <>
+                  {calls.length > 0 && <WorkbenchChatToolCalls calls={calls} />}
+                  {loads?.length > 0 && <AssistantSkillDetails turn={{skill_loads: loads}} />}
+                </> : undefined}
                 {...toolDisclosure(row.payload?.turn_id)} /> : undefined}
             status={<ExperimentElapsed milliseconds={turnElapsed(row)} />}
             tone={row.role === 'user' ? 'user' : 'assistant'} result={row.role === 'task'}

@@ -28,7 +28,7 @@ from app.services.llm.provider_resolver import resolve_provider_config_from_prov
 from app.services.llm.resolver import get_model_by_category, get_provider_by_model_or_id
 from app.services.llm.task_dispatch import on_dispatch_loop
 from app.services.llm.task_execution import freeze_model_execution, resolve_task_model_execution
-from app.services.product_skills import BundledSkill
+from app.services.generation_canvas.assistant_skills import ProductSkill, load_skill
 from app.services.studio.experiment_access import require_experiment
 from app.services.studio.experiment_messages import lock_experiment_session
 
@@ -39,12 +39,15 @@ def media_shortcut(text):
     return {'/imagegen': 'image', '/videogen': 'video'}.get(parts[0]) if parts else None
 
 
-def shortcut_guidance(kind, progress, *, accepting=False):
+async def shortcut_guidance(kind, progress, *, accepting=False):
     """只预载当前快捷指令的生成指导。恢复和受限动作必须沿用受理时的方法。"""
+    async def record(load):
+        progress['skill_load'] = load.model_dump(mode='json')
+
     try:
         path = Path(__file__).resolve().parents[2] / 'assistant_skills' / f'{kind}-generation' / 'SKILL.md'
-        skill = BundledSkill.inspect(path)
-        instructions = skill.instructions()
+        skill = ProductSkill.inspect(path)
+        instructions = await load_skill(skill, record if accepting else None)
     except (OSError, ValueError) as error:
         raise HTTPException(422, '生成指导不可用，请稍后重试') from error
     basis = {'id': skill.id, 'version': skill.version}
@@ -135,7 +138,7 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                     return await compact(reader, session, row, body, estimate, basis)
                 state, root = await load_reply(reader, session, row)
                 if shortcut := media_shortcut(row.content):
-                    shortcut_guidance(shortcut, state)
+                    await shortcut_guidance(shortcut, state)
                 decision = authorize_reply(access.principal, state, session, turn_id, owner, basis, reply_caps)
                 try:
                     state, ref = reserve_request(state, decision, body, reply_caps, owner,
@@ -174,6 +177,11 @@ async def media_bindings(db, choices):
 
 async def admit_task_tool(db, session, turn, *, media_kind=None):
     """在会话锁内核对当前资格和原模型，将提交动作与独立任务同事务记账。"""
+    await admit_turn_tool(db, session, turn, value='effect', media_kind=media_kind)
+
+
+async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inference=None):
+    """在已核参、未命中恢复回执后，按实际工具用途申请本轮额度。"""
     await verify_member(db.access)
     row = await user_turn(db, session.id, turn.turn_id)
     state, root = await load_reply(db, session, row)
@@ -188,7 +196,7 @@ async def admit_task_tool(db, session, turn, *, media_kind=None):
         if kind := media_shortcut(row.content):
             if media_kind != kind:
                 raise HTTPException(422, 'CHAT_TOOL_MODEL_REQUIRED')
-            shortcut_guidance(kind, state)
+            await shortcut_guidance(kind, state)
         selected = state.get('media_models', {}).get(media_kind)
         if not selected or selected['model_id'] != getattr(turn.models, media_kind):
             raise HTTPException(422, f'CHAT_{media_kind.upper()}_MODEL_REQUIRED')
@@ -197,8 +205,13 @@ async def admit_task_tool(db, session, turn, *, media_kind=None):
                                                ModelCategoryKey(media_kind), for_dispatch=True)
         except ProviderDataError as error:
             raise HTTPException(409, 'LAB_MODEL_CHANGED') from error
-    progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='effect',
+    # 同一模型指令的调用标识已由 tool_step 绑定参数。接管仅补办尚缺的内层外发。
+    if inference and inference in state.get('inspections', ()):
+        return
+    progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value=value,
                                  reserve=reply_reservation(state, basis))
+    if inference:
+        progress['inspections'] = [*state.get('inspections', ()), inference]
     save_reply(row, root, progress)
 
 
