@@ -42,6 +42,18 @@ class ExecutionPolicy:
         """按功能显式继承适用默认策略，仅覆盖声明的差异。"""
         return replace(self, **changes)
 
+    def bound(self, budget: ExecutionBudget) -> ExecutionBudget:
+        """按冻结策略限制最新任务额度，保留操作层及已批准的有限增量。"""
+        task = budget.layers.get("task")
+        if task is None:
+            raise ValueError("缺少任务预算")
+        caps = dict(requests=self.requests, tools=self.tools, corrections=self.corrections)
+        bounded = {key: min(value, caps.get(key, value)) for key, value in task.limits.items()}
+        hard = task.hard | {key: min(cap, task.hard.get(key, cap))
+                            for key, cap in caps.items() if key in task.limits}
+        layers = budget.layers | {"task": replace(task, limits=bounded, hard=hard)}
+        return replace(budget, layers=layers)
+
 
 @dataclass(frozen=True)
 class GoalGap:
@@ -131,15 +143,7 @@ def admit(
     capacity = None
     action, reason = "request", "admitted"
     if budget is not None:
-        task = budget.layers.get("task")
-        if task is None:
-            raise ValueError("缺少任务预算")
-        caps = dict(zip(("requests", "tools", "corrections"), limits))
-        bounded = {key: min(value, caps.get(key, value)) for key, value in task.limits.items()}
-        hard = task.hard | {key: min(cap, task.hard.get(key, cap))
-                            for key, cap in caps.items() if key in task.limits}
-        layers = budget.layers | {"task": replace(task, limits=bounded, hard=hard)}
-        capacity = plan_budget(replace(budget, layers=layers), budget.plan if plan is None else plan)
+        capacity = plan_budget(policy.bound(budget), budget.plan if plan is None else plan)
         if capacity.reason != "allow":
             action, reason = "reject", capacity.reason
     elif plan:
