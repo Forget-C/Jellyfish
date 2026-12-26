@@ -901,7 +901,7 @@ async def edit_shooting_plan(
     chapter_id: str, plan_id: UUID, body: PlanEditorRequest, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[PlanEditorRead]:
     """取得、续期、接管或释放独立于画布的方案编辑权。"""
-    chapter = await require_chapter(db, chapter_id, "update", lock=True)
+    chapter = await require_chapter(db, chapter_id, "update", lock={"read": True})
     await require_chapter(db, chapter_id, "read")
     return success_response(await plan_editor.edit(db, chapter.id, str(plan_id), body))
 
@@ -911,7 +911,7 @@ async def sync_shooting_plan(
     chapter_id: str, plan_id: UUID, body: PlanSync, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[PlanSyncResult]:
     """预览或明确确认整套方案换稿，不自动发起任务。"""
-    chapter = await require_chapter(db, chapter_id, "update", lock=True)
+    chapter = await require_chapter(db, chapter_id, "update", lock={"read": True})
     await require_chapter(db, chapter_id, "read")
     return success_response(await plan_sync.sync(db, chapter, str(plan_id), body))
 
@@ -921,7 +921,8 @@ async def save_shooting_plan(
     chapter_id: str, plan_id: UUID, body: PlanSave, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[PlanRead]:
     """同次创建始终使用相同的方案编号。"""
-    chapter = await require_chapter(db, chapter_id, "update", lock=True)
+    # 首次创建时尚无方案行可锁。已有方案只需共享章锁稳定剧本，各自独占方案行。
+    chapter = await require_chapter(db, chapter_id, "update", lock={"read": True} if body.revision else True)
     await require_chapter(db, chapter_id, "read")
     return success_response(shooting_plans.detail(await shooting_plans.save(db, chapter, str(plan_id), body)))
 

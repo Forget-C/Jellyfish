@@ -3,7 +3,15 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const sync = process.argv.includes('--sync')
+const mysqlEdit = process.argv.includes('--mysql-edit')
+if (mysqlEdit) {
+  const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
+  assert.equal(db.protocol, 'mysql+aiomysql:')
+  assert.equal(db.hostname, '127.0.0.1')
+  assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
+  assert.ok(!db.search && !db.hash)
+}
+const sync = mysqlEdit || process.argv.includes('--sync')
 const copy = process.argv.includes('--copy')
 const preview = copy || sync || process.argv.includes('--preview')
 const reveal = process.argv.includes('--reveal')
@@ -22,7 +30,7 @@ for (const failure of preview || reveal || beats || shared || takeover || direct
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: copy ? 16854 : sync ? 16852 : preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: copy ? 17854 : sync ? 17852 : preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: mysqlEdit ? 16864 : copy ? 16854 : sync ? 16852 : preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: mysqlEdit ? 17864 : copy ? 17854 : sync ? 17852 : preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -63,6 +71,14 @@ for (const failure of preview || reveal || beats || shared || takeover || direct
       await click('添加对白')
       await page.getByRole('textbox', { name: '对白', exact: true }).fill('在这里。')
       await page.getByRole('combobox', { name: '引用参与者' }).last().selectOption({ index: 1 })
+      if (mysqlEdit) {
+        await click('添加参与者')
+        await page.getByRole('combobox', { name: '对应对象' }).last().selectOption({ label: '江涛 · 人工创作' })
+        await page.getByRole('textbox', { name: '剧本称呼' }).last().fill('来人')
+        await click('添加对白')
+        await page.getByRole('textbox', { name: '对白', exact: true }).last().fill('在这里。')
+        await page.getByRole('combobox', { name: '引用参与者' }).last().selectOption({ index: 2 })
+      }
     }
     if (!failure && !recovery && !takeover) {
       if (timing) {
@@ -152,8 +168,18 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   if (preview) {
     for (const name of ['对照方案', '沿用旧稿']) {
       if (name === '沿用旧稿') await button(page, '新建拍摄方案').click()
-      await field(page).fill(name)
-      await saved(page)
+      if (mysqlEdit && name === '对照方案') {
+        const { duplicateCreate } = await import('./shootingEdits.mysql.mjs')
+        await duplicateCreate({ page, device, plans, send, create: () => field(page).fill(name), saved })
+      } else {
+        if (mysqlEdit) {
+          await field(page).fill('对照方案')
+          await saved(page)
+          assert.deepEqual((await send(plans)).map(row => row.name), ['对照方案', '对照方案'])
+        }
+        await field(page).fill(name)
+        await saved(page)
+      }
       if ((copy || sync) && name === '沿用旧稿') {
         const active = plans + '/' + (await send(plans)).find(row => row.name === name).id
         const update = async changes => {
@@ -181,6 +207,10 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
       }
       assert.equal(await page.getByText('核对剧本差异').count(), 0)
       await button(page, '返回画布列表').click()
+    }
+    if (mysqlEdit) {
+      const { verifyPlanWrites } = await import('./shootingEdits.mysql.mjs')
+      await verifyPlanWrites({ page, device, plans, send, before, listUrl, path })
     }
     const snapshots = () => send(plans).then(rows => Promise.all(rows.map(row => send(plans + '/' + row.id))))
     const old = await snapshots()
@@ -270,7 +300,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     await page.goto(listUrl.split('&canvases=')[0] + '&edit=' + before.id + '&panel=script')
     await value(page, '动作').first().fill('灯亮。')
     await button(page, '上移本场').last().click()
-    await page.getByRole('combobox', { name: '对应对象' }).selectOption({ label: '江涛 · 人工创作' })
+    await page.getByRole('combobox', { name: '对应对象' }).first().selectOption({ label: '江涛 · 人工创作' })
     await button(page, '从本项另起一场').first().click()
     await button(page, '与下一场合并').last().click()
     await button(page, '插入空场').click()
@@ -300,6 +330,11 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
       await button(page, '取消同步').click()
       await button(page, '返回画布列表').click()
       assert.deepEqual(await snapshots(), old)
+      if (mysqlEdit) {
+        const { verifyStalePreview } = await import('./shootingEdits.mysql.mjs')
+        const index = old.findIndex(row => row.name === '沿用旧稿')
+        old[index] = await verifyStalePreview({ page, device, plans, send, prior: old[index], current })
+      }
     }
     await page.goto(listUrl)
     for (const width of [1280, 375]) {
@@ -351,11 +386,13 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
       const again = storyboardRequests(fresh, api + '/test/runtime-controls').send
       for (const prior of old) {
         const result = await again(plans + '/' + prior.id)
+        if (mysqlEdit) assert.deepEqual(await send(plans + '/' + prior.id), result)
         if (prior.name === '对照方案') assert.deepEqual(result, prior)
         else {
           assert.deepEqual(result.structured_script, current.structured_script)
           assert.equal(result.basis_version, current.basis_version)
           assert.equal(result.revision, prior.revision + 1)
+          if (mysqlEdit) assert.equal(result.requirements.creative_direction, '接管后续写')
           assert.equal(result.direction.statement, '保留夜色')
           assert.deepEqual(result.direction.art, prior.direction.art)
           assert.deepEqual(result.direction.decisions, {})

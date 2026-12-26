@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, func, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.sql.expression import Grouping
 
 from app.core.db import Base
 from app.models.base import TimestampMixin
@@ -316,9 +318,15 @@ class ChapterSaveReceipt(Base, TimestampMixin):
     result: Mapped[dict] = mapped_column(JSON)
 
 
-class ShootingPlan(Base, TimestampMixin):
+class ShootingPlan(Base):
     """按章标识一次新建。保留初始名称以核对改名后的创建重放。"""
     __tablename__ = "shooting_plans"
+
+    # 与 MySQL 对 now() 的反射结果一致，避免迁移检查重复生成默认值变更。
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=Grouping(func.now()))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=Grouping(func.now()), onupdate=func.now(),
+    )
 
     chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
