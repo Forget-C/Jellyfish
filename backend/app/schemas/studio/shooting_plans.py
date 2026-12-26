@@ -252,3 +252,15 @@ class PlanSyncResult(BaseModel):
     review: list[str] = Field(default_factory=list)
     unavailable: list[str] = Field(default_factory=list)
     active_tasks: int = 0
+
+
+class PlanCopy(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """以来源修订和采用稿确认同稿复制，副本编号标识本次创建。"""
+    target_id: UUID
+    name: str = Field(min_length=1, max_length=128)
+    revision: int = Field(ge=1)
+    basis_version: str = Field(min_length=64, max_length=64)
+    requirements: bool
+    statement: bool
+    designs: bool
+    objects: bool

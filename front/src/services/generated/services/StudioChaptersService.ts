@@ -70,6 +70,7 @@ import type { GenerationRequest } from '../models/GenerationRequest';
 import type { IdentityGroup } from '../models/IdentityGroup';
 import type { ObjectBatch } from '../models/ObjectBatch';
 import type { OrganizationRequest } from '../models/OrganizationRequest';
+import type { PlanCopy } from '../models/PlanCopy';
 import type { PlanEditorRequest } from '../models/PlanEditorRequest';
 import type { PlanSave } from '../models/PlanSave';
 import type { PlanSync } from '../models/PlanSync';
@@ -2789,6 +2790,35 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/sync',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Copy Shooting Plan
+     * 按选定类别另建独立方案。
+     * @returns ApiResponse_PlanRead_ Successful Response
+     * @throws ApiError
+     */
+    public static copyShootingPlan({
+        chapterId,
+        planId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestBody: PlanCopy,
+    }): CancelablePromise<ApiResponse_PlanRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/copies',
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,

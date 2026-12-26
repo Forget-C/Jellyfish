@@ -4,7 +4,8 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const sync = process.argv.includes('--sync')
-const preview = sync || process.argv.includes('--preview')
+const copy = process.argv.includes('--copy')
+const preview = copy || sync || process.argv.includes('--preview')
 const reveal = process.argv.includes('--reveal')
 const beats = process.argv.includes('--beats')
 const shared = process.argv.includes('--shared')
@@ -21,7 +22,7 @@ for (const failure of preview || reveal || beats || shared || takeover || direct
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: sync ? 16852 : preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: sync ? 17852 : preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: copy ? 16854 : sync ? 16852 : preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: copy ? 17854 : sync ? 17852 : preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -153,7 +154,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
       if (name === '沿用旧稿') await button(page, '新建拍摄方案').click()
       await field(page).fill(name)
       await saved(page)
-      if (sync && name === '沿用旧稿') {
+      if ((copy || sync) && name === '沿用旧稿') {
         const active = plans + '/' + (await send(plans)).find(row => row.name === name).id
         const update = async changes => {
           const { revision, basis_version } = await send(active)
@@ -165,6 +166,15 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
         await update({ shared_look: { id: look, object_id: obj.id, name: '灰衣', description: '灰衣白帽' } })
         await update({ arrangement: { scene_id: first.id, item_id: obj.uses[0].item_id,
           participant_id: obj.uses[0].participant_id, separate: false, position: '门口', state: '站立', look_id: look } })
+        if (copy) {
+          const png = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1])
+          const upload = await page.request.post(project.split('/projects/')[0] + '/files/upload', { multipart: {
+            project_id: 'canvas-project', file: { name: 'coat.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') },
+          } })
+          await update({ object_design: { scene_id: first.id, object_id: obj.id, purposes: ['costume'], members: [],
+            relations: [], reference_file_id: (await upload.json()).data.id, reference_note: '只参考衣领' } })
+          await update({ shooting_order: [second.id, first.id] })
+        }
         await update({ direction: { shared: [{ targets: [first.id, second.id, third.id], text: '窄景深' }],
           decisions: { [first.id]: '明确揭示来人', [first.items[0].id]: '灯灭后切黑' }, reasons: { [first.id]: '仅此一次' },
           art: { [first.id]: { text: '保留独立窗框' } }, statement: '保留夜色' } })
@@ -174,6 +184,88 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     }
     const snapshots = () => send(plans).then(rows => Promise.all(rows.map(row => send(plans + '/' + row.id))))
     const old = await snapshots()
+    if (copy) {
+      const start = button(page, '复制方案 沿用旧稿')
+      await start.click({ timeout: 3000 })
+      const dialog = page.getByRole('dialog', { name: '复制拍摄方案' })
+      await dialog.getByLabel('副本名称').waitFor()
+      await dialog.getByRole('button', { name: /取\s*消/ }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      assert.deepEqual(await snapshots(), old)
+      await start.click()
+      await dialog.getByLabel('副本名称').fill('晨光版')
+      await dialog.getByLabel('沿用原方案剧本和拍摄范围').check()
+      for (const name of ['创作要求', '导演阐述', '专业设计', '制作对象及适用形象']) {
+        await dialog.getByLabel(name).check()
+      }
+      const response = page.waitForResponse(r => r.url().endsWith('/copies'))
+      await button(page, '创建副本').click()
+      const copied = await response
+      assert.ok(copied.ok(), await copied.text())
+      await page.waitForFunction(() => document.querySelector('input[value="晨光版"]'))
+      const source = old.find(row => row.name === '沿用旧稿')
+      const target = (await snapshots()).find(row => row.name === '晨光版')
+      const [first, second] = before.structured_script.scenes
+      assert.deepEqual(target.direction.shared, [{ targets: [first.id, second.id], text: '窄景深' }])
+      assert.deepEqual(target.direction.decisions, source.direction.decisions)
+      assert.equal(target.direction.statement, '保留夜色')
+      for (const key of ['structured_script', 'requirements', 'shooting_order', 'production_objects', 'shared_looks', 'object_designs']) {
+        assert.deepEqual(target[key], source[key])
+      }
+      const sourceUrl = plans + '/' + source.id
+      const targetUrl = plans + '/' + target.id
+      const copies = sourceUrl + '/copies'
+      const data = copied.request().postDataJSON()
+      assert.equal((await send(copies, data)).id, target.id)
+      assert.equal((await page.request.post(copies, { data: { ...data, designs: false } })).status(), 409)
+      const controls = api + '/test/runtime-controls'
+      await send(controls, { unavailable_media_key: 'files/' + target.object_designs[0].reference_file_id + '.png' })
+      assert.equal((await page.request.post(copies, { data: { ...data, target_id: crypto.randomUUID() } })).status(), 409)
+      const extra = await send(copies, { ...data, target_id: crypto.randomUUID(), requirements: false,
+        designs: false, objects: false, name: '仅阐述' })
+      await send(controls, { unavailable_media_key: '' })
+      assert.equal(extra.direction.statement, '保留夜色')
+      assert.deepEqual(extra.direction.decisions, {})
+      assert.equal(extra.requirements.creative_direction, null)
+      assert.equal(extra.shared_looks, null)
+      assert.equal((await snapshots()).length, 4)
+      const file = project.split('/projects/')[0] + '/files/' + target.object_designs[0].reference_file_id
+      assert.deepEqual((await send(file)).plan_locations.map(row => row.plan_id).sort(), [source.id, target.id].sort())
+      await button(page, '返回画布列表').click()
+      const modify = async (url, patch) => {
+        const edit_token = crypto.randomUUID()
+        assert.ok((await send(url + '/editor', { edit_token, action: 'open' })).writable)
+        const { revision, name, basis_version } = await send(url)
+        const result = await send(url, { edit_token, revision, name, basis_version, ...patch }, 'PUT')
+        await send(url + '/editor', { edit_token, action: 'release' })
+        return result
+      }
+      const { choice, ...design } = source.object_designs[0]
+      await modify(sourceUrl, { object_design: { ...design, reference_file_id: null, reference_note: '' } })
+      assert.deepEqual((await send(file)).plan_locations.map(row => row.plan_id), [target.id])
+      assert.equal((await page.request.delete(file + '?project_id=canvas-project')).status(), 409)
+      const changed = text => ({ direction: { shared: [{ targets: [first.id, second.id], text }],
+        decisions: { [first.id]: text + '例外' } } })
+      const modified = await modify(sourceUrl, changed('来源'))
+      assert.deepEqual(await send(targetUrl), target)
+      const renamed = await modify(targetUrl, { ...changed('晨雾'), name: '晨雾版' })
+      assert.deepEqual(await send(copies, data), renamed)
+      assert.equal((await page.request.post(copies, { data: { ...data, target_id: crypto.randomUUID() } })).status(), 409)
+      const fresh = await device({ viewport: { width: 375, height: 768 } })
+      await fresh.goto(listUrl)
+      const again = storyboardRequests(fresh, api + '/test/runtime-controls').send
+      assert.deepEqual(await again(sourceUrl), modified)
+      assert.deepEqual(await again(targetUrl), renamed)
+      await button(fresh, '复制方案 晨雾版').click()
+      await fresh.getByLabel('副本名称').waitFor()
+      assert.ok(await fresh.getByRole('dialog', { name: '复制拍摄方案' }).evaluate(el => el.scrollWidth <= el.clientWidth))
+      await fresh.keyboard.press('Escape')
+      await fresh.getByLabel('副本名称').waitFor({ state: 'hidden' })
+      assert.deepEqual(await tasks(), originalTasks)
+      assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
+      console.log('copy', source.id, target.id, extra.id)
+      return
+    }
     assert.equal(old.length, 2)
     await page.goto(listUrl.split('&canvases=')[0] + '&edit=' + before.id + '&panel=script')
     await value(page, '动作').first().fill('灯亮。')
