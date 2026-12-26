@@ -80,6 +80,8 @@ def test_compaction_usage(segments):
         assert len(observations) == segments and all(observations)
         state = payload(database, session, 0)['_compaction_progress']
         assert len(state['calls']) == segments
+        limits = state['layers']['task']['limits']
+        assert limits['tools'] == limits['corrections'] == 0
         for i, observation in enumerate(observations):
             assert observation['operation_id'] == state['operation_id']
             layer = observation['layers']['operation']
@@ -175,3 +177,23 @@ def test_compaction_failure_preserves_history(fault):
         assert all(q in request for q in questions + ['下一步'])
         assert '半份摘要' not in request and '截断材料' not in request
         assert payload(database, session, 0)['_compaction_progress'] == state
+
+
+def test_manual_summary_cannot_request_tools_or_external_history():
+    cases = [('答复', 'stop')] * 4 + [('不应收到', 'stop')]
+    with workload(iter(cases), provider_handler=provider) as (client, database, receipts, _):
+        profile(database)
+        base = '/api/v1/studio'
+        session = client.post(base + '/experiment-sessions', json={'lab_type': 'chat'}).json()['data']['id']
+        url = base + '/chat/sessions/chat/' + session
+        for i in range(4):
+            ask(client, url, i, f'第{i}轮')
+        with closing(sqlite3.connect(database)) as db:
+            for params in ({'extra_body': {'tools': [{'type': 'function', 'name': '旧工具'}]}},
+                           {'use_responses_api': True, 'previous_response_id': 'resp_other'}):
+                db.execute('UPDATE models SET params=?', (json.dumps(params),))
+                db.commit()
+                response = client.post(url + '/compact')
+                assert len(receipts) == 4
+                assert 'CHAT_COMPACTION_FAILED' in response.text
+                assert '_compaction_progress' not in payload(database, session, 0)

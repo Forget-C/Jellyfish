@@ -317,12 +317,13 @@ def reply_reservation(state, model, *, nested=None, draft=None, question=None):
     return reserve
 
 
-def reply_decision(principal, progress, owner, supports_tools):
+def reply_decision(principal, progress, owner, supports_tools, *, compact=False):
     """受理与每次外发按同一轮次和操作限制核准。"""
     target = progress['scope']
     scope = frozenset({target})
     context = ExecutionContext(
-        principal=principal, carrier='turn', carrier_id=target, operation_id=progress['operation_id'],
+        principal=principal, carrier='request' if compact else 'turn', carrier_id=target,
+        operation_id=progress['operation_id'],
         goal=progress['goal'], scope=scope, authorized_scope=scope, basis=progress['input'],
         supports_tools=supports_tools, claim_id=owner,
     )
@@ -333,6 +334,9 @@ def reply_decision(principal, progress, owner, supports_tools):
             for key in OPERATION_LIMITS)):
         raise HTTPException(409, 'LAB_ACCESS_DENIED')
     policy = ExecutionPolicy(requests=limits['requests'], tools=limits['tools'], corrections=limits['corrections'])
+    if compact:
+        # 手动压缩仅允许分段生成摘要，不参与聊天工具及主答的预留。
+        policy = policy.inherit(tools=0, corrections=0)
     decision = admit(context, policy)
     if decision.action != 'request':
         raise HTTPException(409, 'LAB_ACCESS_DENIED')

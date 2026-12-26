@@ -14,6 +14,7 @@ from app.models.task import Task, TaskInput, TaskOutput
 from app.services.chat.artifact_revisions import user_turn
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
 from tests.agent_validation.lab_safety import setup, tool
+from tests.agent_validation.lab_tool_calls import read
 from tests.chat_events import read_chat_events, wait_for_chat_event
 from tests.test_agent_tool_access import local_agent
 from tests.test_lab_chat_compaction_api import canvas_client, canvas_file_store, lab
@@ -72,6 +73,14 @@ async def test_revision_keeps_original_source(lab, local_agent, case):
     sent = json.loads(receipts[-1]['request']['messages'][-1]['content'])
     assert (sent['source_task_id'], sent['source_file_id'], sent['source_ordinal']) == ('prior', 'original', 1)
     assert sent['parameters']['count'] == 1
+
+    cases.extend([(read('revisions', file_id='original'), 'tool_calls'), ('已核实', 'stop')])
+    body = {'request_id': 'index', 'text': '查原图的修订回执'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    await wait_for_chat_event(client, url, 'index', 'turn.completed')
+    index = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+    assert index['results'] == [{'tool_call_id': 'rain-one', 'tool': 'revise_artifact', 'turn_id': 'revise',
+                                 'task_id': sent['task_id'], 'file_id': 'original'}]
 
 
 @pytest.mark.asyncio
