@@ -306,6 +306,8 @@ def test_story_fact_save_rechecks_project_clues_after_identity_was_saved(scope):
             upstream = read()
             replies.append((json.dumps(dict(summary='林渡走进诊室。', events=[1])), 'stop'))
             result = analyze('outline')
+            for layer in ("task", "operation"):
+                assert result["budget"][layer]["used"]["requests"] == 1
             outline = dict(summary='林渡走进诊室。', events=[action])
             assert result['outline'] == outline
             assert raw[action['start']:action['end']] == action['excerpt'] == raw

@@ -146,6 +146,7 @@ def test_draft_outline():
                         (json.dumps(dict(summary='阿旧登场。', events=[1])), 'stop')])
         facts = analyze('story_facts')
         result = analyze('outline')
+        assert result["budget"]["task"]["used"]["requests"] == 1
         assert result['outline'] == dict(summary='阿旧登场。', events=facts['events'])
         replies.append((json.dumps(dict(events=[event])), 'stop'))
         resumed = analyze('story_facts')
