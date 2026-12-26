@@ -31,7 +31,7 @@ def copy_legacy(db, source, tables):
 
 
 @pytest.mark.parametrize("checkpoint", [False, True])
-async def test_legacy_queue_and_terminal_only_send_once(legacy, tmp_path, loopback, monkeypatch, checkpoint):
+async def test_legacy_queue_without_execution_progress_never_sends(legacy, tmp_path, loopback, monkeypatch, checkpoint):
     db, run = legacy
     source = tmp_path / "sample.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{source}")
@@ -63,10 +63,14 @@ async def test_legacy_queue_and_terminal_only_send_once(legacy, tmp_path, loopba
     try:
         await drain(worker)
         await drain(worker)
-        assert len(loopback[1]) == 1
+        # 旧库没有共享执行进展，不能据旧检查点推算预算或按零消耗重新发送。
+        assert not loopback[1]
         assert db.execute("SELECT status, error_code FROM tasks WHERE id='missing'").fetchone() == (
             "failed", "task_access_denied")
-        assert db.execute("SELECT status FROM tasks WHERE id=?", (path.split("/")[-1],)).fetchone() == ("succeeded",)
+        assert db.execute(
+            "SELECT status, error_code, error_message, execution_progress FROM tasks WHERE id=?",
+            (path.split("/")[-1],),
+        ).fetchone() == ("failed", "submission_failed", "invalid_execution_context", None)
         assert db.execute("SELECT result FROM tasks WHERE id='done'").fetchone() == ('{"candidate":"原结果"}',)
     finally:
         worker.text_pool.shutdown()

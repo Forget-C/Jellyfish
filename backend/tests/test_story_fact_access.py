@@ -21,6 +21,7 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
     client, sessions = chapter_task_client
     path = client.chapter_path
     receipts = []
+    unavailable = set()
 
     class DeliveryPolicy(Policy):
         checks = 0
@@ -32,7 +33,9 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
             if change.startswith("temporary") and action == "execute" and len(receipts) == 5:
                 # 权限服务间歇不可用，恢复期间只重查资格，不能重发模型请求。
                 self.checks += 1
-                if self.checks % 2:
+                # 每次重试均须连续通过任务和章节校验，各模拟一次故障后恢复。
+                if resource.kind in {"task", "chapter"} and resource.kind not in unavailable:
+                    unavailable.add(resource.kind)
                     raise PermissionUnavailable
                 if change == "temporary_revoke":
                     self.level = ProjectAccess.READ
@@ -79,7 +82,7 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
                     (await client.post(path + "/analysis/tasks", json=body)).raise_for_status().json()["data"]
                 )
                 last["followup"] = dict(intent="reanalyze_with_new_budget", task_id=accepted["task_id"])
-                await drain(worker)
+                await asyncio.wait_for(drain(worker), timeout=30)
                 return (
                     (await client.get("/api/v1/film/tasks/" + accepted["task_id"] + "/result"))
                     .raise_for_status()
@@ -115,6 +118,14 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
                     if change == "clue_changed":
                         other = "/api/v1/studio/chapters/" + body["id"]
                         (await save_chapter(client, other, json={"summary": "前情已改"})).raise_for_status()
+                        # 引用变化已在受理阶段拒绝，无需等到 Worker 领取。
+                        rejected = await client.post(path + "/analysis/tasks", json=dict(
+                            scope="story_facts", request_id=str(uuid4()), basis_version=(await read())["basis_version"],
+                            **last,
+                        ))
+                        assert rejected.status_code == 409 and "身份查证依据已变化" in rejected.text
+                        assert len(receipts) == 3 and await read() == before
+                        return
                     task = await analyze("story_facts")
                     assert task["status"] == "failed", task
                     assert len(receipts) == (4 if change == "clue_after" else 3)
@@ -161,6 +172,7 @@ async def test_story_fact_access_at_lookup_and_delivery(chapter_task_client, mon
             before = await read()
             result = await analyze("story_facts")
             if change.startswith("temporary"):
+                assert unavailable == ({"task", "chapter"} if change == "temporary" else {"task"})
                 assert policy.checks >= 2 and len(receipts) == 5
             if change in ("none", "temporary", "remove", "recheck"):
                 assert result["status"] == "succeeded", result
