@@ -2052,6 +2052,9 @@ async def test_draft_followup_keeps_mentions_outside_scope(chapter_task_client, 
     body.update(request_id='local', scope='selection', spans=[dict(start=5, end=8)],
                 previous_task_id=first, source_classifications=initial['classifications'], suggestion='检查天气')
     assert (await client.post(url, json=dict(body, draft_id=str(uuid4())))).status_code == 409
+    assert (await client.post(url, json=dict(body, source_classifications=[]))).status_code == 409
+    person = dict(id='a', name='林渡', start=0, end=2, excerpt='林渡', source='manual', mentioned_only=False)
+    assert (await client.post(url, json=dict(body, source_identities=[person]))).status_code == 409
     with monkeypatch.context() as temporary:
         switch_author(client, temporary)
         assert (await client.post(url, json=body)).status_code == 409
@@ -2739,3 +2742,27 @@ async def test_simplification_receipt_is_private_and_access_is_rechecked(chapter
     grants.level = ProjectAccess.NONE
     assert (await client.get(f"/api/v1/film/tasks/{task_id}/result")).status_code == 404
     assert (await client.post(path, json=body)).status_code in (403, 404)
+
+
+@pytest.mark.asyncio
+async def test_draft_specialty_requires_original_chapter_version(chapter_task_client, monkeypatch):
+    client, sessions = chapter_task_client
+    url = '/api/v1/studio/chapters/drafts/analysis/tasks'
+    await save_chapter(client, client.chapter_path, json={'raw_text': '正式原稿。'})
+    records = (await client.get(client.chapter_path + '/history')).json()['data']
+    body = dict(request_id='draft', project_id='project', chapter_id='chapter',
+                draft_id=str(uuid4()), raw_text='天晴。', scope='classification')
+    task = (await client.post(url, json=body)).json()['data']['task_id']
+    await execute_chapter_tasks(sessions, monkeypatch, {'classifications': [
+        dict(excerpt='天晴。', category='剧情正文')]})
+    result = (await client.get(f'/api/v1/film/tasks/{task}/result')).json()['data']['result']
+    changed = await save_chapter(client, client.chapter_path, json={'raw_text': '另一窗口保存。'})
+    changed.raise_for_status()
+    follow = dict(body, request_id='next', previous_task_id=task, scope='selection',
+                  spans=[dict(start=0, end=3)], source_classifications=result['classifications'])
+    assert (await client.post(url, json=follow)).status_code == 409
+    restored = await save_chapter(client, client.chapter_path, json={'restore_record_id': records[0]['id']})
+    assert restored.json()['data']['raw_text'] == '正式原稿。'
+    assert (await client.post(url, json=follow)).status_code == 409
+    assert (await client.delete(client.chapter_path)).status_code == 200
+    assert (await client.post(url, json=follow)).status_code == 404
