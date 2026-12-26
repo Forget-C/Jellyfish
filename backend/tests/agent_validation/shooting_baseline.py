@@ -1,0 +1,151 @@
+"""S02e.4 接入前测量。逐次启动隔离服务，只输出合成业务结果、实收摘要及开销。"""
+from contextlib import closing
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler
+from itertools import repeat
+import json
+import re
+import sqlite3
+import subprocess
+from time import monotonic
+
+from .controlled import BACKEND, CHAPTER, provider, wait_for, workload
+
+DIRECTING = '/api/v1/studio/projects/project/directing/chapters/chapter'
+DRAFT = CHAPTER + '/storyboard-drafts/00000000-0000-4000-8000-000000000001/analysis?project_id=project'
+SCENES = [dict(title='前厅', excerpt='前厅点灯。', purpose='室内开场'),
+          dict(title='后院', excerpt='次日，后院下雨。', purpose='次日转场')]
+SOURCE = ''.join(scene['excerpt'] for scene in SCENES)
+TEXT = '黑色短发，左眉疤痕。'
+
+
+def reply(request, case):
+    """根据实收资料回答。遗漏样本只返回首场，收到局部补查时再返回该片段。"""
+    messages = request['messages']
+    user = messages[-1]['content']
+    data = json.loads(user)
+    if 'raw_text' in data:
+        result = dict(classifications=[dict(excerpt=data['raw_text'], category='剧情正文')])
+    elif case == 'draft-unlocatable':
+        result = dict(scenes=[dict(title='错误', excerpt='海边落雪。', purpose='错误摘录')])
+    elif case == 'check':
+        result = dict(issues=[])
+    elif data.get('script_text') == SCENES[1]['excerpt']:
+        result = dict(scenes=SCENES[1:])
+    else:
+        result = dict(scenes=SCENES[:1] if 'gap' in case else SCENES)
+    return json.dumps(result, ensure_ascii=False)
+
+
+def stream_provider(receipts, case):
+    """工作台和画布要求 Chat Completions 流，沿用 lab_stream 的单片 SSE 协议。"""
+    class Provider(BaseHTTPRequestHandler):
+        def do_POST(self):
+            size = int(self.headers['Content-Length'])
+            request = json.loads(self.rfile.read(size))
+            receipt = dict(request=request, size=size)
+            receipts.append(receipt)
+            if not request.get('stream'):
+                self.send_error(400)
+                return
+            text = reply(request, case)
+            chunk = dict(choices=[dict(index=0, delta=dict(content=text), finish_reason='stop')])
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            self.wfile.write(f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n'.encode())
+            receipt.update(http=200, response=text)
+
+    return Provider
+
+
+def submit(client, get, case):
+    if case.startswith('actor'):
+        actors = '/api/v1/studio/entities/actor'
+        client.post(actors, json=dict(id='asset', project_id='project', name='人物')).raise_for_status()
+        url = actors + '/asset/analysis/tasks'
+        body = dict(request_id='asset', description=TEXT, context='当前资产')
+    elif case in ('library', 'projects/project'):
+        url = f'/api/v1/studio/generation-tasks/{case}/appearance-assistance'
+        body = dict(action='extract', text=TEXT)
+    else:
+        client.patch(CHAPTER, json=dict(raw_text=SOURCE,
+                     expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
+        if case.startswith('draft'):
+            url = DRAFT
+            body = dict(stage='division', revision=0, scenes=[], source_version=sha256(SOURCE.encode()).hexdigest())
+        else:
+            body = dict(request_id='baseline', source_version=get(DIRECTING)['source_version'])
+            url = DIRECTING + '/division/tasks'
+            if case == 'check':
+                url = DIRECTING + '/shooting-checks/tasks'
+                body.update(model_id='model', preparation=dict(notes=[
+                    dict(id='lighting', text='保持前厅灯光', excerpt='前厅点灯')]))
+    start = monotonic()
+    response = client.post(url, json=body)
+    if not response.is_success:
+        print(response.status_code, response.text)
+    task = response.raise_for_status().json()['data']['task_id']
+    if case.startswith('draft'):
+        read = DRAFT
+    elif case.startswith('bench'):
+        read = DIRECTING + '/division/analyses/' + task
+    elif case == 'check':
+        read = DIRECTING + '/shooting-checks/' + task
+    else:
+        read = '/api/v1/film/tasks/' + task + '/result'
+    return start, task, read
+
+
+def rss(pid):
+    try:
+        return int(subprocess.check_output(['ps', '-o', 'rss=', '-p', str(pid)]))
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+
+
+def measure(case, tight=False):
+    if (BACKEND / '.env').exists():
+        raise RuntimeError('需要无 backend/.env 的隔离工作树')
+    handler = provider
+    if case.startswith('actor'):
+        suggestion = dict(field='hair', value='黑色短发', source='explicit', evidence='黑色短发')
+        answer = json.dumps(dict(suggestions=[suggestion], issues=[]), ensure_ascii=False)
+        answers = iter([('', 400), (answer, 'stop')]) if case == 'actor-fallback' else repeat((answer, 'stop'))
+    elif case in ('library', 'projects/project'):
+        answers = repeat((TEXT, 'stop'))
+    else:
+        handler, answers = stream_provider, case
+    with workload(answers, provider_handler=handler) as (client, database, receipts, launch):
+        def get(path):
+            return client.get(path).raise_for_status().json()['data']
+
+        with closing(sqlite3.connect(database)) as db:
+            db.executescript("""
+                CREATE TABLE changes(task TEXT, progress INTEGER, interaction INTEGER);
+                CREATE TRIGGER count_updates AFTER UPDATE ON tasks BEGIN
+                  INSERT INTO changes VALUES(new.id, length(cast(new.execution_progress AS blob)),
+                                              length(cast(new.storyboard_interaction AS blob)));
+                END;
+            """)
+            start, task, read = submit(client, get, case)
+            worker = launch(interrupt='division-two' if tight else None)
+            path = '/api/v1/film/tasks/' + task
+            wait_for(worker, lambda: get(path + '/status')['status'] in {'succeeded', 'failed', 'cancelled'})
+            result = get(path + '/result')
+            opened = get(read)
+            elapsed = monotonic() - start
+            print(case, tight, task, round(elapsed, 3), rss(worker.pid), rss(launch.api_pid),
+                  db.execute('SELECT count(*), max(progress), max(interaction) FROM changes WHERE task=?',
+                             (task,)).fetchone(), flush=True)
+            print('receipt', result['status'], result.get('error'), result.get('result'), result.get('usage'))
+            print('reopened', opened)
+            for entry in receipts:
+                request = entry['request']
+                messages = request['messages']
+                user = messages[-1]['content']
+                print('received', entry.get('http'), len(json.dumps(request, ensure_ascii=False).encode()),
+                      len(request.get('tools', [])), re.findall('模型请求 [0-9]+/[0-9]+', str(messages)),
+                      user.count(SOURCE), user.count(TEXT), bool(request.get('response_format')),
+                      json.loads(user).get('script_text') if handler == stream_provider else None)
+            return result, opened, receipts

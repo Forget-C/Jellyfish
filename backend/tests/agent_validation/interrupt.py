@@ -269,6 +269,11 @@ if __name__ == '__main__':
         def chapter_committed(session):
             if session.info.get('chapter_written'):
                 os._exit(82)
+    elif sys.argv[1] == 'division-two':
+        # 隔离回放仅降低划分任务请求上限，保留原计数、预占及停止判断。
+        from app.services.directing.task_budget import LIMITS
+        requests, seconds = LIMITS['directing_divide']
+        LIMITS['directing_divide'] = (min(requests, 2), seconds)
     elif sys.argv[1] == 'adopted':
         sys.setprofile(exit_after_job)
     elif sys.argv[1].startswith('staged'):
