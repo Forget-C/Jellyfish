@@ -119,10 +119,13 @@ async function check({ send, path, url, controls, width, height, theme, language
     const response = await receipt
     assert.ok(response.ok(), await response.text())
     const task = (await response.json()).data.task_id
+    // 触控先把下方编辑框带入视口，再测任务回执是否移动当前输入。
+    await object.tap()
     await object.fill('尚未提交的录音笔')
     await page.keyboard.press('Shift+ArrowLeft')
     const selection = () => object.evaluate(el => [el === document.activeElement, el.value, el.selectionStart, el.selectionEnd, el.getBoundingClientRect().top])
     const before = await selection()
+    assert.ok(before[4] >= 0 && before[4] < height)
     await send(controls, { report_mode: 'partial-team' })
     await page.getByText(/^(专业设计有更新|Design update)$/).first().waitFor({ timeout: 10000 })
     assert.deepEqual(await selection(), before)

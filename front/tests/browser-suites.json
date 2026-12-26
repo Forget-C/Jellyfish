@@ -126,6 +126,7 @@
     "shooting-team": { "file": "shootingTeam.browser.mjs", "ports": [16844, 17844], "timeoutMs": 180000 },
     "shooting-layouts": { "file": "shootingLayouts.browser.mjs", "ports": [17669, 18669], "timeoutMs": 900000 },
     "shooting-preparation": { "file": "shootingPreparation.browser.mjs", "ports": [16801, 17801], "timeoutMs": 180000 },
+    "shooting-reopen": { "file": "shootingReopen.browser.mjs", "ports": [16868, 17868], "timeoutMs": 180000 },
     "chapter-script-basis": { "file": "chapterScriptBasis.browser.mjs", "ports": [16753, 17753], "timeoutMs": 180000 },
     "chapter-script-participants": { "file": "chapterScriptParticipants.browser.mjs", "ports": [16706, 17706], "timeoutMs": 180000 },
     "chapter-early-creation": { "file": "chapterEarlyCreation.browser.mjs", "ports": [16106, 17106], "timeoutMs": 180000 },
@@ -643,6 +644,7 @@
     "shellFocus.browser.mjs": "存量未登记；本批保留现状，接入状态尚未核验。"
   },
   "nonDefaultCases": {
+    "shooting-reopen": "仅重开 --journey 生成的隔离 SQLite 样本。直接运行并指定该次 JELLYFISH_BROWSER_OUTPUT，受限样本加 --review。",
     "chapter-suggestion-draft": "章节联动验收需使用独立的一次性 MySQL 库。",
     "chapter-role-suggestions": "章节联动验收需使用独立的一次性 MySQL 库。",
     "chapter-recommendations": "章节联动验收需使用独立的一次性 MySQL 库。",
