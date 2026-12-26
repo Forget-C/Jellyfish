@@ -1030,6 +1030,26 @@ function ChapterEditor({
     }
     return { source: data.source_text, text: data.rejected_text, selectedRanges: data.selected_ranges, rejected: true as const }
   }, [chapterId, draftId, projectId])
+  // 关闭后只留回执。重开对照必须重新核实读权，关闭前的迟到响应不能恢复正文。
+  const rejectionId = receipts.rejection?.id
+  const rejectionRequest = receipts.rejection?.requestId
+  const [rejectionUnavailable, setRejectionUnavailable] = useState(false)
+  useEffect(() => {
+    setRejectionUnavailable(false)
+    if (!open || !checkOpen || !rejectionId || !rejectionRequest) {
+      setRejectedRepair(undefined)
+      return
+    }
+    if (rejectedRepair) return
+    let live = true
+    void readRejection(rejectionId, rejectionRequest).then(value => {
+      if (live) setRejectedRepair(value)
+    }).catch(() => {
+      if (live) setRejectionUnavailable(true)
+    })
+    return () => { live = false }
+  }, [open, checkOpen, rejectionId, rejectionRequest, rejectedRepair, readRejection])
+
   const [readingOptimize, setReadingOptimize] = useState(false)
   const applyOptimizeResult = useCallback(async (taskId: string) => {
     setReadingOptimize(true)
@@ -1043,7 +1063,7 @@ function ChapterEditor({
           if (!requestId || result.rejection_reason !== 'outside_selection') {
             throw new Error('repair_comparison_unavailable')
           }
-          setRejectedRepair(await readRejection(taskId, requestId))
+          setRejectedRepair(undefined)
           setViewValid(false)
           // 只保存查看凭据，拒绝回执不能替换可应用稿的依据。兼容旧暂存把拒绝回执放在 repair 的情况。
           setReceipts(old => ({ ...old, pendingRepair: undefined,
@@ -1078,7 +1098,7 @@ function ChapterEditor({
         setReceipts(old => old.pendingRepair?.id === taskId ? { ...old, pendingRepair: undefined } : old)
       }
     }).finally(() => setReadingOptimize(false))
-  }, [uiText, readRejection, local, sourceTask])
+  }, [uiText, local, sourceTask])
 
   const { task: consistencyTask, settledTask: consistencySettledTask, trackTaskData: trackConsistencyTaskData, applyCancelData: applyConsistencyCancelData } = useCancelableRelationTask({
     enabled: open,
@@ -1478,10 +1498,10 @@ function ChapterEditor({
     || receipts.repair.instructions !== repairInstructions || reportOutdated || !repairPreview.source || repairPreview.instructions !== repairInstructions || repairPreview.reviewVersion !== reviewVersion
     || repairPreview.policyVersion !== SOURCE_POLICY_VERSION || repairPreview.source !== rawText
     || repairPreview.explanationVersion !== explanationVersion)
-  const preview = viewValid && repairPreview ? repairPreview : rejectedRepair ?? repairPreview
+  const preview = !rejectionId || (viewValid && repairPreview) ? repairPreview : rejectedRepair
   const displayedRepair = showRepairPreview || !consistencyResult ? preview : undefined
   const showingRepair = !!displayedRepair
-  const hasCheckResult = !!consistencyResult || !!repairPreview || !!rejectedRepair
+  const hasCheckResult = !!consistencyResult || !!repairPreview || !!rejectionId
 
   // 回执读取期间关闭核对、切换目标或修改依据，均使本次应用失效。
   const applyingTask = useRef<symbol>()
@@ -1624,10 +1644,13 @@ function ChapterEditor({
         }
         if (directed && success) { setShowRepairPreview(false); setCheckOpen(true) }
       } else if (data.operation_key === 'script_optimize' && saved?.rejection?.id === taskId) {
+        if (!directed) return
         const rejected = await readRejection(taskId, saved.rejection.requestId)
         if (!live) return
         setRejectedRepair(rejected)
-        if (directed) { setViewValid(false); setShowRepairPreview(true); setCheckOpen(true) }
+        setViewValid(false)
+        setShowRepairPreview(true)
+        setCheckOpen(true)
       } else if (data.operation_key === 'script_optimize' && (saved?.pendingRepair ?? saved?.repair)?.id === taskId) {
         trackOptimizeTaskData(data)
         if (directed && success) setCheckOpen(true)
@@ -3574,6 +3597,7 @@ function ChapterEditor({
           )}
         </div>}
       >
+        {rejectionUnavailable && <Alert type="error" showIcon message={uiText("无法读取完整修复稿，建议未应用。请返回原检查报告核对。")} />}
         {sourceTaskError && <Alert type="error" showIcon message={sourceTaskError} />}
         {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("原文、解释、处理意见或检查规则已变化，请重新检查后修复")} />}
         {preview?.rejected && <Alert type="warning" showIcon message={uiText("修改超出所选范围，整份建议未应用且不可应用")} />}

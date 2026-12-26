@@ -8,13 +8,14 @@ const cancel = process.argv.includes('--cancel-repair')
 const interrupted = cancel || process.argv.includes('--truncated')
 const incomplete = process.argv.includes('--incomplete')
 const large = process.argv.includes('--large-rejection')
-const replay = process.argv.includes('--replay')
+const restricted = process.argv.includes('--restricted')
+const replay = restricted || process.argv.includes('--replay')
 const outside = deleted || legacy || replay || large || process.argv.includes('--outside')
 const long = '雨落在窗上。'.repeat(300)
 const first = '旧站。灯已坏却发光。\n弃用车票。\n别走。\n' + long + '天亮了。'
 const last = '他走到另一侧。'
 const source = ['李哥好。', '', first, '站台。', '别走。', last, '她沉默。'].join('\n')
-const repaired = source.replace('旧站', '新站').replace('却', '不再').replace('弃用车票。\n', '')
+const repaired = restricted ? source.replace(last, '他走到车尾。').replace('她沉默。', '她开口。') : source.replace('旧站', '新站').replace('却', '不再').replace('弃用车票。\n', '')
   .replace('天亮了。', '天亮。\n汽笛响。').replace(last, '他走到车尾。')
   .replace('她沉默。', large ? '她开口。' + '风'.repeat(600) : outside ? '她开口。' : '她沉默。')
 const issues = [first, last, '李哥好。', '她沉默。'].map((excerpt, i) => ({
@@ -82,7 +83,7 @@ async function check(creating = false) {
   const checkId = replay && (await (await checkReceipt).json()).data.task_id
   await button('检查结果').click()
   const report = page.getByRole('dialog', { name: '原文一致性检查结果' })
-  for (const [i, label] of ['原文异常，需要修复', '原文异常，需要修复', '正常表述，需要解释', '暂不确定'].entries()) {
+  for (const [i, label] of [restricted ? '暂不确定' : '原文异常，需要修复', '原文异常，需要修复', '正常表述，需要解释', '暂不确定'].entries()) {
     await report.getByRole('combobox', { name: '问题' + (i + 1) + '性质' }).click()
     await page.locator('.ant-select-dropdown:visible:not(.ant-slide-up-leave)').getByText(label, { exact: true }).last().click()
     await page.locator(".ant-select-dropdown:visible").first().waitFor({ state: "hidden" })
@@ -226,6 +227,33 @@ async function check(creating = false) {
         const denied = await page.request.get(path, request)
         assert.equal(denied.status(), 404)
         assert.doesNotMatch(await denied.text(), /李哥好|她开口|指车尾/)
+      }
+      if (restricted) {
+        assert.deepEqual(submitted.consistency.issues.map(issue => issue.excerpt), [last])
+        await button('上一处').press('Enter')
+        assert.match(await preview.getByRole('status').innerText(), /越界：修改了未选中的内容/)
+        assert.equal(await preview.getByLabel('修改后').locator('mark[aria-current=true]').textContent(), '开口')
+        await report.getByRole('button', { name: '关闭', exact: true }).last().click()
+        await report.waitFor({ state: 'hidden' })
+        await send(controls, { subject: ['default', 'admin'], denied_projects: ['canvas-project'] })
+        await unavailable(url)
+        await button('检查结果').click()
+        await report.waitFor()
+        assert.equal(await preview.count(), 0)
+        await report.getByText(/无法读取完整修复稿/).waitFor()
+        await send(controls, { subject: ['default', 'admin'] })
+        await page.goto(list + '&edit=review&sourceTask=' + task)
+        await verify()
+        assert.equal(await report.getByRole('button', { name: /应用/ }).count(), 0)
+        assert.equal((await send(response.url(), submitted)).task_id, task)
+        assert.deepEqual(await send(chapter), formal)
+        assert.deepEqual(await send(chapter + '/history'), history)
+        const calls = (await send(controls)).source_calls
+        assert.equal(calls.length, 2)
+        assert.ok(calls.every(text => text.includes(source)))
+        assert.ok(calls[1].includes('指车尾'))
+        console.log(checkId, task, 'restricted replay protected')
+        return
       }
       await unavailable(url.replace(task, checkId))
       const mismatch = await page.request.post(response.url(), { data: { ...submitted, script_text: source + '改文' } })
@@ -626,8 +654,8 @@ with sqlite3.connect('file:' + sys.argv[1] + '?mode=rw', uri=True) as db:
 }
 try {
   await check()
-  if (!takeover && !deleted && !legacy && !process.argv.includes('--layouts')) await check(true)
-  if (replay || interrupted || incomplete) await check('idea')
+  if (!restricted && !takeover && !deleted && !legacy && !process.argv.includes('--layouts')) await check(true)
+  if (!restricted && (replay || interrupted || incomplete)) await check('idea')
 } finally {
   await cleanup()
 }
