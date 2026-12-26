@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
+from .tokens import TokenRequest, TokenUsage
 from .budget import ExecutionBudget, reserve_budget
 
 
@@ -22,6 +23,7 @@ class CallRecord:
     ref: CallRef
     reserved: dict[str, int]
     status: str = "reserved"
+    usage: TokenUsage = field(default_factory=TokenUsage)
     settled: dict[str, int] = field(default_factory=dict)
 
 
@@ -62,7 +64,11 @@ def _account(budget, released, charged):
 MODEL_RESULTS = frozenset(("rejected", "failed", "rate_limited", "timeout", "success"))
 
 
-def record_call(ledger: CallLedger, ref: CallRef, event: str, *, approved: bool = False) -> CallDecision:
+def record_call(
+    ledger: CallLedger, ref: CallRef, event: str, *, approved: bool = False,
+    tokens: TokenRequest | None = None, step: str | None = None,
+    usage: TokenUsage | None = None,
+) -> CallDecision:
     """只接受本次尝试的核准，回执只能更新原调用。"""
     if ref.kind not in ("model", "tool") or not all(
         isinstance(value, str) and value.strip() for value in (ref.call_id, ref.owner)
@@ -73,16 +79,51 @@ def record_call(ledger: CallLedger, ref: CallRef, event: str, *, approved: bool 
     if event in unmetered or (event == "blocked" and not record):
         return CallDecision("unmetered", ledger)
     if event == "reserve" and not record:
-        if approved is not True:
-            return CallDecision("not_approved", ledger)
-        required = {"requests" if ref.kind == "model" else "tools": 1}
-        decision = reserve_budget(ledger.budget, required)
-        if decision.reason != "allow":
-            return CallDecision(decision.reason, ledger)
-        return _save(ledger, decision.budget, CallRecord(ref, required))
+        return _reserve(ledger, ref, approved, tokens, step)
     if not record or record.ref != ref:
         return CallDecision("unmatched", ledger)
-    return _receipt(ledger, record, event)
+    decision = _receipt(ledger, record, event)
+    if usage is None or event not in MODEL_RESULTS or decision.reason == "conflict":
+        return decision
+    return _usage(decision, ref, usage)
+
+
+def _reserve(ledger, ref, approved, tokens, step):
+    if approved is not True:
+        return CallDecision("not_approved", ledger)
+    required = {"requests" if ref.kind == "model" else "tools": 1}
+    if ref.kind == "model" and tokens is None and any(
+        {"input", "output"}.intersection(limits)
+        for limits in (ledger.budget.model, *(layer.limits for layer in ledger.budget.layers.values()))
+    ):
+        raise ValueError("受 Token 限制的模型请求须提供完整用量")
+    if tokens is not None:
+        if ref.kind != "model":
+            raise ValueError("仅模型请求可预占 Token")
+        required.update(tokens.required())
+    decision = reserve_budget(ledger.budget, required, step=step)
+    if decision.reason != "allow":
+        return CallDecision(decision.reason, ledger)
+    return _save(ledger, decision.budget, CallRecord(ref, required))
+
+
+def _usage(decision, ref, usage):
+    ledger = decision.ledger
+    record = ledger.calls[ref.call_id]
+    usage = record.usage.supplement(usage)
+    if usage is None:
+        return CallDecision("conflict", ledger)
+    if record.usage == usage:
+        return decision
+    charged = usage.charges()
+    if not charged.keys() <= record.reserved.keys() | record.settled.keys():
+        return CallDecision("conflict", ledger)
+    pending = record.reserved.copy()
+    released = {key: pending.pop(key, 0) for key in charged}
+    delta = {key: value - record.settled.get(key, 0) for key, value in charged.items()}
+    budget = _account(ledger.budget, released, delta)
+    return _save(ledger, budget, replace(record, usage=usage, reserved=pending,
+                                         settled=record.settled | charged))
 
 
 def _receipt(ledger, record, event):
@@ -106,5 +147,6 @@ def _settle(ledger, record, event):
     if event in confirmed:
         charged = {"requests" if ref.kind == "model" else "tools": 1}
         budget = _account(ledger.budget, charged, charged)
-        return _save(ledger, budget, replace(record, reserved={}, status=event, settled=charged))
+        pending = {key: value for key, value in record.reserved.items() if key not in charged}
+        return _save(ledger, budget, replace(record, reserved=pending, status=event, settled=charged))
     return CallDecision("conflict", ledger)
