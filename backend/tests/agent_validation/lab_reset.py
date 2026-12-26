@@ -73,6 +73,10 @@ def test_stopped_turn_after_reset_only_settles_the_original_dispatch():
                                 json={**original, 'text': '新问题'})
             assert fresh.status_code == 202
             assert _finished(client, url)[-1]['type'] == 'turn.completed'
+            sessions = '/api/v1/studio/experiment-sessions?lab_type=chat'
+            current = client.get(sessions).raise_for_status().json()['data']
+            # 迟到回执跨秒后也不能改变新一代会话的更新时间或排序。
+            sleep(1.05)
         finally:
             release.set()
         with closing(sqlite3.connect(database)) as db:
@@ -88,5 +92,6 @@ def test_stopped_turn_after_reset_only_settles_the_original_dispatch():
             assert call['status'] == 'late'
             assert state['layers']['operation']['settled']['requests'] == 1
         history = client.get(url + '/snapshot').json()['data']['history']
+        assert client.get(sessions).raise_for_status().json()['data'] == current
         assert [m['content'] for m in history['messages']] == ['新问题', '新回复']
         assert len(receipts) == 2

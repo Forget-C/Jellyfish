@@ -153,6 +153,8 @@ async def linked_turn(client, url, local_agent, before):
     await wait_for_chat_event(client, url, child['request_id'], 'turn.failed')
     snapshot = (await client.get(url + '/snapshot')).json()['data']
     events = await read_chat_events(client, url)
+    # 公开消息的 updated_at 仅精确到秒。让补报跨过时间边界，避免误判快照不变。
+    await asyncio.sleep(1.05)
     held = (await state(client, url, root))['layers']['operation']['reserved']
     assert held['requests'] == 1 and held['output'] > 0
     pending = original_ref(await state(client, url, child))

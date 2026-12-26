@@ -130,8 +130,8 @@ async def test_lab_waits_for_generated_image_and_uses_its_file_once_for_video(ca
     async def upload(*, key, data, **_):
         blobs[key] = data.read()
 
-    async def download(*, key):
-        return blobs[key]
+    async def download(*, key, max_bytes=None):
+        return blobs[key][:max_bytes]
 
     async def head(**_):
         raise ClientError({'Error': {'Code': 'NoSuchKey'}}, 'HeadObject')

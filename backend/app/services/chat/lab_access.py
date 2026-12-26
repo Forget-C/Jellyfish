@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from langchain_core.messages import convert_to_messages
 from sqlalchemy import select
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.agent_execution import (
     BasisCheck, CallDecision, ExecutionContext, ExecutionControl, ExecutionFeedback, ExecutionPolicy,
@@ -469,6 +470,12 @@ def _confirm_delivery(session, row, outputs, request_id):
     row.payload = {**row.payload, LAB_TOOL_RESULTS_KEY: records}
 
 
+def _preserve_public_time(db, record):
+    """仅补记私有用量时显式沿用原时间，避免 ORM 自动刷新公开快照。"""
+    if db.is_modified(record):
+        flag_modified(record, 'updated_at')
+
+
 def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs, draft=None):
     """外部等待结束后才重取会话锁。迟到用量仅结算原调用。"""
     async def receive(response):
@@ -486,6 +493,7 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs, draft=No
                 if ref.call_id in old.get('calls', {}):
                     updated, _ = settle_request(old, ref, response, False)
                     session.compaction = {**session.compaction, 'retired': {**retired, key: updated}}
+                    _preserve_public_time(db, session)
                     await db.commit()
                     raise HTTPException(409, 'CHAT_TURN_CHANGED')
             row = await user_turn(db, session_id, turn_id)
@@ -504,6 +512,10 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs, draft=No
                 text = response.choices[0].text
                 state['requests'][ref.call_id]['reply_digest'] = sha256(text.encode()).hexdigest()
             save_reply(row, root, state)
+            if not active:
+                _preserve_public_time(db, row)
+                if root is not row:
+                    _preserve_public_time(db, root)
             if active and outputs and reason in ('stop', 'tool_calls'):
                 _confirm_delivery(session, row, outputs, ref.call_id)
             if summary:
