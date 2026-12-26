@@ -61,16 +61,17 @@ class CameraCoordination(BaseModel):
 
 class CameraProposal(Decision):
     coordination: CameraCoordination | None = None
-    attempts: str = Field('', pattern=r'\S')
+    attempts: str = ''
 
     def decision(self):
         """将核对内容纳入同一份可比较、可采用的摄影文字。"""
         result = Decision.model_validate(self.model_dump(exclude={'coordination', 'attempts'}))
         review = self.coordination
-        if (result.status == 'blocked') != bool(self.attempts):
+        attempts = self.attempts.strip()
+        if (result.status == 'blocked') != bool(attempts):
             raise DirectingOutputError('摄影受阻须说明已试处理')
-        if self.attempts:
-            result.text = f'{result.text.strip()}。已试处理：{self.attempts.strip()}'
+        if attempts:
+            result.text = f'{result.text.strip()}。已试处理：{attempts}'
         if (result.status == 'candidate') != bool(review):
             raise DirectingOutputError('请先核对摄影与已采用走位')
         if review:
