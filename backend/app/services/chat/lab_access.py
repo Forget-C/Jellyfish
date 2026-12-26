@@ -288,7 +288,10 @@ def reply_reservation(state, model, *, nested=None, draft=None, question=None):
                 return CallDecision('unmatched', ledger)
             if ref.kind == 'model':
                 request = state['requests'].get(ref.call_id, {})
-                if (request.get('operation') != context.operation_id or request.get('basis') != context.basis
+                expected = context.basis
+                if context.goal == 'lab_compact' and ref.owner != context.claim_id:
+                    expected = request.get('compaction_basis') or expected
+                if (request.get('operation') != context.operation_id or request.get('basis') != expected
                         or request.get('finish_reason') not in ('stop', 'tool_calls')):
                     return CallDecision('unmatched', ledger)
             return CallDecision(call.status, ledger)

@@ -267,3 +267,99 @@ def test_compaction_rechecks_provider_before_next_segment():
         assert len(receipts) == 6
         state = payload(database, session, 0)['_compaction_progress']
         assert state['layers']['operation']['settled']['requests'] == 1
+
+
+def _summarized_chat(client, database, cases):
+    profile(database)
+    base = '/api/v1/studio'
+    session = client.post(base + '/experiment-sessions', json={'lab_type': 'chat'}).json()['data']['id']
+    url = base + '/chat/sessions/chat/' + session
+    for i in range(5):
+        cases.append((f'答复{i}', 'stop'))
+        ask(client, url, i, f'原文{i}')
+        if i == 3:
+            cases.append(('有效摘要', 'stop'))
+            assert client.post(url + '/compact').json()['data'] is True
+    return session, url
+
+
+@pytest.mark.parametrize('failure', [
+    ('   ', 'stop'),
+    ('不可用稿', 503),
+    ('截断草稿', 'length'),
+    ([{'id': 'extra', 'type': 'function', 'function': {'name': 'generate_image', 'arguments': '{}'}}], 'tool_calls'),
+])
+def test_failed_incremental_compaction_can_be_requested_again(failure):
+    cases = []
+    with workload(iter(cases), provider_handler=provider) as (client, database, receipts, _):
+        session, url = _summarized_chat(client, database, cases)
+        cases.append(failure)
+        result = client.post(url + '/compact')
+        assert 'CHAT_COMPACTION_FAILED' in result.text, result.text
+        assert len(receipts) == 7
+        previous = payload(database, session, 1)['_compaction_progress']
+        assert previous['layers']['operation']['settled']['requests'] == 1
+        cases.append(('下一次答复', 'stop'))
+        ask(client, url, 5, '请继续')
+        history = str(receipts[-1]['request']['messages'])
+        assert '有效摘要' in history and '原文1' in history and '原文0' not in history
+        assert '截断草稿' not in history
+        cases.append(('新摘要', 'stop'))
+        retry = client.post(url + '/compact')
+        assert retry.status_code == 200 and retry.json()['data'] is True, retry.text
+        assert len(receipts) == 9
+        assert '有效摘要' in str(receipts[-1]['request'])
+        current = payload(database, session, 1)['_compaction_progress']
+        assert current['operation_id'] == previous['operation_id']
+        assert current['layers']['operation']['settled']['requests'] == 2
+
+
+@pytest.mark.parametrize('change', ['turn', 'summary', 'reset', 'revoke'])
+def test_inflight_summary_cannot_replace_changed_history(change):
+    cases = []
+
+    def change_during_request(_body):
+        if change == 'turn':
+            ask(client, url, 5, '后来指令')
+        elif change == 'reset':
+            client.post(url + '/reset').raise_for_status()
+        else:
+            with closing(sqlite3.connect(database)) as db:
+                if change == 'summary':
+                    db.execute("UPDATE experiment_sessions SET compaction=json_set(compaction, '$.summary', '并行摘要') "
+                               "WHERE id=?", (session,))
+                else:
+                    db.execute("UPDATE files SET delete_requested_at=CURRENT_TIMESTAMP WHERE id='attachment'")
+                db.commit()
+        return '过期稿'
+
+    with workload(iter(cases), provider_handler=provider) as (client, database, receipts, _):
+        session, url = _summarized_chat(client, database, cases)
+        if change == 'revoke':
+            with closing(sqlite3.connect(database)) as db:
+                db.execute("INSERT INTO files(id, tenant_id, type, name, tags, storage_key, content_type) "
+                           "VALUES ('attachment', 'default', 'image', '参考图', '[]', 'file/attachment', 'image/png')")
+                db.execute("UPDATE experiment_messages SET payload=json_set(payload, '$.file_ids', json_array('attachment')) "
+                           "WHERE session_id=? AND role='user' AND content='原文1'", (session,))
+                db.commit()
+        cases.append((change_during_request, 'stop'))
+        if change == 'turn':
+            cases.append(('新窗口答复', 'stop'))
+        result = client.post(url + '/compact')
+        assert result.status_code == (403 if change == 'revoke' else 409), result.text
+        assert len(receipts) == (8 if change == 'turn' else 7)
+        if change == 'reset':
+            client.headers['X-Conversation-Generation'] = '1'
+        else:
+            state = payload(database, session, 1)['_compaction_progress']
+            assert state['layers']['operation']['settled']['requests'] == 1
+        cases.append(('继续答复', 'stop'))
+        ask(client, url, 6, '新问题')
+        messages = str(receipts[-1]['request']['messages'])
+        assert '过期稿' not in messages and '新问题' in messages
+        if change == 'reset':
+            assert '有效摘要' not in messages and '原文1' not in messages
+        else:
+            assert ('并行摘要' if change == 'summary' else '有效摘要') in messages
+        if change == 'turn':
+            assert '后来指令' in messages
