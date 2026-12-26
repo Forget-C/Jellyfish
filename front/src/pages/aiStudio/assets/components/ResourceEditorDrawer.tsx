@@ -1123,10 +1123,14 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           if (pickerReturn === 'generation') setEditingGeneration(value => ({ ...value, references: next })); else setReferences(next)
           setPage(pickerReturn)
         }} />
+  const editSource = generationLook && editingGeneration.mode === 'edit' && editingImage && 'look_id' in editingImage
+    ? editingImage : undefined
   const generationPanel = <div className="resource-editor-fields asset-generation-fields">
         {fullDetail && kind === 'character' && <strong className="break-all">{name} · {generationLook ? uiText("定妆照") + ' · ' + generationLook.name : uiText("档案照")}</strong>}
-        {generationLook && editingImage && editingGeneration.mode === 'edit' &&
-          <div><Image width={90} src={buildFileDownloadUrl(editingImage.file_id!)} /> {editingImage.view_angle && angleLabel(editingImage.view_angle)}</div>}
+        {editSource &&
+          <div><Image width={90} src={buildFileDownloadUrl(editSource.file_id)} /> <span>{angleLabel(editSource.view_angle)}</span>
+            <Tag>{editSource.actual_actor ? uiText('实际演员 · {{name}}', { name: editSource.actual_actor.name }) : uiText('实际演员未记录')}</Tag>
+          </div>}
         {supplementSources && generationLook && <section>
           <div>{uiText('补图来源')}</div>
           <Space wrap>
@@ -1153,7 +1157,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         {differentCast && <div>{uiText('沿用整套演员 · 当前选角为{{name}}', {
           name: referenceNames['actor:' + differentCast] ?? differentCast,
         })}</div>}
-        {generationLook && resource?.project_id && <DefaultActor projectId={resource.project_id} batch
+        {generationLook && editingGeneration.mode !== 'edit' && resource?.project_id && <DefaultActor projectId={resource.project_id} batch
           actorId={batchActor} disabled={busy || generating}
           appearance={appearance} onAppearance={recommendProfile ? setAppearance : undefined}
           onSaved={next => {
@@ -1206,7 +1210,10 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setActorDecided(false)
     setOriginalActor(original)
     setNewLook(firstImage)
-    if (reset || retry || mixed) {
+    if (source) {
+      setAppearance('')
+      setBatchActor(source.actual_actor?.id ?? null)
+    } else if (reset || retry || mixed) {
       setAppearance('')
       setBatchActor(firstImage ? resource?.default_actor_id ?? null : original ?? retry?.generation?.actual_actor?.id ?? null)
     }

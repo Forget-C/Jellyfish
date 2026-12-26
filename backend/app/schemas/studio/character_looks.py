@@ -90,7 +90,7 @@ class GenerateLook(AssetPromptOptions):
     request_id: UUID
     supplement_sources: list[SupplementSource] = Field(default_factory=list, exclude_if=lambda items: not items)
     look_image_id: str | None = Field(None, min_length=1, max_length=64, description="局部修改所选的定妆照成员")
-    actual_actor_id: str | None = Field(None, min_length=1, max_length=64)
+    actual_actor_id: str | None = Field(None, min_length=1, max_length=64, description="局改须与原图实际演员一致，未记录时留空")
     model_id: str = Field(min_length=1)
     view_angle: AssetViewAngle
 
