@@ -19,4 +19,5 @@ export type FileAssetLocation = {
     look_image_id?: (string | null);
     view_angle?: (string | null);
     borrowed?: boolean;
+    borrowed_purpose?: (string | null);
 };

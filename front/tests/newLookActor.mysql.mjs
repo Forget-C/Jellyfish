@@ -130,7 +130,18 @@ try {
   await make('雨夜', character, copy, side)
   await make('清晨', character, other, alternate)
   await make('午后', character, null, null)
+  // 小安已明确保存林渡的定妆图，未选入本次时图片和用途都不能进入请求。
+  const loanUrl = entities + 'character/' + uncast.id + '/looks/borrowed'
+  const source = (await send(entities + 'character/' + character.id + '/looks')).find(row => row.name === '雨夜')
+  const [image] = source.images
+  await send(loanUrl, { source_character_id: character.id, look_id: source.id, image_id: image.id,
+    file_id: image.file_id, purpose: '袖口针脚' })
+  const loans = await send(loanUrl)
+  assert.equal(loans[0].file_id, image.file_id)
   await make('黄昏', uncast, null, null)
+  assert.deepEqual(await send(loanUrl), loans)
+  assert.ok(!(await send(controls)).media_calls[3].body.prompt.includes('袖口针脚'))
+  process.stdout.write(JSON.stringify({ loans }) + '\n')
   assert.equal((await send(controls)).media_calls.length, 4)
   const formal = async () => Promise.all([character, uncast].map(role => send(entities + 'character/' + role.id + '/looks')))
   const before = await formal()

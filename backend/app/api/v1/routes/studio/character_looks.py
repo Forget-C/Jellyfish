@@ -73,7 +73,7 @@ async def replace_borrowed(
     character_id: str, image_id: str, body: BorrowLookImage,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[bool]:
-    """用另一张明确图片替换当前角色的指定借用，失败时保留原引用。"""
+    """修改原图借用用途或替换为另一张明确图片，失败时保留原引用。"""
     await borrow_image(db, character_id, body, replace_id=image_id)
     return success_response(True)
 

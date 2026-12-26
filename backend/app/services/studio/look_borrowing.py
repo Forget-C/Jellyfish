@@ -54,6 +54,13 @@ async def borrow_image(db: TenantAsyncSession, character_id: str, body: BorrowLo
         old = await db.get(BorrowedLookImage, (target.id, replace_id), with_for_update=True)
         if old is None or old.image_id != replace_id:
             raise HTTPException(409, "原借用已变化，请重新核对")
+        if old.image_id == image.id:
+            if old.file_id != image.file_id:
+                raise HTTPException(409, "原借用已变化，请重新核对")
+            # 修改用途保留借用当时的来源名称。
+            old.purpose = body.purpose
+            await db.flush()
+            return
         if saved:
             raise HTTPException(409, "该角色已借用此图，请选择其他图片")
         # 仅在新选择全部通过后，才在同一事务解除旧引用。

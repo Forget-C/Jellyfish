@@ -95,6 +95,7 @@ class FileAssetLocation(BaseModel):
     look_image_id: str | None = None
     view_angle: str | None = None
     borrowed: bool = False
+    borrowed_purpose: str | None = None
 
 
 class FileCanvasLocation(BaseModel):

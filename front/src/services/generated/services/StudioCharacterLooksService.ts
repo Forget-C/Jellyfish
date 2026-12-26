@@ -183,7 +183,7 @@ export class StudioCharacterLooksService {
     }
     /**
      * Replace Borrowed
-     * 用另一张明确图片替换当前角色的指定借用，失败时保留原引用。
+     * 修改原图借用用途或替换为另一张明确图片，失败时保留原引用。
      * @returns ApiResponse_bool_ Successful Response
      * @throws ApiError
      */

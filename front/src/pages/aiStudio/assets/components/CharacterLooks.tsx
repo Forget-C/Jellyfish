@@ -141,8 +141,9 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
     if (draft.references && draft.references !== selected.references) requestBody.references = draft.references
   }
   const canDerive = !!derivation?.name.trim() && !!derivation.images.length && !selectionDisabled
+  const editingPurpose = borrow?.choice && borrow.choice.image_id === borrow.replacing?.image_id
   const dirty = derivation ? !!(derivation.target_character_id || derivation.name || derivation.images.length || derivation.references?.length || notes.some(([key]) => derivation[key]))
-    : borrow ? !!(borrow.choice || borrow.purpose.trim() !== (borrow.replacing?.purpose ?? '')) : preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
+    : borrow ? !!((borrow.choice && !editingPurpose) || borrow.purpose.trim() !== (borrow.replacing?.purpose ?? '')) : preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
   useLayoutEffect(() => {
     onState({ dirty, busy: saving })
   }, [onState, dirty, saving])
@@ -393,8 +394,8 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
         <Button type="primary" loading={saving} disabled={!canDerive} onClick={saveDerivation}>{t('保存新套')}</Button>
       </Space> : borrow ? <Space wrap>
         <Button autoInsertSpace={false} disabled={saving} onClick={() => requestLeave()}>{t('取消')}</Button>
-        <Button type="primary" loading={saving} disabled={selectionDisabled || !borrow.choice || !borrow.purpose.trim()}
-          onClick={saveBorrow}>{t(borrow.replacing ? '确认替换' : '确认借用')}</Button>
+        <Button type="primary" loading={saving} disabled={selectionDisabled || !dirty || !borrow.choice || !borrow.purpose.trim()}
+          onClick={saveBorrow}>{t(editingPurpose ? '保存借用用途' : borrow.replacing ? '确认替换' : '确认借用')}</Button>
       </Space> : preparation ? <Space wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消新建')}</Button>
         <Button disabled={!dirty} loading={saving} onClick={() => void prepare()}>{t('保存待制作套')}</Button>
@@ -451,7 +452,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       {error && <Alert type="error" message={error} />}
       {open && projectId && !editor &&
         <BorrowedImages key={characterId} characterId={characterId} disabled={saving || selectionDisabled} setSaving={setSaving}
-          onReplace={replacing => { setError(''); setBorrow({ replacing, purpose: replacing.purpose }) }} />}
+          onEdit={value => { setError(''); setBorrow(value) }} />}
       {derivation && selected ? <DeriveLookForm projectId={projectId} characterName={characterName} source={selected} value={derivation} onChange={setDerivation} disabled={saving} />
         : borrow && projectId ? <BorrowPicker projectId={projectId} characterId={characterId}
         draft={borrow} onChange={setBorrow} disabled={saving} /> : preparation ? <label>{t('新套名称')}<Input autoFocus disabled={saving} maxLength={255}
