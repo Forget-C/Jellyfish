@@ -21,7 +21,7 @@ from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
 from app.schemas.studio.shooting_plans import PlanCopy, PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
-from app.services.chapters import plan_copy, shooting_plans, plan_editor, plan_sync
+from app.services.chapters import plan_copy, plan_deletion, shooting_plans, plan_editor, plan_sync
 from app.services.chapters.plan_direction import DirectionRequest, submit_direction
 from app.schemas.studio.production_objects import ProductionObject
 from app.services.chapters.production_objects import enumerate_objects
@@ -894,6 +894,29 @@ async def get_shooting_plan(
     """读取指定方案实际采用的正式剧本。"""
     chapter = await require_chapter(db, chapter_id, "read")
     return success_response(shooting_plans.detail(await shooting_plans.read(db, chapter.id, str(plan_id))))
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/discard-preview", operation_id="preview_plan_discard")
+async def preview_plan_discard(
+    chapter_id: str, plan_id: UUID, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[chapter_sources.PlanDiscardPreview]:
+    """列出未交付内容、编辑、任务和实际引用，不更改方案。"""
+    chapter = await require_chapter(db, chapter_id, "delete")
+    await require_chapter(db, chapter_id, "read")
+    plan, token = await plan_deletion.discard(db, chapter, str(plan_id))
+    return success_response(chapter_sources.PlanDiscardPreview(plan=plan, token=token))
+
+
+@router.delete("/{chapter_id}/shooting-plans/{plan_id}", operation_id="discard_shooting_plan")
+async def discard_shooting_plan(
+    chapter_id: str, plan_id: UUID, token: str = Query(pattern="^[a-f0-9]{64}$"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None]:
+    """按预览放弃一个未交付方案。"""
+    chapter = await require_chapter(db, chapter_id, "delete", lock=True)
+    await require_chapter(db, chapter_id, "read")
+    await plan_deletion.discard(db, chapter, str(plan_id), token)
+    return empty_response()
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/editor", operation_id="edit_shooting_plan")

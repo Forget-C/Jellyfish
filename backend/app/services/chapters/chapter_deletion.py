@@ -11,6 +11,7 @@ from app.models.studio_projects import ChapterHistory
 from app.schemas.studio.chapter_sources import DeletionImpact, DeletionPreview
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup, SourceWrite
 from app.schemas.studio.story_identities import StoryDetails
+from app.services.chapters import plan_deletion
 from app.services.chapters.confirmation_review import digest
 from app.services.chapters.story_citations import _target, relocation
 from app.services.studio.project_access import allows_story
@@ -104,7 +105,10 @@ async def _plan(db, chapter, *, lock=False, draft=None):
             value = relations()[fact.value].forward if fact.field == 'semantic' else fact.value or ''
             items.append(DeletionImpact(id=fact.id, subject=name, field=fact.field, value=value,
                                         scope=fact.scope, effect=effect))
-    return DeletionPreview(token=digest(basis), items=items), affected, sources
+    plans = await plan_deletion.losses(db, chapter, lock=lock) if draft is None else []
+    if plans:
+        basis.append([plan.model_dump(mode='json') for plan in plans])
+    return DeletionPreview(token=digest(basis), items=items, plans=plans), affected, sources
 
 
 async def preview(db, chapter):
@@ -116,7 +120,8 @@ async def preview(db, chapter):
 async def withdraw(db, chapter, choice):
     """与章稿删除共用事务。先登记选定的独立组，再逐项撤回原组中的本章出处。"""
     plan, affected, sources = await _plan(db, chapter, lock=True)
-    if not choice and affected:
+    plan_deletion.require_idle(plan.plans)
+    if not choice and (affected or plan.plans):
         raise HTTPException(409, '请先预览删章影响')
     await _settings(db, chapter, plan, affected, choice)
     graph = ProjectStoryGraph(db, chapter.project_id)
