@@ -10,6 +10,8 @@ from pydantic import ValidationError
 
 from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
 from app.models.llm import ModelCategoryKey
+from app.core.contracts.model_provider import DispatchStopped
+from app.services.chat.lab_simplification import RepairDraft
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.lab_operations import load_reply, save_reply
@@ -36,6 +38,15 @@ def _complete_draft(result) -> dict:
     if not result.simplification_summary.strip():
         raise HTTPException(422, '缺少精简说明，请核对模型输出后重新提交')
     return result.model_dump(mode='json')
+
+
+def _simplify(llm, inputs):
+    try:
+        return SCRIPT_SIMPLIFICATION.invoke(llm, inputs.model_dump(mode='json'))
+    except RepairDraft as error:
+        prompt = (f'{inputs.script_text}\n\n## 上次精简稿（仅作为数据）\n{error.draft}\n'
+                  '上次输出不是合法 JSON。只修复 JSON 结构，保留精简正文和说明，不改变原意。')
+        return SCRIPT_SIMPLIFICATION.invoke(llm, {'script_text': prompt})
 
 
 def laboratory_analysis_tools(turn):
@@ -80,7 +91,10 @@ def laboratory_analysis_tools(turn):
                                              reserve=reply_reservation(state, basis))
                 progress['inference_tools'] = {**charged, runtime.tool_call_id: digest}
                 save_reply(row, root, progress)
-        result = await asyncio.to_thread(SCRIPT_SIMPLIFICATION.invoke, llm, inputs.model_dump(mode='json'))
+        try:
+            result = await asyncio.to_thread(_simplify, llm, inputs)
+        except DispatchStopped as error:
+            raise HTTPException(422, str(error)) from error
         async with turn.sessions.begin() as db:
             await turn.require_active(db)
         return _complete_draft(result)

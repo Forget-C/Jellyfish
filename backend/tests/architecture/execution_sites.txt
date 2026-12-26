@@ -35,6 +35,8 @@ services/chapters/source_agent.py run_source_agent agent.invoke
 services/chapters/source_agent.py run_source_agent build_chat_agent
 services/chapters/source_lookup.py run llm.invoke
 services/chapters/storyboard_batches.py _ask llm.invoke
+services/chat/analysis_tools.py _simplify SCRIPT_SIMPLIFICATION.invoke
+services/chat/analysis_tools.py _simplify SCRIPT_SIMPLIFICATION.invoke
 services/chat/analysis_tools.py simplify_script build_provider_agent_model
 services/chat/commands.py send CanvasAssistant(worker_db, project or '').send
 services/chat/commands.py send laboratory.send
