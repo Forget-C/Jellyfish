@@ -1,9 +1,10 @@
 """保存方案名称、要求、拍摄顺序和导演决定，沿用首次建立时的正式剧本和身份清单。"""
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenant_access import TenantAsyncSession
+from app.models.directing import StoryboardDraft
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
@@ -13,12 +14,28 @@ from app.services.chapters.plan_editor import new_editor, require_editor
 from app.services.chapters.production_objects import arranged, enumerate_objects, validate_designs
 
 
-async def summaries(db: AsyncSession, chapter_id: str) -> list[PlanSummary]:
-    """列表不读取整套剧本。"""
-    rows = await db.execute(select(ShootingPlan.id, ShootingPlan.name, ShootingPlan.revision)
-                            .where(ShootingPlan.chapter_id == chapter_id)
+async def undelivered_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, int]:
+    """正式方案尚无交付路径。旧分镜交付后的回执不再是待办。"""
+    if not chapter_ids:
+        return {}
+    rows = union_all(
+        select(ShootingPlan.chapter_id).where(ShootingPlan.chapter_id.in_(chapter_ids)),
+        select(StoryboardDraft.chapter_id).where(StoryboardDraft.chapter_id.in_(chapter_ids),
+                                                StoryboardDraft.stage != "delivered"),
+    ).subquery()
+    return dict((await db.execute(select(rows.c.chapter_id, func.count()).group_by(rows.c.chapter_id))).all())
+
+
+async def summaries(db: AsyncSession, chapter: Chapter) -> list[PlanSummary]:
+    """按实际采用稿比较，原文或保存时间变化不单独构成剧本差异。"""
+    current = AdoptedScript.model_validate(chapter.structured_script) if chapter.structured_script else None
+    rows = await db.execute(select(ShootingPlan.id, ShootingPlan.name, ShootingPlan.revision, ShootingPlan.structured_script)
+                            .where(ShootingPlan.chapter_id == chapter.id)
                             .order_by(ShootingPlan.updated_at.desc(), ShootingPlan.id))
-    return [PlanSummary.model_validate(row) for row in rows]
+    return [PlanSummary(id=row.id, name=row.name, revision=row.revision,
+                        scene_count=len(row.structured_script["scenes"]),
+                        current_script=AdoptedScript.model_validate(row.structured_script) == current)
+            for row in rows]
 
 
 async def read(db: AsyncSession, chapter_id: str, plan_id: str) -> ShootingPlan:

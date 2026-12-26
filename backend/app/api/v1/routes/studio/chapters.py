@@ -77,10 +77,12 @@ async def list_chapters(
         await require_project(db, project_id, "read")
     items, total, counts, sequence_count_by_chapter = await identity_outline.chapter_page(
         db, project_id, q, first_index, last_index, order, is_desc, page, page_size)
+    pending = await shooting_plans.undelivered_counts(db, [item.id for item in items])
     return paginated_response(
         [
             ChapterRead.model_validate(x).model_copy(update={
                 "sequence_count": sequence_count_by_chapter.get(x.id, 0), "canvas_count": counts.get(x.id, 0),
+                "undelivered_count": pending.get(x.id, 0),
             })
             for x in items
         ],
@@ -359,8 +361,10 @@ async def get_chapter(
     res = await db.execute(count_stmt)
     sequence_count = int(res.scalar() or 0)
     counts = await canvas_counts(db, [chapter_id])
+    pending = await shooting_plans.undelivered_counts(db, [chapter_id])
     return success_response(ChapterRead.model_validate(obj).model_copy(update={
         "sequence_count": sequence_count, "canvas_count": counts.get(chapter_id, 0),
+        "undelivered_count": pending.get(chapter_id, 0),
         "has_shooting_plan": await has_shooting_plan(db, chapter_id),
     }))
 
@@ -880,7 +884,7 @@ async def list_shooting_plans(
 ) -> ApiResponse[list[PlanSummary]]:
     """本章已保存的拍摄方案。"""
     chapter = await require_chapter(db, chapter_id, "read")
-    return success_response(await shooting_plans.summaries(db, chapter.id))
+    return success_response(await shooting_plans.summaries(db, chapter))
 
 
 @router.get("/{chapter_id}/shooting-plans/{plan_id}", operation_id="get_shooting_plan")

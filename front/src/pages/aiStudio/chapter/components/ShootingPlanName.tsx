@@ -5,33 +5,9 @@ import { prefill, textFields } from './planRequirements'
 import { RequirementsComparison } from './RequirementsComparison'
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { ApiError, StudioChaptersService, type ChapterRead, type ProjectRead, type PlanRequirements, type ManualObject, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanRead, type PlanSummary } from '../../../../services/generated'
+import { ApiError, StudioChaptersService, type ChapterRead, type ProjectRead, type PlanRequirements, type ManualObject, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
-
-export function ShootingPlanList({ chapterId, refresh, open }: {
-  chapterId: string; refresh: number; open: (id: string) => void
-}) {
-  const t = useUiText()
-  const [plans, setPlans] = useState<PlanSummary[]>([])
-  const [error, setError] = useState('')
-  useEffect(() => {
-    const request = StudioChaptersService.listShootingPlans({ chapterId })
-    void request.then(({ data }) => {
-      if (!request.isCancelled) { setPlans(data ?? []); setError('') }
-    }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
-    return () => request.cancel()
-  }, [chapterId, refresh])
-  if (error) return <Alert type="error" message={error} />
-  return plans.length ? <section aria-label={t('尚未交付')}>
-    <strong>{t('尚未交付')}</strong>
-    {plans.map(plan => <div key={plan.id}>
-      <Button type="link" style={{ maxWidth: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere', height: 'auto' }}
-        onClick={() => open(plan.id)}>{plan.name}</Button>
-      <small> · {plan.id.slice(0, 8)}</small>
-    </div>)}
-  </section> : null
-}
 
 /** 新建时分配一次编号。未知回执先查同一目标，避免在断网后另建。 */
 export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: PlanRead['structured_script']['scenes'] = [], project?: ProjectRead) {

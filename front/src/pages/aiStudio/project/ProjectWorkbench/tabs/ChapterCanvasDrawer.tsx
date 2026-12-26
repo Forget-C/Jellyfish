@@ -1,4 +1,4 @@
-import { ShootingPlanList } from '../../../chapter/components/ShootingPlanName'
+import { ShootingPlanList } from './ShootingPlanList'
 import { OpenShootingPlan } from '../../../chapter/components/ShootingPreparation'
 import { StoryboardReadOnly, useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
@@ -495,28 +495,29 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
       {planId && <OpenShootingPlan chapterId={chapter.id} planId={planId}
         close={() => { setPlanId(undefined); setPlanRefresh(value => value + 1) }}
         edit={panel => setParams({ tab: 'chapters', edit: chapter.id, panel })} />}
-      <ShootingPlanList chapterId={chapter.id} refresh={planRefresh} open={setPlanId} />
       {error && <Alert type="error" message={error} />}
       {pending && <Button loading={saving} onClick={() => void create()}>{uiText("核实创建结果")}</Button>}
       <Input allowClear aria-label={uiText("搜索画布名称")} placeholder={uiText("搜索画布名称")}
         value={search} onChange={event => { setSearch(event.target.value); setCanvasPage(undefined) }} />
-      {!!matches.length && <section aria-label={uiText("创建中")} className="chapter-canvas-drafts">
-        <div className="chapter-canvas-heading">
-          <strong>{uiText("创建中")}</strong><span>{matches.length}</span>
-          {!q && matches.length > 3 && <Button type="link" size="small" aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}>{expanded ? uiText("收起") : uiText("查看全部")}</Button>}
-        </div>
-        <div className="chapter-canvas-draft-items">
-          {visible.map(item => <ChapterCanvasRow key={item.id} id={"resume-" + item.id} name={item.name}
-            actions={!item.delivering && <ChapterCanvasActions projectId={projectId} chapterId={chapter.id} item={item} draft
-              onChanged={() => setRefresh(value => value + 1)} />}
-            detail={item.progress || (item.analysis_status === 'succeeded' ? uiText("待确认划分")
-              : item.analysis_status === 'queued' || item.analysis_status === 'running' ? uiText("正在智能划分")
-                : item.analysis_status === 'failed' ? uiText("智能划分失败")
-                  : item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜"))}
-            onClick={() => openDraft(item.id)} />)}
-        </div>
-      </section>}
+      <ShootingPlanList chapterId={chapter.id} refresh={planRefresh} open={setPlanId} q={q} draftCount={matches.length}>
+        {!!matches.length && <section aria-label={uiText("创建中")}>
+          <div className="chapter-canvas-heading">
+            <strong>{uiText("创建中")}</strong><span>{matches.length}</span>
+            {!q && matches.length > 3 && <Button type="link" size="small" aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}>{expanded ? uiText("收起") : uiText("查看全部")}</Button>}
+          </div>
+          <div className="chapter-canvas-draft-items">
+            {visible.map(item => <ChapterCanvasRow key={item.id} id={"resume-" + item.id} name={item.name}
+              actions={!item.delivering && <ChapterCanvasActions projectId={projectId} chapterId={chapter.id} item={item} draft
+                onChanged={() => setRefresh(value => value + 1)} />}
+              detail={item.progress || (item.analysis_status === 'succeeded' ? uiText("待确认划分")
+                : item.analysis_status === 'queued' || item.analysis_status === 'running' ? uiText("正在智能划分")
+                  : item.analysis_status === 'failed' ? uiText("智能划分失败")
+                    : item.stage === 'division' ? uiText("划分场次") : uiText("配置分镜"))}
+              onClick={() => openDraft(item.id)} />)}
+          </div>
+        </section>}
+      </ShootingPlanList>
       <ChapterCanvasList draftIds={drafts.map(item => item.id).sort().join(',')} initialPage={canvasPage} onPage={setCanvasPage} key={q} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
     </div>
   </ResourceEditorFrame>

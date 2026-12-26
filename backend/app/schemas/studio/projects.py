@@ -286,6 +286,7 @@ class ChapterRead(ChapterBase):
 
     next_canvas_name: str = Field(default="", description="当前预计的下一个画布名称")
     has_shooting_plan: bool | None = Field(None, description="章节详情是否有进行中或已交付的拍摄方案")
+    undelivered_count: int | None = Field(None, description="尚未交付的拍摄方案与分镜草稿数")
     canvas_count: int | None = Field(None, description="已交付章节画布数")
     sequence_count: int = Field(0, description="已确认场次数")
 

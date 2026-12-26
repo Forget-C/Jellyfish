@@ -102,7 +102,11 @@ async def chapter_canvas_page(db: AsyncSession, project_id: str, chapter_id: str
         if len(scenes) > 1:
             generated = sum(bool(scene.get('task_id') or scene.get('shot_ids')) for scene in scenes)
             summary = f'已生成 {generated}/{len(scenes)} 场'
-        by_id[row['id']] = ChapterCanvasSummary(**fields, scene_summary=summary)
+        # 旧流程交付后只留画布，任务编号或仅有场次卡都不足以证明分镜已经加入。
+        by_id[row['id']] = ChapterCanvasSummary(
+            **fields, scene_summary=summary, scene_count=len(scenes) or None,
+            storyboard_scene_count=sum(bool(scene.get('shot_ids')) for scene in scenes) if scenes else None,
+        )
     return [by_id[key] for key in ids if key in by_id], page, total
 
 

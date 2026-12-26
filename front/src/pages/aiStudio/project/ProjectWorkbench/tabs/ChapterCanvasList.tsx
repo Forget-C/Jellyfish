@@ -40,8 +40,8 @@ export function ChapterCanvasList({ projectId, chapterId, q, onDeleted, draftIds
   }, [data, query])
   const { page, max_page: pages, total } = data?.pagination ?? { page: 1, max_page: 0, total: 0 }
   const go = (next: number) => setQuery({ page: next })
-  return <>
-    {data && <div className="chapter-canvas-heading"><strong>{uiText("画布")}</strong><span>{total}</span></div>}
+  return <section className="chapter-existing-canvases" aria-label={uiText("已有画布")}>
+    {data && <div className="chapter-canvas-heading"><strong>{uiText("已有画布")}</strong><span>{total}</span></div>}
     {error ? <Alert type="error" message={error} action={<Button onClick={() => setQuery({ ...query })}>{uiText("重试")}</Button>} />
       : !data ? <Spin /> : !total ? <Empty description={uiText("暂无画布")} />
         : <ul className="chapter-canvas-list" ref={list}>
@@ -53,7 +53,12 @@ export function ChapterCanvasList({ projectId, chapterId, q, onDeleted, draftIds
                   if (deleted) onDeleted()
                   setQuery({ page, focus: deleted ? undefined : item.id })
                 }} />}
-              detail={<><time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleString()}</time>{item.scene_summary && ' · ' + item.scene_summary}</>} />
+              detail={<><time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleString()}</time>
+                {item.scene_count != null && item.storyboard_scene_count != null
+                  ? <span className="chapter-canvas-progress">{uiText('共 {{total}} 场 · 已完成分镜 {{done}} 场 · 已加入画布 {{done}} 场 · 依据原文', {
+                    total: item.scene_count, done: item.storyboard_scene_count,
+                  })}</span>
+                  : item.scene_summary && ' · ' + item.scene_summary}</>} />
           </li>)}
         </ul>}
     <footer className="chapter-canvas-pages">
@@ -63,5 +68,5 @@ export function ChapterCanvasList({ projectId, chapterId, q, onDeleted, draftIds
           <span>{page} / {pages}</span>
           <Button disabled={page === pages} onClick={() => go(page + 1)}>{uiText("下一页")}</Button></>)}
     </footer>
-  </>
+  </section>
 }

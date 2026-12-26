@@ -192,7 +192,17 @@ try {
         page.getByText('正在创建画布…', { exact: true }).waitFor().then(() => 'progress'),
       ])
       assert.equal(destination, 'canvas')
-      assert.equal((await request(base)).has_shooting_plan, true)
+      const summary = await request(base)
+      assert.equal(summary.has_shooting_plan, true)
+      assert.equal(summary.undelivered_count, 0)
+      await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=' + chapter)
+      const existing = page.getByRole('region', { name: '已有画布' })
+      await existing.getByRole('link', { name, exact: true }).waitFor()
+      assert.equal(await existing.getByRole('link').count(), 1)
+      await existing.getByText(/共 2 场 · 已完成分镜 1 场 · 已加入画布 1 场/).waitFor({ timeout: 5000 })
+      assert.equal(await page.getByRole('region', { name: '尚未交付' }).count(), 0)
+      await existing.getByRole('link', { name, exact: true }).click()
+      await page.waitForURL(canvas)
       assert.deepEqual(await request(base + '/storyboard-drafts' + query), [])
       assert.equal((await request(base + '/canvases' + query)).pagination.total, 1)
       continue
