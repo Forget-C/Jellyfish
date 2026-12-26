@@ -162,10 +162,19 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [modelRetry, setModelRetry] = useState(0)
   const [newLook, setNewLook] = useState(false)
   const [appearance, setAppearance] = useState('')
-  const generationInputs = useMemo(() => !appearance ? editingGeneration : {
+  const [supplementSources, setSupplementSources] = useState<CharacterLookRead['images']>()
+  const [actorDecided, setActorDecided] = useState(false)
+  const needsDecision = !!supplementSources && !actorDecided
+  const generationInputs = useMemo(() => ({
     ...editingGeneration,
-    additional_instruction: [appearance, editingGeneration.additional_instruction].filter(Boolean).join('\n'),
-  }, [appearance, editingGeneration])
+    ...(supplementSources?.length && { references: [
+      ...supplementSources.map(image => ({ file_id: image.file_id, role: 'design' as const })),
+      ...(editingGeneration.references ?? []),
+    ] }),
+    ...(appearance && {
+      additional_instruction: [appearance, editingGeneration.additional_instruction].filter(Boolean).join('\n'),
+    }),
+  }), [appearance, editingGeneration, supplementSources])
   const [profileBusy, setProfileBusy] = useState(false)
   const [originalActor, setOriginalActor] = useState<string>()
   const recommendProfile = newLook || !!originalActor
@@ -431,6 +440,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setGenerationLook(undefined)
     setNewLook(false)
     setOriginalActor(undefined)
+    setSupplementSources(undefined)
     setAppearance('')
     setBatchActor(null)
     acceptedAngles.current.clear()
@@ -684,7 +694,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     return () => { active = false; window.clearInterval(timer) }
   }, [open, activeTaskKey, reloadImages, loadCandidates])
   const generate = async (requested?: Angle[], config = generation) => {
-    if (generationLock.current || analysisBusy || kind === 'actor' || (kind === 'character' && !generationLook)) return
+    if (needsDecision || generationLock.current || analysisBusy || kind === 'actor' || (kind === 'character' && !generationLook)) return
     generationLock.current = true; setGenerating(true); setError('')
     try {
       if ((!resource || dirty || followupPending) && !await save()) return
@@ -701,6 +711,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         // 每个角度独立受理。回执不明时保留原请求编号，避免重复生成。
         for (const view_angle of selected) {
           const input = { ...config, model_id: selectedModel, view_angle, actual_actor_id: batchActor,
+            supplement_sources: supplementSources?.map(image => ({ image_id: image.id, actor_id: image.actual_actor?.id ?? null })),
             look_image_id: editing && typeof editingImage?.id === 'string' ? editingImage.id : undefined }
           const key = JSON.stringify([target.id, generationLook.id, input])
           const request_id = lookReceipts.current.get(key) ?? crypto.randomUUID()
@@ -1116,6 +1127,29 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         {fullDetail && kind === 'character' && <strong className="break-all">{name} · {generationLook ? uiText("定妆照") + ' · ' + generationLook.name : uiText("档案照")}</strong>}
         {generationLook && editingImage && editingGeneration.mode === 'edit' &&
           <div><Image width={90} src={buildFileDownloadUrl(editingImage.file_id!)} /> {editingImage.view_angle && angleLabel(editingImage.view_angle)}</div>}
+        {supplementSources && generationLook && <section>
+          <div>{uiText('补图来源')}</div>
+          <Space wrap>
+            {generationLook.images.map((image, index) => {
+              const actor = image.actual_actor?.name ?? uiText('实际演员未记录')
+              return <Space key={image.id}>
+                <Image width={54} src={buildFileDownloadUrl(image.file_id)} />
+                <Checkbox disabled={busy || generating} checked={supplementSources.includes(image)}
+                  aria-label={uiText('补图来源 · {{name}}', { name: actor }) + ' ' + (index + 1)}
+                  onChange={event => {
+                    const chosen = event.target.checked ? [...supplementSources, image] : supplementSources.filter(item => item !== image)
+                    const first = chosen[0]?.actual_actor?.id
+                    const actorId = first && chosen.every(item => item.actual_actor?.id === first) ? first : null
+                    setSupplementSources(chosen)
+                    setBatchActor(actorId)
+                    setActorDecided(!!actorId)
+                  }}>{actor} · {angleLabel(image.view_angle)}</Checkbox>
+              </Space>
+            })}
+          </Space>
+          {needsDecision && <Alert type="warning" message={uiText('请选择补图来源或明确本次演员')}
+            action={<Button onClick={() => setActorDecided(true)}>{uiText('本次留空')}</Button>} />}
+        </section>}
         {differentCast && <div>{uiText('沿用整套演员 · 当前选角为{{name}}', {
           name: referenceNames['actor:' + differentCast] ?? differentCast,
         })}</div>}
@@ -1123,6 +1157,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           actorId={batchActor} disabled={busy || generating}
           appearance={appearance} onAppearance={recommendProfile ? setAppearance : undefined}
           onSaved={next => {
+            setActorDecided(true)
             if (batchActor === next) return
             if (recommendProfile) {
               setAppearance('')
@@ -1166,9 +1201,12 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     const actor = !retry && !source ? look?.images[0]?.actual_actor?.id : undefined
     const original = actor && look?.images.every(image => image.actual_actor?.id === actor) ? actor : undefined
     const reset = changed || firstImage !== newLook || original !== originalActor
+    const mixed = !source && !retry && !!look?.images.length && !original
+    setSupplementSources(mixed ? [] : undefined)
+    setActorDecided(false)
     setOriginalActor(original)
     setNewLook(firstImage)
-    if (reset || retry) {
+    if (reset || retry || mixed) {
       setAppearance('')
       setBatchActor(firstImage ? resource?.default_actor_id ?? null : original ?? retry?.generation?.actual_actor?.id ?? null)
     }
@@ -1436,7 +1474,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       }} />}
     {fullDetail && <Modal title={uiText("智能检测")} forceRender open={analysisOpen} onCancel={() => setAnalysisOpen(false)} footer={<Button aria-label={uiText("完成")} onClick={() => setAnalysisOpen(false)}>{uiText("完成")}</Button>}>{analysis}</Modal>}
     {fullDetail && <AssetGenerationDialog label={labels[kind]} referencePurpose={purpose} referenceUploading={referenceUploading || referencePreview || (savingReference && busy)} references={page === 'references'} editing={editingGeneration.mode === 'edit'} open={page === 'generation' || page === 'references'} generating={generating} dirty={dirty}
-      disabled={profileBusy || (!!generationLook && !editingAngles.length) || (showPreview && (previewBusy || !!previewError)) || (imageBased && !editingGeneration.references?.some(reference => !['costume', 'prop', 'style'].includes(reference.role))) || busy || analysisBusy || loadFailed || !selectedModel || !imageModels.some(model => model.id === selectedModel) || !!activeTasks.length}
+      disabled={needsDecision || profileBusy || (!!generationLook && !editingAngles.length) || (showPreview && (previewBusy || !!previewError)) || (imageBased && !editingGeneration.references?.some(reference => !['costume', 'prop', 'style'].includes(reference.role))) || busy || analysisBusy || loadFailed || !selectedModel || !imageModels.some(model => model.id === selectedModel) || !!activeTasks.length}
       error={generationLook ? error : error && uiText("生成提交失败，请核对详情后重试")} onCancel={() => setPage(page === 'references' ? pickerReturn : 'editor')} onGenerate={() => { void generate(editingAngles, generationInputs) }}>
       {error && <Alert type="error" message={error} />}{page === 'references' ? referencePicker : generationPanel}
       {Object.entries(tasks).filter(([, task]) => task?.status === 'failed').map(([angle, task]) => <Alert key={angle} type="error" message={`${angleLabel(angle)}：${task?.error}`} />)}

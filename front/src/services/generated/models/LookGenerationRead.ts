@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { AssetPromptReference } from './AssetPromptReference';
 import type { LookActorRead } from './LookActorRead';
+import type { SupplementSource } from './SupplementSource';
 /**
  * 仅任务私有读取者可见提交时的实际输入。
  */
@@ -14,6 +15,7 @@ export type LookGenerationRead = {
      */
     look_image_id?: (string | null);
     references: Array<AssetPromptReference>;
+    supplement_sources?: Array<SupplementSource>;
     reference_names?: Record<string, string>;
     execution_prompt: string;
     model_name: string;

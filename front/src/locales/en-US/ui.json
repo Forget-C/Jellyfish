@@ -1,4 +1,11 @@
 {
+  "请选择本次演员或明确留空": "Choose an actor or explicitly leave this batch uncast.",
+  "补图来源": "Supplement source images",
+  "请重新选择补图来源": "Select the source images again.",
+  "补图来源已变化，请重新核对": "The source images changed. Review your selection.",
+  "补图来源 · {{name}}": "Supplement source · {{name}}",
+  "请选择补图来源或明确本次演员": "Select source images or decide who appears in this batch.",
+  "本次留空": "Leave blank this time",
   "默认演员已变化，请重新核对": "Casting changed. Review it again.",
   "档案照已变化，请重新核对": "The profile photo changed. Review it again.",
   "已保存定妆照": "Look saved",

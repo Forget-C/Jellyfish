@@ -933,6 +933,7 @@ export type { StorySearchBatch } from './models/StorySearchBatch';
 export type { StoryWrite } from './models/StoryWrite';
 export type { StyleOption } from './models/StyleOption';
 export type { SuggestionChoice } from './models/SuggestionChoice';
+export type { SupplementSource } from './models/SupplementSource';
 export type { SyncPreview } from './models/SyncPreview';
 export type { SyncReceipt } from './models/SyncReceipt';
 export type { SyncRequest } from './models/SyncRequest';
