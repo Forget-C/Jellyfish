@@ -12,7 +12,9 @@ import { StudioEntitiesApi } from '../../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { DisplayImageCard } from '../../../assets/components/DisplayImageCard'
 import { ActorCardSummary, type ActorCardInfo, ResourceCardMetadata } from '../../../assets/components/ResourceCardMetadata'
-import { ResourceCreateButton } from '../../../assets/components/ResourceCreateButton'
+import { DefaultActor } from '../../../assets/components/DefaultActor'
+import { ResourceSelectionDrawer } from '../../../assets/components/ResourceSelectionDrawer'
+import { LibraryImportDrawer, ResourceCreateButton } from '../../../assets/components/ResourceCreateButton'
 import { ResourceEditorDrawer } from '../../../assets/components/ResourceEditorDrawer'
 import { resolveAssetUrl } from '../../../assets/utils'
 import { ProjectContentToolbar } from '../ProjectContentToolbar'
@@ -50,7 +52,7 @@ function RoleSummary({ cover }: { cover: RoleCover }) {
 
 type Resource = ActorCardInfo & { role_cover?: RoleCover; id: string; project_id: string; name: string; thumbnail?: string; description?: string; origin?: string; source_character_id?: string; created_at?: string }
 export type ProjectResourcePageResult = { items: Resource[]; total?: number; page: number; pageSize: number; query: string; filterCount: number; source: Source[]; cover: Cover }
-type CreateSeed = { name: string; description: string; visual_style?: '现实' | '动漫'; style?: string }
+type CreateSeed = { actorId?: string; name: string; description: string; visual_style?: '现实' | '动漫'; style?: string }
 const emptyFilters: Filters = { source: [], cover: 'all' }
 
 function readListState(key: string): ListState {
@@ -102,8 +104,8 @@ function ResourceFilters({ kind, value, onApply }: { kind: Kind; value: Filters;
   </Popover>
 }
 
-export function ProjectResourcesTab({ projectId, kind, resultCache }: {
-  projectId: string; kind: Kind; resultCache: Map<string, ProjectResourcePageResult>
+export function ProjectResourcesTab({ projectId, projectName, kind, resultCache }: {
+  projectId: string; projectName?: string; kind: Kind; resultCache: Map<string, ProjectResourcePageResult>
 }) {
   const uiText = useUiText()
   const navigate = useNavigate()
@@ -124,6 +126,7 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
   const deletePending = useRef(false)
   const deleteTrigger = useRef<HTMLElement | null>(null)
   const createTrigger = useRef<HTMLButtonElement>(null)
+  const [casting, setCasting] = useState(false)
   const [seed, setSeed] = useState<CreateSeed>()
   const [compact, setCompact] = useState(() => !matchMedia('(min-width: 1024px)').matches)
   const { panel, measureGrid, measureCard, pageSize } = useCardPageSize()
@@ -275,7 +278,7 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
           : uiText("{{value1}} {{total}} 项", { value1: uiText(result.query || result.filterCount ? '匹配' : '共'), total: result.total })}</span>}
       </div>
       <Space size="small" wrap className="project-resource-create">
-        <ResourceCreateButton kind={kind} projectId={projectId} onCreate={() => { setSeed(undefined); setCreateOpen(true) }} onCreated={onCreated}>
+        <ResourceCreateButton onCast={role ? () => setCasting(true) : undefined} projectName={projectName} kind={kind} projectId={projectId} onCreate={() => { setSeed(undefined); setCreateOpen(true) }} onCreated={onCreated}>
           <Button ref={createTrigger} aria-label={role ? uiText("新建制作角色") : uiText("新建")} type="primary" icon={<PlusOutlined />}>{role ? uiText("新建制作角色") : uiText("新建")}</Button>
         </ResourceCreateButton>
         {!role && <Button type="link" onClick={goToLibrary}>{uiText("查看资产库")}</Button>}
@@ -316,6 +319,10 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
       <CardListPagination label={uiText("项目{{label}}分页", { label })} page={result?.page ?? page} pageSize={result?.pageSize ?? pageSize}
         total={result?.total ?? 0} compact={compact} disabled={loading || failed || deleting || !activeResult} onChange={setPage} />
     </div>
+    {role && casting && <CastFromActor projectId={projectId} projectName={projectName}
+      onClose={() => { setCasting(false); createTrigger.current?.focus() }}
+      onSaved={() => { setCasting(false); message.success(uiText('选角已保存')); void load() }}
+      onCreate={actor => { setCasting(false); setSeed({ actorId: actor.id, name: actor.name, description: '' }); setCreateOpen(true) }} />}
     <ResourceEditorDrawer open={createOpen} kind={kind} projectId={projectId} seed={seed}
       onClose={() => { setCreateOpen(false); setSeed(undefined) }} onSaved={resource => onCreated(resource.id)} />
     <Modal className="project-resource-dialog" title={deleteTarget ? uiText("{{action}}「{{name}}」？", { action: role ? uiText("删除角色") : uiText("删除项目对象"), name: deleteTarget.name }) : undefined}
@@ -329,4 +336,38 @@ export function ProjectResourcesTab({ projectId, kind, resultCache }: {
       {deleteError && <Alert type="error" showIcon message={deleteError} />}
     </Modal>
   </>
+}
+
+type CastPerson = { id: string; name: string }
+
+/** 先取得独立项目演员。后续关闭或保存失败均不会重放导入。 */
+function CastFromActor({ projectId, projectName, onClose, onCreate, onSaved }: {
+  projectId: string; projectName?: string; onClose: () => void; onCreate: (actor: CastPerson) => void; onSaved: () => void
+}) {
+  const t = useUiText()
+  const [actor, setActor] = useState<CastPerson>()
+  const [role, setRole] = useState<CastPerson & { current: string | null }>()
+  const read = async (kind: 'actor' | 'character', id: string) => {
+    const { data } = await StudioEntitiesApi.get(kind, id)
+    if (!data || data.project_id !== projectId) throw new Error(t('加载失败'))
+    return data
+  }
+  if (!actor) return <LibraryImportDrawer forRole kind="actor" projectId={projectId} projectName={projectName}
+    onCreated={async id => {
+      const data = await read('actor', id)
+      setActor({ id, name: data.name })
+    }} onClose={onClose} />
+  if (role) return <DefaultActor preset={actor} projectId={projectId} characterId={role.id} characterName={role.name}
+    disabled={false} actorId={role.current} onCancelPreset={() => setRole(undefined)}
+    onConfirmed={onSaved} onSaved={current => setRole({ ...role, current })} />
+  return <ResourceSelectionDrawer mode="select" kind="character" castStep="role" projectId={projectId}
+    introduction={<>
+      <p className="break-all">{t('已建档「{{name}}」，尚未保存选角。取消选角仍保留演员。', { name: actor.name })}</p>
+      <Button onClick={() => onCreate(actor)}>{t('用此演员新建制作角色')}</Button>
+    </>}
+    onConfirm={async choice => {
+      const data = await read('character', choice.id)
+      setRole({ id: data.id, name: data.name, current: data.default_actor_id ?? null })
+      return { complete: true }
+    }} onClose={onClose} />
 }

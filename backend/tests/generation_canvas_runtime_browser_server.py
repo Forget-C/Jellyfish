@@ -1324,6 +1324,7 @@ async def set_control(body: dict = Body(...)):
     if os.getenv('CHAPTER_IDENTITY_TEST') and 'subject' in body:
         control['subject'] = body['subject']
         control['denied_projects'] = body.get('denied_projects', [])
+        control['unavailable_projects'] = body.get('unavailable_projects', [])
         control['read_only'] = body.get('read_only', False)
         control['membership_invalid'] = body.get('membership_invalid', False)
         control['denied_actions'] = body.get('denied_actions', [])
@@ -1350,7 +1351,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_hold', 'visual_continuity_revision', 'unavailable_media_key'):
+        for key in ('media_fail_next', 'media_hold', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1670,12 +1671,33 @@ async def prepare():
         db.add(Provider(tenant_id='default', id=provider_id, provider_key='openai', name=provider_id, api_key='fixture-private',
                         base_url=assistant or 'https://fixture.test/v1'))
         await db.flush()
+        if os.getenv('CANVAS_TEST_ACTOR_HISTORY'):
+            from hashlib import sha256
+            from app.models.directing import Sequence
+            from app.models.studio_projects import Chapter
+            text = '林渡转身。'
+            version = sha256(text.encode()).hexdigest()
+            digest = sha256(f'{version}:0:{text}'.encode()).hexdigest()
+            db.add(Chapter(id='history-chapter', project_id=project_id, index=1, title='旧场次', raw_text=text))
+            await db.flush()
+            db.add(Sequence(id='history-scene', chapter_id='history-chapter', position=0, title='旧场次',
+                            source_start=0, source_end=len(text), source_text=text,
+                            source={'kind': 'chapter', 'reference': 'history-chapter', 'version': version},
+                            object_preparation={'revision': 1, 'source_digest': digest, 'source_version': version, 'objects': [
+                                {'id': 'lin', 'kind': 'character', 'name': '林渡', 'description': '青年',
+                                 'excerpt': text, 'span': {'start': 0, 'end': len(text)}}]}))
         if os.getenv("CANVAS_TEST_LEGACY_ACTOR"):
             from app.models.studio_assets import Actor
             db.add(Actor(tenant_id="default", id="legacy-converted", origin="project",
                          source_kind="character", source_id="legacy-role", name="转化旧档"))
             db.add(Actor(tenant_id="default", id="legacy-upload", origin="upload",
                          name="上传旧档", supplementary_info="旧档蓝痣", age_appearance="四十七岁"))
+            if os.getenv("CANVAS_TEST_LEGACY_ACTOR") == "reuse":
+                db.add(Actor(tenant_id="default", id="legacy-pending", origin="project",
+                             source_kind="character", source_id="legacy-role", name="待确认旧档", hair="旧黑发"))
+                db.add(Actor(tenant_id="default", id="legacy-active", origin="project",
+                             source_kind="character", source_id="legacy-role", name="已确认旧档",
+                             hair="银发", age_appearance="中年", details_editable=True))
         if os.getenv("CANVAS_TEST_LEGACY_CHAPTERS"):
             from tests.legacy_chapters import legacy_chapters
             db.add_all(legacy_chapters(project_id))
@@ -1775,6 +1797,8 @@ if __name__ == '__main__':
 
         async def upload_file(*, key, data, **kwargs):
             """只替换外部对象存储 I/O，保留真实文件路由及服务。"""
+            if control.get('fail_media_upload'):
+                raise ClientError({'Error': {'Code': 'ServiceUnavailable'}}, 'PutObject')
             path = object_path(key)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data if isinstance(data, bytes) else data.read())
@@ -1847,6 +1871,9 @@ if __name__ == '__main__':
                 return await super().allows(principal, action, resource)
 
             async def access_for(self, principal, project_id):
+                if project_id in control.get("unavailable_projects", []):
+                    from app.core.permissions import PermissionUnavailable
+                    raise PermissionUnavailable
                 if project_id in control.get("denied_projects", []):
                     return ProjectAccess.NONE
                 if principal.user.user_id == "reader" or control.get("read_only"):

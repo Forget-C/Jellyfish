@@ -1,3 +1,4 @@
+import { reviewedPhotos } from './actorPhotoReview.mjs'
 // 隔离环境和受控主体见 backend/tests/support/file_media_access.py。
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -29,8 +30,8 @@ async function data(response) {
 async function denied(response, statuses = [404]) {
   assert.ok(statuses.includes(response.status()), response.url() + ' ' + await response.text())
 }
-async function grant(both) {
-  const rights = { reader: { [a]: 'read' }, operator: { [a]: 'operate', [b]: both ? 'operate' : 'none' } }
+async function grant(both, readA = 'read') {
+  const rights = { reader: { [a]: readA }, operator: { [a]: 'operate', [b]: both ? 'operate' : 'none' } }
   console.log(run, rights)
   await writeFile(grants + '.new', JSON.stringify({ default: rights }))
   await rename(grants + '.new', grants)
@@ -42,7 +43,7 @@ async function upload(who, project_id, pixels = buffer) {
   return (await data(await who.post(files + '/upload', { multipart: project_id ? { file, project_id } : { file } }))).id
 }
 async function list(who, expected, params = {}) {
-  const result = await data(await who.get(files, { params: { q: run, ...params } }))
+  const result = await data(await who.get(files, { params }))
   console.log('list', params, result.items.map(row => row.id))
   assert.equal(result.pagination.total, expected.length)
   assert.deepEqual(result.items.map(row => row.id).sort(), [...expected].sort())
@@ -86,7 +87,10 @@ try {
   const source = actors + '/' + actor
   await data(await operator.post(source + '/images', { data: { file_id: exclusive } }))
   await denied(await operator.post(source + '/publish-to-library', { data: {} }), [403])
-  const library = await data(await admin.post(source + '/publish-to-library', { data: {} }))
+  const review = async (who, url) => reviewedPhotos(await data(await who.get(url + '/images')))
+  const library = await data(await admin.post(source + '/publish-to-library', {
+    data: { expected_profile_images: await review(admin, source) },
+  }))
   const picture = async (who, id) => (await data(await who.get(actors + '/' + id + '/images'))).items[0].file_id
   const shared = await picture(reader, library.id)
   console.log({ ordinary, exclusive, actor, shared, library: library.id })
@@ -101,8 +105,19 @@ try {
       await download(who, id)
     }
   }
+  const original = files + '/' + exclusive + '/download'
+  const issued = await reader.get(original, { maxRedirects: 0 })
+  assert.equal(issued.status(), 200)
+  assert.equal(issued.headers().location, undefined)
+  await grant(false, 'none')
+  assert.deepEqual(await issued.body(), buffer)
+  await denied(await reader.get(original, { maxRedirects: 0 }))
+  await download(reader, shared)
+  await grant(false)
+  await download(reader, exclusive)
+  const expected_profile_images = await review(reader, actors + '/' + library.id)
   const copy = (who, source_id, project_id) => who.post(actors + '/image-source', {
-    data: { id: randomUUID(), name: randomUUID(), source_id, project_id },
+    data: { id: randomUUID(), name: randomUUID(), source_id, project_id, expected_profile_images },
   })
   await denied(await copy(reader, library.id, a), [403])
   await denied(await copy(operator, library.id, b), [403])
@@ -113,7 +128,9 @@ try {
   const local = await picture(operator, imported.id)
   assert.equal(new Set([local, shared, exclusive]).size, 3)
   await download(operator, local)
+  // 复制演员不能泄露上传时的私有文件名。按项目核对全量，再按原名确认搜不到副本。
   await list(operator, [local], { project_id: b })
+  await list(operator, [], { project_id: b, q: run })
   await denied(await reader.get(files + '/' + local))
   await denied(await other.get(files + '/' + local + '/download'))
   console.log({ local, imported: imported.id })
@@ -137,12 +154,12 @@ try {
   for (const id of [exclusive, shared]) {
     await denied(await operator.put(relation(id, b)), [403])
   }
-  // 成员可选用库图作为角度图，独立导入和直接选图各自保留身份。
+  // 库演员档案照需独立复制，直接挂接不能新增用途。
   const attach = file_id => operator.post(actors + '/' + imported.id + '/images', { data: { file_id, view_angle: 'BACK' } })
   await denied(await attach(exclusive), [403])
-  const angle = await data(await attach(shared))
-  assert.equal(angle.file_id, shared)
-  assert.ok((await detail(operator, shared)).asset_locations.some(row => row.asset_id === imported.id && row.image_id === angle.id))
+  const before = await detail(operator, shared)
+  await denied(await attach(shared), [403])
+  assert.deepEqual(await detail(operator, shared), before)
   await denied(await operator.delete(relation(exclusive, a)), [409])
   await denied(await operator.put(relation(ordinary, neighbor)), [403, 404])
   await denied(await other.put(relation(ordinary, neighbor)))
@@ -195,7 +212,9 @@ try {
   const adjacentActor = randomUUID()
   await data(await other.post(actors, { data: { id: adjacentActor, name: actor, project_id: neighbor } }))
   await data(await other.post(actors + '/' + adjacentActor + '/images', { data: { file_id: adjacent } }))
-  const adjacentLibrary = await data(await other.post(actors + '/' + adjacentActor + '/publish-to-library', { data: {} }))
+  const adjacentLibrary = await data(await other.post(actors + '/' + adjacentActor + '/publish-to-library', {
+    data: { expected_profile_images: await review(other, actors + '/' + adjacentActor) },
+  }))
   const adjacentCopy = await picture(other, adjacentLibrary.id)
   console.log({ adjacent, adjacentCopy })
   await denied(await copy(admin, adjacentLibrary.id, b))
@@ -210,6 +229,8 @@ try {
   assert.notEqual(adjacent, adjacentCopy)
   await list(admin, [personal, ordinary, shared, exclusive, local])
   await list(other, [twin, adjacent, adjacentCopy])
+  await list(admin, [personal, ordinary, exclusive], { q: run })
+  await list(other, [twin, adjacent], { q: run })
   await download(other, twin)
   console.log(run, 'source isolation passed')
 } finally {

@@ -1,3 +1,4 @@
+import { reviewedPhotos } from './actorPhotoReview.mjs'
 import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -57,7 +58,8 @@ try {
   const file_id = (await upload.json()).data.id
   await send(actors + '/' + library.id + '/images', { file_id, view_angle: 'FRONT' })
   const imports = actors + '/image-source'
-  const copy = { id: uuid(), project_id, source_id: library.id, name: '江涛副本' }
+  const copy = { id: uuid(), project_id, source_id: library.id, name: '江涛副本',
+    expected_profile_images: reviewedPhotos(await send(actors + '/' + library.id + '/images')) }
   assert.equal((await race(imports, copy)).id, copy.id)
   const cast = role + '/default-actor'
   const assign = { actor_id: copy.id, expected_actor_id: a.id }
@@ -68,7 +70,7 @@ try {
   await assert.rejects(retry(imports, { ...copy, id: uuid() }), /409/)
   assert.deepEqual(await list(actors), [a.id, b.id, copy.id].sort())
 
-  const next = { ...copy, id: uuid(), name: '第二副本' }
+  const next = { ...copy, id: uuid(), reimport_actor: true, name: '第二副本' }
   await loseReceipt(imports, next)
   const stale = { actor_id: next.id, expected_actor_id: a.id }
   await assert.rejects(send(cast, stale, 'PUT'), /409/)

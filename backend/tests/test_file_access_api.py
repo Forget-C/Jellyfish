@@ -3,16 +3,19 @@
 import asyncio
 from io import BytesIO
 from datetime import timedelta
+from pathlib import PurePosixPath
 import os
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from botocore.exceptions import ClientError
 from PIL import Image
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from tests.support.actor_photos import actor_photos
 from app.api.identity import current_principal
 from app.api.permissions import get_permission_policy
 from app.config import settings
@@ -47,6 +50,13 @@ class Members(ProjectPermissionPolicy):
             membership=TenantMembership(tenant_id=self.tenant, is_tenant_admin=self.user == "owner"),
         )
 
+    async def resolve(self, *, tenant_id, user_id):
+        from app.core.identity import InvalidMembership
+        member = self.current()
+        if tenant_id != member.membership.tenant_id or user_id != member.user.user_id:
+            raise InvalidMembership
+        return member
+
     async def access_for(self, principal, project_id):
         if project_id in self.hidden:
             return ProjectAccess.NONE
@@ -78,7 +88,7 @@ async def api(monkeypatch):
     members.engine = engine
 
     async def database():
-        async with TenantAccess(members.current(), engine, policy=members).session() as db:
+        async with TenantAccess(members.current(), engine, policy=members, identity_provider=members).session() as db:
             yield db
             await db.commit()
 
@@ -322,7 +332,7 @@ async def test_library_transfer_requires_both_scopes_and_independent_files(api):
     members.operate = {source}
     assert (await client.post(path + "/publish-to-library", json={})).status_code == 403
     members.user = "owner"
-    published = await client.post(path + "/publish-to-library", json={})
+    published = await client.post(path + "/publish-to-library", json={"expected_profile_images": await actor_photos(client, path)})
     assert published.status_code == 201, published.text
     library = published.json()["data"]["id"]
 
@@ -331,6 +341,7 @@ async def test_library_transfer_requires_both_scopes_and_independent_files(api):
         return rows.json()["data"]["items"][0]["file_id"]
 
     shared = await image("actor", library)
+    photos = await actor_photos(client, f"entities/actor/{library}")
     members.user = "editor"
     members.operate.clear()
     members.read = {first}
@@ -338,7 +349,7 @@ async def test_library_transfer_requires_both_scopes_and_independent_files(api):
     assert (await client.get(f"files/{file_id}/download")).status_code == 404
     assert (await client.get(f"files/{shared}/download")).content == portrait
     target = uuid4().hex
-    body = {"id": target, "name": target, "source_id": library, "project_id": first}
+    body = {"id": target, "name": target, "source_id": library, "project_id": first, "expected_profile_images": photos}
     assert (await client.post("entities/actor/image-source", json=body)).status_code == 403
     members.operate = {first, second}
     copied = {file_id, shared}
@@ -360,10 +371,12 @@ async def test_library_transfer_requires_both_scopes_and_independent_files(api):
     assert (await client.post(path + "/publish-to-library", json={})).status_code == 404
 
 
-@pytest.mark.parametrize("publish", [True, False])
-async def test_transfer_rolls_back_if_write_access_expires(api, publish, monkeypatch):
+@pytest.mark.parametrize("mode", ["publish", "import", "update"])
+@pytest.mark.parametrize("delete_fails", [False, True])
+async def test_transfer_rolls_back_if_write_access_expires(api, mode, delete_fails, monkeypatch):
     """受理时允许，生效时项目已失权，恢复后同一请求只产生一个完整副本。"""
     client, members = api
+    publish = mode != "import"
     project = await create_project(client)
     original = uuid4().hex
     source = f"entities/actor/{original}"
@@ -380,56 +393,125 @@ async def test_transfer_rolls_back_if_write_access_expires(api, publish, monkeyp
     request = {"name": target} if publish else {
         "id": target, "project_id": project, "source_id": original, "name": target,
     }
+    request["expected_profile_images"] = await actor_photos(client, source)
+    if mode == "update":
+        published = await client.post(url, json=request)
+        assert published.status_code == 201, published.text
+        target = published.json()["data"]["id"]
+        destination = f"entities/actor/{target}"
+        retained = await actor_photos(client, destination)
+        previous = (await client.get(destination)).json()["data"]
+        url = source + "/update-library-copy"
+        request = {
+            "request_id": str(uuid4()), "target_id": target,
+            "expected_source": {"supplementary_info": ""}, "expected_target": {"supplementary_info": ""},
+            "values": {"supplementary_info": "惯用左手"},
+            "append_images": request["expected_profile_images"], "retained_images": retained,
+        }
     store = TenantAccess(members.current(), members.engine).storage
     before, _ = await store.list_files_page(prefix="files/")
     members.expiring_project = project
-    denied = await client.post(url, json=request)
+    # 真实上传成功后，仅在 MinIO 删除请求发出前注入一次失败。
+    s3 = storage._build_s3_client()
+    puts, deletes = [], []
+
+    def uploaded(http_response, **_kwargs):
+        puts.append(http_response.status_code)
+
+    def deleting(params, **_kwargs):
+        deletes.append(params["Key"])
+        if delete_fails:
+            raise ClientError({"Error": {"Code": "ServiceUnavailable"}}, "DeleteObject")
+
+    s3.meta.events.register("after-call.s3.PutObject", uploaded)
+    s3.meta.events.register("before-parameter-build.s3.DeleteObject", deleting)
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "_build_s3_client", lambda: s3)
+        denied = await client.post(url, json=request)
+    assert puts == [200]
+    assert len(deletes) == 1
     assert denied.status_code == 403, denied.text
     members.revoked = None
-    assert (await client.get(source)).json()["data"]["library_copy_id"] is None
+    if mode == "update":
+        assert (await client.get(destination)).json()["data"] == previous
+        assert await actor_photos(client, destination) == retained
+    else:
+        assert (await client.get(source)).json()["data"]["library_copy_id"] is None
     assert (await client.get(f"files/{file_id}/download")).content == portrait
     result = await client.get("entities/actor", params={} if publish else {"project_id": project})
-    assert result.json()["data"]["pagination"]["total"] == 0
-    # 复制已落地但事务中止，Worker 不应提前清理新对象。
-    if members.engine.name == "mysql":
-        after, _ = await store.list_files_page(prefix="files/")
-        assert {obj.key for obj in before} < {obj.key for obj in after}
-        grant = orphan_cleanup_scope(members.engine.url, tenant_id=members.tenant)
-        monkeypatch.setattr(settings, "s3_orphan_cleanup_scope", grant)
-        cleaner = FileCleaner(async_sessionmaker(members.engine))
-        for _ in range(3):
-            await cleaner.run_once()
-        remaining, _ = await store.list_files_page(prefix="files/")
-        assert {obj.key for obj in remaining} == {obj.key for obj in after}
-        # 使用真实存储请求，仅在 S3 响应边界将修改时间提前两天。
-        s3 = storage._build_s3_client()
-
-        def age_objects(parsed, **_kwargs):
-            for row in parsed.get("Contents", []):
-                row["LastModified"] -= timedelta(days=2)
-
-        s3.meta.events.register("after-call.s3.ListObjectsV2", age_objects)
-        monkeypatch.setattr(storage, "_build_s3_client", lambda: s3)
-        other = Members()
-        other_store = TenantAccess(other.current(), members.engine).storage
-        orphan = next(iter({obj.key for obj in after} - {obj.key for obj in before}))
-        await other_store.upload_file(key=orphan, data=b"other")
+    assert result.json()["data"]["pagination"]["total"] == (1 if mode == "update" else 0)
+    after, _ = await store.list_files_page(prefix="files/")
+    original_keys = {obj.key for obj in before}
+    orphan = "files/" + deletes[0].rsplit("/", 1)[-1]
+    assert orphan not in original_keys
+    assert (await client.get(f"files/{PurePosixPath(orphan).stem}/download")).status_code == 404
+    assert {obj.key for obj in after} == (original_keys | {orphan} if delete_fails else original_keys)
+    if delete_fails:
+        assert await store.download_file(key=orphan) == portrait
+    # 仅补偿失败时有孤儿，Worker 必须等宽限期结束才删除。
+    if delete_fails and members.engine.name == "mysql":
         members.user = "reader"
         assert (await client.get(f"files/{file_id}/download")).status_code == (404 if publish else 200)
-        for _ in range(4):
-            await cleaner.run_once()
-        remaining, _ = await store.list_files_page(prefix="files/")
-        assert {obj.key for obj in remaining} == {obj.key for obj in before}
-        assert await other_store.download_file(key=orphan) == b"other"
+        await _check_orphan_cleanup(members, monkeypatch, store, original_keys, orphan)
         members.user = "owner"
         assert (await client.get(f"files/{file_id}/download")).content == portrait
+    if mode == "update":
+        old_file = retained[0]["file_id"]
+        assert (await client.get(f"files/{old_file}/download")).content == portrait
+        members.user = "reader"
+        assert (await client.get(f"files/{file_id}/download")).status_code == 404
+        assert (await client.get(f"files/{old_file}/download")).content == portrait
+        members.user = "owner"
     created = await client.post(url, json=request)
+    if mode == "update":
+        assert created.status_code == 200, created.text
+        receipt = created.json()["data"]
+        assert (await client.post(url, json=request)).json()["data"] == {**receipt, "appended_ids": {}}
+        assert (await client.get(destination)).json()["data"]["supplementary_info"] == "惯用左手"
+        rows = await actor_photos(client, destination)
+        assert len(rows) == 2 and retained[0] in rows
+        added = next(row for row in rows if row != retained[0])
+        assert receipt["appended_ids"] == {str(request["append_images"][0]["id"]): added["id"]}
+        assert added["file_id"] not in {old_file, file_id}
+        assert (await client.get(f"files/{added['file_id']}/download")).content == portrait
+        detail = (await client.get(f"files/{added['file_id']}")).json()["data"]
+        assert detail["usage_count"] == 1
+        assert detail["asset_locations"][0]["image_id"] == added["id"]
+        return
     assert created.status_code == 201, created.text
     key = created.json()["data"]["id"]
     assert (await client.post(url, json=request)).json()["data"]["id"] == key
     images = (await client.get(f"entities/actor/{key}/images")).json()["data"]["items"]
     assert len(images) == 1 and images[0]["file_id"] != file_id
     assert (await client.get(f"files/{images[0]['file_id']}/download")).content == portrait
+
+
+async def _check_orphan_cleanup(members, monkeypatch, store, original_keys, orphan):
+    """在真实桶中核对孤儿宽限期、租户隔离和原件保护。"""
+    grant = orphan_cleanup_scope(members.engine.url, tenant_id=members.tenant)
+    monkeypatch.setattr(settings, "s3_orphan_cleanup_scope", grant)
+    cleaner = FileCleaner(async_sessionmaker(members.engine))
+    for _ in range(3):
+        await cleaner.run_once()
+    remaining, _ = await store.list_files_page(prefix="files/")
+    assert {obj.key for obj in remaining} == original_keys | {orphan}
+    # 使用真实存储请求，仅在 S3 响应边界将修改时间提前两天。
+    s3 = storage._build_s3_client()
+
+    def age_objects(parsed, **_kwargs):
+        for row in parsed.get("Contents", []):
+            row["LastModified"] -= timedelta(days=2)
+
+    s3.meta.events.register("after-call.s3.ListObjectsV2", age_objects)
+    monkeypatch.setattr(storage, "_build_s3_client", lambda: s3)
+    other = Members()
+    other_store = TenantAccess(other.current(), members.engine).storage
+    await other_store.upload_file(key=orphan, data=b"other")
+    for _ in range(4):
+        await cleaner.run_once()
+    remaining, _ = await store.list_files_page(prefix="files/")
+    assert {obj.key for obj in remaining} == original_keys
+    assert await other_store.download_file(key=orphan) == b"other"
 
 
 @pytest.mark.parametrize("attach_first", [True, False])

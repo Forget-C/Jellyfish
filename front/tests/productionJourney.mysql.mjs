@@ -1,3 +1,4 @@
+import { reviewedPhotos } from './actorPhotoReview.mjs'
 import { assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -166,9 +167,9 @@ try {
   assert.deepEqual(await images(role), [])
   await page.reload()
   await button(character.name).click()
-  await button('进入资产库').click()
-  await page.getByText('角色档案照已停写，请前往演员详情维护档案照。').waitFor()
-  assert.ok(await button('确认入库').isDisabled())
+  await button('从默认演员入库').waitFor()
+  assert.equal(await button('进入资产库').count(), 0)
+  await assert.rejects(send(role + '/publish-to-library', { name: '旧角色入库' }), /409 .*项目演员/)
   assert.equal(await button('从定妆照补选').count(), 0)
   await assert.rejects(send(role + '/profile-images', {
     source: { look_id: look.id, image_id: output.id, file_id: output.file_id }, view_angle: 'FRONT',
@@ -193,6 +194,7 @@ try {
   const second = await project()
   const imported = await send(entities + 'actor/image-source', {
     id: crypto.randomUUID(), project_id: second.id, source_id: shared, name: '异地演员',
+    expected_profile_images: reviewedPhotos(await send(library + '/images')),
   })
   const local = entities + 'actor/' + imported.id
   assert.equal(imported.project_id, second.id)
@@ -235,7 +237,12 @@ try {
   } })
   assert.ok(localUpload.ok(), await localUpload.text())
   const localFile = (await localUpload.json()).data.id
-  await send(local + '/images/' + localImage.id, { file_id: localFile }, 'PATCH')
+  const localPath = local + '/images/' + localImage.id
+  await assert.rejects(send(localPath, { file_id: localFile }, 'PATCH'), /409/)
+  assert.deepEqual(await images(local), [localImage])
+  const localReview = await send(localPath + '/removal')
+  await send(localPath + '?review=' + localReview.review, undefined, 'DELETE')
+  await send(local + '/images', { file_id: localFile, view_angle: 'FRONT' })
   assert.equal((await images(local))[0].file_id, localFile)
   const removedPhotoPath = library + '/images/' + (await images(library))[0].id
   const photoReview = await send(removedPhotoPath + '/removal')
@@ -259,5 +266,45 @@ try {
     assert.deepEqual(await download(image.file_id), bytes.get(ref.file_id))
     await checkCalls(ref.source_kind, 4)
   }
+  // 历史任务实际采用江涛。库中追加一张并改回项目主图后，重读原输入与成果。
+  const performer = entities + 'actor/' + actor.id
+  const profile = async path => reviewedPhotos(await send(path + '/images'))
+  const retained = await profile(performer)
+  assert.equal(retained[0].file_id, subject.file_id)
+  const copy = await send(performer + '/publish-to-library', {
+    name: '江涛入库', expected_profile_images: retained,
+  })
+  const sourcePath = entities + 'actor/' + copy.id
+  const next = await reference('actor', copy, 'purple')
+  const sourceImages = await profile(sourcePath)
+  const added = sourceImages.find(row => row.id === next.source_image_id)
+  const historyBytes = await Promise.all(final.images.map(image => download(image.file_id)))
+  const update = await send(sourcePath + '/update-library-copy', {
+    request_id: crypto.randomUUID(), target_id: actor.id,
+    expected_source: {}, expected_target: {}, values: {},
+    append_images: [added], retained_images: retained,
+    display_choices: ['primary', 'view_default'].map(position => ({
+      position, appended: true, previous_id: retained[0].id,
+      id: added.id, file_id: added.file_id, view_angle: added.view_angle,
+    })),
+  })
+  const changed = await profile(performer)
+  const primary = changed.find(row => row.is_primary)
+  assert.equal(changed.length, 2)
+  assert.ok(primary.is_view_default)
+  assert.notEqual(primary.file_id, added.file_id)
+  assert.notEqual(primary.file_id, subject.file_id)
+  assert.deepEqual(await download(primary.file_id), bytes.get(added.file_id))
+  assert.deepEqual(await download(subject.file_id), bytes.get(subject.file_id))
+  assert.deepEqual(await profile(sourcePath), sourceImages)
+  assert.deepEqual(await history(), final)
+  assert.deepEqual(await Promise.all(final.images.map(image => download(image.file_id))), historyBytes)
+  for (const past of final.tasks.filter(item => item.status === 'succeeded')) {
+    const result = await send(api + '/api/v1/film/tasks/' + past.task_id + '/result')
+    assert.equal(result.outputs[0].file_id, past.generation.file_id)
+    assert.equal(result.outputs[0].delivery_status, 'published')
+  }
+  await checkCalls('更新后重读历史', 4)
+  console.log(update.request_id, subject.file_id, primary.file_id)
   console.log({ role, target, library, local, files })
 } finally { await cleanup() }

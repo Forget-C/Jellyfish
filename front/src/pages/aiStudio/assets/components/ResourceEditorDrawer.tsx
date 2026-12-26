@@ -1,3 +1,7 @@
+import { ActorLibraryReview, type ActorReviewEntry } from './ActorLibraryReview'
+import { ActorCopyPhotos, ActorCopyReview, useActorCopyReview } from './ActorCopyReview'
+import { ActorRelation } from './ActorRelation'
+import { ActorDerivation } from './ActorDerivation'
 import { personChanges, personDrafts, personDraftScope, type PersonDraft, type Fields } from './personDraft'
 import { readWorkDraft, removeWorkDraft, writeWorkDraft } from '../../../../store/workDraft'
 import { useUiText } from '../../../../uiText'
@@ -15,7 +19,7 @@ import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { ASSET_FIELDS, OVERVIEW_FIELDS, AssetFactsFields, pickAssetFacts, type AssetFacts } from './AssetFactsFields'
 import { ResourceReferencePage } from './ResourceReferencePage'
 import { buildFileDownloadUrl } from '../utils'
-import { readResourceImages, type ResourcePicture as Picture } from '../resourceImages'
+import { profileSnapshot, readResourceImages, type ResourcePicture as Picture } from '../resourceImages'
 import { assetAdapters } from '../assetAdapters'
 import { useWorkspaceDraft, useWorkspaceDraftStatus } from '../../directing/WorkspaceDrafts'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -48,15 +52,8 @@ function SavedReferenceImage({ fileId }: { fileId: string }) {
   return <Image width={64} height={64} src={buildFileDownloadUrl(fileId)} onError={() => setFailed(true)} />
 }
 
-/** 仅核对入库预览中的有效成员和选择，忽略空位和列表顺序。 */
-function profileSnapshot(images: Picture[]) {
-  return images.flatMap(row => row.file_id && row.view_angle !== 'UNKNOWN' ? [{
-    id: row.id, file_id: row.file_id, view_angle: row.view_angle ?? 'FRONT',
-    is_primary: !!row.is_primary, is_view_default: !!row.is_view_default,
-  }] : []).sort((a, b) => a.id - b.id)
-}
 type GenerationState = { taskId?: string; status: string; error?: string; slotId?: number; candidate?: boolean; originalFile?: string }
-export type Resource = AssetFacts & { tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
+export type Resource = AssetFacts & { can_update_actor?: boolean; can_publish_actor?: boolean; can_derive_actor?: boolean; derived_from_id?: string; derived_from_name?: string; visual_style?: '现实' | '动漫' | null; style?: string | null; tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
 type Props = {
   forCasting?: boolean; drawer?: boolean; inline?: boolean; fullDetails?: boolean; renderToolbar?: (children: ReactNode) => ReactNode
   open: boolean; kind: ResourceKind; projectId?: string; assetId?: string; initialPage?: 'editor' | 'publish'
@@ -90,6 +87,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const initialOptions = useRef({ seed, defaultVisualStyle, getDefaultStyle })
   initialOptions.current = { seed, defaultVisualStyle, getDefaultStyle }
   const serverTasks = useTaskUiStore(state => state.serverItems)
+  const [deriving, setDeriving] = useState(false)
   const [managedActor, setManagedActor] = useState<string>()
   const [castUnavailable, setCastUnavailable] = useState(false)
   const [actorEditor, setActorEditor] = useState<{ id?: string }>()
@@ -245,6 +243,19 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   }, [fullDetail, open, projectId, kind, assetId, modelRetry])
   const serialized = JSON.stringify(payload)
   const creatingWithActor = kind === 'character' && !resource && !!draftActor
+  const reviewDrafts = useRef(new Map<string, ActorReviewEntry[]>())
+  const [reviewDirty, setReviewDirty] = useState(false)
+  const trackReview = useCallback((key: string, entries: ActorReviewEntry[]) => {
+    if (entries.length) reviewDrafts.current.set(key, entries)
+    else reviewDrafts.current.delete(key)
+    setReviewDirty(reviewDrafts.current.size > 0)
+  }, [])
+  const discardEditing = () => {
+    for (const key of reviewDrafts.current.keys()) removeWorkDraft(key)
+    reviewDrafts.current.clear()
+    setReviewDirty(false)
+    clearDraft()
+  }
   const dirty = creatingWithActor || openingDetails && !resource?.details_editable || !!baseline && serialized !== baseline
 
   const [draftScope, setDraftScope] = useState('')
@@ -375,10 +386,12 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setDraftScope('')
     setConflicts({})
     setRecoverable([])
+    setDeriving(false)
     setActorEditor(undefined)
     setCreatingRole(false)
     setActingRole(undefined)
     setManagedActor(undefined)
+    setRelation(undefined)
     setCastUnavailable(false)
     setDraftActor(kind === 'character' && !assetId ? seed?.actorId ?? null : null)
     normalGenerationConfig.current = {}
@@ -390,6 +403,9 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setAnalysisOpen(false)
     setReferenceNames({}); setBaseline(''); setName(''); setDescription(''); setFacts({}); setReferences([]);
     setSavedActions([])
+    reviewDrafts.current.clear()
+    setReviewDirty(false)
+    setUpdatingCopy(undefined)
     setResource(undefined); savedResource.current = undefined; setImages([]); setCandidates([]); setEditingImage(undefined); setTasks({}); setGeneration({}); setEditingGeneration({}); setEditingAngles(['FRONT']); setShowPreview(false); setSelectedAngles(['FRONT']); setPage(initialPage); setError(''); setCloseRequested(false)
     const initialVisual = seed?.visual_style ?? defaultVisualStyle as '现实' | '动漫'
     const initial = { name: seed?.name ?? '', description: seed?.description ?? '', visualStyle: initialVisual as '现实' | '动漫' | null,
@@ -530,11 +546,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     return !dirty || await save()
   }
   const draftHost = useWorkspaceDraftStatus()
-  useWorkspaceDraft({ name: `${labels[kind]}档案`, dirty: (open && dirty),
+  useWorkspaceDraft({ name: `${labels[kind]}档案`, dirty: open && (dirty || reviewDirty),
     busy: open && (busy || generating || analysisBusy), save,
     saveBlockedReason: creatingWithActor ? uiText("请返回角色设定确认创建并选用，或解除待选演员。") : undefined,
     discard: () => {
-      clearDraft()
+      discardEditing()
       if (!baseline) return
       setDraftActor(null)
       setConflicts({})
@@ -759,12 +775,67 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     } catch { if (epoch === loadEpoch.current) setImageError(uiText("设置视角默认图未能确认，请重新读取图片后重试")) }
     finally { if (epoch === loadEpoch.current) { setBusy(false); setSavingViewDefault(undefined) } }
   }
+  const actorCopy = kind === 'actor'
+  const review = useActorCopyReview(actorCopy ? resource : undefined, actorCopy ? images : [])
+  const [updatingCopy, setUpdatingCopy] = useState<{ libraryId: string; reverse: boolean }>()
+  const previousScroll = useRef<number[]>()
+  const editorPanels = useCallback(() => document.getElementById(drawerId)?.querySelectorAll<HTMLElement>(
+    '.resource-editor-body, .ant-drawer-body, .actor-detail-layout > section, .actor-detail-tabs .ant-tabs-tabpane-active'), [drawerId])
+  const rememberScroll = () => {
+    previousScroll.current = Array.from(editorPanels() ?? [], panel => panel.scrollTop)
+  }
+  useEffect(() => {
+    if (!previousScroll.current || updatingCopy || page !== 'editor') return
+    const frame = requestAnimationFrame(() => {
+      editorPanels()?.forEach((panel, i) => { panel.scrollTop = previousScroll.current?.[i] ?? 0 })
+      previousScroll.current = undefined
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [page, updatingCopy, editorPanels])
+  const publishReceipts = useRef(new Map<string, string>())
+  const enterLibrary = () => {
+    if (!resource) return
+    rememberScroll()
+    publishReceipts.current.clear()
+    review.reset()
+    setPublishName(resource.name)
+    setPage('publish')
+  }
+
+  const [relation, setRelation] = useState<{ id: string; title: string }>()
+  const viewActor = (key: string, id: string, label: string) => ({
+    key, label, onClick: () => setRelation({ id, title: label }),
+  })
+  const importedActor = actorCopy && resource?.origin === 'library' && resource.source_kind === 'actor' && !!resource.source_id
+  const updateActions = (libraryId: string | null | undefined, imported: boolean) => {
+    if (!actorCopy || !resource?.project_id || forCasting || !libraryId) return []
+    return [
+      ...(resource.can_publish_actor ? [{
+        key: 'push-' + libraryId, label: imported ? uiText('更新导入来源') : uiText('更新入库副本'),
+        onClick: () => { rememberScroll(); setUpdatingCopy({ libraryId, reverse: false }) },
+      }] : []),
+      ...(resource.can_update_actor ? [{
+        key: 'pull-' + libraryId, label: imported ? uiText('从导入来源更新项目') : uiText('从入库副本更新项目'),
+        onClick: () => { rememberScroll(); setUpdatingCopy({ libraryId, reverse: true }) },
+      }] : []),
+    ]
+  }
+  const actorActions = [
+    ...updateActions(resource?.library_copy_id, false),
+    ...updateActions(importedActor ? resource?.source_id : undefined, true),
+    ...(resource?.library_copy_id ? [viewActor('copy', resource.library_copy_id, uiText('查看直接入库副本'))] : []),
+    ...(resource?.source_kind === 'actor' && resource.source_id && ['library', 'project'].includes(resource.origin ?? '')
+      ? [viewActor('source', resource.source_id, resource.origin === 'library' ? uiText('查看导入来源') : uiText('查看入库来源'))] : []),
+    ...(resource?.derived_from_id ? [viewActor('derived', resource.derived_from_id, uiText('查看衍生出处'))] : []),
+    ...(!forCasting && resource?.can_derive_actor ? [{ key: 'derive', disabled: dirty, label: uiText('衍生演员'), onClick: () => setDeriving(true) }] : []),
+    ...(actorCopy && resource?.can_publish_actor && !resource.library_copy_id ? [{ key: 'publish', label: importedActor ? uiText('另建库演员') : uiText('进入资产库'), onClick: enterLibrary }] : []),
+  ]
   const publish = async () => {
-    if (!resource?.project_id || busy || dirty) return
+    if (!resource?.project_id || busy || (dirty && !actorCopy)) return
     setBusy(true); setError('')
     try {
-      const reviewed = kind === 'character' ? profileSnapshot(images) : undefined
-      if (reviewed) {
+      const reviewed = actorCopy ? review.photos : kind === 'character' ? profileSnapshot(images) : undefined
+      if (reviewed && !actorCopy) {
         const epoch = loadEpoch.current
         const latest = await readResourceImages(kind, resource.id)
         if (epoch !== loadEpoch.current) return
@@ -774,14 +845,28 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           return
         }
       }
+      const input = { name: publishName.trim(), expected_profile_images: reviewed,
+        expected_actor_fields: actorCopy ? review.selected : undefined }
+      const key = JSON.stringify([resource.id, input])
+      const request_id = actorCopy ? publishReceipts.current.get(key) ?? crypto.randomUUID() : undefined
+      if (request_id) publishReceipts.current.set(key, request_id)
       const response = await StudioEntitiesService.publishEntityToLibraryApiV1StudioEntitiesEntityTypeEntityIdPublishToLibraryPost({
-        entityType: kind, entityId: resource.id, requestBody: { name: publishName.trim(), expected_profile_images: reviewed },
+        entityType: kind, entityId: resource.id, requestBody: { ...input, request_id },
       })
       if (!response.data?.id) throw new Error(uiText("未能确认入库结果，请重试"))
+      if (actorCopy) recordSave(uiText('演员入库'))
       const next = { ...resource, library_copy_id: String(response.data.id) }
       setResource(next); savedResource.current = next; setPage('editor'); await onSaved?.(next)
-    } catch (cause) { setError(apiErrorMessage(cause)) }
-    finally { setBusy(false) }
+    } catch (cause) {
+      const reason = apiErrorMessage(cause)
+      if (actorCopy && cause instanceof ApiError && [401, 403].includes(cause.status)) {
+        void message.error(reason)
+        setLoadRetry(value => value + 1)
+        return
+      }
+      if (actorCopy) await review.refresh(resource.id, cause).catch(() => undefined)
+      setError(reason)
+    } finally { setBusy(false) }
   }
   const [referenceToolbar, setReferenceToolbar] = useState<HTMLDivElement | null>(null)
   const closing = useRef(false)
@@ -806,12 +891,14 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       target?.focus({ preventScroll: true })
     }))
   }
+  const [copyPreview, setCopyPreview] = useState(false)
   const close = () => {
+    if (copyPreview) { setCopyPreview(false); return }
     if (page === 'publish') { setPage('editor'); return }
     if (page === 'adopt') { setPage('editor'); return }
     if (page === 'references') { setPage(pickerReturn); return }
     if (page === 'generation') { setPage('editor'); return }
-    if (busy || generating || analysisBusy || dirty) setCloseRequested(true)
+    if (busy || generating || analysisBusy || dirty || reviewDirty) setCloseRequested(true)
     else closeEditor()
   }
   const actorTags = kind === 'actor' && <label>{uiText("标签")}
@@ -1113,6 +1200,13 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       }
       acceptedAngles.current.delete(angle as Angle)
       void generate([angle as Angle], editingGeneration) }}>{uiText("重试")}</Button>}</> : null }} onGenerate={() => openGeneration()} />
+  const libraryAction = resource?.project_id && (kind === 'character' ? (
+    resource.default_actor_id
+      ? <Button disabled={controlsBusy} onClick={() => setManagedActor(resource.default_actor_id!)}>{uiText('从默认演员入库')}</Button>
+      : <Button disabled={dirty || controlsBusy} href={`/projects/${encodeURIComponent(resource.project_id)}?tab=actors`}>{uiText('选择或新建项目演员入库')}</Button>
+  ) : resource.library_copy_id
+    ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button>
+    : actorCopy && fullDetail ? null : <Button disabled={dirty || controlsBusy} onClick={enterLibrary}>{uiText("进入资产库")}</Button>)
   const detailBody = <AssetDetailLayout compact={detailCompact} fields={<>
     {objectKind && onKindChange && !resource && <>
       <label>{uiText("资源类型")}
@@ -1125,6 +1219,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     {kind === "actor" && (detailsLocked || openingUnsaved) && <small>{uiText("外貌资料尚未生效，确认并保存后才会用于生成。")}</small>}
     {open && kind === 'actor' && resource?.project_id && resource.id === assetId && !loadFailed && !creatingRole && !actingRole &&
       <ActingRoles key={resource.id} projectId={resource.project_id} actorId={resource.id} onOpen={setActingRole} />}
+    {resource?.derived_from_name && <small>{uiText('衍生自「{{name}}」', { name: resource.derived_from_name })}</small>}
     {detailFields}
     {lasting && <section><h3>{uiText("长期参考")}</h3>{referenceSection()}</section>}
   </>} pictures={detailPictures} />
@@ -1134,15 +1229,28 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     <Alert type="info" message={busy ? uiText('正在核对资料') : error}
       action={!busy && <Button onClick={refreshCast}>{uiText('重新读取选角')}</Button>} />
   </ResourceEditorFrame>
+  if (open && updatingCopy && resource) return <ResourceEditorFrame
+    id={drawerId} open drawer={isDrawer} inline={inline} renderToolbar={renderToolbar}
+    title={updatingCopy.reverse ? uiText('资料更新 · 资产库到项目') : uiText('资料更新 · 项目到资产库')} backLabel={uiText('返回编辑')} actions={null}
+    onClose={() => { if (copyPreview) setCopyPreview(false); else if (!busy) setUpdatingCopy(undefined) }}>
+    {dirty && <Alert message={uiText('未保存的修改仍留在编辑器。本次只核对已保存的资料。')} />}
+    <ActorLibraryReview previewOpen={copyPreview} onPreview={setCopyPreview} onUpdated={() => recordSave(uiText('演员资料更新'))}
+      onDraft={trackReview} drafts={reviewDrafts.current} key={resource.id + updatingCopy.libraryId + updatingCopy.reverse} projectActorId={resource.id} {...updatingCopy}
+      onProjectUpdated={latest => { reconcile(latest, pending()); void reloadImages(latest.id) }}
+      busy={busy} setBusy={setBusy} />
+  </ResourceEditorFrame>
   return <>
     <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={open} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}</>}
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
-      backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
+      backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty || reviewDirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
       actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
         {kind === 'actor' && !forCasting && resource?.project_id && <Button disabled={dirty || controlsBusy}
           onClick={() => setCreatingRole(true)}>{uiText("用此演员新建制作角色")}</Button>}
-        {resource?.project_id && (resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button> : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>)}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
-        <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || !images.some(image => image.file_id)} onClick={() => void publish()}>{uiText("确认入库")}</Button>
+        {kind === 'actor' && actorActions.length > 0 && <Dropdown trigger={['click']} menu={{ items: actorActions }}>
+          <Button disabled={controlsBusy}>{uiText('更多操作')}</Button>
+        </Dropdown>}
+        {libraryAction}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
+        <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || (actorCopy ? !review.valid : !images.some(image => image.file_id))} onClick={() => void publish()}>{importedActor ? uiText('确认另建库演员') : uiText('确认入库')}</Button>
       </> : (page === 'adopt' ? <>
         {!isDrawer && <Button onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
         <Button loading={busy} onClick={() => void (!assetId ? saveAndClose() : save())}>{resource ? uiText("保存不采用") : uiText("仅创建不采用")}</Button>
@@ -1157,9 +1265,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       </>)}</Space>}>
       {(!fullDetail) && <p><Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : resource ? resource.project_id ? uiText("项目专属") : uiText("共享资产") : projectId ? uiText("项目专属") : uiText("共享资产")}</Tag></p>}
       {!fullDetail && resource?.project_id && page !== 'publish' && <Space wrap>
-        {resource.library_copy_id ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind === 'character' ? 'actor' : kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button>
-          : <Button disabled={dirty || busy || generating || analysisBusy} onClick={() => { setPublishName(resource.name); setPage('publish') }}>{uiText("进入资产库")}</Button>}
-        {dirty && <span>{uiText("保存设定后可进入资产库。")}</span>}
+        {libraryAction}
+        {kind !== 'character' && dirty && <span>{uiText("保存设定后可进入资产库。")}</span>}
       </Space>}
       {resource && page === 'editor' && Object.keys(conflicts).map(key => {
         const labels: Record<string, string> = { name: '名称', description: '角色设定', supplementary_info: '补充信息',
@@ -1175,6 +1282,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
             <Button onClick={() => decide(key, false)}>{uiText('保留我的修改')}</Button>
           </Space>} />
       })}
+      {reviewDirty && <Alert message={uiText('有未提交的手改内容，请选择手改核对')} />}
       {!busy && !dirty && page === 'editor' && recoverable.map(entry =>
         <Alert key={entry.draftKey} type="info" showIcon message={uiText('本机未保存的设定')}
           description={[new Date(entry.updated).toLocaleString(), ...Object.values(entry.changes)].filter(Boolean).join(' · ')}
@@ -1182,11 +1290,26 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       {error && <Alert type="error" showIcon message={error} action={loadFailed && <Button onClick={() => setLoadRetry(value => value + 1)}>{uiText("重试读取对象")}</Button>} />}
       {fullDetail && page !== 'publish' ? detailBody : page === 'publish' ? <div className="resource-editor-fields"><h3>{uiText("进入资产库 · 独立副本")}</h3>
         <label>{uiText("副本名称")}<Input aria-label={uiText("副本名称")} maxLength={255} value={publishName} onChange={event => setPublishName(event.target.value)} /></label>
-        {kind === 'character' ? <Alert type="info" message={uiText("将角色转为独立演员，只复制下列档案照并保留主图和各视角默认图。定妆照、角色设定、选角和生成记录留在项目中。")} />
+        {actorCopy ? <>
+          {importedActor && <Alert type="info" message={uiText('另建后独立维护，不会修改原库演员。如需修正原档，请返回并查看导入来源。')} />}
+          <p>{uiText("从项目演员 {{name}} 复制所选资料到资产库，原档保留，双方独立维护。", { name: resource?.name })}</p>
+          {dirty && <Alert type="info" message={uiText('仅复制已保存内容，未保存的修改仍留在编辑器。')}
+            description={Object.keys(pending().changes).map(key => uiText(ASSET_FIELDS.actor.find(field => field.key === key)?.label ??
+              ({ name: '名称', tags: '标签', supplementary_info: '补充信息', visual_style: '画面风格', style: '题材风格', references: '参考图' } as Record<string, string>)[key] ?? key)).join('、')}
+            action={<Button disabled={busy} onClick={async () => {
+              if (await save()) {
+                review.reset()
+                setPublishName(savedResource.current?.name ?? '')
+                setPage('publish')
+              }
+            }}>{uiText('先保存再核对')}</Button>} />}
+          <ActorCopyPhotos review={review} disabled={busy} publish previewOpen={copyPreview} onPreview={setCopyPreview} />
+          <ActorCopyReview review={review} name={publishName} disabled={busy} />
+        </> : kind === 'character' ? <Alert type="info" message={uiText("将角色转为独立演员，只复制下列档案照并保留主图和各视角默认图。定妆照、角色设定、选角和生成记录留在项目中。")} />
           : <p>{uiText("原项目对象保留，副本后续分别维护。将复制名称和全部有效图片，保留主图及各视角默认图，不复制基础设定或生成历史。")}</p>}
-        {!busy && !imageError && !images.some(image => image.file_id) && <Alert type="warning" message={kind === 'character' ? uiText("角色档案照已停写，请前往演员详情维护档案照。") : uiText("请先添加或生成有效图片，再进入资产库。")} />}
+        {!actorCopy && !busy && !imageError && !images.some(image => image.file_id) && <Alert type="warning" message={kind === 'character' ? uiText("角色档案照已停写，请前往演员详情维护档案照。") : uiText("请先添加或生成有效图片，再进入资产库。")} />}
         {imageError && <Alert type="error" message={imageError} action={resource && <Button onClick={() => void reloadImages(resource.id)}>{uiText("重试读取图片")}</Button>} />}
-        <div className="resource-reference-grid">{images.filter(image => image.file_id).map(image => <div key={image.id}><Image src={buildFileDownloadUrl(image.file_id!)} alt={uiText("入库图片 {{id}}", { id: image.id })} />{image.view_angle && angleLabel(image.view_angle)}{image.is_primary && <Tag>{uiText("主图")}</Tag>}{image.is_view_default && <Tag>{uiText("视角默认")}</Tag>}</div>)}</div>
+        {!actorCopy && <div className="resource-reference-grid">{images.filter(image => image.file_id).map(image => <div key={image.id}><Image src={buildFileDownloadUrl(image.file_id!)} alt={uiText("入库图片 {{id}}", { id: image.id })} />{image.view_angle && angleLabel(image.view_angle)}{image.is_primary && <Tag>{uiText("主图")}</Tag>}{image.is_view_default && <Tag>{uiText("视角默认")}</Tag>}</div>)}</div>}
       </div> : page === 'adopt' ? <div className="resource-editor-fields"><h3>{uiText("是否使用参考主体作为主图？")}</h3><p>{uiText("选择一张图片后将复制为当前对象的独立主图；当前已有图片继续保留。")}</p>
         <div className="resource-reference-grid">{subjectImages.map((reference, index) => <Button className="resource-reference-tile" key={`${reference.file_id}:${index}`} aria-pressed={adoptionIndex === index}
           onClick={() => setAdoptionIndex(index)}><Image preview={false} src={buildFileDownloadUrl(reference.file_id)} alt={uiText("参考主体图片 {{value1}}", { value1: index + 1 })} />{reference.view_angle ? angleLabel(reference.view_angle) : uiText("未标注视角（采用时归入正面）")} {uiText("· 图片")} {index + 1}</Button>)}</div>
@@ -1223,6 +1346,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       key={assetId} characterId={assetId}
       projectId={resource?.project_id ?? undefined} characterName={resource?.name} views={views}
       selectionDisabled={dirty || controlsBusy} open={looksOpen} onClose={() => setLooksOpen(false)} onState={setLookState} saveRef={saveLook} />}
+    {open && relation && resource?.id === assetId && <ActorRelation key={relation.id} {...relation} onClose={() => setRelation(undefined)} />}
+    {open && deriving && resource && resource.id === assetId && <ActorDerivation onDenied={() => setLoadRetry(value => value + 1)} pictures={images} source={resource} onClose={() => setDeriving(false)} />}
     {open && managedActor && kind === 'character' && resource?.project_id && <ResourceEditorDrawer
       key={managedActor} open drawer forCasting kind="actor" projectId={resource.project_id} assetId={managedActor}
       onMainImageSaved={() => recordSave(uiText('演员档案照'))}
@@ -1245,9 +1370,9 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     {open && creatingRole && kind === 'actor' && resource?.project_id && <ResourceEditorDrawer
       key={resource.id} open kind="character" projectId={resource.project_id}
       seed={{ name: resource.name, actorId: resource.id }} onClose={() => setCreatingRole(false)} />}
-    {open && <AssetDetailLeaveGuard onDiscard={clearDraft} navigationManaged={draftHost.managed} dirty={dirty || lookState.dirty} busy={busy || generating || lookState.busy} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
+    {open && <AssetDetailLeaveGuard onDiscard={discardEditing} reviewDirty={reviewDirty} navigationManaged={draftHost.managed} dirty={dirty || reviewDirty || lookState.dirty} busy={busy || generating || lookState.busy} detecting={analysisBusy} canCancelDetection={analysisBusy && !analysisCancelling} cancellingDetection={analysisCancelling} partialSave={false}
       savedActions={savedActions}
-      saveAction={creatingWithActor ? uiText("创建并选用后离开") : undefined}
+      saveAction={reviewDirty ? uiText("保留手改稿并保存设定后离开") : creatingWithActor ? uiText("创建并选用后离开") : undefined}
       closeRequested={closeRequested} onContinue={() => setCloseRequested(false)} onClose={closeEditor} save={saveBeforeLeaving} cancelDetection={() => analysisCancel.current()} />}
   </>
 }

@@ -11,6 +11,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from tests.support.actor_photos import actor_photos
 from app.core.contracts.directing.batch import BatchPrepare
 from app.core.contracts.directing.workspace import AIRequest
 from app.core.db import Base
@@ -157,6 +158,7 @@ async def publish_actor(client, project_id, suffix, source_file_id):
     imported_id = 'project-' + suffix
     source = {'id': imported_id, 'name': '项目演员', 'source_id': actor_id, 'project_id': project_id}
     assert (await client.post(characters + '/image-source', json=source)).status_code == 409
+    source['expected_profile_images'] = await actor_photos(client, f'{actors}/{actor_id}')
     actor = await data(client.post(actors + '/image-source', json=source), 201)
     assert actor['origin'] == 'library' and actor['created_at']
     assert actor['visual_style'] is None and actor['style'] is None
@@ -169,6 +171,7 @@ async def publish_actor(client, project_id, suffix, source_file_id):
     assert primary['is_primary'] and primary['file_id'] != source_file_id
     published = await data(client.post(f'{actors}/{imported_id}/publish-to-library', json={
         'name': f'入库演员 {suffix[:8]}',
+        'expected_profile_images': await actor_photos(client, f'{actors}/{imported_id}'),
     }), 201)
     assert published['origin'] == 'project' and published['created_at']
     assert (published['source_kind'], published['source_id']) == ('actor', imported_id)
@@ -329,12 +332,18 @@ async def test_saved_asset_reference_delete_race(baseline_client, image_storage)
             data={'project_id': project, 'usage_kind': 'generation_upload'}), 201)
         mysql = sessions.kw['bind'].dialect.name == 'mysql'
         file_id = image['id']
-        url = STUDIO + '/files/' + (file_id.upper() if mysql and order == 'save' else file_id)
+        url = STUDIO + '/files/' + file_id
         release = url + '/upload-retention'
         async def save():
             return await client.patch(path, json={'references': [{'role': 'design', 'file_id': file_id.upper() if mysql else file_id}]})
         if order == 'save':
             assert (await save()).status_code == 200
+            # MySQL 引用可匹配大小写变体，文件回执与删除仍要求上传返回的原编号。
+            if mysql and file_id.upper() != file_id:
+                alias = STUDIO + '/files/' + file_id.upper()
+                refused = await client.delete(alias + '/upload-retention', params={'project_id': project})
+                assert refused.status_code == 404
+                assert (await client.delete(alias)).status_code == 409
             denial = await client.delete(release, params={'project_id': project})
             assert denial.status_code == 409 and owner in denial.json()['message'] and '参考保护' in denial.json()['message']
             assert (await client.delete(url)).status_code == 409

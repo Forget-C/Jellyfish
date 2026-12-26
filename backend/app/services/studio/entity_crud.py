@@ -7,9 +7,10 @@ import json
 from typing import Any
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from app.services.studio.person_receipts import claim_person_request
 
-from app.services.studio.asset_access import require_asset_scope
+from app.services.studio.asset_access import require_asset_scope, verify_actor_member
 from app.services.studio.project_access import require_project
 from sqlalchemy import case, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +18,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.contracts.asset_prompts import AssetPromptReference
 from app.api.utils import apply_keyword_filter, apply_order, paginate
+from app.schemas.studio.cast import ActorCopyFields
+from app.schemas.studio.profile_images import ReviewedProfileImage
 from app.models.studio import Actor, Character, Chapter, Project, PromptTemplate
 from app.services.common import entity_already_exists, entity_not_found
 from app.services.studio.entity_images import require_image_writable
@@ -70,6 +73,11 @@ async def _filter_project_sources(db, rows: list[dict[str, Any]]) -> None:
                 row["source_character_id"] = None
 
 
+def direct_import_filter(source_id: str):
+    """只按库演员直接导入关系识别副本，目标项目由调用方限定。"""
+    return (Actor.origin == "library") & (Actor.source_kind == "actor") & (Actor.source_id == source_id)
+
+
 async def list_entities_paginated(
     db: AsyncSession,
     *,
@@ -83,6 +91,7 @@ async def list_entities_paginated(
     page_size: int,
     project_id: str | None = None,
     exact_name: str | None = None,
+    imported_actor_id: str | None = None,
     source: list[str] | None = None,
     has_cover: bool | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
@@ -91,6 +100,12 @@ async def list_entities_paginated(
     await require_asset_scope(db, project_id, "read")
     stmt = select(spec.model)
     stmt = stmt.where(spec.model.project_id == project_id)
+    if imported_actor_id is not None:
+        if entity_type_norm != "actor" or not project_id:
+            raise HTTPException(422, "查询直接导入副本需要指定项目和演员")
+        if not await db.scalar(select(Actor.id).where(Actor.id == imported_actor_id, Actor.project_id.is_(None))):
+            raise HTTPException(404, "请选择资产库中的对应资源")
+        stmt = stmt.where(direct_import_filter(imported_actor_id))
     if exact_name is not None:
         stmt = stmt.where(spec.model.name == exact_name.strip())
     stmt = apply_keyword_filter(stmt, q=q, fields=[spec.model.name, spec.model.description])
@@ -177,6 +192,9 @@ async def create_entity(
     *,
     entity_type: str,
     body: dict[str, Any],
+    derived_from: str | None = None,
+    derived_fields: ActorCopyFields | None = None,
+    derived_images: list[ReviewedProfileImage] | None = None,
 ) -> dict[str, Any]:
     entity_type_norm = normalize_entity_type(entity_type)
     spec = entity_spec(entity_type_norm)
@@ -206,11 +224,28 @@ async def create_entity(
             await require_project(db, link_project_id, "create", lock=True)
         else:
             await require_asset_scope(db, link_project_id, "create")
+        request = parsed.model_dump(mode="json")
+        if derived_from is not None:
+            await require_asset_scope(db, link_project_id, "read")
+            request["derived_from_id"] = derived_from
+            if derived_fields is not None:
+                request["expected_actor_fields"] = derived_fields.model_dump(exclude_unset=True, mode="json")
+            if derived_images:
+                request["expected_profile_images"] = [row.model_dump(mode="json") for row in derived_images]
         _, replay = await claim_person_request(
-            db, f"{entity_type_norm}:{data['id']}", "create", parsed.model_dump(mode="json"),
+            db, f"{entity_type_norm}:{data['id']}", "create", request,
         )
         if replay:
             return await get_entity(db, entity_type=entity_type_norm, entity_id=data["id"])
+    if derived_from is not None:
+        source = await db.get(Actor, derived_from, with_for_update=True, populate_existing=True)
+        if source is None or source.id != derived_from or source.project_id != link_project_id:
+            raise HTTPException(404, "当前范围内找不到来源演员")
+        if derived_fields is not None and any(
+            getattr(source, key) != value for key, value in derived_fields.model_dump(exclude_unset=True).items()
+        ):
+            raise HTTPException(409, "演员资料已变化，请重新核对")
+        data["derived_from_id"] = source.id
     if entity_type_norm == "character":
         # 建档身份由客户端分配。在项目锁内核对原始请求，重试只读当前资料，绝不重设选角。
         if adopt_reference is not None:
@@ -254,7 +289,10 @@ async def create_entity(
     await flush_resource(db)
     await db.refresh(obj)
 
-    if entity_type_norm in {"actor", "scene", "prop", "costume"}:
+    if derived_from and derived_images:
+        from app.services.studio.image_sources import derive_actor_images
+        await derive_actor_images(db, spec, source, obj, derived_images)
+    elif entity_type_norm in {"actor", "scene", "prop", "costume"}:
         count = int(getattr(obj, "view_count", 1) or 1)
         angles = list(DEFAULT_VIEW_ANGLES[: min(max(count, 0), len(DEFAULT_VIEW_ANGLES))])
         for angle in angles:
@@ -278,6 +316,11 @@ async def create_entity(
         await adopt_reference_main(db, entity_type=entity_type_norm, entity_id=obj.id, reference=adopt_reference)
         return await get_entity(db, entity_type=entity_type_norm, entity_id=obj.id)
 
+    if derived_from is not None:
+        await verify_actor_member(db)
+        await require_asset_scope(db, link_project_id, "create")
+    if entity_type_norm == "actor" and (obj.project_id or derived_from is not None):
+        return await get_entity(db, entity_type=entity_type_norm, entity_id=obj.id)
     if entity_type_norm in {"actor", "character"}:
         read_model = spec.read_model
         payload = read_model.model_validate(obj).model_dump()
@@ -311,6 +354,18 @@ async def get_entity(
         result = read_model.model_validate(obj).model_copy(update={"thumbnail": thumbnail}).model_dump()
     else:
         result = _asset_read_payload(obj, thumbnail)
+    if entity_type_norm == "actor":
+        result["can_derive_actor"] = (
+            await allows_project(db, obj.project_id, "create") if obj.project_id
+            else db.access.principal.membership.is_tenant_admin
+        )
+        if obj.derived_from_id:
+            source = await db.get(Actor, obj.derived_from_id)
+            if source and source.id == obj.derived_from_id and source.project_id == obj.project_id:
+                result.update(derived_from_id=source.id, derived_from_name=source.name)
+    if entity_type_norm == "actor" and obj.project_id:
+        result["can_update_actor"] = await allows_project(db, obj.project_id, "update")
+        result["can_publish_actor"] = db.access.principal.membership.is_tenant_admin and result["can_update_actor"]
     await _filter_project_sources(db, [result])
     return result
 
@@ -330,7 +385,11 @@ async def update_entity(
         raise HTTPException(status_code=404, detail=entity_not_found(spec.model.__name__))
 
     await require_asset_scope(db, obj.project_id, "update")
-    update_data = spec.update_model.model_validate(body).model_dump(exclude_unset=True)
+    # 路由的联合类型可能接受另一类别的字段，仍需按实际资源校验。
+    try:
+        update_data = spec.update_model.model_validate(body).model_dump(exclude_unset=True)
+    except ValidationError as exc:
+        raise HTTPException(422, "更新字段不符合当前资源类别") from exc
     # 原值只用于并发核对，不计入图片来源对象的可编辑字段。
     expected = update_data.pop("expected_settings", {}) if person else {}
     original = update_data.pop("expected_references", None)
@@ -374,6 +433,8 @@ async def update_entity(
     await flush_resource(db)
     await db.refresh(obj)
 
+    if entity_type_norm == "actor":
+        return await get_entity(db, entity_type=entity_type_norm, entity_id=obj.id)
     if entity_type_norm in {"actor", "character"}:
         read_model = spec.read_model
         payload = read_model.model_validate(obj).model_dump()
@@ -404,6 +465,11 @@ async def delete_entity(
         from app.services.studio.resource_references import require_no_saved_references
         await require_no_saved_references(db, {"source_kind": entity_type, "source_id": obj.id}, label=f"来源对象「{obj.name}」")
     if obj.project_id is None:
+        if entity_type == "actor":
+            # 仅在库演员确认删除的事务内断开导入关系，保留项目档案的导入标记。
+            await db.execute(update(Actor).where(
+                Actor.project_id.is_not(None), direct_import_filter(obj.id),
+            ).values(source_id=None))
         # 删除独立副本后，原项目对象可再次明确入库。
         for kind in (("actor", "character") if entity_type == "actor" else (entity_type,)):
             model = entity_spec(kind).model

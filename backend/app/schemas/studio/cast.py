@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 
-from typing import Self
+from typing import Literal, Self
+from uuid import UUID
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.studio.cast_images import ActorViewAngle
 from app.schemas.studio.asset_fields import ActorFields
+from app.schemas.studio.profile_images import ReviewedProfileImage
 
 from app.core.contracts.asset_prompts import AssetPromptReference
 
 from app.models.studio import ProjectStyle, ProjectVisualStyle
+
+
+class ActorCopyFields(ActorFields):
+    """只核对显式选择的档案项，风格来自演员本身。"""
+
+    tags: list[str] | None = None
+    visual_style: ProjectVisualStyle | None = None
+    style: ProjectStyle | None = None
 
 
 class ActorBase(BaseModel):
@@ -48,6 +59,19 @@ class ActorCreate(ActorFields, ActorBase):
         if self.chapter_id and not self.project_id:
             raise ValueError("project_id is required when chapter_id is set")
         return self
+
+
+class ActorDerive(ActorFields):
+    """只接受新演员的独立资料和核对过的归属，不接受选角、参考或任务。"""
+
+    id: str = Field(min_length=1, max_length=64)
+    name: str
+    project_id: str | None
+    expected_actor_fields: ActorCopyFields | None = Field(None, description="衍生时沿用的来源字段原值，手改及清空项不参与核对")
+    expected_profile_images: list[ReviewedProfileImage] = Field(default_factory=list, description="衍生时确认的同范围档案照及显示选择")
+    tags: list[str] = Field(default_factory=list)
+    style: ProjectStyle = ProjectStyle.real_people_city
+    visual_style: ProjectVisualStyle = ProjectVisualStyle.live_action
 
 
 class ActorUpdate(ActorFields):
@@ -200,3 +224,65 @@ class CastRemoval(BaseModel):
     default_actor: str | None
     blockers: list[str]
     review: str
+
+
+class ActorDisplayChoice(BaseModel):
+    """核对目标已有成员或本次追加的来源成员和即将替换的显示位置。"""
+
+    model_config = ConfigDict(extra="forbid")
+    position: Literal["primary", "view_default"]
+    appended: bool = Field(False, strict=True, description="选用本次追加的来源成员，确认后指向其新副本")
+    previous_id: int | None = Field(gt=0, strict=True)
+    id: int = Field(gt=0, strict=True)
+    file_id: str = Field(min_length=1, max_length=64)
+    view_angle: ActorViewAngle
+
+
+class ActorLibraryReceipt(BaseModel):
+    """仅首次追加成功返回来源成员到新增目标成员的编号映射，重放时映射为空。"""
+
+    request_id: str
+    target_id: str
+    appended_ids: dict[str, int]
+
+
+class ActorLibraryUpdate(BaseModel):
+    """逐项核对双方已保存的演员资料。最终非空值与明确清空的字段分开提交。"""
+
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    target_id: str = Field(min_length=1, max_length=64)
+    expected_source: ActorCopyFields
+    expected_target: ActorCopyFields
+    values: ActorCopyFields
+    clear: list[str] = Field(default_factory=list)
+    display_choices: list[ActorDisplayChoice] = Field(default_factory=list)
+    append_images: list[ReviewedProfileImage] = Field(default_factory=list)
+    retained_images: list[ReviewedProfileImage] | None = None
+
+    @model_validator(mode="after")
+    def _reviewed_fields(self) -> Self:
+        values = self.values.model_dump(exclude_unset=True)
+        keys = set(self.clear) | values.keys()
+        if bool(self.append_images) != (self.retained_images is not None):
+            raise ValueError("追加时请核对目标现有档案照")
+        if any(row.copy_primary is not None or row.copy_view_default is not None
+               for row in self.append_images + (self.retained_images or [])):
+            raise ValueError("追加不能指定默认图")
+        dependencies = {(row.id, row.file_id, row.view_angle) for row in self.append_images}
+        if any(row.appended and (row.id, row.file_id, row.view_angle) not in dependencies
+               for row in self.display_choices):
+            raise ValueError("请一起确认默认图所需的档案照")
+        positions = [None if row.position == "primary" else row.view_angle for row in self.display_choices]
+        if "UNKNOWN" in positions or len(set(positions)) != len(positions):
+            raise ValueError("请为主图和每个明确视角分别选择一张档案照")
+        if not (keys or self.append_images or self.display_choices) or len(keys) != len(self.clear) + len(values):
+            raise ValueError("请选择变化，清空项不能重复或同时赋值")
+        if keys != self.expected_source.model_fields_set or keys != self.expected_target.model_fields_set:
+            raise ValueError("请逐项核对双方原值")
+        for value in values.values():
+            if not value or isinstance(value, str) and not value.strip():
+                raise ValueError("请明确选择清空")
+            if isinstance(value, list) and any(not tag.strip() for tag in value):
+                raise ValueError("标签不能为空")
+        return self

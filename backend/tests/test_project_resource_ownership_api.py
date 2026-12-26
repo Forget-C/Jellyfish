@@ -4,6 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from tests.support.actor_photos import actor_photos
 from app.api.permissions import get_permission_policy
 from app.core.db import Base
 from app.core.identity import SingleUserIdentityProvider
@@ -12,7 +13,7 @@ from app.dependencies import get_db
 from app.main import app
 from tests.test_generation_canvas_check_reference_media import solid_png
 from app.core import storage
-from app.models.studio import CharacterImage, FileItem
+from app.models.studio import Actor, Character, CharacterImage, FileItem
 from app.models.llm import Model, Provider, ModelCategoryKey
 
 
@@ -38,7 +39,8 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
         await connection.run_sync(Base.metadata.create_all)
     policy = get_permission_policy()
     monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: policy)
-    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=policy).session
+    identities = SingleUserIdentityProvider()
+    sessions = TenantAccess(await identities.current(), engine, policy=policy, identity_provider=identities).session
     async with sessions() as session:
         session.add(Provider(id="test-provider", provider_key='openai', name="OpenAI", base_url="https://example.test/v1", api_key="test-key"))
         await session.flush()
@@ -124,9 +126,12 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
             assert removed_main.status_code == 200
             remaining = await client.get(f"/api/v1/studio/entities/{kind}/private-actor/images")
             assert next(item for item in remaining.json()["data"]["items"] if item["id"] == slot_id)["is_primary"] is True
+            payload = {"name": "入库副本"}
+            if kind == "actor":
+                payload["expected_profile_images"] = await actor_photos(client, "/api/v1/studio/entities/actor/private-actor")
             published = await client.post(
                 f"/api/v1/studio/entities/{kind}/private-actor/publish-to-library",
-                json={"name": "入库副本"},
+                json=payload,
             )
             assert published.status_code == 201, published.text
             copy = published.json()["data"]
@@ -195,9 +200,12 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
             assert "自定义模板标记" in draft_edit.json()["data"]["execution_prompt"]
             assert "图片专属背景" in draft_edit.json()["data"]["execution_prompt"]
             invalid_reference = await client.patch(f"/api/v1/studio/entities/{kind}/{copy['id']}", json={
+                **({"expected_references": []} if kind == "actor" else {}),
                 "references": [{**reference, "file_id": file_id, "source_id": "private-actor"}],
             })
-            assert invalid_reference.status_code == 403, invalid_reference.text
+            assert invalid_reference.status_code == (400 if kind == "actor" else 403), invalid_reference.text
+            if kind == "actor":
+                assert "不能使用其他项目的专属参考" in invalid_reference.text
             adopted = await client.post(f"/api/v1/studio/entities/{kind.upper()}/private-actor/adopt-reference-main", json={"reference": reference})
             assert adopted.status_code == 200, adopted.text
             assert adopted.json()["data"]["file_id"] != copied_file
@@ -305,10 +313,10 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 })
                 assert role.status_code == 201, role.text
                 missing = await client.post("/api/v1/studio/entities/character/role-a/publish-to-library", json={})
-                assert missing.status_code == 422, missing.text
+                assert missing.status_code == 409, missing.text
                 role_image = await client.post("/api/v1/studio/entities/character/role-a/images", json={"file_id": file_id})
                 assert role_image.status_code == 409, role_image.text
-                # 独立 SQLite 回归保留切换前已有成员的历史读取与入库覆盖。
+                # 独立 SQLite 回归保留切换前已有成员的历史读取与停写覆盖。
                 async with sessions() as session:
                     session.add(CharacterImage(character_id="role-a", file_id=file_id,
                                                is_primary=True, is_view_default=True))
@@ -325,10 +333,17 @@ async def test_project_created_resource_is_private_and_library_names_are_indepen
                 converted = await client.post("/api/v1/studio/entities/CHARACTER/role-a/publish-to-library", json={
                     "expected_profile_images": [{key: member[key] for key in ("id", "file_id", "view_angle", "is_primary", "is_view_default")}],
                 })
-                assert converted.status_code == 201, converted.text
-                actor_id = converted.json()["data"]["id"]
-                assert converted.json()["data"]["source_id"] == "role-a"
-                assert converted.json()["data"]["origin"] == "project"
+                assert converted.status_code == 409, converted.text
+                # 历史转化演员仍可独立维护，旧请求也不能找回或覆盖它。
+                actor_id = "legacy-actor"
+                async with sessions() as session:
+                    session.add(Actor(id=actor_id, name="历史演员", origin="project",
+                                      source_kind="character", source_id="role-a"))
+                    await session.flush()
+                    (await session.get(Character, "role-a")).library_copy_id = actor_id
+                    await session.commit()
+                replay = await client.post("/api/v1/studio/entities/character/role-a/publish-to-library", json={})
+                assert replay.status_code == 409, replay.text
                 rejected = await client.patch(f"/api/v1/studio/entities/actor/{actor_id}", json={"hair": "新发型"})
                 assert rejected.status_code == 403, rejected.text
                 public_upload = await client.post("/api/v1/studio/files/upload", files={

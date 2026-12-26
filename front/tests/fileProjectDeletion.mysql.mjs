@@ -1,3 +1,4 @@
+import { reviewedPhotos } from './actorPhotoReview.mjs'
 // 隔离环境和受控主体见 backend/tests/support/file_media_access.py。
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -56,8 +57,13 @@ try {
   await rename(grants + '.new', grants)
   const original = await upload('source', 'red')
   const source = await attach(a, original)
-  const library = await data(await admin.post(actors + '/' + source + '/publish-to-library', { data: { name: 'copy-' + run } }))
-  const copy = { ...original, id: (await data(await admin.get(actors + '/' + library.id + '/images'))).items[0].file_id }
+  const library = await data(await admin.post(actors + '/' + source + '/publish-to-library', { data: {
+    expected_profile_images: reviewedPhotos(await data(await admin.get(actors + '/' + source + '/images'))),
+    name: 'copy-' + run,
+  } }))
+  const copyId = (await data(await admin.get(actors + '/' + library.id + '/images'))).items[0].file_id
+  const copy = { ...await data(await member.get(files + '/' + copyId)), buffer: original.buffer }
+  assert.ok(!copy.name.includes(original.name))
   assert.notEqual(copy.id, original.id)
   const shared = await upload('shared', 'blue')
   await data(await admin.put(files + '/' + shared.id + '/projects/' + b + '?request_id=' + randomUUID()))

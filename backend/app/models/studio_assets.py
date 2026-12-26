@@ -212,6 +212,7 @@ class Actor(StructuredAssetMixin, Base, TimestampMixin):
     """
 
     __tablename__ = "actors"
+    derived_from_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tenant_id: Mapped[str] = mapped_column(String(64))
 
     @hybrid_property

@@ -4,6 +4,7 @@ from tests.test_project_cover_api import PNG
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from tests.support.actor_photos import actor_photos
 from app.api.permissions import get_permission_policy
 from app.core.identity import SingleUserIdentityProvider
 from app.core.tenant_access import TenantAccess
@@ -34,7 +35,8 @@ async def client_db(monkeypatch, image_storage):
         await connection.run_sync(Base.metadata.create_all)
     policy = get_permission_policy()
     monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: policy)
-    sessions = TenantAccess(await SingleUserIdentityProvider().current(), engine, policy=policy).session
+    identities = SingleUserIdentityProvider()
+    sessions = TenantAccess(await identities.current(), engine, policy=policy, identity_provider=identities).session
     from app.models.studio import Actor
     async with sessions() as db:
         db.add(Actor(id="converted", name="转化演员", origin="project", source_kind="character", source_id="role"))
@@ -170,6 +172,8 @@ async def test_import_and_publish_copy_only_images(client_db, kind, monkeypatch)
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}", json={"id": "source", "name": "来源", "supplementary_info": "不复制的设定"})).status_code == 201
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}/source/images", json={"file_id": file_id, "view_angle": "LEFT"})).status_code == 201
     body = {"id": "target", "name": "项目副本", "source_id": "source", "project_id": "p"}
+    if kind == "actor":
+        body["expected_profile_images"] = await actor_photos(client, "/api/v1/studio/entities/actor/source")
     response = await client.post(f"/api/v1/studio/entities/{kind}/image-source", json=body)
     if kind == "character":
         assert response.status_code == 409
@@ -203,32 +207,35 @@ async def test_import_and_publish_copy_only_images(client_db, kind, monkeypatch)
         assert (await client.patch(target, json={"name": "缺少原值"})).status_code == 422
         assert (await client.patch(target, json=rename)).status_code == 200
         assert (await client.patch(target, json=rename)).status_code == 409
-        assert (await client.patch(target, json={"style": "国漫", "expected_settings": {"style": None}})).status_code == 403
+        style = await client.patch(target, json={"style": "国漫", "expected_settings": {"style": None}})
+        assert style.status_code == (200 if kind == "actor" else 403), style.text
         assert (await client.get(target)).json()["data"]["name"] == "新项目名"
     publish = f"/api/v1/studio/entities/{kind}/target/publish-to-library"
     reviewed = {}
-    if kind == "character":
-        for payload in ({}, {"expected_profile_images": None}):
-            assert (await client.post(publish, json=payload)).status_code == 422
-        assert (await client.post(publish, json={"expected_profile_images": []})).status_code == 409
+    if kind in {"character", "actor"}:
         reviewed = {"expected_profile_images": [
             {k: image[k] for k in ("id", "file_id", "view_angle", "is_primary", "is_view_default")}
             for image in images
         ]}
-        for damaged in (b"short", bytes(len(PNG))):
-            async def corrupt(*, key):
+        if kind == "character":
+            for payload in ({}, {"expected_profile_images": None}, {"expected_profile_images": []}, reviewed):
+                assert (await client.post(publish, json=payload)).status_code == 409
+            assert not (await client.get(target)).json()["data"]["library_copy_id"]
+            assert (await client.get(target + "/images")).json()["data"]["items"] == images
+            return
+        for damaged, status in ((b"short", 409), (bytes(len(PNG)), 422)):
+            async def corrupt(*, key, max_bytes=None):
                 return damaged
             with monkeypatch.context() as patch:
                 patch.setattr(storage, "download_file", corrupt)
-                assert (await client.post(publish, json=reviewed)).status_code == 503
-            assert not (await client.get("/api/v1/studio/entities/character/target")).json()["data"]["library_copy_id"]
+                response = await client.post(publish, json=reviewed)
+                assert response.status_code == status, response.text
+            assert not (await client.get(target)).json()["data"]["library_copy_id"]
     published = await client.post(publish, json={"name": "转化副本", **reviewed})
     assert published.status_code == 201, published.text
     library = published.json()["data"]
     assert library["origin"] == "project" and library["description"] == ""
     assert library["source_kind"] == kind and library["source_id"] == "target"
-    if kind == "character":
-        assert library["source_character_id"] == "target"
     replay = await client.post(f"/api/v1/studio/entities/{kind}/target/publish-to-library", json={"name": "转化副本"})
     assert replay.status_code == 201 and replay.json()["data"]["id"] == library["id"]
     library_images = (await client.get(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images")).json()["data"]["items"]
@@ -236,7 +243,11 @@ async def test_import_and_publish_copy_only_images(client_db, kind, monkeypatch)
     assert (await client.get(f"/api/v1/studio/files/{library_images[0]['file_id']}/download")).content == PNG
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images", json={"file_id": images[0]["file_id"], "view_angle": "BACK"})).status_code == 403
     assert (await client.post(f"/api/v1/studio/entities/{source_kind}/{library['id']}/images", json={"file_id": library_images[0]["file_id"], "view_angle": "BACK"})).status_code == 201
-    assert (await client.patch(f"/api/v1/studio/entities/{kind}/target", json={"description": "禁止"} if kind == "character" else {"supplementary_info": "禁止"})).status_code == 403
+    if kind == "actor":
+        assert library["style"] is None
+        assert (await client.get(target)).json()["data"]["style"] == "国漫"
+    else:
+        assert (await client.patch(f"/api/v1/studio/entities/{kind}/target", json={"supplementary_info": "禁止"})).status_code == 403
     path = f"/api/v1/studio/entities/{source_kind}/{library['id']}"
     params = {}
     if source_kind == "actor":
@@ -317,6 +328,7 @@ async def test_copy_failure_rolls_back_and_retry_keeps_identity(client, monkeypa
         raise RuntimeError("isolated storage failure")
     monkeypatch.setattr(storage, "upload_file", unavailable)
     body = {"id": "copy", "name": "副本", "project_id": "copy-project", "source_id": "source"}
+    body["expected_profile_images"] = await actor_photos(client, "/api/v1/studio/entities/actor/source")
     with pytest.raises(RuntimeError, match="isolated storage failure"):
         await client.post("/api/v1/studio/entities/actor/image-source", json=body)
     assert (await client.get("/api/v1/studio/entities/actor/copy")).status_code == 404

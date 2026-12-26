@@ -3,8 +3,11 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ActorCreate } from '../models/ActorCreate';
+import type { ActorDerive } from '../models/ActorDerive';
+import type { ActorLibraryUpdate } from '../models/ActorLibraryUpdate';
 import type { ActorUpdate } from '../models/ActorUpdate';
 import type { AdoptReferenceMainRequest } from '../models/AdoptReferenceMainRequest';
+import type { ApiResponse_ActorLibraryReceipt_ } from '../models/ApiResponse_ActorLibraryReceipt_';
 import type { ApiResponse_ActorPhotoRemoval_ } from '../models/ApiResponse_ActorPhotoRemoval_';
 import type { ApiResponse_CastRemoval_ } from '../models/ApiResponse_CastRemoval_';
 import type { ApiResponse_CharacterImageRead_ } from '../models/ApiResponse_CharacterImageRead_';
@@ -32,6 +35,32 @@ import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioEntitiesService {
+    /**
+     * Derive Actor
+     * 在原演员所属范围新建演员，仅记录直接衍生出处。
+     * @returns ApiResponse_dict_str__Any__ Successful Response
+     * @throws ApiError
+     */
+    public static deriveActor({
+        entityId,
+        requestBody,
+    }: {
+        entityId: string,
+        requestBody: ActorDerive,
+    }): CancelablePromise<ApiResponse_dict_str__Any__> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/actor/{entity_id}/derive',
+            path: {
+                'entity_id': entityId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
     /**
      * Check Person Draft Access
      * 核实人物草稿目标范围的读写资格，返回项目实例标识。已有档案仍需单独重读。
@@ -218,6 +247,7 @@ export class StudioEntitiesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                409: `制作角色直接入库已停用或副本核对冲突`,
                 422: `Validation Error`,
             },
         });
@@ -252,6 +282,7 @@ export class StudioEntitiesService {
         projectId,
         q,
         exactName,
+        importedActorId,
         source,
         hasCover,
         style,
@@ -274,6 +305,10 @@ export class StudioEntitiesService {
          * 按数据库名称规则匹配同名对象
          */
         exactName?: (string | null),
+        /**
+         * 仅查询项目从指定库演员直接导入的副本
+         */
+        importedActorId?: (string | null),
         /**
          * 卡片来源，多个值取并集
          */
@@ -305,6 +340,7 @@ export class StudioEntitiesService {
                 'project_id': projectId,
                 'q': q,
                 'exact_name': exactName,
+                'imported_actor_id': importedActorId,
                 'source': source,
                 'has_cover': hasCover,
                 'style': style,
@@ -611,6 +647,32 @@ export class StudioEntitiesService {
                 'entity_id': entityId,
                 'image_id': imageId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Update Actor Library Copy
+     * 按双方核对过的演员字段及所选追加照片更新直接入库或导入关系中的另一端，返回提交及目标标识。
+     * @returns ApiResponse_ActorLibraryReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static updateActorLibraryCopy({
+        entityId,
+        requestBody,
+    }: {
+        entityId: string,
+        requestBody: ActorLibraryUpdate,
+    }): CancelablePromise<ApiResponse_ActorLibraryReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/actor/{entity_id}/update-library-copy',
+            path: {
+                'entity_id': entityId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

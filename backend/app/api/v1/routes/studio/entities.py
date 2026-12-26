@@ -15,8 +15,9 @@ from app.schemas.studio.entity_existence import (
     EntityNameExistenceCheckRequest,
     EntityNameExistenceCheckResponse,
 )
+from app.schemas.studio.cast import ActorCopyFields, ActorLibraryReceipt, ActorLibraryUpdate
 from app.schemas.studio.cast_images import ActorPhotoRemoval
-from app.schemas.studio.cast import ActorCreate, ActorUpdate, CastRemoval, CharacterCreate, CharacterUpdate
+from app.schemas.studio.cast import ActorCreate, ActorDerive, ActorUpdate, CastRemoval, CharacterCreate, CharacterUpdate
 from app.schemas.studio.profile_images import ProfileImageChoice, ReviewedProfileImage
 from app.schemas.studio.assets import CharacterImageRead
 from app.schemas.studio.image_sources import ImageSourceRequest
@@ -29,6 +30,19 @@ from app.services.studio.entities import StudioEntitiesService
 from app.core.contracts.asset_prompts import AssetPromptReference
 
 router = APIRouter()
+
+
+@router.post("/actor/{entity_id}/derive", operation_id="derive_actor", status_code=201)
+async def derive_actor(
+    entity_id: str, body: ActorDerive, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[dict[str, Any]]:
+    """在原演员所属范围新建演员，仅记录直接衍生出处。"""
+    from app.services.studio.entity_crud import create_entity
+    return created_response(await create_entity(
+        db, entity_type="actor", body=body.model_dump(exclude={"expected_profile_images", "expected_actor_fields"}),
+        derived_fields=body.expected_actor_fields,
+        derived_from=entity_id, derived_images=body.expected_profile_images,
+    ))
 
 
 @router.get("/drafts/access", operation_id="check_person_draft_access")
@@ -99,10 +113,14 @@ async def create_image_source_entity(
 
 
 class LibraryCopyRequest(BaseModel):
-    """独立入库时可指定副本名称，角色预览后提交已核对的档案照。"""
+    """独立入库时可指定副本名称，演员预览后提交已核对的档案照。"""
 
+    request_id: UUID | None = Field(None, description="演员入库重试沿用同一标识，删除后主动重新入库需换新标识。")
+    expected_actor_fields: ActorCopyFields | None = Field(
+        None, description="提交项目演员已选外貌、标签和自身风格的保存原值。"
+    )
     expected_profile_images: list[ReviewedProfileImage] | None = Field(
-        None, description="角色首次转为库演员时必传已核对的全部档案照。找回已有副本可省略。"
+        None, description="新建演员副本须提交核对过的外貌或档案照。找回已有副本可省略。"
     )
 
     name: str | None = Field(None, min_length=1, max_length=255)
@@ -127,6 +145,7 @@ async def adopt_entity_reference_main(
 
 
 @router.post("/{entity_type}/{entity_id}/publish-to-library", response_model=ApiResponse[dict[str, Any]],
+             responses={409: {"model": ApiResponse[None], "description": "制作角色直接入库已停用或副本核对冲突"}},
              status_code=status.HTTP_201_CREATED, summary="将项目对象独立复制到资产库")
 async def publish_entity_to_library(
     entity_type: str, entity_id: str, body: LibraryCopyRequest,
@@ -134,8 +153,8 @@ async def publish_entity_to_library(
 ) -> ApiResponse[dict[str, Any]]:
     from app.services.studio.library_copies import publish_to_library
     payload = await publish_to_library(
-        db, entity_type=entity_type, entity_id=entity_id, name=body.name,
-        expected_profile_images=body.expected_profile_images,
+        db, entity_type=entity_type, entity_id=entity_id, name=body.name, request_id=body.request_id,
+        expected_profile_images=body.expected_profile_images, expected_actor_fields=body.expected_actor_fields,
     )
     return created_response(payload)
 
@@ -168,6 +187,7 @@ async def list_entities(
     project_id: str | None = Query(None, description="所属项目；不传时仅查询共享资产"),
     q: str | None = Query(None, description="关键字，过滤 name/description"),
     exact_name: str | None = Query(None, description="按数据库名称规则匹配同名对象"),
+    imported_actor_id: str | None = Query(None, description="仅查询项目从指定库演员直接导入的副本"),
     source: list[Literal["created", "library", "upload", "project", "role_conversion"]] | None = Query(
         None, description="卡片来源，多个值取并集",
     ),
@@ -185,6 +205,7 @@ async def list_entities(
         project_id=project_id,
         q=q,
         exact_name=exact_name,
+        imported_actor_id=imported_actor_id,
         source=source,
         has_cover=has_cover,
         style=style,
@@ -347,3 +368,12 @@ async def delete_entity_image(
     service = StudioEntitiesService(db)
     await service.delete_entity_image(entity_type=entity_type, entity_id=entity_id, image_id=image_id, review=review)
     return empty_response()
+
+
+@router.post("/actor/{entity_id}/update-library-copy", operation_id="update_actor_library_copy")
+async def update_actor_library_copy(
+    entity_id: str, body: ActorLibraryUpdate, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[ActorLibraryReceipt]:
+    """按双方核对过的演员字段及所选追加照片更新直接入库或导入关系中的另一端，返回提交及目标标识。"""
+    from app.services.studio import library_copies
+    return success_response(await library_copies.update_actor_library_copy(db, entity_id, body))
