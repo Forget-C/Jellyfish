@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useUiText } from '../../../../uiText'
 import { StudioFilesService, type FileRead } from '../../../../services/generated'
 
 /** 资料库与已采用参考分开；列表返回时保留期间上传的文件。 */
@@ -21,4 +22,31 @@ export function useExperimentLibrary(kind: 'image' | 'video') {
     setFiles(current => [file, ...current.filter(item => item.id !== file.id)])
   }, [])
   return { files, libraryState, loadLibrary, onUploaded }
+}
+
+/** 资料库仅加载第一页。按原身份核实回填中未列出的素材，保留不可用槽位供移除。 */
+export function useReferenceName(files: FileRead[], ids: string[]) {
+  const uiText = useUiText()
+  const [details, setDetails] = useState(new Map<string, string | null>())
+  useEffect(() => {
+    const requests = [...new Set(ids)].filter(id => !files.some(file => file.id === id))
+      .map(fileId => {
+        const request = StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId })
+        void request.then(({ data }) => {
+          if (!request.isCancelled) {
+            const name = data?.id === fileId && !data.deleted ? data.name : null
+            setDetails(current => new Map(current).set(fileId, name))
+          }
+        }).catch(() => {
+          if (!request.isCancelled) setDetails(current => new Map(current).set(fileId, null))
+        })
+        return request
+      })
+    return () => requests.forEach(request => request.cancel())
+  }, [files, ids])
+  return (id: string) => {
+    const file = files.find(item => item.id === id)
+    if (file) return file.deleted ? uiText("文件不可用") : file.name
+    return details.has(id) ? details.get(id) ?? uiText("文件不可用") : id
+  }
 }

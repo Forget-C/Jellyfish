@@ -17,6 +17,7 @@ const sessions = ['image-a', 'image-b'].map((id, index) => ({ id, lab_type: 'ima
 const longName = '参考图片 5 '.repeat(12).trim()
 const files = Array.from({ length: 6 }, (_, index) => ({ id: `file-${index + 1}`, name: index === 4 ? longName : `参考图片 ${index + 1}`, type: 'image' }))
 const submissions = []
+const history = []
 const deletions = []
 let failLibrary = true
 let failUpload = false
@@ -53,6 +54,8 @@ try {
       files.push(file)
       return respond(file)
     }
+    if (url.pathname.endsWith('/files/older-image')) return respond({ id: 'older-image', name: '较早的参考图', type: 'image' })
+    if (url.pathname.endsWith('/files/deleted-image')) return respond({ id: 'deleted-image', name: '已删图片', type: 'image', deleted: true })
     if (url.pathname.endsWith('/files')) {
       if (failLibrary) return route.fulfill({ status: 503, json: { detail: '资料库不可用' } })
       const snapshot = structuredClone(files)
@@ -70,7 +73,7 @@ try {
       const taskId = `task-${submissions.length}`
       return respond(mediaTurnReceipt(route, { task_id: taskId, messages: [{ id: taskId, session_id: run[1], role: 'task', content: '已完成', sequence: 1, task_id: taskId, status: 'succeeded', created_at: timestamp, updated_at: timestamp }] }))
     }
-    if (/\/chat\/sessions\/image\/[^/]+\/snapshot$/.test(url.pathname)) return respond(boundTrialSnapshot(url, []))
+    if (/\/chat\/sessions\/image\/[^/]+\/snapshot$/.test(url.pathname)) return respond(boundTrialSnapshot(url, history))
     if (url.pathname.endsWith('/film/tasks')) return respond({ items: [], next_cursor: null })
     return respond([])
   })
@@ -286,6 +289,20 @@ try {
   await panel.getByRole('tab', { name: '资料库', exact: true }).click()
   assert.equal(await concurrentUpload.isChecked(), false)
   assert.deepEqual(deletions, [])
+  // Files outside the first library page must be distinguished from deleted references.
+  history.push({
+    id: 'historical-input', session_id: 'image-a', role: 'user', sequence: 1, content: '复用参考图',
+    created_at: timestamp, updated_at: timestamp,
+    payload: { input_snapshot: { version: 1, prompt: '复用参考图', model_id: 'model-1', media: {
+      references: [{ file_id: 'older-image', media_kind: 'image', ordinal: 0 }, { file_id: 'deleted-image', media_kind: 'image', ordinal: 1 }],
+    } } },
+  })
+  await page.goto(origin + '/lab?session=image-a')
+  await page.getByRole('button', { name: '回填到输入框', exact: true }).click()
+  await openLabAddition(page, '添加参考图')
+  await panel.getByText('较早的参考图', { exact: true }).waitFor()
+  await panel.getByText('文件不可用', { exact: true }).waitFor()
+  assert.equal(submissions.length, 2)
   console.log(`Image reference browser checks passed. Evidence: ${output}`)
 } catch (error) {
   await page?.screenshot({ path: join(output, 'failure.png'), animations: 'disabled' })
