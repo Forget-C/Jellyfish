@@ -101,6 +101,17 @@ def response_usage(response, request):
     )
 
 
+def _finish_reason(response):
+    if isinstance(response, str):
+        return response
+    if len(response.choices) != 1:
+        return "invalid_response"
+    choice = response.choices[0]
+    if choice.tool_calls:
+        return "tool_calls"
+    return choice.finish_reason or "incomplete"
+
+
 async def settle_model(access, task_id, ref, response):
     """在 Worker 循环重读原调用，只有该调用可结算本次响应。"""
     async with access.session() as db, db.begin():
@@ -109,13 +120,18 @@ async def settle_model(access, task_id, ref, response):
         ledger = CallLedger(ExecutionBudget(_LAYERS.validate_python(state["layers"])),
                             _CALLS.validate_python(state["calls"]))
         active = task.worker_instance_id == ref.owner and task.status == "running" and not task.cancel_requested_at
+        reason = _finish_reason(response)
         if isinstance(response, str):
             result = record_call(ledger, ref, response)
         else:
             usage = response_usage(response, state["requests"][ref.call_id])
-            result = record_call(ledger, ref, "success" if active else "late", usage=usage)
+            event = {"stop": "success", "refusal": "rejected", "content_filter": "rejected",
+                     "tool_calls": "success", "rate_limited": "rate_limited"}.get(reason, "failed")
+            result = record_call(ledger, ref, event if active else "late", usage=usage)
         if result.reason in ("conflict", "unmatched"):
             raise ProviderDataError(result.reason)
+        state["requests"][ref.call_id]["finish_reason"] = reason
         save_ledger(task, result.ledger)
     if not active:
         raise ProviderDataError("claim_expired")
+    return reason

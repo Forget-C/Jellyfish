@@ -8,6 +8,7 @@ from app.agent_execution import ExecutionContext, ExecutionDecision, ExecutionFe
 from app.core.identity import Principal
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.task import Task
+from app.schemas.skills.script_processing import ScriptSimplificationResult
 from app.services.directing.task_budget import OUTPUT_LIMIT
 from app.services.llm.execution_ledger import OUTPUT_KEYS, reserve_model
 
@@ -74,14 +75,35 @@ def simplification_reservation(params, capability, worker_id):
     return reserve
 
 
+def validate_simplification(response):
+    """在框架尝试备用发送前保留已收稿件的错误原因。"""
+    from app.services.llm.task_dispatch import DispatchDenied
+    try:
+        raw = json.loads(response.choices[0].text)
+        if isinstance(raw, dict):
+            raw.setdefault("simplified_script_text", "")
+            raw.setdefault("simplification_summary", "")
+        draft = ScriptSimplificationResult.model_validate(raw)
+    except ValueError as error:
+        raise DispatchDenied("invalid_simplification", "精简稿结构无效，请核对模型输出格式后重试") from error
+    _check_fields(draft.model_dump())
+
+
+def _check_fields(result):
+    from app.services.llm.task_dispatch import DispatchDenied
+    if not result["simplified_script_text"].strip():
+        raise DispatchDenied("empty_simplification", "精简正文为空，请核对原文后重新提交")
+    if not result["simplification_summary"].strip():
+        raise DispatchDenied("missing_simplification_summary", "缺少精简说明，请核对模型输出后重新提交")
+
+
 def deliver_simplification(result, worker_id):
     """交付只核验已有稿和领取权，额度耗尽也不另发结束请求。"""
     async def deliver(db, task):
         accepted = simplification_admission(task, db.access.principal)
         if accepted.context.claim_id != worker_id:
             raise ProviderDataError("claim_expired")
-        if not all(result[key].strip() for key in ("simplified_script_text", "simplification_summary")):
-            raise ProviderDataError("incomplete_simplification")
+        _check_fields(result)
         decision = verify(accepted, ExecutionFeedback(verified=accepted.scope, deliverable=accepted.scope))
         if not decision.outcome or not decision.outcome.goal_met:
             raise ProviderDataError(decision.reason)

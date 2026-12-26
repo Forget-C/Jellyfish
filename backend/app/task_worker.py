@@ -91,7 +91,9 @@ from app.services.llm.task_dispatch import DispatchDenied, text_dispatch, verify
 from app.services.llm.task_execution import freeze_model_execution, ChapterModelChanged, resolve_chapter_model, frozen_model_basis, resolve_task_model_execution, runtime_text_parameters
 from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
 from app.services.chapters.source_execution import chapter_entry, source_admission
-from app.services.chapters.simplification import deliver_simplification, simplification_admission, simplification_reservation
+from app.services.chapters.simplification import (
+    deliver_simplification, simplification_admission, simplification_reservation, validate_simplification,
+)
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.appearance_receipts import archive_basis
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages
@@ -823,7 +825,10 @@ class TaskWorker:
             reserve = (simplification_reservation(params, declaration, self.worker_id)
                        if operation is SCRIPT_SIMPLIFICATION else None)
             llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results,
-                                       authorize=text_dispatch(self, task, basis, cfg, budget, reserve=reserve), **params)
+                                       authorize=text_dispatch(
+                                           self, task, basis, cfg, budget, reserve=reserve,
+                                           validate=validate_simplification if reserve else None,
+                                       ), **params)
             if budget:
                 budget.provider, budget.model = cfg.provider_key, model_name
                 budget.configure_output(params, capability)

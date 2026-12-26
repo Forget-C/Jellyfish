@@ -74,7 +74,7 @@ class OpenAIConnection:
         finally:
             await response.aclose()
         if response.is_error:
-            await receipt("failed")
+            await receipt("rate_limited" if response.status_code == 429 else "failed")
         elif not response.is_success:
             await receipt("sent")
         return response
@@ -186,5 +186,5 @@ def _choice(choice: dict[str, Any], *, streaming: bool) -> ProviderChatEvent:
         choice=choice.get("index", 0),
         text=message.get("content") or "",
         tool_calls=message.get("tool_calls") or [],
-        finish_reason=choice.get("finish_reason"),
+        finish_reason="refusal" if message.get("refusal") else choice.get("finish_reason"),
     )
