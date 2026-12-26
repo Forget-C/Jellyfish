@@ -1393,6 +1393,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     const downstream = await received(12)
     assert.equal(downstream.decisions[item], accepted)
     assert.doesNotMatch(JSON.stringify(downstream), /暖色反光|提前露灯/)
+    assert.deepEqual((await send(controls)).media_calls, [])
     console.log('guidance', task, final.id, (await send(active)).revision, downstream.decisions)
     return
   }
