@@ -1,5 +1,6 @@
 import { useLossWarning, usePlanDraft, type DirectionEntry, type DirectionInput } from './planDraft'
 import type { AutomaticReading } from './ReferenceReader'
+import { ShootingSound } from './ShootingSound'
 import { ShootingArt } from './ShootingArt'
 import { ShootingDirection } from './ShootingDirection'
 import { ShootingObjects } from './ShootingObjects'
@@ -120,7 +121,8 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   }
   const [objectRisk, setObjectRisk] = useState(false)
   const [artRisk, setArtRisk] = useState(false)
-  const risk = artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
+  const [soundRisk, setSoundRisk] = useState(false)
+  const risk = soundRisk || artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
   useLossWarning(risk)
   const leave = (next: () => void) => {
     if (busy || (risk && !window.confirm(t('方案尚未保存，放弃修改？')))) return
@@ -190,6 +192,9 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
     {ready && script && <ShootingArt draftKey={key && key + 'art-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setArtRisk} />}
+    {ready && script && <ShootingSound draftKey={key && key + 'sound-suggestions'} start={startDirection}
+      changed={changed} scenes={script.scenes} order={shootingOrder} plan={plan}
+      busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setSoundRisk} />}
     {ready && script && <ShootingObjects draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
       chapterId={chapter.id} basisVersion={chapter.basis_version}
       script={script} plan={plan} writable={ownership.writable} busy={busy || reviewing || !ownership.writable} add={addObject} arrange={arrange} decide={decide} saveLook={saveLook} saveDesign={saveDesign} />}

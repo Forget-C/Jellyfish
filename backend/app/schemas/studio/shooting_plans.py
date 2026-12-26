@@ -24,9 +24,24 @@ class ArtDecision(BaseModel):
     text: str = Field(min_length=1)
 
 
-class PlanDirection(BaseModel):
-    """方案采用的整体阐述、局部导演决定和按场次定位的美术文字。"""
+class SoundDecision(BaseModel):
+    """条目编号唯一引用剧本中的台词、说话人和顺序。计划不改剧情认知或实际结果。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    layers: str = Field(min_length=1)
+    delivery: str = ""
+    coverage: str = ""
+    audience: str = ""
+    audible: str = ""
+    heard: str = ""
+    understood: str = ""
+    believed: str = ""
+    implementation: str = ""
+
+
+class PlanDirection(BaseModel):
+    """方案采用的整体阐述、局部导演决定、场次美术与条目声音。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    sound: dict[str, SoundDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     art: dict[str, ArtDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shared: list[SharedDirection] = Field(default_factory=list, exclude_if=lambda value: not value)
     reasons: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict, exclude_if=lambda value: not value)

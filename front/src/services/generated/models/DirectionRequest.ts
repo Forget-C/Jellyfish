@@ -4,7 +4,11 @@
 /* eslint-disable */
 export type DirectionRequest = {
     /**
-     * 美术任务传项目场所编号或空串表示仅用文字，省略为导演任务
+     * 仅为指定剧本条目生成声音候选
+     */
+    sound?: boolean;
+    /**
+     * 美术任务传项目场所编号或空串表示仅用文字，
      */
     art_place?: (string | null);
     /**

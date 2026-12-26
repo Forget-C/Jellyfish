@@ -7,6 +7,7 @@ from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.schemas.studio.shooting_plans import SoundDecision
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
 
@@ -16,6 +17,7 @@ class DirectionScope(BaseModel):
     target: str
     suggestion: str = Field(default='', max_length=2000)
     redo: bool = False
+    sound: bool = Field(False, exclude_if=lambda value: not value)
     art: dict | None = Field(None, exclude_if=lambda value: value is None)
     scenes: list[dict]
     requirements: dict
@@ -28,6 +30,7 @@ class DirectionResult(BaseModel):
     model_config = ConfigDict(extra='forbid')
     target: str
     status: Literal['candidate', 'blocked', 'unnecessary']
+    sound: SoundDecision | None = Field(None, exclude_if=lambda value: value is None)
     alternatives: list[str] = Field(default_factory=list)
     excerpt: str = Field(pattern=r'\S')
     text: str = Field(pattern=r'\S')
@@ -41,9 +44,9 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
         llm.tool()
         return scope.model_dump_json()
 
-    name = 'plan-art' if scope.art else 'plan-direction'
+    name = 'plan-sound' if scope.sound else 'plan-art' if scope.art else 'plan-direction'
     skill = skill_catalog(Path(__file__).with_name('skills'))[name]
-    subject = '美术与环境' if scope.art else '导演'
+    subject = '声音' if scope.sound else '美术与环境' if scope.art else '导演'
     messages = [SystemMessage(content=skill.instructions()), HumanMessage(content=f'请完成本次{subject}决定。')]
     tools = [convert_to_openai_tool(read_direction_scope)]
     request = llm.invoke(messages, tools=tools)
@@ -60,6 +63,10 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
     except ValidationError as exc:
         raise DirectingOutputError(f'{subject}决定格式不完整') from exc
     options = [result.text.strip(), *(text.strip() for text in result.alternatives)]
+    if (scope.sound and result.status == 'candidate') != (result.sound is not None):
+        raise DirectingOutputError('声音候选与本次授权不符')
+    if scope.sound and (result.alternatives or (result.sound and result.text != result.sound.layers)):
+        raise DirectingOutputError('仅可提交一份一致的声音决定')
     if scope.art and result.alternatives:
         raise DirectingOutputError('本次仅允许一份本场美术决定')
     if '' in options or len(set(options)) != len(options) or (result.alternatives and result.status != 'candidate'):

@@ -165,6 +165,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         if body.requirements and not (targets | {""}).issuperset(body.requirements.timings):
             raise HTTPException(422, "时长要求须属于本方案的场次或剧情条目")
         if direction:
+            if not set(direction.get("sound", {})).issubset(
+                    item["id"] for scene in plan.structured_script["scenes"] for item in scene["items"]):
+                raise HTTPException(422, "声音决定须属于本方案的剧本条目")
             art = direction.get("art", {})
             if not set(art).issubset(scene["id"] for scene in plan.structured_script["scenes"]):
                 raise HTTPException(422, "美术决定须属于本方案场次")
