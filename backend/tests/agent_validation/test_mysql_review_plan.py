@@ -52,9 +52,12 @@ async def competition(url, sample, diagnosis):
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
     from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
-    from app.core.identity import Principal
+    from app.core.identity import SingleUserIdentityProvider
+    from app.core.permissions import SingleUserPermissionPolicy
     from app.core.tenant_access import TenantAccess
+    from app.models.studio import Chapter
     from app.models.task import Task
+    from app.services.chapters.analysis import basis
     from app.services.chapters.source_execution import freeze_source
     from app.services.directing.task_budget import BudgetExceeded, ChapterBudget
     from app.services.task_service import TaskService
@@ -63,9 +66,9 @@ async def competition(url, sample, diagnosis):
     try:
         async with async_sessionmaker(engine)() as db:
             template = await db.get(Task, sample)
-        principal = Principal(user=dict(user_id=template.initiator_user_id, display_name="作者"),
-                              membership=dict(tenant_id=template.tenant_id, is_tenant_admin=False))
-        access = TenantAccess(principal, engine)
+        principal = await SingleUserIdentityProvider().resolve(
+            user_id=template.initiator_user_id, tenant_id=template.tenant_id)
+        access = TenantAccess(principal, engine, policy=SingleUserPermissionPolicy())
         limits = template.input_snapshot["source_limits"]
         limits["operation"]["requests"] = 8
         budgets = {}
@@ -74,11 +77,13 @@ async def competition(url, sample, diagnosis):
             "requests": 1, "stages": template.storyboard_interaction["budget_usage"]["stages"],
         })
         async with access.sessions().begin() as db:
+            # 样本任务已交付。后续并行载体都从当前章节重新冻结依据。
+            current = basis(await db.get(Chapter, template.target_id)).model_dump(mode='json')
             for name in ids:
                 row = Task(id=ids[name], kind=template.kind, project_id=template.project_id, status="running",
                            initiator_user_id=template.initiator_user_id, target_id=template.target_id,
                            target_type=template.target_type, worker_instance_id=name,
-                           input_snapshot=dict(template.input_snapshot, operation_root=ids["A"]),
+                           input_snapshot=dict(template.input_snapshot, agent_input=current, operation_root=ids["A"]),
                            storyboard_interaction=initial if name == "A" else {})
                 freeze_source(row, principal)
                 db.add(row)

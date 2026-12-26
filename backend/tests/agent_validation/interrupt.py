@@ -212,6 +212,27 @@ if __name__ == '__main__':
                 os._exit(81)
 
         sys.setprofile(stop_before_validation)
+    elif sys.argv[1] in ('before-tool', 'withdraw-tool'):
+        from app.services.task_service import TaskService
+
+        def pause_candidate(frame, event, _value):
+            if (event == 'call' and frame.f_code is TaskService.record_chapter_request.__code__
+                    and frame.f_locals['budget'].tool_value == 'candidate'):
+                sys.setprofile(None)
+                os.kill(os.getpid(), signal.SIGSTOP)
+
+        sys.setprofile(pause_candidate)
+        if sys.argv[1] == 'withdraw-tool':
+            from app.core.permissions import SingleUserPermissionPolicy
+
+            class WithdrawnChapter(SingleUserPermissionPolicy):
+                async def allows(self, principal, action, resource):
+                    if resource.kind == 'chapter' and action == 'execute' and sys.getprofile() is None:
+                        return False
+                    return await super().allows(principal, action, resource)
+
+            asyncio.run(TaskWorker(policy=WithdrawnChapter()).run())
+            sys.exit(0)
     elif sys.argv[1] == 'verified-2':
         from app.services.chapters.analysis import deliver_analysis
 
