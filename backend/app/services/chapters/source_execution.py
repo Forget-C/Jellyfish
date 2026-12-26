@@ -1,4 +1,4 @@
-"""正式章查证绑定受理时的身份和依据，使用章节既有的操作累计。"""
+"""章节查证绑定受理时的身份和依据，使用章节既有的操作累计。"""
 
 from hashlib import sha256
 import json
@@ -17,13 +17,29 @@ from .source_reviews import review_key
 
 
 def chapter_entry(task):
-    """本批覆盖正式章首次分析及整章重做的跨身份关系查证，批量和专项各自推进。"""
+    """首次分析覆盖正式章与工作稿，整章重做仍仅限正式章跨身份关系查证。"""
     snapshot = task.input_snapshot
-    return (task.kind == "chapter_analysis" and task.target_type == "chapter_analysis"
+    return (task.kind == "chapter_analysis" and task.target_type in {"chapter_analysis", "chapter_draft_analysis"}
             and "chapter_batch" not in snapshot
             and (snapshot.get("agent_request", {}).get("scope", "first") == "first"
-                 or (snapshot.get("agent_request", {}).get("scope") == "full"
+                 or (task.target_type == "chapter_analysis" and snapshot.get("agent_request", {}).get("scope") == "full"
                      and len(snapshot.get("agent_input", {}).get("identities", ())) >= 2)))
+
+
+async def verify_draft_access(db, task, *, lock=False):
+    """草稿目标是归属摘要。按受理时的真实项目或章节复查权限。"""
+    from fastapi import HTTPException
+    from app.schemas.studio.projects import ChapterRead
+    from app.services.studio.project_access import require_chapter, require_project
+
+    source_admission(task, db.access.principal)
+    owner = task.input_snapshot["task_public_metadata"]
+    await require_project(db, task.project_id, "execute", lock=lock)
+    if owner["chapter_id"] is not None:
+        chapter = await require_chapter(db, owner["chapter_id"], "execute", lock=lock)
+        if (chapter.project_id != task.project_id
+                or ChapterRead.model_validate(chapter).basis_version != task.input_snapshot.get("draft_basis_version")):
+            raise HTTPException(403, "草稿分析归属不符")
 
 
 def _basis(task):
@@ -32,6 +48,9 @@ def _basis(task):
              snapshot.get("operation_root"), snapshot.get("agent_input"), snapshot.get("agent_request"),
              snapshot.get("source_limits"), snapshot.get("model_execution_basis"),
              snapshot.get("first_basis_version"), snapshot.get("partial_basis_version")]
+    if task.target_type == "chapter_draft_analysis":
+        facts.extend([snapshot.get("task_public_metadata"), snapshot.get("last_restoration"),
+                      snapshot.get("draft_basis_version")])
     return sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
 
 

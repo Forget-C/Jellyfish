@@ -193,7 +193,12 @@ class ChapterBudget(ExecutionBudget):
         snapshot = task.input_snapshot
         budget.source_agent = snapshot.get('source_agent', False)
         budget.source_basis = (task.execution_progress or {}).get('source_basis')
-        budget.first_reading = bool(snapshot.get('first_basis_version') and len(snapshot['agent_input']['identities']) < 2)
+        # 草稿首次分析可带入同文上游，需要按短编号核对已有提及与反证。
+        budget.first_reading = bool(
+            (snapshot.get('first_basis_version') and len(snapshot['agent_input']['identities']) < 2)
+            or (budget.source_basis and task.target_type == 'chapter_draft_analysis'
+                and snapshot.get('agent_request', {}).get('scope', 'first') == 'first')
+        )
         if not budget.source_agent and kind == 'chapter_analysis' and 'source_limits' in snapshot:
             budget.requests = snapshot['source_limits']['task']['requests']
         if budget.source_agent:

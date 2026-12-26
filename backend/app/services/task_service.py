@@ -258,7 +258,7 @@ class TaskService:
         if kind == 'chapter_analysis' and not previous and frozen_snapshot.get('agent_input', {}).get('facts_only'):
             frozen_snapshot['source_limits'] = task_budget.source_limits(
                 os.getenv('JELLYFISH_SOURCE_LIMITS', '{}'), facts_only=True)
-        # 正式章首次原文分析直接由共享 Agent 推进，其他专项保持各自的迁移边界。
+        # 首次原文分析直接由共享 Agent 推进，其他专项保持各自的迁移边界。
         if kind == 'chapter_analysis' and (chapter_entry(row) or prior.get('source_agent')
                                            or os.getenv('JELLYFISH_SOURCE_AGENT') == '1'):
             limits = (prior.get('source_limits') or frozen_snapshot.get('source_limits')
@@ -1320,9 +1320,13 @@ class TaskService:
             from app.services.directing.errors import AnalysisBasisChanged
             from app.services.studio.project_access import require_chapter
 
-            chapter = await require_chapter(self.db, row.target_id, "execute", lock=True)
-            if not matches_analysis_basis(chapter, row):
-                raise AnalysisBasisChanged("原文分析依据已变化，请核对后重新提交")
+            if row.target_type == "chapter_draft_analysis":
+                from app.services.chapters.source_execution import verify_draft_access
+                await verify_draft_access(self.db, row, lock=True)
+            else:
+                chapter = await require_chapter(self.db, row.target_id, "execute", lock=True)
+                if not matches_analysis_basis(chapter, row):
+                    raise AnalysisBasisChanged("原文分析依据已变化，请核对后重新提交")
             approval, capacity = source_tool_decision(root, row, self.db.access.principal, budget)
             if approval.reason == "exhausted":
                 for scope, message in (("task", "任务工具次数已达上限"), ("operation", "操作总预算：工具次数已达上限")):
