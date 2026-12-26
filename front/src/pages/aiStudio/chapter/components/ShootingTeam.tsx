@@ -189,7 +189,7 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
         disabled={disabled || !!result || !!pending} onChange={setPlace} />}
       {direct && selected && !!intent.length && <p>{t('导演决定')} · {intent.join(' · ')}</p>}
       {direct && !!reused.length && <p>{t('已采用')} · {reused.join('、')}</p>}
-      {!!missing.length && <p>{t('仅补本场美术、摄影与所选条目声音。复用已有决定，查阅本场剧本、对象和相关要求。摄影还核对已采用的走位与共享空间。组合最多两次文本请求。分开时每个缺项最多两次，摄影可参考同次美术候选。费用未知，不生成媒体。')}</p>}
+      {!!missing.length && <p>{t('仅补本场美术、摄影与所选条目声音。复用已有决定，查阅本场剧本、对象和相关要求。摄影还核对已采用的走位与共享空间，声音核对本场可听关系。组合最多两次文本请求。分开时每个缺项最多两次，摄影可参考同次美术候选。费用未知，不生成媒体。')}</p>}
       {!!reviews.length && <p>{t('需复查')} · {reviews.join('、')} · {t('请在对应专业核对原决定。')}</p>}
       {!selected ? <span role="status">{t('范围已变化，请重新选择条目。')}</span>
         : unresolved ? <span role="status">{t('请先回到剧本核对未决剧情，或改选其他范围。')}</span>

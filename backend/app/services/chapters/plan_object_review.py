@@ -14,7 +14,7 @@ def review_scope(plan, target, question):
     """复用正式范围和未决检查，工具只读疑点所需的制作信息。"""
     if not target or target in plan.shooting_order:
         raise HTTPException(422, '请选择一个剧本条目')
-    scope = direction_scope(plan, target, object_check=True)
+    scope = direction_scope(plan, target, profession='objects')
     scene = scope.scenes[0]
     text = scene['items'][0]['text']
     designs = {row['object_id']: row for row in plan.object_designs or [] if row['scene_id'] == scene['id']}

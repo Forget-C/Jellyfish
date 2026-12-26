@@ -39,9 +39,11 @@ def _dependencies(part, key, scene, direction):
         inputs["blocking"] = {item["id"]: moves[item["id"]] for item in scene["items"] if item["id"] in moves}
     if part in ("camera", "performance"):
         inputs["art"] = direction.get("art", {}).get(sid, {}).get("text")
-    if part in ("camera", "performance", "blocking"):
+    if part in ("camera", "performance", "blocking", "sound"):
         space = next((row for row in direction.get("spaces", []) if sid in row["targets"] and not row["conflict"]), {})
         inputs["spaces"] = {name: value for name, value in space.items() if name not in ("targets", "conflict")}
+        if part == "sound":
+            inputs["spaces"] = space.get("audibility", "")
     if part in ("editing", "blocking"):
         items = [row for row in scene["items"] if part == "editing" or row["id"] == key]
         people = {person for item in items for person in item["participant_ids"]

@@ -145,7 +145,7 @@ export function ShootingDecision({ editing, scenes, order, plan, busy: saving, a
       </label>)}
       {!saved[target] && !dirty(draft) && !candidate && <>
         {plan?.direction?.cues && <p>{t('同时读取所选范围的共用声画时机。')}</p>}
-        <p>{t(editing ? '只查本场剧本、导演决定、表演、声音与相关要求。最多两次文本请求，费用未知。首次授权会保存方案，不生成镜头或成片。' : '只查本条剧本、人物位置、导演决定与相关要求。最多两次文本请求，费用未知。首次授权会保存方案，不生成音频或其他媒体。')}</p>
+        <p>{t(editing ? '只查本场剧本、导演决定、表演、声音与相关要求。最多两次文本请求，费用未知。首次授权会保存方案，不生成镜头或成片。' : '只查本条剧本、人物位置、本场可听关系、导演决定与相关要求。最多两次文本请求，费用未知。首次授权会保存方案，不生成音频或其他媒体。')}</p>
         {advice.field}
         <Button loading={running} disabled={busy || changed || !available.some(row => row.id === target)}
           onClick={() => void generate()}>{t(editing ? '授权生成本场剪辑' : '授权生成本条声音')}</Button>

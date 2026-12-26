@@ -34,7 +34,7 @@ async def test_split_candidate_is_local_to_its_collaboration():
     assert 'candidate' not in reads[2]
     assert answer.parts['camera']['text'] == '背影\n摄影要求：保持原焦距'
     assert await matching_inputs(None, 'project', current, scope, answer.model_dump()) == ['art', 'camera', 'sound']
-    separate = await requested_scope(None, 'project', current, 'room', False, None, '', camera=True)
+    separate = await requested_scope(None, 'project', current, 'room', False, None, '', profession='camera')
     assert '冷色墙面' not in separate.model_dump_json()
     current.requirements['art_requirements'] = '暖色'
     assert await matching_inputs(None, 'project', current, scope, answer.model_dump()) == ['sound']
@@ -46,7 +46,7 @@ async def test_split_candidate_is_local_to_its_collaboration():
             'room': dict(video_ratio='', text=answer.parts['camera']['text'])}))
     assert linked.value.status_code == 409
     current.direction = PlanDirection(art={'room': dict(text='冷色墙面')}).model_dump()
-    adopted = await requested_scope(None, 'project', current, 'room', False, None, '', camera=True)
+    adopted = await requested_scope(None, 'project', current, 'room', False, None, '', profession='camera')
     assert adopted.camera['environment'] == '冷色墙面'
 
 
@@ -98,7 +98,7 @@ def submit(scope, *proposals):
 @pytest.mark.asyncio
 async def test_performance_requires_current_participant_and_authority():
     current = sample()
-    scope = await requested_scope(None, 'project', current, 'young', False, None, '', performance=True)
+    scope = await requested_scope(None, 'project', current, 'young', False, None, '', profession='performance')
     with pytest.raises(DirectingOutputError, match='范围或依据'):
         submit(scope, proposal('old', '握紧'))
     answer, _ = submit(scope, proposal('young', '握紧'))
@@ -143,9 +143,9 @@ async def test_reveal_distinguishes_reference_hint_and_explicit_conflict():
     fields = dict(scene_id='room', object_id='identity:林渡', purposes=['subject'], members=[], relations=[])
     design = ObjectDesign(**fields, reference_file_id='front-photo', reference_note='正面照仅指导体态')
     current.object_designs = update_designs([], design, None)
-    ordinary = await requested_scope(None, 'project', current, 'room', False, None, '', camera=True)
+    ordinary = await requested_scope(None, 'project', current, 'room', False, None, '', profession='camera')
     assert '正面照' not in ordinary.model_dump_json()
-    scope = await requested_scope(None, 'project', current, 'room', False, None, '', camera=True, reveal_check=True)
+    scope = await requested_scope(None, 'project', current, 'room', False, None, '', profession='camera', reveal_check=True)
     review = dict(reference='正面照仅指导体态', hint='袖章暗示身份', risk='玻璃反光', conflict='无', impact='无', requires=[])
     result, reads = submit(scope, dict(camera=proposal('room', '手部特写，露袖章'), reveal=review))
     assert reads[0]['script_requirements'] == '暂不露脸'
@@ -217,3 +217,26 @@ def test_camera_reviews_only_changed_scene_blocking_until_restored():
     assert design_reviews(current) == {'camera': {'room': ['blocking']}}
     move['path'] = '桌后绕行'
     assert design_reviews(current) == {}
+
+
+@pytest.mark.asyncio
+async def test_sound_uses_only_adopted_audibility_in_single_and_team():
+    current = sample()
+    current.direction = PlanDirection(
+        art={'room': dict(text='灰墙')},
+        spaces=[dict(targets=['room'], layout='桌后通道', audibility='隔音门外听不到对白')]).model_dump()
+    single = await requested_scope(None, 'project', current, 'offer', False, None, '', profession='sound')
+    team = await collaboration_scope(None, 'project', current, 'offer', True, None)
+    assert team.parts['sound'] == single
+    assert single.scenes[0]['audibility'] == '隔音门外听不到对白'
+    assert '桌后通道' not in single.model_dump_json()
+    space = current.direction['spaces'][0]
+    space['conflict'] = True
+    assert not await matching_inputs(None, 'project', current, single, {})
+    space['conflict'] = False
+    current.direction['sound'] = dict(offer=dict(layers='脚步'))
+    current.design_data = adopted_basis(current, {}, current.direction, None)
+    space['layout'] = '桌前通道'
+    assert design_reviews(current) == {}
+    space['audibility'] = '门外也可听'
+    assert design_reviews(current) == {'sound': {'offer': ['spaces']}}

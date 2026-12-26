@@ -31,9 +31,9 @@ def test_absent_owner():
     assert project_event(dict(events=[script.conversion.events[0].fact]), 0, 'knowledge', '工程师').status == '无匹配'
     assert item.participation[keys['工程师']].modes == ['mentioned']
     with pytest.raises(HTTPException) as denied:
-        direction_scope(plan(script), keys['工程师'], performance=True)
+        direction_scope(plan(script), keys['工程师'], profession='performance')
     assert denied.value.status_code == 422
-    scope = direction_scope(plan(script), item.id, blocking=True)
+    scope = direction_scope(plan(script), item.id, profession='blocking')
     assert keys['工程师'] not in scope.blocking['positions']
     assert keys['林渡'] in scope.blocking['positions']
 
@@ -90,7 +90,7 @@ def test_wrong_or_absent_ownership_stops_only_dependent_work(owner):
     assert gap.targets == [first.items[0].id]
     assert gap.fact['excerpt'] == '工程师的眼镜'
     with pytest.raises(HTTPException) as paused:
-        direction_scope(plan(script), first.items[0].id, blocking=True)
+        direction_scope(plan(script), first.items[0].id, profession='blocking')
     assert paused.value.status_code == 409
     assert direction_scope(plan(script), second.id).scenes[0]['items'][0]['text'] == '灯灭。'
 
@@ -103,7 +103,7 @@ def test_transfer_requires_actual_receipt(ending, expected):
     print(item.text, row)
     assert row.targets == [item.id]
     assert row.fact.get('transfer') == (dict(ended='林渡', started=expected, item='眼镜') if expected else None)
-    scope = direction_scope(plan(script), item.id, blocking=True)
+    scope = direction_scope(plan(script), item.id, profession='blocking')
     assert scope.scenes[0]['items'][0]['text'] == item.text
     assert not script.conversion.relations
 
@@ -141,7 +141,7 @@ def test_only_independent_relation_supplies_owner(line, code):
     assert (row.fact['source'], row.fact['code'], row.fact['target']) == ('林渡', code, '眼镜')
     assert row.targets == [evidence.id]
     assert script.conversion.events[0].fact['transfer']['started'] == '阿旧'
-    scope = direction_scope(plan(script), action.id, blocking=True)
+    scope = direction_scope(plan(script), action.id, profession='blocking')
     assert line not in scope.model_dump_json()
 
 
@@ -169,8 +169,8 @@ def test_flashback_keeps_earlier_knowledge(phrase, status, stance):
     assert (use.status, use.stance) == (status, stance)
     assert project_event(state, 0, 'action').status == '可用'
     actor = next(p for p in past.participants if p.name == '阿旧')
-    acting = direction_scope(plan(script), actor.id, performance=True)
-    sound = direction_scope(plan(script), earlier.id, sound=True)
+    acting = direction_scope(plan(script), actor.id, profession='performance')
+    sound = direction_scope(plan(script), earlier.id, profession='sound')
     for scope in (acting, sound):
         assert scope.scenes[0]['items'][0]['text'] == phrase + '。'
         assert now.items[0].text not in scope.model_dump_json()
@@ -217,15 +217,15 @@ def test_edit_requires_matching_holder_or_pending(mode):
     assert script.recipient_edits[0].started == '江涛'
     current = plan(script)
     for item in (direct, independent):
-        scope = direction_scope(current, item.id, blocking=True)
+        scope = direction_scope(current, item.id, profession='blocking')
         assert '阿旧' not in scope.model_dump_json()
         assert '江涛' in scope.model_dump_json()
     if mode == 'pending':
         with pytest.raises(HTTPException) as pending:
-            direction_scope(current, later.id, blocking=True)
+            direction_scope(current, later.id, profession='blocking')
         assert pending.value.status_code == 409
     else:
-        scope = direction_scope(current, later.id, blocking=True)
+        scope = direction_scope(current, later.id, profession='blocking')
         assert scope.scenes[0]['items'][0]['text'] == '江涛拿着眼镜。'
         assert '阿旧' not in scope.model_dump_json()
 
@@ -260,10 +260,10 @@ def test_shared_look_preserves_distinct_actions_and_positions():
         ('young', '伸手', '桌左', str(look.id)), ('old', '退后', '桌右', str(look.id))]
     for pid, item, action, position in [('young', 'offer', '青年林渡伸手。', '桌左'),
                                         ('old', 'step', '老年林渡退后。', '桌右')]:
-        movement = direction_scope(plan(script), item, blocking=True)
+        movement = direction_scope(plan(script), item, profession='blocking')
         assert movement.blocking['positions'] == {pid: position}
         assert movement.scenes[0]['items'][0]['text'] == action
-        performance = direction_scope(plan(script), pid, performance=True)
+        performance = direction_scope(plan(script), pid, profession='performance')
         assert performance.performance['position'] == position
 
 
