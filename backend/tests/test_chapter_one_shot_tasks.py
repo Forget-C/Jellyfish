@@ -2766,8 +2766,12 @@ async def test_draft_specialty_requires_original_chapter_version(chapter_task_cl
     follow = dict(body, request_id='next', previous_task_id=task, scope='selection',
                   spans=[dict(start=0, end=3)], source_classifications=result['classifications'])
     assert (await client.post(url, json=follow)).status_code == 409
+    revision = dict(body, request_id='revision', raw_text='天晴。风起。',
+                    followup=dict(intent='revise', task_id=task))
+    assert (await client.post(url, json=revision)).status_code == 409
     restored = await save_chapter(client, client.chapter_path, json={'restore_record_id': records[0]['id']})
     assert restored.json()['data']['raw_text'] == '正式原稿。'
     assert (await client.post(url, json=follow)).status_code == 409
+    assert (await client.post(url, json=revision)).status_code == 409
     assert (await client.delete(client.chapter_path)).status_code == 200
     assert (await client.post(url, json=follow)).status_code == 404
