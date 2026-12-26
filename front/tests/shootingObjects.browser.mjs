@@ -449,7 +449,7 @@ try {
   assert.deepEqual(await resources(), before)
   assert.equal(await calls(), count)
   assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
-  await send(controls, { denied_chapter: chapter.id })
+  await send(controls, { subject: ['default', 'admin'], denied_chapter: chapter.id })
   const hidden = await send(file(front))
   assert.equal(hidden.visible_usage_count, 0)
   assert.deepEqual(hidden.plan_locations, [])
