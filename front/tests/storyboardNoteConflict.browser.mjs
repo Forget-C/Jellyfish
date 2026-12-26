@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
@@ -19,9 +20,7 @@ try {
   }
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, 'station')
   await button('智能划分').click()
   await button('放弃候选').waitFor({ timeout: 9000 })
   await button('确认划分').click()

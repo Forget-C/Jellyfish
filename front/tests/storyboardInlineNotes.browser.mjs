@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
@@ -12,9 +13,7 @@ try {
   assert.ok(response.ok(), await response.text())
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   const button = name => page.getByRole('button', { name, exact: true })
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, 'notes')
   const select = async (start, count) => {
     await page.getByLabel('键盘／触屏选择').locator('xpath=ancestor::label').click()
     const input = page.getByLabel('键盘或触屏选择原文')

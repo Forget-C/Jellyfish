@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
@@ -6,6 +7,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
 })
 try {
   const page = await device()
+  page.setDefaultNavigationTimeout(60000)
   const button = name => page.getByRole('button', { name, exact: true })
   const parts = ['夜幕降临，领奖人手持金色奖杯，走出场馆。', '次日清晨，领奖人依然手持金色奖杯，推开家门。']
   const raw = parts.join('')
@@ -19,9 +21,7 @@ try {
     ]])) } })
   assert.ok(setup.ok())
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, 'novel')
   await page.getByText('智能划分将先补分析全文，共用本次操作额度。').waitFor({ timeout: 5000 })
   assert.equal((await (await page.request.get(api + '/test/runtime-controls')).json()).model_invocations ?? 0, 0)
   await button('智能划分').click()

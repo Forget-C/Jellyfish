@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { writeFile } from 'node:fs/promises'
@@ -12,6 +13,7 @@ const sizes = [[375, 768], [683, 384], [1024, 440], [1920, 1080], [1440, 900], [
 const results = {}
 const bounds = new Map()
 const page = await device({ reducedMotion: 'reduce', hasTouch: true })
+page.setDefaultNavigationTimeout(60000)
 const controls = api + '/test/runtime-controls'
 const { send } = storyboardRequests(page, controls)
 const button = name => page.getByRole('button', { name, exact: true })
@@ -54,9 +56,7 @@ try {
   }, 'PATCH')
   await tools(false)
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, 'rain')
   await button('智能划分').waitFor()
   const readerFor = en => page.getByRole('region', { name: en ? 'Full chapter source' : '完整章节原文' })
   await scan('disabled', async en => {

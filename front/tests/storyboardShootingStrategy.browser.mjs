@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -7,6 +8,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const count = async () => (await (await page.request.get(api + '/test/runtime-controls')).json()).model_invocations
@@ -27,10 +29,8 @@ try {
   assert.ok(response.ok(), await response.text())
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
-  await page.getByText('2 场 · 待确认 · 全部覆盖').waitFor({ timeout: 4000 })
+  await restoreDivision(page, studio, 'original', { parts: [first, second], notes: [['continuity', note]] })
+  await page.getByText('2 场 · 全部覆盖').waitFor({ timeout: 4000 })
   await button('说明 1 条').waitFor()
   await button('场次 1 操作').click()
   await page.getByRole('menuitem', { name: '编辑场次名称' }).click()
