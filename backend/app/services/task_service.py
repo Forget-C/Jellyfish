@@ -31,7 +31,7 @@ from app.core.contracts.source_analysis import SourceDecision
 from app.schemas.task import TaskCreatedRead
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.directing import task_budget
-from app.services.chapters.editor_usage import active_editor_usage
+from app.services.chapters.editor_usage import EDITOR_OPERATIONS, active_editor_usage
 from app.services.directing.task_budget import ChapterBudget
 from app.schemas.interaction import ChatToolCall
 from app.services.llm.execution_ledger import has_pending_dispatch, model_layers, operation_owner, receipt_digest, settle_request
@@ -39,8 +39,8 @@ from app.services.llm.model_capabilities import require_storyboard_tools
 from app.services.llm.task_execution import chapter_retry_basis
 from app.schemas.storyboard_interaction import StoryboardDialogueMessage
 
-from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
-from app.services.chapters.simplification import freeze_simplification
+from app.services.one_shot_agents import ONE_SHOT_AGENTS
+from app.services.chapters.simplification import freeze_editor
 from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
     chapter_entry, finish_source, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
@@ -251,8 +251,8 @@ class TaskService:
             deadline_at=utcnow() + timedelta(seconds=queue_timeout_seconds),
             retry_of_task_id=retry_of_task_id,
         )
-        if kind == SCRIPT_SIMPLIFICATION.key and "agent_output_version" in snapshot:
-            freeze_simplification(row, self.db.access.principal)
+        if kind in EDITOR_OPERATIONS and "agent_output_version" in snapshot:
+            freeze_editor(row, self.db.access.principal)
         prior = previous.input_snapshot if previous else {}
         # 仅剧情事实专项扩展补查空间。重试继承原快照，旧任务不追增额度。
         if kind == 'chapter_analysis' and not previous and frozen_snapshot.get('agent_input', {}).get('facts_only'):
@@ -351,7 +351,7 @@ class TaskService:
             return existing, True
         if source.status not in TERMINAL_TASK_STATUSES:
             raise HTTPException(409, detail="task_retry_requires_terminal")
-        if source.kind == "script_simplify":
+        if source.kind in EDITOR_OPERATIONS:
             if not source.input_snapshot.get("operation_root"):
                 raise HTTPException(409, detail="task_retry_basis_unavailable")
             try:

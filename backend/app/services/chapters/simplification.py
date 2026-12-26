@@ -1,4 +1,4 @@
-"""精简执行依据只来自已核实的任务及主体。"""
+"""原文编辑执行依据只来自已核实的任务及主体。"""
 
 from dataclasses import asdict, replace
 from hashlib import sha256
@@ -15,20 +15,22 @@ from app.services.directing.task_budget import OUTPUT_LIMIT
 from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch, output_limit, receipt_digest, reserve_model
 
 
-# 原流程最多一次结构化提取及一次备用格式调用。仅限精简，无工具和业务修正。
+# 仅精简支持一次备用调用。创意、检查和修复只允许一次完整答复。
+SINGLE_RESPONSE = ExecutionPolicy(requests=1, tools=0, corrections=0)
 SIMPLIFICATION_POLICY = ExecutionPolicy(requests=2, tools=0, corrections=0)
 
 
-def freeze_simplification(task: Task, principal: Principal) -> None:
+def freeze_editor(task: Task, principal: Principal) -> None:
     """只为新受理分配操作身份。关联重试继承原策略和原操作。"""
     task.tenant_id = principal.membership.tenant_id
     if not task.retry_of_task_id:
-        task.input_snapshot.update(operation_root=task.id, execution_policy=asdict(SIMPLIFICATION_POLICY))
+        policy = SIMPLIFICATION_POLICY if task.kind == "script_simplify" else SINGLE_RESPONSE
+        task.input_snapshot.update(operation_root=task.id, execution_policy=asdict(policy))
     task.execution_progress = {"format_version": 1}
-    simplification_admission(task, principal)
+    editor_admission(task, principal)
 
 
-def simplification_admission(task: Task, principal: Principal) -> ExecutionDecision:
+def editor_admission(task: Task, principal: Principal) -> ExecutionDecision:
     """受理和领取共用。旧快照不能按新任务的零消耗起步。"""
     snapshot = task.input_snapshot
     progress = task.execution_progress
@@ -54,8 +56,8 @@ def simplification_admission(task: Task, principal: Principal) -> ExecutionDecis
     return decision
 
 
-def simplification_reservation(params, capability, worker_id):
-    """精简沿用章节输出上限和提供方更小的单次限制。"""
+def editor_reservation(params, capability, worker_id):
+    """原文编辑沿用章节输出上限和提供方更小的单次限制。"""
     ceiling = min(OUTPUT_LIMIT, capability.max_output_tokens or OUTPUT_LIMIT)
     if not any(key in params for key in OUTPUT_KEYS):
         params["max_tokens"] = ceiling
@@ -67,7 +69,7 @@ def simplification_reservation(params, capability, worker_id):
             raise ProviderDataError("unexpected_simplification_tools")
         if any(isinstance(body.get(key), int) and body[key] > ceiling for key in OUTPUT_KEYS):
             raise ProviderDataError("output_limit_exceeded")
-        admission = simplification_admission(task, principal)
+        admission = editor_admission(task, principal)
         return reserve_model(task, root, admission, body, capability, worker_id)
 
     return reserve
@@ -131,7 +133,7 @@ def recover_simplification(task, principal):
     """恢复原响应，无须另行申请模型。"""
     from app.services.llm.task_dispatch import DispatchDenied
     try:
-        accepted = simplification_admission(task, principal)
+        accepted = editor_admission(task, principal)
         text = _received_text(task, accepted)
     except (ProviderDataError, KeyError, ValueError, TypeError, AttributeError) as exc:
         raise DispatchDenied("execution_progress_invalid", "原执行进展或答复引用不可用，已停止恢复") from exc
@@ -146,7 +148,7 @@ def recover_simplification(task, principal):
 def deliver_simplification(result, worker_id, *, validation=None, checkpoint=None):
     """交付只核验已有稿和领取权，额度耗尽也不另发结束请求。"""
     async def deliver(db, task):
-        accepted = simplification_admission(task, db.access.principal)
+        accepted = editor_admission(task, db.access.principal)
         if accepted.context.claim_id != worker_id:
             raise ProviderDataError("claim_expired")
         # 恢复核验期间未持锁。终态事务须重读并核对原调用、累计和已收答复。
