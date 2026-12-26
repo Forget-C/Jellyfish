@@ -3,7 +3,8 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const revoke = process.argv.includes('--mysql-revoke')
-if (revoke) {
+const race = process.argv.includes('--mysql-race')
+if (revoke || race) {
   const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
   assert.equal(db.protocol, 'mysql+aiomysql:')
   assert.equal(db.hostname, '127.0.0.1')
@@ -11,9 +12,9 @@ if (revoke) {
   assert.ok(!db.search && !db.hash)
 }
 const navigation = process.argv.includes('--navigation')
-const sync = process.argv.find(arg => arg.startsWith('--sync='))?.split('=')[1]
+const sync = race ? 'race' : process.argv.find(arg => arg.startsWith('--sync='))?.split('=')[1]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: sync ? 's08-team-sync-' : 's08-team-', port: revoke ? 17665 : navigation ? 17650 : sync ? 17653 : 16844, apiPort: revoke ? 18665 : navigation ? 18650 : sync ? 18653 : 17844,
+  prefix: sync ? 's08-team-sync-' : 's08-team-', port: race ? 17666 : revoke ? 17665 : navigation ? 17650 : sync ? 17653 : 16844, apiPort: race ? 18666 : revoke ? 18665 : navigation ? 18650 : sync ? 18653 : 17844,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -59,6 +60,10 @@ async function run() {
   if (revoke) {
     const { verifyRevocation } = await import('./shootingRevocation.mysql.mjs')
     return verifyRevocation({ api, studio, device, page, controls, send, id, plan, detail, taskId, request: response.request().postDataJSON() })
+  }
+  if (race) {
+    const { verifyAdoption } = await import('./shootingReplay.mysql.mjs')
+    return verifyAdoption({ api, device, page, controls, send, path, scenes, detail, taskId, request: response.request().postDataJSON() })
   }
   if (navigation) {
     for (let i = 0; i < 100 && (await send(controls)).direction_calls?.length !== 2; i++) await page.waitForTimeout(100)
