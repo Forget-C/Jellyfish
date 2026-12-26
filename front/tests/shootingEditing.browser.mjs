@@ -57,8 +57,11 @@ try {
   await panel.getByLabel('连续动作').fill('开门动作连贯')
   await panel.getByLabel('制作分段').fill('分两次制作')
   await panel.getByLabel('备选拍法').fill('低角度')
+  const manual = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
   await click('采用剪辑决定')
-  await panel.getByText(hold, { exact: true }).waitFor({ timeout: 5000 })
+  const savedManual = await manual
+  assert.ok(savedManual.ok(), await savedManual.text())
+  await panel.locator('span').filter({ hasText: hold }).first().waitFor({ timeout: 5000 })
   const later = (await send(detail)).direction.editing.later
   assert.equal(later.transition, '')
   assert.equal(later.production, '分两次制作')
@@ -99,7 +102,7 @@ try {
   }
   assert.equal((await page.request.put(detail, { data: unchecked })).status(), 409)
   assert.deepEqual(await send(detail), before)
-  for (const patch of [{ sound: true }, { performance: true }, { camera: true }, { art_place: '' }, { target: 'line' }]) {
+  for (const patch of [{ collaboration: 'combined' }, { sound: true }, { performance: true }, { camera: true }, { art_place: '' }, { target: 'line' }]) {
     const data = { ...request, request_id: crypto.randomUUID(), ...patch }
     assert.equal((await page.request.post(detail + '/direction-tasks', { data })).status(), 422)
   }

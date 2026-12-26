@@ -140,6 +140,15 @@ class ControlledModel:
                 return AIMessage(content='', tool_calls=[dict(id='scope', name='read_direction_scope', args={})],
                                  response_metadata={'finish_reason': 'tool_calls'})
             scope = json.loads(messages[-1].content)
+            if 'parts' in scope:
+                proposals = {}
+                for key, part in scope['parts'].items():
+                    text = {'art': '东侧留空，晨光从院门穿入', 'camera': '固定全景，保留雾中高光', 'sound': '远处鸟鸣'}[key]
+                    proposals[key] = dict(target=part['target'], excerpt=part['scenes'][0]['items'][0]['text'],
+                                          text=text, status='candidate')
+                    if key == 'sound':
+                        proposals[key]['sound'] = dict(layers=text)
+                return AIMessage(content=json.dumps(proposals, ensure_ascii=False))
             item = scope['scenes'][0]['items'][0]
             text = '贴近阿旧，保持环境静默。' if scope['target'] else '以眼镜交接引导视线，保持克制的环境声。'
             if scope.get('performance'):
@@ -172,6 +181,13 @@ class ControlledModel:
                     coverage='首段至省略号，铃声打断，次段续至句末，末字与列车声重叠',
                     audience='观众独听完整澄清', audible='阿青在隔音门外不可听', heard='阿青没听到',
                     understood='阿青未获澄清', believed='阿青原判断不变', implementation='后期混录'))
+            if mode == 'partial-team':
+                if scope.get('art'):
+                    candidate.update(text='东侧留空，晨光从院门穿入')
+                if scope.get('camera'):
+                    candidate.update(excerpt='别场依据')
+                if scope.get('sound'):
+                    candidate = dict(target=scope['target'], excerpt=excerpt, status='blocked', text='衣料声缺少造型依据')
             if mode == 'hold-direction':
                 deadline = monotonic() + 20
                 while control.get('report_mode') == mode and monotonic() < deadline:

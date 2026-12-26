@@ -920,7 +920,7 @@ async def save_shooting_plan(
 async def generate_plan_direction(
     chapter_id: str, plan_id: UUID, body: DirectionRequest, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskCreatedRead]:
-    """明确授权后从当前方案范围生成导演、本场美术或摄影候选。"""
+    """明确授权后从当前方案范围生成导演、美术、摄影或声音候选，支持组合与分开补缺。"""
     chapter = await require_chapter(db, chapter_id, "execute", lock=True)
     await require_chapter(db, chapter_id, "read")
     return success_response(await submit_direction(db, chapter, str(plan_id), body))
