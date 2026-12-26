@@ -4,6 +4,7 @@ from time import monotonic
 from uuid import uuid4
 
 from tests.simplification_baseline import BACKEND, workload
+from .shooting_comparison import split_parts, summary
 from .controlled import CHAPTER, provider
 from .test_admission import execute
 from .test_script_batches import roster, setup_script
@@ -61,6 +62,10 @@ def data(response):
 
 
 def test_factory():
+    factory(None)
+
+
+def factory(route):
     assert not (BACKEND / '.env').exists()
     replies = Replies()
     with workload(replies, worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
@@ -79,15 +84,17 @@ def test_factory():
         assert len(receipts) == 1
         singles = dict(art=dict(target='mill', art_place='old'), camera=dict(target='mill', camera=True),
                        sound=dict(target='dawn', sound=True))
-        for role, selection in singles.items():
+        for role, selection in (singles.items() if route is None else []):
             run(client, chapter, project, replies, receipts, worker, selection, {role})
-        combined = dict(target='dawn', collaboration='combined', art_place='old')
-        run(client, chapter, project, replies, receipts, worker, combined, set(singles))
-        assert replies.paths == ['/v1/chat/completions'] * 9
-        assert not replies.queue and len(receipts) == 9
+        mode = 'split' if route == 'split' else 'combined'
+        combined = dict(target='dawn', collaboration=mode, art_place='old')
+        run(client, chapter, project, replies, receipts, worker, combined, set(singles), route)
+        count = 9 if route is None else 7 if mode == 'split' else 3
+        assert replies.paths == ['/v1/chat/completions'] * count
+        assert not replies.queue and len(receipts) == count
 
 
-def run(client, chapter, project, replies, receipts, worker, selection, roles):
+def run(client, chapter, project, replies, receipts, worker, selection, roles, route=None):
     path = CHAPTER + '/shooting-plans/' + str(uuid4())
     token = str(uuid4())
     save = dict(edit_token=token, name='清晨', basis_version=chapter['basis_version'])
@@ -97,7 +104,7 @@ def run(client, chapter, project, replies, receipts, worker, selection, roles):
     initial = data(client.get(path))
     assert initial['revision'] == 1
     before = len(receipts)
-    replies.queue.extend([(lookup, 'tool_calls'), (propose, 'stop')])
+    replies.queue.extend([(lookup, 'tool_calls'), (propose, 'stop')] * (3 if route == 'split' else 1))
     body = dict(edit_token=token, request_id=str(uuid4()), revision=1, **selection)
     if len(roles) > 1:
         missing = dict(body, request_id=str(uuid4()), art_place='unknown')
@@ -109,30 +116,38 @@ def run(client, chapter, project, replies, receipts, worker, selection, roles):
     assert task['status'] == 'succeeded' and task['task_id'] == data(accepted)['task_id']
     usage = task['usage']['plan']
     print('任务', task['task_id'], roles, usage, '提交至回执毫秒', round((monotonic()-started)*1000))
-    first, second = receipts[before:]
-    assert usage['requests'] == 2 and usage['tools'] == 1 and usage['corrections'] == 0
-    for receipt in (first, second):
+    rows = receipts[before:]
+    summary(route, rows, task, monotonic() - started, 6)
+    split = selection.get('collaboration') == 'split'
+    pairs = 3 if split else 1
+    first, second = rows[:2]
+    assert usage['requests'] == 2 * pairs and usage['tools'] == pairs and usage['corrections'] == 0
+    for receipt in rows:
         assert receipt['http'] == 200
         request = receipt['request']
         assert '暴雨轰鸣' not in json.dumps(request, ensure_ascii=False)
         assert [t['function']['name'] for t in request['tools']] == ['read_direction_scope']
-    instruction = first['request']['messages'][0]['content']
-    assert {k for k in ('art', 'camera', 'sound', 'blocking', 'performance', 'objects', 'editing', 'direction')
-            if k + '：' in instruction} == roles
-    call, = first['response']['choices'][0]['message']['tool_calls']
-    feedback = second['request']['messages'][-1]
-    assert feedback['role'] == 'tool' and feedback['tool_call_id'] == call['id']
-    assert call['function'] == dict(name='read_direction_scope', arguments='{}')
-    scope = json.loads(feedback['content'])
-    choice = second['response']['choices'][0]
-    assert choice['finish_reason'] == 'stop'
-    proposal = json.loads(choice['message']['content'])
-    result = task['result']
-    if len(roles) > 1:
-        scope, result = scope['parts'], result['parts']
+    if split:
+        result = task['result']['parts']
+        scope, proposal = split_parts(rows, task['result'], roles)
     else:
-        role, = roles
-        scope, result, proposal = {role: scope}, {role: result}, {role: proposal}
+        instruction = first['request']['messages'][0]['content']
+        assert {k for k in ('art', 'camera', 'sound', 'blocking', 'performance', 'objects', 'editing', 'direction')
+                if k + '：' in instruction} == roles
+        call, = first['response']['choices'][0]['message']['tool_calls']
+        feedback = second['request']['messages'][-1]
+        assert feedback['role'] == 'tool' and feedback['tool_call_id'] == call['id']
+        assert call['function'] == dict(name='read_direction_scope', arguments='{}')
+        scope = json.loads(feedback['content'])
+        choice = second['response']['choices'][0]
+        assert choice['finish_reason'] == 'stop'
+        proposal = json.loads(choice['message']['content'])
+        result = task['result']
+        if len(roles) > 1:
+            scope, result = scope['parts'], result['parts']
+        else:
+            role, = roles
+            scope, result, proposal = {role: scope}, {role: result}, {role: proposal}
     assert set(scope) == set(result) == set(proposal) == roles
     assert data(client.get(path)) == initial
     direction = dict(statement='交代清晨的空厂', decisions={})
@@ -173,4 +188,4 @@ def run(client, chapter, project, replies, receipts, worker, selection, roles):
     if roles == {'art'}:
         change = dict(again, request_id=str(uuid4()), target='dawn', collaboration='combined', art_place='')
         assert client.post(path + '/direction-tasks', json=change).status_code == 409
-    assert len(receipts) == before + 2
+    assert len(receipts) == before + 2 * pairs

@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 from tests.simplification_baseline import BACKEND, workload
+from .shooting_comparison import split_parts, summary
 from .controlled import CHAPTER
 from .test_admission import MODEL, execute
 from .test_script_batches import setup_script
@@ -19,7 +20,9 @@ TEAM = dict(target='turn', collaboration='combined')
 
 
 class Case:
-    def __init__(self, client, worker, receipts, basis, queue):
+    def __init__(self, client, worker, receipts, basis, queue, route=None):
+        self.route = route
+        self.initial = len(receipts)
         self.client, self.worker, self.receipts = client, worker, receipts
         self.path = CHAPTER + '/shooting-plans/' + str(uuid4())
         self.save = dict(edit_token=str(uuid4()), name='走廊', basis_version=basis)
@@ -53,12 +56,18 @@ class Case:
     def run(self, selection, answer, finish='stop', *, interrupt=False):
         started = monotonic()
         start = len(self.receipts)
-        self.queue.extend([(lookup, 'tool_calls'), (answer, finish)])
+        split = selection == TEAM and self.route in ('split', 'adaptive')
+        if split:
+            selection = dict(selection, collaboration='split')
+        pairs = 3 if split and self.read()['revision'] == 1 else 1
+        self.queue.extend([(lookup, 'tool_calls'), (answer, finish)] * pairs)
         accepted = self.lost_receipt(selection) if interrupt else self.submit(selection)
         data(accepted)
         task = execute(self.client, self.worker, accepted)
         print(task['task_id'], task['result'], task['usage']['plan'], '等待毫秒', round((monotonic()-started)*1000))
-        first, last = self.receipts[start:]
+        rows = self.receipts[start:]
+        summary(self.route, self.receipts[self.initial:], task, monotonic() - started, 8)
+        first, last = rows[:2]
         assert first['http'] == last['http'] == 200
         for receipt in (first, last):
             assert [t['function']['name'] for t in receipt['request']['tools']] == ['read_direction_scope']
@@ -67,12 +76,19 @@ class Case:
         feedback = last['request']['messages'][-1]
         assert feedback['role'] == 'tool' and feedback['tool_call_id'] == call['id']
         assert last['response']['choices'][0]['finish_reason'] == finish
-        self.total += 2
+        self.total += 2 * pairs
         assert task['status'] == 'succeeded' and task['task_id'] == data(accepted)['task_id']
         usage = task['usage']['plan']
         assert usage['requests'] == self.total == usage['tools'] * 2
         assert usage['corrections'] == 0
         evidence = json.loads(feedback['content'])
+        if split:
+            roles = {'art', 'camera', 'sound'} if pairs == 3 else {'camera'}
+            parts, proposed = split_parts(rows, task['result'], roles)
+            evidence = dict(parts=parts)
+            for role, result in task['result']['parts'].items():
+                if result['status'] != 'failed':
+                    assert proposed[role]['text'] == result['text']
         for part in evidence.get('parts', {'single': evidence}).values():
             assert part['scenes'][0]['items'][0]['text'] == TEXT
         return task, evidence
@@ -123,15 +139,26 @@ def proposal(part, text, status='candidate', **extra):
                 status=status, **extra)
 
 
+def respond(request, decide):
+    part = scope(request)
+    if 'parts' in part:
+        return json.dumps({role: decide(role, item) for role, item in part['parts'].items()})
+    key, = [role for role in ('art', 'camera', 'sound') if role in part]
+    return json.dumps(decide(key, part))
+
+
 def test_partial(case):
     direction = dict(statement='隐去身份', decisions={})
     data(case.write(0, direction=direction))
 
     def partial(request):
-        parts = scope(request)['parts']
-        return json.dumps(dict(art=proposal(parts['art'], '保留冷色走廊'),
-                               camera=proposal(parts['camera'], '缺通道尺寸，补宽度或改固定机位', 'blocked'),
-                               sound=proposal(parts['sound'], '铃声后留白')))
+        def decide(key, part):
+            if key == 'art':
+                return proposal(part, '保留冷色走廊')
+            if key == 'camera':
+                return proposal(part, '缺通道尺寸，补宽度或改固定机位', 'blocked')
+            return proposal(part, '铃声后留白')
+        return respond(request, decide)
 
     task, feedback = case.run(TEAM, partial, interrupt=True)
     assert set(feedback['parts']) == {'art', 'camera', 'sound'}
@@ -150,8 +177,7 @@ def test_partial(case):
     saved = case.read()['direction']
 
     def resume(request):
-        part = scope(request)['parts']['camera']
-        return json.dumps(dict(camera=proposal(part, part['decisions']['hall'])))
+        return respond(request, lambda _, part: proposal(part, part['decisions']['hall']))
 
     follow, feedback = case.run(TEAM, resume)
     assert set(feedback['parts']) == {'camera'}
@@ -171,11 +197,15 @@ def test_manual_exception_during_generation(case):
     manual = dict(initial, camera=dict(hall=dict(text='人工固定背影', video_ratio='')))
 
     def delayed(request):
-        parts = scope(request)['parts']
-        data(case.write(1, direction=manual))
-        return json.dumps(dict(art=proposal(parts['art'], parts['art']['decisions']['hall']),
-                               camera=proposal(parts['camera'], '跟拍背影'),
-                               sound=proposal(parts['sound'], '留白', sound=dict(layers='留白'))))
+        def decide(key, part):
+            if key == 'art':
+                return proposal(part, part['decisions']['hall'])
+            if key == 'camera':
+                return proposal(part, '跟拍背影')
+            # 两种分组均在最后一次反馈与提议之间改动摄影。
+            data(case.write(1, direction=manual))
+            return proposal(part, '留白', sound=dict(layers='留白'))
+        return respond(request, decide)
 
     task, feedback = case.run(TEAM, delayed)
     assert set(task['metadata']['applicable_parts']) == {'art', 'sound'}
