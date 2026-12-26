@@ -1894,6 +1894,7 @@
   "原版产物": "Original output",
   "选择要修订的产物": "Select the output to revise",
   "请先选择视频模型": "Select a video model first",
+  "无法确定可修订的历史产物，请指定本会话中可用的图片或视频": "Could not identify a revision source. Specify an available image or video from this conversation.",
   "请先选择图片模型": "Select an image model first",
   "请选择支持工具调用的主聊天模型": "Select a chat model that supports tools",
   "主聊天模型": "Main chat model",

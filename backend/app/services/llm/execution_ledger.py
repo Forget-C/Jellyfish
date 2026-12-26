@@ -202,14 +202,20 @@ def settle_request(state, ref, response, active, *, layers=None):
     return save_ledger(state, result.ledger), reason
 
 
-def execute_turn_tool(state, admission, claim, *, value, reserve=reserve_work):
-    """已核参工具进入执行时在同一锁内预占并记一次，后续模型独立申请。"""
+def turn_tool_ledger(state, admission, claim, *, value):
+    """按同一轮次和最新操作累计复核工具，读取本身不产生调用。"""
     context = admission.context
     budget = admission.policy.bound(ExecutionBudget(_LAYERS.validate_python(state["layers"])))
     ledger = CallLedger(budget, _CALLS.validate_python(state["calls"]))
-    ref = CallRef(uuid4().hex, context.claim_id, "tool", scope=context.scope)
     facts = Eligibility(principal=context.principal, operation_id=context.operation_id, scope=context.scope,
                         current_claim=claim, access=True, approved=True, edit=value == "effect")
+    return ledger, facts
+
+
+def execute_turn_tool(state, admission, claim, *, value, reserve=reserve_work):
+    """已核参工具进入执行时在同一锁内预占并记一次，后续模型独立申请。"""
+    ledger, facts = turn_tool_ledger(state, admission, claim, value=value)
+    ref = CallRef(uuid4().hex, admission.context.claim_id, "tool", scope=admission.context.scope)
     reserved = reserve(admission, ledger, facts, WorkRequest(ref, tool_value=value))
     if reserved.decision.action != "continue":
         raise ProviderDataError(reserved.decision.reason)

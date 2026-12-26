@@ -27,7 +27,7 @@ from app.services.task_queries import TaskQueries
 
 from app.services.chat.artifact_revisions import verify_revision_source
 from app.services.chat.turn_recovery import record_acceptance
-from app.services.chat.lab_access import admit_task_tool, verify_member
+from app.services.chat.lab_access import admit_task_tool, admit_turn_tool, verify_member
 from app.services.studio.experiment_access import require_experiment
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
 
@@ -89,8 +89,9 @@ class LaboratoryMediaTools:
         ).order_by(ExperimentSessionEvent.cursor.desc()).limit(1))
         return ChatToolCall.model_validate(payload) if payload else None
 
-    async def pause_tool(self, db, call_id):
+    async def pause_tool(self, db, session, call_id):
         """Freeze the current segment in the same transaction that publishes the question."""
+        await admit_turn_tool(db, session, self, value='effect', question_id=call_id)
         previous = await self._latest_tool(db, call_id)
         if previous and previous.active_since:
             elapsed = max(0, round((datetime.now(UTC) - previous.active_since).total_seconds() * 1000))

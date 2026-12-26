@@ -28,7 +28,8 @@ from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
 from app.services.chat.lab_operations import link_reply, original_command
 from app.services.chat.lab_access import (
-    admit_turn_tool, chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, shortcut_guidance, text_binding, verify_member,
+    admit_turn_tool, chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, reply_reservation,
+    shortcut_guidance, text_binding, verify_member,
 )
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
@@ -262,6 +263,7 @@ def _compaction_dispatch(access, session_id, history, turn_id, profile, digest):
     """首个待压缩轮次承载本次手动操作。逐段重读累计，重试和新增历史不刷新余额。"""
     principal = access.principal
     owner = uuid4().hex
+    deadline = time() + COMPACTION_TIMEOUT_SECONDS
     scope = f'compact:{session_id}:{history.generation}:{turn_id}'
 
     async def reserve(reader, session, row, body, estimate, basis):
@@ -282,10 +284,15 @@ def _compaction_dispatch(access, session_id, history, turn_id, profile, digest):
         if has_pending_dispatch(state) or (state.get('owner') != owner and state.get('until', 0) > time()):
             raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
         state = {**state, 'input': digest, 'model': basis.model_dump(mode='json'),
-                 'owner': owner, 'until': time() + COMPACTION_TIMEOUT_SECONDS}
-        decision = reply_decision(principal, state, owner, False)
+                 'owner': owner, 'until': deadline}
+        # 核实模型参数合并后的实际请求，不能附带工具、外部历史或替代指令。
+        extras = ('tools', 'functions', 'instructions', 'previous_response_id', 'conversation', 'prompt', 'system')
+        if any(body.get(key) for key in extras):
+            raise HTTPException(422, 'CHAT_COMPACTION_FAILED')
+        decision = reply_decision(principal, state, owner, False, compact=True)
         try:
-            state, ref = reserve_request(state, decision, body, profile, owner, owner, input_estimate=estimate)
+            state, ref = reserve_request(state, decision, body, profile, owner, owner, input_estimate=estimate,
+                                         reserve=reply_reservation(state, basis))
         except ProviderDataError as error:
             if str(error) in ('exhausted', 'protected', 'verify'):
                 raise HTTPException(409, 'CHAT_COMPACTION_LIMIT') from error
