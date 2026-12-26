@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const coordinate = process.argv.includes('--coordinate')
 const reverse = process.argv.includes('--reverse')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's08-blocking-', port: reverse ? 16837 : 16835, apiPort: reverse ? 17837 : 17835,
+  prefix: 's08-blocking-', port: coordinate ? 16845 : reverse ? 16837 : 16835, apiPort: coordinate ? 17845 : reverse ? 17837 : 17835,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -166,6 +167,78 @@ try {
     assert.deepEqual(JSON.parse(final.direction_calls.at(-1).at(-1)).camera.previous, adopted.direction.camera.office)
     assert.deepEqual(final.media_calls, [])
     console.log(blockedId, adopted.revision, blocked.usage.plan)
+    if (coordinate) {
+      const authorize = '授权调度与导演协调'
+      const consultation = page.waitForRequest(r => r.url().endsWith('/direction-tasks'))
+      await click(authorize)
+      await panel.getByText(/保留交接节奏，允许偏离正面/).first().waitFor({ timeout: 9000 })
+      const submission = await consultation
+      const request = submission.postDataJSON()
+      const job = (await (await submission.response()).json()).data.task_id
+      const outcome = await send(api + '/api/v1/film/tasks/' + job + '/result')
+      const overwrite = await page.request.put(detail, { data: {
+        name: plan.name, edit_token: request.edit_token, revision: adopted.revision, basis_version: adopted.basis_version,
+        direction_task_id: job, direction: { ...adopted.direction, statement: '提前揭示真相',
+          camera: { office: { text: outcome.result.text, video_ratio: '' } } },
+      } })
+      assert.equal(overwrite.status(), 409, await overwrite.text())
+      for (const invalid of [{ coordinate_from: cameraId }, { suggestion: '另改走位' }]) {
+        const rejected = await page.request.post(detail + '/direction-tasks', {
+          data: { ...request, ...invalid, request_id: crypto.randomUUID() },
+        })
+        assert.equal(rejected.status(), 409, await rejected.text())
+      }
+      const coordinated = await send(controls)
+      assert.equal(coordinated.direction_calls.length, 10)
+      const shared = JSON.parse(coordinated.direction_calls.at(-1).at(-1))
+      assert.equal(shared.problem, blocked.result.text)
+      assert.equal(shared.suggestion, '只能从南窗正面拍摄')
+      assert.deepEqual(shared.blocking, { pass: row })
+      assert.doesNotMatch(JSON.stringify(shared), /次日林渡|目光坚定|黑场。|objects|looks/)
+      assert.deepEqual(await send(detail), adopted)
+      assert.equal(await edit.inputValue(), text)
+      assert.match(await panel.innerText(), /推荐.*保持站位，等待递出时跟焦/)
+      assert.match(await panel.innerText(), /移动设备会增加费用/)
+      await click('选择协调后的摄影方向')
+      const apply = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('采用摄影方向')
+      const update = await apply
+      assert.ok(update.ok(), await update.text())
+      const task = update.request().postDataJSON().direction_task_id
+      assert.equal(task, job)
+      console.log(task, outcome.usage.plan)
+      assert.match(outcome.result.text, /从侧窗拍交接/)
+      assert.doesNotMatch(outcome.result.text, /移动设备/)
+      await page.reload()
+      await click(plan.name)
+      await click('编辑摄影方向')
+      assert.equal(await edit.inputValue(), outcome.result.text)
+      assert.equal(await panel.getByText(authorize).count(), 0)
+      assert.deepEqual((await send(detail)).direction, { ...adopted.direction,
+        camera: { office: { text: outcome.result.text, video_ratio: '' } } })
+      const approved = await send(detail)
+      await page.setViewportSize({ width: 1366, height: 768 })
+      await panel.getByLabel('本次生成建议', { exact: true }).fill('只能从南窗正面拍摄，提前揭示身份')
+      await click('授权重做本场摄影')
+      await panel.getByText(authorize, { exact: true }).waitFor()
+      const escalation = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
+      await click(authorize)
+      await panel.getByText(/提前露脸会改变揭示时机/).waitFor({ timeout: 10000 })
+      const escalationId = (await (await escalation).json()).data.task_id
+      const pending = await send(api + '/api/v1/film/tasks/' + escalationId + '/result')
+      assert.equal(pending.result.status, 'blocked')
+      assert.deepEqual(pending.result.review.requires, ['reveal', 'cost'])
+      console.log(escalationId, approved.revision, pending.usage.plan)
+      assert.equal(await panel.getByRole('button', { name: '选择协调后的摄影方向' }).count(), 0)
+      assert.ok(await panel.getByRole('button', { name: '采用摄影方向' }).isDisabled())
+      await click('保留现有决定')
+      await page.reload()
+      await click(plan.name)
+      await click('编辑摄影方向')
+      assert.equal(await edit.inputValue(), outcome.result.text)
+      assert.deepEqual(await send(detail), approved)
+      assert.deepEqual((await send(controls)).media_calls, [])
+    }
   } else {
     await click('编辑走位与交接')
     await page.getByLabel('交接结果').selectOption('missed')

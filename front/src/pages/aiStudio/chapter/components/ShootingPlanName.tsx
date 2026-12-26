@@ -134,6 +134,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
           Object.keys(art).length !== Object.keys(direction.art ?? {}).length ||
           Object.entries(direction.art ?? {}).some(([id, row]) => row.text !== art[id]?.text || row.place_id !== art[id]?.place_id) ||
           direction.statement !== data.direction?.statement ||
+          JSON.stringify(direction.continuity ?? []) !== JSON.stringify(data.direction?.continuity ?? []) ||
           JSON.stringify(direction.blocking ?? {}) !== JSON.stringify(data.direction?.blocking ?? {}) ||
           JSON.stringify(direction.spaces ?? []) !== JSON.stringify(data.direction?.spaces ?? []) ||
           JSON.stringify(direction.shared ?? []) !== JSON.stringify(data.direction?.shared ?? []) ||
@@ -175,12 +176,12 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
     key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
     adopt: (direction: PlanDirection, taskId?: string, excludeStoryChange?: boolean) => save({ direction, taskId, excludeStoryChange }), shootingOrder, setShootingOrder,
-    async startDirection(target: string, requestId: string, redo: boolean, options?: { collaboration?: 'combined' | 'split'; blocking?: boolean; editing?: boolean; sound?: boolean; artPlace?: string; camera?: boolean; performance?: boolean; suggestion?: string }) {
+    async startDirection(target: string, requestId: string, redo: boolean, options?: { coordinateFrom?: string; collaboration?: 'combined' | 'split'; blocking?: boolean; editing?: boolean; sound?: boolean; artPlace?: string; camera?: boolean; performance?: boolean; suggestion?: string }) {
       if (!writable || (!plan && !await save())) return
       const revision = plan?.revision ?? 1
       const { data } = await StudioChaptersService.generatePlanDirection({
         chapterId, planId, requestBody: { edit_token: editToken, target, revision, redo, request_id: requestId,
-          collaboration: options?.collaboration, blocking: options?.blocking, editing: options?.editing, sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, performance: options?.performance, suggestion: options?.suggestion },
+          coordinate_from: options?.coordinateFrom, collaboration: options?.collaboration, blocking: options?.blocking, editing: options?.editing, sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, performance: options?.performance, suggestion: options?.suggestion },
       })
       return data && { taskId: data.task_id, revision }
     },

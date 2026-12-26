@@ -140,6 +140,18 @@ class ControlledModel:
                 return AIMessage(content='', tool_calls=[dict(id='scope', name='read_direction_scope', args={})],
                                  response_metadata={'finish_reason': 'tool_calls'})
             scope = json.loads(messages[-1].content)
+            if 'problem' in scope:
+                advice = dict(requires=[], staging='保持桌边站位与先后顺序', director='保留交接节奏，允许偏离正面',
+                              impact='放宽正面要求后可以看清镜脚', alternative='移动设备会增加费用',
+                              recommendation='保持站位，等待递出时跟焦，避免改变剧情')
+                camera = dict(status='candidate', target=scope['target'], excerpt=scope['scenes'][0]['items'][0]['text'],
+                              text='从侧窗拍交接', coordination=dict(gaze='目光跟随眼镜', movement='沿桌后入画',
+                                                              axis='桌边同框', visibility='绕开南窗设备'))
+                if '提前揭示' in scope['suggestion']:
+                    advice.update(requires=['reveal', 'cost'], impact='提前露脸会改变揭示时机，移动设备还需追加费用',
+                                  recommendation='保留原处理，先核实是否允许提前揭示')
+                    camera['text'] = '移动设备，正面露脸'
+                return AIMessage(content=json.dumps(dict(review=advice, camera=camera), ensure_ascii=False))
             if 'parts' in scope:
                 proposals = {}
                 for key, part in scope['parts'].items():

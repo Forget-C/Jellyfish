@@ -22,6 +22,7 @@ class DirectionRequest(BaseModel):
     blocking: bool = Field(False, description="仅为指定剧本条目生成走位候选")
     performance: bool = Field(False, description="单独生成指定剧本参与者的本场表演")
     editing: bool = Field(False, description='仅为指定剧本场次生成剪辑候选')
+    coordinate_from: str | None = Field(None, min_length=1, max_length=64, description="另授权调度与导演核对本场受阻的摄影任务，只可提出摄影候选")
     collaboration: Literal["combined", "split"] | None = Field(None, description="以本条所属场次补缺美术、摄影及本条声音")
     sound: bool = Field(False, description='仅为指定剧本条目生成声音候选')
     camera: bool = Field(False, description="为指定场次单独生成摄影方向")
@@ -269,6 +270,28 @@ async def _require_independent(db, plan_id, scope):
             raise HTTPException(409, 'task_target_busy')
 
 
+async def _owned_task(db, chapter, plan, task_id):
+    from app.services.task_service import require_task_access, require_task_initiator
+    task = await db.get(Task, task_id)
+    if (not task or task.kind != PLAN_DIRECTION.key or task.target_id != plan.id
+            or task.project_id != chapter.project_id or task.status != 'succeeded'):
+        raise HTTPException(409, '没有可采用的导演候选')
+    require_task_initiator(db, task)
+    await require_task_access(db, chapter.project_id, task_id=task.id)
+    return task
+
+
+async def _coordinate(db, chapter, plan, scope, task_id):
+    """只能沿用本人同一摄影依据下的受阻回执，不允许转交协作结果继续委派。"""
+    task = await _owned_task(db, chapter, plan, task_id)
+    result = task.result or {}
+    if (not scope.camera or not scope.camera.get('blocking') or result.get('status') != 'blocked'
+            or task.input_snapshot['task_public_metadata']['chapter_id'] != chapter.id
+            or DirectionScope.model_validate(task.input_snapshot['agent_input']) != scope):
+        raise HTTPException(409, '请核对本场摄影受阻时的建议、走位与依据')
+    scope.problem = result['text']
+
+
 async def submit_direction(db, chapter, plan_id, body):
     """同一章锁与方案修订保护授权，任务成功仅生成候选。"""
     plan = await read(db, chapter.id, plan_id)
@@ -289,6 +312,8 @@ async def submit_direction(db, chapter, plan_id, body):
     else:
         scope = await requested_scope(db, chapter.project_id, plan, body.target, body.redo, body.art_place,
                                       body.suggestion, camera=body.camera, sound=body.sound, performance=body.performance, blocking=body.blocking, editing=body.editing)
+    if body.coordinate_from:
+        await _coordinate(db, chapter, plan, scope, body.coordinate_from)
     await _require_independent(db, plan.id, scope)
     metadata = dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision)
     visual = scope.parts.get('camera', scope)
@@ -299,7 +324,7 @@ async def submit_direction(db, chapter, plan_id, body):
         metadata.update(place_id=body.art_place, place_version=place_version(scope.art['place']))
     return await create_one_shot_task(
         db, **request, inputs=scope, project_id=chapter.project_id, reject_active=False,
-        title='专业协作' if scope.parts else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
+        title='专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
 
 
 async def verify_direction(db, project_id, plan_id, metadata, *, recording_result=False):
@@ -321,13 +346,7 @@ async def verify_direction(db, project_id, plan_id, metadata, *, recording_resul
 
 async def check_choice(db, chapter, plan, task_id, direction, exclude_story_change=False):
     """重投已由方案修订去重。新采用须来自本人的有效任务，只允许修改所选位置。"""
-    from app.services.task_service import require_task_access, require_task_initiator
-    task = await db.get(Task, task_id)
-    if (not task or task.kind != PLAN_DIRECTION.key or task.target_id != plan.id
-            or task.project_id != chapter.project_id or task.status != 'succeeded'):
-        raise HTTPException(409, '没有可采用的导演候选')
-    require_task_initiator(db, task)
-    await require_task_access(db, chapter.project_id, task_id=task.id)
+    task = await _owned_task(db, chapter, plan, task_id)
     snapshot = task.input_snapshot
     meta = snapshot['task_public_metadata']
     scope = DirectionScope.model_validate(snapshot['agent_input'])
@@ -355,6 +374,8 @@ async def check_choice(db, chapter, plan, task_id, direction, exclude_story_chan
     art_place = (scope.art['place'] or {}).get('id', '') if scope.art else None
     actual = await requested_scope(db, chapter.project_id, plan, target, scope.redo, art_place, scope.suggestion,
                                    camera=bool(scope.camera), sound=scope.sound, performance=bool(scope.performance), blocking=bool(scope.blocking), editing=scope.editing)
+    # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
+    actual.problem = scope.problem
     if (meta['chapter_id'] != chapter.id or result.get('status') != 'candidate'
             or result.get('target') != target or scope != actual):
         raise HTTPException(409, '决定依据已变化，仅可比较')

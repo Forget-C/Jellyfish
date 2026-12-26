@@ -80,6 +80,31 @@ def blocking_positions(item, people):
              or "present" in modes or "hidden" in modes)}
 
 
+def _validate_continuity(plan, direction, order):
+    """按留存剧本的引用和拆项原位核对，移出范围后仅允许保留旧记录。"""
+    script = plan.structured_script
+    edges = (script.get("conversion") or {}).get("continuity", [])
+    items = {item["id"]: (scene["id"], item.get("piece") or {})
+             for scene in script["scenes"] for item in scene["items"]}
+    seen = set()
+    for note in direction.get("continuity", []):
+        edge = note["edge"]
+        key = tuple(sorted(edge.items()))
+        if key in seen:
+            raise HTTPException(422, "同一承接位置只能记录一次")
+        seen.add(key)
+        if note in (plan.direction or {}).get("continuity", []):
+            continue
+        if note.get("look_id") and not any(look["id"] == note["look_id"] for look in plan.shared_looks or []):
+            raise HTTPException(422, "请选择本方案已有造型")
+        scene, target = items.get(edge["target"], (None, {}))
+        _, source = items.get(edge["source"], (None, {}))
+        original = dict(edge, source=source.get("original", edge["source"]), target=target.get("original", edge["target"]))
+        if (scene not in order or original not in edges
+                or source and (source["end"] <= edge["start"] or source["start"] >= edge["end"])):
+            raise HTTPException(422, "请选择方案范围内的剧本承接位置")
+
+
 def _validate_blocking(plan, direction, order):
     changed = {key: row for key, row in direction.get("blocking", {}).items()
                if row != (plan.direction or {}).get("blocking", {}).get(key)}
@@ -226,6 +251,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         if body.requirements and not (targets | {""}).issuperset(body.requirements.timings):
             raise HTTPException(422, "时长要求须属于本方案的场次或剧情条目")
         if direction:
+            _validate_continuity(plan, direction, body.shooting_order if body.shooting_order is not None else plan.shooting_order)
             _validate_blocking(plan, direction, body.shooting_order if body.shooting_order is not None else plan.shooting_order)
             if performance := direction.get("performance"):
                 order = body.shooting_order if body.shooting_order is not None else plan.shooting_order

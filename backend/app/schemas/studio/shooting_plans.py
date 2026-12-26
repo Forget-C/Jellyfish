@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
                                                   ParticipantArrangement, ProductionObject, SharedLook)
 from app.schemas.studio.projects import ProjectRequirements
-from app.schemas.structured_script import AdoptedScript
+from app.schemas.structured_script import AdoptedScript, ScriptContinuity
 
 
 class SharedDirection(BaseModel):
@@ -99,9 +99,33 @@ class BlockingDecision(BaseModel):
         return self
 
 
+class ContinuityNote(BaseModel):
+    """每个承接位置单独记录创作者指定的必要依据，不发起分镜任务。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    edge: ScriptContinuity
+    need: Literal["script", "board", "footage", "look"]
+    look_id: str | None = Field(None, min_length=1, exclude_if=lambda value: value is None)
+    observation: str = Field("", max_length=1000, exclude_if=lambda value: not value)
+    action: Literal["", "repair", "carry", "defer", "exception", "redo"] = Field("", exclude_if=lambda value: not value)
+    reason: str = Field("", max_length=500, exclude_if=lambda value: not value)
+    basis: str = Field("", exclude_if=lambda value: not value)
+    shot: str = Field("", max_length=128, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def validate_note(self):
+        if self.look_id and self.need != "look" or self.shot and self.need != "footage":
+            raise ValueError("请核对承接类别与指定依据")
+        if self.action and self.action != "exception" and not self.observation:
+            raise ValueError("处理实际偏差前请填写人工确认的实际表现")
+        if bool(self.action) != bool(self.reason) or bool(self.action) != bool(self.basis):
+            raise ValueError("处理承接时请同时说明理由与依据")
+        return self
+
+
 class PlanDirection(BaseModel):
     """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、剪辑、按条目定位的声音与走位及按参与者定位的临场表演。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation")
+    continuity: list[ContinuityNote] = Field(default_factory=list, exclude_if=lambda value: not value)
     blocking: dict[str, BlockingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     editing: dict[str, EditingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     performance: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict, exclude_if=lambda value: not value)

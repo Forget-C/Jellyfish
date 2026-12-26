@@ -132,6 +132,7 @@ try {
         assert.match(text, /第 1 场 · 1.*林渡拿到钥匙.*第 3 场 · 1.*林渡握着钥匙/)
         assert.match(text, /第 2 场 · 1.*江涛右手受伤.*第 3 场 · 1.*江涛/)
         assert.match(text, /物主未知.*使用者未知/)
+        assert.equal(text.match(/实际表现 · 未知/g)?.length, 2)
       }
       if (rows === flashback) {
         assert.doesNotMatch(text, /十年前|右手受伤/)
@@ -150,6 +151,70 @@ try {
       assert.deepEqual(afterView.analysis_calls, beforeView.analysis_calls)
       assert.deepEqual(afterView.media_calls, [])
       assert.deepEqual(await send(path), plan)
+      if (rows === parts) {
+        const choose = async (subject, value) => {
+          const saving = page.waitForResponse(r => r.url().endsWith('/' + plan.id) && r.request().method() === 'PUT')
+          await record.getByRole('combobox', { name: subject + '承接依据' }).selectOption(value, { timeout: 3000 })
+          assert.ok((await saving).ok())
+        }
+        assert.equal(text.match(/已有依据，可继续/g)?.length, 2)
+        await choose('钥匙', 'board')
+        await record.getByText(/有效授权内可自动等待此场/).waitFor()
+        assert.match(await record.innerText(), /已有依据，可继续/)
+        await choose('江涛', 'board')
+        await record.getByText(/多个必要前场未就绪/).first().waitFor()
+        assert.doesNotMatch(await record.innerText(), /可自动等待此场/)
+        await choose('江涛', 'look')
+        await record.getByText(/缺少造型决定/).waitFor()
+        await choose('钥匙', 'footage')
+        await record.getByText(/缺少指定前镜选用素材/).waitFor()
+        assert.doesNotMatch(await record.innerText(), /可自动等待此场/)
+        await record.getByText('记录实证或例外', { exact: true }).first().click()
+        const shot = page.getByRole('dialog', { name: '记录实证或例外' })
+        await shot.getByRole('textbox', { name: '指定前镜' }).fill('第一场镜头 2 落幅')
+        await button('保存场记').click()
+        await record.getByText(/第一场镜头 2 落幅/).waitFor()
+        assert.match(await record.innerText(), /缺少指定前镜选用素材/)
+        await choose('钥匙', 'script')
+        await record.getByText('记录实证或例外', { exact: true }).first().click({ timeout: 3000 })
+        const dialog = page.getByRole('dialog', { name: '记录实证或例外' })
+        await dialog.getByRole('textbox', { name: '人工确认的实际表现' }).fill('回看样片 A，钥匙在左手')
+        await dialog.getByRole('combobox', { name: '创作者处理' }).selectOption('carry')
+        assert.ok(await button('保存场记').isDisabled())
+        await dialog.getByRole('textbox', { name: '处理理由' }).fill('只在相遇动作沿用，方便转身')
+        const response = page.waitForResponse(r => r.url().endsWith('/' + plan.id) && r.request().method() === 'PUT')
+        await button('保存场记').click()
+        const put = await response
+        assert.ok(put.ok())
+        await record.getByText(/只在相遇动作沿用/).waitFor()
+        const result = await send(path)
+        const notes = result.direction.continuity
+        const key = notes.find(n => n.edge.subject === '钥匙')
+        assert.equal(key.observation, '回看样片 A，钥匙在左手')
+        for (const invalid of [[key, key], [{ ...key, reason: ' ' }], [{ ...key, observation: '' }],
+          [{ ...key, edge: { ...key.edge, target: first } }]]) {
+          const data = { ...put.request().postDataJSON(), revision: result.revision, direction: { ...result.direction, continuity: invalid } }
+          assert.equal((await page.request.put(path, { data })).status(), 422)
+        }
+        assert.deepEqual(await send(path), result)
+        await button('返回画布列表').click()
+        await page.setViewportSize(viewport)
+        await button(name).click()
+        await page.getByText('场记核对', { exact: true }).click()
+        await record.getByText(/只在相遇动作沿用/).waitFor()
+        assert.doesNotMatch(await record.innerText(), /处理依据已变化/)
+        for (const count of [3, 1]) {
+          await page.getByRole('checkbox', { name: '本次工作第 ' + count + ' 场' }).check()
+          assert.match(await record.innerText(), /回看样片 A，钥匙在左手/)
+        }
+        await button('编辑导演决定').click()
+        await page.getByRole('combobox', { name: '决定范围' }).selectOption(third)
+        await page.getByRole('textbox', { name: '决定内容' }).fill('右手接过钥匙')
+        await button('保存并采用').click()
+        await record.getByText(/处理依据已变化/).waitFor()
+        assert.deepEqual((await send(controls)).analysis_calls, beforeView.analysis_calls)
+        assert.deepEqual((await send(controls)).media_calls, [])
+      }
       assert.deepEqual((await read()).structured_script, saved)
       await button('返回画布列表').click()
       await page.setViewportSize(viewport)

@@ -19,6 +19,7 @@ LABELS = {'editing': '剪辑', 'blocking': '走位', 'performance': '表演', 'c
 class DirectionScope(BaseModel):
     """不携带原文、未采纳记录或完整的身份依据。"""
     target: str
+    problem: str = Field('', exclude_if=lambda value: not value)
     suggestion: str = Field(default='', max_length=2000)
     redo: bool = False
     blocking: dict | None = Field(None, exclude_if=lambda value: value is None)
@@ -80,7 +81,25 @@ class CameraProposal(Decision):
         return result
 
 
+class Tradeoff(BaseModel):
+    """这些意见只在核对时展示，不进入任何专业的正式决定。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True, str_min_length=1)
+    requires: list[Literal['story', 'reveal', 'cast', 'manual', 'cost']]
+    staging: str
+    director: str
+    impact: str
+    alternative: str
+    recommendation: str
+
+
+class Consultation(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    review: Tradeoff
+    camera: CameraProposal
+
+
 class DirectionResult(Decision):
+    review: Tradeoff | None = Field(None, exclude_if=lambda value: value is None)
     parts: dict[str, dict] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
@@ -90,6 +109,12 @@ def _ask(llm, scope, subjects, candidate=None):
     def read_direction_scope() -> str:
         """读取此次授权的正式正文、相关决定与方案要求。"""
         llm.tool()
+        if scope.problem:
+            evidence = scope.model_dump(include={'target', 'suggestion', 'problem', 'scenes', 'requirements',
+                                                 'script_requirements', 'statement', 'decisions'})
+            evidence.update({key: scope.camera[key] for key in ('blocking', 'space', 'previous', 'environment')
+                             if key in scope.camera})
+            return json.dumps(evidence, ensure_ascii=False)
         if scope.parts:
             return scope.model_dump_json(include={'parts'})
         if candidate:
@@ -99,6 +124,14 @@ def _ask(llm, scope, subjects, candidate=None):
     catalog = skill_catalog(Path(__file__).with_name('skills'))
     subject = '、'.join(LABELS[key] for key in subjects)
     instructions = [key + '：' + catalog['plan-' + key].instructions() for key in subjects]
+    if scope.problem:
+        instructions.append('本次只核对 problem 中的摄影矛盾，不重复已试办法。以上技能按职责提供意见，'
+                            '统一改用以下 JSON 输出。review 内 staging 为调度建议，director 为导演统筹，'
+                            'impact 为改变建议或保留现状的影响，alternative 为其他办法及代价，recommendation 为推荐及原因。'
+                            'review.requires 列出采用候选须先改动的条件，剧情 story、揭示 reveal、演员 cast、人工决定 manual 或费用 cost，'
+                            '无此依赖时给空数组。共同取舍只问一次，不追问依赖项。camera 按有走位的摄影格式提交独立候选，'
+                            '仅可调整摄影，须保留行动、站位、剧情、揭示、选角和既定要求。'
+                            '若必须改动上述条件或扩大费用，只交 blocked 和已试办法，交创作者核对。')
     if candidate:
         instructions.append('candidate.art 是同次协作的美术候选，尚未采用。仅供协调，不能当成正式决定。'
                             '只交付独立成立的方向，依赖未决内容请用 blocked。')
@@ -121,6 +154,18 @@ def _ask(llm, scope, subjects, candidate=None):
 
 def direct(llm, scope: DirectionScope) -> DirectionResult:
     """组合工作共享一次查阅，各职责仍分别校验原位置和依据。"""
+    if scope.problem:
+        try:
+            advice = Consultation.model_validate_json(_ask(llm, scope, ['blocking', 'direction', 'camera']))
+        except ValidationError as exc:
+            raise DirectingOutputError('请分别提交协调意见与本场摄影处理') from exc
+        result = _validate(scope, 'camera', advice.camera.model_dump_json())
+        # 即使摄影同时提交了候选，涉及上游或额外授权的决定也只允许查阅。
+        if advice.review.requires:
+            result.status = 'blocked'
+            result.text = '请先核对共同决定或追加授权'
+        result.review = advice.review
+        return result
     proposals = {}
     if scope.parts and not scope.split:
         try:
