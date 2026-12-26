@@ -616,6 +616,12 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         old = previous.input_snapshot['agent_input']
         if any(old[key] != getattr(inputs, key) for key in ('raw_text', 'identities', 'explanations', 'decisions')):
             raise HTTPException(409, '草稿分析归属或依据不符')
+    if body.scope == 'identity':
+        from app.services.chapters.analysis_scope import verify_identity_positions
+        state = previous.result if previous else {}
+        if not previous and chapter and chapter.raw_text == inputs.raw_text:
+            state = chapter.understanding or {}
+        verify_identity_positions(inputs.raw_text, inputs.identities, state, body)
     if body.scope == 'script':
         from app.services.chapters.reference_reading import script_references
         state = previous.result if previous else {}

@@ -110,22 +110,19 @@ async def _verify_current(worker, task):
                 raise DispatchDenied("task_basis_changed", "原任务依据已变化，请核实后重新提交")
             if task.target_type == "chapter_draft_analysis" and chapter_entry(task):
                 from app.services.chapters.source_execution import verify_draft_access
-                await verify_draft_access(db, current)
+                if (current.execution_state or {}).get('batch_pause'):
+                    raise DispatchDenied('batch_paused', '已按要求暂停核对')
+                try:
+                    await verify_draft_access(db, current)
+                except HTTPException as exc:
+                    if exc.status_code == 409:
+                        raise DispatchDenied('task_basis_changed', exc.detail) from exc
+                    raise
             elif task.target_type == "script_simplification" or chapter_entry(task):
                 from app.services.studio.project_access import require_chapter
                 chapter = await require_chapter(db, task.target_id, "execute")
                 if chapter.project_id != task.project_id:
                     raise DispatchDenied()
-            if task.input_snapshot.get('chapter_batch'):
-                if (current.storyboard_interaction or {}).get('batch_pause'):
-                    raise DispatchDenied('batch_paused', '已按要求暂停核对')
-                from app.services.chapters.batch_basis import require_batch_basis
-                try:
-                    await require_batch_basis(db, current)
-                except HTTPException as exc:
-                    if exc.status_code == 409:
-                        raise DispatchDenied('task_basis_changed', exc.detail) from exc
-                    raise
         return access
     except (InvalidMembership, MissingIdentity, UnknownUser, HTTPException) as error:
         raise DispatchDenied() from error
