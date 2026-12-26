@@ -25,6 +25,7 @@ from app.services.studio.session_events import append_session_event
 from app.services.task_queries import TaskQueries
 
 
+from app.services.chat.artifact_revisions import verify_revision_source
 from app.services.chat.lab_access import admit_task_tool, verify_member
 from app.services.studio.experiment_access import require_experiment
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
@@ -112,11 +113,11 @@ class LaboratoryMediaTools:
                 'occurred_at': datetime.now(UTC).isoformat(),
             })
 
-    async def execute(self, call_id, name, modality, request, submit_only, *, source_file_id=None):
+    async def execute(self, call_id, name, modality, request, submit_only, *, source=None):
         identity = {'turn_id': self.turn_id, 'tool_call_id': call_id, 'tool': name, 'model_id': request.model_id,
                     'parameters': request.operation_input.model_dump(mode='json', exclude_none=True)}
-        if source_file_id:
-            identity['source_file_id'] = source_file_id
+        if source:
+            identity.update(source_file_id=source.file_id, source_task_id=source.task_id, source_ordinal=source.ordinal)
         async with self.sessions.begin() as db:
             session = await self.require_active(db)
             row = await db.scalar(select(ExperimentMessage).where(
@@ -124,7 +125,9 @@ class LaboratoryMediaTools:
                 ExperimentMessage.payload['turn_id'].as_string() == self.turn_id,
                 ExperimentMessage.payload['tool_call_id'].as_string() == call_id))
             if row is None:
-                await admit_task_tool(db, session, self, media_kind=None if source_file_id else modality.value)
+                if source:
+                    await verify_revision_source(db, self.session_id, source, request)
+                await admit_task_tool(db, session, self, media_kind=None if source else modality.value)
                 args = GenerationCommand(
                     modality=modality, operation=GenerationOperation(request.operation_input.kind),
                     delivery=GenerationDelivery.async_polling,

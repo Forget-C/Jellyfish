@@ -5,12 +5,15 @@ from fastapi import HTTPException
 from langchain.tools import ToolRuntime, tool
 from sqlalchemy import select
 
-from app.core.contracts.generation import GenerationModality, GenerationSubmitRequest
+from app.core.contracts.generation import FrozenGenerationConfig, GenerationModality, GenerationSubmitRequest
+from app.core.integrations.media_provider import ProviderDataError
+from app.models.llm import Model, ModelCategoryKey
 from app.models.experiment_sessions import ExperimentMessage
 from app.models.studio_prompts_files_timeline import FileItem
-from app.models.task import Task, TaskInput, TaskOutput
+from app.models.task import Task, TaskOutput
 from app.schemas.studio.lab_chat import ArtifactOption, ArtifactQuestion
-from app.services.generation.task_snapshot import restore_snapshot
+from app.services.generation.media_execution import load_media_inputs
+from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
 from app.services.studio.file_access import file_condition
 from app.services.studio.session_events import append_session_event
 
@@ -43,6 +46,33 @@ async def user_turn(db, session_id, turn_id):
         ExperimentMessage.payload['turn_id'].as_string() == turn_id).with_for_update())
 
 
+async def verify_revision_source(db, session_id, source, request):
+    """在新任务受理事务内重核归档身份与原服务，不能借同名模型切换服务。"""
+    task = await db.scalar(select(Task).join(TaskOutput, TaskOutput.task_id == Task.id)
+        .join(FileItem, FileItem.id == TaskOutput.file_id)
+        .where(Task.id == source.task_id, Task.target_type == 'experiment_session', Task.target_id == session_id,
+               Task.status == 'succeeded', TaskOutput.ordinal == source.ordinal, FileItem.id == source.file_id,
+               FileItem.type == source.modality, FileItem.deleted_at.is_(None),
+               FileItem.delete_requested_at.is_(None), await file_condition(db)).with_for_update())
+    if task is None:
+        raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
+    snapshot = task.input_snapshot
+    if 'execution_config' in snapshot:
+        try:
+            frozen = FrozenGenerationConfig.model_validate(snapshot['execution_config'])
+            if frozen.runtime_model_id != request.model_id:
+                raise ValueError('model_id')
+            await resolve_task_model_execution(db, frozen_model_basis(frozen),
+                                               ModelCategoryKey(source.modality), for_dispatch=True)
+        except (ProviderDataError, ValueError) as error:
+            raise HTTPException(409, 'LAB_MODEL_CHANGED') from error
+    else:
+        # 旧任务只记录了模型 ID 和型号。
+        model = await db.get(Model, request.model_id, with_for_update=True)
+        if not model or model.name != snapshot.get('model_name'):
+            raise HTTPException(409, 'LAB_MODEL_CHANGED')
+
+
 def revision_tool(media):
     @tool
     async def revise_artifact(runtime: ToolRuntime, modality: Literal['image', 'video'], changes: dict,
@@ -73,9 +103,10 @@ def revision_tool(media):
                 raise ArtifactQuestionPending()
             source = options[0]
             task = await db.get(Task, source.task_id)
-            refs = (await db.execute(select(TaskInput, FileItem).join(FileItem, FileItem.id == TaskInput.file_id)
-                                    .where(TaskInput.task_id == task.id))).all()
-            basis = restore_snapshot(task, refs)
+            try:
+                basis, _ = await load_media_inputs(db, task)
+            except (ProviderDataError, ValueError) as error:
+                raise HTTPException(422, '原任务输入或参考不可用') from error
             original = basis.operation_input
             if any(k not in type(original).model_fields or k == 'kind' for k in changes):
                 raise HTTPException(422, 'Invalid revision parameters')
@@ -83,7 +114,7 @@ def revision_tool(media):
                 execution_prompt=basis.execution_prompt if prompt is None else prompt, media=basis.media,
                 operation_input={**original.model_dump(), **changes})
         return await media.execute(runtime.tool_call_id, 'revise_artifact', GenerationModality(modality),
-                                   request, submit_only, source_file_id=source.file_id)
+                                   request, submit_only, source=source)
     return revise_artifact
 
 
