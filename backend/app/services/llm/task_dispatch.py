@@ -52,6 +52,10 @@ async def verify_execution(worker, task, check=None):
         return value
 
 
+def _task_basis(task):
+    return (task.project_id, task.kind, task.operation_source, task.target_type, task.target_id, task.input_snapshot)
+
+
 async def _verify_current(worker, task):
     """短会话使用重新解析的当前成员资格，旧执行者不得继续调用。"""
     try:
@@ -70,9 +74,13 @@ async def _verify_current(worker, task):
                 raise DispatchDenied()
             if current.deadline_at and current.deadline_at <= utcnow():
                 raise TimeoutError
-            if (current.kind, current.operation_source, current.target_type, current.target_id, current.input_snapshot) != (
-                    task.kind, task.operation_source, task.target_type, task.target_id, task.input_snapshot):
+            if _task_basis(current) != _task_basis(task):
                 raise DispatchDenied("task_basis_changed", "原任务依据已变化，请核实后重新提交")
+            if task.target_type == "script_simplification":
+                from app.services.studio.project_access import require_chapter
+                chapter = await require_chapter(db, task.target_id, "execute")
+                if chapter.project_id != task.project_id:
+                    raise DispatchDenied()
             if task.input_snapshot.get('chapter_batch'):
                 if (current.storyboard_interaction or {}).get('batch_pause'):
                     raise DispatchDenied('batch_paused', '已按要求暂停核对')
@@ -111,7 +119,9 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None):
             raise DispatchDenied("task_input_denied", "外发模型或输入不符合原授权")
         async with access.session() as db:
             try:
-                current = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
+                current = await resolve_task_model_execution(
+                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None,
+                )
             except ProviderDataError as error:
                 raise DispatchDenied("task_model_unavailable", "原模型已停用或接入已变化") from error
             if config != current:
@@ -120,8 +130,12 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None):
                 current_task = await db.get(Task, task.id, with_for_update=True)
                 if (not current_task or current_task.status != "running" or current_task.cancel_requested_at
                         or current_task.worker_instance_id != worker.worker_id
-                        or current_task.input_snapshot != task.input_snapshot):
+                        or current_task.target_removed):
                     raise DispatchDenied()
+                if _task_basis(current_task) != _task_basis(task):
+                    raise DispatchDenied("task_basis_changed", "原任务依据已变化，请核实后重新提交")
+                if current_task.deadline_at and current_task.deadline_at <= utcnow():
+                    raise TimeoutError
                 ref = reserve(current_task, access.principal, body)
                 await db.commit()
 
