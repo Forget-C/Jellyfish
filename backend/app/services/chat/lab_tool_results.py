@@ -58,13 +58,23 @@ async def _save_tool_result(media, call_id, record, raw):
 def _analysis_result(raw, call, status, reference, max_input_tokens):
     file_id = call['args'].get('file_id')
     receipt = {'status': 'failed' if status == 'error' else 'succeeded',
-               'file_id': file_id, 'result_reference': reference}
+               'result_reference': reference, 'characters': len(raw)}
+    if file_id:
+        receipt['file_id'] = file_id
+
+    def summarize():
+        if call['name'] == 'simplify_script':
+            draft = json.loads(raw)
+            return _json({**receipt, 'simplification_summary': draft['simplification_summary'],
+                          'excerpt': draft['simplified_script_text'][:320]})
+        return _json({**receipt, 'excerpt': raw[:320]})
+
     content = present_tool_result(
-        raw, max_input_tokens=max_input_tokens,
-        summarize=lambda: _json({**receipt, 'characters': len(raw), 'excerpt': raw[:320]}),
+        raw, max_input_tokens=max_input_tokens, summarize=summarize,
         fallback=lambda: _json({**receipt, 'summary_unavailable': True}),
     )
-    return {'content': content, 'file_id': file_id, **({'original': raw} if raw != content else {})}
+    return {'content': content, **({'file_id': file_id} if file_id else {}),
+            **({'original': raw} if raw != content else {})}
 
 
 def _media_result(raw, status, reference, max_input_tokens):
@@ -115,7 +125,7 @@ def capture_lab_tool_results(media, max_input_tokens):
         if not isinstance(result, ToolMessage) or not isinstance(result.content, str):
             return result
         reference = {'turn_id': media.turn_id, 'tool_call_id': call['id']}
-        if call['name'] == 'inspect_artifact':
+        if call['name'] in ('inspect_artifact', 'simplify_script'):
             record = _analysis_result(result.content, call, result.status, reference, max_input_tokens)
         elif call['name'] in _MEDIA_TOOLS:
             record = _media_result(result.content, result.status, reference, max_input_tokens)
