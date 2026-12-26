@@ -229,7 +229,7 @@ def test_cross_segment_review(mode):
         assert link['status'] == '反证' and raw[link['start']:link['end']] == '另一名林渡不是林工'
 
 
-@pytest.mark.parametrize('interrupt', [None, 'call-3', 'return-3'])
+@pytest.mark.parametrize('interrupt', [None, 'call-3', 'return-3', 'slow-lookup'])
 def test_review_lookup_uses_authorized_units_and_original_allowance(interrupt):
     from .test_batches import call, feedback
 
@@ -273,7 +273,7 @@ def test_review_lookup_uses_authorized_units_and_original_allowance(interrupt):
         if interrupt:
             before = read()
             assert launch(interrupt=interrupt).wait(timeout=45) == 81
-            assert len(calls) == (2 if interrupt == 'call-3' else 3) and read() == before
+            assert len(calls) == (3 if interrupt == 'return-3' else 2) and read() == before
         task = execute(client, launch(), accepted)
         print(task['task_id'], len(calls), task['status'], task.get('error'))
         assert task['status'] == 'succeeded' and len(calls) == 3 and '禁读' not in str(calls)
@@ -281,6 +281,9 @@ def test_review_lookup_uses_authorized_units_and_original_allowance(interrupt):
         for layer in ('task', 'operation'):
             used = budget[layer]['used']
             assert (used['requests'], used['tools']) == (3, 1)
+        if interrupt == 'slow-lookup':
+            print('active', budget['task']['used']['seconds'])
+            assert budget['task']['used']['seconds'] == budget['operation']['used']['seconds'] >= 2
         assert budget['delivery'][0]['received'] == 3
         saved = read()['understanding']['identity_reading']
         assert saved['complete'] and saved['comparisons'][0]['start'] == raw.index('另一个')

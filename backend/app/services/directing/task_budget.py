@@ -355,6 +355,9 @@ class ChapterBudget(ExecutionBudget):
             'response_metadata': {'finish_reason': getattr(response, 'response_metadata', {}).get('finish_reason')},
             'invalid_tool_calls': getattr(response, 'invalid_tool_calls', [])}))
         self.current_response = self.responses[-1]
+        if self.source_basis and getattr(response, 'tool_calls', None):
+            # 回放不保留提供方元数据，但下一轮判断是否压缩查证上下文仍需原消息大小。
+            self.current_response['response']['response_metadata']['original_message_size'] = len(str(response).encode())
         self.replay_searches = []
 
     def configure_output(self, params, capability):

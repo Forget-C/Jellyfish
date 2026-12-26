@@ -49,7 +49,13 @@ def review_plan(left, prompt, delivery, edit, correcting):
 def _available(budget, system, rows, schemas, limit=None):
     """按实际工具定义、系统指令和模型窗口计算本次输入余量。"""
     request = [budget.model_system_message(system), *rows]
-    size = sum(len(str(m).encode()) for m in request) + len(str(schemas).encode())
+
+    def size_hint(message):
+        if isinstance(message, AIMessage) and 'original_message_size' in message.response_metadata:
+            return message.response_metadata['original_message_size']
+        return len(str(message).encode())
+
+    size = sum(map(size_hint, request)) + len(str(schemas).encode())
     return min(budget.input_cap if limit is None else limit, budget.input_cap,
                (budget.context_window or budget.input_cap + 1) - 1) - size
 
