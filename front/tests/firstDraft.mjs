@@ -1,3 +1,4 @@
+import { reopenAnalysis } from './reopenAnalysis.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import { chromium } from 'playwright'
@@ -86,6 +87,9 @@ try {
       const destination = creating ? chapters + '/' + body.draft_id : existing
       if (creating) assert.equal((await page.request.get(origin + destination)).status(), 404)
       if (change === undefined) {
+        await reopenAnalysis(page, response, task)
+        await page.getByText('理解尚未保存', { exact: true }).first().waitFor()
+        assert.equal(await raw.inputValue(), body.raw_text)
         const saved = page.waitForResponse(r => r.request().method() === (creating ? 'POST' : 'PATCH')
           && r.url().endsWith(creating ? chapters : existing))
         await button(creating ? '创建并继续' : '保存').click()
