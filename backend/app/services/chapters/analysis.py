@@ -244,7 +244,26 @@ def analyze(llm, inputs):
     return _analyze_story(llm, inputs)
 
 
-def _analyze_story(llm, inputs):
+def forecast_source(task):
+    """用与执行时相同的材料、Skill、工具定义及模型能力估计首读，不创建模型。"""
+    from app.core.contracts.model_capabilities import ModelCapabilityProfile
+    from app.core.integrations.model_capabilities import describe_operation
+    from app.services.directing.task_budget import BudgetedModel, ChapterBudget
+
+    snapshot = task.input_snapshot
+    model = snapshot['model_execution_basis']
+    profile = ModelCapabilityProfile.model_validate(model.get('capability_profile') or {})
+    features = describe_operation(model['provider_key'], model['model_name'], profile, operation='chat').features
+    budget = ChapterBudget.for_task(task, snapshot['source_limits']['task']['seconds'])
+    budget.configure_output(model.get('model_params') or {}, features)
+    inputs = AnalysisInput.model_validate(snapshot['agent_input'])
+    try:
+        return _analyze_story(BudgetedModel(None, budget), inputs, forecast=True)
+    except DirectingOutputError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def _analyze_story(llm, inputs, *, forecast=False):
     if inputs.outline_only or inputs.facts_only:
         from app.services.chapters.outline import read_outline
         from app.services.chapters.story_analysis import read_facts
@@ -276,7 +295,7 @@ def _analyze_story(llm, inputs):
     if inputs.classification_only:
         prompt += '也可只补缺口，此时每项 start 必填全章从零起的字符位置，按序且不重叠。仅返回内容分类 JSON，units 是原文单元范围，structure 是已识别的标题字段。'
         prompt += json.dumps(ClassificationReading.model_json_schema(), ensure_ascii=False)
-        return read_source(llm, inputs, prompt, validate_reading)
+        return read_source(llm, inputs, prompt, validate_reading, forecast=forecast)
     prompt += ('mentions 按出现顺序逐处摘录姓名、稳定称谓和临时描述，略过孤立代词。name 写全章核对后的姓名或可辨认的匿名代称。'
               'conditions 记录称谓的说话人、关系、时间、地点及剧情阶段。即使同名或只有一位候选，也允许新身份。'
               '候选 target 写既有身份 id，也可填全章唯一的另一提及原词，每段关联须分别取证。在 clues 中逐条写唯一原句 quote 和比较实际候选后的适用条件 condition，留空 evidence。'
@@ -306,7 +325,7 @@ def _analyze_story(llm, inputs):
               '例如同一大屏正常显示、花屏、黑屏到破碎分别记录，不决定制作形象。未再提眼镜不记摘下，明确摘下才结束佩戴。'
               '文档信息不生成特征或事件，不参与后续判断。仅返回符合以下结构的 JSON：' +
               json.dumps(Reading.model_json_schema(), ensure_ascii=False, separators=(',', ': ')))
-    return read_source(llm, inputs, prompt, validate_reading)
+    return read_source(llm, inputs, prompt, validate_reading, forecast=forecast)
 
 
 def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
