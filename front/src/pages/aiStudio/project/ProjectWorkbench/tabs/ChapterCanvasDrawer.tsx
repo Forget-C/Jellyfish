@@ -206,8 +206,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   const [pending, setPending] = useState(() => {
     try { return sessionStorage.getItem(storageKey) } catch { return null }
   })
-  const [sourceRejected, setSourceRejected] = useState(false)
-  const needsSource = sourceRejected || !chapter.rawText?.trim()
+  const needsSource = !chapter.rawText?.trim()
   const [mode, setMode] = useState(resumeMode)
   const [params, setParams] = useSearchParams()
   const draftId = params.get('draft')
@@ -258,8 +257,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
   const frame = useRef<HTMLDivElement>(null)
   const create = async () => {
     if (saving) return
-    setMode('direct')
-    if (!pending && needsSource) return
+    setMode(null)
     setSaving(true)
     setError('')
     try {
@@ -271,10 +269,9 @@ export function ChapterCanvasDrawer({ projectId, chapter, resumeMode, onEdit, on
       sessionStorage.removeItem(storageKey)
       if (frame.current) navigate(chapterCanvasLocation(projectId, chapter.id, data.id))
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 422) {
+      if (cause instanceof ApiError && [403, 422].includes(cause.status)) {
         sessionStorage.removeItem(storageKey)
         setPending(null)
-        setSourceRejected(true)
       }
       setError(apiErrorMessage(cause))
     } finally { setSaving(false) }

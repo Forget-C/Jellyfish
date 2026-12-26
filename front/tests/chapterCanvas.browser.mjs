@@ -35,7 +35,8 @@ try {
   page.on('pageerror', error => errors.push(error.message))
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const chapters = api + '/api/v1/studio/chapters'
-  const chapter = { id: 'chapter-a', project_id: 'canvas-project', title: '清晨', index: 1, raw_text: '' }
+  const source = '清晨，窗外下着雨。她推开门。'
+  const chapter = { id: 'chapter-a', project_id: 'canvas-project', title: '清晨', index: 1, raw_text: source }
   const create = await fetch(chapters, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(chapter) })
   assert.ok(create.ok, await create.text())
   await page.goto('http://127.0.0.1:4591/projects/canvas-project?tab=chapters')
@@ -54,12 +55,6 @@ try {
   await drawer.waitFor({ state: 'hidden' })
   await page.setViewportSize({ width: 1366, height: 768 })
   await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '直接创建' }).click()
-  await drawer.getByRole('button', { name: '编辑原文' }).click()
-  const source = '清晨，窗外下着雨。她推开门。'
-  await page.getByLabel('章节原文', { exact: true }).fill(source)
-  await button('保存').click()
   const requests = []
   await page.route('**/chapters/chapter-a/canvases?**', async route => {
     if (route.request().method() !== 'POST') return route.continue()
@@ -69,7 +64,8 @@ try {
     assert.ok(result.ok())
     await route.abort('failed')
   })
-  await drawer.getByRole('button', { name: '直接创建' }).click()
+  await button('新建画布').click()
+  await page.getByRole('menuitem', { name: '直接创建' }).click()
   await drawer.getByText('核实创建结果').waitFor()
   await page.reload()
   await button('核实创建结果').click()

@@ -1028,7 +1028,7 @@ export class StudioChaptersService {
     }
     /**
      * Direct Create Canvas
-     * 从本章已保存原文直接创建画布，重复请求返回同一画布。
+     * 直接创建章节画布，允许原文为空，重复请求返回同一画布。
      * @returns ApiResponse_CanvasRead_ Successful Response
      * @throws ApiError
      */

@@ -118,8 +118,6 @@ async def create_chapter_canvas(db: AsyncSession, project_id: str, chapter_id: s
     receipt = await store.save_receipt(canvas_id, DELIVERY_RECEIPT, digest)
     if receipt:
         return await store.read(receipt['canvas_id'])
-    if not chapter.raw_text.strip():
-        raise HTTPException(422, '请先保存章节原文')
     version = sha256(chapter.raw_text.encode()).hexdigest()
     basis = CreativeBasisCard(id=uuid4().hex, text=chapter.raw_text, selection_start=0,
                               selection_end=len(chapter.raw_text), source_locator=f'{chapter.title} · {version[:8]}')
