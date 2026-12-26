@@ -404,7 +404,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
         inputs.prior = script_references(state, inputs.raw_text)
     if inputs.facts_only or inputs.outline_only:
         require_fact_sources(inputs, body.fact_target, chapter.project_id, clue_project)
-        if inputs.facts_only and inputs.prior.get('project_checks'):
+        if inputs.prior.get('project_checks'):
             from app.services.chapters.history import verify_reading
             await verify_reading(db, chapter.project_id, clue_project, inputs.prior)
     if inputs.classification_only and body.followup and body.followup.intent == 'revise':
@@ -465,8 +465,9 @@ def require_fact_sources(inputs, target, project_id, clue_project):
     if inputs.outline_only:
         if not any(map(valid, inputs.prior.get('identity_reading', []))):
             raise HTTPException(422, '请先核对本章全文身份')
-        if any(gaps(inputs.raw_text, inputs.classifications, inputs.authorized)):
-            raise HTTPException(422, '仅有片段分类，请先补齐本章内容分类')
+        if missing := next(gaps(inputs.raw_text, inputs.classifications, inputs.authorized), None):
+            start, end = missing
+            raise HTTPException(422, f'仅有片段分类，请先补齐本章内容分类（原文第 {start + 1} 至 {end} 字）')
         from app.services.chapters.outline import outline_facts
         if not any(outline_facts(inputs)):
             raise HTTPException(422, '请先核对本章剧情事实')
@@ -626,6 +627,8 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         else:
             inputs.prior = {}
         require_fact_sources(inputs, body.fact_target, body.project_id, clue_project)
+        if inputs.outline_only and not previous:
+            await verify_reading(db, body.project_id, clue_project, inputs.prior)
     return await submit_one_shot_task(
         db, operation=SOURCE_ANALYSIS, inputs=inputs, request_id=body.request_id,
         target_type='chapter_draft_analysis', target_id=target, project_id=body.project_id,
