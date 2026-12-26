@@ -95,3 +95,27 @@ def test_only_eligible_saved_response_can_resume_after_rechecks(event, action):
 def test_invalid_risk_scope_cannot_establish_independence(scope):
     with pytest.raises(ValueError):
         reserve(initial(), replace(REF, call_id="invalid", scope=scope))
+
+
+def test_one_risk_consent_cannot_release_the_other_call_or_increase_capacity():
+    layer = BudgetLayer({"requests": 3})
+    ledger = CallLedger(ExecutionBudget({"operation": layer, "task": layer}))
+    second = replace(REF, call_id="second")
+    for ref in (REF, second):
+        ledger = record_call(ledger, ref, "reserve", approved=True).ledger
+    for ref in (REF, second):
+        ledger = record_call(ledger, ref, "unknown").ledger
+        assert check_dispatch(ledger, ref, can_lookup=True).action == "lookup"
+
+    retry = replace(REF, call_id="retry")
+    for consent in (REF, second):
+        denied = record_call(ledger, retry, "reserve", approved=True, accepted_risks=(consent,))
+        assert denied.reason == "duplicate_risk" and denied.ledger == ledger
+
+    reconciled = record_call(ledger, second, "late").ledger
+    assert record_call(reconciled, retry, "reserve", approved=True, accepted_risks=(second,)).reason == "duplicate_risk"
+    allowed = record_call(reconciled, retry, "reserve", approved=True, accepted_risks=(REF,))
+    assert allowed.reason == "reserved" and allowed.ledger.calls[REF.call_id] == ledger.calls[REF.call_id]
+    for level in allowed.ledger.budget.layers.values():
+        assert level.limits == {"requests": 3} and not level.increments
+        assert level.settled == {"requests": 1} and level.reserved == {"requests": 2}
