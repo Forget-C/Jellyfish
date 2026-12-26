@@ -94,16 +94,24 @@ try {
     if (!index) {
       await manage.waitFor()
       assert.ok(Math.abs((await manage.boundingBox()).y - top) < 160)
-    } else {
-      await page.getByText('默认演员已变更，请核对当前选角。').waitFor({ timeout: 5000 })
-    }
-    if (!index) {
+      await page.getByRole('img', { name: actor.name, exact: true }).click()
+      await page.locator('.ant-image-preview-img').waitFor()
+      await page.keyboard.press('Escape')
+      await page.locator('.ant-image-preview-img').waitFor({ state: 'hidden' })
+      await button('默认演员 · 江涛').click()
+      const picker = page.getByRole('dialog', { name: '选择本项目演员' })
+      await picker.getByRole('radio', { name: second.name, exact: true }).check()
+      await picker.getByRole('button', { name: /^取\s*消$/ }).click()
+      assert.equal((await send(a)).default_actor_id, actor.id)
+      assert.equal((await send(a)).description || '', '')
       await open('林海', peer)
       for (const view of [page, peer]) {
         const image = view.locator('img[src*="' + data.file_id + '"]:visible').first()
         await image.waitFor()
         assert.ok(await image.evaluate(async node => { await node.decode(); return node.naturalWidth > 0 }))
       }
+    } else {
+      await page.getByText('默认演员已变更，请核对当前选角。').waitFor({ timeout: 5000 })
     }
   }
   await button('管理张晨的档案照').waitFor()
@@ -140,6 +148,9 @@ try {
   try {
     assert.equal((await peer.request.get(b)).status(), 404)
     assert.equal((await peer.request.get(studio + '/files/' + files[0] + '/download')).status(), 404)
+    await page.getByRole('dialog', { name: '江涛', exact: true }).getByRole('button', { name: '返回', exact: true }).click()
+    await page.getByText('暂时无法核对资料，请重新打开').waitFor({ timeout: 5000 })
+    assert.equal(await draft.count(), 0)
     await page.reload()
     await page.getByText('项目不存在', { exact: true }).waitFor()
     assert.doesNotMatch(await page.locator('body').innerText(), /江涛|林海|青年林渡/)

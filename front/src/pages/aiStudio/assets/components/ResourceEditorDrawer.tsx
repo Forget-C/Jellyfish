@@ -1261,6 +1261,9 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       if (draftScope && await personDraftScope(kind, resource.project_id ?? undefined, resource.id) !== draftScope) throw new Error()
       if (epoch !== loadEpoch.current) return
       reconcile(data as Resource, pending())
+      if (data.default_actor_id !== resource.default_actor_id) {
+        void message.warning(uiText('默认演员已变更，请核对当前选角。'))
+      }
       setCastUnavailable(false)
     } catch {
       if (epoch === loadEpoch.current) setError(uiText('暂时无法核对资料，请重新打开'))
