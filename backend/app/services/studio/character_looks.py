@@ -13,7 +13,7 @@ from app.core.contracts.storage import StorageFailure
 from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import Actor, Character, FileItem
-from app.models.types import AssetViewAngle
+from app.schemas.studio.character_looks import LookViewAngle
 from app.schemas.studio.character_looks import CastingDifference, CharacterLookPatch, CharacterLookRead, LookEditValues, LookImageRead
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.files import require_available_file, upload_file
@@ -92,14 +92,14 @@ async def validated_upload(file: UploadFile) -> tuple[UploadFile, bytes]:
 
 
 async def create_look(db: TenantAsyncSession, character_id: str, request_id: str, name: str,
-                      angle: AssetViewAngle, file: UploadFile) -> CharacterLookRead:
+                      angle: LookViewAngle, file: UploadFile) -> CharacterLookRead:
     """锁住角色后写入所属套别、首图和使用记录。"""
     name = name.strip()
     if not name:
         raise HTTPException(422, "请输入套名")
     await require_character(db, character_id, write=False)
     file, data = await validated_upload(file)
-    fingerprint = sha256(f"{name}\0{angle.value}\0".encode() + data).hexdigest()
+    fingerprint = sha256(f"{name}\0{angle}\0".encode() + data).hexdigest()
     role = await require_character(db, character_id, write=True)
     existing = await db.scalar(select(CharacterLook).where(
         CharacterLook.character_id == role.id, CharacterLook.request_id == request_id))
@@ -115,8 +115,8 @@ async def create_look(db: TenantAsyncSession, character_id: str, request_id: str
     image_id = str(uuid4())
     item = await upload_file(db, file=file, project_id=role.project_id,
                              usage_kind="character_look", source_ref=image_id)
-    image = CharacterLookImage(id=image_id, look_id=look.id, file_id=item.id, view_angle=angle.value,
-                               source="upload", is_primary=True, is_view_default=True)
+    image = CharacterLookImage(id=image_id, look_id=look.id, file_id=item.id, view_angle=angle,
+                               source="upload", is_primary=True, is_view_default=angle != "UNKNOWN")
     db.add(image)
     await db.flush()
     return CharacterLookRead(id=look.id, character_id=role.id, name=name, images=[LookImageRead.model_validate(image)])
@@ -187,6 +187,8 @@ async def select_look_image(db: TenantAsyncSession, character_id: str, look_id: 
     target = next((img for img in images if img.id == image_id and img.look_id == look_id), None)
     if not target:
         raise HTTPException(404, "定妆照图片不存在")
+    if choice == "view-default" and target.view_angle == "UNKNOWN":
+        raise HTTPException(409, "请先确定图片角度")
     await require_look_file(db, target.file_id)
     for image in images:
         if choice == "primary":

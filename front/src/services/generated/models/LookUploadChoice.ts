@@ -8,5 +8,5 @@
 export type LookUploadChoice = {
     upload_id: string;
     actual_actor_id?: (string | null);
-    view_angle: string;
+    view_angle: 'FRONT' | 'LEFT' | 'RIGHT' | 'TOP' | 'BACK' | 'THREE_QUARTER' | 'DETAIL' | 'UNKNOWN';
 };

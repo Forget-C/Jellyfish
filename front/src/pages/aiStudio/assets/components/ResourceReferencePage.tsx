@@ -14,7 +14,7 @@ import type { LibraryAsset } from './AssetImageCard'
 import type { ResourceKind } from './ResourceEditorDrawer'
 import './resourceCreate.css'
 
-export const angleLabels: Record<string, string> = { FRONT: '正面', LEFT: '侧面', RIGHT: '右侧', TOP: '俯视', BACK: '背面', THREE_QUARTER: '3/4 侧面', DETAIL: '细节' }
+export const angleLabels: Record<string, string> = { UNKNOWN: '角度未定', FRONT: '正面', LEFT: '侧面', RIGHT: '右侧', TOP: '俯视', BACK: '背面', THREE_QUARTER: '3/4 侧面', DETAIL: '细节' }
 
 /** 根据已选对象读取当前展示名称，不用名称或当前默认图替换选择。 */
 export function useReferenceNames(value: AssetPromptReference[], initial?: Record<string, string>) {

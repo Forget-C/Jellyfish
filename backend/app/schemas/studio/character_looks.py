@@ -1,10 +1,14 @@
 """角色定妆照公开读取结构。"""
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptReference, LookActorRead
 from app.models.types import AssetViewAngle
+
+
+LookViewAngle = Literal["FRONT", "LEFT", "RIGHT", "TOP", "BACK", "THREE_QUARTER", "DETAIL", "UNKNOWN"]
 
 
 class LookActorChoice(BaseModel):
@@ -22,7 +26,7 @@ class LookImageRead(BaseModel):
     look_id: str
     file_id: str
     source: str
-    view_angle: AssetViewAngle
+    view_angle: LookViewAngle
     is_primary: bool
     is_view_default: bool
     actual_actor: LookActorRead | None = None
@@ -200,7 +204,7 @@ class LookUploadChoice(BaseModel):
     model_config = ConfigDict(extra="forbid")
     upload_id: UUID
     actual_actor_id: str | None = Field(None, min_length=1, max_length=64)
-    view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK)$")
+    view_angle: LookViewAngle
 
 
 class LookUploadBatch(BaseModel):
@@ -243,7 +247,7 @@ class BorrowedLookRead(BorrowLookImage):
     look_name: str
     borrowed_source_name: str | None = None
     borrowed_look_name: str | None = None
-    view_angle: AssetViewAngle
+    view_angle: LookViewAngle
 
 
 class CastingDifference(BaseModel):

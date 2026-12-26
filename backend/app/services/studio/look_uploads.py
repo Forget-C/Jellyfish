@@ -38,7 +38,7 @@ async def stage_upload(db: TenantAsyncSession, character_id: str, file: UploadFi
 async def _publish(db: TenantAsyncSession, role: Character, look_id: str, batch: LookUploadBatch,
                    existing: CharacterLookRead | None = None):
     """在同一事务将上传保留转为正式使用，不以存储完成时间排序。"""
-    defaults = {row.view_angle.value for row in existing.images if row.is_view_default} if existing else set()
+    defaults = {row.view_angle for row in existing.images if row.is_view_default} if existing else set()
     for index, row in enumerate(batch.images):
         file_id = _file_id(db, role, row.upload_id)
         item = await require_available_file(db, file_id=file_id, expected_type="image")
@@ -54,7 +54,7 @@ async def _publish(db: TenantAsyncSession, role: Character, look_id: str, batch:
         usage.usage_kind = "character_look"
         db.add(CharacterLookImage(id=image_id, look_id=look_id, file_id=item.id,
                                   source="upload", actual_actor=actor, view_angle=row.view_angle, is_primary=not existing and index == 0,
-                                  is_view_default=row.view_angle not in defaults))
+                                  is_view_default=row.view_angle != "UNKNOWN" and row.view_angle not in defaults))
         defaults.add(row.view_angle)
     await db.flush()
 
@@ -139,7 +139,7 @@ async def create_profile_look(db: TenantAsyncSession, character_id: str, body: P
     db.add(CharacterLookImage(
         id=image_id, look_id=look.id, source="profile", file_id=body.file_id,
         actual_actor={**actor, "profile_image_id": str(photo.id)}, view_angle=photo.view_angle,
-        is_primary=True, is_view_default=True,
+        is_primary=True, is_view_default=photo.view_angle != "UNKNOWN",
     ))
     db.add(FileUsage(file_id=body.file_id, project_id=role.project_id,
                      usage_kind="character_look", source_ref=image_id))

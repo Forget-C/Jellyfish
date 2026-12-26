@@ -2,10 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { AssetViewAngle } from './AssetViewAngle';
 export type Body_create_character_look = {
     file: string;
     request_id: string;
     name: string;
-    view_angle: AssetViewAngle;
+    view_angle: 'FRONT' | 'LEFT' | 'RIGHT' | 'TOP' | 'BACK' | 'THREE_QUARTER' | 'DETAIL' | 'UNKNOWN';
 };

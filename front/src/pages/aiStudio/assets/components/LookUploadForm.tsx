@@ -9,7 +9,7 @@ type Row = {
   actorId?: string | null
   id: string
   file: File
-  angle: AssetViewAngle
+  angle: AssetViewAngle | 'UNKNOWN'
   uploadId?: string
   uploading?: boolean
   error?: string
@@ -40,7 +40,7 @@ export function LookUploadForm({ projectId, characterId, views, target, formId, 
 }) {
   const t = useUiText()
   const [name, setName] = useState('')
-  const [angle, setAngle] = useState<AssetViewAngle>('FRONT')
+  const [angle, setAngle] = useState<Row['angle']>('FRONT')
   const [rows, setRows] = useState<Row[]>([])
   const [error, setError] = useState('')
   const update = (id: string, fields: Partial<Row>) => setRows(previous =>
@@ -116,6 +116,8 @@ export function LookUploadForm({ projectId, characterId, views, target, formId, 
   const radios = (row?: Row) => <Radio.Group value={row?.angle ?? angle} disabled={saving}
     onChange={e => row ? update(row.id, { angle: e.target.value }) : setAngle(e.target.value)}>
     {views.map(([value, label]) => <Radio key={value} value={value}>{t(label)}</Radio>)}
+    <Radio value="RIGHT">{t('右侧')}</Radio>
+    <Radio value="UNKNOWN">{t('角度未定')}</Radio>
   </Radio.Group>
   return <form id={formId} onSubmit={event => { event.preventDefault(); void submit() }}>
     <Space direction="vertical" className="w-full">

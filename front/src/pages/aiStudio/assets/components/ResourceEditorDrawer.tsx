@@ -1074,11 +1074,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           <strong>{uiText(remakeImages.length ? "可选参考" : "长期参考")}</strong>
           {[...references.map(ref => ({ ref, purpose: '', label: '', name: referenceNames[ref.source_kind + ':' + ref.source_id] ?? uiText("长期参考") })),
             ...remakeImages.map(image => ({
-              ref: { file_id: image.file_id, role: 'design' as const, view_angle: image.view_angle },
+              ref: { file_id: image.file_id, role: 'design' as const, view_angle: image.view_angle === 'UNKNOWN' ? undefined : image.view_angle },
               name: image.actual_actor?.name ?? '', label: uiText('仅作造型参考'), purpose: '仅参考造型，不沿用原演员外貌',
             })),
             ...loans.map(item => ({
-              ref: { file_id: item.file_id, role: 'design' as const, view_angle: item.view_angle },
+              ref: { file_id: item.file_id, role: 'design' as const, view_angle: item.view_angle === 'UNKNOWN' ? undefined : item.view_angle },
               name: item.source_name + ' · ' + item.look_name, label: item.purpose, purpose: item.purpose,
             }))].map(({ ref, name, purpose, label }, index) => {
             const selected = current.find(item => item.file_id === ref.file_id && item.role === ref.role)
@@ -1292,6 +1292,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
 
       </div>
   const openGeneration = (look?: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number], originalLook?: CharacterLookRead, trial?: string) => {
+    if (source?.view_angle === 'UNKNOWN') return
     setTrialActorId(trial)
     const remake = trial || (!look?.images.length && look?.derived_from?.remake_actor_id)
     setRemakeImages(remake ? originalLook?.images.filter(image =>

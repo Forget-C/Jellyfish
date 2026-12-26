@@ -11,6 +11,7 @@ import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
 import { DefaultActor } from './DefaultActor'
 import { buildFileDownloadUrl } from '../utils'
 
+import { angleLabels } from './ResourceReferencePage'
 import { LookReferences } from './LookReferences'
 import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
@@ -392,7 +393,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
           {selected.images.map(image => <figure className="m-0 break-all" key={image.id}>
             <Image width="100%" style={{ maxHeight: '40dvh', objectFit: 'contain' }}
               src={buildFileDownloadUrl(image.file_id)} alt={selected.name} />
-            <figcaption>{t(views.find(([angle]) => angle === image.view_angle)?.[1] ?? image.view_angle)}
+            <figcaption>{t(angleLabels[image.view_angle])}
               {' · '}{image.actual_actor ? t('实际演员 · {{name}}', { name: image.actual_actor.name }) : t('实际演员未记录')}</figcaption>
           </figure>)}
         </Image.PreviewGroup>
@@ -562,7 +563,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
             actionsRender: (actions, { current }) => {
               const image = selected.images[current]
               if (!image) return actions
-              const label = t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)
+              const label = t(angleLabels[image.view_angle])
               const member = t('{{label}}图片 {{value2}}', { label, value2: current + 1 })
               const caption = [characterName, selected.name, member, image.is_primary && t('主图'),
                 image.is_view_default && t('视角默认')].filter(Boolean).join(' · ')
@@ -572,7 +573,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
             {selected.images.map((image, index) => {
               const difference = differences.find(row => row.image_id === image.id)
               const batch = image.source === 'generation' && selected.tasks?.find(task => task.generation?.file_id === image.file_id)
-              const label = t(views.find(([value]) => value === image.view_angle)?.[1] ?? image.view_angle)
+              const label = t(angleLabels[image.view_angle])
               const member = t('{{label}}图片 {{value2}}', { label, value2: index + 1 })
               return <div key={image.id} role="group" aria-label={member}
                 className="mb-3 flex flex-wrap items-center gap-2">
@@ -580,7 +581,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
                 <Image width={90} alt={selected.name} src={buildFileDownloadUrl(image.file_id)} />
                 <Button aria-label={t('放大{{alt}}', { alt: member })} onClick={() => setZoom({ index })}>{t('放大')}</Button>
                 {label}
-                <Button disabled={saving || generationDisabled ||
+                <Button disabled={saving || generationDisabled || image.view_angle === 'UNKNOWN' ||
                   selected.tasks?.some(task => ['queued', 'running'].includes(task.status))} onClick={() => {
                   onClose()
                   onGenerate(selected, undefined, image)
@@ -593,10 +594,10 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
                   <Button disabled={saving || selectionDisabled} onClick={() => changeImage(image.id, 'primary')}>
                     {t('设为主图')}
                   </Button>}
-                {image.is_view_default ? <Tag>{t('视角默认')}</Tag> :
+                {image.view_angle !== 'UNKNOWN' && (image.is_view_default ? <Tag>{t('视角默认')}</Tag> :
                   <Button disabled={saving || selectionDisabled} onClick={() => changeImage(image.id, 'view-default')}>
                     {t('设为{{label}}默认图', { label })}
-                  </Button>}
+                  </Button>)}
                 <Popconfirm
                   title={<span className="break-all">{selected.name} · {member}</span>}
                   onOpenChange={visible => setImageRemoval(visible ? selected : undefined)}
