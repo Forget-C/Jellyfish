@@ -293,3 +293,18 @@ def test_extension_constraints():
         dict(scope='task', resource=key, amount=1) for key in ('tools', 'seconds', 'corrections')]
     for constraint in ('permission', 'cost', 'identity_corrections'):
         assert not extension_plan(report, dict(need, **{constraint: 1}))
+
+
+def test_operation_hard_limit_cannot_be_extended():
+    from app.services.directing.task_budget import remaining_gaps
+    from app.services.execution_limits import OPERATION_LIMITS
+
+    need = dict(requests=2, input=100, output=100)
+    operation = dict(remaining=dict(need, requests=1), reserved={}, limits=OPERATION_LIMITS.copy(),
+                     settled=dict(requests=143))
+    report = dict(task=dict(remaining=need, reserved={}), operation=operation, max_input=200, max_output=200)
+    assert not extension_plan(report, need)
+    grant = dict(scope='operation', resource='requests', amount=1)
+    with pytest.raises(ValueError):
+        remaining_gaps(dict(item=dict(increments=[grant]), increments=[grant]), report)
+    assert operation['limits']['requests'] == 144
