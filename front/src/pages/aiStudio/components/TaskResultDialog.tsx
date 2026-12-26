@@ -1,3 +1,4 @@
+import { LookRegeneration } from '../assets/components/LookRegeneration'
 import { LookTaskDetails } from '../assets/components/LookTaskDetails'
 import { PortraitDelivery } from '../assets/components/PortraitDelivery'
 import { CandidateRegeneration } from '../assets/components/CandidateRegeneration'
@@ -160,6 +161,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
       </Descriptions> : null}
       {result.look_basis && <ImageCancellation result={result} />}
       {result.look_basis && <LookTaskDetails basis={result.look_basis} />}
+      {result.look_basis && result.status === 'succeeded' && <LookRegeneration key={result.task_id} taskId={result.task_id} basis={result.look_basis} />}
       {candidate ? <Descriptions className="my-3 whitespace-pre-wrap [overflow-wrap:anywhere]" size="small" column={1}>
         {candidate.actor && <Descriptions.Item label={candidate.portrait_actor_id ? uiText('补入演员档案') : uiText('参考演员')}>{candidate.actor.name} · {candidate.actor.id}</Descriptions.Item>}
         {candidate.edit_source?.task_id && <Descriptions.Item label={uiText('原图任务')}>{candidate.edit_source.task_id}</Descriptions.Item>}

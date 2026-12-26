@@ -11,6 +11,7 @@ import type { ApiResponse_list_BorrowedLookRead__ } from '../models/ApiResponse_
 import type { ApiResponse_list_CastingDifference__ } from '../models/ApiResponse_list_CastingDifference__';
 import type { ApiResponse_list_CharacterLookRead__ } from '../models/ApiResponse_list_CharacterLookRead__';
 import type { ApiResponse_LookImageRead_ } from '../models/ApiResponse_LookImageRead_';
+import type { ApiResponse_LookRegenerationPreview_ } from '../models/ApiResponse_LookRegenerationPreview_';
 import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCreatedRead_';
 import type { ApiResponse_TaskOutputRead_ } from '../models/ApiResponse_TaskOutputRead_';
 import type { ApiResponse_UUID_ } from '../models/ApiResponse_UUID_';
@@ -18,6 +19,7 @@ import type { Body_create_character_look } from '../models/Body_create_character
 import type { Body_stage_character_look_upload } from '../models/Body_stage_character_look_upload';
 import type { BorrowLookImage } from '../models/BorrowLookImage';
 import type { CharacterLookPatch } from '../models/CharacterLookPatch';
+import type { ConfirmLookRegeneration } from '../models/ConfirmLookRegeneration';
 import type { ConfirmLookUploads } from '../models/ConfirmLookUploads';
 import type { DeriveLook } from '../models/DeriveLook';
 import type { GenerateLook } from '../models/GenerateLook';
@@ -730,6 +732,76 @@ export class StudioCharacterLooksService {
             path: {
                 'character_id': characterId,
                 'look_id': lookId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Preview Regeneration
+     * 核对新任务的目标、参数与实际参考，不发起生成。
+     * @returns ApiResponse_LookRegenerationPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static previewLookRegeneration({
+        characterId,
+        lookId,
+        taskId,
+        mode,
+    }: {
+        characterId: string,
+        lookId: string,
+        taskId: string,
+        mode: 'original' | 'latest',
+    }): CancelablePromise<ApiResponse_LookRegenerationPreview_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/tasks/{task_id}/regeneration/preview',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+                'task_id': taskId,
+            },
+            query: {
+                'mode': mode,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Confirm Regeneration
+     * 重新核权并校验预览，独立提交一个视角。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static submitLookRegeneration({
+        characterId,
+        lookId,
+        taskId,
+        mode,
+        requestBody,
+    }: {
+        characterId: string,
+        lookId: string,
+        taskId: string,
+        mode: 'original' | 'latest',
+        requestBody: ConfirmLookRegeneration,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/entities/character/{character_id}/looks/{look_id}/tasks/{task_id}/regeneration',
+            path: {
+                'character_id': characterId,
+                'look_id': lookId,
+                'task_id': taskId,
+            },
+            query: {
+                'mode': mode,
             },
             body: requestBody,
             mediaType: 'application/json',

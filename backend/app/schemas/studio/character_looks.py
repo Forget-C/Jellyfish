@@ -314,3 +314,18 @@ class LookProfile(DeriveImage):
         if bool(self.name) == bool(self.target_actor_id):
             raise ValueError("请选择已有演员或填写新演员名称")
         return self
+
+
+class LookRegenerationPreview(BaseModel):
+    """按任务重建的新输入，核对后独立提交。"""
+
+    basis: LookTaskBasis
+    render_id: str
+
+
+class ConfirmLookRegeneration(BaseModel):
+    """仅确认服务端解析的依据，不允许覆盖原图或提示词。"""
+
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    render_id: str = Field(pattern="^[0-9a-f]{64}$")
