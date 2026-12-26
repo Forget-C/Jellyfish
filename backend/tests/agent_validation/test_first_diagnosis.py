@@ -78,3 +78,16 @@ def test_correct_submission_and_independent_review_are_free():
         assert run.before['source_identities'] == run.after['source_identities']
         for scope in ('task', 'operation'):
             assert result['budget'][scope]['used']['corrections'] == 0
+
+
+def test_wrong_owner_is_excluded_despite_resolved_identities():
+    body = candidate()
+    body['classifications'][1]['events'][0]['relations'][2]['target'] = '林渡'
+    with first_submission(body) as run:
+        issue, = feedback(run.requests[1], 'submit_events')['issues']
+        assert issue['reasons'] == {'ownership': '交接缺少独立所属依据'}
+        result = run.result['result']
+        assert result['events'] == run.after['understanding']['events']
+        assert [link['kind'] for link in result['events'][1]['relations']] == ['持有', '持有']
+        assert result['pending_relations'] == [[1, 0, 2]]
+        assert not result['goal']['complete']
