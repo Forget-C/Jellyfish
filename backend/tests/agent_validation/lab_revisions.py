@@ -223,6 +223,7 @@ async def test_resume_revision_preserves_verified_read_and_limits(lab, local_age
     cases.extend([(read('list'), 'tool_calls'),
                   (tool('revise_artifact', modality='image', changes={'count': 1}, submit_only=True), 'tool_calls'),
                   ('已提交', 'stop')])
+    interrupted = interrupt_next_request(client, 2) if case == 'takeover' else None
     body = {'request_id': 'revision', 'text': '先查索引，再选择之前图片只出一张'}
     assert (await client.post(url + '/turns', json=body)).status_code == 202
     asked = await wait_for_chat_event(client, url, 'revision', 'question.asked')
@@ -244,7 +245,6 @@ async def test_resume_revision_preserves_verified_read_and_limits(lab, local_age
             flag_modified(user, 'payload')
     answer = {'question_id': asked['detail']['id'], 'file_id': 'original'}
     path = url + '/turns/revision/answer'
-    interrupted = interrupt_next_request(client, 2) if case == 'takeover' else None
     first = await client.post(path, json=answer)
     assert first.status_code == 202
     if interrupted:
