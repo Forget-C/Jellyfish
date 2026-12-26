@@ -6,7 +6,10 @@ from fastapi import HTTPException
 from langchain_core.messages import convert_to_messages
 from sqlalchemy import select
 
-from app.agent_execution import ExecutionContext, ExecutionPolicy, admit
+from app.agent_execution import (
+    BasisCheck, CallDecision, ExecutionContext, ExecutionControl, ExecutionFeedback, ExecutionPolicy,
+    ExecutionRules, ModelCheck, admit,
+)
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.core.integrations.media_provider import ProviderDataError
@@ -15,6 +18,7 @@ from app.models.llm import ModelCategoryKey
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR, model_input_tokens
 from app.services.chat.turn_recovery import now, tool_step
+from app.services.execution_limits import OPERATION_LIMITS
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.llm.execution_ledger import OUTPUT_KEYS, execute_turn_tool, reserve_request, settle_request, has_pending_dispatch
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
@@ -61,16 +65,8 @@ async def verify_turn_member(access, session_id, turn_id, owner):
                 raise
 
 
-def text_authorization(access, session_id, model, provider, *, kind='chat', file_ids=(),
-                       generation=None, turn_id=None, owner=None):
-    """冻结实际选定的模型，工具线程的异步数据库检查仍在原事件循环进行。"""
-    authorize, _ = text_binding(access, session_id, model, provider, kind=kind, file_ids=file_ids,
-                                generation=generation, turn_id=turn_id, owner=owner)
-    return authorize
-
-
 def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(),
-                 generation=None, turn_id=None, owner=None, reply_caps=None, compact=None, nested=None):
+                 generation=None, turn_id=None, owner=None, reply_caps=None, compact=None, nested=None, trial=None):
     """同一次解析提供外发核验和不含凭据的可持久化依据。"""
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
@@ -79,7 +75,7 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
         await verify_turn_member(access, session_id, turn_id, owner)
         async with access.session() as reader:
             dispatch = body is not None and reply_caps is not None
-            if dispatch:
+            if dispatch or trial:
                 await lock_experiment_session(reader, session_id)
             session = await require_experiment(reader, session_id, kind)
             if generation is not None and session.conversation_generation != generation:
@@ -96,6 +92,8 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
             if file_ids and set(await resolve_assistant_media(reader, None, list(file_ids))) != set(file_ids):
                 raise HTTPException(403, 'LAB_ATTACHMENT_UNAVAILABLE')
 
+            if trial:
+                return await trial(reader, body, basis)
             if dispatch:
                 row = await user_turn(reader, session_id, turn_id)
                 estimate = None
@@ -108,7 +106,8 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                 decision = authorize_reply(access.principal, state, session, turn_id, owner, basis, reply_caps)
                 try:
                     state, ref = reserve_request(state, decision, body, reply_caps, owner,
-                                                 session.chat_execution['owner'], input_estimate=estimate)
+                                                 session.chat_execution['owner'], input_estimate=estimate,
+                                                 reserve=reply_reservation(state, basis))
                 except ProviderDataError as error:
                     # 只有最终消息本身超过已知输入上限时，才提示缩小上下文。
                     if (str(error) == 'exhausted' and estimate and reply_caps.max_input_tokens
@@ -134,8 +133,47 @@ async def admit_task_tool(db, session, turn):
     basis = freeze_model_execution(model, provider, config)
     profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
     decision = authorize_reply(db.access.principal, state, session, turn.turn_id, turn.owner, basis, profile)
-    progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='effect')
+    progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='effect',
+                                 reserve=reply_reservation(state, basis))
     row.payload = {**row.payload, LAB_PROGRESS_KEY: progress}
+
+
+def reply_reservation(state, model):
+    """在当前会话锁内使用已复核的模型与引用。一次申请只提交公共裁决返回的账本。"""
+    basis = BasisCheck(version_current=True, references_current=True,
+                       model=ModelCheck(state['model']['model_id'], model.model_id, enabled=True))
+
+    def reserve(admission, ledger, facts, work):
+        rules = ExecutionRules(admission, ledger)
+        context = admission.context
+        result = None
+
+        def receipt(ref):
+            call = ledger.calls.get(ref.call_id)
+            if not call or call.ref != ref or ref.scope != context.scope:
+                return CallDecision('unmatched', ledger)
+            if ref.kind == 'model':
+                request = state['requests'].get(ref.call_id, {})
+                if (request.get('operation') != context.operation_id or request.get('basis') != context.basis
+                        or request.get('finish_reason') not in ('stop', 'tool_calls')):
+                    return CallDecision('unmatched', ledger)
+            return CallDecision(call.status, ledger)
+
+        def decide(request):
+            nonlocal result
+            reviewed = frozenset(call.ref for call in ledger.calls.values()
+                                 if control.receipt(call.ref) in ('success', 'executed'))
+            result = rules.decide(facts, basis, ExecutionFeedback(frozenset(), local=True),
+                                  work=request, reviewed=reviewed)
+            return result
+
+        control = ExecutionControl(rules.check, decide, receipt)
+        decision = control.decide(work)
+        if decision.action != 'continue':
+            raise ProviderDataError(decision.reason)
+        return result
+
+    return reserve
 
 
 def reply_decision(principal, progress, owner, supports_tools):
@@ -148,7 +186,11 @@ def reply_decision(principal, progress, owner, supports_tools):
         supports_tools=supports_tools, claim_id=owner,
     )
     # 普通实验室答复没有额外的局部次数上限，沿用操作上限及原有的模型上下文检查。
-    limits = progress['limits']
+    limits = progress.get('limits')
+    if (not isinstance(limits, dict) or any(
+            not isinstance(limits.get(key), int) or isinstance(limits[key], bool) or limits[key] < 0
+            for key in OPERATION_LIMITS)):
+        raise HTTPException(409, 'LAB_ACCESS_DENIED')
     policy = ExecutionPolicy(requests=limits['requests'], tools=limits['tools'], corrections=limits['corrections'])
     decision = admit(context, policy)
     if decision.action != 'request':

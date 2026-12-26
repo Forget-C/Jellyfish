@@ -12,7 +12,7 @@ from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
 from app.models.llm import ModelCategoryKey
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.services.chat.artifact_revisions import user_turn
-from app.services.chat.lab_access import admit_task_tool, authorize_reply, chat_parameters, text_binding, nested_response
+from app.services.chat.lab_access import admit_task_tool, authorize_reply, chat_parameters, text_binding, nested_response, reply_reservation
 from app.services.llm.execution_ledger import execute_turn_tool
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.studio.experiment_messages import LAB_PROGRESS_KEY
@@ -67,7 +67,8 @@ def laboratory_analysis_tools(turn):
                 if charged[runtime.tool_call_id] != digest:
                     raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
             else:
-                progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='inference')
+                progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='inference',
+                                             reserve=reply_reservation(state, basis))
                 progress['inference_tools'] = {**charged, runtime.tool_call_id: digest}
                 row.payload = {**row.payload, LAB_PROGRESS_KEY: progress}
         result = await asyncio.to_thread(SCRIPT_SIMPLIFICATION.invoke, llm, inputs.model_dump(mode='json'))
