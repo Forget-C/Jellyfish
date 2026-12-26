@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export type DirectionRequest = {
+    object_question?: ('missing' | 'group' | 'independent' | 'appearance' | null);
     /**
      * 仅为指定剧本条目生成走位候选
      */

@@ -98,8 +98,12 @@ def enumerate_objects(script: AdoptedScript, additions: list[dict] | None = None
                 participant(member, ProductionUse(scene_id=scene.id, participant_id=member.id))
 
     for row in additions or []:
-        obj = ManualObject.model_validate(row)
-        include("manual", str(obj.id), obj.name, ProductionUse(scene_id=obj.scene_id, manual_mode=obj.mode))
+        # 仅通过补查回执选用的对象保留原剧本条目。手动添加仍仅按场次。
+        addition = dict(row)
+        item_id = addition.pop("proposal_item", None)
+        obj = ManualObject.model_validate(addition)
+        include("manual", str(obj.id), obj.name,
+                ProductionUse(scene_id=obj.scene_id, item_id=item_id, manual_mode=obj.mode))
     return list(entries.values())
 
 

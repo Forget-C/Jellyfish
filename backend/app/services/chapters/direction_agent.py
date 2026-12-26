@@ -8,12 +8,12 @@ from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.schemas.studio.shooting_plans import BlockingDecision, EditingDecision, SoundDecision
+from app.schemas.studio.shooting_plans import ObjectProposal, BlockingDecision, EditingDecision, SoundDecision
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
 
 
-LABELS = {'editing': '剪辑', 'blocking': '走位', 'performance': '表演', 'camera': '摄影', 'art': '美术', 'sound': '声音', 'direction': '导演'}
+LABELS = {'objects': '制作对象补查', 'editing': '剪辑', 'blocking': '走位', 'performance': '表演', 'camera': '摄影', 'art': '美术', 'sound': '声音', 'direction': '导演'}
 
 
 CameraMethod = Literal['raise', 'lower', 'shift', 'crop', 'move', 'focus', 'angle', 'light', 'lens', 'staging']
@@ -21,6 +21,7 @@ CameraMethod = Literal['raise', 'lower', 'shift', 'crop', 'move', 'focus', 'angl
 
 class DirectionScope(BaseModel):
     """不携带原文、未采纳记录或完整的身份依据。"""
+    objects: dict | None = Field(None, exclude_if=lambda value: value is None)
     target: str
     excluded: list[CameraMethod] = Field(default_factory=list, exclude_if=lambda value: not value)
     problem_excerpt: str = Field('', exclude_if=lambda value: not value)
@@ -124,7 +125,13 @@ class RevealProposal(BaseModel):
     camera: dict
 
 
+class ObjectReply(BaseModel, extra="forbid"):
+    target: str
+    proposals: list[ObjectProposal] = Field(max_length=12)
+
+
 class DirectionResult(Decision):
+    proposals: list[ObjectProposal] = Field(default_factory=list, exclude_if=lambda value: not value)
     excluded: list[CameraMethod] = Field(default_factory=list, exclude_if=lambda value: not value)
     reveal: RevealReview | None = Field(None, exclude_if=lambda value: value is None)
     review: Tradeoff | None = Field(None, exclude_if=lambda value: value is None)
@@ -137,6 +144,8 @@ def _ask(llm, scope, subjects, candidate=None):
     def read_direction_scope() -> str:
         """读取此次授权的正式正文、相关决定与方案要求。"""
         llm.tool()
+        if scope.objects:
+            return scope.model_dump_json(include={'target', 'objects'})
         if scope.problem:
             evidence = scope.model_dump(include={'target', 'suggestion', 'problem', 'excluded', 'scenes', 'requirements',
                                                  'script_requirements', 'statement', 'decisions'})
@@ -187,6 +196,40 @@ def _ask(llm, scope, subjects, candidate=None):
 
 def direct(llm, scope: DirectionScope) -> DirectionResult:
     """组合工作共享一次查阅，各职责仍分别校验原位置和依据。"""
+    if scope.objects:
+        try:
+            reply = ObjectReply.model_validate_json(_ask(llm, scope, ['objects']))
+        except ValidationError as exc:
+            raise DirectingOutputError('补查只能提交本条制作建议') from exc
+        data = scope.objects
+        if reply.target != scope.target:
+            raise DirectingOutputError('补查位置不符')
+        accepted = []
+        seen = set()
+        for row in reply.proposals:
+            obj = data['choices'].get(row.object_id)
+            if row.object_id and (not obj or obj.get('choice')):
+                raise DirectingOutputError('不能调整已决定或其他位置的制作对象')
+            if row.variation:
+                if (data['question'] != 'appearance' or not obj or obj.get('variation')
+                        or row.name != obj['name']):
+                    raise DirectingOutputError('不能覆盖现有形象或改变对象')
+            elif (row.name not in data['text'] or data['question'] == 'appearance'
+                  or (row.object_id and data['question'] != 'group')):
+                raise DirectingOutputError('制作建议超出本次疑点')
+            elif row.name in data['reserved']:
+                continue
+            key = row.object_id if row.variation else row.name
+            if key not in seen:
+                accepted.append(row)
+                seen.add(key)
+        return DirectionResult(target=scope.target, status='candidate' if accepted else 'unnecessary',
+                               excerpt=data['text'], text='请核对制作建议' if accepted else '无需补充', proposals=accepted)
+    return _design(llm, scope)
+
+
+def _design(llm, scope):
+    """按导演与各专业的既有审批方式提交设计候选。"""
     if scope.problem:
         content = _ask(llm, scope, ['blocking', 'direction', 'camera'])
         if content is None:

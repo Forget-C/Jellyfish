@@ -348,7 +348,12 @@ class ShootingPlan(Base):
         """采用时的依据仅供服务端复查，不进入编辑、授权或候选内容。"""
         if self.design_data is None:
             return None
-        return {key: value for key, value in self.design_data.items() if key not in ("_basis", "_sync_reviews")} or None
+        return {key: value for key, value in self.design_data.items() if key not in ("_basis", "_sync_reviews", "_object_reviews")} or None
+
+    @property
+    def object_reviews(self) -> list[dict]:
+        """补查核对记录不随导演决定外发。"""
+        return (self.design_data or {}).get("_object_reviews", [])
 
     selected_scenes: Mapped[list[str] | None] = mapped_column("shooting_order", JSON)
 

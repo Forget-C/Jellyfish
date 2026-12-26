@@ -11,6 +11,7 @@ import { ShootingDecision } from './ShootingDecision'
 import { ShootingArt } from './ShootingArt'
 import { DesignReviews, removedDesigns } from './ShootingImpact'
 import { ShootingDirection } from './ShootingDirection'
+import { ShootingObjectCheck } from './ShootingObjectCheck'
 import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
 import { Alert, Button, Checkbox, Modal, Space } from 'antd'
@@ -97,7 +98,7 @@ export function ShootingPreparation(props: PreparationProps) {
 function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
+  const { ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const [work, setWork] = useState<string[]>([])
@@ -242,6 +243,8 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setCameraRisk} />}
     {ready && script && <ShootingArt acting draftKey={key && key + 'acting-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setActingRisk} />}
+    {ready && plan && <ShootingObjectCheck plan={plan} start={startDirection} save={reviewObjects}
+      busy={busy || reviewing || changed || !ownership.writable} />}
     {ready && script && <ShootingObjects projectId={chapter.project_id} draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
       chapterId={chapter.id} basisVersion={chapter.basis_version}
       script={script} plan={plan} writable={ownership.writable} busy={busy || reviewing || !ownership.writable} add={addObject} arrange={arrange} decide={decide} saveLook={saveLook} saveDesign={saveDesign} />}

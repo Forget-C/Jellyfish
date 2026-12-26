@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.core.contracts.task import TaskStatus
 from app.models.task import Task
+from app.schemas.studio.shooting_plans import ObjectQuestion
 
 from app.services.chapters.direction_agent import DirectionScope
 from app.services.chapters.shooting_plans import blocking_positions, detail, performance_targets, project_place, read
@@ -19,6 +20,7 @@ from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_requ
 
 class DirectionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    object_question: ObjectQuestion | None = None
     blocking: bool = Field(False, description="仅为指定剧本条目生成走位候选")
     performance: bool = Field(False, description="单独生成指定剧本参与者的本场表演")
     editing: bool = Field(False, description='仅为指定剧本场次生成剪辑候选')
@@ -36,7 +38,7 @@ class DirectionRequest(BaseModel):
     target: str = Field(description='指定场次或条目 ID，表演使用参与者 ID，空字符串表示方案拍摄范围内的完整阐述')
 
 
-def direction_scope(plan, target, redo=False, *, art=False, camera=False, sound=False, performance=False, blocking=False, editing=False):
+def direction_scope(plan, target, redo=False, *, object_check=False, art=False, camera=False, sound=False, performance=False, blocking=False, editing=False):
     """正向投影正文。未决仅阻止包含相应位置的任务，不以原文或旧解释补项。"""
     script = plan.structured_script
     proof = script.get('conversion') or {}
@@ -89,7 +91,7 @@ def direction_scope(plan, target, redo=False, *, art=False, camera=False, sound=
         existing = False
     if redo and not existing:
         raise HTTPException(409, '该范围没有可重做的决定')
-    if existing and not redo:
+    if existing and not redo and not object_check:
         raise HTTPException(409, '已有可复用的导演决定')
     staging = None
     scenes = []
@@ -280,7 +282,7 @@ async def _require_independent(db, plan_id, scope):
             raise HTTPException(409, 'task_target_busy')
 
 
-async def _owned_task(db, chapter, plan, task_id):
+async def owned_direction_task(db, chapter, plan, task_id):
     from app.services.task_service import require_task_access, require_task_initiator
     task = await db.get(Task, task_id)
     if (not task or task.kind != PLAN_DIRECTION.key or task.target_id != plan.id
@@ -293,7 +295,7 @@ async def _owned_task(db, chapter, plan, task_id):
 
 async def _coordinate(db, chapter, plan, scope, task_id):
     """只能沿用本人同一摄影依据下的受阻回执，不允许转交协作结果继续委派。"""
-    task = await _owned_task(db, chapter, plan, task_id)
+    task = await owned_direction_task(db, chapter, plan, task_id)
     result = task.result or {}
     if (not scope.camera or not scope.camera.get('blocking') or result.get('status') != 'blocked'
             or task.input_snapshot['task_public_metadata']['chapter_id'] != chapter.id
@@ -327,7 +329,13 @@ async def submit_direction(db, chapter, plan_id, body):
         raise HTTPException(409, '方案已更新，请重新打开核对')
     if body.reveal_check and (not body.camera or body.coordinate_from):
         raise HTTPException(422, '揭示核对只适用于单项摄影')
-    if body.collaboration:
+    if body.object_question:
+        if any((body.blocking, body.editing, body.performance, body.camera, body.sound, body.art_place is not None,
+                body.redo, body.suggestion, body.coordinate_from, body.collaboration)):
+            raise HTTPException(422, '制作补查仅授权一个疑点')
+        from app.services.chapters.plan_object_review import review_scope
+        scope = review_scope(plan, body.target, body.object_question)
+    elif body.collaboration:
         if any((body.blocking, body.editing, body.performance, body.camera, body.sound, body.art_place is not None, body.redo, body.suggestion)):
             raise HTTPException(422, '协作任务不可混合单项授权')
         scope = await collaboration_scope(db, chapter.project_id, plan, body.target, body.collaboration == 'split')
@@ -349,7 +357,7 @@ async def submit_direction(db, chapter, plan_id, body):
         metadata.update(place_id=body.art_place, place_version=place_version(scope.art['place']))
     return await create_one_shot_task(
         db, **request, inputs=scope, project_id=chapter.project_id, reject_active=False,
-        title='跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
+        title='制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
 
 
 async def verify_direction(db, project_id, plan_id, metadata, *, recording_result=False):
@@ -370,6 +378,8 @@ async def verify_direction(db, project_id, plan_id, metadata, *, recording_resul
 
 
 async def _current_scope(db, project_id, plan, scope):
+    if scope.objects:
+        raise HTTPException(409, '制作建议须单独核对')
     target = scope.target
     art_place = (scope.art['place'] or {}).get('id', '') if scope.art else None
     actual = await requested_scope(db, project_id, plan, target, scope.redo, art_place, scope.suggestion,
@@ -414,7 +424,7 @@ async def review_collaboration(db, task_id, metadata):
 
 async def check_choice(db, chapter, plan, task_id, direction, exclude_story_change=False):
     """重投已由方案修订去重。新采用须来自本人的有效任务，只允许修改所选位置。"""
-    task = await _owned_task(db, chapter, plan, task_id)
+    task = await owned_direction_task(db, chapter, plan, task_id)
     snapshot = task.input_snapshot
     meta = snapshot['task_public_metadata']
     scope = DirectionScope.model_validate(snapshot['agent_input'])

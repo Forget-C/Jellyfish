@@ -5,6 +5,7 @@
 import type { ManualObject } from './ManualObject';
 import type { ObjectDecision } from './ObjectDecision';
 import type { ObjectDesign } from './ObjectDesign';
+import type { ObjectReview } from './ObjectReview';
 import type { ParticipantArrangement } from './ParticipantArrangement';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
@@ -31,6 +32,7 @@ export type PlanSave = {
     shared_look?: (SharedLook | null);
     object_design?: (ObjectDesign | null);
     arrangement?: (ParticipantArrangement | null);
+    object_review?: (ObjectReview | null);
     add_object?: (ManualObject | null);
     /**
      * 明确采用时提交完整决定，省略保留原值

@@ -147,7 +147,9 @@ def _direction(plan, mapping, looks):
 def _objects(plan, before, after, mapping):
     """先核对每次参与，再按新稿实际列入的对象检查形象、群体和道具关系。"""
     manual = [row for row in plan.manual_objects or []
-              if mapping.keep(row["scene_id"], "手动对象", row, row["scene_id"] in mapping.scenes)]
+              if mapping.keep(row.get("proposal_item", row["scene_id"]), "补查对象" if "proposal_item" in row else "手动对象",
+                              row, row["scene_id"] in mapping.scenes and
+                              ("proposal_item" not in row or row["proposal_item"] in mapping.safe))]
     arrangements = {}
     for person, row in (plan.arrangements or {}).items():
         uses = {key: value for key, value in row["uses"].items()
@@ -250,6 +252,8 @@ async def sync(db, chapter, plan_id: str, body: PlanSync) -> PlanSyncResult:
     order = [key for key in plan.shooting_order if mapping.keep(key, "拍摄范围", "", key in mapping.scenes)]
     objects = _objects(plan, before, after, mapping)
     data = _direction(plan, mapping, {look["id"] for look in objects["shared_looks"]})
+    if plan.object_reviews:
+        data["_object_reviews"] = [row for row in plan.object_reviews if row["item_id"] in mapping.safe]
     requirements = dict(plan.requirements or {})
     if "timings" in requirements:
         requirements["timings"] = {key: row for key, row in requirements["timings"].items()
