@@ -15,6 +15,7 @@ from tests.simplification_baseline import wait_for, workload
 from .controlled import CHAPTER, prepare_chapter
 from .handover import candidate, inputs
 from .test_mysql_budget import measured
+from .test_mysql_submission import check_other_principals
 from .test_owner_correction import call, feedback
 
 pytestmark = pytest.mark.skipif(not os.getenv(TARGET_ENV), reason='requires fresh isolated MySQL')
@@ -57,8 +58,11 @@ def decide(client, chapter):
     client.patch(CHAPTER, json=dict(draft, expected_basis_version=chapter['basis_version'])).raise_for_status()
 
 
-@pytest.mark.parametrize('point', ['before-tool', 'followup', 'verified-2', 'chapter-committed'])
-@pytest.mark.parametrize('change', ['manual', 'edit', 'cancel', 'delete', 'withdrawn'])
+@pytest.mark.parametrize('change,point', [
+    (change, point)
+    for change in ('manual', 'edit', 'cancel', 'delete', 'withdrawn', 'restore', 'exclude')
+    for point in ('before-tool', 'followup', 'verified-2', 'chapter-committed')
+] + [('readonly', 'verified-2')])
 def test_chapter_race(point, change):
     adopted = point == 'chapter-committed'
     count = 1 if point in ('before-tool', 'followup') else 2
@@ -98,16 +102,36 @@ def test_chapter_race(point, change):
             assert get(CHAPTER)['manual_decisions'] != before['manual_decisions']
         if change == 'edit':
             client.patch(CHAPTER, json=dict(raw_text='新正文。', expected_basis_version=before['basis_version'])).raise_for_status()
+        if change == 'exclude':
+            hidden = dict(id='hide', category='剧情正文', start=8, end=22,
+                          excerpt=basis.raw_text[8:22], exclude=['故事身份'])
+            client.patch(CHAPTER, json=dict(source_classifications=[hidden],
+                                            expected_basis_version=before['basis_version'])).raise_for_status()
+            assert get(CHAPTER)['source_classifications'][0]['exclude'] == ['故事身份']
+        if change == 'restore':
+            record = get(CHAPTER + '/history')[1]
+            assert record['raw_text'] == initial['raw_text']
+            client.patch(CHAPTER, json=dict(restore_record_id=record['id'],
+                                            expected_basis_version=before['basis_version'])).raise_for_status()
+            restored = get(CHAPTER)
+            assert restored['raw_text'] == initial['raw_text']
+            assert not restored['source_identities'] and initial['source_identities']
+            assert restored['basis_version'] != before['basis_version']
         if change == 'cancel':
             response = client.post(task + '/cancel', json={})
             assert response.is_success or (adopted and response.status_code == 409)
         if change == 'delete':
             client.delete(CHAPTER).raise_for_status()
+        if change == 'readonly':
+            asyncio.run(check_other_principals(request, task + '/result'))
+            current = get(task + '/result')
+            assert current['status'] == 'running' and current['task_id'] == task_id
+            assert current['result'] == original['result']
         protected = None if change == 'delete' else get(CHAPTER)
         if point == 'before-tool':
             worker.send_signal(signal.SIGCONT)
         else:
-            worker = launch(interrupt='withdrawn' if change == 'withdrawn' else None)
+            worker = launch(interrupt={'withdrawn': 'withdrawn', 'readonly': 'without-chapter-edit'}.get(change))
         if change == 'delete':
             wait_for(worker, lambda: stored(task_id)[0] in ('failed', 'cancelled', 'succeeded'))
             status, removed, data, tools = stored(task_id)
@@ -132,7 +156,7 @@ def test_chapter_race(point, change):
         else:
             assert not (result['result'] or {}).get('applied')
             assert result['status'] in ('failed', 'cancelled')
-            if change == 'withdrawn':
+            if change in ('withdrawn', 'readonly'):
                 assert result['error_code'] == 'task_access_denied'
             if change == 'cancel':
                 assert result['status'] == 'cancelled'
