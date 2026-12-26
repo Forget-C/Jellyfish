@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { consistency } from './chapterConsistencyLive.mjs'
 import { drafts } from './chapterSimplificationDrafts.mjs'
 import react from '@vitejs/plugin-react'
 
@@ -27,8 +28,8 @@ try {
   const snapshot = async () => [await read(chapter), await read(chapter + '/history')]
   const before = await snapshot()
   const submit = '/api/v1/text/simplification/tasks'
-  const journey = process.argv[3] === 'drafts' ? drafts : saved
-  await journey({ page, origin, read, snapshot, before, submit })
+  const journey = { drafts, consistency, saved }[process.argv[3]]
+  await journey({ api, page, origin, read, snapshot, before, submit })
 } finally {
   await browser?.close()
   await server.close()
