@@ -75,7 +75,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
   onState: (state: { dirty: boolean; busy: boolean }) => void
   saveRef: Ref<() => Promise<boolean>>
   generationDisabled: boolean
-  onGenerate: (look: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number], original?: CharacterLookRead) => void
+  onGenerate: (look: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number], original?: CharacterLookRead, trialActor?: string) => void
   projectId?: string
   characterId: string
   characterName?: string
@@ -451,6 +451,12 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       }}
       footer={derivation ? <Space wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消衍生')}</Button>
+        {derivation.remake_actor_id && selected && <Button disabled={selectionDisabled || generationDisabled || saving || !!conflict}
+          onClick={() => {
+            leave()
+            onClose()
+            onGenerate({ ...selected, references: derivation.references ?? [] }, undefined, undefined, selected, derivation.remake_actor_id ?? undefined)
+          }}>{t('在原套试做')}</Button>}
         {derivation.remake_actor_id && <Button disabled={!canDerive || generationDisabled || !!conflict} loading={saving}
           onClick={() => void saveDerivation(true, true)}>{t('保存并配置生成')}</Button>}
         <Button type="primary" loading={saving} disabled={!canDerive} onClick={() => void saveDerivation(true)}>{t(conflict ? '核对后保存' : derivation.remake_actor_id ? '保存待制作套' : '保存新套')}</Button>

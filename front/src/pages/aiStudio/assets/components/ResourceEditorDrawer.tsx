@@ -179,7 +179,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [appearance, setAppearance] = useState('')
   const [supplementSources, setSupplementSources] = useState<CharacterLookRead['images']>()
   const [actorDecided, setActorDecided] = useState(false)
-  const remakeActor = generationLook && !generationLook.images.length && generationLook.derived_from?.remake_actor_id
+  const [trialActorId, setTrialActorId] = useState<string>()
+  const remakeActor = trialActorId || (generationLook && !generationLook.images.length && generationLook.derived_from?.remake_actor_id)
   const identities = editingGeneration.references?.filter(ref => ref.role === 'identity')
   const missingProfile = !!remakeActor && (batchActor !== remakeActor || !identities?.length ||
     identities.some(ref => ref.source_kind !== 'actor' || ref.source_id !== remakeActor || !ref.source_image_id))
@@ -208,7 +209,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   }, [borrowedPurposes, appearance, roleNote, lookNote, editingGeneration, supplementSources])
   const [profileBusy, setProfileBusy] = useState(false)
   const [originalActor, setOriginalActor] = useState<string>()
-  const recommendProfile = newLook || !!originalActor
+  const recommendProfile = newLook || !!originalActor || (!!trialActorId && page !== 'editor')
   const pendingLookId = recommendProfile ? generationLook?.id : undefined
   // 为首图和明确原演员的补图推荐一次档案照，手动移除或改图后不随重渲染补回。
   useEffect(() => {
@@ -469,6 +470,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setDraftActor(kind === 'character' && !assetId ? seed?.actorId ?? null : null)
     normalGenerationConfig.current = {}
     setGenerationLook(undefined)
+    setTrialActorId(undefined)
     setNewLook(false)
     setRoleNote('')
     setLookNote('')
@@ -1219,6 +1221,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           {needsDecision && <Alert type="warning" message={uiText('请选择补图来源或明确本次演员')}
             action={<Button onClick={() => setActorDecided(true)}>{uiText('本次留空')}</Button>} />}
         </section>}
+        {trialActorId && <Tag>{uiText('在原套试做')}</Tag>}
         {missingProfile && !profileBusy && <Alert type="warning" message={uiText("请确认新人及其档案照")} />}
         {differentCast && <div>{uiText('沿用整套演员 · 当前选角为{{name}}', {
           name: referenceNames['actor:' + differentCast] ?? differentCast,
@@ -1288,19 +1291,20 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         {!fullDetail && <p>{uiText("默认图片模型：")}{typeof modelName === 'object' ? modelName.name : uiText(modelName)}{uiText("。生成设置在关闭对象后恢复默认。")}{modelName === '读取失败' && <Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型信息")}</Button>}</p>}
 
       </div>
-  const openGeneration = (look?: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number], originalLook?: CharacterLookRead) => {
+  const openGeneration = (look?: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number], originalLook?: CharacterLookRead, trial?: string) => {
     if (source?.view_angle === 'UNKNOWN') return
-    const remake = !look?.images.length && look?.derived_from?.remake_actor_id
+    setTrialActorId(trial)
+    const remake = trial || (!look?.images.length && look?.derived_from?.remake_actor_id)
     setRemakeImages(remake ? originalLook?.images.filter(image =>
       image.actual_actor && image.actual_actor.id !== remake) ?? [] : [])
     const changed = look?.id !== generationLook?.id
     setError('')
     const firstImage = !!look && !look.images.length && !retry && !source
     // 仅普通补图沿用全套一致的人选。局改、重试和未知成员不参与推断。
-    const actor = !retry && !source ? look?.images[0]?.actual_actor?.id : undefined
+    const actor = !trial && !retry && !source ? look?.images[0]?.actual_actor?.id : undefined
     const original = actor && look?.images.every(image => image.actual_actor?.id === actor) ? actor : undefined
-    const reset = changed || firstImage !== newLook || original !== originalActor
-    const mixed = !source && !retry && !!look?.images.length && !original
+    const reset = !!trial || !!trialActorId || changed || firstImage !== newLook || original !== originalActor
+    const mixed = !trial && !source && !retry && !!look?.images.length && !original
     setSupplementSources(mixed ? [] : undefined)
     setActorDecided(false)
     setOriginalActor(original)
@@ -1315,10 +1319,10 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       setBatchActor(source.actual_actor?.id ?? null)
     } else if (reset || retry || mixed) {
       setAppearance('')
-      setBatchActor(firstImage ? look.derived_from?.remake_actor_id ?? resource?.default_actor_id ?? null : original ?? retry?.generation?.actual_actor?.id ?? null)
+      setBatchActor(trial ?? (firstImage ? look.derived_from?.remake_actor_id ?? resource?.default_actor_id ?? null : original ?? retry?.generation?.actual_actor?.id ?? null))
     }
     setGenerationLook(look)
-    if (changed) setShowPreview(false)
+    if (changed || trial) setShowPreview(false)
     setPreviews({})
     setPreviewError('')
     if (reset) {
