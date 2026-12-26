@@ -74,14 +74,14 @@ async def submit_direction(db, chapter, plan_id, body):
         request_payload=dict(chapter_id=chapter.id, **body.model_dump(mode='json')), title='生成导演决定')
 
 
-async def verify_direction(db, project_id, plan_id, metadata):
-    """领取、模型实发和查证前复核实际归属与授权时的方案修订。"""
+async def verify_direction(db, project_id, plan_id, metadata, *, recording_result=False):
+    """领取和外发前核对修订。回执只供比较，保留归属与权限检查，采用时复核实际依据。"""
     from app.services.studio.project_access import require_chapter
     chapter = await require_chapter(db, metadata['chapter_id'], 'read')
     await require_chapter(db, chapter.id, 'execute')
     plan = await read(db, chapter.id, plan_id)
     if (chapter.project_id != project_id or plan.id != metadata['plan_id']
-            or plan.revision != metadata['revision']):
+            or (not recording_result and plan.revision != metadata['revision'])):
         raise HTTPException(409, '方案依据已变化，请重新核对')
 
 

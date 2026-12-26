@@ -64,7 +64,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
         } else if (data.result?.status === 'candidate' && data.result.target === target) {
           const options = [data.result.text, ...(data.result.alternatives ?? [])]
           const basis = original(target)
-          if (!basis && options.length === 1) setDraft(options[0])
+          if (!basis && options.length === 1) setDraft(current => current || options[0])
           setCandidate({ ...job, basis, options })
           setNotice(t('导演候选待核对'))
         } else {
@@ -80,7 +80,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
     const text = draft.trim()
     if (await adopt(target ? { statement, decisions: { ...decisions, [target]: text } } : { statement: text, decisions },
       candidate?.options.includes(draft) ? candidate.taskId : undefined)) {
-      edit(false)
+      if (!running) edit(false)
     }
   }
   return <section aria-label={t('导演决定')} style={{ marginBlock: 16 }}>
@@ -101,7 +101,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
             <option value={id} key={id}>{label}</option>)}
         </select>
       </label>
-      <Input.TextArea aria-label={t('决定内容')} value={draft} disabled={busy || running} autoSize={{ minRows: 3, maxRows: 10 }}
+      <Input.TextArea aria-label={t('决定内容')} value={draft} disabled={busy} autoSize={{ minRows: 3, maxRows: 10 }}
         placeholder={t('写下表达目标、必须遵守或避免的处理')} onChange={event => setDraft(event.target.value)} />
       {original(target) && <p>{t('复用已采用的决定，无需再次生成。')}</p>}
       {blocked
@@ -119,7 +119,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
           return <div key={index} style={{ marginBlock: 8, overflowWrap: 'anywhere' }}>
             <p>{option}</p>
             <GenerationComparison targetId={candidate.taskId + index} subject={label} basis={candidate.basis}
-              current={original(target)} result={option} />
+              current={candidate.options.includes(draft) ? original(target) : draft} result={option} />
             <Button disabled={busy || stale} aria-pressed={draft === option} onClick={() => setDraft(option)}>{label}</Button>
           </div>
         })}
@@ -128,7 +128,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, a
       {notice && <p role="status">{stale ? t('方案已变化，请重新核对。') : notice}</p>}
       <Space wrap style={{ marginTop: 8 }}>
         <Button disabled={busy || running} onClick={() => edit(false)}>{t('取消编辑')}</Button>
-        <Button type="primary" disabled={busy || running || stale || !draft.trim() || draft.trim() === original(target) ||
+        <Button type="primary" disabled={busy || stale || !draft.trim() || draft.trim() === original(target) ||
           (!!target && !targets.some(row => row.id === target && row.included))}
           onClick={() => void submit()}>{t('保存并采用')}</Button>
       </Space>
