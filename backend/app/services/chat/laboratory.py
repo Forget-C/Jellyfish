@@ -25,6 +25,7 @@ from app.models.llm import ModelCategoryKey, ModelSettings
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
+from app.services.chat.lab_operations import link_reply, original_command
 from app.services.chat.lab_access import (
     chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, shortcut_guidance, text_binding, verify_member,
 )
@@ -582,7 +583,7 @@ async def recover_turn(sessions, session_id, turn_id):
                     ExperimentMessage.payload['turn_id'].as_string() == turn_id))
                 if original is None:
                     raise HTTPException(409, "LAB_TURN_MISSING")
-                command = LabChatCommand(request_id=turn_id, text=original.content, file_ids=original.payload['file_ids'])
+                command = original_command(original)
                 await send(db, session_id, command, recovering=owner)
             except SQLAlchemyError:
                 await db.rollback()
@@ -593,7 +594,7 @@ async def recover_turn(sessions, session_id, turn_id):
                 raise
 
 
-def turn_admission(principal, session, body, owner, basis, supports_tools, progress):
+def turn_admission(principal, session, body, basis, progress, history):
     """普通答复由本会话的一条用户消息授权。接管只换租约，复用该消息持有的操作和限制。"""
     target = f'chat:{session.id}:{session.conversation_generation}:{body.request_id}'
     digest = command_digest(body)
@@ -601,14 +602,15 @@ def turn_admission(principal, session, body, owner, basis, supports_tools, progr
     if progress is None:
         progress = {
             'format_version': 1, 'initiator': principal.user.user_id, 'tenant_id': principal.membership.tenant_id,
-            'operation_id': uuid4().hex, 'goal': 'lab_reply', 'scope': target, 'input': digest,
+            'operation_id': uuid4().hex, 'operation_root': body.request_id,
+            'goal': 'lab_reply', 'scope': target, 'input': digest,
             'model': model, 'limits': OPERATION_LIMITS.copy(),
         }
+        link_reply(history, session, body, progress)
     if (progress.get('format_version') != 1 or progress.get('goal') != 'lab_reply'
             or progress.get('scope') != target or progress.get('input') != digest
             or progress.get('model') != model):
         raise HTTPException(409, 'CHAT_TURN_CHANGED')
-    reply_decision(principal, progress, owner, supports_tools)
     return progress
 
 
@@ -639,7 +641,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     if prior:
         _require_turn_origin(principal, session, body.request_id, progress)
     if prior and not recovering:
-        if prior.content != body.text or prior.payload.get('file_ids', []) != body.file_ids:
+        if original_command(prior) != body:
             raise HTTPException(409, 'Conflicting retry')
         return
     choices = LabModels(**prior.payload['models']) if recovering else await model_choices(db, session)
@@ -657,7 +659,8 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         db, choices.text, body, session_id=session_id, turn_id=body.request_id, owner=owner, file_ids=references)
     content, reference_only, shortcut = reply.content, reply.reference_only, reply.shortcut
     supports_tools, max_input_tokens = reply.capabilities.tool_results, reply.capabilities.max_input_tokens
-    progress = turn_admission(principal, session, body, owner, reply.basis, supports_tools, progress)
+    progress = turn_admission(principal, session, body, reply.basis, progress, history)
+    reply_decision(principal, progress, owner, supports_tools)
     if recovering and execution.get('invalid_tool_call'):
         raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
     if recovering and has_pending_dispatch(progress):
@@ -831,7 +834,7 @@ async def answer_turn(db, session_id, turn_id, body, *, on_accepted, conversatio
         await db.commit()
         on_accepted(cursor - 1)
         return
-    command = LabChatCommand(request_id=turn_id, text=row.content, file_ids=row.payload.get('file_ids', []))
+    command = original_command(row)
     owner = await turn_recovery.claim(db, session_id, turn_id, paused=True)
     if owner is None:
         raise HTTPException(409, 'Chat question is no longer active')

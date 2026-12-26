@@ -18,6 +18,7 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.models.experiment_sessions import ExperimentSession
 from app.models.llm import ModelCategoryKey
 from app.services.chat.artifact_revisions import user_turn
+from app.services.chat.lab_operations import load_reply, save_reply
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR, model_input_tokens
 from app.services.chat.turn_recovery import now, tool_step
 from app.services.execution_limits import OPERATION_LIMITS
@@ -29,7 +30,7 @@ from app.services.llm.task_dispatch import on_dispatch_loop
 from app.services.llm.task_execution import freeze_model_execution, resolve_task_model_execution
 from app.services.product_skills import BundledSkill
 from app.services.studio.experiment_access import require_experiment
-from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, lock_experiment_session
+from app.services.studio.experiment_messages import lock_experiment_session
 
 
 def media_shortcut(text):
@@ -132,7 +133,7 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                     estimate = ('chat_messages', model_input_tokens(messages, None, body.get('tools', [])))
                 if compact:
                     return await compact(reader, session, row, body, estimate, basis)
-                state = row.payload[LAB_PROGRESS_KEY]
+                state, root = await load_reply(reader, session, row)
                 if shortcut := media_shortcut(row.content):
                     shortcut_guidance(shortcut, state)
                 decision = authorize_reply(access.principal, state, session, turn_id, owner, basis, reply_caps)
@@ -146,7 +147,7 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                             and estimate[1] > reply_caps.max_input_tokens):
                         raise HTTPException(422, CONTEXT_LIMIT_ERROR) from error
                     raise
-                row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
+                save_reply(row, root, state)
                 await reader.commit()
                 return reply_receipt(access, session_id, turn_id, ref, nested=nested)
         return None
@@ -175,7 +176,7 @@ async def admit_task_tool(db, session, turn, *, media_kind=None):
     """在会话锁内核对当前资格和原模型，将提交动作与独立任务同事务记账。"""
     await verify_member(db.access)
     row = await user_turn(db, session.id, turn.turn_id)
-    state = row.payload[LAB_PROGRESS_KEY]
+    state, root = await load_reply(db, session, row)
     model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=turn.models.text)
     provider = await get_provider_by_model_or_id(db, model)
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
@@ -198,7 +199,7 @@ async def admit_task_tool(db, session, turn, *, media_kind=None):
             raise HTTPException(409, 'LAB_MODEL_CHANGED') from error
     progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='effect',
                                  reserve=reply_reservation(state, basis))
-    row.payload = {**row.payload, LAB_PROGRESS_KEY: progress}
+    save_reply(row, root, progress)
 
 
 def reply_reservation(state, model):
@@ -286,8 +287,9 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested):
                 raise HTTPException(409, 'CHAT_TURN_CHANGED')
             active = (denial is None and session.active_turn == turn_id
                       and (session.chat_execution or {}).get('owner') == ref.owner)
-            state, reason = settle_request(row.payload[LAB_PROGRESS_KEY], ref, response, active)
-            row.payload = {**row.payload, LAB_PROGRESS_KEY: state}
+            state, root = await load_reply(db, session, row)
+            state, reason = settle_request(state, ref, response, active)
+            save_reply(row, root, state)
             if active and nested and reason in ('stop', 'tool_calls'):
                 # 工具尚未完成业务校验。原始回包随结算保存，避免接管时再次推理。
                 tool, identity = nested
