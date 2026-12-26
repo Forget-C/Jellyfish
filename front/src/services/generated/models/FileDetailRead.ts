@@ -5,6 +5,7 @@
 import type { FileAssetLocation } from './FileAssetLocation';
 import type { FileCanvasLocation } from './FileCanvasLocation';
 import type { FileFixedLocation } from './FileFixedLocation';
+import type { FilePlanLocation } from './FilePlanLocation';
 import type { FileTaskLocation } from './FileTaskLocation';
 import type { FileTypeEnum } from './FileTypeEnum';
 import type { FileUsageRead } from './FileUsageRead';
@@ -71,6 +72,7 @@ export type FileDetailRead = {
      * 可申请移除归属的项目，提交时另核使用与保护
      */
     removal_project_ids?: Array<string>;
+    plan_locations?: Array<FilePlanLocation>;
     fixed_locations?: Array<FileFixedLocation>;
     /**
      * 未核实的制作登记 ID，保留既有保护

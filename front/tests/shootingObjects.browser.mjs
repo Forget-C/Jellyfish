@@ -318,6 +318,7 @@ try {
     await button('第 ' + n + ' 场 · 护士用途').click()
     await page.getByLabel('本场默认形象').selectOption({ label: '值班' })
     await page.getByLabel('本场差异').fill(state)
+    if (n === 1) await page.getByLabel('参考用途与待核实项').fill('仅参考体态，需背面视角，待核实镜面反射', { timeout: 2500 })
     await button('保存用途').click()
     await button('保存用途').waitFor({ state: 'hidden', timeout: 4000 })
   }
@@ -354,12 +355,69 @@ try {
     assert.equal((await page.request.put(target, { data })).status(), 422)
   }
   assert.deepEqual(await send(target), withLooks)
+  const file = id => studio + '/files/' + id
+  const upload = async (name, project_id = 'canvas-project') => {
+    const buffer = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1])
+    const response = await page.request.post(file('upload'), { multipart: {
+      project_id, file: { name, mimeType: 'image/png', buffer: Buffer.from(buffer, 'base64') },
+    } })
+    assert.ok(response.ok(), await response.text())
+    return (await response.json()).data.id
+  }
+  const front = await upload('front.png')
+  const useImage = async (title, image) => {
+    await button(title + '用途').first().click()
+    await page.getByLabel('参考用途与待核实项').fill('仅供体态，不露脸')
+    if (image) {
+      await button('选择项目参考图').click({ timeout: 3000 })
+      await button('选用 ' + image).click()
+    } else await button('解除本处参考图').click()
+    await button('保存用途').click()
+    await button('保存用途').waitFor({ state: 'hidden', timeout: 4000 })
+  }
+  const linTitle = '第 1 场 · 林渡'
+  await useImage(linTitle, 'front')
+  assert.equal((await send(file(front))).usage_count, 1)
+  assert.equal((await page.request.delete(file(front) + '?project_id=canvas-project')).status(), 409)
+  const foreignProject = await send(studio + '/projects', { id: crypto.randomUUID(), name: '别处', style: '真人都市' })
+  const foreign = await upload('front.png', foreignProject.id)
+  const referenced = await send(target)
+  const linDesign = referenced.object_designs.find(row => row.reference_file_id === front)
+  assert.equal(linDesign.object_id, people[0].id)
+  const { choice, reference_note, reference_file_id, ...oldDesign } = linDesign
+  const changeDesign = object_design => ({ ...localBody, revision: referenced.revision, arrangement: undefined, object_design })
+  for (const [patch, status] of [
+    [{ reference_file_id: foreign }, 409],
+    [{ reference_file_id: 'missing' }, 409],
+    [{ reference_note: ' ' }, 422],
+    [{ reference_note: 'x'.repeat(1001) }, 422],
+    [{ scene_id: 's2' }, 422],
+  ]) {
+    const data = changeDesign({ ...oldDesign, reference_file_id, reference_note, ...patch })
+    assert.equal((await page.request.put(target, { data })).status(), status)
+  }
+  assert.deepEqual(await send(target), referenced)
+  await useImage('第 2 场 · 护士', 'front')
+  const two = await send(file(front))
+  assert.equal(two.usage_count, 2)
+  assert.deepEqual(two.plan_locations.map(row => row.scene_id).sort(), ['s1', 's2'])
+  const back = await upload('back.png')
+  await useImage('第 2 场 · 护士', 'back')
+  assert.equal((await send(file(front))).plan_locations[0].object_id, linDesign.object_id)
+  assert.equal((await send(file(back))).plan_locations[0].scene_id, 's2')
+  await useImage('第 2 场 · 护士')
+  assert.equal((await send(file(back))).usage_count, 0)
+  assert.ok((await page.request.get(file(back) + '/download')).ok())
+  const now = await send(target)
+  const legacy = await send(target, { ...changeDesign(oldDesign), revision: now.revision }, 'PUT')
+  assert.deepEqual(legacy.object_designs.find(row => row.reference_file_id === front), linDesign)
   const next = await device({ viewport: { width: 375, height: 768 } })
   await next.goto(url)
   await next.getByRole('button', { name: plan.name, exact: true }).click()
   await objects(next).getByText('录音机', { exact: true }).waitFor()
   assert.match(await objects(next).innerText(), /录音机[\s\S]*手动添加\s*第 2 场 · 在场/)
   const reopened = await objects(next).innerText()
+  assert.match(reopened, /仅参考体态，需背面视角，待核实镜面反射/)
   assert.match(reopened, /护士长.*值班.*白色制服，短袖.*出汗/)
   assert.match(reopened, /值班护士.*只能抬到肩高.*本次形象.*换装.*深色雨衣/)
   assert.doesNotMatch(reopened, /(护士长|小护士).*手臂受伤/)
@@ -380,6 +438,8 @@ try {
   assert.match(reopened, /造型组成.*道具/)
   assert.match(reopened, /物主 · 工程师.*转交者 · 林渡.*当时持有人 · 林渡.*使用者 · 林渡.*未接住 · 阿旧/)
   assert.doesNotMatch(reopened, /接收者 · 阿旧/)
+  assert.ok(reopened.includes(front))
+  assert.ok(reopened.includes('仅供体态，不露脸'))
   assert.deepEqual(await send(otherTarget), otherPlan)
   assert.deepEqual(await resources(), before)
   assert.equal(await calls(), count)

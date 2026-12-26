@@ -1,3 +1,5 @@
+import { FileLibraryImagePicker } from '../../assets/components/FileLibraryImagePicker'
+import { buildFileDownloadUrl } from '../../assets/utils'
 import { LinkedComparison } from '../../../../components/LinkedComparison'
 import { usePlanDraft } from './planDraft'
 import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
@@ -11,8 +13,8 @@ const isProductionMode = (mode: keyof typeof modes): mode is ManualObject['mode'
 const productionModes = (Object.keys(modes) as Array<keyof typeof modes>).filter(isProductionMode)
 const sources = { identity: '故事身份', script: '剧本新增', prop: '道具', location: '场所', manual: '手动添加' }
 
-export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveLook, saveDesign, arrange }: {
-  draftKey: string | null; reportRisk: (risk: boolean) => void
+export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveLook, saveDesign, arrange }: {
+  projectId: string; draftKey: string | null; reportRisk: (risk: boolean) => void
   chapterId: string; basisVersion: string; script: AdoptedScript; plan?: PlanRead
   decide: (value: ObjectDecision) => Promise<boolean>
   saveLook: (look: SharedLook) => Promise<boolean>
@@ -24,7 +26,9 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
   const { restored, persist, failed } = usePlanDraft<{ look?: SharedLook; design?: ObjectDesign; addition?: ManualObject; edit?: ParticipantArrangement }>(
     draftKey, input => !!input && !!(input.addition || input.edit || input.design || input.look) &&
       (!input.look || [input.look.id, input.look.object_id, input.look.name, input.look.description].every(v => typeof v === 'string')) &&
-      (!input.design || (Array.isArray(input.design.members) && Array.isArray(input.design.purposes) &&
+      (!input.design || ((input.design.reference_note == null || typeof input.design.reference_note === 'string') &&
+        (input.design.reference_file_id == null || typeof input.design.reference_file_id === 'string') &&
+        Array.isArray(input.design.members) && Array.isArray(input.design.purposes) &&
         Array.isArray(input.design.relations) && input.design.relations.every(row =>
           row && relationKeys.every(field => typeof row[field] === 'string')) &&
         script.scenes.some(scene => scene.id === input.design?.scene_id))) &&
@@ -166,7 +170,7 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
           <Button size="small" type="link" disabled={busy || !!review || dirty} onClick={() => setReview({ scene, id: obj.id })}
             aria-label={sceneLabel(script.scenes.findIndex(s => s.id === scene)) + ' · ' + obj.name + t('制作取舍')}>
             {t('制作取舍')}</Button>
-          <ObjectPurpose looks={looks} design={design} setDraft={setDesign} scene={scene} label={sceneLabel(script.scenes.findIndex(s => s.id === scene))}
+          <ObjectPurpose projectId={projectId} looks={looks} design={design} setDraft={setDesign} scene={scene} label={sceneLabel(script.scenes.findIndex(s => s.id === scene))}
             items={script.scenes.find(s => s.id === scene)!.items} object={obj} objects={objects}
             designs={plan?.object_designs ?? []} busy={busy || !!review} save={saveDesign} />
         </div>)}
@@ -225,14 +229,25 @@ const relations = {
 }
 const relationKeys = Object.keys(relations) as Array<keyof typeof relations>
 
-function ObjectPurpose({ looks, design, setDraft, items, scene, label, object, objects, designs, busy, save }: {
-  looks: SharedLook[]
+function ReferenceImage({ fileId }: { fileId: string }) {
+  const t = useUiText()
+  const [failed, setFailed] = useState(false)
+  return <div>
+    {failed ? <Alert type="warning" message={t('此图暂不可用，相关设计待核实。可保留文字或重新选择。')} />
+      : <img width={96} loading="lazy" alt={t('本场设计参考图')} src={buildFileDownloadUrl(fileId)} onError={() => setFailed(true)} />}
+    <div>{t('设计参考')} · #{fileId}</div>
+  </div>
+}
+
+function ObjectPurpose({ projectId, looks, design, setDraft, items, scene, label, object, objects, designs, busy, save }: {
+  projectId: string; looks: SharedLook[]
   design?: ObjectDesign; setDraft: (value?: ObjectDesign) => void
   items: AdoptedScript['scenes'][number]['items']
   scene: string; label: string; object: ProductionObject; objects: ProductionObject[]
   designs: ObjectDesignRead[]; busy: boolean; save: (design: ObjectDesign) => Promise<boolean>
 }) {
   const t = useUiText()
+  const [picking, setPicking] = useState(false)
   const draft = design?.object_id === object.id && design.scene_id === scene ? design : undefined
   const local = designs.filter(row => row.scene_id === scene)
   const current = local.find(row => row.object_id === object.id)
@@ -248,6 +263,7 @@ function ObjectPurpose({ looks, design, setDraft, items, scene, label, object, o
     <Button type="link" size="small" disabled={busy || !!design} aria-label={title + t('用途')}
       onClick={() => setDraft(current ? {
         scene_id: scene, object_id: object.id, purposes: current.purposes, total: current.total,
+        reference_file_id: current.reference_file_id, reference_note: current.reference_note,
         members: current.members, relations: current.relations, look_id: current.look_id, variation: current.variation,
       } : {
         scene_id: scene, object_id: object.id, purposes: [], total: null, members: [], relations: [],
@@ -260,6 +276,8 @@ function ObjectPurpose({ looks, design, setDraft, items, scene, label, object, o
       }),
       ...current.purposes.map(key => t(purposes[key])), ...current.members.map(name),
     ].filter(Boolean).join(' · ')}
+    {!draft && current?.reference_file_id && <ReferenceImage key={current.reference_file_id} fileId={current.reference_file_id} />}
+    {current?.reference_note && <div>{t('参考用途与待核实项')} · {current.reference_note}</div>}
     {current?.relations.map(row => <div key={row.item_id}>
       {caption(row.item_id)} · {relationKeys.filter(key => row[key]).map(key => t(relations[key]) + ' · ' + row[key]).join(' · ')}
     </div>)}
@@ -269,6 +287,20 @@ function ObjectPurpose({ looks, design, setDraft, items, scene, label, object, o
         change={look_id => setDraft({ ...draft, look_id })} />
       <label>{t('本场差异')}<Input.TextArea disabled={busy} maxLength={500} value={draft.variation ?? ''}
         onChange={e => setDraft({ ...draft, variation: e.target.value })} /></label>
+      <label>{t('参考用途与待核实项')}<Input.TextArea disabled={busy} maxLength={1000} value={draft.reference_note ?? ''}
+        placeholder={t('可先写体态、所需视角和待核实的遮挡或反射')}
+        onChange={e => setDraft({ ...draft, reference_note: e.target.value })} /></label>
+      <small>{t('可仅用文字设计。未读图片和图外布局保持未知。选图仅供本场设计，不会发送给模型。')}</small>
+      {draft.reference_file_id && <ReferenceImage key={draft.reference_file_id} fileId={draft.reference_file_id} />}
+      <Space wrap>
+        <Button disabled={busy} onClick={() => setPicking(true)}>{t('选择项目参考图')}</Button>
+        {draft.reference_file_id && <Button disabled={busy} onClick={() => setDraft({ ...draft, reference_file_id: null })}>
+          {t('解除本处参考图')}</Button>}
+      </Space>
+      {picking && <Modal open title={title + ' · ' + t('选择项目参考图')} footer={null} onCancel={() => setPicking(false)}>
+        <FileLibraryImagePicker projectId={projectId} canvas currentScopeOnly disabled={busy} selectedId={draft.reference_file_id}
+          onSelect={reference_file_id => { setDraft({ ...draft, reference_file_id }); setPicking(false) }} />
+      </Modal>}
       <Checkbox.Group disabled={busy} value={draft.purposes}
         options={Object.entries(purposes).map(([value, text]) => ({ value, label: t(text) }))}
         onChange={values => setDraft({ ...draft, purposes: values as ObjectDesign['purposes'] })} />
@@ -306,7 +338,7 @@ function ObjectPurpose({ looks, design, setDraft, items, scene, label, object, o
             for (const key of relationKeys) clean[key] = row[key].trim()
             return clean
           }).filter(row => relationKeys.some(key => row[key]))
-          if (await save({ ...draft, relations: rows, look_id: draft.look_id, variation: draft.variation?.trim() || undefined })) setDraft(undefined)
+          if (await save({ ...draft, relations: rows, reference_note: draft.reference_note?.trim() ?? '', look_id: draft.look_id, variation: draft.variation?.trim() || undefined })) setDraft(undefined)
         }}>{t('保存用途')}</Button>
       </Space>
     </Space>}
