@@ -11,6 +11,7 @@ from app.agent_execution import (
     ExecutionRules, ModelCheck, admit,
 )
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
+from app.core.contracts.model_execution import ModelExecutionBasis
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.experiment_sessions import ExperimentSession
@@ -24,7 +25,7 @@ from app.services.llm.execution_ledger import OUTPUT_KEYS, execute_turn_tool, re
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category, get_provider_by_model_or_id
 from app.services.llm.task_dispatch import on_dispatch_loop
-from app.services.llm.task_execution import freeze_model_execution
+from app.services.llm.task_execution import freeze_model_execution, resolve_task_model_execution
 from app.services.studio.experiment_access import require_experiment
 from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, lock_experiment_session
 
@@ -94,7 +95,9 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
             current = await get_model_by_category(reader, ModelCategoryKey.text, model_or_id=basis.model_id)
             source = await get_provider_by_model_or_id(reader, current)
             active = resolve_provider_config_from_provider(provider=source, category=ModelCategoryKey.text)
-            if (active != config or freeze_model_execution(current, source, active) != basis
+            # 仅采用已收回复时无需继续使用旧凭据。外发必须匹配刚构建的客户端。
+            if (freeze_model_execution(current, source, active) != basis
+                    or (active != config and (body is not None or not reply_caps or compact))
                     or (body is not None and body.get('model') != basis.model_name)):
                 raise HTTPException(409, 'LAB_MODEL_CHANGED')
             if file_ids and set(await resolve_assistant_media(reader, None, list(file_ids))) != set(file_ids):
@@ -128,7 +131,24 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
     return on_dispatch_loop(verify), basis
 
 
-async def admit_task_tool(db, session, turn):
+async def media_bindings(db, choices):
+    """可选媒体服务只在受理时解析。无效的偏好不能阻止纯文本回复。"""
+    bindings = {}
+    for category in (ModelCategoryKey.image, ModelCategoryKey.video):
+        model_id = getattr(choices, category.value)
+        if not model_id:
+            continue
+        try:
+            model = await get_model_by_category(db, category, model_or_id=model_id)
+            provider = await get_provider_by_model_or_id(db, model)
+            config = resolve_provider_config_from_provider(provider=provider, category=category)
+        except HTTPException:
+            continue
+        bindings[category.value] = freeze_model_execution(model, provider, config).model_dump(mode='json')
+    return bindings
+
+
+async def admit_task_tool(db, session, turn, *, media_kind=None):
     """在会话锁内核对当前资格和原模型，将提交动作与独立任务同事务记账。"""
     await verify_member(db.access)
     row = await user_turn(db, session.id, turn.turn_id)
@@ -139,6 +159,16 @@ async def admit_task_tool(db, session, turn):
     basis = freeze_model_execution(model, provider, config)
     profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
     decision = authorize_reply(db.access.principal, state, session, turn.turn_id, turn.owner, basis, profile)
+    if media_kind:
+        # 仅新生成使用本轮的媒体选择。历史修订沿用原任务的模型。
+        selected = state.get('media_models', {}).get(media_kind)
+        if not selected or selected['model_id'] != getattr(turn.models, media_kind):
+            raise HTTPException(422, f'CHAT_{media_kind.upper()}_MODEL_REQUIRED')
+        try:
+            await resolve_task_model_execution(db, ModelExecutionBasis.model_validate(selected),
+                                               ModelCategoryKey(media_kind), for_dispatch=True)
+        except ProviderDataError as error:
+            raise HTTPException(409, 'LAB_MODEL_CHANGED') from error
     progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='effect',
                                  reserve=reply_reservation(state, basis))
     row.payload = {**row.payload, LAB_PROGRESS_KEY: progress}

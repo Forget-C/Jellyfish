@@ -25,7 +25,7 @@ from app.models.llm import ModelCategoryKey, ModelSettings
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
-from app.services.chat.lab_access import chat_parameters, text_binding, verify_member, reply_decision, nested_response
+from app.services.chat.lab_access import chat_parameters, media_bindings, text_binding, verify_member, reply_decision, nested_response
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
 from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
@@ -50,7 +50,7 @@ from app.services.studio.experiment_messages import (
 )
 
 
-def laboratory_tools(tools, media, read_budget, reference_only=False):
+def laboratory_tools(tools, media, read_budget, basis, reference_only=False):
     """Offer only the profile tools and honor a stop before each model request."""
     allowed = {tool.name for tool in tools}
     checkpoint = turn_recovery.ModelSteps()
@@ -59,6 +59,14 @@ def laboratory_tools(tools, media, read_budget, reference_only=False):
     async def select_tools(request, handler):
         async with media.sessions.begin() as db:
             await media.require_active(db)
+            if checkpoint.position:
+                # 工具执行期间允许原服务轮换凭据。复用本轮的资料与型号，不能改用新默认值。
+                model, provider, caps = await _chat_model(db, basis.model_id)
+                client, _, current = _bound_chat_model(db, model, provider, caps, session_id=media.session_id,
+                                                     turn_id=media.turn_id, owner=media.owner, file_ids=media.references)
+                if current != basis:
+                    raise HTTPException(409, 'LAB_MODEL_CHANGED')
+                request = request.override(model=client)
         exposed = [entry for entry in request.tools if getattr(entry, 'name', '') in allowed]
         request = request.override(tools=exposed, tool_choice=None)
         read_budget.prepare(request)
@@ -434,14 +442,19 @@ async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids, n
         content, evidence = await describe_assistant_media(body.text, body.file_ids, sources, capability=caps)
         if evidence and any(item['observation'] == 'unavailable' for item in evidence):
             raise HTTPException(422, 'Attachment unavailable')
-    streaming = caps.native_streaming
+    client, authorize, basis = _bound_chat_model(db, model, provider, caps, session_id=session_id, turn_id=turn_id,
+                                                 owner=owner, file_ids=file_ids, nested=nested)
+    return PreparedReply(client, content, caps, shortcut, reference_only, authorize, basis)
+
+
+def _bound_chat_model(db, model, provider, caps, *, session_id, turn_id, owner, file_ids, nested=None):
     profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
     authorize, basis = text_binding(db.access, session_id, model, provider, file_ids=file_ids,
                                     turn_id=turn_id, owner=owner, reply_caps=profile, nested=nested)
 
     client = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
-                                       configure=chat_parameters(caps, profile, streaming))
-    return PreparedReply(client, content, caps, shortcut, reference_only, authorize, basis)
+                                       configure=chat_parameters(caps, profile, caps.native_streaming))
+    return client, authorize, basis
 
 
 def inspection_tool(media, artifacts):
@@ -613,6 +626,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
         history = [message for message in history if message.sequence < prior.sequence]
         await db.commit()
     else:
+        progress['media_models'] = await media_bindings(db, choices)
         acquired = await db.execute(update(ExperimentSession).where(
             ExperimentSession.id == session_id, ExperimentSession.active_turn.is_(None)
         ).values(active_turn=body.request_id, chat_execution=execution, chat_lease_until=turn_recovery.lease_end()))
@@ -670,7 +684,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                 prompt += f'用户已指定使用 generate_{shortcut}。要求充分时执行，关键信息不清时向用户提问。'
             if reference_only:
                 prompt += '附件仅提供文件引用。可以把引用传给生成工具。若请求需要理解文件内容，请说明当前模型无法查看素材。'
-            middleware = [laboratory_tools(tools, media, read_budget, reference_only and not shortcut),
+            middleware = [laboratory_tools(tools, media, read_budget, reply.basis, reference_only and not shortcut),
                           observe_rejected_tool(media)]
             agent = build_chat_agent(reply.client, tools=tools, middleware=middleware,
                                      system_prompt=prompt, on_tool=media.report_tool,

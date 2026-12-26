@@ -124,7 +124,7 @@ class LaboratoryMediaTools:
                 ExperimentMessage.payload['turn_id'].as_string() == self.turn_id,
                 ExperimentMessage.payload['tool_call_id'].as_string() == call_id))
             if row is None:
-                await admit_task_tool(db, session, self)
+                await admit_task_tool(db, session, self, media_kind=None if source_file_id else modality.value)
                 args = GenerationCommand(
                     modality=modality, operation=GenerationOperation(request.operation_input.kind),
                     delivery=GenerationDelivery.async_polling,
