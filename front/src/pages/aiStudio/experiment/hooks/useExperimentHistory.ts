@@ -174,7 +174,7 @@ export function useExperimentHistory(
       eventCursorRef.current = cursor
       const items = response.data ?? []
       setEventCursor(cursor)
-      setActiveTurnIds(response.meta?.activeTurnIds ?? [])
+      setActiveTurnIds(response.meta?.activeTurnIds ?? undefined)
       const adopted = adoptedMessagesBySession.get(sessionId) ?? []
       // 刷新第一页时保留已分页读取的更早消息，避免读者失去当前位置。
       const preserveEarlier = items.length === pageSize && historyPageRef.current > 1
