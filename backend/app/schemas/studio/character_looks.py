@@ -76,10 +76,19 @@ class ProfileLook(PrepareLook):
     file_id: str = Field(min_length=1, max_length=64)
 
 
+class SupplementSource(BaseModel):
+    """按顺序对应参考列表开头的造型图，核对所选成员与原演员。"""
+
+    model_config = ConfigDict(extra="forbid")
+    image_id: str = Field(min_length=1, max_length=64)
+    actor_id: str | None = Field(min_length=1, max_length=64)
+
+
 class GenerateLook(AssetPromptOptions):
     """从已保存套别重新渲染并提交一个视角。"""
 
     request_id: UUID
+    supplement_sources: list[SupplementSource] = Field(default_factory=list, exclude_if=lambda items: not items)
     look_image_id: str | None = Field(None, min_length=1, max_length=64, description="局部修改所选的定妆照成员")
     actual_actor_id: str | None = Field(None, min_length=1, max_length=64)
     model_id: str = Field(min_length=1)
@@ -99,6 +108,7 @@ class LookGenerationRead(BaseModel):
     actual_actor: LookActorRead | None = None
     look_image_id: str | None = Field(None, min_length=1, max_length=64, description="局部修改所选的定妆照成员")
     references: list[AssetPromptReference]
+    supplement_sources: list[SupplementSource] = Field(default_factory=list)
     reference_names: dict[str, str] = Field(default_factory=dict)
     execution_prompt: str
     model_name: str

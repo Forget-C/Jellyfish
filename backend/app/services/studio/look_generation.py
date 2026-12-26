@@ -34,6 +34,7 @@ def _generation_inputs(row, access):
     audit = snapshot.get("asset_prompt_audit") or {}
     return LookGenerationRead(
         look_image_id=audit.get("look_image_id"), actual_actor=audit.get("actual_actor"), references=snapshot.get("asset_references") or [],
+        supplement_sources=(snapshot.get("asset_image_request") or {}).get("supplement_sources", []),
         reference_names=(snapshot.get("asset_image_request") or {}).get("reference_names", {}),
         execution_prompt=snapshot["execution_prompt"], model_name=snapshot["model_name"],
         file_id=row.file_id if row.delivery_status == "published" else None,
@@ -100,6 +101,28 @@ async def require_generation_look(db, character_id, look_id):
     return role, look
 
 
+async def _check_supplement(db, look, body):
+    """角色已锁定。成员移除后原文件仍可能存在，不能只校验文件可读。"""
+    if body.mode != "edit" and "actual_actor_id" not in body.model_fields_set:
+        actors = {(actor or {}).get("id") for actor in await db.scalars(
+            select(CharacterLookImage.actual_actor).where(CharacterLookImage.look_id == look.id))}
+        if None in actors or len(actors) > 1:
+            raise HTTPException(422, "请选择本次演员或明确留空")
+    if not body.supplement_sources:
+        return
+    ids = [source.image_id for source in body.supplement_sources]
+    refs = body.references or []
+    if body.mode == "edit" or len(ids) != len(set(ids)) or len(refs) < len(ids):
+        raise HTTPException(422, "请重新选择补图来源")
+    images = {row.id: row for row in await db.scalars(select(CharacterLookImage).where(
+        CharacterLookImage.look_id == look.id, CharacterLookImage.id.in_(ids)).with_for_update())}
+    for source, ref in zip(body.supplement_sources, refs):
+        image = images.get(source.image_id)
+        if (not image or ref.role != "design" or ref.source_kind or ref.file_id != image.file_id
+                or (image.actual_actor or {}).get("id") != source.actor_id):
+            raise HTTPException(409, "补图来源已变化，请重新核对")
+
+
 async def submit_look(db, character_id, look_id, body):
     """重试先找回原任务；新请求只从已保存角色和套别重新渲染。"""
     role, look = await require_generation_look(db, character_id, look_id)
@@ -116,6 +139,7 @@ async def submit_look(db, character_id, look_id, body):
         if existing.target_id != look.id or existing.input_snapshot["asset_image_request"]["digest"] != digest:
             raise HTTPException(409, "任务请求已变化，请重新核对")
         return TaskCreatedRead(task_id=existing.id, status=existing.status, reused=True)
+    await _check_supplement(db, look, body)
     resource = {key: getattr(role, key) for key in ("id", "name", "description", "style", "visual_style", "project_id")
                 if getattr(role, key) is not None}
     options = AssetPromptOptions.model_validate(body.model_dump(include=set(AssetPromptOptions.model_fields)))
@@ -140,7 +164,8 @@ async def submit_look(db, character_id, look_id, body):
             raise HTTPException(409, "参考来源对象不存在")
         names[f"{kind}:{source_id}"] = source.name
     accepted = await GenerationSubmitter(entity_gate=GenerationEntityGate()).submit_async(
-        db, command, receipt={"id": str(body.request_id), "digest": digest, "reference_names": names})
+        db, command, receipt={"id": str(body.request_id), "digest": digest, "reference_names": names,
+                              "supplement_sources": [item.model_dump() for item in body.supplement_sources]})
     return TaskCreatedRead(task_id=accepted.task_id, status=accepted.status)
 
 

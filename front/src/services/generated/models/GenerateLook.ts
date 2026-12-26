@@ -6,6 +6,7 @@ import type { AssetPromptReference } from './AssetPromptReference';
 import type { AssetViewAngle } from './AssetViewAngle';
 import type { ProjectStyle } from './ProjectStyle';
 import type { ProjectVisualStyle } from './ProjectVisualStyle';
+import type { SupplementSource } from './SupplementSource';
 /**
  * 从已保存套别重新渲染并提交一个视角。
  */
@@ -50,6 +51,7 @@ export type GenerateLook = {
      */
     additional_instruction?: string;
     request_id: string;
+    supplement_sources?: Array<SupplementSource>;
     /**
      * 局部修改所选的定妆照成员
      */
