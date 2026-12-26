@@ -123,7 +123,7 @@ class OpenAIResponses(OpenAIConnection):
                 await asyncio.sleep(min(0.5 * 2 ** min(attempt, 4), 8))
             try:
                 if receipt and body["stream"] and response.is_error:
-                    await receipt("failed")
+                    await receipt("rate_limited" if response.status_code == 429 else "failed")
                 response.raise_for_status()
                 yield response, receipt
             finally:

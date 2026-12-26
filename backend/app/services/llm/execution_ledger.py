@@ -178,6 +178,9 @@ def settle_request(state, ref, response, active, *, layers=None):
     state = {**state, "requests": deepcopy(state["requests"])}
     ledger = CallLedger(ExecutionBudget(layers or _LAYERS.validate_python(state["layers"])),
                         _CALLS.validate_python(state["calls"]))
+    record = ledger.calls.get(ref.call_id)
+    if not record or record.ref != ref or ref.call_id not in state["requests"]:
+        raise ProviderDataError("unmatched")
     reason = _finish_reason(response)
     if isinstance(response, str):
         result = record_call(ledger, ref, "failed" if response == "unavailable" else response)
@@ -185,7 +188,14 @@ def settle_request(state, ref, response, active, *, layers=None):
         usage = response_usage(response, state["requests"][ref.call_id])
         event = {"stop": "success", "refusal": "rejected", "content_filter": "rejected",
                  "tool_calls": "success", "rate_limited": "rate_limited"}.get(reason, "failed")
-        result = record_call(ledger, ref, event if active else "late", usage=usage)
+        if not active and record.status not in ("reserved", "unsent") and not record.pending:
+            # 已终结的原调用只允许补充实报，不能用迟到正文覆盖原结果或重新估算。
+            reason = state["requests"][ref.call_id]["finish_reason"]
+            usage = TokenUsage(usage.input, usage.output, usage.cached, usage.cost_micros)
+            event = record.status
+        elif not active:
+            event = "late"
+        result = record_call(ledger, ref, event, usage=usage)
     if result.reason in ("conflict", "unmatched"):
         raise ProviderDataError(result.reason)
     state["requests"][ref.call_id]["finish_reason"] = reason
