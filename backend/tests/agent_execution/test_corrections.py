@@ -22,7 +22,7 @@ def run(progress, name, correction=None, kind="model"):
     ref = CallRef(name, "assistant", kind)
     reserved = record_call(progress, ref, "reserve", correction=correction, approved=True)
     assert reserved.reason == "reserved"
-    return record_call(reserved.ledger, ref, "sent" if kind == "model" else "executed").ledger
+    return record_call(reserved.ledger, ref, "success" if kind == "model" else "executed").ledger
 
 
 @pytest.mark.parametrize("wrong", [False, True])
