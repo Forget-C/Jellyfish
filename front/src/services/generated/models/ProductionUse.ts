@@ -1,0 +1,10 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+export type ProductionUse = {
+    scene_id: string;
+    item_id?: (string | null);
+    participant_id?: (string | null);
+    manual_mode?: ('present' | 'voice' | 'hidden' | 'media' | 'memory' | 'imagined' | 'reflection' | null);
+};

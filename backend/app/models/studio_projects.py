@@ -327,3 +327,4 @@ class ShootingPlan(Base, TimestampMixin):
     revision: Mapped[int] = mapped_column(Integer)
     basis_version: Mapped[str] = mapped_column(String(64))
     structured_script: Mapped[dict] = mapped_column(JSON)
+    manual_objects: Mapped[list[dict] | None] = mapped_column(JSON)

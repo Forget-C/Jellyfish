@@ -22,6 +22,8 @@ from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
 from app.schemas.studio.shooting_plans import PlanSave, PlanSummary, PlanRead
 from app.services.chapters import shooting_plans
+from app.schemas.studio.production_objects import ProductionObject
+from app.services.chapters.production_objects import enumerate_objects
 from app.schemas.studio import chapter_sources
 from app.schemas.studio import chapter_updates
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
@@ -860,6 +862,17 @@ async def analyze_chapter_source(
     return created_response(await chapter_tasks.submit_analysis(db, chapter_id, body, clue_project=access.readable_project))
 
 
+@router.get("/{chapter_id}/production-objects", operation_id="preview_production_objects")
+async def preview_production_objects(
+    chapter_id: str, basis_version: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[ProductionObject]]:
+    """未建档时只预览当前正式稿，依据变化后须重新打开。"""
+    chapter = ChapterRead.model_validate(await require_chapter(db, chapter_id, "read"))
+    if chapter.basis_version != basis_version:
+        raise HTTPException(409, "正式章节已更新，请先核对差异")
+    return success_response(enumerate_objects(chapter.structured_script) if chapter.structured_script else [])
+
+
 @router.get("/{chapter_id}/shooting-plans", operation_id="list_shooting_plans")
 async def list_shooting_plans(
     chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
@@ -875,7 +888,7 @@ async def get_shooting_plan(
 ) -> ApiResponse[PlanRead]:
     """读取指定方案实际采用的正式剧本。"""
     chapter = await require_chapter(db, chapter_id, "read")
-    return success_response(PlanRead.model_validate(await shooting_plans.read(db, chapter.id, str(plan_id))))
+    return success_response(shooting_plans.detail(await shooting_plans.read(db, chapter.id, str(plan_id))))
 
 
 @router.put("/{chapter_id}/shooting-plans/{plan_id}", operation_id="save_shooting_plan")
@@ -885,4 +898,4 @@ async def save_shooting_plan(
     """同次创建始终使用相同的方案编号。"""
     chapter = await require_chapter(db, chapter_id, "update", lock=True)
     await require_chapter(db, chapter_id, "read")
-    return success_response(PlanRead.model_validate(await shooting_plans.save(db, chapter, str(plan_id), body)))
+    return success_response(shooting_plans.detail(await shooting_plans.save(db, chapter, str(plan_id), body)))

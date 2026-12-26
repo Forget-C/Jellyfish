@@ -1,3 +1,4 @@
+import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
 import { Alert, Button, Modal, Space } from 'antd'
 import { useEffect, useState } from 'react'
@@ -59,7 +60,7 @@ export function ShootingPreparation({ chapter, close, edit, initial, onSaved }: 
 }) {
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { plan, busy, changed, editor } = usePlanName(chapter.id, initial?.basis_version ?? chapter.basis_version, initial)
+  const { plan, busy, changed, addObject, editor } = usePlanName(chapter.id, initial?.basis_version ?? chapter.basis_version, initial)
   const leave = (next: () => void) => {
     if (busy || (changed && !window.confirm(t('方案名称尚未保存，放弃修改？')))) return
     if (plan) onSaved?.()
@@ -85,6 +86,8 @@ export function ShootingPreparation({ chapter, close, edit, initial, onSaved }: 
         : !ready ? t('剧本身份待确认') : basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')}
       description={ready ? t('可准备专业设计和文字分镜。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
     {ready && editor}
+    {ready && script && <ShootingObjects chapterId={chapter.id} basisVersion={chapter.basis_version}
+      script={script} plan={plan} busy={busy} add={addObject} />}
     {script && <>
       {missing ? <p>{t('请在故事理解中补齐全文身份，再主动更新剧本。')}</p>
         : script.source_text !== chapter.raw_text && <>

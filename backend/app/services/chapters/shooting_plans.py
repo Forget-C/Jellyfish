@@ -5,7 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.studio.projects import ChapterRead
-from app.schemas.studio.shooting_plans import PlanSave, PlanSummary
+from app.schemas.studio.shooting_plans import PlanRead, PlanSave, PlanSummary
+from app.services.chapters.production_objects import enumerate_objects
 
 
 async def summaries(db: AsyncSession, chapter_id: str) -> list[PlanSummary]:
@@ -30,9 +31,15 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
     if plan:
         if body.basis_version != plan.basis_version:
             raise HTTPException(409, "方案依据不一致")
-        if body.revision == 0 and plan.initial_name == body.name:
+        if body.add_object:
+            for row in plan.manual_objects or []:
+                if row["id"] == str(body.add_object.id):
+                    if row != body.add_object.model_dump(mode="json"):
+                        raise HTTPException(409, "制作对象编号已占用")
+                    return plan
+        if not body.add_object and body.revision == 0 and plan.initial_name == body.name:
             return plan
-        if body.revision + 1 == plan.revision and body.name == plan.name:
+        if not body.add_object and body.revision + 1 == plan.revision and body.name == plan.name:
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
@@ -47,6 +54,18 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
             raise HTTPException(409, "请先采用正式剧本并确认身份")
         plan = ShootingPlan(id=plan_id, chapter_id=chapter.id, name=body.name, initial_name=body.name,
                             basis_version=body.basis_version, revision=1, structured_script=script.model_dump(mode="json"))
+    if body.add_object:
+        if not any(s["id"] == body.add_object.scene_id for s in plan.structured_script["scenes"]):
+            raise HTTPException(422, "制作对象须属于本方案场次")
+        plan.manual_objects = [*(plan.manual_objects or []), body.add_object.model_dump(mode="json")]
+    if not body.revision:
         db.add(plan)
     await db.flush()
     return plan
+
+
+def detail(plan: ShootingPlan) -> PlanRead:
+    """按方案持有的剧本恢复直接列入和手动添加的制作对象。"""
+    result = PlanRead.model_validate(plan)
+    result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects)
+    return result

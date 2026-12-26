@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AdoptedScript } from './AdoptedScript';
+import type { ProductionObject } from './ProductionObject';
 export type PlanRead = {
     id: string;
     name: string;
@@ -10,4 +11,5 @@ export type PlanRead = {
     chapter_id: string;
     basis_version: string;
     structured_script: AdoptedScript;
+    production_objects?: Array<ProductionObject>;
 };

@@ -24,6 +24,7 @@ import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_lis
 import type { ApiResponse_list_DependentProposal__ } from '../models/ApiResponse_list_DependentProposal__';
 import type { ApiResponse_list_IdentityProposal__ } from '../models/ApiResponse_list_IdentityProposal__';
 import type { ApiResponse_list_PlanSummary__ } from '../models/ApiResponse_list_PlanSummary__';
+import type { ApiResponse_list_ProductionObject__ } from '../models/ApiResponse_list_ProductionObject__';
 import type { ApiResponse_list_ProjectDifference__ } from '../models/ApiResponse_list_ProjectDifference__';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
@@ -2628,6 +2629,33 @@ export class StudioChaptersService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Preview Production Objects
+     * 未建档时只预览当前正式稿，依据变化后须重新打开。
+     * @returns ApiResponse_list_ProductionObject__ Successful Response
+     * @throws ApiError
+     */
+    public static previewProductionObjects({
+        chapterId,
+        basisVersion,
+    }: {
+        chapterId: string,
+        basisVersion: string,
+    }): CancelablePromise<ApiResponse_list_ProductionObject__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/production-objects',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'basis_version': basisVersion,
+            },
             errors: {
                 422: `Validation Error`,
             },

@@ -2,7 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ManualObject } from './ManualObject';
 export type PlanSave = {
+    add_object?: (ManualObject | null);
     name: string;
     basis_version: string;
     /**

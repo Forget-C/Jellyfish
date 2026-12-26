@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+
+const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
+const raw = lines.join('\n')
+const identities = [{
+  unit: 1, excerpt: '青年林渡', name: '林渡', attributes: { kind: 'person' }, reason: '同一人跨时相见',
+  roles: [
+    { name: '青年', scope: '穿越时', reason: '来自过去', unit: 1, excerpt: lines[0] },
+    { name: '老年', scope: '迎接时', reason: '未来的自己', unit: 2, excerpt: lines[1], traits: ['手杖'] },
+  ],
+  role_questions: [{ unit: 3, excerpt: lines[2], reason: '转身者阶段不明' }],
+}, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 's08-objects-', port: 16815, apiPort: 17815,
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+})
+try {
+  const page = await device()
+  const { send } = storyboardRequests(page, api + "/test/runtime-controls")
+  const resources = () => Promise.all(['actor', 'character', 'scene', 'prop', 'costume'].map(kind =>
+    send(studio + '/entities/' + kind + '?project_id=canvas-project')))
+  const before = await resources()
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.goto(origin + '/projects/canvas-project?tab=chapters')
+  await button(/新建章节/).click()
+  await page.getByRole('radio', { name: '已有章节内容' }).check()
+  await page.getByRole('textbox', { name: '章节名称', exact: true }).fill('初判短章')
+  await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(raw)
+  await button('分析设置').click()
+  await button('仅全文身份').click({ timeout: 5000 })
+  await button('自动身份 2').waitFor({ timeout: 12000 })
+  const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
+  await button('创建并继续').click()
+  const response = await (await created).json()
+  assert.ok(response.data, JSON.stringify(response))
+  const chapter = response.data
+  const saved = await send(studio + '/chapters/' + chapter.id)
+  assert.equal(saved.understanding.identity_reading.identities[0].source, 'automatic')
+  const [lin] = saved.understanding.identity_reading.identities
+  const path = studio + '/chapters/' + chapter.id
+  const script = {
+    objects: [{ id: 'n', name: '护士', origin: 'manual' }],
+    scenes: [{
+      id: 's1', location: '诊室', participants: [
+        { id: 'p1', name: '小林', identity_id: lin.id, position: '门外' },
+        { id: 'p2', name: '护士长', object_id: 'n' },
+        { id: 'p4', name: '阿青', identity_id: saved.understanding.identity_reading.identities[1].id },
+        { id: 'p5', name: '值班护士', object_id: 'n', position: '窗边' },
+      ], items: [
+        { id: 'i1', kind: 'action', text: '眼镜跌碎', attributes: { objects: '眼镜' }, participant_ids: ['p1'] },
+        { id: 'i2', kind: 'dialogue', text: '等等', participant_ids: ['p1', 'p2', 'p4'],
+          participation: { p1: { modes: ['voice'], roles: ['speaker'] }, p2: { modes: ['present'] }, p4: { modes: ['mentioned'] } } },
+      ],
+    }, {
+      id: 's2', participants: [{ id: 'p3', name: '小护士', object_id: 'n' }],
+      items: [{ id: 'i3', kind: 'action', text: '进门', participant_ids: ['p3'] }],
+    }],
+  }
+  const adopted = await send(path, { structured_script: script }, 'PATCH')
+  const confirmed = await send(path, { confirm_script_identities: adopted.structured_script.identity_basis.assignments.map(row => row.key) }, 'PATCH')
+  assert.equal(confirmed.structured_script.identity_basis.status, 'confirmed')
+  const calls = async () => (await send(api + '/test/runtime-controls')).analysis_calls.length
+  const count = await calls()
+  const url = origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id
+  await page.goto(url)
+  await button('新建拍摄方案').click()
+  const objects = tab => tab.getByRole('region', { name: '制作对象', exact: true })
+  await objects(page).waitFor({ timeout: 4000 })
+  await objects(page).getByText('诊室', { exact: true }).waitFor()
+  assert.deepEqual(await send(path + '/shooting-plans'), [])
+  const content = await objects(page).innerText()
+  for (const value of ['诊室', '眼镜', '门外', '窗边', '仅出声', '护士长', '小护士', '剧本新增']) assert.ok(content.includes(value), content)
+  assert.ok(!content.includes('阿青'))
+  await page.getByRole('textbox', { name: '制作对象名称' }).fill('录音机')
+  await page.getByRole('combobox', { name: '适用场次' }).selectOption('s2')
+  const createdPlan = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/shooting-plans/'))
+  await button('添加制作对象').click()
+  await objects(page).getByText('录音机', { exact: true }).waitFor()
+  const [plan] = await send(path + '/shooting-plans')
+  const detail = await send(path + '/shooting-plans/' + plan.id)
+  assert.equal(detail.production_objects.length, 5)
+  assert.deepEqual(detail.production_objects.find(o => o.name === '护士').uses.map(u => u.scene_id), ['s1', 's1', 's2'])
+  assert.deepEqual(detail.production_objects.find(o => o.name === '林渡').uses.map(u => u.item_id), ['i1', 'i2'])
+  const body = (await createdPlan).postDataJSON()
+  const target = path + '/shooting-plans/' + plan.id
+  assert.deepEqual(await send(target, body, 'PUT'), detail)
+  for (const patch of [{ scene_id: 'foreign' }, { name: '  ' }, { mode: 'mentioned' }]) {
+    const add_object = { ...body.add_object, id: crypto.randomUUID(), ...patch }
+    const result = await page.request.put(target, { data: { ...body, revision: plan.revision, add_object } })
+    assert.equal(result.status(), 422)
+  }
+  assert.deepEqual(await send(target), detail)
+  const next = await device({ viewport: { width: 375, height: 768 } })
+  await next.goto(url)
+  await next.getByRole('button', { name: plan.name, exact: true }).click()
+  await objects(next).getByText('录音机', { exact: true }).waitFor()
+  assert.match(await objects(next).innerText(), /录音机[\s\S]*手动添加\s*第 2 场 · 在场/)
+  assert.deepEqual(await resources(), before)
+  assert.equal(await calls(), count)
+  assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
+  console.log(plan.id, await objects(next).innerText())
+} finally { await cleanup() }
