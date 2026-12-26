@@ -659,7 +659,20 @@ async def deliver_analysis(db, task, result):
         if scoped:
             result['not_applied_reason'] = '原文分析依据已变化，请核对后重新提交'
         return
+    from app.services.chapters.source_execution import chapter_entry, source_admission
+
+    # 首交查证在任务与章节都已锁定时复核原主体和冻结依据。回执随终态提交。
+    before = None
+    if chapter_entry(task):
+        from app.services.studio.project_access import allows_chapter
+
+        source_admission(task, db.access.principal)
+        if not await allows_chapter(db, chapter, 'execute') or not await allows_chapter(db, chapter, 'update'):
+            raise HTTPException(403, '无权采用本章分析结果')
+        before = ChapterRead.model_validate(chapter).basis_version
     _apply_analysis(chapter, task, result, spans, scoped)
+    if before and result.get('applied'):
+        result['adoption'] = dict(before=before, after=ChapterRead.model_validate(chapter).basis_version)
 
 
 def _apply_analysis(chapter, task, result, spans, scoped):

@@ -147,6 +147,19 @@ async def resume_without_project():
     await TaskWorker(policy=Withdrawn()).run()
 
 
+async def without_chapter_edit():
+    """允许执行任务和提交候选，禁止更改正式章。"""
+    from app.core.permissions import SingleUserPermissionPolicy
+
+    class Restricted(SingleUserPermissionPolicy):
+        async def allows(self, principal, action, resource):
+            if resource.kind == 'chapter' and action == 'update':
+                return False
+            return await super().allows(principal, action, resource)
+
+    await TaskWorker(policy=Restricted()).run()
+
+
 async def withdraw_later():
     """撤去后一章资格，其他项目资料仍用原单用户策略。"""
     from app.core.permissions import SingleUserPermissionPolicy
@@ -175,6 +188,9 @@ if __name__ == '__main__':
         from tests.agent_validation.simplification_takeover import reclaim
         asyncio.run(reclaim())
         sys.exit(0)
+    if sys.argv[1] == 'without-chapter-edit':
+        asyncio.run(without_chapter_edit())
+        sys.exit(0)
     if sys.argv[1] == 'withdraw-later':
         asyncio.run(withdraw_later())
         sys.exit(0)
@@ -196,6 +212,30 @@ if __name__ == '__main__':
                 os._exit(81)
 
         sys.setprofile(stop_before_validation)
+    elif sys.argv[1] == 'verified-2':
+        from app.services.chapters.analysis import deliver_analysis
+
+        def stop_before_adoption(frame, event, _value):
+            if event == 'call' and frame.f_code is deliver_analysis.__code__:
+                os._exit(81)
+
+        sys.setprofile(stop_before_adoption)
+    elif sys.argv[1] in ('applied-2', 'chapter-committed'):
+        from sqlalchemy import event
+        from sqlalchemy.orm import Session
+        from app.models.studio import Chapter
+
+        @event.listens_for(Session, 'after_flush')
+        def chapter_flushed(session, _context):
+            if any(isinstance(row, Chapter) and row.understanding for row in session.dirty):
+                if sys.argv[1] == 'applied-2':
+                    os._exit(81)
+                session.info['chapter_written'] = True
+
+        @event.listens_for(Session, 'after_commit')
+        def chapter_committed(session):
+            if session.info.get('chapter_written'):
+                os._exit(82)
     elif sys.argv[1] == 'adopted':
         sys.setprofile(exit_after_job)
     elif sys.argv[1].startswith('staged'):

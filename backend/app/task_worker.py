@@ -972,7 +972,12 @@ class TaskWorker:
                 from app.services.chapters.analysis import deliver_analysis
 
                 async def deliver(db, current):
-                    await deliver_analysis(db, current, result)
+                    try:
+                        await deliver_analysis(db, current, result)
+                    except HTTPException as error:
+                        if error.status_code == 403 and chapter_entry(current):
+                            raise DispatchDenied(message="无权采用本章分析结果") from error
+                        raise
 
             elif task.kind == "directing_review_revision":
                 async def deliver(db, current):
