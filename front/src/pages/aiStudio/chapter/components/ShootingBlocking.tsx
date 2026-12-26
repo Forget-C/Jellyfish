@@ -1,3 +1,4 @@
+import { useDesignFocus } from './designFocus'
 import { Button, Input, Space } from 'antd'
 import { useState } from 'react'
 import { usePlanSuggestion } from './usePlanSuggestion'
@@ -119,7 +120,8 @@ export function ShootingBlocking({ scenes, order, plan, busy: saving, adopt, rep
     && !(draft.outcome === 'caught' && passageMissing)
     && (draft.outcome === 'none' || draft.moves.filter(m => m.contact?.trim()).length >= 2)
   const waiting = t('通道待核实，暂停此段移动')
-  return <section aria-label={t('走位与交接')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
+  const focus = useDesignFocus('blocking', choose, busy)
+  return <section ref={focus} tabIndex={-1} aria-label={t('走位与交接')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>
       <strong>{t('走位与交接')}</strong>
       {!target && <Button disabled={busy || !available.length} onClick={() => choose(available[0].id)}>{t('编辑走位与交接')}</Button>}

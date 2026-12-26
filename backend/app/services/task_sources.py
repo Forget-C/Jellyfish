@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from app.models.experiment_sessions import ExperimentSession
 from app.models.directing import Sequence, DirectingRevision, StoryboardDraft
 from app.models.task import Task
+from app.models.studio_projects import ShootingPlan
 from app.models.studio import Actor, Character, Scene, Prop, Costume, Chapter, Project
 from app.schemas.task import TaskSourceRead
 
@@ -75,6 +76,19 @@ async def resolve_task_sources(db, rows) -> dict[str, TaskSourceRead]:
             for row in await db.execute(query):
                 result[row.id] = TaskSourceRead(kind="chapter_draft", id=row.target_id,
                     title=f"新建稿 · {row.target_id[-6:]}", project_id=row.project_id)
+            continue
+        if kind == "shooting_direction":
+            meta = Task.input_snapshot["task_public_metadata"]
+            query = select(Task.id, ShootingPlan.id.label("plan_id"), ShootingPlan.name,
+                           Chapter.id.label("chapter_id"), Chapter.project_id).select_from(Task).join(
+                ShootingPlan, (ShootingPlan.id == Task.target_id)
+                & (ShootingPlan.chapter_id == meta["chapter_id"].as_string())).join(
+                Chapter, Chapter.id == ShootingPlan.chapter_id).where(
+                    Task.id.in_(identities), Chapter.project_id == Task.project_id,
+                    Task.target_removed.is_(False), Task.target_id == meta["plan_id"].as_string())
+            for row in await db.execute(query):
+                result[row.id] = TaskSourceRead(kind=kind, id=row.plan_id, title=row.name,
+                    project_id=row.project_id, chapter_id=row.chapter_id)
             continue
         if kind in ('storyboard_draft', 'storyboard_division', 'storyboard_objects'):
             metadata = Task.input_snapshot['task_public_metadata']

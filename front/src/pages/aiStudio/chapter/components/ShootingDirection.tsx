@@ -1,3 +1,4 @@
+import { useDesignFocus } from './designFocus'
 import { sceneDesigns } from './ShootingImpact'
 import { usePlanSuggestion } from './usePlanSuggestion'
 import type { DirectionEntry, DirectionInput, Sharing } from './planDraft'
@@ -201,7 +202,8 @@ export function ShootingDirection({ draftKey, scenes, requirements, order, value
   }))
   const review = limits.length ? JSON.stringify([revision, target, common, extra, draft, limits]) : ''
   const needsReview = !!review && reviewed !== review
-  return <section aria-label={t('导演决定')} style={{ marginBlock: 16 }}>
+  const focus = useDesignFocus('direction', id => { choose(id); edit(true) }, busy || running)
+  return <section ref={focus} tabIndex={-1} aria-label={t('导演决定')} style={{ marginBlock: 16 }}>
     <Space wrap>
       <strong>{t('导演决定')}</strong>
       {!editing && <Button disabled={busy} onClick={() => { choose('', []); edit(true) }}>{t('编辑导演决定')}</Button>}

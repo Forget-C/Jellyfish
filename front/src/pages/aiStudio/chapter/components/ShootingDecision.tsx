@@ -1,3 +1,4 @@
+import { useDesignFocus } from './designFocus'
 import { CueSummary } from './ShootingCues'
 import { Button, Checkbox, Input, Space } from 'antd'
 import { useState } from 'react'
@@ -113,7 +114,8 @@ export function ShootingDecision({ editing, scenes, order, plan, busy: saving, a
       reportRisk(false)
     }
   }
-  return <section aria-label={t(editing ? '剪辑覆盖与切换' : '声音与留白')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
+  const focus = useDesignFocus(kind, choose, busy)
+  return <section ref={focus} tabIndex={-1} aria-label={t(editing ? '剪辑覆盖与切换' : '声音与留白')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>
       <strong>{t(editing ? '剪辑覆盖与切换' : '声音与留白')}</strong>
       {!target && <Button disabled={busy || !available.length} onClick={() => choose(available[0].id)}>{t(editing ? '编辑剪辑覆盖与切换' : '编辑声音与留白')}</Button>}

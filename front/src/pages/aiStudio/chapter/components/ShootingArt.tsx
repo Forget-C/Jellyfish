@@ -1,3 +1,4 @@
+import { useDesignFocus } from './designFocus'
 import { CueSummary } from './ShootingCues'
 import { TextComparison } from '../../../../components/TextComparison'
 import { usePlanSuggestion } from './usePlanSuggestion'
@@ -161,8 +162,9 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
     }
   }
   const heading = acting ? t('人物表演') : camera ? t('摄影方向') : t('美术与环境')
+  const focus = useDesignFocus(acting ? 'performance' : camera ? 'camera' : 'art', choose, busy)
   if (acting && !targets.length) return null
-  return <section aria-label={heading} style={{ marginBlock: 16 }}>
+  return <section ref={focus} tabIndex={-1} aria-label={heading} style={{ marginBlock: 16 }}>
     <Space wrap>
       <strong>{heading}</strong>
       {!target && <Button disabled={busy || !first} onClick={() => first && choose(first.id)}>{acting ? t('编辑人物表演') : camera ? t('编辑摄影方向') : t('编辑美术与环境')}</Button>}
