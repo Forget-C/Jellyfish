@@ -382,7 +382,11 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
     } catch { setError(t('暂时无法恢复本机草稿，请重新打开核实')) }
     finally { setSaving(false) }
   }
-  const canDerive = !!derivation?.name.trim() && !!(derivation.images.length || derivation.remake_actor_id) && !selectionDisabled
+  // 冲突后保留可见成员的原选择，直到用户明确撤选或重新确认变化。
+  const changedImages = derivation && conflict ? derivation.images.filter(choice =>
+    conflict.images.some(image => image.id === choice.image_id &&
+      (image.file_id !== choice.file_id || image.actual_actor?.id !== choice.actor_id))) : []
+  const canDerive = !changedImages.length && !!derivation?.name.trim() && !!(derivation.images.length || derivation.remake_actor_id) && !selectionDisabled
   const editingPurpose = borrow?.choice && borrow.choice.image_id === borrow.replacing?.image_id
   const dirty = derivation ? !!(derivation.target_character_id || derivation.name || derivation.images.length || derivation.references?.length || notes.some(([key]) => derivation[key]))
     : borrow ? !!((borrow.choice && !editingPurpose) || borrow.purpose.trim() !== (borrow.replacing?.purpose ?? '')) : preparation ? !!preparation.name.trim() : upload ? uploadDirty : Object.keys(requestBody).length > 0
@@ -525,10 +529,9 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
           const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId })
           const latest = data?.find(row => row.id === selected.id)
           if (latest) {
-            // 只保留仍与原件及人选一致的选择，按新回执重新绑定参考复选框。
+            // 仅移除已不可见的成员，按新回执重新绑定参考复选框。
             const { tasks: _tasks, derived_from: _origin, ...expected_source } = latest
-            const images = derivation.images.filter(choice => latest.images.some(image =>
-              image.id === choice.image_id && image.file_id === choice.file_id && image.actual_actor?.id === choice.actor_id))
+            const images = derivation.images.filter(choice => latest.images.some(image => image.id === choice.image_id))
             const references = (derivation.references ?? []).flatMap(ref =>
               latest.references?.find(item => JSON.stringify(item) === JSON.stringify(ref)) ?? [])
             setPending(undefined)
@@ -735,7 +738,8 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
       {open && projectId && !editor &&
         <BorrowedImages key={characterId} characterId={characterId} disabled={saving || selectionDisabled} setSaving={setSaving}
           onEdit={value => { setError(''); setBorrow(value) }} />}
-      {derivation && selected ? <DeriveLookForm projectId={projectId} characterName={characterName} source={conflict ?? selected} value={derivation} onChange={setDerivation} disabled={saving} />
+      {derivation && selected ? <DeriveLookForm projectId={projectId} characterName={characterName} source={conflict ?? selected} value={derivation}
+          changedImages={changedImages} onChange={setDerivation} disabled={saving} />
         : borrow && projectId ? <BorrowPicker projectId={projectId} characterId={characterId}
         draft={borrow} onChange={setBorrow} disabled={saving} /> : preparation ? <label>{t('新套名称')}<Input autoFocus disabled={saving} maxLength={255}
         value={preparation.name} onChange={e => setPreparation({ ...preparation, name: e.target.value })} /></label>

@@ -13,11 +13,12 @@ export const notes = [
 ] as const
 
 /** 逐项确认。演员只跟随对应图片，取消该图同时清除演员选择。 */
-export function DeriveLookForm({ projectId, characterName, source, value, onChange, disabled }: {
+export function DeriveLookForm({ projectId, characterName, source, value, changedImages, onChange, disabled }: {
   projectId?: string
   characterName?: string
   source: CharacterLookRead
   value: DeriveLook
+  changedImages: DeriveLook['images']
   onChange: (next: DeriveLook) => void
   disabled: boolean
 }) {
@@ -54,6 +55,7 @@ export function DeriveLookForm({ projectId, characterName, source, value, onChan
         {image.is_primary && <Tag>{t('主图')}</Tag>}
         {image.is_view_default && <Tag>{t('视角默认')}</Tag>}
         <Tag>{image.actual_actor ? t('实际演员 · {{name}}', { name: image.actual_actor.name }) : t('实际演员未记录')}</Tag>
+        {choice && changedImages.includes(choice) && <Tag color="warning">{t('图片或实际演员已变化，请取消选择或重新勾选。')}</Tag>}
       </div>
     })}
     </>}
