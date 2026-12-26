@@ -117,9 +117,29 @@ try {
   await page.getByRole('textbox', { name: '本次位置' }).fill('窗下')
   await page.getByRole('textbox', { name: '本次状态' }).fill('淋湿')
   await page.getByRole('checkbox', { name: '单独制作这个参与者' }).check()
+  const held = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route('**/shooting-plans/*', async route => {
+    if (route.request().method() !== 'PUT') return route.continue()
+    const response = await route.fetch()
+    held.resolve()
+    await release.promise
+    await route.fulfill({ response })
+  })
   const update = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/shooting-plans/'))
   await button('保存参与安排').click()
+  await held.promise
+  const state = page.getByRole('textbox', { name: '本次状态' })
+  try { await state.fill('半干', { timeout: 3000 }) }
+  finally { release.resolve() }
   await objects(page).getByText(/窗下.*淋湿/).waitFor()
+  assert.equal(await state.inputValue(), '半干')
+  await page.unroute('**/shooting-plans/*')
+  await page.reload()
+  await button(plan.name).click()
+  assert.equal(await state.inputValue({ timeout: 3000 }), '半干')
+  page.once('dialog', prompt => prompt.accept())
+  await objects(page).getByRole('button', { name: /^取\s*消$/ }).click()
   const result = await send(target)
   assert.deepEqual(result.structured_script, detail.structured_script)
   const people = result.production_objects.filter(o => o.source_id === lin.id)
@@ -144,8 +164,8 @@ try {
     await page.getByRole('checkbox', { name, exact: true }).check({ timeout: 3000 })
   }
   await button('保存参与安排').click()
+  await state.waitFor({ state: 'hidden' })
   await objects(page).getByText(/小林.*在场.*未露脸.*想象.*转身/).waitFor()
-  await button('保存参与安排').waitFor({ state: 'hidden' })
   const media = await send(target)
   assert.deepEqual(media.production_objects.find(o => o.source_id === 'photo').uses.map(u => u.item_id), ['photo1'])
   assert.ok(!media.production_objects.some(o => o.source_id === 'phone'))
@@ -181,6 +201,9 @@ try {
   for (const [name, value] of Object.entries(relations)) {
     await page.getByRole('textbox', { name, exact: true }).fill(value, { timeout: 3000 })
   }
+  await page.reload()
+  await button(plan.name).click()
+  assert.equal(await page.getByRole('textbox', { name: '转交者', exact: true }).inputValue({ timeout: 3000 }), '林渡')
   const propRequest = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/shooting-plans/'))
   await button('保存用途').click()
   await objects(page).getByText(/造型组成.*道具/).waitFor({ timeout: 4000 })

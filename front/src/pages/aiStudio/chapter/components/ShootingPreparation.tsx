@@ -1,3 +1,4 @@
+import { useLossWarning, usePlanDraft, type DirectionInput } from './planDraft'
 import type { AutomaticReading } from './ReferenceReader'
 import { ShootingDirection } from './ShootingDirection'
 import { ShootingObjects } from './ShootingObjects'
@@ -86,8 +87,8 @@ export function ShootingPreparation(props: PreparationProps) {
 function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { plan, busy, changed, startDirection, adopt, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
-    usePlanName(chapter.id, chapter.project_id, initial?.basis_version ?? chapter.basis_version, initial, script?.scenes, project)
+  const { key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, adopt, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
+    usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const [work, setWork] = useState<string[]>([])
   const [delivery, setDelivery] = useState<string[]>([])
@@ -96,9 +97,16 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
     setDelivery(ids => ids.filter(id => order.includes(id)))
     setShootingOrder(order)
   }
-  const [editingDirection, setEditingDirection] = useState(false)
+  const direction = usePlanDraft<DirectionInput>(key && key + 'direction', input =>
+    typeof input?.target === 'string' && typeof input.text === 'string' &&
+    (input.candidate === undefined || Number.isInteger(input.candidate)))
+  const [editingDirection, setEditingDirection] = useState(!!direction.restored)
+  const [directionDirty, setDirectionDirty] = useState(!!direction.restored)
+  const [objectRisk, setObjectRisk] = useState(false)
+  const risk = objectRisk || settingsRisk || (directionDirty && (!plan || direction.failed))
+  useLossWarning(risk)
   const leave = (next: () => void) => {
-    if (busy || ((changed || editingDirection) && !window.confirm(t('方案尚未保存，放弃修改？')))) return
+    if (busy || (risk && !window.confirm(t('方案尚未保存，放弃修改？')))) return
     if (plan) onSaved?.()
     next()
   }
@@ -153,9 +161,12 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
     </ShootingScope>}
     {ready && script && <ShootingDirection scenes={script.scenes} order={shootingOrder} value={plan?.direction}
       start={startDirection} revision={plan?.revision} changed={changed} pending={waits}
-      busy={busy} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
-    {ready && script && <ShootingObjects chapterId={chapter.id} basisVersion={chapter.basis_version}
-      script={script} plan={plan} busy={busy} add={addObject} arrange={arrange} saveDesign={saveDesign} />}
+      restored={direction.restored} recoverable={!!plan && !direction.failed}
+      remember={input => { setDirectionDirty(!!input); direction.persist(input) }}
+      busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
+    {ready && script && <ShootingObjects draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
+      chapterId={chapter.id} basisVersion={chapter.basis_version}
+      script={script} plan={plan} busy={busy || reviewing} add={addObject} arrange={arrange} saveDesign={saveDesign} />}
     {script && <>
       {missing ? <p>{t('请在故事理解中补齐全文身份，再主动更新剧本。')}</p>
         : script.source_text !== chapter.raw_text && <>

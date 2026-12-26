@@ -48,7 +48,8 @@ async def _check_project(db: TenantAsyncSession, chapter: Chapter, expected: Pla
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    if sum(bool(value) for value in (body.direction, body.add_object, body.arrangement, body.object_design)) > 1:
+    actions = (body.direction, body.add_object, body.arrangement, body.object_design)
+    if sum(bool(value) for value in actions) > 1:
         raise HTTPException(422, "请分别保存导演决定、制作对象、参与安排与用途")
     if body.expected_project_requirements is not None:
         if not body.revision or body.requirements is None:
@@ -75,7 +76,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                     if row != body.add_object.model_dump(mode="json"):
                         raise HTTPException(409, "制作对象编号已占用")
                     return plan
-        if not design and not body.arrangement and not body.add_object and direction is None and body.revision == 0 and plan.initial_name == body.name:
+        if not any(actions) and body.revision == 0 and plan.initial_name == body.name:
             return plan
         same_order = body.shooting_order is None or body.shooting_order == plan.shooting_order
         same_requirements = body.requirements is None or body.requirements.model_dump() == plan.requirements

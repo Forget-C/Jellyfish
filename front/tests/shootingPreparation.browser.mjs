@@ -3,16 +3,17 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const recovery = process.argv.includes('--recovery')
 const directing = process.argv.includes('--direction')
 const timing = process.argv.includes('--timing')
-for (const failure of directing || timing ? [false] : [true, false]) {
+for (const failure of directing || recovery || timing ? [false] : [true, false]) {
   const env = failure
     ? { CANVAS_BROWSER_ANALYSIS_TIMEOUT: '1', CANVAS_BROWSER_ANALYSIS: '{}' }
     : { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: timing ? 16910 : directing ? 16926 : 16807, apiPort: timing ? 17910 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: recovery ? 16912 : timing ? 16910 : directing ? 16926 : 16807, apiPort: recovery ? 17912 : timing ? 17910 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -42,7 +43,7 @@ for (const failure of directing || timing ? [false] : [true, false]) {
     await page.getByRole('textbox', { name: '全章明确要求' }).fill('不可露出窗外。')
     await click('添加动作')
     await page.getByRole('textbox', { name: '动作', exact: true }).fill('灯灭。')
-    if (!failure) {
+    if (!failure && !recovery) {
       if (timing) {
         await page.getByText('动作详情', { exact: true }).click()
         await page.getByRole('textbox', { name: '原稿时长' }).fill('6秒')
@@ -196,6 +197,125 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   await button(page, '保存方案').click()
   await saved(page)
   assert.deepEqual((await send(plans)).map(p => p.name).sort(), [initial, '夜色版'].sort())
+  if (recovery) {
+    const statement = '让观众与角色同时发现真相。'
+    await button(page, '返回画布列表').click()
+    await button(page, '夜色版').click()
+    const edit = () => button(page, '编辑导演决定').click()
+    const text = value(page, '决定内容')
+    await edit()
+    await text.fill(statement)
+    await button(page, '保存并采用').click()
+    await page.getByText(statement, { exact: true }).waitFor()
+    await edit()
+    await text.fill('只保留室内声')
+    await page.reload()
+    await button(page, '夜色版').click()
+    assert.equal(await text.inputValue({ timeout: 3000 }), '只保留室内声')
+    await page.getByText(statement, { exact: true }).waitFor()
+    assert.equal((await send(detail)).direction.statement, statement)
+    const close = () => button(page, '返回画布列表').click()
+    const reopen = () => button(page, '夜色版').click()
+    const object = value(page, '制作对象名称')
+    await object.fill('未添加的门铃')
+    await close()
+    await button(page, initial).click()
+    assert.equal(await object.inputValue(), '')
+    assert.equal(await text.count(), 0)
+    await close()
+    await reopen()
+    assert.equal(await object.inputValue({ timeout: 3000 }), '未添加的门铃')
+    assert.equal(await text.inputValue(), '只保留室内声')
+    const session = await device({ viewport: { width: 375, height: 812 } })
+    await session.goto(listUrl)
+    await button(session, '夜色版').click()
+    await session.getByText(statement, { exact: true }).waitFor()
+    assert.equal(await value(session, '决定内容').count(), 0)
+    assert.equal(await value(session, '制作对象名称').inputValue(), '')
+    await close()
+    await send(api + '/test/runtime-controls', { subject: ['default', 'reader'] })
+    await page.reload()
+    await reopen()
+    await page.getByText(statement, { exact: true }).waitFor()
+    assert.equal(await text.count(), 0)
+    assert.equal(await object.inputValue(), '')
+    await send(api + '/test/runtime-controls', { subject: ['default', 'admin'] })
+    await page.reload()
+    await reopen()
+    assert.equal(await text.inputValue(), '只保留室内声')
+    await object.fill('')
+    const held = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    await page.route('**/shooting-plans/*', async route => {
+      if (route.request().method() !== 'PUT') return route.continue()
+      const response = await route.fetch()
+      held.resolve()
+      await release.promise
+      await route.fulfill({ response })
+    })
+    await button(page, '保存并采用').click()
+    await held.promise
+    try { await text.fill('保存中续写', { timeout: 3000 }) }
+    finally { release.resolve() }
+    await page.getByText('只保留室内声', { exact: true }).waitFor({ timeout: 4000 })
+    assert.equal(await text.inputValue(), '保存中续写')
+    assert.equal((await send(detail)).direction.statement, '只保留室内声')
+    await page.unroute('**/shooting-plans/*')
+    await text.fill(statement)
+    await button(page, '保存并采用').click()
+    await page.getByText(statement, { exact: true }).waitFor()
+    const sound = value(page, '声音要求')
+    await page.route('**/shooting-plans/*', route =>
+      route.request().method() === 'PUT' ? route.abort() : route.continue())
+    await sound.fill('试写的雨声')
+    await page.getByRole('alert').filter({ hasText: /失败|请求|网络|Failed|fetch|abort/i }).waitFor({ timeout: 4500 })
+    assert.equal((await send(detail)).requirements.sound_requirements, '')
+    await page.unroute('**/shooting-plans/*')
+    await close()
+    await reopen()
+    assert.equal(await sound.inputValue({ timeout: 3000 }), '试写的雨声')
+    await page.getByText('本机暂存，核对后保存').waitFor({ timeout: 3000 })
+    await button(page, '保存方案').click()
+    await saved(page)
+    assert.equal((await send(detail)).requirements.sound_requirements, '试写的雨声')
+    const current = await send(detail)
+    const latest = await send(detail, { name: current.name, basis_version: current.basis_version, revision: current.revision,
+      requirements: { ...current.requirements, sound_requirements: '另处已保存的风声' } }, 'PUT')
+    const conflict = page.waitForResponse(response => response.request().method() === 'PUT' && response.status() === 409)
+    await sound.fill('旧窗口草稿')
+    await conflict
+    await close()
+    await reopen()
+    assert.equal(await sound.inputValue(), '另处已保存的风声')
+    await page.getByText('方案已在别处更新，展开复制旧输入').click({ timeout: 3000 })
+    await page.getByText('声音要求 · 旧窗口草稿', { exact: true }).waitFor()
+    page.once('dialog', prompt => prompt.accept())
+    await button(page, '放弃旧输入').click()
+    await page.getByRole('checkbox', { name: '本次工作第 1 场' }).check()
+    await close()
+    await reopen()
+    await field(page).waitFor()
+    assert.deepEqual(await send(detail), latest)
+    await edit()
+    await page.evaluate(() => {
+      Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError') }
+    })
+    await text.fill('无法恢复的文字')
+    await page.getByText(/导演决定无法恢复/).waitFor({ timeout: 3000 })
+    page.once('dialog', prompt => prompt.dismiss())
+    await close()
+    assert.equal(await text.inputValue(), '无法恢复的文字')
+
+    page.once('dialog', prompt => prompt.accept())
+    await button(page, '取消编辑').click()
+    await close()
+    const controls = await send(api + '/test/runtime-controls')
+    assert.deepEqual(controls.media_calls, [])
+    assert.equal(controls.direction_calls?.length ?? 0, 0)
+    assert.deepEqual(await tasks(), originalTasks)
+    console.log('recovery', first.id, (await send(detail)).revision)
+    return
+  }
   await field(page).fill('夜色版')
   await saved(page)
   await send(project, { creative_direction: '新方向' }, 'PATCH')
@@ -284,6 +404,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   await text.fill('不应保存的修改')
   await field(fresh).fill('保留原决定')
   await saved(fresh)
+  fresh.once('dialog', prompt => prompt.accept())
   await button(fresh, '取消编辑').click()
   await button(fresh, '返回画布列表').click()
   await page.goto(listUrl)
