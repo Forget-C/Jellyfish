@@ -35,6 +35,19 @@ type Props = {
   render: (parts: { history: ReactNode; composer: ReactNode; hasMessages: boolean; resetConversation?: () => void; overlays?: ReactNode }) => ReactNode
 }
 
+function AnalysisTaskCancel({requested, onCancel}: {requested: boolean; onCancel: () => Promise<boolean>}) {
+  const uiText = useUiText()
+  const [pending, setPending] = useState(false)
+  async function cancel() {
+    setPending(true)
+    try { await onCancel() }
+    finally { setPending(false) }
+  }
+  return <Button type="text" size="small" disabled={pending || requested} onClick={() => void cancel()}>
+    {uiText(requested ? '正在取消' : '取消任务')}
+  </Button>
+}
+
 function ChatModelChoice({kind, value, disabled, onChange, footer}: {
   kind: ModelKind; value?: string | null; disabled: boolean; onChange: (id: string) => void; footer?: ReactNode
 }) {
@@ -330,30 +343,33 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
       const { data } = await FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({
         taskId, requestBody: { reason: 'user_cancelled' },
       })
-      return Boolean(data)
+      if (data?.task_id !== taskId) return false
+      await lifecycle.refresh()
+      return data.cancel_requested || data.status === 'cancelled'
     } catch (error) { report(error); return false }
   }
   const renderMessage = (row: ExperimentMessageRead, hasLead: boolean) => {
     const receipt = row.media_receipt
     if (row.task_id && row.role === 'task') {
+      const reason = receipt?.error || row.payload?.error
+      const error = (receipt?.status ?? row.status) === 'cancelled' && reason === 'user_cancelled' ? undefined : reason
       if (row.payload?.modality === 'analysis') {
         const active = row.status === 'queued' || row.status === 'running'
         const { simplified_script_text: text, simplification_summary: summary } = row.payload.result ?? {}
         const taskId = row.task_id
         return <div className="experiment-media-task">
           <ExperimentTaskStatus status={row.status ?? undefined} progress={row.payload.progress} />
-          {active && <Button type="text" size="small" disabled={Boolean(row.payload.cancel_requested)} onClick={() => void cancelTask(taskId)}>
-            {uiText(row.payload.cancel_requested ? '正在取消' : '取消任务')}
-          </Button>}
+          {active && <AnalysisTaskCancel key={taskId} requested={Boolean(row.payload.cancel_requested)}
+            onCancel={() => cancelTask(taskId)} />}
           {row.status === 'succeeded' && typeof text === 'string' && <p style={{whiteSpace: 'pre-wrap'}}>{text}</p>}
           {row.status === 'succeeded' && typeof summary === 'string' && <p>{summary}</p>}
-          {typeof row.payload.error === 'string' && <p className="experiment-result-error">{row.payload.error}</p>}
+          {typeof error === 'string' && <p className="experiment-result-error">{error}</p>}
         </div>
       }
       const kind = mediaKind(row)
       const urls = receipt?.artifacts?.filter(file => !file.deleted).flatMap(file => buildFileDownloadUrl(file.file_id) ?? []) ?? []
       return <ExperimentMediaTask kind={kind} hideActivityLabel={hasLead} receipt={receipt ?? undefined} status={receipt?.status ?? row.status ?? undefined}
-        progress={receipt?.progress} error={receipt?.error || row.payload?.error} urls={urls}
+        progress={receipt?.progress} error={error} urls={urls}
         unavailable={(lifecycle.reconnecting || lifecycle.uncertain) && (receipt?.status === 'running' || receipt?.status === 'queued')}
         onRetry={() => void lifecycle.refresh()}
         sourceUrl={row.payload?.source_file_id ? buildFileDownloadUrl(row.payload.source_file_id) : undefined}

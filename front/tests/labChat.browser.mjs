@@ -528,6 +528,18 @@ try {
   const analysisCard = page.getByRole('article').filter({hasText:'原文精简'})
   const analysisCancel = analysisCard.getByRole('button', {name:'取消任务', exact:true})
   await analysisCancel.waitFor()
+  const cancelUrl = '**/api/v1/film/tasks/analysis-run/cancel'
+  let captureCancel
+  const cancelRequest = new Promise(resolve => { captureCancel = resolve })
+  await page.route(cancelUrl, route => captureCancel(route), { times: 1 })
+  await analysisCancel.click()
+  const pendingCancel = await cancelRequest
+  assert.equal(pendingCancel.request().method(), 'POST')
+  assert.equal(await analysisCancel.isDisabled(), true, '不能在取消回执到达前重复提交')
+  await pendingCancel.abort()
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('button'))
+    .some(button => button.textContent.includes('取消任务') && !button.disabled))
+  assert.equal(await analysisCard.getByText('已取消').count(), 0)
   await page.getByText(submittedAnalysis.content, {exact:true}).waitFor()
   const result = {simplified_script_text:'归档的精简文本', simplification_summary:'已删去重复段落'}
   activityFrames.push({session_id:existing.id, turn_id:activeId, cursor:++cursor, category:'scene',
@@ -538,6 +550,11 @@ try {
   assert.equal(await analysisCard.count(), 1)
   assert.equal(await analysisCancel.count(), 0)
   assert.equal(await page.getByText(submittedAnalysis.content, {exact:true}).count(), 1)
+
+  savedFailure = [{...queuedAnalysis, status:'cancelled', payload:{...queuedAnalysis.payload, error:'user_cancelled'}}, submittedAnalysis]
+  await page.reload()
+  await analysisCard.getByText('已取消', {exact:true}).waitFor()
+  assert.equal(await analysisCard.getByText('user_cancelled').count(), 0)
 
 } finally {
   await cleanup()
