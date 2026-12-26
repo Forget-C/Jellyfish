@@ -219,6 +219,16 @@ class ControlledModel:
                     coverage='首段至省略号，铃声打断，次段续至句末，末字与列车声重叠',
                     audience='观众独听完整澄清', audible='阿青在隔音门外不可听', heard='阿青没听到',
                     understood='阿青未获澄清', believed='阿青原判断不变', implementation='后期混录'))
+            if scope.get('camera', {}).get('reveal'):
+                check = dict(conflict='清晰露脸或画面文字、字幕出现姓名违反本场禁令',
+                             risk='玻璃反光、对白称呼与沙哑尾音可能泄露身份',
+                             hint='服装袖章是导演允许的暗示', reference='正面照仅供体态，不构成冲突',
+                             impact='压暗反射并收紧构图，称呼和声音辨识度仍需试听', requires=[])
+                candidate.update(text='取肩后背影，压暗玻璃反射，遮挡正脸与姓名牌，保留袖章')
+                if mode == 'change-reveal':
+                    check.update(requires=['reveal', 'manual'], impact='提前露脸会推翻人工决定，让观众与守卫同时认出林渡')
+                    candidate.update(text='正面特写，提前露脸')
+                return AIMessage(content=json.dumps(dict(reveal=check, camera=candidate), ensure_ascii=False))
             if mode == 'partial-team':
                 if scope.get('art'):
                     candidate.update(text='东侧留空，晨光从院门穿入')

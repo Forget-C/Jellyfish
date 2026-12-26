@@ -107,8 +107,26 @@ class Consultation(BaseModel):
     camera: CameraProposal
 
 
+class RevealReview(BaseModel):
+    """核对结论随任务保留，不写入正式设计和故事事实。"""
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True, str_min_length=1)
+    conflict: str
+    risk: str
+    hint: str
+    reference: str
+    impact: str
+    requires: list[Literal['story', 'reveal', 'manual']]
+
+
+class RevealProposal(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reveal: RevealReview
+    camera: dict
+
+
 class DirectionResult(Decision):
     excluded: list[CameraMethod] = Field(default_factory=list, exclude_if=lambda value: not value)
+    reveal: RevealReview | None = Field(None, exclude_if=lambda value: value is None)
     review: Tradeoff | None = Field(None, exclude_if=lambda value: value is None)
     parts: dict[str, dict] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
@@ -229,7 +247,22 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
         return DirectionResult(target=scope.target, status=status, text='分项核对',
                                excerpt=scope.scenes[0]['items'][0]['text'], parts=parts)
     key = 'blocking' if scope.blocking else 'editing' if scope.editing else 'performance' if scope.performance else 'sound' if scope.sound else 'camera' if scope.camera else 'art' if scope.art else 'direction'
-    return _validate(scope, key, _ask(llm, scope, [key]))
+    content = _ask(llm, scope, [key])
+    check = None
+    if scope.camera and 'reveal' in scope.camera:
+        try:
+            check = RevealProposal.model_validate_json(content)
+        except ValidationError as exc:
+            raise DirectingOutputError('请分别提交揭示核对与本场摄影处理') from exc
+        content = json.dumps(check.camera)
+    result = _validate(scope, key, content)
+    if check:
+        # 即使同时提供了摄影候选，依赖剧情或人工取舍时也不能采用。
+        if check.reveal.requires:
+            result.status = 'blocked'
+            result.text = '请先核对剧情、揭示或人工决定'
+        result.reveal = check.reveal
+    return result
 
 
 def _validate(scope, key, content):

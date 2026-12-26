@@ -28,6 +28,10 @@ export type DirectionRequest = {
      */
     sound?: boolean;
     /**
+     * 摄影单项另授权核对本场声音、剪辑和参考用途文字，不发送图片
+     */
+    reveal_check?: boolean;
+    /**
      * 为指定场次单独生成摄影方向
      */
     camera?: boolean;
