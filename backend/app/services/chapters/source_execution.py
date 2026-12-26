@@ -12,6 +12,7 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.integrations.model_capabilities import describe_operation
 from .source_evidence import delivery_plan
+from .source_reviews import review_key
 
 
 def chapter_entry(task):
@@ -110,9 +111,14 @@ def reserve_source(root, row, principal, budget, body, output):
     root.storyboard_interaction = {**root.storyboard_interaction, "operation_usage": operation}
     row.storyboard_interaction = {**row.storyboard_interaction, "budget_usage": budget.usage,
                                   "dispatch_budget": budget.report()}
-    progress = row.execution_progress
+    progress = dict(row.execution_progress)
     call = dict(delivery=delivery, owner=ref.owner, operation=root.id, scope=sorted(ref.scope), status="reserved",
                 digest=sha256(payload).hexdigest(), input_source="utf8_bytes", input=len(payload), output=output)
+    if step := progress.pop("pending_review", None):
+        last = body["messages"][-1]
+        if last.get("role") != "tool" or review_key(last.get("tool_call_id"), last.get("content")) != step["key"]:
+            raise ProviderDataError("必要复核请求缺少对应诊断")
+        call["review_step"] = step
     row.execution_progress = {**progress, "calls": {**progress.get("calls", {}), ref.call_id: call}}
 
 
@@ -145,8 +151,10 @@ def source_tool_decision(root, row, principal, budget):
         caps = {key: limits[key] for key in ("requests", "input", "output", "tools")}
         return BudgetLayer(caps, {key: usage.get(key, 0) for key in caps})
 
+    # 仅供探索的工具不能借用必要复核的读取机会，已有候选仍可独立交付。
+    planned = len((root.execution_progress or {}).get("reviews", {})) if budget.tool_value == "inference" else 0
     ledger = CallLedger(ExecutionBudget({
         "operation": layer(budget.operation_limits, root.storyboard_interaction["operation_usage"]),
         "task": layer(budget.task_limits, row.storyboard_interaction["budget_usage"]),
-    }))
+    }, other_planned={"requests": planned}))
     return reserve_work(admission, ledger, facts, WorkRequest(ref, tool_value=budget.tool_value)).decision

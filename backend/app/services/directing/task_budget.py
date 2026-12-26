@@ -162,6 +162,11 @@ def account_operation(root, row, budget, pending):
                 raise BudgetExceeded('原请求已结算')
             budget.usage['pending_output'] = previous['pending_output'] - reserved
         used['output'] -= reserved
+    if budget.source_basis and (pending or pending is False and previous.get('pending_requests')):
+        # requests 已含在途，单列其中未结算部分供必要计划试算。
+        change = 1 if pending else -1
+        budget.usage['pending_requests'] = previous.get('pending_requests', 0) + change
+        used['pending_requests'] = used.get('pending_requests', 0) + change
     if budget.source_agent and pending is not None:
         # 账面 used 沿用含占用的口径。另存两层占用，重试只结算本次增量。
         for side in ('input', 'output'):
@@ -292,6 +297,7 @@ class ChapterBudget(ExecutionBudget):
         self.output_key = 'max_tokens'
         self.variant = ''
         self.review_plan = {}
+        self.review_message = None
         self.output_cap = OUTPUT_LIMIT
         self.input_cap = INPUT_LIMIT
         # 只保留当前未校验阶段的回包。恢复时逐个核对冻结输入，不向提供方重放。
@@ -488,6 +494,9 @@ class ChapterBudget(ExecutionBudget):
     def start_request(self, messages, tools=()):
         """每次调用前扣减，包括格式纠错。"""
         self.check()
+        self.review_message = None
+        if self.source_basis and isinstance(messages[-1], ToolMessage):
+            self.review_message = (messages[-1].tool_call_id, messages[-1].content)
         if self.usage['requests'] >= self.requests:
             raise BudgetExceeded('任务模型请求次数已达上限', 'task', 'requests')
         # 不依赖特定模型的分词器。先按 UTF-8 字节预留，收到提供方用量后再结算。
