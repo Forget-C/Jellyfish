@@ -33,6 +33,11 @@ def plan_review(root, row, progress):
     save_review(root, row.id, step)
 
 
+def planned_requests(reviews, exclude=None):
+    """有未核物主的目标查证还须额外保护一次独立复核。"""
+    return sum(1 + bool(item.get("protect_owner")) for task_id, item in reviews.items() if task_id != exclude)
+
+
 def reserve_review(root, row, budget):
     """在章节首次占用请求的事务中转占，最终报文仍须核准。"""
     reviews = (root.execution_progress or {}).get("reviews")
@@ -40,7 +45,7 @@ def reserve_review(root, row, budget):
         return
     step = reviews.get(row.id)
     key = step["key"] if step else None
-    remaining = len(reviews) - int(bool(step))
+    remaining = planned_requests(reviews, row.id)
     layers = {}
     for name, task, field, limits in (
         ("task", row, "budget_usage", budget.task_limits),
@@ -54,7 +59,9 @@ def reserve_review(root, row, budget):
     if step:
         received = budget.review_message and key == review_key(*budget.review_message)
         dependencies = frozenset() if received else frozenset({"diagnosis"})
-        plan[key] = NecessaryStep({"requests": 1}, "review", dependencies)
+        plan[key] = NecessaryStep({"requests": 1}, step.get("kind", "review"), dependencies)
+        if step.get("protect_owner"):
+            plan["owner"] = NecessaryStep({"requests": 1}, "review")
     view = ExecutionBudget(layers, plan=plan, other_planned={"requests": remaining})
     decision = reserve_budget(view, {"requests": 1}, step=key)
     if decision.reason == "dependency":
@@ -62,5 +69,7 @@ def reserve_review(root, row, budget):
     if decision.reason != "allow":
         raise BudgetExceeded("操作总预算：已预留必要复核请求", "operation", "requests")
     if step:
-        save_review(root, row.id, None)
+        # 查证外发期间仍保留独立复核份额，下一次核对按实际进展换成材料摘要。
+        protected = dict(key="owner") if step.get("protect_owner") else None
+        save_review(root, row.id, protected)
         row.execution_progress = {**row.execution_progress, "pending_review": step}
