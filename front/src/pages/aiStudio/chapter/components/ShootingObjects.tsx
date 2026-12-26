@@ -1,7 +1,7 @@
 import { usePlanDraft } from './planDraft'
 import { Alert, Button, Checkbox, Input, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { StudioChaptersService, type AdoptedScript, type ManualObject, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
+import { StudioChaptersService, type AdoptedScript, type ManualObject, type ObjectDesign, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { modes, roles } from './scriptItems'
@@ -10,15 +10,20 @@ const isProductionMode = (mode: keyof typeof modes): mode is ManualObject['mode'
 const productionModes = (Object.keys(modes) as Array<keyof typeof modes>).filter(isProductionMode)
 const sources = { identity: '故事身份', script: '剧本新增', prop: '道具', location: '场所', manual: '手动添加' }
 
-export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion, script, plan, busy, add, arrange }: {
+export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion, script, plan, busy, add, saveDesign, arrange }: {
   draftKey: string | null; reportRisk: (risk: boolean) => void
   chapterId: string; basisVersion: string; script: AdoptedScript; plan?: PlanRead
+  saveDesign: (value: ObjectDesign) => Promise<boolean>
   arrange: (value: ParticipantArrangement) => Promise<boolean>
   busy: boolean; add: (value: ManualObject) => Promise<boolean>
 }) {
   const t = useUiText()
-  const { restored, persist, failed } = usePlanDraft<{ addition?: ManualObject; edit?: ParticipantArrangement }>(
-    draftKey, input => !!input && !!(input.addition || input.edit) &&
+  const { restored, persist, failed } = usePlanDraft<{ design?: ObjectDesign; addition?: ManualObject; edit?: ParticipantArrangement }>(
+    draftKey, input => !!input && !!(input.addition || input.edit || input.design) &&
+      (!input.design || (Array.isArray(input.design.members) && Array.isArray(input.design.purposes) &&
+        Array.isArray(input.design.relations) && input.design.relations.every(row =>
+          row && relationKeys.every(field => typeof row[field] === 'string')) &&
+        script.scenes.some(scene => scene.id === input.design?.scene_id))) &&
       (!input.addition || (typeof input.addition.id === 'string' && typeof input.addition.name === 'string' &&
         productionModes.includes(input.addition.mode) && script.scenes.some(scene => scene.id === input.addition?.scene_id))) &&
       (!input.edit || (typeof input.edit.position === 'string' && typeof input.edit.state === 'string' &&
@@ -33,11 +38,12 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
   const [sceneId, setSceneId] = useState(restored?.addition?.scene_id ?? script.scenes[0].id)
   const [mode, setMode] = useState<ManualObject['mode']>(restored?.addition?.mode ?? 'present')
   const [id, setId] = useState(() => restored?.addition?.id ?? crypto.randomUUID())
-  const dirty = !!name || (editing && !!edit)
+  const [design, setDesign] = useState(restored?.design)
+  const dirty = !!design || !!name || (editing && !!edit)
   useLayoutEffect(() => {
     const addition = name ? { id, name, scene_id: sceneId, mode } : undefined
-    persist(dirty ? { addition, edit: editing ? edit : undefined } : undefined)
-  }, [dirty, name, id, sceneId, mode, edit, editing, persist])
+    persist(dirty ? { design, addition, edit: editing ? edit : undefined } : undefined)
+  }, [dirty, design, name, id, sceneId, mode, edit, editing, persist])
   useLayoutEffect(() => reportRisk(dirty && (!plan || failed)), [dirty, plan, failed, reportRisk])
   useEffect(() => {
     if (plan) return
@@ -125,6 +131,9 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
             </Space>}
         </div>
       })}
+      {Array.from(new Set(obj.uses.map(u => u.scene_id))).map(scene =>
+        <ObjectPurpose design={design} setDraft={setDesign} key={scene} scene={scene} label={sceneLabel(script.scenes.findIndex(s => s.id === scene))}
+          items={script.scenes.find(s => s.id === scene)!.items} object={obj} objects={objects} designs={plan?.object_designs ?? []} busy={busy} save={saveDesign} />)}
     </div>)}
     <Space wrap style={{ marginBlockEnd: 12 }}>
       <Input aria-label={t('制作对象名称')} placeholder={t('制作对象名称')} value={name}
@@ -139,4 +148,89 @@ export function ShootingObjects({ draftKey, reportRisk, chapterId, basisVersion,
       <Button disabled={busy || !name.trim()} onClick={() => void submit()}>{t('添加制作对象')}</Button>
     </Space>
   </section>
+}
+
+const purposes = { subject: '主体', background: '背景', costume: '造型组成', location: '场所', prop: '道具' }
+
+const relations = {
+  owner: '物主', giver: '转交者', holder: '当时持有人', user: '使用者', missed: '未接住', receiver: '接收者',
+}
+const relationKeys = Object.keys(relations) as Array<keyof typeof relations>
+
+function ObjectPurpose({ design, setDraft, items, scene, label, object, objects, designs, busy, save }: {
+  design?: ObjectDesign; setDraft: (value?: ObjectDesign) => void
+  items: AdoptedScript['scenes'][number]['items']
+  scene: string; label: string; object: ProductionObject; objects: ProductionObject[]
+  designs: ObjectDesign[]; busy: boolean; save: (design: ObjectDesign) => Promise<boolean>
+}) {
+  const t = useUiText()
+  const draft = design?.object_id === object.id && design.scene_id === scene ? design : undefined
+  const local = designs.filter(row => row.scene_id === scene)
+  const current = local.find(row => row.object_id === object.id)
+  const parent = local.find(row => row.members.includes(object.id))
+  const name = (id: string) => objects.find(obj => obj.id === id)?.name
+  const positions = Array.from(new Set(object.uses.filter(use => use.scene_id === scene).map(use => use.item_id ?? null)))
+  const caption = (id: string | null) => {
+    const index = items.findIndex(item => item.id === id)
+    return index < 0 ? label : [label, index + 1, items[index].text].join(' · ')
+  }
+  const title = label + ' · ' + object.name
+  return <div style={{ overflowWrap: 'anywhere' }}>
+    <Button type="link" size="small" disabled={busy || !!design} aria-label={title + t('用途')}
+      onClick={() => setDraft(current ?? {
+        scene_id: scene, object_id: object.id, purposes: [], total: null, members: [], relations: [],
+      })}>{label} · {t('用途')}</Button>
+    {current && [
+      current.total && t('共 {{total}} 人，单列 {{count}} 人，其余 {{rest}} 人', {
+        total: current.total, count: current.members.length, rest: current.total - current.members.length,
+      }),
+      ...current.purposes.map(key => t(purposes[key])), ...current.members.map(name),
+    ].filter(Boolean).join(' · ')}
+    {current?.relations.map(row => <div key={row.item_id}>
+      {caption(row.item_id)} · {relationKeys.filter(key => row[key]).map(key => t(relations[key]) + ' · ' + row[key]).join(' · ')}
+    </div>)}
+    {parent && t('所属群体') + ' · ' + name(parent.object_id)}
+    {draft && <Space direction="vertical" style={{ display: 'flex' }}>
+      <Checkbox.Group disabled={busy} value={draft.purposes}
+        options={Object.entries(purposes).map(([value, text]) => ({ value, label: t(text) }))}
+        onChange={values => setDraft({ ...draft, purposes: values as ObjectDesign['purposes'] })} />
+      {!parent && <label>{t('群体总人数')}<Input type="number" min={1} disabled={busy} value={draft.total ?? ''}
+        onChange={event => setDraft({ ...draft, total: event.target.value ? Number(event.target.value) : null })} /></label>}
+      {(draft.total || draft.members.length) ? <Checkbox.Group disabled={busy} value={draft.members}
+        options={objects.filter(obj => obj.id !== object.id && obj.uses.some(use => use.scene_id === scene) &&
+          !local.some(row => (row.total && row.object_id === obj.id) ||
+            (row.object_id !== object.id && row.members.includes(obj.id))))
+          .map(obj => ({ value: obj.id, label: t('单列成员') + ' · ' + obj.name }))}
+        onChange={members => setDraft({ ...draft, members })} /> : null}
+      {(draft.purposes.includes('prop') || draft.relations.length > 0) && positions.map(item_id => {
+        const row = draft.relations.find(entry => entry.item_id === item_id) ?? {
+          item_id, owner: '', giver: '', holder: '', user: '', missed: '', receiver: '',
+        }
+        return <div key={item_id ?? ''}>
+          <div>{caption(item_id)}</div>
+          <Space wrap>
+            {relationKeys.map(key => <label key={key}>{t(relations[key])}
+              <Input disabled={busy} maxLength={128} value={row[key]} onChange={event => {
+                const next = { ...row, [key]: event.target.value }
+                const remaining = draft.relations.filter(entry => entry.item_id !== item_id)
+                if (relationKeys.some(field => next[field])) remaining.push(next)
+                setDraft({ ...draft, relations: remaining })
+              }} />
+            </label>)}
+          </Space>
+        </div>
+      })}
+      <Space wrap>
+        <Button disabled={busy} onClick={() => setDraft(undefined)}>{t('取消')}</Button>
+        <Button disabled={busy} onClick={async () => {
+          const rows = draft.relations.map(row => {
+            const clean = { ...row }
+            for (const key of relationKeys) clean[key] = row[key].trim()
+            return clean
+          }).filter(row => relationKeys.some(key => row[key]))
+          if (await save({ ...draft, relations: rows })) setDraft(undefined)
+        }}>{t('保存用途')}</Button>
+      </Space>
+    </Space>}
+  </div>
 }

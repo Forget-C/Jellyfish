@@ -41,6 +41,7 @@ try {
   const path = studio + '/chapters/' + chapter.id
   const script = {
     objects: [
+      { id: 'crowd', name: '警队', origin: 'manual' }, { id: 'officer', name: '警员', origin: 'manual' },
       { id: 'n', name: '护士', origin: 'manual' }, { id: 'phone', name: '座机', origin: 'manual' },
       { id: 'photo', name: '旧照片', origin: 'manual' }, { id: 'film', name: '录像', origin: 'manual' },
     ],
@@ -53,8 +54,10 @@ try {
         { id: 'p4', name: '阿青', identity_id: saved.understanding.identity_reading.identities[1].id },
         { id: 'p5', name: '值班护士', object_id: 'n', position: '窗边' },
         { id: 'mirror', name: '镜中人', identity_id: lin.id },
+        { id: 'team', name: '十名警察', object_id: 'crowd' },
+        { id: 'sender', name: '递照片者', object_id: 'officer' },
       ], items: [
-        { id: 'i1', kind: 'action', text: '眼镜跌碎', attributes: { objects: '眼镜' }, participant_ids: ['p1'] },
+        { id: 'i1', kind: 'action', text: '林渡受托保管，摘下工程师的眼镜递给阿旧，阿旧没接住，眼镜跌碎', attributes: { objects: '眼镜' }, participant_ids: ['p1'] },
         { id: 'i2', kind: 'dialogue', text: '等等', attributes: { delivery: '电话', performance: '停两拍再答' }, participant_ids: ['p1', 'p2', 'p4'],
           participation: { p1: { modes: ['voice', 'media'], medium_id: 'phone', roles: ['speaker'] }, p2: { modes: ['present'] }, p4: { modes: ['mentioned'] } } },
         { id: 'i4', kind: 'action', text: '拄杖迎接', participant_ids: ['elder'] },
@@ -65,6 +68,8 @@ try {
           participation: { p1: { modes: ['media', 'memory'], medium_id: 'film' } } },
         { id: 'mirror1', kind: 'dialogue', text: '别走', participant_ids: ['p1', 'mirror'],
           participation: { p1: { modes: ['present', 'reflection'] }, mirror: { roles: ['speaker'] } } },
+        { id: 'handoff', kind: 'action', text: '十名警察中一人递出照片', participant_ids: ['team', 'sender'] },
+        { id: 'decor', kind: 'description', text: '墙边摆着一张木椅' },
       ],
     }, {
       id: 's2', participants: [{ id: 'p3', name: '小护士', object_id: 'n' }],
@@ -96,7 +101,7 @@ try {
   const [plan] = await send(path + '/shooting-plans')
   const detail = await send(path + '/shooting-plans/' + plan.id)
   assert.deepEqual(detail.structured_script.scenes[0].items[1].participation.p4.modes, ['mentioned'])
-  assert.equal(detail.production_objects.length, 5)
+  assert.equal(detail.production_objects.length, 7)
   assert.deepEqual(detail.production_objects.find(o => o.name === '护士').uses.map(u => u.scene_id), ['s1', 's1', 's2'])
   assert.deepEqual(detail.production_objects.find(o => o.name === '林渡').uses.map(u => u.item_id), ['i1', 'i2', 'i4', 'i5', 'i5', 'photo1', 'movie1', 'mirror1', 'mirror1'])
   const body = (await createdPlan).postDataJSON()
@@ -173,6 +178,50 @@ try {
   const invalid = { ...edit, revision: media.revision, arrangement: photo }
   assert.equal((await page.request.put(target, { data: invalid })).status(), 422)
   assert.deepEqual(await send(target), media)
+  await button('第 1 场 · 警队用途').click({ timeout: 4000 })
+  await page.getByRole('spinbutton', { name: '群体总人数' }).fill('10')
+  await page.getByRole('checkbox', { name: '背景', exact: true }).check()
+  await page.getByRole('checkbox', { name: '单列成员 · 警员' }).check()
+  const groupRequest = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/shooting-plans/'))
+  await button('保存用途').click()
+  await objects(page).getByText(/共 10 人.*单列 1 人.*其余 9 人.*背景/).waitFor({ timeout: 4000 })
+  const groupBody = (await groupRequest).postDataJSON()
+  const groupPlan = await send(target)
+  assert.deepEqual(await send(target, groupBody, 'PUT'), groupPlan)
+  for (const patch of [{ total: 0 }, { members: ['script:crowd'] }, { members: ['script:officer', 'script:officer'] },
+    { members: ['manual:' + body.add_object.id] }, { scene_id: 's2' }]) {
+    const data = { ...groupBody, revision: groupPlan.revision, object_design: { ...groupBody.object_design, ...patch } }
+    assert.equal((await page.request.put(target, { data })).status(), 422)
+  }
+  assert.deepEqual(await send(target), groupPlan)
+  assert.ok(!groupPlan.production_objects.some(obj => obj.name === '木椅'))
+  await button('第 1 场 · 眼镜用途').click()
+  for (const name of ['造型组成', '道具']) await page.getByRole('checkbox', { name, exact: true }).check()
+  const relations = { 转交者: '林渡', 当时持有人: '林渡', 使用者: '林渡', 未接住: '阿旧' }
+  for (const [name, value] of Object.entries(relations)) {
+    await page.getByRole('textbox', { name, exact: true }).fill(value, { timeout: 3000 })
+  }
+  await page.reload()
+  await button(plan.name).click()
+  assert.equal(await page.getByRole('textbox', { name: '转交者', exact: true }).inputValue({ timeout: 3000 }), '林渡')
+  const propRequest = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/shooting-plans/'))
+  await button('保存用途').click()
+  await objects(page).getByText(/造型组成.*道具/).waitFor({ timeout: 4000 })
+  const propBody = (await propRequest).postDataJSON()
+  const propPlan = await send(target)
+  assert.deepEqual(propPlan.structured_script, detail.structured_script)
+  assert.deepEqual(propPlan.object_designs.at(-1).relations, [
+    { item_id: 'i1', giver: '林渡', holder: '林渡', user: '林渡', missed: '阿旧', owner: '', receiver: '' },
+  ])
+  for (const patch of [{ item_id: 'i2' }, { owner: '人'.repeat(129) }, { image_id: 'unknown' }]) {
+    const relation = { ...propBody.object_design.relations[0], ...patch }
+    const data = { ...propBody, revision: propPlan.revision, object_design: { ...propBody.object_design, relations: [relation] } }
+    assert.equal((await page.request.put(target, { data })).status(), 422)
+  }
+  await button('第 1 场 · 眼镜用途').click()
+  await page.getByRole('textbox', { name: '物主', exact: true }).fill('工程师')
+  await button('保存用途').click()
+  await objects(page).getByText(/物主 · 工程师/).waitFor({ timeout: 4000 })
   const next = await device({ viewport: { width: 375, height: 768 } })
   await next.goto(url)
   await next.getByRole('button', { name: plan.name, exact: true }).click()
@@ -187,6 +236,11 @@ try {
   assert.match(reopened, /小林.*回忆.*录像.*隔屏挥手/)
   assert.match(reopened, /小林.*同步倒影.*别走/)
   assert.match(reopened, /镜中人.*单独制作.*说话人.*别走/)
+  assert.match(reopened, /共 10 人.*单列 1 人.*其余 9 人.*背景.*警员/)
+  assert.match(reopened, /所属群体.*警队/)
+  assert.match(reopened, /造型组成.*道具/)
+  assert.match(reopened, /物主 · 工程师.*转交者 · 林渡.*当时持有人 · 林渡.*使用者 · 林渡.*未接住 · 阿旧/)
+  assert.doesNotMatch(reopened, /接收者 · 阿旧/)
   assert.deepEqual(await resources(), before)
   assert.equal(await calls(), count)
   assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])

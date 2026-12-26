@@ -5,7 +5,7 @@ import { prefill, textFields } from './planRequirements'
 import { RequirementsComparison } from './RequirementsComparison'
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { ApiError, StudioChaptersService, type ChapterRead, type ProjectRead, type PlanRequirements, type ManualObject, type ParticipantArrangement, type PlanDirection, type PlanRead, type PlanSummary } from '../../../../services/generated'
+import { ApiError, StudioChaptersService, type ChapterRead, type ProjectRead, type PlanRequirements, type ManualObject, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanRead, type PlanSummary } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
@@ -87,15 +87,15 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     persist(changed ? { revision: plan.revision, name, order: shootingOrder, requirements } : undefined)
     if (!changed) setReviewing(false)
   }, [outdated, plan, changed, name, shootingOrder, requirements, persist])
-  const save = async ({ addition, direction, taskId, arrangement, review }: {
-    addition?: ManualObject; direction?: PlanDirection; taskId?: string; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
+  const save = async ({ addition, direction, taskId, arrangement, design, review }: {
+    design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
   } = {}) => {
-    if (!writable || busy || !name.trim() || (reviewing && (addition || direction || arrangement))) return false
+    if (!writable || busy || !name.trim() || (reviewing && (addition || direction || arrangement || design))) return false
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
     const requestBody = { edit_token: editToken, name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
-      requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, add_object: addition, direction, direction_task_id: taskId, arrangement }
+      requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, object_design: design, add_object: addition, direction, direction_task_id: taskId, arrangement }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
         if (cause instanceof ApiError && cause.status < 500) throw cause
@@ -113,6 +113,11 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
         use.item_id === arrangement.item_id && use.position === arrangement.position &&
         use.state === arrangement.state && use.separate === arrangement.separate))) {
         throw new Error(t('保存失败'))
+      }
+      if (design) {
+        const saved = data.object_designs?.find(row => row.object_id === design.object_id && row.scene_id === design.scene_id)
+        if (design.total || design.members.length || design.purposes.length || design.relations.length
+          ? JSON.stringify(saved) !== JSON.stringify(design) : saved) throw new Error(t('保存失败'))
       }
       if (direction) {
         const actual = data.direction?.decisions ?? {}
@@ -148,6 +153,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
   })
   return {
     ownership,
+    saveDesign: (design: ObjectDesign) => save({ design }),
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
     key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
     adopt: (direction: PlanDirection, taskId?: string) => save({ direction, taskId }), shootingOrder, setShootingOrder,

@@ -1,5 +1,5 @@
 """制作对象的来源和剧本位置。参与方式按位置覆盖，动作沿用剧本快照。"""
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -48,3 +48,27 @@ class ProductionObject(BaseModel):
     source: Literal["identity", "script", "location", "prop", "manual"]
     source_id: str
     uses: list[ProductionUse]
+
+
+RelationName = Annotated[str, Field(max_length=128)]
+
+
+class PropRelation(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """剧本位置上的人工记录，可引用未出场者。留空代表无明确依据。"""
+    item_id: str | None
+    owner: RelationName
+    giver: RelationName
+    holder: RelationName
+    user: RelationName
+    missed: RelationName
+    receiver: RelationName
+
+
+class ObjectDesign(BaseModel, extra="forbid"):
+    """本场的表现用途。群体总数包含已单列的同场制作对象。"""
+    scene_id: str
+    object_id: str
+    purposes: list[Literal["subject", "background", "costume", "location", "prop"]]
+    total: int | None = Field(None, ge=1, le=2147483647, strict=True)
+    members: list[str]
+    relations: list[PropRelation]
