@@ -1295,7 +1295,7 @@ function ChapterEditor({
       const followup = independent && previous
         ? { task_id: previous, intent: 'reanalyze_with_new_budget' as const } : undefined
       const send = (followup: SourceAnalysisRequest['followup']) => confirmAnalysisModel(xStoryboardModel => chapterId && formal
-        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion, ...options, basis_version: options.scope && base?.basis_version } })
+        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion, ...options, basis_version: base?.basis_version } })
         : !creating && options.scope === 'script' ? Promise.reject(new Error(uiText('请先保存或放弃本机修改，再按正式原文准备剧本。')))
         : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
           followup, previous_task_id: options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,

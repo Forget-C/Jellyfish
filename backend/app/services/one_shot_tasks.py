@@ -131,7 +131,11 @@ async def create_one_shot_task(
             task_service.require_task_initiator(db, previous)
             raise diagnostic('CONFIRM_DUPLICATE_CHARGE', '原请求未取得可信响应，费用未知。再次发送可能重复执行和重复计费，请单独确认',
                              {'task_id': previous.id}, status=409, blocks=['retry'])
-        if followup or (previous and (previous.input_snapshot.get('source_agent')
+        # 未接入的专项仍沿用原范围授权。首次重送、明确接续和未知请求不能由此重开。
+        other_scope = ((request_payload or {}).get('scope', 'first') != 'first'
+                       and previous and previous.input_snapshot.get('first_basis_version')
+                       and len(previous.input_snapshot['agent_input']['identities']) < 2)
+        if followup or (previous and not other_scope and (previous.input_snapshot.get('source_agent')
                                      or os.getenv('JELLYFISH_SOURCE_AGENT') == '1')):
             if not previous or not followup or followup['task_id'] != previous.id:
                 raise HTTPException(409, '请核对最近一次分析，选择关联重试或重新分析。独立分析会新增消耗，费用未知')

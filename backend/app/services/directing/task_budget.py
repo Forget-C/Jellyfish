@@ -193,6 +193,7 @@ class ChapterBudget(ExecutionBudget):
         snapshot = task.input_snapshot
         budget.source_agent = snapshot.get('source_agent', False)
         budget.source_basis = (task.execution_progress or {}).get('source_basis')
+        budget.first_reading = bool(snapshot.get('first_basis_version') and len(snapshot['agent_input']['identities']) < 2)
         if not budget.source_agent and kind == 'chapter_analysis' and 'source_limits' in snapshot:
             budget.requests = snapshot['source_limits']['task']['requests']
         if budget.source_agent:
@@ -280,6 +281,7 @@ class ChapterBudget(ExecutionBudget):
         self.usage = {'tools': 0, 'scopes': [], 'corrections': 0, 'requests': 0, 'input': 0, 'output': 0, **(state.get('budget_usage') or {})}
         self.tool_value = None
         self.source_basis = None
+        self.first_reading = False
         self.source_ref = None
         self.source_call = None
         self.source_usage = {}

@@ -1424,7 +1424,7 @@ async def test_source_summary_lookup_deltas_and_permissions(chapter_task_client,
                     ('lookup_source', dict(ref='i1', sections=['aliases', 'references'], max_bytes=8 if limited else 4096)),
                     ('lookup_source', dict(query, project_id='other')),
                     ('edit_identity', query), ('create_video', query)])]
-                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=calls))])
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', response_metadata={'finish_reason': 'tool_calls'}, tool_calls=calls))])
             return super()._generate(messages, **kwargs)
 
     output = dict(classifications=[dict(excerpt=text, category='剧情正文', references=[
@@ -1502,7 +1502,7 @@ async def test_source_summary_does_not_leak_document_alias(chapter_task_client, 
             prompts.append(messages[-1].content)
             if len(prompts) == 1:
                 call = dict(id='doc', name='lookup_source', args=dict(ref='i1', sections=['aliases']))
-                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=[call]))])
+                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', response_metadata={'finish_reason': 'tool_calls'}, tool_calls=[call]))])
             return super()._generate(messages, **kwargs)
 
     output = dict(classifications=[dict(excerpt='林渡', category='剧情正文')])
@@ -1647,7 +1647,8 @@ async def test_preview_moved_continuation_preserves_local_facts(chapter_task_cli
 
 
 @pytest.mark.asyncio
-async def test_long_source_links_local_mentions_after_global_review(chapter_task_client, monkeypatch):
+@pytest.mark.parametrize('lookup', [True, False])
+async def test_long_source_links_local_mentions_after_global_review(chapter_task_client, monkeypatch, lookup):
     client, sessions = chapter_task_client
     path = client.chapter_path
     first = '第一场\n老人抬手，他没有露脸。' + '风吹过。' * 40 + '袖口有一枚银扣。' + '风吹过。' * 1510
@@ -1665,10 +1666,8 @@ async def test_long_source_links_local_mentions_after_global_review(chapter_task
                 calls.append(data)
                 query = dict(ref='m1', sections=['source'])
                 requests = [dict(id=str(i), name='lookup_source', args=query) for i in (1, 2)]
-                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=requests))])
-            if messages[-1].type == 'tool':
-                assert '袖口有一枚银扣。' in messages[-2].content
-                assert data == {}
+                if lookup:
+                    return ChatResult(generations=[ChatGeneration(message=AIMessage(content='', tool_calls=requests))])
                 result = dict(links=[dict(source=2, target=1, quote='他正是林渡。', name='林渡')])
             else:
                 calls.append(data)
@@ -1686,7 +1685,12 @@ async def test_long_source_links_local_mentions_after_global_review(chapter_task
     task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
     await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(''))
     result = (await client.get(task + '/result')).json()['data']
-    assert result['status'] == 'succeeded', result
+    if lookup:
+        assert result['status'] == 'failed' and len(calls) == 3, result
+        assert '没有后续读取额度' in result['error'], result['error']
+        assert not (await client.get(path)).json()['data']['understanding']
+        return
+    assert result['status'] == 'succeeded', result.get('error')
     assert [call['raw_text'].strip() for call in calls[:-1]] == [first, last]
     data = result['result']
     one, two = data['mentions']
@@ -1699,7 +1703,8 @@ async def test_long_source_links_local_mentions_after_global_review(chapter_task
 
 
 @pytest.mark.asyncio
-async def test_long_source_resumes_only_verified_ranges(chapter_task_client, monkeypatch):
+@pytest.mark.parametrize('interrupted', [True, False])
+async def test_long_source_resumes_only_verified_ranges(chapter_task_client, monkeypatch, interrupted):
     client, sessions = chapter_task_client
     path = client.chapter_path
     first = '第一场\n老人招手，他离去。' + '风吹过。' * 1550
@@ -1718,27 +1723,33 @@ async def test_long_source_resumes_only_verified_ranges(chapter_task_client, mon
                 result = dict(links=[dict(source=2, target=1, quote='两人是兄弟。', name='林渡')])
             else:
                 clues = [dict(quote='两人是兄弟。', kind='明确不同', condition='亲属')] if part == last else []
-                result = dict(classifications=[dict(excerpt=part[:10] if len(calls) == 2 else part,
+                result = dict(classifications=[dict(excerpt=part[:10] if interrupted and len(calls) == 2 else part,
                     category='剧情正文', mentions=[dict(excerpt='老人', name='老人', kind='称谓', clues=clues)],
                     references=[dict(excerpt='他', targets=[1], role='动作主体', evidence=['他离去。'],
                                      certainty='有倾向', reason='本场老人')])])
             self._response = json.dumps(result, ensure_ascii=False)
             return super()._generate(messages, **kwargs)
 
-    async def submit(request_id):
-        response = await client.post(path + '/analysis/tasks', json={'request_id': request_id})
+    async def submit(request_id, **options):
+        response = await client.post(path + '/analysis/tasks', json={'request_id': request_id, **options})
+        assert response.status_code == 201, response.text
         task = '/api/v1/film/tasks/' + response.json()['data']['task_id']
         await execute_chapter_tasks(sessions, monkeypatch, None, model_factory=lambda **_: Model(''))
         return (await client.get(task + '/result')).json()['data']
 
-    failed = await submit('truncated')
-    assert failed['status'] == 'failed'
-    assert failed['result']['unprocessed'] == [[len(first) + 2, len(first) + 2 + len(last)]]
-    resumed = await submit('resume')
-    assert resumed['status'] == 'succeeded', resumed
-    assert calls == [first, last, last, '']
-    assert '模型请求 2/5' in limits[2]
-    data = resumed['result']
+    initial = await submit('analysis')
+    if interrupted:
+        assert initial['status'] == 'failed'
+        assert initial['result']['unprocessed'] == [[len(first) + 2, len(first) + 2 + len(last)]]
+        resumed = await submit('resume', followup=dict(task_id=initial['task_id'], intent='retry'))
+        assert calls == [first, last, last]
+        assert '模型请求 2/3' in limits[2]
+        assert resumed['status'] == 'failed' and resumed['error_code'] == 'chapter_budget_exhausted', resumed
+        assert not (await client.get(path)).json()['data']['understanding']
+        return
+    assert initial['status'] == 'succeeded', initial.get('error')
+    assert calls == [first, last, '']
+    data = initial['result']
     one, two = data['mentions']
     assert one['identity_id'] != two['identity_id']
     assert [ref['targets'] for ref in data['references']] == [[one['identity_id']], [two['identity_id']]]
