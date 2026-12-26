@@ -197,6 +197,7 @@ try {
       assert.deepEqual(scope.scenes[0].items.map(row => row.text), ['雨夜，钥匙落地。', '别捡。'])
       const text = await edit.inputValue()
       assert.match(text, /焦距 35 mm，色温 4300 K/)
+      assert.match(text, expectedRatio === '9:16' ? /钥匙居下/ : /钥匙居右/)
       assert.match(text, /中景.*透视.*转焦.*高光.*路径待核/)
       console.log(taskId, usage, text)
       return { taskId, text, request: receipt.request().postDataJSON() }
@@ -213,7 +214,7 @@ try {
       const receipt = await put
       assert.ok(receipt.ok(), await receipt.text())
       assert.equal(receipt.request().postDataJSON().direction_task_id, taskId)
-      await page.locator('p').filter({ hasText: value }).waitFor()
+      await page.locator('p').filter({ hasText: value.split('\n')[0] }).waitFor()
     }
     await adoptCamera(first.taskId, first.text)
     const check = async (value, basis, current) => {
@@ -249,7 +250,7 @@ try {
     await warning.waitFor({ state: 'hidden' })
     await page.reload()
     await click(plan.name)
-    await page.locator('p').filter({ hasText: redo.text }).waitFor()
+    await page.locator('p').filter({ hasText: redo.text.split('\n')[0] }).waitFor()
     const reopened = await check(redo.text, '9:16', '9:16')
     assert.equal(await warning.count(), 0)
     assert.deepEqual((await send(controls)).media_calls, [])

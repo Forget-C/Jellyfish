@@ -68,4 +68,9 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
     if result.target != scope.target or not any(
             item['text'] == result.excerpt for scene in scope.scenes for item in scene['items']):
         raise DirectingOutputError(f'{subject}决定与本次范围或依据不符')
+    if scope.camera and result.status == 'candidate':
+        # 模型可能省略技术要求。随候选保留创作者原话，不换算单位或填入默认值。
+        instruction = scope.requirements.get('cinematography_requirements', '').strip()
+        if instruction and instruction not in result.text:
+            result.text = f'{result.text.strip()}\n摄影要求：{instruction}'
     return result
