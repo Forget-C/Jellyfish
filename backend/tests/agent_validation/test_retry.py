@@ -133,6 +133,7 @@ def test_followup_contract(followup):
 @pytest.mark.parametrize('cancel', [False, True])
 def test_reconcile_late_response(cancel):
     """失去执行权后可结算原请求，不能交付原回包。"""
+    import sqlite3
     from threading import Event
     from tests.simplification_baseline import wait_for
     from .test_mysql_budget import measured, submit
@@ -145,7 +146,7 @@ def test_reconcile_late_response(cancel):
 
     assert not (BACKEND / '.env').exists()
     with workload(iter([(delayed, 'stop'), (json.dumps(candidate(), ensure_ascii=False), 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
-                  provider_handler=measured) as (client, _, receipts, launch):
+                  provider_handler=measured) as (client, database, receipts, launch):
         task, get = submit(client)
         before = get(CHAPTER)
         old = launch(interrupt='late')
@@ -162,10 +163,14 @@ def test_reconcile_late_response(cancel):
         assert old.wait(timeout=15) == 82
         settled = get(task + '/result')
         assert get(CHAPTER) == before and len(receipts) == 1
-        for field in ('status', 'result', 'error_code', 'error'):
-            assert settled[field] == original[field]
-        stage = settled['usage']['stages']['initial']
-        assert (stage['requests'], stage['input_tokens'], stage['output_tokens'], stage['unavailable']) == (1, 240, 75, 0)
+        assert settled == original
+        assert settled['usage']['stages']['initial']['unavailable'] == 1
+        # 终态回执冻结。取消后没有重试载体，另核对原操作已补记的实耗。
+        with sqlite3.connect(database) as db:
+            progress, = db.execute('SELECT execution_progress FROM tasks WHERE id=?', (original['task_id'],)).fetchone()
+        usage = json.loads(progress)['chapter']['operation_usage']
+        assert (usage['requests'], usage['input'], usage['output']) == (1, 240, 75)
+        assert usage['pending_requests'] == usage['pending_input'] == usage['pending_output'] == 0
         if cancel:
             return
         action = dict(intent='retry', task_id=original['task_id'])
@@ -173,9 +178,7 @@ def test_reconcile_late_response(cancel):
                         json=dict(request_id=str(uuid4()), followup=action)))
         assert child['status'] == 'succeeded' and child['result']['applied']
         assert len(receipts) == 2
-        retained = get(task + '/result')
-        for field in ('status', 'result', 'error_code', 'error'):
-            assert retained[field] == original[field]
+        assert get(task + '/result') == original
         report = child['result']['budget']
         for layer in ('task', 'operation'):
             used = report[layer]['used']
