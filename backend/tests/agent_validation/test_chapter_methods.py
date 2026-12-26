@@ -11,16 +11,27 @@ from .handover import candidate, inputs
 from .test_owner_correction import call
 
 
-def test_read_method_twice_after_takeover():
-    reads = [([dict(call('load_source_method')[0], id=key)], 'tool_calls') for key in ('a', 'b')]
-    with analyze(inputs(True), candidate(), merge_owner=True, rounds=reads, interrupt='return-2') as run:
-        first, second, last = run.requests
+@pytest.mark.parametrize("parallel", [False, True])
+def test_read_method_twice_after_takeover(parallel):
+    first, second = [dict(call('load_source_method')[0], id=key) for key in ('a', 'b')]
+    calls = [first, second] if parallel else [first]
+    # 接管前后均按实际查证轮次判断。跨轮重复加载没有产生新判断，不得再为此发送。
+    with analyze(inputs(True), candidate(), merge_owner=True, rounds=[(calls, 'tool_calls')],
+                 interrupt='return-2', delivery='stop' if parallel else 'tool_calls',
+                 final_reply=None if parallel else lambda _: [second]) as run:
+        initial, followup = run.requests
         assert 'event-reading@1.0.0' in run.first_system
-        assert '分别摘录支持和反驳' not in str(first)
-        for request in (second, last):
-            body = request['messages'][-1]['content']
+        assert '分别摘录支持和反驳' not in str(initial)
+        methods = [m for m in followup['messages'] if m['role'] == 'tool']
+        assert [m['tool_call_id'] for m in methods] == [c['id'] for c in calls]
+        for method in methods:
+            body = method['content']
             assert 'counter-evidence@1.1.0' in body and '示例：甲说门已锁' in body
-        assert run.result['result']['applied']
+        if parallel:
+            assert run.result['result']['applied']
+        else:
+            assert run.status['status'] == 'failed' and '无进展' in run.result['error']
+            assert run.before == run.after
         for scope in ('task', 'operation'):
             used = run.result['result']['budget'][scope]['used']
             assert used['tools'] == 2

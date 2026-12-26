@@ -68,25 +68,39 @@ def test_progress_read_requires_followup():
 
 
 @pytest.mark.parametrize("point", ["return-1", "call-2"])
-def test_active_searches_and_recovery(point):
+@pytest.mark.parametrize("parallel", [False, True])
+def test_active_searches_and_recovery(point, parallel):
     empty = call("search_source", query="不存在")
     search = call("search_source", query="工程师")
-    rounds = [(empty + search, "tool_calls"), (search, "tool_calls")]
     empty[0]["id"] = "empty"
-    with analyze(inputs(True), candidate(), merge_owner=True, rounds=rounds, verify_scope=True,
-                 interrupt=point, final_reply=reply) as run:
+    repeat = dict(search[0], id="repeat")
+    # 同轮并行只检查一次进展。另起一轮重查时，全文已交付且没有待补缺端，连续空转应停止。
+    calls = empty + search + ([repeat] if parallel else [])
+    with analyze(inputs(True), candidate(), merge_owner=True, rounds=[(calls, "tool_calls")],
+                 verify_scope=True, interrupt=point, delivery="stop" if parallel else "tool_calls",
+                 final_reply=reply if parallel else lambda _: [repeat]) as run:
         report = run.result["result"]["budget"]
         assert sorted(report["search_results"]) == sorted(["范围内无匹配", "完整", "已提供"])
-        assert run.result["status"] == "succeeded"
         for scope in ("task", "operation"):
             assert report[scope]["used"]["tools"] == 3
-        first = json.loads(run.requests[1]["messages"][-1]["content"])
-        repeated = json.loads(run.requests[2]["messages"][-1]["content"])
-        assert sorted(r["received"] for r in report["delivery"]) == [2, 2, 3]
+        assert len(run.requests) == 2
+        materials = [json.loads(m["content"]) for m in run.requests[1]["messages"] if m["role"] == "tool"]
+        first, = [m for m in materials if m.get("matches")]
+        assert [m["start"] for m in first["matches"]] == [0, 11, 42]
+        assert sum(r["received"] == 2 for r in report["delivery"]) == len(materials)
         full = json.dumps(first, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
         record, = [r for r in report["delivery"] if r["original"] == sha256(full).hexdigest()]
         assert record["material"] == record["original"] and record["received"] == 2
-        assert repeated["references"] == [item["reference"] for item in first["matches"]]
+        if parallel:
+            assert run.result["status"] == "succeeded"
+            repeated, = [m for m in materials if m["status"] == "已提供"]
+            assert repeated["references"] == [item["reference"] for item in first["matches"]]
+        else:
+            assert run.result["status"] == "failed" and "无进展" in run.result["error"]
+            assert run.before == run.after
+            pending, = [r for r in report["delivery"] if r["received"] is None]
+            assert pending["call_id"] == "repeat"
+            assert report["search_ranges"][-1]["reused"] == [[0, 3], [11, 14], [42, 45]]
 
 
 def test_undeclared_tool_stops_before_search():
