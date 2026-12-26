@@ -32,6 +32,8 @@ def _basis(task):
              snapshot.get("operation_root"), snapshot.get("agent_input"), snapshot.get("agent_request"),
              snapshot.get("source_limits"), snapshot.get("model_execution_basis"),
              snapshot.get("first_basis_version"), snapshot.get("partial_basis_version")]
+    if "source_plan" in snapshot:
+        facts.append(snapshot["source_plan"])
     return sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
 
 
@@ -39,6 +41,13 @@ def freeze_source(task, principal):
     """受理时将操作依据写入任务，不复制操作余额。"""
     task.tenant_id = principal.membership.tenant_id
     task.execution_progress = {"format_version": 1, "source_basis": _basis(task)}
+    snapshot = task.input_snapshot
+    if (task.target_type == "chapter_analysis" and snapshot.get("operation_root") == task.id
+            and snapshot.get("agent_request", {}).get("scope", "first") in ("first", "full")
+            and (snapshot.get("first_basis_version") or "agent_request" in snapshot)):
+        from .analysis import forecast_source
+        snapshot["source_plan"] = forecast_source(task)
+        task.execution_progress["source_basis"] = _basis(task)
 
 
 def transfer_exploration(previous, task, progress):

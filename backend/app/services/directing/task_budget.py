@@ -211,6 +211,8 @@ class ChapterBudget(ExecutionBudget):
                 interactive=budget.interactive, limits=snapshot['source_limits'],
                 model_name=basis['model_name'], model_id=basis['model_id'], provider_id=basis['provider_id'],
                 parameters={key: params[key] for key in ('temperature', 'top_p', 'seed') if key in params})
+            if snapshot.get('source_plan'):
+                budget.accepted['source_plan'] = snapshot['source_plan']
             budget.variant = snapshot.get('source_variant', '')
             if budget.variant:
                 budget.accepted['variant'] = budget.variant

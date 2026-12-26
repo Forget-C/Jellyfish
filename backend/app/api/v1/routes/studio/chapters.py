@@ -861,4 +861,5 @@ async def analyze_chapter_source(
 ) -> ApiResponse[TaskCreatedRead]:
     """主动分析已保存的原文，按授权范围更新。"""
     await require_chapter(db, chapter_id, "execute")
-    return created_response(await chapter_tasks.submit_analysis(db, chapter_id, body, clue_project=access.readable_project))
+    receipt = await chapter_tasks.submit_analysis(db, chapter_id, body, clue_project=access.readable_project)
+    return created_response(receipt, meta=await chapter_tasks.admission_metadata(db, receipt.task_id))
