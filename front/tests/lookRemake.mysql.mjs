@@ -4,7 +4,7 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' }, prefix: 'jellyfish-s05a4-t34-', port: 25342, apiPort: 25343,
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' }, prefix: 'jellyfish-s05a4-t35-', port: 25352, apiPort: 25353,
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -76,6 +76,18 @@ try {
   await open()
   assert.equal((await all()).length, 2)
   assert.deepEqual((await send(controls)).media_calls, [])
+  const trial = async () => {
+    await button('按新人重制').click()
+    await button('在原套试做').click()
+    await button('移除参考：张晨').waitFor()
+    await page.getByLabel('本次造型说明').fill('巡夜工装')
+  }
+  await trial()
+  await button('取消').last().click()
+  await open()
+  assert.deepEqual((await send(looks)).find(row => row.id === work.id), work)
+  assert.equal((await send(role)).default_actor_id, b.id)
+  assert.deepEqual((await send(controls)).media_calls, [])
   const submit = async (name, expected, text) => {
     const pending = page.waitForResponse(r => r.url().includes(work.character_id + '/looks/') && r.url().endsWith('/tasks'))
     await button('生成').last().click()
@@ -90,16 +102,19 @@ try {
     await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
     await open()
     const target = (await send(role + '/looks?include_pending=true')).find(row => row.name === name)
-    assert.equal(target.tasks.length, 1)
-    assert.equal(target.images.length, 1)
-    assert.equal(target.tasks[0].task_id, task)
-    const record = target.tasks[0].generation
+    const inPlace = target.id === work.id
+    assert.equal(target.tasks.length, inPlace ? 2 : 1)
+    assert.equal(target.images.length, inPlace ? 2 : 1)
+    const record = target.tasks.find(row => row.task_id === task).generation
+    const result = target.images.find(row => row.id !== work.images[0].id)
     assert.deepEqual(record.references, input.references.map(ref =>
       ({ source_kind: null, source_id: null, source_image_id: null, ...ref })))
     assert.equal(record.execution_prompt, text)
-    assert.equal(record.file_id, target.images[0].file_id)
-    assert.equal(target.images[0].actual_actor.id, b.id)
-    assert.equal(target.images[0].view_angle, 'FRONT')
+    assert.equal(record.file_id, result.file_id)
+    assert.notEqual(result.file_id, work.images[0].file_id)
+    assert.equal(record.actual_actor.id, b.id)
+    assert.equal(result.actual_actor.id, b.id)
+    assert.equal(result.view_angle, 'FRONT')
     const { body } = (await send(controls)).media_calls.at(-1)
     assert.equal(body.model, 'gpt-image-1')
     assert.equal(body.prompt, text)
@@ -151,8 +166,34 @@ try {
   assert.equal(failed.description, '巡夜工装')
   assert.deepEqual((await send(looks)).find(row => row.id === work.id), work)
   assert.equal((await send(role)).default_actor_id, b.id)
+  const others = rows => rows.filter(row => row.id !== work.id)
+  const before = others(await all())
+  await open()
+  await trial()
+  await send(controls, { media_fail_next: true })
+  await button('生成').last().click()
+  await page.getByText('生成失败', { exact: true }).first().waitFor({ timeout: 30000 })
+  await open()
+  const attempt = (await all()).find(row => row.id === work.id)
+  assert.equal(attempt.tasks.length, 1)
+  assert.equal(attempt.tasks[0].status, 'failed')
+  assert.deepEqual({ ...attempt, tasks: [] }, work)
+  assert.equal((await send(role)).default_actor_id, b.id)
+  assert.deepEqual(others(await all()), before)
+  await trial()
+  await page.getByRole('checkbox', { name: /江涛.*仅作造型参考/ }).check()
+  const instructions = await preview()
+  assert.match(instructions, /图 2 造型参考：仅参考造型/)
+  assert.match(instructions, /本次造型说明：巡夜工装/)
+  await submit('工装', [[front.file_id, 'identity'], [work.images[0].file_id, 'design']], instructions)
+  await page.getByText('多人', { exact: true }).first().waitFor()
+  const after = await all()
+  assert.deepEqual(others(after), before)
+  const mixed = after.find(row => row.id === work.id)
+  assert.deepEqual(mixed.images.find(row => row.id === work.images[0].id), work.images[0])
+  assert.equal((await send(role)).default_actor_id, b.id)
   const { media_calls, calls } = await send(controls)
-  assert.equal(media_calls.length, 3)
+  assert.equal(media_calls.length, 5)
   assert.deepEqual(calls, [])
   process.stdout.write(JSON.stringify({ pending, failed, work }) + '\n')
 } finally {
