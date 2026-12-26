@@ -155,6 +155,12 @@ class ControlledModel:
             if status == 'blocked' and '提前露灯' in scope.get('suggestion', ''):
                 text = '提前露灯与第八场先听开关声、避免提前露灯的决定冲突'
             candidate = dict(target=scope['target'], excerpt=excerpt, text=text, status=status)
+            if scope.get('sound') and status == 'candidate':
+                candidate.update(text='听筒人声优先，远处列车声压低', sound=dict(
+                    layers='听筒人声优先，远处列车声压低', delivery='急促，右侧电话音，字音清晰',
+                    coverage='首段至省略号，铃声打断，次段续至句末，末字与列车声重叠',
+                    audience='观众独听完整澄清', audible='阿青在隔音门外不可听', heard='阿青没听到',
+                    understood='阿青未获澄清', believed='阿青原判断不变', implementation='后期混录'))
             if mode == 'hold-direction':
                 deadline = monotonic() + 20
                 while control.get('report_mode') == mode and monotonic() < deadline:
