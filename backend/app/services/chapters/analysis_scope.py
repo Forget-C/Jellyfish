@@ -91,7 +91,9 @@ def retain(rows, spans, text):
             if start >= end:
                 break
             stop = min(left, end)
-            if start < stop and not row.get('needs_review') and text[start:stop].strip():
+            # 不能把跨界旧引文的失效部分换成新正文，误报为已覆盖。
+            if (start < stop and not row.get('needs_review') and text[start:stop].strip()
+                    and text[start:stop] == row['excerpt'][start - row['start']:stop - row['start']]):
                 yield dict(row, id=f'auto-{start}-{stop}', start=start, end=stop, excerpt=text[start:stop])
             start = max(start, right)
 
