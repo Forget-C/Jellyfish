@@ -243,6 +243,13 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         system = system.model_copy(update={'content': system.content +
             '\n提交或修改可附 final。阶段提交填 false，必要语义判断已做完填 true。省略时仅独立可证的目标可直接结束。'})
 
+    elif llm.budget.source_basis and not inputs.classification_only:
+        # 允许在最后一次请求内交付局部修正。业务仍须验证已覆盖全部事件及关系。
+        for schema in schemas:
+            function = schema['function']
+            if function['name'] == 'edit_event':
+                function['parameters']['properties']['final'] = {'type': 'boolean', 'description': '已完成判断时填 true'}
+
     if measure:
         return _available(llm.budget, system, messages[1:], schemas)
 
@@ -287,7 +294,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             return ToolMessage(content='{"blocked":"预留必要修正额度或无后续读取机会"}',
                                name=call['name'], tool_call_id=call['id'])
         writing = call['name'] in ('submit_events', 'edit_event')
-        if direct and writing and isinstance(call['args'].get('final'), bool):
+        may_finish = direct or (llm.budget.source_basis and call['name'] == 'edit_event')
+        if may_finish and writing and isinstance(call['args'].get('final'), bool):
             clean = dict(call['args'])
             clean.pop('final')
             request = request.override(tool_call=dict(call, args=clean))
@@ -346,19 +354,27 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     class GoalReached(Exception):
         """进入既有业务采用流程。"""
 
+    # 首次处理实际诊断才占一轮。接管时同样从最近一次写入回执重建，
+    # BudgetedModel 先回放已存响应，回放不会再次占额。
+    diagnosis = None
+
     @wrap_model_call
     def decide(request, _handler):
+        nonlocal diagnosis
         # 不将 Deep Agents 默认文件、委派等能力或其系统说明交给原文任务。
         llm.budget.review_plan = {}
         messages = _fit(llm.budget, system, request.messages, schemas)
         # 以写入回执开启修正轮次，轮内查证和进度读取不重复计次。
         semantic = False
         last = request.messages[-1]
-        if direct and isinstance(last, ToolMessage) and last.name in ('submit_events', 'edit_event'):
+        if isinstance(last, ToolMessage) and last.name in ('submit_events', 'edit_event'):
             receipt = events.book.read(events.owner)
             if receipt and 'stage' in json.loads(last.content):
                 intent = llm.budget.event_progress['call']['args'].get('final')
-                if receipt.can_finish(intent):
+                if direct and receipt.can_finish(intent):
+                    raise GoalReached
+                if (llm.budget.source_basis and last.name == 'edit_event' and intent is True
+                        and receipt.can_finish(None)):
                     raise GoalReached
         if enhanced and isinstance(last, ToolMessage):
             reason = _exploration_stop(llm.budget.exploration, request.messages, events)
@@ -371,9 +387,12 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             if receipt and receipt.report.issues:
                 if reason := json.loads(last.content).get('stop') or events.book.repeated_problem(events.owner):
                     raise StopCorrection(reason)
+                semantic = diagnosis != receipt.report.issues
+                diagnosis = receipt.report.issues
+                needed = ('requests', 'tools', 'corrections') if semantic else ('requests', 'tools')
                 view = llm.budget.report()
                 if not llm.budget.recovering and any(not view[scope]['remaining'][key] for scope in ('task', 'operation')
-                       for key in ('requests', 'tools', 'corrections')):
+                       for key in needed):
                     if enhanced and llm.budget.interactive:
                         prompt = llm.budget.input_cap - _available(llm.budget, system, messages[1:], schemas)
                         links = [issue.link for issue in receipt.report.issues]
@@ -381,7 +400,6 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                         ask_extension(llm.budget, BudgetExceeded('剩余额度不足以复核'),
                                       request.messages, prompt, delivery, events, correction=True)
                     raise StopCorrection('剩余额度不足以复核')
-                semantic = True
         if llm.budget.interactive and events.book.read(events.owner):
             progress = events.book.eligible(events.owner)
             llm.budget.verified_events = [event.model_dump(mode='json') for event in progress.events]
