@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
+process.env.S05A_NO_GENERATION = '1'
 const { api, studio, origin, device, cleanup } = await storyRuntime({
   env: { CHAPTER_IDENTITY_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1' },
   prefix: 'jellyfish-s05a33-', port: 15133, apiPort: 18133,
@@ -67,7 +68,7 @@ try {
   await linked.context().addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   await linked.goto(origin + '/projects/' + project.id + '?tab=files')
   await linked.getByRole('button', { name: '预览' + location.name, exact: true }).click()
-  for (const label of [/林渡.*定妆照.*工装.*侧面/, /叶青.*借用定妆照.*工装.*侧面/]) {
+  for (const label of [/林渡.*定妆照.*工装.*侧面/, /叶青.*借用定妆照.*工装.*侧面.*袖口细节/]) {
     const [detail] = await Promise.all([linked.waitForEvent('popup'), linked.getByRole('link', { name: label }).click()])
     await detail.getByText('文件定位', { exact: true }).waitFor({ timeout: 10000 })
     assert.equal(new URL(detail.url()).searchParams.get('member'), d)
@@ -79,6 +80,7 @@ try {
   assert.deepEqual(await send(roles + '/' + target.id + '/looks'), [])
   await send(controls, { subject: ['default', 'member'], read_only: true })
   assert.deepEqual(await send(path(target)), [reference])
+  assert.equal((await page.request.put(path(target) + '/' + d, { data: { ...body, purpose: '越权' } })).status(), 403)
   assert.equal((await page.request.patch(base, { data: { name: '借用方误改', expected: { name: saved.name } } })).status(), 403)
   assert.deepEqual((await send(url)).find(item => item.id === saved.id), saved)
   await send(controls, { subject: ['default', 'admin'] })
@@ -112,6 +114,11 @@ try {
   assert.match(await inUse.text(), /叶青.*袖口细节/)
   assert.deepEqual(await current(), before)
   const replace = data => page.request.put(path(target) + '/' + d, { data })
+  assert.equal((await replace({ ...body, purpose: '外套剪裁' })).status(), 200)
+  assert.deepEqual(await send(path(target)), [{ ...reference, look_name: '旧工装', purpose: '外套剪裁' }])
+  const uses = (await send(studio + '/files/' + file)).asset_locations
+  assert.equal(uses.find(row => row.borrowed).borrowed_purpose, '外套剪裁')
+  assert.equal((await replace(body)).status(), 200)
   const replacement = { ...body, image_id: a, file_id: saved.images.find(i => i.id === a).file_id }
   assert.equal((await replace({ ...replacement, file_id: file })).status(), 409)
   assert.deepEqual(await send(path(target)), [{ ...reference, look_name: '旧工装' }])
@@ -140,6 +147,12 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: '林渡', exact: true }).click()
   await page.getByRole('button', { name: /^旧工装 · 侧面 #/ }).click()
   await page.getByLabel('借用用途').fill('袖口细节')
+  assert.deepEqual(await send(path(target)), [])
+  assert.equal((await send(fileUrl)).usage_count, 2)
+  await page.getByText('保存为长期参考', { exact: true }).waitFor()
+  await page.getByText(file, { exact: false }).first().waitFor()
+  const picture = page.locator('img').filter({ visible: true }).and(page.locator('img[src*="' + file + '"]')).first()
+  assert.equal(await picture.evaluate(async img => { await img.decode(); return img.naturalWidth }), 110)
   await button('确认借用').click()
   await button('解除借用').waitFor()
   const next = await device({ viewport: { width: 1440, height: 900 } })
@@ -147,6 +160,17 @@ try {
   await next.getByText('林渡 · 旧工装 · 侧面').waitFor()
   await next.getByText('袖口细节').waitFor()
   assert.deepEqual(await storyboardRequests(next).send(path(target)), [{ ...reference, look_name: '旧工装', borrowed_look_name: '旧工装' }])
+  await nextButton('修改用途').click()
+  await next.getByLabel('借用用途').fill('版型')
+  await nextButton('保存借用用途').click()
+  await next.getByText('版型', { exact: true }).waitFor()
+  const revised = await send(path(target))
+  assert.deepEqual(revised, [{ ...reference, look_name: '旧工装', borrowed_look_name: '旧工装', purpose: '版型' }])
+  assert.equal((await send(fileUrl)).asset_locations.find(row => row.asset_id === target.id).borrowed_purpose, '版型')
+  assert.deepEqual(await current(), before)
+  assert.deepEqual(await send(targetUrl + '/looks'), [])
+  assert.deepEqual((await send(targetUrl)).references, [])
+  assert.equal((await send(entity)).default_actor_id, null)
   await nextButton('替换借图').click({ timeout: 4000 })
   await next.getByRole('dialog').getByRole('button', { name: '林渡', exact: true }).click()
   await next.getByRole('button', { name: /^晚宴 · .* #/ }).click()
@@ -158,6 +182,8 @@ try {
   await nextButton('确认解除').click()
   await nextButton('解除借用').waitFor({ state: 'hidden' })
   assert.deepEqual(await send(path(target)), [])
+  assert.deepEqual((await send(studio + '/files/' + other.images[0].file_id)).asset_locations.map(row => row.asset_id), [role.id])
+  assert.equal((await send(path(third)))[0].purpose, '袖口细节')
   assert.equal((await page.request.delete(path(third) + '/' + d)).status(), 200)
   assert.equal((await page.request.delete(member)).status(), 200)
   assert.deepEqual(await (await page.request.get(fileUrl + '/download')).body(), files[3].buffer)
