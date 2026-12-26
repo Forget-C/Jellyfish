@@ -9,6 +9,7 @@ from botocore.exceptions import ClientError
 from PIL import Image
 
 from app.core.storage import StoredFileInfo
+from app.models.experiment_sessions import ExperimentSession
 from app.models.llm import Model
 from app.models.studio_prompts_files_timeline import FileItem
 from app.models.task import Task, TaskOutput
@@ -72,6 +73,14 @@ async def test_reset_retires_lab_history_and_uses_the_default_model(lab, monkeyp
     assert 'reset' in new['capabilities']
     assert new['history']['models']['text'] == 'canvas-text'
     assert new['history']['messages'] == [] and new['history']['tool_calls'] == {}
+    async with client.canvas_sessions() as db:
+        session = await db.get(ExperimentSession, new['session_id'])
+        retired, = session.compaction['retired'].values()
+        assert retired['layers']['operation']['settled']['requests'] == 1
+        call, = retired['calls'].values()
+        assert call['status'] == 'late'
+        assert '不能写入新对话的摘要' not in str(session.compaction)
+    assert 'retired' not in str(new)
     assert new['history']['active_turn'] is None and new['history']['question'] is None
     assert (await client.get(url + '/snapshot')).json()['data'] == new
     event, = await read_chat_events(client, url, after=previous['cursor'])

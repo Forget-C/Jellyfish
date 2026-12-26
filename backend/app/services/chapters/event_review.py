@@ -29,6 +29,7 @@ class RelationIssue:
     reasons: dict[str, str]
     source: tuple[int, int] | None
     allowed: tuple[str, ...] = ('关系', '有依据的事件角色')
+    missing_participants: tuple[str, ...] = ()
 
 
 @dataclass
@@ -214,7 +215,10 @@ class EventReview:
                         event.relations.append(link.model_copy(deep=True))
                     continue
                 source = (event.start, event.end) if result else None
-                issues.append(RelationIssue((i, j, k), deepcopy(raw), reasons.copy(), source))
+                missing = tuple(side for side in ('subject', 'target')
+                                if link and side in reasons and not counts[getattr(link, side)])
+                issues.append(RelationIssue((i, j, k), deepcopy(raw), reasons.copy(), source,
+                                            missing_participants=missing))
             if result and any(p.name not in event.excerpt for p in event.participants):
                 blocked = '参与者缺少本事件原文依据'
                 event.participants = [p for p in event.participants if p.name in event.excerpt]
@@ -249,13 +253,14 @@ def _review_refs(event, rows, i, j, issues, located, paused):
         key = eid, str(k)
         reasons = {'subject' if side == 'source' else 'target': '本事件缺少参与者'
                    for side in report.missing.get(key, ())}
+        missing = tuple(reasons)
         if not reasons:
             if key in report.link_errors:
                 reasons['relation'] = report.link_errors[key]
             elif report.links[key].status != 'confirmed':
                 reasons['kind'] = report.links[key].status
         if reasons:
-            issues.append(RelationIssue((i, j, k), rows[k], reasons, source))
+            issues.append(RelationIssue((i, j, k), rows[k], reasons, source, missing_participants=missing))
         elif k in paused:
             review = paused[k]
             issues.append(RelationIssue((i, j, k), rows[k], {'ownership': review['outcome']},

@@ -172,9 +172,13 @@ def _usage(value: dict[str, Any] | None) -> UsageMetadata | None:
 
 
 def _chunk(event: ProviderChatEvent) -> ChatGenerationChunk:
+    metadata: dict[str, Any] = {"id": event.response_id} if event.response_id else {}
+    if event.kind == "completed" and event.usage is not None:
+        # 规范化用量需要补零。结算仍须区分供应商明确报告的零与缺报。
+        metadata["token_usage"] = event.usage
     return ChatGenerationChunk(
         message=AIMessageChunk(
-            response_metadata={"id": event.response_id} if event.response_id else {},
+            response_metadata=metadata,
             content=event.text, usage_metadata=_usage(event.usage),
             tool_call_chunks=[
                 {

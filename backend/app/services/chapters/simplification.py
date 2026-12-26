@@ -12,7 +12,7 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.models.task import Task
 from app.schemas.skills.script_processing import ScriptSimplificationResult
 from app.services.directing.task_budget import OUTPUT_LIMIT
-from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch, receipt_digest, reserve_model
+from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch, output_limit, receipt_digest, reserve_model
 
 
 # 原流程最多一次结构化提取及一次备用格式调用。仅限精简，无工具和业务修正。
@@ -57,14 +57,10 @@ def simplification_admission(task: Task, principal: Principal) -> ExecutionDecis
 def simplification_reservation(params, capability, worker_id):
     """精简沿用章节输出上限和提供方更小的单次限制。"""
     ceiling = min(OUTPUT_LIMIT, capability.max_output_tokens or OUTPUT_LIMIT)
-    configured = [params[key] for key in OUTPUT_KEYS if key in params]
-    if not configured:
+    if not any(key in params for key in OUTPUT_KEYS):
         params["max_tokens"] = ceiling
-    elif (len(configured) != 1 or not isinstance(configured[0], int)
-          or isinstance(configured[0], bool) or configured[0] <= 0):
-        raise ProviderDataError("invalid_output_limit")
     else:
-        ceiling = min(ceiling, configured[0])
+        ceiling = min(ceiling, output_limit(params))
 
     def reserve(task, root, principal, body):
         if body.get("tools") or body.get("functions"):

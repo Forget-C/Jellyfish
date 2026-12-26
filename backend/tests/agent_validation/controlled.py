@@ -58,6 +58,12 @@ def provider(receipts, case, *, usage=None):
                             model='gpt-4o', choices=[dict(index=0, message=message, finish_reason=delivery)])
             if usage is not None:
                 response['usage'] = usage
+            if self.path.endswith('/responses'):
+                output = [dict(type='function_call', call_id=tool['id'], **tool['function'])
+                          for tool in message.get('tool_calls', [])]
+                if message.get('content'):
+                    output.append(dict(type='message', content=[dict(type='output_text', text=message['content'])]))
+                response = dict(id='resp_synthetic', status='completed', output=output)
             if delivery == 'image':
                 response = {'data': [{'b64_json': content}]}
             if delivery == 'error' or isinstance(delivery, int):

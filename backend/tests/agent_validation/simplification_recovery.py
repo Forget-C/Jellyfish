@@ -33,9 +33,11 @@ def run(mode="received"):
         with closing(sqlite3.connect(database)) as db, db:
             db.execute("UPDATE tasks SET input_snapshot=json_set(input_snapshot, '$.execution_policy.requests', 1)")
         point = "adopted" if mode == "terminal" else "simplification-received"
-        if mode in {"reserved", "unsaved", "validated"}:
+        if mode in {"reserved", "unsaved", "validated", "graceful"}:
             point = f"simplification-{mode}"
-        assert launch(interrupt=point).wait(timeout=40) == (82 if mode == "terminal" else 81)
+        assert launch(interrupt=point).wait(timeout=40) == {"terminal": 82, "graceful": 0}.get(mode, 81)
+        if mode == "graceful":
+            assert read(task + "/status")["status"] == "queued"
 
         def state():
             with closing(sqlite3.connect(database)) as db:
@@ -84,5 +86,5 @@ def run(mode="received"):
 
 
 if __name__ == "__main__":
-    for case in (*FAULTS, "reserved", "received", "validated", "terminal"):
+    for case in (*FAULTS, "reserved", "received", "validated", "graceful", "terminal"):
         run(case)

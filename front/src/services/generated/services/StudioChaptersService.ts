@@ -2630,6 +2630,7 @@ export class StudioChaptersService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                409: `分析依据已改变，或原操作尚有待核实的请求`,
                 422: `Validation Error`,
             },
         });

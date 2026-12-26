@@ -114,6 +114,19 @@ def _layer(limits, used, estimate, output):
     return BudgetLayer({k: limits[k] for k in settled}, settled)
 
 
+def _dispatch_messages(body):
+    """只从最终报文读取证据。Responses 可只带上一轮之后的工具结果。"""
+    if "messages" in body:
+        return body["messages"]
+    if not isinstance(body.get("input"), list):
+        raise ProviderDataError("章节查证请求缺少输入")
+    return [
+        dict(role="tool", tool_call_id=item.get("call_id"), content=item.get("output"))
+        if item.get("type") == "function_call_output" else item
+        for item in body["input"]
+    ]
+
+
 def reserve_source(root, row, principal, budget, body, output):
     """宿主持有根任务和载体锁。临时估算只为组装输出参数，正式发送按实际 JSON 核准。"""
     admission = source_admission(row, principal)
@@ -139,7 +152,14 @@ def reserve_source(root, row, principal, budget, body, output):
     result = reserve_work(admission, ledger, facts, WorkRequest(ref, tokens=tokens))
     if result.decision.action != "continue":
         raise ProviderDataError(f"章节查证超出可用额度：{result.decision.reason}")
-    delivery = delivery_plan(body["messages"], budget.usage.get("delivery", []))
+    messages = _dispatch_messages(body)
+    delivery = delivery_plan(messages, budget.usage.get("delivery", []))
+    progress = dict(row.execution_progress)
+    step = progress.pop("pending_review", None)
+    if step:
+        last = messages[-1] if messages else {}
+        if last.get("role") != "tool" or review_key(last.get("tool_call_id"), last.get("content")) != step["key"]:
+            raise ProviderDataError("必要复核请求缺少对应诊断")
     delta = len(payload) - budget.estimate
     for usage in (budget.usage, operation):
         usage["input"] += delta
@@ -153,13 +173,9 @@ def reserve_source(root, row, principal, budget, body, output):
     root.storyboard_interaction = {**root.storyboard_interaction, "operation_usage": operation}
     row.storyboard_interaction = {**row.storyboard_interaction, "budget_usage": budget.usage,
                                   "dispatch_budget": budget.report()}
-    progress = dict(row.execution_progress)
     call = dict(delivery=delivery, owner=ref.owner, operation=root.id, scope=sorted(ref.scope), status="reserved",
                 digest=sha256(payload).hexdigest(), input_source="utf8_bytes", input=len(payload), output=output)
-    if step := progress.pop("pending_review", None):
-        last = body["messages"][-1]
-        if last.get("role") != "tool" or review_key(last.get("tool_call_id"), last.get("content")) != step["key"]:
-            raise ProviderDataError("必要复核请求缺少对应诊断")
+    if step:
         call["review_step"] = step
     row.execution_progress = {**progress, "calls": {**progress.get("calls", {}), ref.call_id: call}}
 

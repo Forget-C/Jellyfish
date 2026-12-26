@@ -9,7 +9,7 @@ import httpx
 from httpx_sse import EventSource, SSEError
 
 from app.core.contracts.model_provider import UnsupportedModelInput, ProviderChatEvent, ProviderChatResult
-from app.core.integrations.openai.chat import OpenAIConnection
+from app.core.integrations.openai.chat import OpenAIConnection, collect_tool_calls
 
 
 def _inputs(messages):
@@ -132,27 +132,35 @@ class OpenAIResponses(OpenAIConnection):
     async def invoke(self, messages, *, options=None):
         async with self._request(self._payload(messages, options, stream=False)) as (raw, receipt):
             await raw.aread()
+        try:
             response = raw.json()
-        if response.get("status") not in ("completed", "incomplete"):
-            if receipt:
+            usage = _usage(response)
+            if response.get("status") in ("completed", "incomplete"):
+                calls = [_call(item) for item in response["output"] if item["type"] == "function_call"]
+                content = "".join(block.get("text") or block.get("refusal", "") for item in response["output"]
+                                  if item["type"] == "message" for block in item["content"])
+                choice = ProviderChatEvent("completed", text=content, tool_calls=calls,
+                                           finish_reason=_finish_reason(response, bool(calls)),
+                                           response_id=response.get("id"))
+            else:
                 reason = "cancelled" if response.get("status") == "cancelled" else "failed"
-                await receipt(ProviderChatResult([ProviderChatEvent("completed", finish_reason=reason)], _usage(response)))
-            raise ValueError("Responses request did not produce a result")
-        calls = [_call(item) for item in response["output"] if item["type"] == "function_call"]
-        content = "".join(block.get("text") or block.get("refusal", "") for item in response["output"]
-                          if item["type"] == "message" for block in item["content"])
-        reason = _finish_reason(response, bool(calls))
-        result = ProviderChatResult([ProviderChatEvent("completed", text=content, tool_calls=calls, finish_reason=reason,
-                                                     response_id=response.get("id"))],
-                                    _usage(response))
+                choice = ProviderChatEvent("completed", finish_reason=reason)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            if receipt:
+                await receipt("failed")
+            raise
+        result = ProviderChatResult([choice], usage)
         if receipt:
             await receipt(result)
+        if choice.finish_reason in ("failed", "cancelled"):
+            raise ValueError("Responses request did not produce a result")
         return result
 
     async def stream(self, messages, *, options=None):
         body = self._payload(messages, options, stream=True)
         has_calls = refused = False
         parts = []
+        calls = {}
         receipt = None
         try:
             async with self._request(body) as (response, receipt):
@@ -166,10 +174,15 @@ class OpenAIResponses(OpenAIConnection):
                         yield ProviderChatEvent("delta", text=event["delta"])
                     elif kind == "response.output_item.added" and event["item"]["type"] == "function_call":
                         has_calls = True
-                        yield ProviderChatEvent("delta", tool_calls=[{"index": event["output_index"], **_call(event["item"])}])
+                        fragments = [{"index": event["output_index"], **_call(event["item"])}]
+                        if receipt:
+                            collect_tool_calls(calls, fragments)
+                        yield ProviderChatEvent("delta", tool_calls=fragments)
                     elif kind == "response.function_call_arguments.delta":
-                        yield ProviderChatEvent("delta", tool_calls=[{"index": event["output_index"],
-                                                                     "function": {"arguments": event["delta"]}}])
+                        fragments = [{"index": event["output_index"], "function": {"arguments": event["delta"]}}]
+                        if receipt:
+                            collect_tool_calls(calls, fragments)
+                        yield ProviderChatEvent("delta", tool_calls=fragments)
                     elif kind in ("response.completed", "response.incomplete"):
                         reason = _finish_reason(event["response"], has_calls)
                         if refused:
@@ -177,7 +190,8 @@ class OpenAIResponses(OpenAIConnection):
                         elif kind == "response.incomplete" and reason in ("stop", "tool_calls"):
                             reason = "incomplete"
                         if receipt:
-                            choice = ProviderChatEvent("completed", text="".join(parts), finish_reason=reason)
+                            choice = ProviderChatEvent("completed", text="".join(parts), finish_reason=reason,
+                                                       tool_calls=list(calls.values()), response_id=event["response"].get("id"))
                             await receipt(ProviderChatResult([choice], _usage(event["response"])))
                         yield ProviderChatEvent("completed", finish_reason=reason, usage=_usage(event["response"]),
                                                 response_id=event["response"].get("id"))

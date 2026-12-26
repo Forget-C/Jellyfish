@@ -37,6 +37,8 @@ def violations(path, source, approved=None):
                 ):
                     errors.append(f"{path}:{node.lineno} dependency")
     legacy = Counter({
+        ("services/task_service.py", "JELLYFISH_SOURCE_AGENT"): 1,
+        ("services/one_shot_tasks.py", "JELLYFISH_SOURCE_AGENT"): 1,
         ("services/task_service.py", "JELLYFISH_SOURCE_LIMITS"): 2,
         ("services/task_service.py", "SOURCE_VARIANT"): 1,
         ("services/task_service.py", "source_variant"): 2,
@@ -146,7 +148,7 @@ def missing_declaration(node, symbol, scope):
 
 @pytest.mark.parametrize("source", [
     "os.getenv('JELLYFISH_SOURCE_LIMITS')", "os.environ['JELLYFISH_EXECUTION_EXPERIMENT']",
-    "if task_budget.SOURCE_VARIANT: run()", "config.get('source_variant')",
+    "if task_budget.SOURCE_VARIANT: run()", "config.get('source_variant')", "os.getenv('JELLYFISH_SOURCE_AGENT')",
 ])
 def test_experiment_switch_cannot_select_new_execution_paths(source):
     assert violations("services/new.py", source) == ["services/new.py:1 experiment"]
@@ -162,7 +164,7 @@ def experiment_sites(tree):
             key = node.id
         else:
             continue
-        if key in {"SOURCE_VARIANT", "source_variant", "JELLYFISH_SOURCE_LIMITS"} or (
+        if key in {"SOURCE_VARIANT", "source_variant", "JELLYFISH_SOURCE_LIMITS", "JELLYFISH_SOURCE_AGENT"} or (
             key.startswith("JELLYFISH_") and key.endswith(("_EXPERIMENT", "_VARIANT", "_LIMITS"))
         ):
             yield node, key

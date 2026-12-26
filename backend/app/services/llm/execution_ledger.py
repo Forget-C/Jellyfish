@@ -49,7 +49,7 @@ async def operation_owner(db, task):
     return root
 
 
-def _layers(task, root):
+def model_layers(task, root):
     layers = {}
     for name, row in (("task", task), ("operation", root)):
         state = row.execution_progress
@@ -60,22 +60,6 @@ def _layers(task, root):
         else:
             layers[name] = BudgetLayer(OPERATION_LIMITS.copy())
     return _LAYERS.validate_python(layers)
-
-
-def _save_task_state(task, root, state):
-    """关联任务仅在首任务保存操作层，轮次与独立任务直接保存完整进展。"""
-    if root is not task:
-        layers = state["layers"]
-        original = root.execution_progress
-        pending = set(original.get("pending_tasks", []))
-        pending.discard(task.id)
-        if _unresolved(_CALLS.validate_python(state["calls"])):
-            pending.add(task.id)
-        root.execution_progress = {
-            **original, "pending_tasks": sorted(pending),
-            "layers": {**original.get("layers", {}), "operation": layers.pop("operation")},
-        }
-    task.execution_progress = state
 
 
 def save_ledger(state, ledger):
@@ -89,20 +73,23 @@ def save_ledger(state, ledger):
 
 def reserve_model(task, root, admission, body, capability, worker_id):
     """沿用任务领取、撤销状态与已保存的累计。"""
-    state, ref = reserve_request(
+    return reserve_request(
         task.execution_progress, admission, body, capability, worker_id, task.worker_instance_id,
-        cancelled=task.id if task.cancel_requested_at else None, layers=_layers(task, root),
+        cancelled=task.id if task.cancel_requested_at else None, layers=model_layers(task, root),
     )
-    _save_task_state(task, root, state)
-    return ref
+
+
+def output_limit(body):
+    """提供方可选三种字段名，每次请求只能有一个正整数上限。"""
+    limits = [body[key] for key in OUTPUT_KEYS if key in body]
+    if len(limits) != 1 or not isinstance(limits[0], int) or isinstance(limits[0], bool) or limits[0] <= 0:
+        raise ProviderDataError("invalid_output_limit")
+    return limits[0]
 
 
 def reserve_request(state, admission, body, capability, owner, claim, *, cancelled=None, input_estimate=None, layers=None):
     """按最终报文预占，未指定业务估算时按 UTF-8 字节估算。"""
-    limits = [body[key] for key in OUTPUT_KEYS if key in body]
-    if len(limits) != 1 or not isinstance(limits[0], int) or isinstance(limits[0], bool) or limits[0] <= 0:
-        raise ProviderDataError("invalid_output_limit")
-    output = limits[0]
+    output = output_limit(body)
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     model = dict(input=capability.max_input_tokens or OPERATION_LIMITS["input"],
                  output=capability.max_output_tokens or OPERATION_LIMITS["output"])
@@ -202,39 +189,6 @@ def settle_request(state, ref, response, active, *, layers=None):
         raise ProviderDataError(result.reason)
     state["requests"][ref.call_id]["finish_reason"] = reason
     return save_ledger(state, result.ledger), reason
-
-
-async def settle_model(access, task_id, ref, response, *, assess=None):
-    """在 Worker 循环重读原调用，只有该调用可结算本次响应。"""
-    async with access.session() as db, db.begin():
-        task = await db.get(Task, task_id, with_for_update=True)
-        state = task.execution_progress
-        active = task.worker_instance_id == ref.owner and task.status == "running" and not task.cancel_requested_at
-        root = await operation_owner(db, task)
-        state, reason = settle_request(state, ref, response, active, layers=_layers(task, root))
-        _save_task_state(task, root, state)
-        validation = failure = None
-        if active and assess and reason == "stop":
-            text = response.choices[0].text
-            task.execution_progress["received"] = dict(
-                call_id=ref.call_id, text=text, digest=receipt_digest(task, ref.call_id, text),
-            )
-    if not active:
-        raise ProviderDataError("claim_expired")
-    if assess and reason == "stop":
-        validation, failure = assess(response)
-        async with access.session() as db, db.begin():
-            task = await db.get(Task, task_id, with_for_update=True)
-            if task.worker_instance_id != ref.owner or task.status != "running" or task.cancel_requested_at:
-                raise ProviderDataError("claim_expired")
-            state = deepcopy(task.execution_progress)
-            if state["received"]["call_id"] != ref.call_id:
-                raise ProviderDataError("unmatched")
-            state["requests"][ref.call_id]["validation"] = validation
-            if failure:
-                state.pop("received")
-            task.execution_progress = state
-    return reason, validation, failure
 
 
 def execute_turn_tool(state, admission, claim, *, value):

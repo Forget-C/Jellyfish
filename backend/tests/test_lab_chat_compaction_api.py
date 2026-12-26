@@ -65,6 +65,10 @@ async def test_compacts_only_older_turns_and_preserves_original_chat(lab, monkey
             return await real_send(client, request, **kwargs)
         body = json.loads(request.content)
         requests.append(body)
+        if is_compaction(body):
+            session_url = '/api/v1/studio/experiment-sessions/' + lab[1].rsplit('/', 1)[1]
+            removed = await lab[0].delete(session_url)
+            assert removed.status_code == 409 and 'CHAT_COMPACTION_BUSY' in removed.text
         content = '早期生成要求摘要' if is_compaction(body) else f"答复 {body['messages'][-1]['content']}"
         return reply(request, body, content)
 

@@ -110,8 +110,8 @@ class EventTools:
         if participant.features:
             return '补交参与者不能新增特征'
         for issue in issues:
-            for side, reason in issue.reasons.items():
-                if reason == '本事件缺少参与者' and issue.link[side] == (participant.ref or participant.name):
+            for side in issue.missing_participants:
+                if issue.link[side] == (participant.ref or participant.name):
                     kind = issue.link.get('kind')
                     if kind in ('owns', 'keeps') and side == 'subject':
                         return _missing_subject_error(participant, event, kind)
@@ -154,7 +154,7 @@ class EventTools:
             start, end = issue['source']
             issue['excerpt'] = self.owner.basis.raw_text[start:end]
             allowed = ['查证原文']
-            if '本事件缺少参与者' in issue['reasons'].values():
+            if issue['missing_participants']:
                 allowed.append('仅补本事件缺失参与者')
             elif 'ownership' not in issue['reasons']:
                 allowed.append('仅修正本条未决关系')
@@ -246,7 +246,7 @@ def diagnostic_query(data, basis, spans):
     if not isinstance(link, dict) or not isinstance(link.get('kind'), str):
         return None
     endpoint = {'所属': 'target', 'owns': 'subject'}.get(link['kind'])
-    if (not endpoint or issue['reasons'] != {endpoint: '本事件缺少参与者'}
+    if (not endpoint or tuple(issue.get('missing_participants', ())) != (endpoint,) or len(issue['reasons']) != 1
             or [*issue['position'][:2], 'event'] not in data['refs'].values()):
         return None
     name = issue['link'][endpoint]

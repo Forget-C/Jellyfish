@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, UTC
 from uuid import uuid4
 
+from fastapi import HTTPException
 from langchain.agents.middleware import ModelResponse
 from langchain_core.messages import AIMessage
 from sqlalchemy import select, update
@@ -45,6 +46,25 @@ async def claim(db, session_id, turn_id, *, paused=False):
     return owner if acquired.rowcount else None
 
 
+def tool_step(execution, choice):
+    """和模型回执一起保存可重放的指令，同一轮的调用标识只能绑定一份参数。"""
+    try:
+        message = AIMessage(content=choice.text, additional_kwargs={'tool_calls': choice.tool_calls})
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+    if not message.tool_calls or len(message.tool_calls) != len(choice.tool_calls):
+        return None
+    seen = {call['id']: call for step in execution['steps'] for call in step['tool_calls']}
+    current = set()
+    for call in message.tool_calls:
+        identity = call.get('id')
+        if not identity or identity in current or (identity in seen and seen[identity] != call):
+            return None
+        current.add(identity)
+    return {'content': choice.text, 'tool_calls': message.tool_calls,
+            'response_metadata': {'id': choice.response_id} if choice.response_id else {}}
+
+
 class ModelSteps:
     """Checkpoint each actual model decision before any associated tool can run."""
 
@@ -65,11 +85,15 @@ class ModelSteps:
             async with media.sessions.begin() as db:
                 session = await media.require_active(db)
                 state = session.chat_execution
-                session.chat_execution = {**state, 'steps': [*state['steps'], {
-                    'content': message.content, 'tool_calls': message.tool_calls,
-                    'response_metadata': {key: value for key, value in message.response_metadata.items()
-                                          if key == 'id'},
-                }]}
+                if self.position < len(state['steps']):
+                    if state['steps'][self.position]['tool_calls'] != message.tool_calls:
+                        raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
+                else:
+                    session.chat_execution = {**state, 'steps': [*state['steps'], {
+                        'content': message.content, 'tool_calls': message.tool_calls,
+                        'response_metadata': {key: value for key, value in message.response_metadata.items()
+                                              if key == 'id'},
+                    }]}
             self.position += 1
         return response
 

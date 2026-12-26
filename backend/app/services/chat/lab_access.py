@@ -12,6 +12,7 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.models.llm import ModelCategoryKey
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR, model_input_tokens
+from app.services.chat.turn_recovery import tool_step
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.llm.execution_ledger import OUTPUT_KEYS, execute_turn_tool, reserve_request, settle_request, has_pending_dispatch
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
@@ -164,6 +165,14 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested):
                         'tool': tool, 'call_id': ref.call_id, 'text': choice.text, 'calls': choice.tool_calls,
                     },
                 }}
+            elif active and reason == 'tool_calls':
+                execution = session.chat_execution
+                step = tool_step(execution, response.choices[0])
+                if step:
+                    session.chat_execution = {**execution, 'steps': [*execution['steps'], step]}
+                else:
+                    session.chat_execution = {**execution, 'invalid_tool_call': ref.call_id}
+                    reason = 'invalid_tool_calls'
             elif active and reason == 'stop':
                 # 与原调用结算同事务保存，最终消息和事件成功写入时一起清除。
                 session.chat_execution = {**session.chat_execution, 'received': {

@@ -13,7 +13,7 @@ from tests.agent_validation.lab_compaction import ask, payload
 from tests.simplification_baseline import workload
 
 
-@pytest.mark.parametrize('change', ['missing_usage', 'usage', 'capability', 'budget', 'tools', 'invalid'])
+@pytest.mark.parametrize('change', ['missing_usage', 'usage', 'capability', 'budget', 'tools', 'invalid', 'collision'])
 def test_nested(change):
     source = '天亮时，雨终于停了。'
     result = {'simplified_script_text': '天亮雨停。', 'simplification_summary': '保留转折。'}
@@ -39,6 +39,8 @@ def test_nested(change):
         return call('simplify_script', {'script_text': ' ' if change == 'invalid' else source})
 
     cases = [(first, 'tool_calls'), (nested, 'stop'), ('雨停。', 'stop')]
+    if change == 'collision':
+        cases.insert(2, (call('simplify_script', {'script_text': '另一份原文。'}), 'tool_calls'))
     usage = None if change == 'missing_usage' else {'prompt_tokens': 200, 'completion_tokens': 10}
     with workload(iter(cases), provider_handler=partial(provider, usage=usage)) as (client, database, receipts, _):
         with closing(sqlite3.connect(database)) as db:
@@ -48,7 +50,7 @@ def test_nested(change):
         base = '/api/v1/studio'
         session = client.post(base + '/experiment-sessions', json={'lab_type': 'chat'}).json()['data']['id']
         url = base + '/chat/sessions/chat/' + session
-        if change in ('budget', 'capability', 'tools', 'invalid'):
+        if change in ('budget', 'capability', 'tools', 'invalid', 'collision'):
             assert client.post(url + '/turns', json={'request_id': '0', 'text': source}).status_code == 202
             end = monotonic() + 8
             while monotonic() < end:
@@ -57,6 +59,9 @@ def test_nested(change):
                     break
                 sleep(.03)
             assert 'event: turn.failed' in events
+            if change == 'collision':
+                assert len(receipts) == 3
+                return
             state = payload(database, session, 0)['_execution_progress']
             assert len(receipts) == 1
             for layer in state['layers'].values():

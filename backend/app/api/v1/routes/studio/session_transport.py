@@ -72,6 +72,7 @@ EVENT_RESPONSES = {200: {'content': {'text/event-stream': {'itemSchema': {
 
 
 @router.post('/{kind}/{session_id}/turns', operation_id='chat_bound_send',
+             responses={403: {'description': '无权重放其他成员发起的轮次'}},
              response_model=ApiResponse[ChatTurnReceipt], status_code=202)
 async def send_bound_turn(kind: ChatSessionKind, session_id: str, body: Command,
                           db: Database, idempotency_key: InteractionRequestHeader = None,
@@ -108,6 +109,7 @@ async def bound_media_receipt(kind: ChatSessionKind, session_id: str, db: Databa
 
 
 @router.post('/{kind}/{session_id}/turns/{turn_id}/answer', operation_id='chat_bound_answer',
+             responses={403: {'description': '无权续答其他成员发起的轮次'}},
              response_model=ApiResponse[ChatTurnReceipt], status_code=202)
 async def answer_bound_turn(kind: ChatSessionKind, session_id: str, turn_id: str, body: Answer,
                             db: Database,
@@ -160,7 +162,8 @@ async def bound_snapshot(kind: ChatSessionKind, session_id: str, db: Database, r
     return success_response(await session_snapshot(db, owner, session_id, page, page_size))
 
 
-@router.post('/{kind}/{session_id}/compact', operation_id='chat_bound_compact', response_model=ApiResponse[bool])
+@router.post('/{kind}/{session_id}/compact', operation_id='chat_bound_compact', response_model=ApiResponse[bool],
+             responses={409: {'description': '会话已变化、压缩未结束、请求待核实或额度不足'}})
 async def compact_bound_session(kind: ChatSessionKind, session_id: str, db: Database,
                                 conversation_generation: ConversationGenerationHeader = 0):
     """Summarize older model history and report whether compaction changed it."""
@@ -168,7 +171,8 @@ async def compact_bound_session(kind: ChatSessionKind, session_id: str, db: Data
     return success_response(await commands.compact(db, session_id, owner, conversation_generation))
 
 
-@router.post('/{kind}/{session_id}/reset', operation_id='chat_bound_reset', response_model=ApiResponse[ChatSessionSnapshot])
+@router.post('/{kind}/{session_id}/reset', operation_id='chat_bound_reset', response_model=ApiResponse[ChatSessionSnapshot],
+             responses={409: {'description': '会话已变化或仍有未结束的轮次或任务'}})
 async def reset_bound_session(kind: ChatSessionKind, session_id: str, db: Database,
                               conversation_generation: ConversationGenerationHeader = 0):
     """Permanently replace the observed conversation at its bound session address."""

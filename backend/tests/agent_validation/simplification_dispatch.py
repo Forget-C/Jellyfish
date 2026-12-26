@@ -107,6 +107,10 @@ def run(mode="default", *, receipt="success", verify=None, failure=None, paired=
                 assert read(task + "/result") == result and len(requests) == 1
             return
         assert result["status"] == "succeeded" and result["result"] == RESULT
+        with closing(sqlite3.connect(database)) as db:
+            old = db.execute("SELECT storyboard_interaction FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
+        assert 'receipt' not in (json.loads(old or 'null') or {})
+        assert final['receipt']['stages'] == result['usage']['stages']
         settled, = final["calls"].values()
         assert settled["ref"] == call["ref"] and settled["status"] == "success"
         assert final["outcome"] == "goal_met"

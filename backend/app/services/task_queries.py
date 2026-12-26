@@ -25,7 +25,7 @@ from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.models.approval import ApprovalDecision
 from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.services.task_sources import resolve_task_sources
-from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS, SUBMISSION_UNKNOWN, plan_usage
+from app.services.task_service import AUTO_CHECK_DISPATCH, MEDIA_KINDS, SUBMISSION_UNKNOWN, plan_usage, usage_projection
 from app.models.studio_prompts_files_timeline import FileItem
 from app.schemas.task import StageUsage, RemoteCancellationStatus, TaskListItemRead, TaskOutputRead, TaskPageRead, TaskResultRead, TaskStatusRead, TaskOutputHistoryRead, TaskOutputPageRead, ActorImageParametersRead, TaskPartialResultRead
 
@@ -390,7 +390,7 @@ class TaskQueries:
             Task.started_at, Task.finished_at, Task.kind, Task.result, Task.provider_task_id, Task.remote_status,
             Task.error_code, Task.error_message, Task.public_text_field, Task.retry_of_task_id,
             Task.input_snapshot["agent_output_version"].as_integer().label("agent_output_version"),
-            Task.storyboard_interaction["receipt"].label("usage"),
+            usage_projection().label("usage"),
             Task.input_snapshot["task_public_metadata"].label("public_metadata"),
             Task.input_snapshot["task_result_presentation"].label("presentation"),
         ).where(Task.id.in_(task_ids)))).all()

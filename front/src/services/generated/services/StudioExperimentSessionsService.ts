@@ -100,6 +100,7 @@ export class StudioExperimentSessionsService {
                 'session_id': sessionId,
             },
             errors: {
+                409: `会话仍有未结束的轮次、任务或压缩请求`,
                 422: `Validation Error`,
             },
         });
@@ -129,6 +130,7 @@ export class StudioExperimentSessionsService {
                 'X-Conversation-Generation': xConversationGeneration,
             },
             errors: {
+                409: `会话已变化或仍有未结束的轮次或任务`,
                 422: `Validation Error`,
             },
         });

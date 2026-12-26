@@ -2640,6 +2640,36 @@ async def test_legacy_analysis_same_second(chapter_task_client, linked):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("chapter_task_client", ["sqlite", pytest.param("mysql", marks=pytest.mark.integration)], indirect=True)
+async def test_plan_usage_reads_legacy_and_current_receipts_once(chapter_task_client):
+    """同一方案含历史任务和新任务时，各取一份回执。其他方案不计入。"""
+    client, sessions = chapter_task_client
+    chapter = (await client.get(client.chapter_path)).raise_for_status().json()['data']
+    plan = uuid4().hex
+    old, current, other = (uuid4().hex for _ in range(3))
+
+    def usage(key, count):
+        return dict(usage_plan=key, receipt=dict(provider='sample', model='test', elapsed_ms=count * 10,
+                                                 stages={'analysis': {'requests': count}}))
+
+    async with sessions.begin() as db:
+        for task_id, legacy, progress in (
+            (old, usage(plan, 1), None),
+            (current, {}, dict(format_version=1, **usage(plan, 2))),
+            (other, usage(uuid4().hex, 4), None),
+        ):
+            db.add(Task(id=task_id, kind='chapter_analysis', target_type='chapter_analysis', target_id=chapter['id'],
+                        status='cancelled', stage='cancelled', tenant_id='default', project_id=chapter['project_id'],
+                        initiator_user_id='admin', input_snapshot=dict(agent_request={}, agent_input={}),
+                        storyboard_interaction=legacy, execution_progress=progress))
+    for task_id, count in ((old, 1), (current, 2)):
+        result = (await client.get(f'/api/v1/film/tasks/{task_id}/result')).raise_for_status().json()['data']
+        assert result['usage']['stages']['analysis']['requests'] == count
+        assert result['usage']['plan']['requests'] == 3
+        assert result['usage']['plan']['elapsed_ms'] == 30
+
+
+@pytest.mark.asyncio
 async def test_late_draft_analysis_after_creation(chapter_task_client):
     client, _ = chapter_task_client
     key = str(uuid4())

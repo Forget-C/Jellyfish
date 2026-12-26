@@ -853,7 +853,8 @@ async def analyze_chapter_draft(
     return created_response(await chapter_tasks.submit_draft_analysis(db, body, clue_project=access.readable_project))
 
 
-@router.post("/{chapter_id}/analysis/tasks", operation_id="analyze_chapter_source", status_code=201)
+@router.post("/{chapter_id}/analysis/tasks", operation_id="analyze_chapter_source", status_code=201,
+             responses={409: {"description": "分析依据已改变，或原操作尚有待核实的请求"}})
 async def analyze_chapter_source(
     chapter_id: str, body: chapter_tasks.SourceAnalysisRequest, db: TenantAsyncSession = Depends(analysis_retry_db, scope="function"),
     access: StoryAccess = Depends(story_access),

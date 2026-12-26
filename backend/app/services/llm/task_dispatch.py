@@ -16,7 +16,7 @@ from app.models.task import Task
 from app.services.chapters.source_execution import chapter_entry
 from app.services.chapters.editor_usage import active_editor_usage
 from app.services.directing.errors import AnalysisBasisChanged
-from app.services.llm.execution_ledger import operation_owner, settle_model
+from app.services.llm.execution_ledger import output_limit
 from app.services.llm.task_execution import resolve_task_model_execution, without_model_credentials
 from app.services.task_service import TaskService, require_task_access, utcnow
 
@@ -51,6 +51,10 @@ class RetryDispatch(DispatchStopped):
     def __init__(self, reason):
         super().__init__(reason)
         self.reason = reason
+
+
+class DispatchStorageError(DispatchStopped, SQLAlchemyError):
+    """让模型停止格式回退，同时让宿主按原事务失败流程接管。"""
 
 
 async def verify_execution(worker, task, check=None):
@@ -130,9 +134,13 @@ def on_dispatch_loop(verify):
     loop = asyncio.get_running_loop()
 
     async def authorize(body):
-        if asyncio.get_running_loop() is loop:
-            return await verify(body)
-        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(verify(body), loop))
+        try:
+            if asyncio.get_running_loop() is loop:
+                return await verify(body)
+            return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(verify(body), loop))
+        except SQLAlchemyError as error:
+            # 预占或回执事务失败不能当成格式不支持，再用普通请求重试。
+            raise DispatchStorageError("模型调用记录未能可靠保存") from error
 
     return authorize
 
@@ -144,6 +152,20 @@ def _unsupported_format(basis, body):
     capability = ModelCapabilityProfile.model_validate(basis.capability_profile or {})
     return (kind in ("json_schema", "json_object") and kind in capability.model_fields_set
             and not getattr(capability, kind))
+
+
+async def settle_model(access, task_id, ref, response, *, assess=None):
+    """先提交模型回执，再在数据库事务外核对响应内容。"""
+    async with access.session() as db, db.begin():
+        active, reason = await TaskService(db).record_model_response(task_id, ref, response, keep_text=assess is not None)
+    if not active:
+        raise ProviderDataError("claim_expired")
+    validation = failure = None
+    if assess and reason == "stop":
+        validation, failure = assess(response)
+        async with access.session() as db, db.begin():
+            await TaskService(db).record_model_validation(task_id, ref, validation, failure)
+    return reason, validation, failure
 
 
 def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, validate=None):
@@ -175,9 +197,7 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                     raise DispatchDenied("task_basis_changed", "原任务依据已变化，请核实后重新提交")
                 if current_task.deadline_at and current_task.deadline_at <= utcnow():
                     raise TimeoutError
-                root = await operation_owner(db, current_task)
-                ref = reserve(current_task, root, access.principal, body)
-                current_task.execution_progress["requests"][ref.call_id].update(retry)
+                ref = await TaskService(db).reserve_model_request(current_task, reserve, body, retry)
                 await db.commit()
 
                 if _unsupported_format(basis, body):
@@ -211,16 +231,18 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                 return on_dispatch_loop(receive)
             if budget:
                 budget.check()
-                limits = [body[key] for key in ("max_tokens", "max_completion_tokens", "max_output_tokens") if key in body]
-                if (len(limits) != 1 or not isinstance(limits[0], int) or isinstance(limits[0], bool)
-                        or not 0 < limits[0] <= budget.options[budget.output_key]):
+                try:
+                    limit = output_limit(body)
+                except ProviderDataError as error:
+                    raise DispatchDenied("task_limit_exceeded", "实际请求超出已批准额度") from error
+                if limit > budget.options[budget.output_key]:
                     raise DispatchDenied("task_limit_exceeded", "实际请求超出已批准额度")
 
                 if chapter_entry(task):
                     from app.services.chapters.analysis import verify_analysis_basis
                     try:
                         await verify_analysis_basis(db, task)
-                        await TaskService(db).approve_chapter_dispatch(budget, body, limits[0])
+                        await TaskService(db).approve_chapter_dispatch(budget, body, limit)
                         await db.commit()
                     except (HTTPException, ProviderDataError, AnalysisBasisChanged) as exc:
                         raise DispatchDenied("task_input_denied", str(exc)) from exc

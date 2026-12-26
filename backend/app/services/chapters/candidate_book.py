@@ -387,7 +387,7 @@ class CandidateBook:
 def missing_endpoints(report):
     """以原文、关系和缺端辨认同一问题，忽略工具编号。"""
     for issue in report.issues:
-        for side, reason in issue.reasons.items():
-            if issue.source and reason == '本事件缺少参与者':
+        for side in issue.missing_participants:
+            if issue.source:
                 link = issue.link
                 yield (*issue.source, link['subject'], link['kind'], link['target'], link['status'], side)

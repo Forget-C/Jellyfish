@@ -60,8 +60,16 @@ def laboratory_analysis_tools(turn):
                         raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
                     raw = call['function']['arguments']
                 return ScriptSimplifierAgent(llm).format_output(raw).model_dump(mode='json')
-            progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='inference')
-            row.payload = {**row.payload, LAB_PROGRESS_KEY: progress}
+            # 同一条指令接管后可能尚未预占内层模型，只补办未完成的模型请求。
+            charged = state.get('inference_tools', {})
+            digest = sha256(script_text.encode()).hexdigest()
+            if runtime.tool_call_id in charged:
+                if charged[runtime.tool_call_id] != digest:
+                    raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
+            else:
+                progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='inference')
+                progress['inference_tools'] = {**charged, runtime.tool_call_id: digest}
+                row.payload = {**row.payload, LAB_PROGRESS_KEY: progress}
         result = await asyncio.to_thread(SCRIPT_SIMPLIFICATION.invoke, llm, inputs.model_dump(mode='json'))
         async with turn.sessions.begin() as db:
             await turn.require_active(db)

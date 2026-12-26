@@ -12,10 +12,11 @@ from time import time_ns
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import LargeBinary, case, cast, delete, or_, select, update
+from sqlalchemy import LargeBinary, case, cast, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
+from app.core.integrations.media_provider import ProviderDataError
 from app.core.permissions import Action, PermissionResource, PermissionUnavailable
 from app.core.tenant_access import TenantAsyncSession, request_initiator
 from app.core.contracts.task import OperationSource
@@ -31,9 +32,9 @@ from app.schemas.task import TaskCreatedRead
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.directing import task_budget
 from app.services.chapters.editor_usage import active_editor_usage
-from app.services.directing.task_budget import ChapterBudget, save_usage
+from app.services.directing.task_budget import ChapterBudget
 from app.schemas.interaction import ChatToolCall
-from app.services.llm.execution_ledger import has_pending_dispatch, operation_owner
+from app.services.llm.execution_ledger import has_pending_dispatch, model_layers, operation_owner, receipt_digest, settle_request
 from app.services.llm.model_capabilities import require_storyboard_tools
 from app.services.llm.task_execution import chapter_retry_basis
 from app.schemas.storyboard_interaction import StoryboardDialogueMessage
@@ -75,11 +76,42 @@ def utcnow() -> datetime:
 trace_receipt: Callable[[Task, bool], None] | None = None
 
 
+def _save_receipt(task, plan_id, receipt):
+    """新执行路径只写执行进展，其他业务仍沿用原投影。"""
+    values = {"usage_plan": plan_id, "receipt": receipt}
+    if task.execution_progress is not None:
+        task.execution_progress = {**task.execution_progress, **values}
+    else:
+        task.storyboard_interaction = {**(task.storyboard_interaction or {}), **values}
+
+
+def save_usage(task, budget=None):
+    """任务持锁时用本次累计覆盖回执，恢复后不重复累加。"""
+    budget = budget or task_budget.active_budget.get()
+    if budget and budget.task_id == task.id and budget.usage.get('stages'):
+        state = task.storyboard_interaction or {}
+        elapsed = budget.used_seconds - state.get('previous_task_seconds', 0)
+        task.storyboard_interaction = {**state, 'budget_usage': budget.usage}
+        _save_receipt(task, budget.plan_id, {
+            'provider': budget.provider, 'model': budget.model, 'elapsed_ms': round(elapsed * 1000),
+            'stages': budget.usage['stages'],
+        })
+
+
+def usage_projection():
+    """单项查询和方案汇总取同一来源。历史任务只读原回执，不补造执行进展。"""
+    return case(
+        (Task.execution_progress['usage_plan'].as_string().is_not(None), Task.execution_progress['receipt']),
+        else_=Task.storyboard_interaction['receipt'],
+    )
+
+
 async def plan_usage(db, task_id):
     """按当前可见的各任务回执汇总方案用量，不作为后续申请的余额。"""
-    plan_id = Task.storyboard_interaction['usage_plan'].as_string()
-    scope = select(Task.project_id, plan_id.label('plan')).where(Task.id == task_id).subquery()
-    receipts = await db.scalars(select(Task.storyboard_interaction['receipt']).where(
+    plan_id = func.coalesce(Task.execution_progress['usage_plan'].as_string(),
+                            Task.storyboard_interaction['usage_plan'].as_string()).label('plan')
+    scope = select(Task.project_id, plan_id).where(Task.id == task_id).subquery()
+    receipts = await db.scalars(select(usage_projection()).where(
         Task.project_id == scope.c.project_id, plan_id == scope.c.plan))
     totals = {}
     for receipt in receipts:
@@ -573,6 +605,58 @@ class TaskService:
         else:
             await self.finish(task_id, cancelled=True)
 
+    @staticmethod
+    def _save_model_state(task, root, state):
+        """关联重试只在首任务保存操作层，避免多份累计出现分歧。"""
+        if root is not task:
+            original = root.execution_progress
+            pending = set(original.get("pending_tasks", []))
+            pending.discard(task.id)
+            if has_pending_dispatch(state):
+                pending.add(task.id)
+            root.execution_progress = {
+                **original, "pending_tasks": sorted(pending),
+                "layers": {**original.get("layers", {}), "operation": state["layers"].pop("operation")},
+            }
+        task.execution_progress = state
+
+    async def reserve_model_request(self, task, reserve, body, retry):
+        """调用方已在本事务锁定并核对任务，预占与重试依据一并保存。"""
+        root = await operation_owner(self.db, task)
+        state, ref = reserve(task, root, self.db.access.principal, body)
+        state["requests"][ref.call_id].update(retry)
+        self._save_model_state(task, root, state)
+        return ref
+
+    async def record_model_response(self, task_id, ref, response, *, keep_text):
+        """迟到只结算原调用，当前领取者的完整答复可在检查点恢复。"""
+        task = await self.db.get(Task, task_id, with_for_update=True)
+        if not task:
+            raise ProviderDataError("claim_expired")
+        active = task.worker_instance_id == ref.owner and task.status == TaskStatus.running and not task.cancel_requested_at
+        root = await operation_owner(self.db, task)
+        state, reason = settle_request(task.execution_progress, ref, response, active, layers=model_layers(task, root))
+        self._save_model_state(task, root, state)
+        if active and keep_text and reason == "stop":
+            text = response.choices[0].text
+            task.execution_progress["received"] = dict(
+                call_id=ref.call_id, text=text, digest=receipt_digest(task, ref.call_id, text),
+            )
+        return active, reason
+
+    async def record_model_validation(self, task_id, ref, validation, failure):
+        """校验发生在事务外，写回时再次核对领取和回执。"""
+        task = await self._lock(task_id)
+        if not task or task.worker_instance_id != ref.owner or task.status != TaskStatus.running or task.cancel_requested_at:
+            raise ProviderDataError("claim_expired")
+        state = deepcopy(task.execution_progress)
+        if state.get("received", {}).get("call_id") != ref.call_id:
+            raise ProviderDataError("unmatched")
+        state["requests"][ref.call_id]["validation"] = validation
+        if failure:
+            state.pop("received")
+        task.execution_progress = state
+
     async def check_access_stage(self, task_id: str, previous: str | None = None) -> str | None:
         """临时核实时保留原进度。远端追踪依赖阶段值，不能修改。"""
         row = await self._lock(task_id)
@@ -1046,20 +1130,19 @@ class TaskService:
         save_usage(row)
         if editor_usage := active_editor_usage.get():
             if receipt := editor_usage.receipt(row.id, row.kind, row.execution_progress):
-                row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'usage_plan': row.id,
-                                              'receipt': receipt.model_dump(mode='json')}
+                _save_receipt(row, row.id, receipt.model_dump(mode='json'))
         await self._settle_operation_time(row)
         if (row.execution_progress or {}).get("source_basis"):
             owner = row.input_snapshot["operation_root"]
             root = row if owner == row.id else await self._operation_root(owner)
             save_review(root, row.id, None)
             finish_source(root, row, result)
-        state = row.storyboard_interaction or {}
+        state = row.execution_progress or {}
         if chapter_entry(row) and state.get("receipt"):
             # 结束时固定方案累计，后续重试只调整操作余额和自己的回执。
             await self.db.flush()
             receipt = {**state["receipt"], "plan": await plan_usage(self.db, row.id)}
-            row.storyboard_interaction = {**state, "receipt": receipt}
+            row.execution_progress = {**state, "receipt": receipt}
         if status in (TaskStatus.cancelled, TaskStatus.succeeded) and (row.storyboard_interaction or {}).get('organization'):
             row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
         if (row.storyboard_interaction or {}).get('unvalidated_responses'):
@@ -1308,17 +1391,8 @@ class TaskService:
             or_(Task.execution_mode == TaskExecutionMode.direct, Task.provider_task_id.is_(None)),
         )))
         for row in rows:
-            if row.kind == "script_simplify" and not row.cancel_requested_at:
-                previous = row.worker_instance_id
-                current = await self._lock(row.id)
-                if not current or current.status != TaskStatus.running or current.worker_instance_id != previous:
-                    continue
-                if current.cancel_requested_at:
-                    await self.finish(current.id, cancelled=True)
-                    continue
-                current.status, current.stage = TaskStatus.queued, RECOVERING_SIMPLIFICATION
-                current.worker_instance_id = None
-                self._publish_status(current)
+            if row.kind == "script_simplify":
+                await self.requeue_simplification(row.id, worker_id=row.worker_instance_id)
                 continue
             if await self.requeue_storyboard(row.id, worker_id=row.worker_instance_id, stopped=False):
                 continue
@@ -1327,6 +1401,20 @@ class TaskService:
             await self.finish(row.id, error_code="submission_interrupted" if row.execution_mode == "remote" else "execution_interrupted",
                               error="服务重启，任务已中断，请重新提交")
         return len(rows)
+
+    async def requeue_simplification(self, task_id: str, *, worker_id: str | None) -> None:
+        """停机和接管使用相同的恢复检查，禁止从头再次发送精简请求。"""
+        current = await self._lock(task_id)
+        if not current or current.kind != "script_simplify" or current.status != TaskStatus.running:
+            return
+        if current.worker_instance_id != worker_id:
+            return
+        if current.cancel_requested_at:
+            await self.finish(task_id, cancelled=True)
+            return
+        current.status, current.stage = TaskStatus.queued, RECOVERING_SIMPLIFICATION
+        current.worker_instance_id = None
+        self._publish_status(current)
 
     async def requeue_storyboard(self, task_id: str, *, worker_id: str | None, stopped: bool = True) -> bool:
         """仅在章节任务明确未发或已保存检查点时重新排队。未决调用保留现场，等待用户重试。"""

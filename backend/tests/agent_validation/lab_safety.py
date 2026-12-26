@@ -189,8 +189,8 @@ async def test_incomplete_tool_instruction_has_no_effect(lab, local_agent, reaso
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
 @pytest.mark.parametrize('inspect', [True, False])
-@pytest.mark.parametrize('before_save', [False, True])
-async def test_takeover_after_nested_result(lab, local_agent, monkeypatch, inspect, before_save):
+@pytest.mark.parametrize('boundary', ['instruction', 'before_save', 'after_save'])
+async def test_takeover_after_nested_result(lab, local_agent, monkeypatch, inspect, boundary):
     from tests.lab_interruption import interrupt_next_request
 
     client, url = lab
@@ -204,17 +204,17 @@ async def test_takeover_after_nested_result(lab, local_agent, monkeypatch, inspe
         call = tool('simplify_script', script_text='天亮时雨停了。')
         inner = json.dumps({'simplified_script_text': '雨停。', 'simplification_summary': '保留转折。'})
 
-
     def structured(request):
         return tool(request['tools'][0]['function']['name'], **json.loads(inner))
 
     cases.extend([(call, 'tool_calls'), (inner, 'stop') if inspect else (structured, 'tool_calls'),
                   ('外层答复', 'stop')])
-    resume = interrupt_next_request(client, 2, before_save=before_save)
+    completed = 1 if boundary == 'instruction' else 2
+    resume = interrupt_next_request(client, completed, before_save=boundary == 'before_save')
     body = {'request_id': 'recover', 'text': '请分析'}
     assert (await client.post(url + '/turns', json=body)).status_code == 202
     await resume()
-    assert len(requests) == 2
+    assert len(requests) == completed
     await take_over(client, monkeypatch)
     end = await wait_for_chat_event(client, url, 'recover', 'turn.completed', 'turn.failed')
     assert end['type'] == 'turn.completed' and end['payload']['text'] == '外层答复'

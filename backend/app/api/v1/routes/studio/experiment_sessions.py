@@ -17,7 +17,7 @@ from app.schemas.studio.experiment_sessions import (
     ExperimentSessionUpdate,
     LabType,
 )
-from app.services.chat.laboratory import clear_legacy_history
+from app.services.chat.laboratory import clear_legacy_history, pending_compactions
 from app.services.studio.experiment_messages import has_active_experiment_tasks
 
 router = APIRouter()
@@ -67,7 +67,8 @@ async def update_experiment_session(session_id: str, body: ExperimentSessionUpda
     return success_response(ExperimentSessionRead.model_validate(session))
 
 
-@router.delete("/{session_id}", response_model=ApiResponse[None])
+@router.delete("/{session_id}", response_model=ApiResponse[None],
+               responses={409: {"description": "会话仍有未结束的轮次、任务或压缩请求"}})
 async def delete_experiment_session(session_id: str, db: AsyncSession = Depends(get_tenant_db, scope='function')) -> ApiResponse[None]:
     """锁定会话并检查活动任务，避免与新任务提交交错。
 
@@ -77,12 +78,15 @@ async def delete_experiment_session(session_id: str, db: AsyncSession = Depends(
     has_task = await has_active_experiment_tasks(db, session_id)
     if session.active_turn or has_task:
         raise HTTPException(status_code=409, detail="Session with generation tasks cannot be deleted")
+    if await pending_compactions(db, session):
+        raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
     await db.delete(session)
     await db.commit()
     return empty_response()
 
 
-@router.delete("/{session_id}/messages", response_model=ApiResponse[None])
+@router.delete("/{session_id}/messages", response_model=ApiResponse[None],
+               responses={409: {"description": "会话已变化或仍有未结束的轮次或任务"}})
 async def clear_experiment_messages(session_id: str, db: AsyncSession = Depends(get_tenant_db, scope='function'),
                                     conversation_generation: ConversationGenerationHeader = 0) -> ApiResponse[None]:
     """清空不含生成任务的会话历史，避免运行任务失去展示归属。

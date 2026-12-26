@@ -317,7 +317,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             finally:
                 search_id.reset(token)
             payload = json.loads(result.content)
-            if payload.get('status') == '后续范围无匹配':
+            if payload.get('unchecked'):
                 partial_misses.add(call['args']['query'])
             if payload.get('matches') and not call['args'].get('reference'):
                 refs = [row['reference'] for row in payload.pop('matches')]

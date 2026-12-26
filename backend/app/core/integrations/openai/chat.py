@@ -18,6 +18,18 @@ from app.core.contracts.model_provider import (
 )
 
 
+def collect_tool_calls(calls, fragments):
+    """按输出序号组合回执，保留给流消费者的原始增量。"""
+    for fragment in fragments:
+        index = fragment.get("index", 0)
+        call = calls.setdefault(index, {"type": "function", "function": {"name": "", "arguments": ""}})
+        if fragment.get("id"):
+            call["id"] = fragment["id"]
+        function = fragment.get("function") or {}
+        call["function"]["name"] += function.get("name") or ""
+        call["function"]["arguments"] += function.get("arguments") or ""
+
+
 class OpenAIConnection:
     """绑定文本模型与配置，并在每次异步调用期间管理 HTTP 连接。"""
 
@@ -123,11 +135,16 @@ class OpenAICompatibleChat(OpenAIConnection):
     ) -> ProviderChatResult:
         response, receipt = await self._submit(messages, options)
         response.raise_for_status()
-        payload = response.json()
-        result = ProviderChatResult(
-            choices=[_choice(choice, streaming=False) for choice in payload["choices"]],
-            usage=payload.get("usage"),
-        )
+        try:
+            payload = response.json()
+            result = ProviderChatResult(
+                choices=[_choice(choice, streaming=False) for choice in payload["choices"]],
+                usage=payload.get("usage"),
+            )
+        except (ValueError, KeyError, TypeError, AttributeError):
+            if receipt:
+                await receipt("failed")
+            raise
 
         if receipt:
             await receipt(result)
@@ -141,6 +158,7 @@ class OpenAICompatibleChat(OpenAIConnection):
         declares_finish = False
         usage = None
         parts = []
+        calls = {}
         body = self._payload(messages, options, stream=True)
         receipt = await self._authorize(body) if self._authorize else None
         failure = "unknown"
@@ -180,6 +198,7 @@ class OpenAICompatibleChat(OpenAIConnection):
                         declares_finish |= "finish_reason" in choice
                         if receipt and delta.choice == 0:
                             parts.append(delta.text)
+                            collect_tool_calls(calls, delta.tool_calls)
                         if delta.text or delta.tool_calls:
                             yield delta
                         if delta.finish_reason and finished.get(delta.choice) != "refusal":
@@ -195,7 +214,8 @@ class OpenAICompatibleChat(OpenAIConnection):
             if set(finished) != {0} or seen != {0} or (declares_finish and not finished[0]):
                 await receipt(failure)
             else:
-                choice = ProviderChatEvent("completed", text="".join(parts), finish_reason=finished[0] or "stop")
+                choice = ProviderChatEvent("completed", text="".join(parts), finish_reason=finished[0] or "stop",
+                                           tool_calls=list(calls.values()))
                 await receipt(ProviderChatResult([choice], usage))
         if not finished:
             yield ProviderChatEvent(kind="error", error="Provider stream ended without a result")

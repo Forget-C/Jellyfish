@@ -24,17 +24,6 @@ from app.services.directing.errors import DirectingOutputError
 active_budget = ContextVar('chapter_budget', default=None)
 
 
-def save_usage(task, budget=None):
-    """在持锁的任务事务中用累计值覆盖旧回执，避免恢复后重复累加。"""
-    budget = budget or active_budget.get()
-    if budget and budget.task_id == task.id and budget.usage.get('stages'):
-        state = task.storyboard_interaction or {}
-        elapsed = budget.used_seconds - state.get('previous_task_seconds', 0)
-        task.storyboard_interaction = {**state, 'budget_usage': budget.usage,
-            'usage_plan': budget.plan_id, 'receipt': {'provider': budget.provider, 'model': budget.model,
-                        'elapsed_ms': round(elapsed * 1000), 'stages': budget.usage['stages']}}
-
-
 SOURCE_VARIANT = ''  # 仅隔离验证进程选择增强策略。
 FACT_REQUEST_LIMIT = 8
 TOOL_LIMIT = 16
@@ -584,7 +573,11 @@ class ChapterBudget(ExecutionBudget):
         self.usage['input'] -= estimate
         for side in ('input', 'output'):
             key = side + '_tokens'
-            count = usage.get(key)
+            count = self.source_usage[side] if self.source_call else usage.get(key)
+            if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+                count = None
+                if self.source_call:
+                    self.source_usage[side] = None
             if count is None:
                 key = 'estimated_' + side
                 count = estimate if side == 'input' else len(str(response.content).encode()) + len(str(getattr(response, 'tool_calls', '')).encode())

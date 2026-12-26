@@ -150,6 +150,7 @@ export class ChatService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                403: `无权重放其他成员发起的轮次`,
                 422: `Validation Error`,
             },
         });
@@ -215,6 +216,7 @@ export class ChatService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                403: `无权续答其他成员发起的轮次`,
                 422: `Validation Error`,
             },
         });
@@ -316,6 +318,7 @@ export class ChatService {
                 'X-Conversation-Generation': xConversationGeneration,
             },
             errors: {
+                409: `会话已变化、压缩未结束、请求待核实或额度不足`,
                 422: `Validation Error`,
             },
         });
@@ -346,6 +349,7 @@ export class ChatService {
                 'X-Conversation-Generation': xConversationGeneration,
             },
             errors: {
+                409: `会话已变化或仍有未结束的轮次或任务`,
                 422: `Validation Error`,
             },
         });

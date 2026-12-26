@@ -495,9 +495,10 @@ class TaskWorker:
                 if current is not None and not detached_storyboard and not (
                         current.execution_mode == "remote" and current.provider_task_id):
                     service = TaskService(db)
-                    requeued = await service.requeue_storyboard(
-                        task_id, worker_id=self.worker_id)
-                    if not requeued and not await service.mark_provider_submission_unknown(task_id):
+                    if current.kind == "script_simplify":
+                        await service.requeue_simplification(task_id, worker_id=self.worker_id)
+                    elif (not await service.requeue_storyboard(task_id, worker_id=self.worker_id)
+                          and not await service.mark_provider_submission_unknown(task_id)):
                         await service.finish(task_id, error_code="execution_interrupted", error="执行进程已停止，请重新提交")
                     await db.commit()
             raise
