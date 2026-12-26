@@ -133,8 +133,11 @@ async def create_one_shot_task(
                              {'task_id': previous.id}, status=409, blocks=['retry'])
         # 未接入的专项仍沿用原范围授权。首次重送、明确接续和未知请求不能由此重开。
         other_scope = ((request_payload or {}).get('scope', 'first') != 'first'
-                       and previous and previous.input_snapshot.get('first_basis_version')
-                       and len(previous.input_snapshot['agent_input']['identities']) < 2)
+                       and previous and (
+                           (previous.input_snapshot.get('first_basis_version')
+                            and len(previous.input_snapshot['agent_input']['identities']) < 2)
+                           or (target_type == 'chapter_draft_analysis'
+                               and request_payload.get('previous_task_id') == previous.id)))
         if followup or (previous and not other_scope and (previous.input_snapshot.get('source_agent')
                                      or os.getenv('JELLYFISH_SOURCE_AGENT') == '1')):
             if not previous or not followup or followup['task_id'] != previous.id:

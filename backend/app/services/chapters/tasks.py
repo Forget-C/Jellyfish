@@ -511,6 +511,10 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
     owner = body.model_dump(mode='json', include={'project_id', 'chapter_id', 'draft_id'})
     target = sha256(str(owner).encode()).hexdigest()
     restoration = await last_restoration(db, chapter.id) if chapter else None
+    snapshot = {'last_restoration': restoration}
+    if chapter and (body.scope == 'first' or body.previous_task_id):
+        from app.schemas.studio.projects import ChapterRead
+        snapshot['draft_basis_version'] = ChapterRead.model_validate(chapter).basis_version
     previous = None
     if body.previous_task_id:
         previous = await db.get(Task, body.previous_task_id)
@@ -519,6 +523,8 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
                 or previous.status != TaskStatus.succeeded):
             raise HTTPException(409, '草稿分析归属或依据不符')
         require_task_initiator(db, previous)
+        if (version := previous.input_snapshot.get('draft_basis_version')) and version != snapshot.get('draft_basis_version'):
+            raise HTTPException(409, '草稿分析依据已变化，请重新核对')
         if previous.input_snapshot.get('last_restoration') != restoration:
             raise HTTPException(409, '本章已恢复历史，请重新核对分析')
         if inputs.references_only:
@@ -554,7 +560,7 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         db, operation=SOURCE_ANALYSIS, inputs=inputs, request_id=body.request_id,
         target_type='chapter_draft_analysis', target_id=target, project_id=body.project_id,
         request_payload=body.model_dump(mode='json', exclude_defaults=True) if body.followup or body.scope != 'first' else None,
-        metadata=owner, reject_active=True, snapshot_metadata={'last_restoration': restoration},
+        metadata=owner, reject_active=True, snapshot_metadata=snapshot,
         title=ANALYSIS_TITLES.get(body.scope, '重新分析'))
 
 
