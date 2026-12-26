@@ -4,6 +4,8 @@
 
 本文保留原始验收设计。独立实施分支已交接部分能力的验证结果，见[三类历史证据](story-facts.md#三类历史证据)。第 32 票暴露的事实误判由 S06a 另验，S02c 的受控执行结果不替代语义质量结论。
 
+**后续接入。** [S02e 共享执行](shared-agent-execution.md)已确认，待实施。正式入口统一、实际计量和结束反馈按该专题执行。Q203 对此次涉及的旧 Agent 执行有[一次性例外](shared-agent-execution-transition.md#旧决策适用范围)。新版正常恢复及本专题原始实验条件与证据均保留。
+
 本文承接[业务流程 F553～F590](chapter-agent-workflow.md#执行架构与任务依赖)及[原文分析 F634～F641](chapter-agent-workflow.md#原文分析架构实验范围)。决策理由见 [ADR 0099](../adr/0099-agent-progress-and-completion.md) 和 [ADR 0100](../adr/0100-agent-resume-and-retry.md)。阶段安排见[交付依赖地图](../../../.scratch/chapter-agent-workflow/delivery-map.md#功能依赖图)。本文不更改现行业务默认值。
 
 ## 共识索引

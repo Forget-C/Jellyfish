@@ -22,7 +22,8 @@
 - [人物资产与选角（增量已确认，待实施）](design/person-assets.md) · [343 项确认索引](../../.scratch/chapter-agent-workflow/person-assets-index.md) · [旧决策替代与退出](design/person-asset-transition.md) · [六个交付单元](../../.scratch/chapter-agent-workflow/delivery-map.md#人物资产的增量交付)
 - [剧情事实、事件与对象关系（已确认，待实施）](design/story-facts.md) · [447 项确认索引](../../.scratch/chapter-agent-workflow/story-facts-index.md) · [分阶段交付地图](../../.scratch/chapter-agent-workflow/delivery-map.md)
 - [Agent 执行预算、进展判定与结束机制（S02c 按能力核对实施与验证范围）](design/agent-execution-budgets.md)
-- [用户身份、租户隔离与权限基础（S02d 已确认，待实施）](design/identity-and-access.md) · [需求确认索引](../../.scratch/chapter-agent-workflow/identity-and-access-index.md) · [分批交付与依赖](../../.scratch/chapter-agent-workflow/delivery-map.md#身份与权限的分批交付)
+- [用户身份、租户隔离与权限基础（S02d 按场景核对验收范围）](design/identity-and-access.md) · [需求确认索引](../../.scratch/chapter-agent-workflow/identity-and-access-index.md) · [分批交付与依赖](../../.scratch/chapter-agent-workflow/delivery-map.md#身份与权限的分批交付)
+- [共享执行基础设施统一接入（S02e 已确认，待实施）](design/shared-agent-execution.md) · [需求确认索引](../../.scratch/chapter-agent-workflow/shared-agent-execution-index.md) · [旧决策替代与一次切换](design/shared-agent-execution-transition.md) · [七批交付与依赖](../../.scratch/chapter-agent-workflow/delivery-map.md#共享执行的七个批次)
 - [Agent 开发观测范围与插桩边界（已确认，待实施）](design/agent-development-observability.md)
 - [章节划分与历史设计](design/chapter-and-scene-versions.md)
 - [章节画布创建方案](design/chapter-canvas-creation.md)
@@ -164,6 +165,9 @@
 - [跨项目复用演员采用独立副本与主动核对（已确认，待实施）](adr/0112-actor-copies-and-updates.md)
 - [外貌候选由生成任务承载，明确采用后建立演员（已确认，待实施）](adr/0113-appearance-candidate-tasks.md)
 - [分步退出旧人物操作，独立保留文件与有效使用（已确认，待实施）](adr/0114-retire-character-image-workflows.md)
+- [共享执行默认接入，业务决定工作内容（已确认，待实施）](adr/0115-shared-agent-execution.md)
+- [执行进展随任务或轮次保存，同一操作统一结算（已确认，待实施）](adr/0116-execution-progress-and-ownership.md)
+- [分批验证后一次切换，开发期旧 Agent 执行不接续（已确认，待实施）](adr/0117-agent-execution-cutover.md)
 
 ## 开发与维护指南
 
