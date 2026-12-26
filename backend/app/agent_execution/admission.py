@@ -19,6 +19,7 @@ class ExecutionContext:
     basis: str
     authorized_scope: frozenset[str]
     supports_tools: bool = False
+    claim_id: str | None = None
 
 
 @dataclass(frozen=True)

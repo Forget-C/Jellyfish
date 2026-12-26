@@ -4,3 +4,4 @@ from .admission import (
     ExecutionContext, ExecutionDecision, ExecutionFeedback, ExecutionOutcome,
     ExecutionPolicy, admit, verify,
 )
+from .eligibility import Eligibility, check_eligibility
