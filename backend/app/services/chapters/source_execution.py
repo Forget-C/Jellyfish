@@ -21,7 +21,7 @@ def chapter_entry(task):
     snapshot = task.input_snapshot
     return (task.kind == "chapter_analysis" and task.target_type in {"chapter_analysis", "chapter_draft_analysis"}
             and "chapter_batch" not in snapshot
-            and (snapshot.get("agent_request", {}).get("scope", "first") in ("first", "selection", "classification", "identity_reading", "story_facts", "script")
+            and (snapshot.get("agent_request", {}).get("scope", "first") in ("first", "selection", "classification", "identity_reading", "references", "story_facts", "script")
                  or (task.target_type == "chapter_analysis" and snapshot.get("agent_request", {}).get("scope") == "full"
                      and len(snapshot.get("agent_input", {}).get("identities", ())) >= 2)))
 
