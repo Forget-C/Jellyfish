@@ -14,6 +14,7 @@ from langchain.agents.middleware import ModelResponse, wrap_model_call
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
+from app.agent_execution.budget import effective_capacity
 from app.services.chat.execution_budget import ExecutionBudget
 from app.services.directing.errors import DirectingOutputError
 
@@ -68,17 +69,6 @@ def source_limits(raw, *, facts_only=False):
                 raise ValueError('额度须为非负整数')
             result[scope][key] = min(result[scope][key], value)
     return result
-
-
-def effective_capacity(limits, settled, reserved, required):
-    """按资源独立判断下一步。预留释放后可能足够时，先核实在途工作。"""
-    balance = {key: max(0, limit - settled.get(key, 0)) for key, limit in limits.items()}
-    remaining = {key: max(0, amount - reserved.get(key, 0)) for key, amount in balance.items()}
-    decision = {}
-    for key, need in required.items():
-        decision[key] = ('allow' if remaining[key] >= need else
-                         'verify' if balance[key] >= need else 'exhausted')
-    return dict(balance=balance, remaining=remaining, decision=decision)
 
 
 def grants(decision):
