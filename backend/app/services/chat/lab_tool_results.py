@@ -11,6 +11,7 @@ from pydantic import Field
 from sqlalchemy import select
 
 from app.models.experiment_sessions import ExperimentMessage
+from app.models.task import Task, TaskInput, TaskOutput
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.lab_access import admit_turn_tool
 from app.services.chat.media_tools import ChatTurnStopped
@@ -22,6 +23,7 @@ from app.services.generation_canvas.assistant_media import resolve_assistant_med
 from app.services.studio.experiment_messages import LAB_TOOL_RESULTS_KEY
 from app.services.studio.media_receipts import media_task_receipts, recorded_media_task_receipt
 from app.services.task_queries import TaskQueries
+from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 
 
 _MEDIA_TOOLS = frozenset({'generate_image', 'generate_video', 'revise_artifact'})
@@ -127,6 +129,9 @@ def capture_lab_tool_results(media, max_input_tokens):
         reference = {'turn_id': media.turn_id, 'tool_call_id': call['id']}
         if call['name'] in ('inspect_artifact', 'simplify_script'):
             record = _analysis_result(result.content, call, result.status, reference, max_input_tokens)
+        elif call['name'] == 'submit_analysis_task' and result.status == 'success':
+            receipt = json.loads(result.content)
+            record = {'content': result.content, 'task_id': receipt['task_id'], 'receipt_status': receipt['status']}
         elif call['name'] in _MEDIA_TOOLS:
             record = _media_result(result.content, result.status, reference, max_input_tokens)
         else:
@@ -231,7 +236,44 @@ def _result_fragment(raw, offset, max_input_tokens, fits_request):
                                         fits_request=fits_request) or _context_limited(offset)
 
 
-async def _reference_payloads(db, media, turn_id, file_id):
+async def _visible_records(db, media, payloads, file_id, call_id=None):
+    """按页核对原调用与任务的归属。排队回执可能早于归档，文件关联须读正式输入输出。"""
+    records = [(payload['turn_id'], key, record) for payload in payloads
+               for key, record in reversed(list(payload.get(LAB_TOOL_RESULTS_KEY, {}).items()))
+               if record['tool'] != 'read_tool_result' and (call_id is None or key == call_id)]
+    tasks = {record['task_id'] for _, _, record in records if record.get('task_id')}
+    owners = {}
+    links = {}
+    if tasks:
+        rows = (await db.execute(select(*TARGET_COLUMNS, ExperimentMessage.payload).join_from(Task,
+            ExperimentMessage, ExperimentMessage.task_id == Task.id,
+        ).where(Task.id.in_(tasks), Task.target_type == 'experiment_session', Task.target_id == media.session_id,
+                ExperimentMessage.session_id == media.session_id, ExperimentMessage.role == 'task'))).all()
+        permissions = await task_reads(db, rows)
+        owners = {row.id: row.payload for row in rows if permissions.get(row.id) == TaskRead.PRIVATE}
+        for relation in (TaskInput, TaskOutput):
+            for task_id, linked in await db.execute(select(relation.task_id, relation.file_id).where(
+                    relation.task_id.in_(owners))):
+                links.setdefault(task_id, set()).add(linked)
+    files = {record['file_id'] for _, _, record in records if record.get('file_id')}
+    files.update(item for group in links.values() for item in group)
+    visible = set(await resolve_assistant_media(db, None, list(files)))
+    for turn_id, key, record in records:
+        task_id = record.get('task_id')
+        if task_id:
+            owner = owners.get(task_id, {})
+            name = 'submit_analysis_task' if owner.get('modality') == 'analysis' else owner.get('tool')
+            if owner.get('turn_id') != turn_id or owner.get('tool_call_id') != key or name != record['tool']:
+                continue
+        related = links.get(task_id, set())
+        if record.get('file_id'):
+            related = related | {record['file_id']}
+        if (file_id is None or file_id in related) and related.issubset(visible):
+            yield turn_id, key, record
+
+
+async def _references(db, media, turn_id, file_id, max_input_tokens, fits_request):
+    references = []
     sequence = ExperimentMessage.sequence
     page_size = 16
     query = select(sequence, ExperimentMessage.payload).where(
@@ -242,23 +284,10 @@ async def _reference_payloads(db, media, turn_id, file_id):
     page = query
     while True:
         rows = (await db.execute(page)).all()
-        for _, payload in rows:
-            yield payload
-        if file_id is None or len(rows) < page_size:
-            return
-        # An explicit file can belong to an older turn. Advance without loading all history at once.
-        page = query.where(sequence < rows[-1][0])
-
-
-async def _references(db, media, turn_id, file_id, max_input_tokens, fits_request):
-    references = []
-    async for payload in _reference_payloads(db, media, turn_id, file_id):
-        for call_id, record in reversed(list(payload.get(LAB_TOOL_RESULTS_KEY, {}).items())):
-            if record['tool'] == 'read_tool_result' or (file_id is not None and record.get('file_id') != file_id):
-                continue
-            reference = {'turn_id': payload['turn_id'], 'tool_call_id': call_id, 'tool': record['tool']}
-            if 'file_id' in record:
-                reference['file_id'] = record['file_id']
+        async for origin, call_id, record in _visible_records(db, media, [row.payload for row in rows], file_id):
+            reference = {'turn_id': origin, 'tool_call_id': call_id, 'tool': record['tool']}
+            if file_id or record.get('file_id'):
+                reference['file_id'] = file_id or record['file_id']
             if record.get('task_id'):
                 reference['task_id'] = record['task_id']
             candidate = _json({'results': [*references, reference]})
@@ -268,19 +297,23 @@ async def _references(db, media, turn_id, file_id, max_input_tokens, fits_reques
                     return _context_limited(0)
                 return _json({'results': references})
             references.append(reference)
-    return _json({'results': references})
+        if file_id is None or len(rows) < page_size:
+            return _json({'results': references})
+        page = query.where(sequence < rows[-1][0])
 
 
 async def _read_result(db, media, turn_id, result, view):
     task_id = result.get('task_id')
     if view == 'current':
-        if not task_id:
+        tasks = await TaskQueries(db).results([task_id]) if task_id else {}
+        if task_id not in tasks:
             return None
-        receipts = await media_task_receipts(db, await TaskQueries(db).results([task_id]))
+        if result['tool'] == 'submit_analysis_task':
+            return _json(tasks[task_id].model_dump(
+                mode='json', include={'task_id', 'status', 'progress', 'stage', 'error', 'result', 'cancel_requested'},
+            ))
+        receipts = await media_task_receipts(db, tasks)
         return _json(receipts[task_id].model_dump(mode='json')) if task_id in receipts else None
-    if source_file := result.get('file_id'):
-        if not await resolve_assistant_media(db, None, [source_file]):
-            return None
     if not result.get('summarized') or 'original' in result:
         return result.get('original', result['content'])
     if cursor := result.get('receipt_cursor'):
@@ -303,7 +336,7 @@ def lab_result_reader(media, budget):
         """Read a tool result using its turn_id and tool_call_id, advancing next_offset for more text.
 
         Omit tool_call_id to list recent result references; optionally filter by turn or file.
-        For a generation receipt, use view=current to check the task's latest status.
+        For a background task receipt, use view=current to check the task's latest status.
         """
         async with budget.lock:
             fits_request = budget.fits_page(runtime)
@@ -312,8 +345,9 @@ def lab_result_reader(media, budget):
                 await admit_turn_tool(db, session, media, value='evidence')
                 if tool_call_id:
                     turn = await user_turn(db, media.session_id, turn_id) if turn_id else None
-                    result = turn.payload.get(LAB_TOOL_RESULTS_KEY, {}).get(tool_call_id) if turn else None
-                    raw = await _read_result(db, media, turn_id, result, view) if result else None
+                    records = _visible_records(db, media, [turn.payload] if turn else [], file_id, tool_call_id)
+                    match = await anext(records, None)
+                    raw = await _read_result(db, media, turn_id, match[2], view) if match else None
                     page = (_json({'status': 'unavailable', 'reason': '此会话没有可读取的匹配结果。'}) if raw is None
                             else _result_fragment(raw, offset, budget.limit, fits_request))
                 else:
