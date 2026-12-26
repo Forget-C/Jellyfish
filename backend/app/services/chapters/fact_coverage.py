@@ -99,7 +99,7 @@ def context_questions(unit, events, relations):
             yield dict(start=start, excerpt=match.group(), need='任职关系')
 
 
-def fact_stage(inputs, units, events, relations, waits, empty):
+def fact_stage(inputs, units, events, relations, waits, empty, *, retained=()):
     """采用和查漏分开记录，定位到一件事不能消除同句其他疑点。"""
     if not isinstance(empty, list):
         raise ValueError('核实为空须逐句说明')
@@ -131,7 +131,7 @@ def fact_stage(inputs, units, events, relations, waits, empty):
             r['start'] < end and start < r['end'] for r in [*relations, *waits])
         if start in checked and delivered:
             raise ValueError('同一句已有事实或待辨项')
-        if not missing and not delivered and start not in checked:
+        if not missing and not delivered and start not in checked and start not in retained:
             missing.append(dict(unit, need='核实有无新增'))
         questions.extend(missing)
     review = [i for i, row in enumerate(relations) if row.get('pending_review')]
