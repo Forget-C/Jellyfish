@@ -139,14 +139,16 @@ class OpenAICompatibleChat(OpenAIConnection):
         finished: dict[int, str | None] = {}
         seen: set[int] = set()
         usage = None
+        parts = []
+        body = self._payload(messages, options, stream=True)
+        receipt = await self._authorize(body) if self._authorize else None
+        failure = "unknown"
         try:
-            body = self._payload(messages, options, stream=True)
-            if self._authorize:
-                await self._authorize(body)
             async with self._client_factory() as client, aconnect_sse(
                 client, "POST", self._url, headers=self._headers, params=self._query,
                 json=body,
             ) as source:
+                failure = "failed" if source.response.is_error else "sent"
                 source.response.raise_for_status()
                 media_type = source.response.headers.get("content-type", "").split(";", 1)[0]
                 if media_type in ("", "text/plain"):
@@ -157,26 +159,41 @@ class OpenAICompatibleChat(OpenAIConnection):
                             finished.setdefault(index, None)
                         break
                     if event.event == "error":
+                        if receipt:
+                            await receipt("failed")
                         yield ProviderChatEvent(kind="error", error="Provider reported a stream error")
                         return
                     if not event.data:
                         continue
                     chunk = event.json()
                     if "error" in chunk:
+                        if receipt:
+                            await receipt("failed")
                         yield ProviderChatEvent(kind="error", error="Provider reported a stream error")
                         return
                     usage = chunk.get("usage") or usage
                     for choice in chunk.get("choices") or []:
                         delta = _choice(choice, streaming=True)
+                        failure = "partial"
                         seen.add(delta.choice)
+                        if receipt and delta.choice == 0:
+                            parts.append(delta.text)
                         if delta.text or delta.tool_calls:
                             yield delta
-                        if delta.finish_reason:
+                        if delta.finish_reason and finished.get(delta.choice) != "refusal":
                             finished[delta.choice] = delta.finish_reason
         except (httpx.HTTPError, SSEError, ValueError, TypeError, AttributeError):
+            if receipt:
+                await receipt(failure)
             yield ProviderChatEvent(kind="error", error="Provider stream could not be read")
             return
 
+        if receipt:
+            if set(finished) != {0} or seen != {0}:
+                await receipt(failure)
+            else:
+                choice = ProviderChatEvent("completed", text="".join(parts), finish_reason=finished[0] or "stop")
+                await receipt(ProviderChatResult([choice], usage))
         if not finished:
             yield ProviderChatEvent(kind="error", error="Provider stream ended without a result")
             return

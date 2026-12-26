@@ -1,4 +1,4 @@
-"""任务 JSON 中的模型调用与累计层。只记录请求摘要，不保存提示或凭据。"""
+"""任务或轮次 JSON 中的模型调用与累计层。只记录请求摘要，不保存提示或凭据。"""
 
 from copy import deepcopy
 from hashlib import sha256
@@ -27,17 +27,26 @@ def has_pending_dispatch(progress):
     return any(call.status == "reserved" or call.pending for call in calls.values())
 
 
-def save_ledger(task, ledger):
-    """调用及其两层累计由同一任务事务提交。"""
-    task.execution_progress = {
-        **task.execution_progress,
+def save_ledger(state, ledger):
+    """调用及其两层累计由同一载体事务提交。"""
+    return {
+        **state,
         "layers": _LAYERS.dump_python(ledger.budget.layers, mode="json"),
         "calls": _CALLS.dump_python(ledger.calls, mode="json"),
     }
 
 
 def reserve_model(task, admission, body, capability, worker_id):
-    """对最终 JSON 的 UTF-8 字节作保守估算，不等同于模型 Tokenizer 计数。"""
+    """沿用任务领取、撤销状态与已保存的累计。"""
+    task.execution_progress, ref = reserve_request(
+        task.execution_progress, admission, body, capability, worker_id, task.worker_instance_id,
+        cancelled=task.id if task.cancel_requested_at else None,
+    )
+    return ref
+
+
+def reserve_request(state, admission, body, capability, owner, claim, *, cancelled=None, input_estimate=None):
+    """按最终报文预占，未指定业务估算时按 UTF-8 字节估算。"""
     limits = [body[key] for key in OUTPUT_KEYS if key in body]
     if len(limits) != 1 or not isinstance(limits[0], int) or isinstance(limits[0], bool) or limits[0] <= 0:
         raise ProviderDataError("invalid_output_limit")
@@ -47,30 +56,30 @@ def reserve_model(task, admission, body, capability, worker_id):
                  output=capability.max_output_tokens or OPERATION_LIMITS["output"])
     if capability.context_window:
         model["input"] = max(0, min(model["input"], capability.context_window - output))
-    state = task.execution_progress
     layers = _LAYERS.validate_python(state["layers"]) if "layers" in state else {
-        name: BudgetLayer(OPERATION_LIMITS.copy()) for name in ("task", "operation")
+        name: BudgetLayer(state.get("limits", OPERATION_LIMITS).copy()) for name in ("task", "operation")
     }
     budget = admission.policy.bound(ExecutionBudget(layers, model))
     ledger = CallLedger(budget, _CALLS.validate_python(state.get("calls", {})))
     if any(call.status == "reserved" for call in ledger.calls.values()):
         raise ProviderDataError("pending_call")
     context = admission.context
-    ref = CallRef(uuid4().hex, worker_id, "model", scope=context.scope)
+    ref = CallRef(uuid4().hex, owner, "model", scope=context.scope)
     facts = Eligibility(principal=context.principal, operation_id=context.operation_id, scope=context.scope,
-                        current_claim=task.worker_instance_id, access=True, approved=True,
-                        cancelled_task=task.id if task.cancel_requested_at else None)
-    tokens = TokenRequest(0, len(payload), 0, 0, 0, 0, 0, output)
+                        current_claim=claim, access=True, approved=True,
+                        cancelled_task=cancelled)
+    source, size = input_estimate or ("utf8_bytes", len(payload))
+    tokens = TokenRequest(0, size, 0, 0, 0, 0, 0, output)
     reserved = reserve_work(admission, ledger, facts, WorkRequest(ref, tokens=tokens))
     if reserved.decision.action != "continue":
         raise ProviderDataError(reserved.decision.reason)
-    save_ledger(task, reserved.ledger)
-    state = task.execution_progress
-    state.setdefault("requests", {})[ref.call_id] = dict(
+    state = save_ledger(state, reserved.ledger)
+    state["requests"] = dict(state.get("requests", {}))
+    state["requests"][ref.call_id] = dict(
         operation=context.operation_id, basis=context.basis, digest=sha256(payload).hexdigest(),
-        input_source="utf8_bytes", input=len(payload), output=output, model=model,
+        input_source=source, input=size, output=output, model=model,
     )
-    return ref
+    return state, ref
 
 
 def _count(raw, key):
@@ -95,10 +104,13 @@ def response_usage(response, request):
         for choice in response.choices
     ):
         estimated_output = sum(len(choice.text.encode()) for choice in response.choices)
+    source = request["input_source"] if estimated_input is not None else None
+    if estimated_output is not None and source != "utf8_bytes":
+        source = f"{source}+utf8_bytes" if source else "utf8_bytes"
     return TokenUsage(
         input=reported_input, output=reported_output, cached=cached, cost_micros=_count(raw, "cost_micros"),
         estimated_input=estimated_input, estimated_output=estimated_output,
-        source="utf8_bytes" if estimated_input is not None or estimated_output is not None else None,
+        source=source,
     )
 
 
@@ -120,27 +132,33 @@ def receipt_digest(task, identity, text):
     return sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
+def settle_request(state, ref, response, active):
+    """按原调用结算，返回可在原载体事务中保存的进展。"""
+    state = {**state, "requests": deepcopy(state["requests"])}
+    ledger = CallLedger(ExecutionBudget(_LAYERS.validate_python(state["layers"])),
+                        _CALLS.validate_python(state["calls"]))
+    reason = _finish_reason(response)
+    if isinstance(response, str):
+        result = record_call(ledger, ref, "failed" if response == "unavailable" else response)
+    else:
+        usage = response_usage(response, state["requests"][ref.call_id])
+        event = {"stop": "success", "refusal": "rejected", "content_filter": "rejected",
+                 "tool_calls": "success", "rate_limited": "rate_limited"}.get(reason, "failed")
+        result = record_call(ledger, ref, event if active else "late", usage=usage)
+    if result.reason in ("conflict", "unmatched"):
+        raise ProviderDataError(result.reason)
+    state["requests"][ref.call_id]["finish_reason"] = reason
+    return save_ledger(state, result.ledger), reason
+
+
 async def settle_model(access, task_id, ref, response, *, assess=None):
     """在 Worker 循环重读原调用，只有该调用可结算本次响应。"""
     async with access.session() as db, db.begin():
         task = await db.get(Task, task_id, with_for_update=True)
         state = task.execution_progress
-        ledger = CallLedger(ExecutionBudget(_LAYERS.validate_python(state["layers"])),
-                            _CALLS.validate_python(state["calls"]))
         active = task.worker_instance_id == ref.owner and task.status == "running" and not task.cancel_requested_at
-        reason = _finish_reason(response)
-        if isinstance(response, str):
-            result = record_call(ledger, ref, "failed" if response == "unavailable" else response)
-        else:
-            usage = response_usage(response, state["requests"][ref.call_id])
-            event = {"stop": "success", "refusal": "rejected", "content_filter": "rejected",
-                     "tool_calls": "success", "rate_limited": "rate_limited"}.get(reason, "failed")
-            result = record_call(ledger, ref, event if active else "late", usage=usage)
-        if result.reason in ("conflict", "unmatched"):
-            raise ProviderDataError(result.reason)
-        state["requests"][ref.call_id]["finish_reason"] = reason
+        task.execution_progress, reason = settle_request(state, ref, response, active)
         validation = failure = None
-        save_ledger(task, result.ledger)
         if active and assess and reason == "stop":
             text = response.choices[0].text
             task.execution_progress["received"] = dict(

@@ -56,6 +56,9 @@ def _call(item):
 
 
 def _finish_reason(response, has_calls):
+    if any(block.get("type") == "refusal" for item in response.get("output", [])
+           if item["type"] == "message" for block in item["content"]):
+        return "refusal"
     if response.get("status") == "incomplete":
         reason = (response.get("incomplete_details") or {}).get("reason")
         return "length" if reason == "max_output_tokens" else reason or "incomplete"
@@ -108,6 +111,8 @@ class OpenAIResponses(OpenAIConnection):
                 try:
                     response = await client.send(request, stream=True)
                 except httpx.TransportError:
+                    if receipt:
+                        await receipt("unknown")
                     if receipt or attempt >= self._max_retries:
                         raise
                 else:
@@ -117,6 +122,8 @@ class OpenAIResponses(OpenAIConnection):
                     await response.aclose()
                 await asyncio.sleep(min(0.5 * 2 ** min(attempt, 4), 8))
             try:
+                if receipt and body["stream"] and response.is_error:
+                    await receipt("failed")
                 response.raise_for_status()
                 yield response, receipt
             finally:
@@ -135,9 +142,6 @@ class OpenAIResponses(OpenAIConnection):
         content = "".join(block.get("text") or block.get("refusal", "") for item in response["output"]
                           if item["type"] == "message" for block in item["content"])
         reason = _finish_reason(response, bool(calls))
-        if any(block.get("type") == "refusal" for item in response["output"]
-               if item["type"] == "message" for block in item["content"]):
-            reason = "refusal"
         result = ProviderChatResult([ProviderChatEvent("completed", text=content, tool_calls=calls, finish_reason=reason,
                                                      response_id=response.get("id"))],
                                     _usage(response))
@@ -147,13 +151,18 @@ class OpenAIResponses(OpenAIConnection):
 
     async def stream(self, messages, *, options=None):
         body = self._payload(messages, options, stream=True)
-        has_calls = False
+        has_calls = refused = False
+        parts = []
+        receipt = None
         try:
-            async with self._request(body) as (response, _):
+            async with self._request(body) as (response, receipt):
                 async for frame in EventSource(response).aiter_sse():
                     event = frame.json()
                     kind = event["type"]
                     if kind in ("response.output_text.delta", "response.refusal.delta"):
+                        refused |= kind == "response.refusal.delta"
+                        if receipt:
+                            parts.append(event["delta"])
                         yield ProviderChatEvent("delta", text=event["delta"])
                     elif kind == "response.output_item.added" and event["item"]["type"] == "function_call":
                         has_calls = True
@@ -163,13 +172,26 @@ class OpenAIResponses(OpenAIConnection):
                                                                      "function": {"arguments": event["delta"]}}])
                     elif kind in ("response.completed", "response.incomplete"):
                         reason = _finish_reason(event["response"], has_calls)
+                        if refused:
+                            reason = "refusal"
+                        elif kind == "response.incomplete" and reason in ("stop", "tool_calls"):
+                            reason = "incomplete"
+                        if receipt:
+                            choice = ProviderChatEvent("completed", text="".join(parts), finish_reason=reason)
+                            await receipt(ProviderChatResult([choice], _usage(event["response"])))
                         yield ProviderChatEvent("completed", finish_reason=reason, usage=_usage(event["response"]),
                                                 response_id=event["response"].get("id"))
                         return
-                    elif kind in ("response.failed", "error"):
+                    elif kind in ("response.failed", "response.cancelled", "error"):
+                        if receipt:
+                            await receipt("failed")
                         yield ProviderChatEvent("error", error="Provider reported a Responses error")
                         return
         except (httpx.HTTPError, SSEError, KeyError, TypeError, ValueError):
+            if receipt:
+                await receipt("partial" if parts or has_calls else "sent")
             yield ProviderChatEvent("error", error="Provider Responses stream could not be read")
             return
+        if receipt:
+            await receipt("partial" if parts or has_calls else "sent")
         yield ProviderChatEvent("error", error="Provider Responses stream ended without a result")

@@ -10,7 +10,6 @@ from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from sqlalchemy import delete, func, select, update
 
-from app.agent_execution import ExecutionContext, ExecutionPolicy, admit
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_provider import UnsupportedModelInput
 from app.models.experiment_sessions import ExperimentSessionEvent, ExperimentMessage, ExperimentSession
@@ -18,7 +17,7 @@ from app.models.llm import ModelCategoryKey, ModelSettings
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
 from app.services.chat.admission import command_digest
-from app.services.chat.lab_access import text_authorization, text_binding, verify_member
+from app.services.chat.lab_access import text_authorization, text_binding, verify_member, reply_decision
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
 from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
@@ -29,6 +28,7 @@ from app.services.chat.media_tools import ChatTurnStopped, LaboratoryMediaTools,
 from app.services.chat.harness import build_chat_agent
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR
 from app.services.generation_canvas.assistant_media import resolve_assistant_media, describe_assistant_media
+from app.services.llm.execution_ledger import OUTPUT_KEYS
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
 from app.services.studio.experiment_access import require_experiment
@@ -93,11 +93,16 @@ async def snapshot(db, session_id):
         ExperimentSessionEvent.session_id == session_id).order_by(ExperimentSessionEvent.cursor.desc()).limit(1))
     partial = ''
     if session.active_turn:
-        update_event = await db.scalar(select(ExperimentSessionEvent).where(
+        updates = await db.scalars(select(ExperimentSessionEvent.payload).where(
             ExperimentSessionEvent.session_id == session_id, ExperimentSessionEvent.turn_id == session.active_turn,
-            ExperimentSessionEvent.kind == 'message.updated').order_by(ExperimentSessionEvent.cursor.desc()).limit(1))
-        if update_event:
-            partial = update_event.payload['text']
+            ExperimentSessionEvent.kind == 'message.updated').order_by(ExperimentSessionEvent.cursor))
+        pieces = []
+        for update_event in updates:
+            if 'text_delta' in update_event:
+                pieces.append(update_event['text_delta'])
+            else:
+                pieces = [update_event['text']]
+        partial = ''.join(pieces)
     active = await user_turn(db, session_id, session.active_turn) if session.active_turn else None
     return LabChatSnapshot(question=active.payload.get('artifact_question') if active else None, session_id=session_id, cursor=latest.cursor if latest else 0,
                            capabilities=('snapshot', 'events', 'send', 'stop', 'compact', 'reset'),
@@ -248,10 +253,18 @@ async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids):
         if evidence and any(item['observation'] == 'unavailable' for item in evidence):
             raise HTTPException(422, 'Attachment unavailable')
     streaming = caps.native_streaming
+    profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
     authorize, basis = text_binding(db.access, session_id, model, provider, file_ids=file_ids,
-                                    turn_id=turn_id, owner=owner)
+                                    turn_id=turn_id, owner=owner, reply_caps=profile)
+
+    def configure(params):
+        params.update(streaming=streaming, disable_streaming=not streaming)
+        options = {**params, **(params.get('model_kwargs') or {}), **(params.get('extra_body') or {})}
+        if not any(key in options for key in OUTPUT_KEYS):
+            params['max_tokens'] = caps.max_output_tokens or min(65_536, (profile.context_window or 131_072) // 2)
+
     client = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
-                                       configure=lambda params: params.update(streaming=streaming, disable_streaming=not streaming))
+                                       configure=configure)
     return client, content, streaming, caps.tool_results, shortcut, reference_only, caps.max_input_tokens, authorize, basis
 
 
@@ -337,18 +350,7 @@ def turn_admission(principal, session, body, owner, basis, supports_tools, progr
             or progress.get('scope') != target or progress.get('input') != digest
             or progress.get('model') != model):
         raise HTTPException(409, 'CHAT_TURN_CHANGED')
-    scope = frozenset({target})
-    context = ExecutionContext(
-        principal=principal, carrier='turn', carrier_id=target, operation_id=progress['operation_id'],
-        goal=progress['goal'], scope=scope, authorized_scope=scope, basis=progress['input'],
-        supports_tools=supports_tools, claim_id=owner,
-    )
-    # 普通实验室答复没有额外的局部次数上限，沿用操作上限及原有的模型上下文检查。
-    limits = progress['limits']
-    policy = ExecutionPolicy(requests=limits['requests'], tools=limits['tools'], corrections=limits['corrections'])
-    decision = admit(context, policy)
-    if decision.action != 'request':
-        raise HTTPException(409, 'LAB_ACCESS_DENIED')
+    reply_decision(principal, progress, owner, supports_tools)
     return progress
 
 
@@ -467,8 +469,11 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                             can_publish_text = True
                         if can_publish_text and isinstance(chunk, AIMessageChunk) and meta.get('langgraph_node') == 'model' and chunk.text:
                             await media.require_active(db)
+                            # 短答沿用原替换事件。超过一小段后只存增量，首段始终重置旧展示。
+                            replace = not text or len(text) + len(chunk.text) <= 256
                             text += chunk.text
-                            await append_session_event(db, session_id, body.request_id, 'message.updated', {'text': text})
+                            payload = {'text': text} if replace else {'text_delta': chunk.text}
+                            await append_session_event(db, session_id, body.request_id, 'message.updated', payload)
                             await db.commit()
             else:
                 state = await agent.ainvoke({'messages': conversation})
