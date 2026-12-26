@@ -368,15 +368,11 @@ async def check_choice(db, chapter, plan, task_id, direction, exclude_story_chan
         if direction != dict(current, statement=statement, decisions=decisions, performance=performance):
             raise HTTPException(409, '仅可采用所选参与者的本场表演，不含备选动机')
         return
-    if scope.blocking:
-        blocking = {**current.get('blocking', {}), target: result['blocking']}
-        if direction != dict(current, statement=statement, decisions=decisions, blocking=blocking):
-            raise HTTPException(409, '仅可采用所选条目的走位候选')
-        return
-    if scope.sound:
-        sound = {**current.get('sound', {}), target: result['sound']}
-        if direction != dict(current, statement=statement, decisions=decisions, sound=sound):
-            raise HTTPException(409, '仅可采用所选条目的声音候选')
+    if scope.blocking or scope.sound:
+        key, label = ('blocking', '走位') if scope.blocking else ('sound', '声音')
+        rows = {**current.get(key, {}), target: result[key]}
+        if direction != dict(current, statement=statement, decisions=decisions, **{key: rows}):
+            raise HTTPException(409, f'仅可采用所选条目的{label}候选')
         return
     if scope.camera:
         row = dict(video_ratio=scope.requirements.get('video_ratio', '').strip(), text=result['text'].strip())
