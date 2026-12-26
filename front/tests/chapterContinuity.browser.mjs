@@ -128,6 +128,8 @@ try {
       await button(name).click()
       await page.getByText('场记核对', { exact: true }).click({ timeout: 4000 })
       const record = page.getByRole('region', { name: '剧本承接' })
+      const handoff = page.getByRole('region', { name: '分镜交接' })
+      await page.getByLabel('拟交付第 3 场', { exact: true }).check()
       const text = await record.innerText()
       if (rows === parts) {
         assert.match(text, /第 1 场 · 1.*林渡拿到钥匙.*第 3 场 · 1.*林渡握着钥匙/)
@@ -136,6 +138,10 @@ try {
         assert.equal(text.match(/实际表现 · 未知/g)?.length, 2)
       }
       if (rows === flashback) {
+        assert.match(await handoff.innerText(), /第 1 场 · 1.*第 3 场 · 1.*不可拆分/)
+        assert.doesNotMatch(await handoff.innerText(), /十年前|右手受伤/)
+        await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+        assert.doesNotMatch(await handoff.innerText(), /请一同选择/)
         assert.doesNotMatch(text, /十年前|右手受伤/)
         assert.match(text, /导演决定 · 第 3 场 · 1 · 人物情绪：林渡由紧张转为放松。窗外仍下雨。/)
         assert.equal(text.match(/窗外仍下雨/g)?.length, 1)
@@ -162,11 +168,13 @@ try {
         await choose('钥匙', 'board')
         await record.getByText(/有效授权内可自动等待此场/).waitFor()
         assert.match(await record.innerText(), /已有依据，可继续/)
+        assert.match(await handoff.innerText(), /第 1 场 · 1.*第 3 场 · 1.*缺少前场分镜/)
         await choose('江涛', 'board')
         await record.getByText(/多个必要前场未就绪/).first().waitFor()
         assert.doesNotMatch(await record.innerText(), /可自动等待此场/)
         await choose('江涛', 'look')
         await record.getByText(/缺少造型决定/).waitFor()
+        assert.match(await handoff.innerText(), /第 2 场 · 1.*第 3 场 · 1.*缺少造型决定/)
         await choose('钥匙', 'footage')
         await record.getByText(/缺少指定前镜选用素材/).waitFor()
         assert.doesNotMatch(await record.innerText(), /可自动等待此场/)

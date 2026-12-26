@@ -1,4 +1,5 @@
 import { DesignLocation, type DesignFocus } from './designFocus'
+import { ShootingHandoff } from './ShootingHandoff'
 import { ShootingCues } from './ShootingCues'
 import { ShootingScriptChanges, ScriptSync } from './ShootingScriptChanges'
 import { ShootingContinuity } from './ShootingContinuity'
@@ -212,6 +213,10 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
             })}
           </div>
         }))}
+      {plan && !!delivery.length && <ShootingHandoff plan={plan} delivery={delivery} positions={positions} waits={waits}>
+        {proof && <ShootingContinuity handoff script={script} proof={proof} order={delivery} waits={waits}
+          positions={positions} plan={plan} busy adopt={adopt} />}
+      </ShootingHandoff>}
     </ShootingScope>}
     {ready && script && proof && <ShootingContinuity script={script} proof={proof}
       order={work.length ? work : shootingOrder} waits={waits} positions={positions} plan={plan}
