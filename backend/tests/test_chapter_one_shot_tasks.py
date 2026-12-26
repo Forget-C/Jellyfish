@@ -896,8 +896,12 @@ async def test_unsaved_analysis_is_scoped_to_draft_until_saved(chapter_task_clie
     tasks = set()
     for chapter in [None, None, 'chapter']:
         draft_id = str(uuid4())
-        response = await client.post('/api/v1/studio/chapters/drafts/analysis/tasks', json=dict(
-            request_id='first', project_id='project', chapter_id=chapter, draft_id=draft_id, raw_text=text))
+        endpoint = '/api/v1/studio/chapters/drafts/analysis/tasks'
+        request = dict(request_id='first', project_id='project', chapter_id=chapter, draft_id=draft_id, raw_text=text)
+        if tasks:
+            assert (await client.post(endpoint, json=request)).status_code == 409
+            request['request_id'] = str(uuid4())
+        response = await client.post(endpoint, json=request)
         assert response.status_code == 201, response.text
         task_id = response.json()['data']['task_id']
         assert task_id not in tasks
