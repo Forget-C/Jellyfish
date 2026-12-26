@@ -138,6 +138,9 @@ async def create_one_shot_task(
                             and len(previous.input_snapshot['agent_input']['identities']) < 2)
                            or (target_type == 'chapter_draft_analysis'
                                and request_payload.get('previous_task_id') == previous.id)))
+        # 首次分析后切换专项、沿用草稿成果均只改变依据，未明确重做时继承原操作。
+        if other_scope and not followup and previous.input_snapshot.get('source_agent'):
+            followup = dict(task_id=previous.id, intent='revise')
         if followup or (previous and not other_scope and (previous.input_snapshot.get('source_agent')
                                      or os.getenv('JELLYFISH_SOURCE_AGENT') == '1')):
             if not previous or not followup or followup['task_id'] != previous.id:
