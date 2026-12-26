@@ -181,7 +181,7 @@ async def verify_image_storage(storage, item, label="图片"):
 
 
 async def select_look_image(db: TenantAsyncSession, character_id: str, look_id: str,
-                            image_id: str, choice: str, expected: LookImageSelection | None = None) -> CharacterLookRead:
+                            image_id: str, choice: str, expected: LookImageSelection) -> CharacterLookRead:
     """与追加共用角色写锁，按成员实际归属及视角仅修改一组选择。"""
     await require_character(db, character_id, write=True)
     images = (await db.scalars(select(CharacterLookImage)
@@ -193,12 +193,11 @@ async def select_look_image(db: TenantAsyncSession, character_id: str, look_id: 
         raise HTTPException(404, "定妆照图片不存在")
     if choice == "view-default" and target.view_angle == "UNKNOWN":
         raise HTTPException(409, "请先确定图片角度")
-    if expected is not None:
-        current = next((img.id for img in images if (
-            img.is_primary if choice == "primary" else img.view_angle == target.view_angle and img.is_view_default
-        )), None)
-        if target.view_angle != expected.expected_angle or current != expected.expected_image_id:
-            raise HTTPException(409, "图片视角或原选择已变化，请重新核对")
+    current = next((img.id for img in images if (
+        img.is_primary if choice == "primary" else img.view_angle == target.view_angle and img.is_view_default
+    )), None)
+    if target.view_angle != expected.expected_angle or current != expected.expected_image_id:
+        raise HTTPException(409, "图片视角或原选择已变化，请重新核对")
     await require_look_file(db, target.file_id)
     for image in images:
         if choice == "primary":

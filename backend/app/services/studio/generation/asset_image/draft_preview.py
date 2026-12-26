@@ -85,7 +85,7 @@ async def _bind_edit_source(db, look, image_id, angle, options):
 
 
 async def render_draft_preview(db, *, entity_type, resource, view_angle, options, image_id=None,
-                               look_id=None, look_image_id=None, model_id=None):
+                               look_id=None, look_image_id=None, model_id=None, look_decision):
     """复用正式生成的模板及参考校验，仅使用内存中的对象与视角。"""
     spec = entity_spec(entity_type)
     values = spec.create_model.model_validate(resource).model_dump(exclude={"chapter_id", "adopt_reference"})
@@ -156,7 +156,9 @@ async def render_draft_preview(db, *, entity_type, resource, view_angle, options
     render_id = str(uuid4())
     if look_id:
         # 预览不落库。提交重新解析相同输入，只公开摘要，不传递私有模型配置。
-        basis = [asset.id, look_id, look_image_id, view_angle, options.model_dump(mode="json"),
+        decision = ["actual_actor_id" in look_decision.model_fields_set, look_decision.actual_actor_id,
+                    look_decision.in_place_trial, [source.model_dump() for source in look_decision.supplement_sources]]
+        basis = [asset.id, look_id, look_image_id, decision, view_angle, options.model_dump(mode="json"),
                  prompt, template_id, version, media.model_dump(mode="json"), config]
         render_id = sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
     return RenderedPromptSnapshot(render_id=render_id, renderer=PromptRendererName.asset_image,

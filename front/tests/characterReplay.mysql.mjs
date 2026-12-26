@@ -1,5 +1,5 @@
 import { reviewedPhotos } from './actorPhotoReview.mjs'
-import { assignActor } from './lookConfirmations.mjs'
+import { selectImage, assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -128,7 +128,7 @@ try {
   await loseReceipt(derive, another)
   const second = (await retry(destination)).find(i => i.id !== saved.id)
   const chosen = second.images.find(i => !i.is_primary)
-  await send(destination + '/' + second.id + '/images/' + chosen.id + '/selection/primary', undefined, 'PUT')
+  await selectImage(send, destination + '/' + second.id, chosen.id, 'primary')
   const replay = await retry(derive, another)
   assert.equal(replay.id, second.id)
   assert.equal(replay.images.find(i => i.is_primary).id, chosen.id)

@@ -150,20 +150,21 @@ async def require_generation_look(db, character_id, look_id):
 
 async def _check_supplement(db, look, body):
     """角色已锁定。成员移除后原文件仍可能存在，不能只校验文件可读。"""
-    if body.mode != "edit" and "actual_actor_id" not in body.model_fields_set:
-        actors = {(actor or {}).get("id") for actor in await db.scalars(
-            select(CharacterLookImage.actual_actor).where(CharacterLookImage.look_id == look.id))}
-        if None in actors or len(actors) > 1:
-            raise HTTPException(422, "请选择本次演员或明确留空")
-    if not body.supplement_sources:
+    if not look.awaiting_first_image and body.mode != "edit" and "actual_actor_id" not in body.model_fields_set:
+        raise HTTPException(422, "请选择本次演员或明确留空")
+    await _check_sources(db, look.id, body.supplement_sources, body.references or [], body.mode == "edit")
+
+
+async def _check_sources(db, look_id, sources, refs, editing):
+    """受理、交付和补交均按顺序核对所选成员、文件与实际人选。"""
+    if not sources:
         return
-    ids = [source.image_id for source in body.supplement_sources]
-    refs = body.references or []
-    if body.mode == "edit" or len(ids) != len(set(ids)) or len(refs) < len(ids):
+    ids = [source.image_id for source in sources]
+    if editing or len(ids) != len(set(ids)) or len(refs) < len(ids):
         raise HTTPException(422, "请重新选择补图来源")
     images = {row.id: row for row in await db.scalars(select(CharacterLookImage).where(
-        CharacterLookImage.look_id == look.id, CharacterLookImage.id.in_(ids)).with_for_update())}
-    for source, ref in zip(body.supplement_sources, refs):
+        CharacterLookImage.look_id == look_id, CharacterLookImage.id.in_(ids)).with_for_update())}
+    for source, ref in zip(sources, refs):
         image = images.get(source.image_id)
         if (not image or ref.role != "design" or ref.source_kind or ref.file_id != image.file_id
                 or (image.actual_actor or {}).get("id") != source.actor_id):
@@ -191,7 +192,7 @@ async def regenerate_look(db, character_id, look_id, task_id, mode, confirmation
     await require_task_access(db, task.project_id, task_id=task_id)
     snapshot = task.input_snapshot
     receipt = snapshot.get("asset_image_request") or {}
-    if task.status != "succeeded" or task.target_removed or "instructions" not in receipt:
+    if task.status != ("failed" if mode == "retry" else "succeeded") or task.target_removed or "instructions" not in receipt:
         raise HTTPException(409, "请先查回原结果或重新选择制作依据")
     audit = AssetPromptAudit.model_validate(snapshot["asset_prompt_audit"])
     # 本次演员、角色和造型建议合存于附加要求，不从原文猜测最新设定。
@@ -230,18 +231,33 @@ async def submit_look(db, character_id, look_id, body, *, source=None, mode=None
     role, look = await require_generation_look(db, character_id, look_id)
     regeneration_key = f"{source.id}:{mode}:" if source else ""
     digest = sha256((regeneration_key + body.model_dump_json()).encode()).hexdigest()
-    # 角色锁已串行化建单。只读回执，避免与先锁任务再交付的 Worker 反向取锁。
+    # 人物回执的租户唯一键仲裁不同角色锁之间的竞争，原任务保持只读。
+    replay = False
+    if not source or body.expected_render_id:
+        _, replay = await claim_person_request(db, f"look-generate:{body.request_id}", role.project_id, role.id, look.id, digest)
     existing = await db.scalar(select(Task).where(
-        Task.target_type == "character_look_image_slot", Task.project_id == role.project_id, Task.retry_of_task_id.is_(None),
-        Task.input_snapshot["target_parent_id"].as_string() == role.id,
+        Task.target_type == "character_look_image_slot", Task.retry_of_task_id.is_(None),
         Task.input_snapshot["asset_image_request"]["id"].as_string() == str(body.request_id),
     ))
     if existing:
+        # 历史任务可能仅有任务内回执，不能因换角色或项目而绕过。
+        if existing.project_id != role.project_id or existing.input_snapshot["target_parent_id"] != role.id:
+            raise HTTPException(409, "该提交标识已用于其他目标")
         require_task_initiator(db, existing)
         await require_task_access(db, role.project_id, task_id=existing.id)
         if existing.target_id != look.id or existing.input_snapshot["asset_image_request"]["digest"] != digest:
             raise HTTPException(409, "任务请求已变化，请重新核对")
         return TaskCreatedRead(task_id=existing.id, status=existing.status, reused=True)
+    if replay:
+        raise HTTPException(409, "原任务已不可用，请重新核对")
+    if mode == "retry":
+        # 复用界面同一任务投影，排除可恢复归档、待补交和已有后续任务的角度。
+        current = next(item for item in await generation_looks(db, role.id) if item.id == look.id)
+        latest = next((item for item in current.tasks if item.view_angle == body.view_angle), None)
+        if not latest or latest.task_id != source.id or latest.submission_unknown or source.cancel_requested_at:
+            raise HTTPException(409, "请先查回原任务并核对执行状态")
+        if latest.archive_action or latest.archive_successor or latest.archived_file_id:
+            raise HTTPException(409, "请先查回原任务并核对交付状态")
     # 新人重制首图和明确的原套试做均核对新人档案照，普通补图不推断重制意图。
     remake = (look.derived_from or {}).get("remake_actor_id") if look.awaiting_first_image else None
     if body.in_place_trial:
@@ -258,7 +274,8 @@ async def submit_look(db, character_id, look_id, body, *, source=None, mode=None
                 if getattr(role, key) is not None}
     options = AssetPromptOptions.model_validate(body.model_dump(include=set(AssetPromptOptions.model_fields)))
     preview = await render_draft_preview(db, entity_type="character", resource=resource, view_angle=body.view_angle,
-                                         look_id=look.id, look_image_id=body.look_image_id, model_id=body.model_id, options=options)
+                                         look_id=look.id, look_image_id=body.look_image_id, model_id=body.model_id,
+                                         look_decision=body, options=options)
     if not source and body.expected_render_id and body.expected_render_id != preview.render_id:
         raise HTTPException(409, "生成输入已变化，请重新预览并核对")
     media = preview.recommended_media
@@ -286,6 +303,8 @@ async def submit_look(db, character_id, look_id, body, *, source=None, mode=None
         action = "trial" if body.in_place_trial else "remake"
     elif body.mode == "edit":
         action = "edit"
+    if mode == "retry":
+        action = source.input_snapshot["asset_image_request"]["action"]
     instructions = options.model_dump(mode="json", exclude={"references", "mode"}, exclude_none=True)
     instructions = {key: text for key, text in instructions.items() if text}
     if source:
@@ -314,6 +333,8 @@ async def _validate_look_inputs(db, role, snapshot):
     audit = snapshot.asset_prompt_audit
     target = snapshot.canonical_target
     refs = [ref.model_dump(exclude_none=True) for ref in snapshot.asset_references or []]
+    await _check_sources(db, target.slot_id, snapshot.supplement_sources, snapshot.asset_references or [],
+                         audit and audit.look_image_id)
     if audit and audit.look_image_id:
         source = await db.get(CharacterLookImage, audit.look_image_id, with_for_update=True, populate_existing=True)
         if (not source or source.look_id != target.slot_id or source.view_angle != target.look_angle

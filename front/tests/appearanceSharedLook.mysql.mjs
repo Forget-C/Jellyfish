@@ -1,3 +1,4 @@
+import { retryLookAngle } from './retryLookAngle.mjs'
 // 样本 F、K。旧 lookEdit 的角色档案照前提已退出，改验同图的演员成员和角色借用。
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -93,11 +94,12 @@ try {
   await page.getByText('生成失败', { exact: true }).first().waitFor({ timeout: 20000 })
   assert.deepEqual(await send(url), [look])
   await button('重试此角度').click()
-  await page.getByLabel('修改要求').fill('左肩加银扣')
   await send(controls, { media_hold: true })
-  const accepted = await submit()
+  const retried = page.waitForResponse(r => r.url().endsWith('/regeneration?mode=retry'))
+  await button('确认生成新任务').click()
+  const accepted = await retried
   assert.ok(accepted.ok(), await accepted.text())
-  const input = accepted.request().postDataJSON()
+  const input = rejected.request().postDataJSON()
   assert.equal(input.look_image_id, source.id)
   for (const invalid of [{ view_angle: 'FRONT' }, { look_image_id: first }, { look_image_id: null }, { references: [] }]) {
     const response = await page.request.post(tasks, { data: { ...input, ...invalid, request_id: crypto.randomUUID() } })
@@ -165,4 +167,7 @@ try {
   assert.equal((await send(controls)).media_calls.length, 2)
   assert.deepEqual((await send(controls)).calls, [])
   process.stdout.write(JSON.stringify({ source, output, task: task.task_id }) + "\n")
+  await retryLookAngle({ device, controls, looks: url, look, action: 'edit', input: {
+    mode: 'edit', look_image_id: second, view_angle: 'LEFT', edit_instruction: '保留帽子',
+  }, correct: { expected_angle: 'LEFT', view_angle: 'BACK', previous_default_id: first, destination_default_id: null } })
 } finally { await cleanup() }

@@ -95,7 +95,7 @@ try {
   assert.deepEqual(await (await download(b.item.id)).body(), b.bytes)
   await reject(attach(b.item.id), 403)
   await reject(client.patch(actor(local) + '/images/' + b.member.id, { data: { view_angle: 'LEFT' } }), 404)
-  await reject(client.put(role + '/looks/' + look.id + '/images/' + hidden.images[0].id + '/selection/view-default'), 404)
+  await reject(client.put(role + '/looks/' + look.id + '/images/' + hidden.images[0].id + '/selection/view-default', { data: { expected_angle: 'FRONT', expected_image_id: null } }), 404)
   await reject(client.patch(role + '/looks/' + hidden.id, { data: { name: '误改', expected: { name: hidden.name } } }), 404)
   await send(controls, { unavailable_media_key: 'files/' + candidate.id + '.png' })
   await reject(attach(candidate.id), 409)

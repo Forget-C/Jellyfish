@@ -57,7 +57,7 @@ try {
   const base = url + '/' + first.id
   const unknown = first.images[0]
   const selection = base + '/images/' + unknown.id + '/selection/view-default'
-  assert.equal((await page.request.put(selection)).status(), 409)
+  assert.equal((await page.request.put(selection, { data: { expected_angle: 'UNKNOWN', expected_image_id: null } })).status(), 409)
   assert.equal((await page.request.post(base + '/uploads', {
     data: { images: [{ upload_id: crypto.randomUUID(), view_angle: 'HALF_BODY' }] },
   })).status(), 422)

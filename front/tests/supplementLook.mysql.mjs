@@ -1,4 +1,5 @@
-import { assignActor } from './lookConfirmations.mjs'
+import { actorPhotos } from './lookActorPhotos.mjs'
+import { selectImage, assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -11,26 +12,14 @@ try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
-  const bytes = new Map()
+  const { bytes, photo, picture } = actorPhotos(page, studio, send)
   const project = () => send(studio + '/projects', {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
   })
   const { id } = await project()
   const entities = studio + '/entities/'
-  const picture = async (name, color) => {
-    await page.setContent(`<body style="background:${color};font-size:40px">${name}</body>`)
-    return { name: name + '.png', mimeType: 'image/png', buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 300, height: 200 } }) }
-  }
   const actors = entities + 'actor'
   const create = (name, project_id) => send(actors, { id: crypto.randomUUID(), name, project_id })
-  const photo = async (actor, color, view_angle) => {
-    const file = await picture(actor.name, color)
-    const upload = await page.request.post(studio + '/files/upload', { multipart: { file } })
-    assert.ok(upload.ok(), await upload.text())
-    const file_id = (await upload.json()).data.id
-    bytes.set(file_id, file.buffer)
-    return send(actors + '/' + actor.id + '/images', { file_id, view_angle })
-  }
   const original = await create('江涛', id)
   const replacement = await create('张晨', id)
   const green = await photo(original, 'green', 'FRONT')
@@ -56,7 +45,7 @@ try {
   await send(url + '/images/' + right.images[0].id + '/actor', { actor_id: original.id }, 'PUT')
   const front = await upload('cyan', 'FRONT')
   await send(url + '/uploads', { images: [front] })
-  const work = await send(url + '/images/' + front.upload_id + '/selection/primary', {}, 'PUT')
+  const work = await selectImage(send, url, front.upload_id, 'primary')
   const dinner = await save('晚宴', [await upload('gold', 'FRONT')])
   const borrower = await send(entities + 'character', { id: crypto.randomUUID(), project_id: id, name: '叶青' })
   const borrowed = entities + 'character/' + borrower.id + '/looks/borrowed'
@@ -66,6 +55,24 @@ try {
   const fixed = await send(borrowed)
   assert.equal(fixed[0].file_id, chosen.file_id)
   await assignActor(send, entity, replacement.id)
+  const missingActor = await page.request.post(url + '/tasks', { data: {
+    request_id: crypto.randomUUID(), model_id: 'story-image-model', view_angle: 'LEFT',
+  } })
+  assert.equal(missingActor.status(), 422, await missingActor.text())
+  const preview = await send(studio + '/generation-prompts/assets/draft/render', {
+    asset_type: 'character', look_id: work.id, model_id: 'story-image-model', view_angle: 'LEFT',
+    resource: { id: role.id, name: role.name, project_id: id, description: role.description },
+    references: [{ file_id: chosen.file_id, role: 'design' }],
+  })
+  const submit = { model_id: 'story-image-model', view_angle: 'LEFT', expected_render_id: preview.render_id,
+    references: [{ file_id: chosen.file_id, role: 'design' }] }
+  for (const change of [
+    { actual_actor_id: replacement.id },
+    { actual_actor_id: null, supplement_sources: [{ image_id: chosen.id, actor_id: original.id }] },
+  ]) {
+    const stale = await page.request.post(url + '/tasks', { data: { ...submit, ...change, request_id: crypto.randomUUID() } })
+    assert.equal(stale.status(), 409, await stale.text())
+  }
   const button = name => page.getByRole('button', { name, exact: true })
   page.setDefaultTimeout(10000)
   await page.goto(origin + '/projects/' + id + '?tab=roles')
@@ -99,6 +106,11 @@ try {
     assert.equal(input.view_angle, angle)
     const task = (await accepted.json()).data.task_id
     await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
+    if (name === '工装') {
+      await button('生成定妆照').click()
+      assert.equal(await page.getByLabel('本次附加要求').inputValue(), '')
+      await button('移除参考：江涛').waitFor()
+    }
     await page.reload()
     await button(role.name).click()
     await button('定妆照').click()

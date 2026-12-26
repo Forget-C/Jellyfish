@@ -54,7 +54,7 @@ async def borrow_image(db: TenantAsyncSession, character_id: str, body: BorrowLo
     saved = await db.get(BorrowedLookImage, (target.id, image.id), with_for_update=True)
     if replace_id is not None:
         old = await db.get(BorrowedLookImage, (target.id, replace_id), with_for_update=True)
-        if old is None or old.image_id != replace_id:
+        if old is None or old.image_id != replace_id or old.purpose != body.expected_purpose:
             raise HTTPException(409, "原借用已变化，请重新核对")
         if old.image_id == image.id:
             if old.file_id != image.file_id:

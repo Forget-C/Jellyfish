@@ -1,3 +1,4 @@
+import { retryLookAngle } from './retryLookAngle.mjs'
 import { assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -61,6 +62,11 @@ try {
   assert.deepEqual(await send(derive, body), pending)
   await assert.rejects(send(derive, { ...body, request_id: crypto.randomUUID(), remake_actor_id: a.id }), /409/)
   await assert.rejects(send(derive, { ...body, request_id: crypto.randomUUID(), remake_actor_id: undefined }), /422/)
+  const discard = await send(derive, { ...body, request_id: crypto.randomUUID(), name: '待删' })
+  const remove = looks + '/' + discard.id + '/remove'
+  await assert.rejects(send(remove, { ...discard, costume: null }), /409/)
+  await send(remove, discard)
+  await assert.rejects(send(looks + '/' + pending.id + '/uploads', { images: [await member(a)] }), /409/)
   const tasks = looks + '/' + pending.id + '/tasks'
   const generation = { model_id: 'story-image-model', view_angle: 'FRONT', actual_actor_id: b.id }
   await assert.rejects(send(tasks, { ...generation, request_id: crypto.randomUUID(), references: [] }), /422/)
@@ -200,6 +206,10 @@ try {
   assert.equal(media_calls.length, 5)
   assert.deepEqual(calls, [])
   process.stdout.write(JSON.stringify({ pending, failed, work }) + '\n')
+  await retryLookAngle({ device, controls, looks, look: work, action: 'trial', input: {
+    in_place_trial: true, actual_actor_id: b.id, additional_instruction: '本次试做',
+    references: [{ file_id: front.file_id, source_id: b.id, source_kind: 'actor', source_image_id: front.id, role: 'identity' }],
+  } })
 } finally {
   await cleanup()
 }

@@ -3,7 +3,7 @@ import { storyboardRequests } from './browser-runtime.mjs'
 import { storyRuntime } from './story-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_ANGLE_FIXTURE: '1' },
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_ANGLE_FIXTURE: '1', LOOK_LIMITS: '1' },
   prefix: 's05a4_t38-', port: 25382, apiPort: 25383,
 })
 try {
@@ -26,10 +26,13 @@ try {
   await button('生成新套').click()
   await page.getByLabel('新套名称').fill('雨夜')
   await button('保存并配置生成').click()
+  await page.getByLabel('本次附加要求').fill('保留银扣')
   const angles = page.getByRole('group', { name: '本次生成角度' })
   await angles.getByText('侧面').click()
   assert.equal(await angles.locator('input:checked').count(), 2)
   await angles.getByText('背面', { exact: true }).click()
+  await page.getByRole('combobox', { name: '图片模型' }).press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText('gpt-image-1-mini', { exact: true }).click()
   await request(controls, { media_hold: true, media_fail_next: true })
   const submitted = []
   page.on('request', r => {
@@ -78,10 +81,11 @@ try {
   assert.deepEqual(delivered.images.find(i => i.is_primary), partial.images[0])
   await reopen()
   await button('重试此角度').click()
-  const retry = page.waitForRequest(r => r.url().endsWith('/tasks') && r.method() === 'POST')
-  await button('生成').last().click()
-  const body = (await retry).postDataJSON()
-  assert.equal(body.view_angle, failed.view_angle)
+  const retry = page.waitForResponse(r => r.url().endsWith('/regeneration?mode=retry'))
+  await button('确认生成新任务').click()
+  const accepted = await retry
+  assert.ok(accepted.ok(), await accepted.text())
+  assert.ok(accepted.url().includes(failed.task_id))
   await page.getByText('生成成功', { exact: true }).nth(2).waitFor()
   await reopen()
   await page.getByText('生成成功', { exact: true }).nth(2).waitFor()
@@ -132,7 +136,7 @@ try {
 
   // 另一次明确生成在供应商接收后丢失回执。重开仍须保留原任务等待核对。
   await read(controls, { media_submit_reply: 'lost' })
-  const { task_id } = await read(endpoint, { ...body, request_id: crypto.randomUUID() })
+  const { task_id } = await read(endpoint, { model_id: 'story-image-model', view_angle: 'FRONT', actual_actor_id: null, request_id: crypto.randomUUID() })
   for (let i = 0; i < 60; i++) {
     if ((await list()).tasks.find(t => t.task_id === task_id)?.error) break
     await page.waitForTimeout(200)

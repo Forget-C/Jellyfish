@@ -781,6 +781,7 @@ export type { RemovedScriptScene_Input } from './models/RemovedScriptScene_Input
 export type { RemovedScriptScene_Output } from './models/RemovedScriptScene_Output';
 export type { RenderedPromptSnapshot } from './models/RenderedPromptSnapshot';
 export type { RepairImpact } from './models/RepairImpact';
+export type { ReplaceBorrowedLook } from './models/ReplaceBorrowedLook';
 export type { ReplyUpdate } from './models/ReplyUpdate';
 export type { ReviewedProfileImage } from './models/ReviewedProfileImage';
 export type { ReviewItem } from './models/ReviewItem';

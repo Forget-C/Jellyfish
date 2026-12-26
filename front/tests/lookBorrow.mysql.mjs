@@ -1,4 +1,4 @@
-import { assignActor, editLook } from './lookConfirmations.mjs'
+import { selectImage, assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -80,7 +80,7 @@ try {
   assert.deepEqual(await send(roles + '/' + target.id + '/looks'), [])
   await send(controls, { subject: ['default', 'member'], read_only: true })
   assert.deepEqual(await send(path(target)), [reference])
-  assert.equal((await page.request.put(path(target) + '/' + d, { data: { ...body, purpose: '越权' } })).status(), 403)
+  assert.equal((await page.request.put(path(target) + '/' + d, { data: { ...body, purpose: '越权', expected_purpose: body.purpose } })).status(), 403)
   assert.equal((await page.request.patch(base, { data: { name: '借用方误改', expected: { name: saved.name } } })).status(), 403)
   assert.deepEqual((await send(url)).find(item => item.id === saved.id), saved)
   await send(controls, { subject: ['default', 'admin'] })
@@ -93,7 +93,7 @@ try {
   })
   await borrow(await newRole('叶青', elsewhere.id), body, 400)
   await editLook(send, base, { name: '旧工装' })
-  await send(base + '/images/' + b + '/selection/primary', undefined, 'PUT')
+  await selectImage(send, base, b, 'primary')
   await send(base + '/uploads', { images: [front(await upload(files[4]))] })
   assert.deepEqual(await send(path(target)), [{ ...reference, look_name: '旧工装' }])
   assert.equal((await send(targetUrl)).default_actor_id, actor.id)
@@ -113,12 +113,13 @@ try {
   assert.equal(inUse.status(), 409)
   assert.match(await inUse.text(), /叶青.*袖口细节/)
   assert.deepEqual(await current(), before)
-  const replace = data => page.request.put(path(target) + '/' + d, { data })
+  const replace = data => page.request.put(path(target) + '/' + d, { data: { expected_purpose: body.purpose, ...data } })
   assert.equal((await replace({ ...body, purpose: '外套剪裁' })).status(), 200)
   assert.deepEqual(await send(path(target)), [{ ...reference, look_name: '旧工装', purpose: '外套剪裁' }])
   const uses = (await send(studio + '/files/' + file)).asset_locations
   assert.equal(uses.find(row => row.borrowed).borrowed_purpose, '外套剪裁')
-  assert.equal((await replace(body)).status(), 200)
+  assert.equal((await replace({ ...body, purpose: '旧窗口' })).status(), 409)
+  assert.equal((await replace({ ...body, expected_purpose: '外套剪裁' })).status(), 200)
   const replacement = { ...body, image_id: a, file_id: saved.images.find(i => i.id === a).file_id }
   assert.equal((await replace({ ...replacement, file_id: file })).status(), 409)
   assert.deepEqual(await send(path(target)), [{ ...reference, look_name: '旧工装' }])

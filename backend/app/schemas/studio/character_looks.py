@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptReference, LookActorRead
+from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptReference, LookActorRead, SupplementSource
 from app.models.types import AssetViewAngle
 
 
@@ -96,14 +96,6 @@ class ProfileLook(PrepareLook):
     actor_id: str = Field(min_length=1, max_length=64)
     profile_image_id: int = Field(gt=0, strict=True)
     file_id: str = Field(min_length=1, max_length=64)
-
-
-class SupplementSource(BaseModel):
-    """按顺序对应参考列表开头的造型图，核对所选成员与原演员。"""
-
-    model_config = ConfigDict(extra="forbid")
-    image_id: str = Field(min_length=1, max_length=64)
-    actor_id: str | None = Field(min_length=1, max_length=64)
 
 
 class GenerateLook(AssetPromptOptions):
@@ -286,6 +278,12 @@ class BorrowLookImage(BaseModel):
     image_id: str = Field(min_length=1, max_length=36)
     file_id: str = Field(min_length=1, max_length=64)
     purpose: str = Field(min_length=1, max_length=255)
+
+
+class ReplaceBorrowedLook(BorrowLookImage):
+    """替换图片或用途时确认原借用仍与看到的一致。"""
+
+    expected_purpose: str = Field(min_length=1, max_length=255)
 
 
 class BorrowedLookRead(BorrowLookImage):

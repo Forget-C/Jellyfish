@@ -1,4 +1,4 @@
-import { assignActor, editLook } from './lookConfirmations.mjs'
+import { selectImage, assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -149,7 +149,7 @@ try {
   assert.equal(new URL(opened.url()).searchParams.get('member'), third)
   assert.deepEqual(unexpected, [])
   await opened.close()
-  await send(base + '/images/' + second + '/selection/primary', undefined, 'PUT')
+  await selectImage(send, base, second, 'primary')
   await send(base + '/uploads', { images: [{ upload_id: await upload(files[3]), view_angle: 'BACK' }] })
   await send(base + '/images/' + third, undefined, 'DELETE')
   const stale = await page.request.post(derive, { data: { ...request, images: [choice(third)], request_id: crypto.randomUUID() } })

@@ -69,7 +69,7 @@ try {
         report({ path, data, status: result.status() })
         assert.equal(result.status(), expected, await result.text())
       }
-      await status(target + '/images/' + first.id + '/selection/primary', {}, 200)
+      await status(target + '/images/' + first.id + '/selection/primary', {}, 422)
       await status(select, { expected_angle: 'FRONT' }, 422)
       await status(select, { ...stale, expected_angle: 'HALF_BODY' }, 422)
       if (reverse) {
@@ -195,6 +195,20 @@ try {
   assert.ok(asset_locations.some(row => row.borrowed && row.asset_id === other.id))
   assert.equal((await calls()).length, 3)
   report({ late, outputs, result, pinned, asset_locations, calls: await calls() })
+  const otherLooks = studio + '/entities/character/' + other.id + '/looks'
+  const prepared = await send(otherLooks + '/prepare', { name: '工装', request_id: crypto.randomUUID() })
+  const paths = [target + '/tasks', otherLooks + '/' + prepared.id + '/tasks']
+  const data = { request_id: crypto.randomUUID(), actual_actor_id: null, model_id: 'story-image-model', view_angle: 'FRONT' }
+  const race = await Promise.all(clients.map((client, i) => client.request.post(paths[i], { data })))
+  const statuses = race.map(response => response.status())
+  report({ statuses })
+  assert.deepEqual([...statuses].sort(), [200, 409])
+  const won = statuses.indexOf(200)
+  const receipt = (await race[won].json()).data
+  assert.equal((await read(paths[won], data)).task_id, receipt.task_id)
+  assert.equal((await peer.request.post(paths[1 - won], { data })).status(), 409)
+  await wait(async () => (await calls()).length === 4)
+  report({ receipt, calls: await calls() })
 } finally {
   await cleanup()
 }

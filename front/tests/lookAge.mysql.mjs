@@ -1,3 +1,4 @@
+import { actorPhotos } from './lookActorPhotos.mjs'
 import { assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -11,7 +12,7 @@ try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
-  const bytes = new Map()
+  const { bytes, photo, picture } = actorPhotos(page, studio, send)
   const project = () => send(studio + '/projects', {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
   })
@@ -27,20 +28,8 @@ try {
   const story = () => Promise.all([send(identities), send(studio + '/chapters/' + chapter.id)])
   const before = await story()
   const entities = studio + '/entities/'
-  const picture = async (name, color) => {
-    await page.setContent(`<body style="background:${color};font-size:40px">${name}</body>`)
-    return { name: name + '.png', mimeType: 'image/png', buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 300, height: 200 } }) }
-  }
   const actors = entities + 'actor'
   const create = (name, project_id) => send(actors, { id: crypto.randomUUID(), name, project_id })
-  const photo = async (actor, color, view_angle) => {
-    const file = await picture(actor.name, color)
-    const upload = await page.request.post(studio + '/files/upload', { multipart: { file } })
-    assert.ok(upload.ok(), await upload.text())
-    const file_id = (await upload.json()).data.id
-    bytes.set(file_id, file.buffer)
-    return send(actors + '/' + actor.id + '/images', { file_id, view_angle })
-  }
   const library = await create('张晨')
   const front = await photo(library, 'blue', 'FRONT')
   const review = ({ id, file_id, view_angle, is_primary, is_view_default }) =>

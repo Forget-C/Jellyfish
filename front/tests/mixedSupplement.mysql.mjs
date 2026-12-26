@@ -1,3 +1,4 @@
+import { retryLookAngle } from './retryLookAngle.mjs'
 import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -39,6 +40,7 @@ try {
   const mixed = await save('工装', [await stage('blue', b), await stage('green', a), await stage('red')])
   const button = name => page.getByRole('button', { name, exact: true })
   page.setDefaultTimeout(8000)
+  page.setDefaultNavigationTimeout(60000)
   await page.goto(origin + '/projects/' + project_id + '?tab=roles')
   const open = async look => {
     await button(role.name).click()
@@ -76,11 +78,14 @@ try {
   await button('本次演员 · 江涛').waitFor()
   await button('预览提示词').click()
   const prompt = await page.getByLabel('最终提示词').inputValue()
+  await send(controls, { media_hold: true })
   const pending = page.waitForResponse(r => r.url().endsWith('/' + mixed.id + '/tasks'))
   await generate.click()
   const accepted = await pending
   assert.ok(accepted.ok(), await accepted.text())
   const selected = mixed.images.find(x => x.actual_actor?.id === a.id)
+  assert.equal((await page.request.delete(path + '/images/' + selected.id)).status(), 409)
+  await send(controls, { media_hold: false })
   assert.equal(accepted.request().postDataJSON().actual_actor_id, a.id)
   await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
   await page.reload()
@@ -140,4 +145,30 @@ try {
     assert.ok(Buffer.from(sent.images[0].image_url.split(',')[1], 'base64').equals(bytes.get(old.id)))
     process.stdout.write(JSON.stringify({ result, sent }) + '\n')
   }
+  // 等待交付期间补记原成员演员。文件仍在，但原核对的人选已变化。
+  const original = blank.images[0]
+  const target = looks + '/' + blank.id
+  await send(controls, { media_hold: true })
+  const { task_id } = await send(target + '/tasks', {
+    request_id: crypto.randomUUID(), model_id: 'story-image-model', view_angle: 'LEFT', actual_actor_id: null,
+    references: [{ file_id: original.file_id, role: 'design' }],
+    supplement_sources: [{ image_id: original.id, actor_id: null }],
+  })
+  for (let i = 0; i < 100 && (await send(controls)).media_calls.length < 4; i++) await page.waitForTimeout(150)
+  await send(target + '/images/' + original.id + '/actor', { actor_id: a.id }, 'PUT')
+  await send(controls, { media_hold: false })
+  const currentTask = async () => (await send(looks + '?include_pending=true')).find(row => row.id === blank.id)
+    .tasks.find(task => task.task_id === task_id)
+  for (let i = 0; i < 100 && !(await currentTask()).delivery_status; i++) await page.waitForTimeout(150)
+  const stopped = await currentTask()
+  process.stdout.write(JSON.stringify({ stopped }) + '\n')
+  assert.equal(stopped.delivery_status, 'conflicted')
+  const delivery = target + '/tasks/' + task_id + '/delivery?file_id=' + stopped.archived_file_id
+  assert.equal((await page.request.post(delivery)).status(), 409)
+  assert.equal((await send(controls)).media_calls.length, 4)
+  assert.equal((await send(looks)).find(row => row.id === blank.id).images.length, 2)
+  await retryLookAngle({ device, controls, looks, look: mixed, action: 'append', input: {
+    actual_actor_id: a.id, references: [{ file_id: selected.file_id, role: 'design' }],
+    supplement_sources: [{ image_id: selected.id, actor_id: a.id }],
+  } })
 } finally { await cleanup() }

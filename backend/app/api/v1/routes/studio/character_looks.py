@@ -1,8 +1,7 @@
 """项目角色定妆照。"""
-from typing import Annotated, Literal
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BeforeValidator
 from fastapi import APIRouter, Depends, Form, UploadFile
 
 from app.api.tenant import get_tenant_db
@@ -17,7 +16,7 @@ from app.schemas.studio.character_looks import CastingDifference, DeriveLook, Ge
 from app.services.studio.look_generation import regenerate_look, adopt_look_output, generation_looks, prepare_look, submit_look
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.studio.character_looks import (
-    BorrowedLookRead, BorrowLookImage, CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
+    ReplaceBorrowedLook, BorrowedLookRead, BorrowLookImage, CharacterLookPatch, CharacterLookRead, ConfirmLookUploads, LookActorChoice, LookImageRead, LookUploadBatch,
 )
 from app.services.studio.character_looks import (
     casting_differences, create_look, list_looks, record_look_actor, retain_look_image, select_look_image, set_preferred_look, update_look,
@@ -75,7 +74,7 @@ async def borrow(
 
 @router.put("/borrowed/{image_id}", operation_id="replace_borrowed_look_image")
 async def replace_borrowed(
-    character_id: str, image_id: str, body: BorrowLookImage,
+    character_id: str, image_id: str, body: ReplaceBorrowedLook,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[bool]:
     """修改原图借用用途或替换为另一张明确图片，失败时保留原引用。"""
@@ -155,8 +154,7 @@ async def edit_look(
 @router.put("/{look_id}/images/{image_id}/selection/{choice}", operation_id="select_character_look_image")
 async def choose_image(
     character_id: str, look_id: str, image_id: str, choice: Literal["primary", "view-default"],
-    # 旧版调用既有无请求体，也有空对象。非空请求必须完整指定原值。
-    body: Annotated[LookImageSelection | None, BeforeValidator(lambda data: None if data == {} else data)] = None,
+    body: LookImageSelection,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[CharacterLookRead]:
     """设置套内主图或该成员实际视角的默认图。"""
@@ -255,7 +253,7 @@ async def to_profile(
 
 @router.post("/{look_id}/tasks/{task_id}/regeneration/preview", operation_id="preview_look_regeneration")
 async def preview_regeneration(
-    character_id: str, look_id: str, task_id: str, mode: Literal["original", "latest"],
+    character_id: str, look_id: str, task_id: str, mode: Literal["original", "latest", "retry"],
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[LookRegenerationPreview]:
     """核对新任务的目标、参数与实际参考，不发起生成。"""
@@ -264,7 +262,7 @@ async def preview_regeneration(
 
 @router.post("/{look_id}/tasks/{task_id}/regeneration", operation_id="submit_look_regeneration")
 async def confirm_regeneration(
-    character_id: str, look_id: str, task_id: str, mode: Literal["original", "latest"], body: ConfirmLookRegeneration,
+    character_id: str, look_id: str, task_id: str, mode: Literal["original", "latest", "retry"], body: ConfirmLookRegeneration,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskCreatedRead]:
     """重新核权并校验预览，独立提交一个视角。"""

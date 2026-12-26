@@ -32,6 +32,7 @@ import type { LookUploadBatch } from '../models/LookUploadBatch';
 import type { PreferredLookChoice } from '../models/PreferredLookChoice';
 import type { PrepareLook } from '../models/PrepareLook';
 import type { ProfileLook } from '../models/ProfileLook';
+import type { ReplaceBorrowedLook } from '../models/ReplaceBorrowedLook';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -202,7 +203,7 @@ export class StudioCharacterLooksService {
     }: {
         characterId: string,
         imageId: string,
-        requestBody: BorrowLookImage,
+        requestBody: ReplaceBorrowedLook,
     }): CancelablePromise<ApiResponse_bool_> {
         return __request(OpenAPI, {
             method: 'PUT',
@@ -425,7 +426,7 @@ export class StudioCharacterLooksService {
         lookId: string,
         imageId: string,
         choice: 'primary' | 'view-default',
-        requestBody?: (LookImageSelection | null),
+        requestBody: LookImageSelection,
     }): CancelablePromise<ApiResponse_CharacterLookRead_> {
         return __request(OpenAPI, {
             method: 'PUT',
@@ -760,7 +761,7 @@ export class StudioCharacterLooksService {
         characterId: string,
         lookId: string,
         taskId: string,
-        mode: 'original' | 'latest',
+        mode: 'original' | 'latest' | 'retry',
     }): CancelablePromise<ApiResponse_LookRegenerationPreview_> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -794,7 +795,7 @@ export class StudioCharacterLooksService {
         characterId: string,
         lookId: string,
         taskId: string,
-        mode: 'original' | 'latest',
+        mode: 'original' | 'latest' | 'retry',
         requestBody: ConfirmLookRegeneration,
     }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
         return __request(OpenAPI, {

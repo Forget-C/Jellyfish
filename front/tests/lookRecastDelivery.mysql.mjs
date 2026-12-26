@@ -1,4 +1,4 @@
-import { assignActor, editLook } from './lookConfirmations.mjs'
+import { selectImage, assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -120,7 +120,7 @@ try {
   const { send: update } = storyboardRequests(peer, controls)
   await assignActor(update, entity, replacement.id)
   await editLook(update, target, { description: '金色纽扣' })
-  await update(target + '/images/' + early.id + '/selection/primary', {}, 'PUT')
+  await selectImage(update, target, early.id, 'primary')
   await update(target + '/images/' + early.id + '/retain', { actor_id: replacement.id }, 'PUT')
   const before = await current()
   await select('晚宴')

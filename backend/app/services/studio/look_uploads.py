@@ -122,6 +122,8 @@ async def append_uploads(db: TenantAsyncSession, character_id: str, look_id: str
         target = await db.get(CharacterLook, look_id, with_for_update=True, populate_existing=True)
         if not target or target.id != look_id or target.character_id != role.id or not target.awaiting_first_image:
             raise HTTPException(404, "定妆照不存在")
+        if (target.derived_from or {}).get("remake_actor_id"):
+            raise HTTPException(409, "请先完成新人重制")
         target.awaiting_first_image = False
     members = {image.id: image for image in current.images} if current else {}
     if current and any(str(row.upload_id) in members for row in batch.images):

@@ -11,6 +11,7 @@ import type { ProjectStyle } from './ProjectStyle';
 import type { ProjectVisualStyle } from './ProjectVisualStyle';
 import type { PropCreate } from './PropCreate';
 import type { SceneCreate } from './SceneCreate';
+import type { SupplementSource } from './SupplementSource';
 /**
  * 仅预览本地对象草稿，不创建对象、图片或任务。
  */
@@ -57,6 +58,15 @@ export type DraftAssetPromptRenderBody = {
     asset_type: 'actor' | 'character' | 'prop' | 'scene' | 'costume';
     resource: (ActorCreate | CharacterCreate | SceneCreate | PropCreate | CostumeCreate);
     view_angle?: AssetViewAngle;
+    /**
+     * 明确在原套试做新人，区分普通补图与换角重制
+     */
+    in_place_trial?: boolean;
+    supplement_sources?: Array<SupplementSource>;
+    /**
+     * 局改须与原图实际演员一致，未记录时留空
+     */
+    actual_actor_id?: (string | null);
     /**
      * 局部修改所选的定妆照成员
      */

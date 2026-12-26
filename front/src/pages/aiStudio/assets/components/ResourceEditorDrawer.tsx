@@ -12,7 +12,7 @@ import { PlusOutlined, ReloadOutlined, CloseOutlined } from '@ant-design/icons'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { InputRef } from 'antd'
 import { Alert, Button, Collapse, Input, Image, Checkbox, Tag, Space, Tabs, Modal, Select, Dropdown, Tooltip, message } from 'antd'
-import { ApiError, StudioCharacterLooksService, LlmService, FilmService, StudioProjectsService, StudioEntitiesService, StudioGenerationPromptsService, type AssetViewAngle, type BorrowedLookRead, type CharacterLookRead, type LookTaskRead, type DraftAssetPromptRenderBody, type RenderedPromptSnapshot, type AssetPromptReference, type AssetImagePromptRenderBody, type TaskOutputHistoryRead } from '../../../../services/generated'
+import { ApiError, StudioCharacterLooksService, LlmService, FilmService, StudioProjectsService, StudioEntitiesService, StudioGenerationPromptsService, type AssetViewAngle, type BorrowedLookRead, type CharacterLookRead, type DraftAssetPromptRenderBody, type RenderedPromptSnapshot, type AssetPromptReference, type AssetImagePromptRenderBody, type TaskOutputHistoryRead } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { ProjectVisualStyleAndStyleFields } from '../../project/ProjectVisualStyleAndStyleFields'
 import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
@@ -186,6 +186,11 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const missingProfile = !!remakeActor && (batchActor !== remakeActor || !identities?.length ||
     identities.some(ref => ref.source_kind !== 'actor' || ref.source_id !== remakeActor || !ref.source_image_id))
   const needsDecision = !!supplementSources && !actorDecided
+  const lookDecision = useMemo(() => ({
+    actual_actor_id: batchActor,
+    in_place_trial: trialActorId ? true : undefined,
+    supplement_sources: supplementSources?.map(image => ({ image_id: image.id, actor_id: image.actual_actor?.id ?? null })),
+  }), [batchActor, trialActorId, supplementSources])
   const generationInputs = useMemo(() => {
     const ordered = [
       ...(supplementSources ?? []).map(image => ({ file_id: image.file_id, role: 'design' as const })),
@@ -289,7 +294,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       void Promise.all(requested.map(async angle => {
         const response = await StudioGenerationPromptsService.renderDraftAssetImagePromptApiV1StudioGenerationPromptsAssetsDraftRenderPost({ requestBody: {
           ...generationInputs, asset_type: kind, view_angle: angle,
-          ...(kind === 'character' && fullDetail ? { look_id: generationLook?.id, model_id: selectedModel } : {}),
+          ...(kind === 'character' && fullDetail ? { look_id: generationLook?.id, model_id: selectedModel, ...lookDecision } : {}),
           ...(editingGeneration.mode === 'edit' && editingImage ? typeof editingImage.id === 'string' ? { look_image_id: editingImage.id } : { image_id: editingImage.id } : {}),
           resource: { id: resource?.id ?? draftId.current, ...preview, ...draftStyles, ...((resource ? resource.project_id : projectId) ? { project_id: resource ? resource.project_id : projectId } : {}) } as DraftAssetPromptRenderBody['resource'],
         } })
@@ -300,7 +305,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         .finally(() => { if (active) setPreviewBusy(false) })
     }, 300)
     return () => { active = false; window.clearTimeout(timer) }
-  }, [uiText, open, page, showPreview, payload, generationInputs, editingGeneration, editingAngles, editingImage, previewRetry, kind, projectId, resource, fullDetail, selectedModel, generationLook])
+  }, [uiText, open, page, showPreview, payload, generationInputs, editingGeneration, editingAngles, editingImage, previewRetry, kind, projectId, resource, fullDetail, selectedModel, generationLook, lookDecision])
   useEffect(() => {
     if (!open || page !== 'generation') return
     let active = true
@@ -762,9 +767,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         const errors: string[] = []
         // 每个角度独立受理。回执不明时保留原请求编号，避免重复生成。
         for (const view_angle of selected) {
-          const input = { ...config, expected_render_id: previews[view_angle]?.render_id, model_id: selectedModel, view_angle, actual_actor_id: batchActor,
-            in_place_trial: trialActorId ? true : undefined,
-            supplement_sources: supplementSources?.map(image => ({ image_id: image.id, actor_id: image.actual_actor?.id ?? null })),
+          const input = { ...config, expected_render_id: previews[view_angle]?.render_id, model_id: selectedModel, view_angle, ...lookDecision,
             look_image_id: editing && typeof editingImage?.id === 'string' ? editingImage.id : undefined }
           const key = JSON.stringify([target.id, generationLook.id, input])
           const request_id = lookReceipts.current.get(key) ?? crypto.randomUUID()
@@ -787,6 +790,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           setError(uiText(dirty ? '生成提交失败，请核对详情后重试' : '设定已保存，生成提交失败，可重试') + ' · ' + errors.join(' / '))
         } else {
           lookSettings.clear()
+          setGenerationLook(undefined)
           setPage('editor')
           setLooksOpen(true)
         }
@@ -1325,7 +1329,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         {!fullDetail && <p>{uiText("默认图片模型：")}{typeof modelName === 'object' ? modelName.name : uiText(modelName)}{uiText("。生成设置在关闭对象后恢复默认。")}{modelName === '读取失败' && <Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型信息")}</Button>}</p>}
 
       </div>
-  const openGeneration = (look?: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number], originalLook?: CharacterLookRead, trial?: string) => {
+  const openGeneration = (look?: CharacterLookRead, source?: CharacterLookRead['images'][number], originalLook?: CharacterLookRead, trial?: string) => {
     if (source?.view_angle === 'UNKNOWN') return
     setTrialActorId(trial)
     const remake = trial || (!look?.images.length && look?.derived_from?.remake_actor_id)
@@ -1333,17 +1337,17 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       image.actual_actor && image.actual_actor.id !== remake) ?? [] : [])
     const changed = look?.id !== generationLook?.id
     setError('')
-    const firstImage = !!look && !look.images.length && !retry && !source
-    // 仅普通补图沿用全套一致的人选。局改、重试和未知成员不参与推断。
-    const actor = !trial && !retry && !source ? look?.images[0]?.actual_actor?.id : undefined
+    const firstImage = !!look && !look.images.length && !source
+    // 仅普通补图沿用全套一致的人选。局改和未知成员不参与推断。
+    const actor = !trial && !source ? look?.images[0]?.actual_actor?.id : undefined
     const original = actor && look?.images.every(image => image.actual_actor?.id === actor) ? actor : undefined
     const reset = !!trial || !!trialActorId || changed || firstImage !== newLook || original !== originalActor
-    const mixed = !trial && !source && !retry && !!look?.images.length && !original
+    const mixed = !trial && !source && !!look?.images.length && !original
     setSupplementSources(mixed ? [] : undefined)
     setActorDecided(false)
     setOriginalActor(original)
     setNewLook(firstImage)
-    if (reset || retry || mixed || source) {
+    if (reset || mixed || source) {
       setBorrowedPurposes(new Map())
       setRoleNote('')
       setLookNote('')
@@ -1351,9 +1355,9 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     if (source) {
       setAppearance('')
       setBatchActor(source.actual_actor?.id ?? null)
-    } else if (reset || retry || mixed) {
+    } else if (reset || mixed) {
       setAppearance('')
-      setBatchActor(trial ?? (firstImage ? look.derived_from?.remake_actor_id ?? resource?.default_actor_id ?? null : original ?? retry?.generation?.actual_actor?.id ?? null))
+      setBatchActor(trial ?? (firstImage ? look.derived_from?.remake_actor_id ?? resource?.default_actor_id ?? null : original ?? null))
     }
     setGenerationLook(look)
     if (changed || trial) setShowPreview(false)
@@ -1364,7 +1368,6 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       setEditingAngles(['FRONT'])
       setSelectedModel(defaultModel.current)
     }
-    if (retry) setEditingAngles([retry.view_angle])
     acceptedAngles.current.clear()
     setEditingImage(source)
     if (source) {
@@ -1375,7 +1378,6 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     }
     const config: AssetImagePromptRenderBody = { ...normalGenerationConfig.current, mode: undefined }
     if (!imageBased && kind !== 'character') { delete config.style; delete config.visual_style }
-    if (retry?.generation) config.references = retry.generation.references
     if (config.references === undefined) config.references = look?.references ?? defaultReferences()
     if (imageBased) {
       const defaultVisual = resource?.project_id ? visualStyle ?? defaultVisualStyle : defaultVisualStyle

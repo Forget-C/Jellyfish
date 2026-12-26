@@ -1,4 +1,4 @@
-import { assignActor } from './lookConfirmations.mjs'
+import { selectImage, assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -54,8 +54,8 @@ try {
   const unknown = await upload('orange', 'LEFT')
   delete unknown.actual_actor_id
   await send(url + '/uploads', { images: [front, alternate, unknown] })
-  await send(url + '/images/' + front.upload_id + '/selection/primary', {}, 'PUT')
-  const work = await send(url + '/images/' + front.upload_id + '/selection/view-default', {}, 'PUT')
+  await selectImage(send, url, front.upload_id, 'primary')
+  const work = await selectImage(send, url, front.upload_id, 'view-default')
   const dinner = await save('晚宴', [await upload('gold', 'FRONT')])
   const borrower = await send(entities + 'character', { id: crypto.randomUUID(), project_id: id, name: '叶青' })
   const borrowed = entities + 'character/' + borrower.id + '/looks/borrowed'
@@ -112,7 +112,7 @@ try {
       assert.ok(before.images.find(row => row.id === front.upload_id).is_view_default)
       assert.match(prompt, /巡夜人/)
       assert.match(prompt, /右侧面/)
-      before = await send(url + '/images/' + alternate.upload_id + '/selection/view-default', {}, 'PUT')
+      before = await selectImage(send, url, alternate.upload_id, 'view-default')
       assert.ok(before.images.find(row => row.id === alternate.upload_id).is_view_default)
       await send(entity, { description: '夜班交接', expected_settings: { description: '巡夜人' } }, 'PATCH')
     }

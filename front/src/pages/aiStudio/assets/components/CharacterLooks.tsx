@@ -1,5 +1,6 @@
 import { AppearanceCandidateDrawer } from './AppearanceCandidateDrawer'
 import { LookProfileDialog } from './LookProfileDialog'
+import { LookRegeneration } from './LookRegeneration'
 import { LookDelivery } from './LookDelivery'
 import { readResourceImages } from '../resourceImages'
 import { personDraftScope } from './personDraft'
@@ -208,7 +209,7 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
   onState: (state: { dirty: boolean; busy: boolean }) => void
   saveRef: Ref<() => Promise<boolean>>
   generationDisabled: boolean
-  onGenerate: (look: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number], original?: CharacterLookRead, trialActor?: string) => void
+  onGenerate: (look: CharacterLookRead, source?: CharacterLookRead['images'][number], original?: CharacterLookRead, trialActor?: string) => void
   projectId?: string
   characterId: string
   characterName?: string
@@ -494,7 +495,8 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
     try {
       const requestBody = { ...borrow.choice, purpose: borrow.purpose.trim() }
       if (borrow.replacing) {
-        await StudioCharacterLooksService.replaceBorrowedLookImage({ characterId, imageId: borrow.replacing.image_id, requestBody })
+        await StudioCharacterLooksService.replaceBorrowedLookImage({ characterId, imageId: borrow.replacing.image_id,
+          requestBody: { ...requestBody, expected_purpose: borrow.replacing.purpose } })
       } else {
         await StudioCharacterLooksService.borrowLookImage({ characterId, requestBody })
       }
@@ -523,7 +525,7 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
       }
       setLooks(previous => [data, ...(previous ?? []).filter(item => item.id !== data.id)])
       leave(data.id)
-      if (generate) { onClose(); onGenerate(data, undefined, undefined, selected) }
+      if (generate) { onClose(); onGenerate(data, undefined, selected) }
       return true
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
@@ -686,7 +688,7 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
           onClick={() => {
             leave()
             onClose()
-            onGenerate({ ...selected, references: derivation.references ?? [] }, undefined, undefined, selected, derivation.remake_actor_id ?? undefined)
+            onGenerate({ ...selected, references: derivation.references ?? [] }, undefined, selected, derivation.remake_actor_id ?? undefined)
           }}>{t('在原套试做')}</Button>}
         {derivation.remake_actor_id && <Button disabled={!canDerive || generationDisabled || !!conflict} loading={saving}
           onClick={() => void saveDerivation(true, true)}>{t('保存并配置生成')}</Button>}
@@ -720,9 +722,9 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
         {selected && <Button disabled={saving || generationDisabled ||
           selected.tasks?.some(task => ['queued', 'running'].includes(task.status))} onClick={() => {
           onClose()
-          onGenerate(selected, undefined, undefined, looks?.find(row => row.id === selected.derived_from?.look_id))
+          onGenerate(selected, undefined, looks?.find(row => row.id === selected.derived_from?.look_id))
         }}>{t('生成定妆照')}</Button>}
-        {selected && <Button disabled={saving} onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t(selected.images.length ? '追加图片' : '上传首图')}</Button>}
+        {selected && (!!selected.images.length || !selected.derived_from?.remake_actor_id) && <Button disabled={saving} onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t(selected.images.length ? '追加图片' : '上传首图')}</Button>}
         <Button disabled={saving || !looks} onClick={() => setPreparation({
           name: '', request_id: crypto.randomUUID(),
         })}>{t('新建空套')}</Button>
@@ -810,16 +812,8 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
                 finally { setSaving(false) }
               }}>{t(task.archive_action === 'retrieve' ? '取回原图并重新归档' : '检查留存并重新归档')}</Button>}
             {task.status === 'failed' && !task.archive_action && !task.archive_successor && !task.archived_file_id && task.generation && selected.tasks?.find(item => item.view_angle === task.view_angle) === task &&
-              <Button size="small" disabled={saving || generationDisabled} onClick={() => {
-                const sourceId = task.generation?.look_image_id
-                const source = selected.images.find(image => image.id === sourceId)
-                if (sourceId && (!source || source.file_id !== task.generation?.references[0]?.file_id)) {
-                  setError(t('图片不可用'))
-                  return
-                }
-                onClose()
-                onGenerate(selected, task, source)
-              }}>{t('重试此角度')}</Button>}
+              <LookRegeneration taskId={task.task_id} basis={{ character_id: characterId, look_id: selected.id }}
+                retry={{ disabled: saving || generationDisabled, setBusy: setSaving, onCommitted }} />}
             {task.generation && <Button type="link" onClick={() => setRecordId(task.task_id)}>{t('生成记录')}</Button>}
           </div>)}
           <Image.PreviewGroup key={selected.id} preview={{
@@ -852,7 +846,7 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
                 <Button disabled={saving || generationDisabled || image.view_angle === 'UNKNOWN' ||
                   selected.tasks?.some(task => ['queued', 'running'].includes(task.status))} onClick={() => {
                   onClose()
-                  onGenerate(selected, undefined, image)
+                  onGenerate(selected, image)
                 }}>{t('局部修改')}</Button>
                 {projectId && <LookProfileDialog projectId={projectId} characterId={characterId} characterName={characterName}
                   lookName={selected.name} image={image} onReference={() => setProfileReference(image.file_id)} disabled={saving || !!selectionDisabled} />}
