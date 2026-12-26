@@ -63,9 +63,9 @@ async def appearance_receipt(
 async def _failed_image(db: TenantAsyncSession, task_id: str, *, archive=False) -> Task:
     """锁定本人实际失败的单张任务，避免重试和取回并发生成多个后继。"""
     source = await db.get(Task, task_id, with_for_update=True)
+    targets = APPEARANCE_IMAGE_TARGETS | {"character_look_image_slot"} if archive else APPEARANCE_IMAGE_TARGETS
     if (not source or source.id != task_id or source.kind != "image_generation"
-            or (source.target_type not in APPEARANCE_IMAGE_TARGETS
-                and not (archive and source.target_type == "character_look_image_slot"))
+            or source.target_type not in targets
             or await task_read(db, task_id) != TaskRead.PRIVATE):
         raise HTTPException(404, "找不到对应的外貌任务")
     await require_task_access(db, source.project_id, task_id=task_id)

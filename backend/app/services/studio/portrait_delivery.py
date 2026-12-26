@@ -88,9 +88,10 @@ async def portrait_delivery_basis(db, task_id, *, lock, look):
     task = await db.get(Task, task_id, with_for_update=lock, populate_existing=True)
     kind = "character_look_image_slot" if look else "actor_portrait"
     if (not task or task.id != task_id or task.target_type != kind
-            or (look and (task.input_snapshot["target_parent_id"], task.target_id) != look[:2])
             or await task_read(db, task_id) != TaskRead.PRIVATE):
         raise HTTPException(404, "找不到对应的补图任务")
+    if look and (task.input_snapshot["target_parent_id"], task.target_id) != look[:2]:
+        raise HTTPException(404, "找不到对应的定妆照任务")
     await require_task_access(db, task.project_id, task_id=task_id)
     if task.status not in {"succeeded", "failed"} or task.cancel_requested_at:
         raise HTTPException(409, "当前任务不能恢复交付")
