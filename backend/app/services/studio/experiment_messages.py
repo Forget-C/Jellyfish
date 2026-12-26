@@ -18,6 +18,8 @@ from app.models.task import Task
 
 
 LAB_TOOL_RESULTS_KEY = '_chat_tool_results'
+LAB_PROGRESS_KEY = '_execution_progress'
+_PRIVATE_TURN_FIELDS = {LAB_TOOL_RESULTS_KEY, LAB_PROGRESS_KEY}
 
 
 def epoch_ms(value: datetime | None) -> int | None:
@@ -88,8 +90,8 @@ async def read_experiment_messages(
     result = []
     for message in messages:
         view = ExperimentMessageRead.model_validate(message)
-        if LAB_TOOL_RESULTS_KEY in (view.payload or {}):
-            view.payload = {key: value for key, value in view.payload.items() if key != LAB_TOOL_RESULTS_KEY}
+        if _PRIVATE_TURN_FIELDS.intersection(view.payload or {}):
+            view.payload = {key: value for key, value in view.payload.items() if key not in _PRIVATE_TURN_FIELDS}
         if view.payload and (partial := view.payload.get('_stream_partial')):
             view.payload = {key: value for key, value in view.payload.items() if key != '_stream_partial'}
             view.payload['partial_text'] = ''.join(chunk for _, chunk in partial)

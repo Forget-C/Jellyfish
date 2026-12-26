@@ -3,19 +3,23 @@ import asyncio
 import json
 from contextlib import aclosing
 from datetime import UTC, datetime
+from uuid import uuid4
 
 from fastapi import HTTPException
 from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from sqlalchemy import delete, func, select, update
 
+from app.agent_execution import ExecutionContext, ExecutionPolicy, admit
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_provider import UnsupportedModelInput
 from app.models.experiment_sessions import ExperimentSessionEvent, ExperimentMessage, ExperimentSession
 from app.models.llm import ModelCategoryKey, ModelSettings
 from app.schemas.studio.lab_chat import LabChatCommand, LabChatSnapshot, LabModels
 from app.services.chat import turn_recovery
-from app.services.chat.lab_access import text_authorization, verify_member
+from app.services.chat.admission import command_digest
+from app.services.chat.lab_access import text_authorization, text_binding, verify_member
+from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
 from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
 from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation
@@ -30,7 +34,7 @@ from app.services.llm.resolver import build_provider_agent_model, get_model_by_c
 from app.services.studio.experiment_access import require_experiment
 from app.services.studio.session_events import append_session_event, session_event_page, session_tool_calls
 from app.services.studio.experiment_messages import (
-    LAB_TOOL_RESULTS_KEY, ExperimentMessageDraft, append_experiment_messages, epoch_ms, has_active_experiment_tasks, lock_experiment_session,
+    LAB_PROGRESS_KEY, LAB_TOOL_RESULTS_KEY, ExperimentMessageDraft, append_experiment_messages, epoch_ms, has_active_experiment_tasks, lock_experiment_session,
     read_experiment_messages, turn_timing,
 )
 
@@ -244,10 +248,11 @@ async def prepare(db, model_id, body, *, session_id, turn_id, owner, file_ids):
         if evidence and any(item['observation'] == 'unavailable' for item in evidence):
             raise HTTPException(422, 'Attachment unavailable')
     streaming = caps.native_streaming
-    authorize = text_authorization(db.access, session_id, model, provider, file_ids=file_ids, turn_id=turn_id, owner=owner)
+    authorize, basis = text_binding(db.access, session_id, model, provider, file_ids=file_ids,
+                                    turn_id=turn_id, owner=owner)
     client = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
                                        configure=lambda params: params.update(streaming=streaming, disable_streaming=not streaming))
-    return client, content, streaming, caps.tool_results, shortcut, reference_only, caps.max_input_tokens, authorize
+    return client, content, streaming, caps.tool_results, shortcut, reference_only, caps.max_input_tokens, authorize, basis
 
 
 def inspection_tool(media, artifacts):
@@ -262,7 +267,7 @@ def inspection_tool(media, artifacts):
         body = LabChatCommand(request_id=media.turn_id, text=question, file_ids=[file_id])
         async with media.sessions.begin() as reader:
             await media.require_active(reader)
-            model, content, streaming, _, _, reference_only, _, _ = await prepare(
+            model, content, streaming, _, _, reference_only, _, _, _ = await prepare(
                 reader, media.models.text, body, session_id=media.session_id, turn_id=media.turn_id,
                 owner=media.owner, file_ids=body.file_ids)
         if reference_only:
@@ -317,6 +322,36 @@ async def recover_turn(sessions, session_id, turn_id):
                 raise
 
 
+def turn_admission(principal, session, body, owner, basis, supports_tools, progress):
+    """普通答复由本会话的一条用户消息授权。接管只换租约，复用该消息持有的操作和限制。"""
+    target = f'chat:{session.id}:{session.conversation_generation}:{body.request_id}'
+    digest = command_digest(body)
+    model = basis.model_dump(mode='json')
+    if progress is None:
+        progress = {
+            'format_version': 1, 'initiator': principal.user.user_id, 'tenant_id': principal.membership.tenant_id,
+            'operation_id': uuid4().hex, 'goal': 'lab_reply', 'scope': target, 'input': digest,
+            'model': model, 'limits': OPERATION_LIMITS.copy(),
+        }
+    if (progress.get('format_version') != 1 or progress.get('goal') != 'lab_reply'
+            or progress.get('scope') != target or progress.get('input') != digest
+            or progress.get('model') != model):
+        raise HTTPException(409, 'CHAT_TURN_CHANGED')
+    scope = frozenset({target})
+    context = ExecutionContext(
+        principal=principal, carrier='turn', carrier_id=target, operation_id=progress['operation_id'],
+        goal=progress['goal'], scope=scope, authorized_scope=scope, basis=progress['input'],
+        supports_tools=supports_tools, claim_id=owner,
+    )
+    # 普通实验室答复没有额外的局部次数上限，沿用操作上限及原有的模型上下文检查。
+    limits = progress['limits']
+    policy = ExecutionPolicy(requests=limits['requests'], tools=limits['tools'], corrections=limits['corrections'])
+    decision = admit(context, policy)
+    if decision.action != 'request':
+        raise HTTPException(409, 'LAB_ACCESS_DENIED')
+    return progress
+
+
 async def send(db, session_id, body, *, recovering=None, on_accepted=None, conversation_generation=0):
     session = await session_for(db, session_id, lock=True)
     await require_experiment(db, session_id, 'chat')
@@ -329,6 +364,13 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     compaction = session.compaction
     history = await messages_for(db, session_id)
     prior = next((m for m in history if m.role == 'user' and m.payload.get('turn_id') == body.request_id), None)
+    principal = db.access.principal
+    progress = prior.payload.get(LAB_PROGRESS_KEY, {}) if prior else None
+    if recovering and not prior:
+        raise HTTPException(409, 'LAB_TURN_MISSING')
+    if prior and (not isinstance(progress, dict) or progress.get('initiator') != principal.user.user_id
+                  or progress.get('tenant_id') != principal.membership.tenant_id):
+        raise HTTPException(403, 'LAB_ACCESS_DENIED')
     if prior and not recovering:
         if prior.content != body.text or prior.payload.get('file_ids', []) != body.file_ids:
             raise HTTPException(409, 'Conflicting retry')
@@ -340,8 +382,9 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     owner = execution['owner']
     references = set(body.file_ids)
     references.update((compaction or {}).get('file_ids', ()))
-    client, content, streaming, supports_tools, shortcut, reference_only, max_input_tokens, authorize = await prepare(
+    client, content, streaming, supports_tools, shortcut, reference_only, max_input_tokens, authorize, basis = await prepare(
         db, choices.text, body, session_id=session_id, turn_id=body.request_id, owner=owner, file_ids=references)
+    progress = turn_admission(principal, session, body, owner, basis, supports_tools, progress)
     if shortcut and not getattr(choices, shortcut):
         raise HTTPException(422, f'CHAT_{shortcut.upper()}_MODEL_REQUIRED')
     if body.file_ids:
@@ -359,6 +402,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
             raise HTTPException(409, 'Chat turn active')
         messages = await append_experiment_messages(db, session_id=session_id, drafts=[ExperimentMessageDraft(
             role='user', content=body.text, payload={'turn_id': body.request_id, 'file_ids': body.file_ids,
+                                                    LAB_PROGRESS_KEY: progress,
                                                     'models': choices.model_dump(),
                                                     'accepted_at_ms': epoch_ms(datetime.now(UTC))})])
         await db.flush()

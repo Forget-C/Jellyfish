@@ -55,8 +55,8 @@ async def test_tool_response_requires_original_member(lab, local_agent):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-@pytest.mark.parametrize('revoked', [True, False])
-async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, revoked):
+@pytest.mark.parametrize('change', ['revoked', 'model', 'unchanged'])
+async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, change):
     import asyncio
     from datetime import timedelta
 
@@ -84,15 +84,19 @@ async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, revok
     worker = TaskWorker(client.canvas_sessions, identity_provider=identity)
     try:
         await asyncio.wait_for(entered.wait(), 4)
-        identity.valid = not revoked
+        identity.valid = change != 'revoked'
+        if change == 'model':
+            from app.models.llm import Model
+            async with client.canvas_sessions.begin() as db:
+                (await db.get(Model, 'lab-text')).name = 'different-model'
         clock = turn_recovery.now
         monkeypatch.setattr(turn_recovery, 'now', lambda: clock() + timedelta(minutes=2))
         await worker.tick()
         await asyncio.gather(*list(worker.chat_jobs.values()))
-        assert len(receipts) == (0 if revoked else 1)
+        assert len(receipts) == (1 if change == 'unchanged' else 0)
         identity.valid = True
         event = await wait_for_chat_event(client, url, 'interrupted', 'turn.failed', 'turn.completed')
-        assert event['type'] == ('turn.failed' if revoked else 'turn.completed')
+        assert event['type'] == ('turn.completed' if change == 'unchanged' else 'turn.failed')
     finally:
         release.set()
         await asyncio.sleep(.1)
@@ -161,3 +165,37 @@ async def test_media_worker_rechecks_admin_access_to_someone_elses_session(canva
             worker.text_pool.shutdown(wait=True)
     assert receipts == []
     assert (await canvas_client.get(url + '/snapshot')).status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_replay_receipt_belongs_to_the_admitting_member(lab, local_agent):
+    from app.core.identity import Principal, TenantMembership, UserIdentity
+    from tests.chat_events import read_chat_events
+
+    client, url = lab
+    identity, receipts, cases, endpoint = local_agent
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).base_url = endpoint
+    cases.append(('答复 天气', 'stop'))
+    await send(lab, 1, '天气')
+    body = {'request_id': 'turn-1', 'text': '天气'}
+    replay = await client.post(url + '/turns', json=body)
+    assert replay.status_code == 202
+    for change in ({'text': '改文'}, {'file_ids': ['other']}):
+        assert (await client.post(url + '/turns', json=body | change)).status_code == 409
+    events = await read_chat_events(client, url)
+    assert [event['type'] for event in events].count('turn.accepted') == 1
+    snapshot = (await client.get(url + '/snapshot')).json()['data']
+    assert [msg['role'] for msg in snapshot['history']['messages']] == ['user', 'assistant']
+    for field in ('_execution_progress', 'operation_id', 'authorized_scope', 'initiator'):
+        assert field not in str((events, snapshot, receipts))
+
+    async def other_admin():
+        return Principal(user=UserIdentity(user_id='another', display_name='另一管理员'),
+                         membership=TenantMembership(tenant_id='default', is_tenant_admin=True))
+
+    identity.current = other_admin
+    for text in ('天气', '改文'):
+        assert (await client.post(url + '/turns', json=body | {'text': text})).status_code == 403
+    assert len(receipts) == 1

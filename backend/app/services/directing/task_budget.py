@@ -16,6 +16,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from app.agent_execution.budget import effective_capacity
 from app.services.chat.execution_budget import ExecutionBudget
+from app.services.execution_limits import OPERATION_LIMITS
 from app.services.directing.errors import DirectingOutputError
 
 
@@ -34,8 +35,6 @@ def save_usage(task, budget=None):
                         'elapsed_ms': round(elapsed * 1000), 'stages': budget.usage['stages']}}
 
 
-OPERATION_LIMITS = {'requests': 144, 'tools': 32, 'seconds': 1800, 'corrections': 12,
-                    'input': 8_388_608, 'output': 1_048_576}
 SOURCE_VARIANT = ''  # 仅隔离验证进程选择增强策略。
 FACT_REQUEST_LIMIT = 8
 TOOL_LIMIT = 16
