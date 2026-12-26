@@ -123,6 +123,16 @@ async def _check_supplement(db, look, body):
             raise HTTPException(409, "补图来源已变化，请重新核对")
 
 
+async def _generation_actor(db, role, body):
+    """预览已核对原件、归属与视角。局改沿用成员快照，不采纳另外指定的人选。"""
+    if body.mode != "edit":
+        return await look_actor_snapshot(db, role, body.actual_actor_id) if body.actual_actor_id else None
+    source = await db.get(CharacterLookImage, body.look_image_id, with_for_update=True, populate_existing=True)
+    if not source or (source.actual_actor or {}).get("id") != body.actual_actor_id:
+        raise HTTPException(409, "局部修改人选与原图不符，请重新核对")
+    return source.actual_actor
+
+
 async def submit_look(db, character_id, look_id, body):
     """重试先找回原任务；新请求只从已保存角色和套别重新渲染。"""
     role, look = await require_generation_look(db, character_id, look_id)
@@ -146,7 +156,7 @@ async def submit_look(db, character_id, look_id, body):
     preview = await render_draft_preview(db, entity_type="character", resource=resource, view_angle=body.view_angle,
                                          look_id=look.id, look_image_id=body.look_image_id, model_id=body.model_id, options=options)
     media = preview.recommended_media
-    actor = await look_actor_snapshot(db, role, body.actual_actor_id) if body.actual_actor_id else None
+    actor = await _generation_actor(db, role, body)
     audit = AssetPromptAudit(look_image_id=body.look_image_id, actual_actor=actor, render_id=preview.render_id, template_id=preview.template_id,
         template_version=preview.template_version, variables=preview.variables_snapshot,
         execution_prompt=preview.execution_prompt, reference_file_ids=[ref.file_id for ref in media.references])

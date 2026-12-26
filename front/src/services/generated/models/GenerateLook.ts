@@ -56,6 +56,9 @@ export type GenerateLook = {
      * 局部修改所选的定妆照成员
      */
     look_image_id?: (string | null);
+    /**
+     * 局改须与原图实际演员一致，未记录时留空
+     */
     actual_actor_id?: (string | null);
     model_id: string;
     view_angle: AssetViewAngle;
