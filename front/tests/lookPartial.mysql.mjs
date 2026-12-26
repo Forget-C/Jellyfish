@@ -143,6 +143,6 @@ try {
   process.stdout.write(JSON.stringify({ unknown }) + '\n')
   assert.equal(unknown.stage, 'submission_unknown')
   assert.equal(await button('重试此角度').count(), 0)
-  await page.getByText(/供应商受理结果未确定/).first().waitFor()
+  await page.getByText(/外发受理未知，请先核实原任务/).first().waitFor()
   assert.equal((await calls()).length, 6)
 } finally { await cleanup() }
