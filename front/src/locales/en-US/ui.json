@@ -1,4 +1,11 @@
 {
+  "安排": "Arrange",
+  "安排{{place}}": "Arrange {{place}}",
+  "本次位置": "Position here",
+  "本次状态": "State here",
+  "单独制作这个参与者": "Produce this participant separately",
+  "保存参与安排": "Save arrangement",
+  "单独制作": "Produce separately",
   "可按正文准备": "The script text is available for preparation",
   "本次工作": "Current work",
   "本次范围": "Current scope",

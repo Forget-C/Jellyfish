@@ -4,9 +4,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.studio_projects import Chapter, ShootingPlan
+from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead
 from app.schemas.studio.shooting_plans import PlanRead, PlanSave, PlanSummary
-from app.services.chapters.production_objects import enumerate_objects
+from app.services.chapters.production_objects import arranged, enumerate_objects
 
 
 async def summaries(db: AsyncSession, chapter_id: str) -> list[PlanSummary]:
@@ -36,11 +37,14 @@ def _validate_order(plan: ShootingPlan, order: list[str] | None) -> None:
 
 async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    if body.direction and body.add_object:
-        raise HTTPException(422, "请分别保存导演决定与制作对象")
+    if sum(bool(value) for value in (body.direction, body.add_object, body.arrangement)) > 1:
+        raise HTTPException(422, "请分别保存导演决定、制作对象与参与安排")
     direction = body.direction.model_dump() if body.direction else None
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
+    arrangements = None
     if plan:
+        if body.arrangement:
+            arrangements = arranged(AdoptedScript.model_validate(plan.structured_script), plan.arrangements, body.arrangement)
         if body.basis_version != plan.basis_version:
             raise HTTPException(409, "方案依据不一致")
         _validate_order(plan, body.shooting_order)
@@ -50,13 +54,14 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
                     if row != body.add_object.model_dump(mode="json"):
                         raise HTTPException(409, "制作对象编号已占用")
                     return plan
-        if not body.add_object and direction is None and body.revision == 0 and plan.initial_name == body.name:
+        if not body.arrangement and not body.add_object and direction is None and body.revision == 0 and plan.initial_name == body.name:
             return plan
         same_order = body.shooting_order is None or body.shooting_order == plan.shooting_order
         same_requirements = body.requirements is None or body.requirements.model_dump() == plan.requirements
         same_direction = direction is None or direction == plan.direction
         same_content = body.name == plan.name and same_order and same_direction and same_requirements
-        if not body.add_object and body.revision + 1 == plan.revision and same_content:
+        same_arrangements = arrangements is None or arrangements == plan.arrangements
+        if not body.add_object and body.revision + 1 == plan.revision and same_content and same_arrangements:
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
@@ -69,9 +74,13 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
         script = current.structured_script
         if not script or not script.identity_basis or script.identity_basis.status != "confirmed":
             raise HTTPException(409, "请先采用正式剧本并确认身份")
+        if body.arrangement:
+            arrangements = arranged(script, None, body.arrangement)
         plan = ShootingPlan(id=plan_id, chapter_id=chapter.id, name=body.name, initial_name=body.name,
                             basis_version=body.basis_version, revision=1, structured_script=script.model_dump(mode="json"))
         _validate_order(plan, body.shooting_order)
+    if arrangements is not None:
+        plan.arrangements = arrangements
     if body.add_object:
         if not any(s["id"] == body.add_object.scene_id for s in plan.structured_script["scenes"]):
             raise HTTPException(422, "制作对象须属于本方案场次")
@@ -95,5 +104,5 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
 def detail(plan: ShootingPlan) -> PlanRead:
     """按方案持有的剧本恢复直接列入和手动添加的制作对象。"""
     result = PlanRead.model_validate(plan)
-    result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects)
+    result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
     return result

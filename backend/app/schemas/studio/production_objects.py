@@ -16,7 +16,21 @@ class ManualObject(BaseModel):
     mode: ProductionMode
 
 
+class ParticipantArrangement(BaseModel):
+    """位置与状态仅限本次，单独制作适用于同一场内参与者的全部出现。"""
+    model_config = ConfigDict(extra="forbid")
+    scene_id: str
+    participant_id: str
+    item_id: str | None = None
+    position: str = Field(max_length=128, description="留空沿用剧本位置")
+    state: str = Field(max_length=500)
+    separate: bool
+
+
 class ProductionUse(BaseModel):
+    position: str = ""
+    state: str = ""
+    separate: bool = False
     scene_id: str
     item_id: str | None = None
     participant_id: str | None = None

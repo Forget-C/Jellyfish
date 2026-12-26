@@ -1,9 +1,24 @@
 """只投影正式剧本中的明确引用和结构化地点、动作对象，不从正文猜测身份。"""
+from fastapi import HTTPException
+
 from app.schemas.structured_script import AdoptedScript
-from app.schemas.studio.production_objects import ManualObject, ProductionObject, ProductionUse
+from app.schemas.studio.production_objects import ManualObject, ParticipantArrangement, ProductionObject, ProductionUse
 
 
-def enumerate_objects(script: AdoptedScript, additions: list[dict] | None = None) -> list[ProductionObject]:
+def arranged(script: AdoptedScript, current: dict | None, edit: ParticipantArrangement) -> dict:
+    """参与者编号在稿内唯一。只允许编辑实际列入的参与位置，保留其他条目的安排。"""
+    pid = edit.participant_id
+    if not any(use.participant_id == pid and use.scene_id == edit.scene_id and use.item_id == edit.item_id
+               for obj in enumerate_objects(script) for use in obj.uses):
+        raise HTTPException(422, "请选择本方案已列入的参与位置")
+    entries = current or {}
+    uses = entries.get(pid, {}).get("uses", {})
+    local = {"position": edit.position, "state": edit.state}
+    return {**entries, pid: {"separate": edit.separate, "uses": {**uses, edit.item_id or edit.scene_id: local}}}
+
+
+def enumerate_objects(script: AdoptedScript, additions: list[dict] | None = None,
+                      arrangements: dict | None = None) -> list[ProductionObject]:
     """身份与本稿对象分别按其编号复用，未绑定的地点和道具按原字段所在位置区分。"""
     entries: dict[str, ProductionObject] = {}
     identities = {row["owner"]: row["name"] for row in script.identity_basis.assignments} if script.identity_basis else {}
@@ -12,12 +27,17 @@ def enumerate_objects(script: AdoptedScript, additions: list[dict] | None = None
     def include(source, key, name, use):
         if not name.strip():
             return
-        identifier = f"{source}:{key}"
+        identifier = f"participant:{use.participant_id}" if use.separate else f"{source}:{key}"
         if identifier not in entries:
             entries[identifier] = ProductionObject(id=identifier, source=source, source_id=key, name=name.strip(), uses=[])
         entries[identifier].uses.append(use)
 
     def participant(member, at):
+        entry = (arrangements or {}).get(member.id, {})
+        local = entry.get("uses", {}).get(at.item_id or at.scene_id, {})
+        at.position = local.get("position", "")
+        at.state = local.get("state", "")
+        at.separate = entry.get("separate", False)
         if member.object_id:
             include("script", member.object_id, names[member.object_id], at)
         else:

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 export type ProductionUse = {
+    position?: string;
+    state?: string;
+    separate?: boolean;
     scene_id: string;
     item_id?: (string | null);
     participant_id?: (string | null);
