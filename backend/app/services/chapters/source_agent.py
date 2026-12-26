@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from app.services.chapters.event_review import EventReview
 from app.services.chapters.event_tools import EventTools, diagnostic_query, enhanced_variant
 from app.services.chapters.source_evidence import Evidence, Exploration, compact_search
+from app.services.chapters.source_lookup import LOOKUP, SourceLookup, SourceQuery
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.task_budget import BudgetExceeded, SourceQuestion
 from app.services.directing.errors import DirectingOutputError
@@ -176,6 +177,14 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     search_source.handle_validation_error = denied
 
     tools = [search_source] if inputs.classification_only else [load_source_method, search_source, *events.tools()]
+    lookup = SourceLookup(inputs) if llm.budget.first_reading and inputs.identities else None
+    lookup_results = {}
+    if lookup:
+        @tool(args_schema=SourceQuery, description='按本次身份短编号查阅称谓、指代和原文。')
+        def lookup_source(**args) -> dict:
+            return lookup_results[search_id.get()]
+
+        tools = [lookup_source]
     if has_repeated_table(inputs.raw_text, evidence.spans, include_known=True):
         review = TableReview()
 
@@ -297,6 +306,14 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     def authorize(request, handler):
         # LangChain 默认可能静默丢弃额外字段。拒绝携带任务选择等未声明参数的调用。
         original = call = request.tool_call
+        if lookup and (call['name'] not in allowed or call['name'] == 'lookup_source'):
+            if call['id'] not in lookup_results:
+                return ToolMessage(content='{"error":"无权操作"}', name=call['name'], tool_call_id=call['id'])
+            token = search_id.set(call['id'])
+            try:
+                return handler(request)
+            finally:
+                search_id.reset(token)
         if call['id'] in withheld:
             return ToolMessage(content='{"blocked":"预留必要修正额度或无后续读取机会"}',
                                name=call['name'], tool_call_id=call['id'])
@@ -490,8 +507,23 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         ids = [call['id'] for call in response.tool_calls]
         ambiguous = llm.budget.source_basis and (not all(ids) or len(set(ids)) != len(ids))
         if (ambiguous or parallel_write or response.invalid_tool_calls
-                or any(call['name'] not in allowed for call in response.tool_calls)):
+                or (not lookup and any(call['name'] not in allowed for call in response.tool_calls))):
             raise DirectingOutputError('原文分析工具不可用')
+        if lookup:
+            # 同一响应的别名与引用增量按声明顺序计算，不能由并行工具的到达次序决定。
+            lookup_results.clear()
+            available = llm.budget.remaining_input([*messages, response], [LOOKUP])
+            for call in response.tool_calls:
+                if call['name'] != 'lookup_source':
+                    continue
+                try:
+                    SourceQuery.model_validate(call['args'])
+                except ValidationError:
+                    continue
+                llm.tool()
+                value = lookup.query(call, available)
+                lookup_results[call['id']] = value
+                available -= len(json.dumps(value, ensure_ascii=False).encode())
         # 引用和重复字面命中依赖此前查证，混合动作也保留原有串行锁。
         queries = [call['args'].get('query') for call in response.tool_calls
                    if call['name'] == 'search_source' and not call['args'].get('reference')]
@@ -564,9 +596,19 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             result.stages[-1]['complete'] = False
         result.correction_stop = reason
         return result
+    if llm.budget.first_reading and not events.book.read(events.owner):
+        # 综合首读没有既定的跨身份绑定。直接交付仍按整段原文、角色和引用核验。
+        # 已提交事件候选时必须沿原候选簿处理未决项，不能用最后的 JSON 覆盖。
+        from app.services.chapters.analysis import validate_reading
+        result = validate_reading(final, lookup or SourceLookup(inputs), inputs, left, right)
+        result.stages = [dict(target=[[left, right]],
+                              verified_ranges=[[row.start, row.end] for row in result.classifications],
+                              verified_events=list(range(len(result.events))),
+                              remaining=[[row.start, row.end] for row in result.classifications if row.question],
+                              complete=not any(row.question for row in result.classifications))]
+        return result
     if inputs.classification_only:
         from app.services.chapters.analysis import validate_reading
-        from app.services.chapters.source_lookup import SourceLookup
         return validate_reading(final, SourceLookup(inputs), inputs, left, right)
     return events.finish(final)
 

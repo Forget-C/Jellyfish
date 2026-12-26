@@ -451,6 +451,9 @@ def matches_analysis_basis(chapter, task):
     snapshot.pop('clue_project', None)
     if chapter is None or chapter.project_id != task.project_id:
         return False
+    if version := task.input_snapshot.get('first_basis_version'):
+        if ChapterRead.model_validate(chapter).basis_version != version:
+            return False
     current = basis(chapter).model_dump(mode='json')
     if snapshot.pop('facts_only', False) or snapshot.pop('outline_only', False):
         from app.services.chapters.story_analysis import fact_basis
