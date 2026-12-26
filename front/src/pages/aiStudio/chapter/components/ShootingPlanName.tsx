@@ -5,7 +5,7 @@ import { prefill, textFields } from './planRequirements'
 import { RequirementsComparison } from './RequirementsComparison'
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { ApiError, StudioChaptersService, type ChapterRead, type ProjectRead, type PlanRequirements, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanRead } from '../../../../services/generated'
+import { ApiError, StudioChaptersService, type ObjectReview, type DirectionRequest, type ChapterRead, type ProjectRead, type PlanRequirements, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
@@ -64,17 +64,18 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     persist(changed ? { revision: plan.revision, name, order: shootingOrder, requirements } : undefined)
     if (!changed) setReviewing(false)
   }, [outdated, plan, changed, name, shootingOrder, requirements, persist, ownership.paused, writable])
-  const save = async ({ addition, direction, taskId, excludeStoryChange, arrangement, design, look, decision, review }: {
-    look?: SharedLook; decision?: ObjectDecision; design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; excludeStoryChange?: boolean; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
+  const save = async ({ check, addition, direction, taskId, excludeStoryChange, arrangement, design, look, decision, review }: {
+    check?: ObjectReview; look?: SharedLook; decision?: ObjectDecision; design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; excludeStoryChange?: boolean; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
   } = {}) => {
-    if (!writable || busy || !name.trim() || (reviewing && (addition || direction || arrangement || design || look || decision))) return false
+    if (!writable || busy || !name.trim() || (reviewing && (check || addition || direction || arrangement || design || look || decision))) return false
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
     const requestBody = { edit_token: editToken, name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
-      requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, shared_look: look, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, arrangement }
+      requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, arrangement }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
+        if (check) throw cause
         if (cause instanceof ApiError && cause.status < 500) throw cause
         const receipt = await StudioChaptersService.getShootingPlan(scope)
         if (receipt.data?.name !== requestBody.name || !matchesOrder(receipt.data.shooting_order) ||
@@ -170,6 +171,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     return () => window.clearTimeout(timer)
   })
   return {
+    reviewObjects: (check: ObjectReview) => save({ check }),
     decide: (decision: ObjectDecision) => save({ decision }),
     ownership,
     saveLook: (look: SharedLook) => save({ look }),
@@ -177,12 +179,12 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
     key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
     adopt: (direction: PlanDirection, taskId?: string, excludeStoryChange?: boolean) => save({ direction, taskId, excludeStoryChange }), shootingOrder, setShootingOrder,
-    async startDirection(target: string, requestId: string, redo: boolean, options?: { revealCheck?: boolean; coordinateFrom?: string; collaboration?: 'combined' | 'split'; blocking?: boolean; editing?: boolean; sound?: boolean; artPlace?: string; camera?: boolean; performance?: boolean; suggestion?: string }) {
+    async startDirection(target: string, requestId: string, redo: boolean, options?: { objectQuestion?: DirectionRequest['object_question']; revealCheck?: boolean; coordinateFrom?: string; collaboration?: 'combined' | 'split'; blocking?: boolean; editing?: boolean; sound?: boolean; artPlace?: string; camera?: boolean; performance?: boolean; suggestion?: string }) {
       if (!writable || (!plan && !await save())) return
       const revision = plan?.revision ?? 1
       const { data } = await StudioChaptersService.generatePlanDirection({
         chapterId, planId, requestBody: { edit_token: editToken, target, revision, redo, request_id: requestId,
-          reveal_check: options?.revealCheck, coordinate_from: options?.coordinateFrom, collaboration: options?.collaboration, blocking: options?.blocking, editing: options?.editing, sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, performance: options?.performance, suggestion: options?.suggestion },
+          object_question: options?.objectQuestion, reveal_check: options?.revealCheck, coordinate_from: options?.coordinateFrom, collaboration: options?.collaboration, blocking: options?.blocking, editing: options?.editing, sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, performance: options?.performance, suggestion: options?.suggestion },
       })
       return data && { taskId: data.task_id, revision }
     },

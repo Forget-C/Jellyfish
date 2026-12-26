@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const checking = process.argv.includes('--check')
 const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -12,7 +13,7 @@ const identities = [{
   role_questions: [{ unit: 3, excerpt: lines[2], reason: '转身者阶段不明' }],
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's08-objects-', port: 16817, apiPort: 17817,
+  prefix: 's08-objects-', port: checking ? 16631 : 16817, apiPort: checking ? 17631 : 17817,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 try {
@@ -72,7 +73,7 @@ try {
         { id: 'handoff', kind: 'action', text: '十名警察中一人递出照片', participant_ids: ['team', 'sender'] },
         { id: 'cup', kind: 'action', text: '茶杯滚落', attributes: { objects: '茶杯' } },
         { id: 'pen', kind: 'action', text: '铅笔滚落', attributes: { objects: '铅笔' } },
-        { id: 'decor', kind: 'description', text: '墙边摆着一张木椅' },
+        { id: 'decor', kind: 'description', text: '墙边摆着一张木椅和花瓶' },
       ],
     }, {
       id: 's2', participants: [{ id: 'p3', name: '小护士', object_id: 'n' }],
@@ -356,6 +357,60 @@ try {
     assert.equal((await page.request.put(target, { data })).status(), 422)
   }
   assert.deepEqual(await send(target), withLooks)
+  if (checking) {
+    await page.getByLabel('补查位置').selectOption('decor', { timeout: 4000 })
+    await page.getByLabel('制作疑点').selectOption('missing')
+    const request = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
+    await button('授权补查制作对象').click()
+    const response = await request
+    assert.ok(response.ok(), await response.text())
+    const job = (await response.json()).data.task_id
+    const ingress = response.request().postDataJSON()
+    for (const patch of [{ target: 's1' }, { target: 'elsewhere' }, { camera: true }, { object_question: 'identity' }]) {
+      const data = { ...ingress, ...patch, request_id: crypto.randomUUID() }
+      assert.equal((await page.request.post(target + '/direction-tasks', { data })).status(), 422)
+    }
+    await page.getByText('模型补充 · 木椅').waitFor()
+    const task = await send(api + '/api/v1/film/tasks/' + job + '/result')
+    assert.equal(task.usage.plan.requests, 2)
+    assert.equal(task.usage.plan.tools, 1)
+    const { direction_calls: received } = await send(controls)
+    assert.equal(received.length, 2)
+    assert.deepEqual(JSON.parse(received[1].at(-1)), { target: 'decor',
+      objects: { question: 'missing', text: '墙边摆着一张木椅和花瓶', choices: {}, reserved: [] } })
+    assert.doesNotMatch(JSON.stringify(received), /林渡|护士|眼镜|黑场|雨衣|进门/)
+    assert.deepEqual(await send(target), withLooks)
+    for (const selected of [[2], [0, 0], [-1]]) {
+      const data = { ...localBody, arrangement: undefined, revision: withLooks.revision, object_review: { task_id: job, selected } }
+      assert.equal((await page.request.put(target, { data })).status(), 422)
+    }
+    await page.getByLabel('选用木椅').check()
+    await button('选用并暂缓其余建议').click()
+    const panel = page.getByRole('region', { name: '制作对象补查' })
+    await panel.getByText(/暂缓 · 花瓶/).waitFor()
+    if (process.env.JELLYFISH_BROWSER_OUTPUT) await panel.screenshot({ path: process.env.JELLYFISH_BROWSER_OUTPUT + '/check-desktop.png' })
+    const checked = await send(target)
+    assert.deepEqual(checked.shared_looks, withLooks.shared_looks)
+    assert.deepEqual(checked.object_designs.slice(0, -1), withLooks.object_designs)
+    assert.deepEqual(checked.production_objects.slice(0, -1), withLooks.production_objects)
+    assert.equal(checked.production_objects.at(-1).name, '木椅')
+    assert.equal(checked.production_objects.at(-1).uses[0].scene_id, 's1')
+    assert.equal(checked.object_designs.at(-1).choice.method, 'independent')
+    await button('授权补查制作对象').click()
+    await panel.getByText('模型补充 · 花瓶', { exact: true }).waitFor()
+    assert.equal(await panel.getByLabel('选用木椅').count(), 0)
+    await panel.getByRole('button', { name: '取消核对', exact: true }).click()
+    await page.getByLabel('制作疑点').selectOption('independent')
+    const over = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
+    await button('授权补查制作对象').click()
+    const bad = (await (await over).json()).data.task_id
+    await panel.getByRole('status').filter({ hasText: /.+/ }).waitFor()
+    const denied = await send(api + '/api/v1/film/tasks/' + bad + '/result')
+    assert.equal(denied.status, 'failed')
+    assert.deepEqual(await send(target), checked)
+    assert.deepEqual((await send(path)).structured_script, withLooks.structured_script)
+    console.log('补查', job, task.usage.plan, checked.revision, checked.object_reviews, await panel.getByRole('status').innerText())
+  }
   const file = id => studio + '/files/' + id
   const upload = async (name, project_id = 'canvas-project') => {
     const buffer = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1])
@@ -421,6 +476,14 @@ try {
   await next.getByRole('button', { name: plan.name, exact: true }).click()
   await objects(next).getByText('录音机', { exact: true }).waitFor()
   assert.match(await objects(next).innerText(), /录音机[\s\S]*手动添加\s*第 2 场 · 在场/)
+  if (checking) {
+    assert.match(await objects(next).innerText(), /木椅 · 模型补充 · 人工选用/)
+    const history = next.getByRole('region', { name: '制作对象补查' })
+    await history.getByText(/已选用 · 木椅/).waitFor()
+    await history.getByText(/暂缓 · 花瓶/).waitFor()
+    if (process.env.JELLYFISH_BROWSER_OUTPUT) await history.screenshot({ path: process.env.JELLYFISH_BROWSER_OUTPUT + '/check-mobile.png' })
+    assert.equal((await send(target)).production_objects.filter(row => row.name === '木椅').length, 1)
+  }
   const reopened = await objects(next).innerText()
   assert.match(reopened, /仅参考体态，需背面视角，待核实镜面反射/)
   assert.match(reopened, /护士长.*值班.*白色制服，短袖.*出汗/)

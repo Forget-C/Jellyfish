@@ -190,6 +190,27 @@ class PlanEditorRead(BaseModel):
     writable: bool
 
 
+ObjectQuestion = Literal["missing", "group", "independent", "appearance"]
+
+
+class ObjectProposal(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """名称逐字取自本条。归属和形象只允许指向已列入的本条对象。"""
+    name: str = Field(min_length=1, max_length=128)
+    reason: str = Field(min_length=1, max_length=500)
+    object_id: str = ""
+    variation: str = Field("", max_length=500)
+
+
+class ObjectReview(BaseModel, extra="forbid"):
+    task_id: str = Field(min_length=1, max_length=64)
+    selected: list[Annotated[int, Field(strict=True, ge=0)]] = Field(max_length=12)
+
+
+class ReviewedProposal(ObjectProposal):
+    item_id: str
+    selected: bool
+
+
 class PlanSave(BaseModel):
     edit_token: UUID
     exclude_story_change: bool = Field(False, strict=True, description="创作者明确排除候选中的剧情变化建议")
@@ -202,6 +223,7 @@ class PlanSave(BaseModel):
     shared_look: SharedLook | None = None
     object_design: ObjectDesign | None = None
     arrangement: ParticipantArrangement | None = None
+    object_review: ObjectReview | None = None
     add_object: ManualObject | None = None
     direction: PlanDirection | None = Field(default=None, description="明确采用时提交完整决定，省略保留原值")
     name: str = Field(min_length=1, max_length=128)
@@ -229,6 +251,7 @@ class PlanRead(PlanIdentity):
     structured_script: AdoptedScript
     shared_looks: list[SharedLook] | None = None
     object_designs: list[ObjectDesignRead] | None = None
+    object_reviews: list[ReviewedProposal] = Field(default_factory=list)
     production_objects: list[ProductionObject] = Field(default_factory=list)
     shooting_order: list[str]
     direction: PlanDirection | None

@@ -86,6 +86,8 @@ def adopted_basis(plan, previous, direction, requirements):
             inputs = old.get(part, {}).get(key, inputs)
         basis.setdefault(part, {})[key] = inputs
     result = dict(direction, _basis=basis)
+    if plan.object_reviews:
+        result["_object_reviews"] = plan.object_reviews
     if reviews := (plan.design_data or {}).get("_sync_reviews"):
         result["_sync_reviews"] = reviews
     return result
