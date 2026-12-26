@@ -6,7 +6,7 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 for (const failure of [true, false]) {
   const env = failure
     ? { CANVAS_BROWSER_ANALYSIS_TIMEOUT: '1', CANVAS_BROWSER_ANALYSIS: '{}' }
-    : { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
+    : { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
@@ -65,7 +65,75 @@ for (const failure of [true, false]) {
     await click(failure ? '前往故事理解补齐身份' : '返回剧本')
     await button(failure ? '故事身份' : '插入空场').waitFor()
     assert.deepEqual(await send(path), before)
+    if (!failure) await verifyPlans({ page, device, send, path, before, listUrl: url + '&canvases=' + id, api })
     assert.equal(await calls(), count)
     console.log(id, before.structured_script.identity_basis.status, count)
   } finally { await cleanup() }
+}
+
+async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
+  const plans = path + '/shooting-plans'
+  const tasks = async () => (await send(api + '/api/v1/film/tasks')).items.map(task => task.id)
+  const originalTasks = await tasks()
+  const button = (tab, name) => tab.getByRole('button', { name, exact: true })
+  const field = tab => tab.getByRole('textbox', { name: '方案名称' })
+  const saved = tab => tab.getByText('方案已保存', { exact: true }).waitFor()
+  await page.goto(listUrl)
+  await button(page, '新建拍摄方案').click()
+  const initial = await field(page).inputValue({ timeout: 4000 })
+  assert.deepEqual(await send(plans), [])
+  let created
+  await page.route('**/shooting-plans/*', async route => {
+    if (route.request().method() !== 'PUT') return route.continue()
+    created = route.request()
+    const response = await route.fetch()
+    assert.ok(response.ok(), await response.text())
+    await route.abort()
+  })
+  await field(page).fill('夜色版')
+  await saved(page)
+  const first = (await send(plans))[0]
+  assert.equal(first.name, '夜色版')
+  const detail = plans + '/' + first.id
+  assert.deepEqual((await send(detail)).structured_script, before.structured_script)
+  assert.equal((await send(detail, created.postDataJSON(), 'PUT')).id, first.id)
+  assert.equal((await send(plans)).length, 1)
+  await page.unroute('**/shooting-plans/*')
+  await button(page, '返回画布列表').click()
+  await button(page, '新建拍摄方案').click()
+  await button(page, '保存方案').click()
+  await saved(page)
+  assert.deepEqual((await send(plans)).map(p => p.name).sort(), [initial, '夜色版'].sort())
+  await field(page).fill('夜色版')
+  await saved(page)
+  const fresh = await device({ viewport: { width: 375, height: 812 } })
+  await fresh.goto(listUrl)
+  await button(fresh, '夜色版').nth(1).click()
+  await fresh.getByRole('dialog', { name: '拍摄准备' }).getByText('灯灭。').waitFor()
+  await field(fresh).fill('另一套')
+  await saved(fresh)
+  assert.deepEqual((await send(plans)).map(p => p.name).sort(), ['另一套', '夜色版'].sort())
+  const chapters = path.slice(0, path.lastIndexOf('/'))
+  const other = await send(chapters, { project_id: before.project_id, id: 'other-script', index: 3, title: '另一章' })
+  const wrong = chapters + '/' + other.id + '/shooting-plans'
+  assert.equal((await page.request.get(wrong + '/' + first.id)).status(), 404)
+  assert.equal((await page.request.put(wrong + '/' + first.id, { data: created.postDataJSON() })).status(), 409)
+  assert.deepEqual(await send(wrong), [])
+  for (const invalid of [{ name: '   ' }, { structured_script: before.structured_script }]) {
+    assert.equal((await page.request.put(plans + '/' + crypto.randomUUID(),
+      { data: { ...created.postDataJSON(), ...invalid } })).status(), 422)
+  }
+  const controls = api + '/test/runtime-controls'
+  await send(controls, { subject: ['default', 'reader'] })
+  assert.equal((await page.request.put(detail, { data: created.postDataJSON() })).status(), 403)
+  await send(controls, { subject: ['other', 'admin'] })
+  assert.equal((await page.request.get(detail)).status(), 404)
+  assert.equal((await page.request.put(detail, { data: created.postDataJSON() })).status(), 404)
+  await send(controls, { subject: ['default', 'admin'] })
+  assert.equal((await send(path)).canvas_count, 0)
+  assert.equal((await send(path)).has_shooting_plan, true)
+  assert.deepEqual((await send(controls)).media_calls, [])
+  assert.equal((await send(plans)).length, 2)
+  assert.deepEqual(await tasks(), originalTasks)
+  console.log('plans', await send(plans))
 }

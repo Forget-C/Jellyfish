@@ -52,7 +52,7 @@ export function ScriptShooting({ chapter, dirty, disabled, save, canvases }: {
       {plans ? dirty ? t('保存并查看画布') : t('查看画布') : dirty ? t('保存并进入拍摄准备') : t('进入拍摄准备')}
     </Button>}
     {error && <p role="alert">{error}</p>}
-    <ShootingPreparation open={prepared === chapter.basis_version && !dirty && confirmed}
-      chapter={chapter} close={() => setPrepared(undefined)} />
+    {prepared === chapter.basis_version && !dirty && confirmed && <ShootingPreparation onSaved={() => setPlans(true)}
+      chapter={chapter} close={() => setPrepared(undefined)} />}
   </>
 }

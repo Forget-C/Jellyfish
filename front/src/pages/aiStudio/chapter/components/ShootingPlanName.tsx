@@ -1,0 +1,78 @@
+import { Alert, Button, Input, Space } from 'antd'
+import { useEffect, useState } from 'react'
+import { ApiError, StudioChaptersService, type PlanRead, type PlanSummary } from '../../../../services/generated'
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { useUiText } from '../../../../uiText'
+
+export function ShootingPlanList({ chapterId, refresh, open }: {
+  chapterId: string; refresh: number; open: (id: string) => void
+}) {
+  const t = useUiText()
+  const [plans, setPlans] = useState<PlanSummary[]>([])
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const request = StudioChaptersService.listShootingPlans({ chapterId })
+    void request.then(({ data }) => {
+      if (!request.isCancelled) { setPlans(data ?? []); setError('') }
+    }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
+    return () => request.cancel()
+  }, [chapterId, refresh])
+  if (error) return <Alert type="error" message={error} />
+  return plans.length ? <section aria-label={t('尚未交付')}>
+    <strong>{t('尚未交付')}</strong>
+    {plans.map(plan => <div key={plan.id}>
+      <Button type="link" style={{ maxWidth: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere', height: 'auto' }}
+        onClick={() => open(plan.id)}>{plan.name}</Button>
+      <small> · {plan.id.slice(0, 8)}</small>
+    </div>)}
+  </section> : null
+}
+
+/** 新建时分配一次编号。未知回执先查同一目标，避免在断网后另建。 */
+export function usePlanName(chapterId: string, version: string, initial?: PlanRead) {
+  const t = useUiText()
+  const [planId] = useState(() => initial?.id ?? crypto.randomUUID())
+  const [plan, setPlan] = useState(initial)
+  const [defaultName] = useState(() => t('拍摄方案'))
+  const [name, setName] = useState(initial?.name ?? defaultName)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const changed = name.trim() !== (plan?.name ?? defaultName)
+  const save = async () => {
+    if (busy || !name.trim()) return
+    setBusy(true)
+    setError('')
+    const scope = { chapterId, planId }
+    const requestBody = { name: name.trim(), revision: plan?.revision ?? 0, basis_version: version }
+    try {
+      const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
+        if (cause instanceof ApiError && cause.status < 500) throw cause
+        const receipt = await StudioChaptersService.getShootingPlan(scope)
+        if (receipt.data?.name !== requestBody.name || receipt.data.revision !== requestBody.revision + 1) throw cause
+        return receipt
+      })
+      if (!data) throw new Error(t('保存失败'))
+      setPlan(data)
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
+  useEffect(() => {
+    if (!changed || busy || error || !name.trim()) return
+    const timer = window.setTimeout(() => void save(), 350)
+    return () => window.clearTimeout(timer)
+  })
+  return {
+    plan, busy, changed,
+    editor: <Space direction="vertical" style={{ width: '100%', marginBlock: 12 }}>
+      <Space wrap>
+        <label>{t('方案名称')} <Input style={{ width: 195 }} value={name} maxLength={128}
+          onChange={event => { setName(event.target.value); setError('') }} /></label>
+        <Button type="primary" disabled={!name.trim() || (!!plan && !changed)} loading={busy}
+          onClick={() => void save()}>{t('保存方案')}</Button>
+        <span role="status">{busy ? t('保存中…') : !name.trim() ? t('请输入方案名称')
+          : changed ? t('未保存') : plan ? t('方案已保存') : t('尚未创建拍摄方案。')}</span>
+      </Space>
+      {error && <Alert type="error" message={error} />}
+    </Space>,
+  }
+}

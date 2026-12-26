@@ -20,6 +20,8 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
+from app.schemas.studio.shooting_plans import PlanSave, PlanSummary, PlanRead
+from app.services.chapters import shooting_plans
 from app.schemas.studio import chapter_sources
 from app.schemas.studio import chapter_updates
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
@@ -856,3 +858,31 @@ async def analyze_chapter_source(
     """主动分析已保存的原文，按授权范围更新。"""
     await require_chapter(db, chapter_id, "execute")
     return created_response(await chapter_tasks.submit_analysis(db, chapter_id, body, clue_project=access.readable_project))
+
+
+@router.get("/{chapter_id}/shooting-plans", operation_id="list_shooting_plans")
+async def list_shooting_plans(
+    chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[PlanSummary]]:
+    """本章已保存的拍摄方案。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    return success_response(await shooting_plans.summaries(db, chapter.id))
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}", operation_id="get_shooting_plan")
+async def get_shooting_plan(
+    chapter_id: str, plan_id: UUID, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[PlanRead]:
+    """读取指定方案实际采用的正式剧本。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    return success_response(PlanRead.model_validate(await shooting_plans.read(db, chapter.id, str(plan_id))))
+
+
+@router.put("/{chapter_id}/shooting-plans/{plan_id}", operation_id="save_shooting_plan")
+async def save_shooting_plan(
+    chapter_id: str, plan_id: UUID, body: PlanSave, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[PlanRead]:
+    """同次创建始终使用相同的方案编号。"""
+    chapter = await require_chapter(db, chapter_id, "update", lock=True)
+    await require_chapter(db, chapter_id, "read")
+    return success_response(PlanRead.model_validate(await shooting_plans.save(db, chapter, str(plan_id), body)))

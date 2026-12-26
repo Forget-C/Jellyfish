@@ -93,6 +93,7 @@ PARENTS = {
     "suggestion_decisions": ("project_id", "projects"),
     "story_source_changes": ("project_id", "projects"),
     "storyboard_abandonments": ("chapter_id", "chapters"),
+    "shooting_plans": ("chapter_id", "chapters"),
     "storyboard_drafts": ("chapter_id", "chapters"),
     "task_events": ("task_id", "tasks"),
     "task_inputs": ("task_id", "tasks"),

@@ -23,6 +23,7 @@ import type { ApiResponse_list_ChapterImpact__ } from '../models/ApiResponse_lis
 import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_list_ChapterRecord__';
 import type { ApiResponse_list_DependentProposal__ } from '../models/ApiResponse_list_DependentProposal__';
 import type { ApiResponse_list_IdentityProposal__ } from '../models/ApiResponse_list_IdentityProposal__';
+import type { ApiResponse_list_PlanSummary__ } from '../models/ApiResponse_list_PlanSummary__';
 import type { ApiResponse_list_ProjectDifference__ } from '../models/ApiResponse_list_ProjectDifference__';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
@@ -30,6 +31,7 @@ import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOpt
 import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models/ApiResponse_PaginatedData_ChapterCanvasSummary__';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
 import type { ApiResponse_PaginatedData_OutlineMatch__ } from '../models/ApiResponse_PaginatedData_OutlineMatch__';
+import type { ApiResponse_PlanRead_ } from '../models/ApiResponse_PlanRead_';
 import type { ApiResponse_str_ } from '../models/ApiResponse_str_';
 import type { ApiResponse_SyncPreview_ } from '../models/ApiResponse_SyncPreview_';
 import type { ApiResponse_SyncReceipt_ } from '../models/ApiResponse_SyncReceipt_';
@@ -64,6 +66,7 @@ import type { GenerationRequest } from '../models/GenerationRequest';
 import type { IdentityGroup } from '../models/IdentityGroup';
 import type { ObjectBatch } from '../models/ObjectBatch';
 import type { OrganizationRequest } from '../models/OrganizationRequest';
+import type { PlanSave } from '../models/PlanSave';
 import type { ProjectUpdates } from '../models/ProjectUpdates';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
 import type { SourceAnalysisRequest } from '../models/SourceAnalysisRequest';
@@ -2622,6 +2625,82 @@ export class StudioChaptersService {
             },
             headers: {
                 'x-storyboard-model': xStoryboardModel,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * List Shooting Plans
+     * 本章已保存的拍摄方案。
+     * @returns ApiResponse_list_PlanSummary__ Successful Response
+     * @throws ApiError
+     */
+    public static listShootingPlans({
+        chapterId,
+    }: {
+        chapterId: string,
+    }): CancelablePromise<ApiResponse_list_PlanSummary__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans',
+            path: {
+                'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Get Shooting Plan
+     * 读取指定方案实际采用的正式剧本。
+     * @returns ApiResponse_PlanRead_ Successful Response
+     * @throws ApiError
+     */
+    public static getShootingPlan({
+        chapterId,
+        planId,
+    }: {
+        chapterId: string,
+        planId: string,
+    }): CancelablePromise<ApiResponse_PlanRead_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Save Shooting Plan
+     * 同次创建始终使用相同的方案编号。
+     * @returns ApiResponse_PlanRead_ Successful Response
+     * @throws ApiError
+     */
+    public static saveShootingPlan({
+        chapterId,
+        planId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestBody: PlanSave,
+    }): CancelablePromise<ApiResponse_PlanRead_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
             },
             body: requestBody,
             mediaType: 'application/json',

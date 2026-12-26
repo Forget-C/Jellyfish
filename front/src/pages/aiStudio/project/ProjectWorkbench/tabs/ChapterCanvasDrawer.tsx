@@ -1,4 +1,5 @@
-import { NewShootingPlan } from '../../../chapter/components/ShootingPreparation'
+import { ShootingPlanList } from '../../../chapter/components/ShootingPlanName'
+import { OpenShootingPlan } from '../../../chapter/components/ShootingPreparation'
 import { StoryboardReadOnly, useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
 import { chapterCanvasLocation } from '../../../directing/chapterNavigation'
@@ -220,6 +221,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
   const destination = useRef<string>()
   const restore = useRef<string>()
   const object = useRef<string>()
+  const [planId, setPlanId] = useState<string>()
+  const [planRefresh, setPlanRefresh] = useState(0)
   const [search, setSearch] = useState(params.get('canvasSearch') || '')
   const [canvasPage, setCanvasPage] = useState<number>()
   const [expanded, setExpanded] = useState(false)
@@ -472,7 +475,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
   return <ResourceEditorFrame id="chapter-canvases" open drawer drawerWidth={720}
     title={uiText("画布 · {{title}}", { title: chapter.title })} backLabel={uiText("返回")} onClose={onClose}
     actions={<>
-      <NewShootingPlan chapterId={chapter.id} edit={panel => setParams({ tab: 'chapters', edit: chapter.id, panel })} />
+      <Button onClick={() => setPlanId('new')}>{uiText('新建拍摄方案')}</Button>
       <Dropdown trigger={['click']} disabled={saving || !!pending} menu={{
       items: [{ key: 'direct', label: uiText("直接创建") },
         ...(needsSource ? [{ key: 'independent', label: uiText("新建独立画布（不关联章节）") }] : [])],
@@ -482,6 +485,10 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
       },
     }}><Button id="chapter-new-canvas" type="primary">{uiText("新建画布")}</Button></Dropdown></>}>
     <div ref={frame}>
+      {planId && <OpenShootingPlan chapterId={chapter.id} planId={planId}
+        close={() => { setPlanId(undefined); setPlanRefresh(value => value + 1) }}
+        edit={panel => setParams({ tab: 'chapters', edit: chapter.id, panel })} />}
+      <ShootingPlanList chapterId={chapter.id} refresh={planRefresh} open={setPlanId} />
       {error && <Alert type="error" message={error} />}
       {pending && <Button loading={saving} onClick={() => void create()}>{uiText("核实创建结果")}</Button>}
       <Input allowClear aria-label={uiText("搜索画布名称")} placeholder={uiText("搜索画布名称")}

@@ -314,3 +314,16 @@ class ChapterSaveReceipt(Base, TimestampMixin):
     chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey('chapters.id', ondelete='CASCADE'))
     fingerprint: Mapped[str] = mapped_column(String(64))
     result: Mapped[dict] = mapped_column(JSON)
+
+
+class ShootingPlan(Base, TimestampMixin):
+    """按章标识一次新建。保留初始名称以核对改名后的创建重放。"""
+    __tablename__ = "shooting_plans"
+
+    chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    initial_name: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(String(128))
+    revision: Mapped[int] = mapped_column(Integer)
+    basis_version: Mapped[str] = mapped_column(String(64))
+    structured_script: Mapped[dict] = mapped_column(JSON)

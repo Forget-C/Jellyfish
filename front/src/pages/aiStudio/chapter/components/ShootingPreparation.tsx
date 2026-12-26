@@ -1,35 +1,37 @@
+import { usePlanName } from './ShootingPlanName'
 import { Alert, Button, Modal, Space } from 'antd'
 import { useEffect, useState } from 'react'
-import { FilmService, StudioChaptersService, type ChapterRead } from '../../../../services/generated'
+import { FilmService, StudioChaptersService, type PlanRead, type ChapterRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { headerFields, itemFields, modes, pendingScriptTargets, roles, scriptKinds, scriptRows } from './scriptItems'
 import { BasisComparison } from './ScriptBasis'
 import { withPieces } from './scriptCuts'
 
-export function NewShootingPlan({ chapterId, edit }: { chapterId: string; edit: (panel: 'script' | 'story') => void }) {
+export function OpenShootingPlan({ chapterId, edit, planId, close }: {
+  chapterId: string; edit: (panel: 'script' | 'story') => void; planId: string; close: () => void
+}) {
   const t = useUiText()
-  const [open, setOpen] = useState(false)
   const [chapter, setChapter] = useState<ChapterRead>()
+  const [plan, setPlan] = useState<PlanRead>()
   const [error, setError] = useState('')
   useEffect(() => {
-    if (!open) return
     const request = StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
-    void request.then(({ data }) => {
-      if (request.isCancelled) return
-      if (data) setChapter(data)
-      else setError(t('读取章节失败'))
+    void request.then(async ({ data }) => {
+      if (!data || request.isCancelled) return
+      if (planId !== 'new') {
+        const result = await StudioChaptersService.getShootingPlan({ chapterId, planId })
+        if (!result.data) throw new Error(t('读取方案失败'))
+        setPlan(result.data)
+      }
+      setChapter(data)
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [chapterId, open, t])
-  const close = () => { setOpen(false); setChapter(undefined); setError('') }
-  return <>
-    <Button onClick={() => setOpen(true)}>{t('新建拍摄方案')}</Button>
-    {open && (chapter ? <ShootingPreparation chapter={chapter} close={close} edit={edit} />
-      : <Modal open title={t('拍摄准备')} onCancel={close} footer={null}>
-        {error ? <Alert type="error" message={error} /> : t('加载中…')}
-      </Modal>)}
-  </>
+  }, [chapterId, planId, t])
+  return chapter ? <ShootingPreparation initial={plan} chapter={chapter} close={close} edit={edit} />
+    : <Modal open title={t('拍摄准备')} onCancel={close} footer={null}>
+      {error ? <Alert type="error" message={error} /> : t('加载中…')}
+    </Modal>
 }
 
 // 任务状态只用于解释缺项，资格只取正式剧本留存的身份依据。
@@ -48,14 +50,21 @@ function MissingBasis({ chapter }: { chapter: ChapterRead }) {
   return <>{t('剧本缺少有效的全文身份依据')}{failed && <p>{t('最近一次章节分析失败，请前往故事理解核对。')}</p>}</>
 }
 
-export function ShootingPreparation({ chapter, close, edit, open = true }: {
-  open?: boolean
+export function ShootingPreparation({ chapter, close, edit, initial, onSaved }: {
+  initial?: PlanRead
+  onSaved?: () => void
   chapter: ChapterRead
   close: () => void
   edit?: (panel: 'script' | 'story') => void
 }) {
   const t = useUiText()
-  const script = chapter.structured_script
+  const script = initial?.structured_script ?? chapter.structured_script
+  const { plan, busy, changed, editor } = usePlanName(chapter.id, initial?.basis_version ?? chapter.basis_version, initial)
+  const leave = (next: () => void) => {
+    if (busy || (changed && !window.confirm(t('方案名称尚未保存，放弃修改？')))) return
+    if (plan) onSaved?.()
+    next()
+  }
   const basis = script?.identity_basis
   const ready = basis?.status === 'confirmed'
   const missing = script && (!basis || basis.status === 'missing')
@@ -63,18 +72,19 @@ export function ShootingPreparation({ chapter, close, edit, open = true }: {
   const continuity = script && withPieces(script).conversion?.continuity
   const positions = new Map(script?.scenes.flatMap((scene, n) =>
     scene.items.map((item, i) => [item.id, t('第 {{count}} 场', { count: n + 1 }) + ' · ' + (i + 1)] as const)))
-  return <Modal open={open} title={t('拍摄准备')} width={720} onCancel={close}
+  return <Modal open title={t('拍摄准备')} width={720} onCancel={() => leave(close)}
     styles={{ body: { maxHeight: '65dvh', overflowY: 'auto', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' } }}
     footer={<Space wrap>
-      {edit && <Button onClick={close}>{t('返回画布列表')}</Button>}
-      <Button onClick={() => edit ? edit(missing ? 'story' : 'script') : close()}>
+      {edit && <Button disabled={busy} onClick={() => leave(close)}>{t('返回画布列表')}</Button>}
+      <Button disabled={busy} onClick={() => leave(() => edit ? edit(missing ? 'story' : 'script') : close())}>
         {missing ? t('前往故事理解补齐身份') : edit && !ready ? t('前往剧本') : t('返回剧本')}
       </Button>
     </Space>}>
     <Alert type={ready ? 'success' : 'warning'} showIcon
       message={!script ? t('尚未采用正式剧本') : missing ? <MissingBasis chapter={chapter} />
         : !ready ? t('剧本身份待确认') : basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')}
-      description={ready ? t('可准备专业设计和文字分镜。尚未创建拍摄方案。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
+      description={ready ? t('可准备专业设计和文字分镜。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
+    {ready && editor}
     {script && <>
       {missing ? <p>{t('请在故事理解中补齐全文身份，再主动更新剧本。')}</p>
         : script.source_text !== chapter.raw_text && <>
@@ -82,7 +92,7 @@ export function ShootingPreparation({ chapter, close, edit, open = true }: {
             : t('当前原文已变化，请按正式剧本留存的依据确认身份。')}</p>
           <details>
             <summary>{t('核对正式剧本与当前原文的身份依据')}</summary>
-            <BasisComparison chapter={chapter} />
+            <BasisComparison chapter={{ ...chapter, structured_script: script }} />
           </details>
         </>}
       <strong>{chapter.title} · {t('正式剧本')}</strong>

@@ -1,0 +1,52 @@
+"""保存方案名称，沿用首次建立时的正式剧本和身份清单。"""
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.studio_projects import Chapter, ShootingPlan
+from app.schemas.studio.projects import ChapterRead
+from app.schemas.studio.shooting_plans import PlanSave, PlanSummary
+
+
+async def summaries(db: AsyncSession, chapter_id: str) -> list[PlanSummary]:
+    """列表不读取整套剧本。"""
+    rows = await db.execute(select(ShootingPlan.id, ShootingPlan.name, ShootingPlan.revision)
+                            .where(ShootingPlan.chapter_id == chapter_id)
+                            .order_by(ShootingPlan.updated_at.desc(), ShootingPlan.id))
+    return [PlanSummary.model_validate(row) for row in rows]
+
+
+async def read(db: AsyncSession, chapter_id: str, plan_id: str) -> ShootingPlan:
+    """按实际授权的章节查找，包括未知回执的核实。"""
+    plan = await db.get(ShootingPlan, (chapter_id, plan_id))
+    if not plan:
+        raise HTTPException(404, "找不到该拍摄方案")
+    return plan
+
+
+async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
+    """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
+    plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
+    if plan:
+        if body.basis_version != plan.basis_version:
+            raise HTTPException(409, "方案依据不一致")
+        if body.revision == 0 and plan.initial_name == body.name:
+            return plan
+        if body.revision + 1 == plan.revision and body.name == plan.name:
+            return plan
+        if plan.revision != body.revision:
+            raise HTTPException(409, "方案已更新，请重新打开核对")
+        plan.name = body.name
+        plan.revision += 1
+    else:
+        current = ChapterRead.model_validate(chapter)
+        if body.revision or current.basis_version != body.basis_version:
+            raise HTTPException(409, "正式章节已更新，请先核对差异")
+        script = current.structured_script
+        if not script or not script.identity_basis or script.identity_basis.status != "confirmed":
+            raise HTTPException(409, "请先采用正式剧本并确认身份")
+        plan = ShootingPlan(id=plan_id, chapter_id=chapter.id, name=body.name, initial_name=body.name,
+                            basis_version=body.basis_version, revision=1, structured_script=script.model_dump(mode="json"))
+        db.add(plan)
+    await db.flush()
+    return plan

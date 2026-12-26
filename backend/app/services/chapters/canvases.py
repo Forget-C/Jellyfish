@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.directing import StoryboardDraft
 from app.models.studio import Chapter
+from app.models.studio_projects import ShootingPlan
 from app.services.chapters.explanations import explanation_basis, storyboard_explanations
 from app.services.chapters.storyboards import adopted_understanding
 from app.models.generation_canvas import CanvasSaveReceipt, GenerationCanvas
@@ -55,7 +56,8 @@ async def has_shooting_plan(db: AsyncSession, chapter_id: str) -> bool:
         StoryboardDraft.chapter_id == chapter_id,
         (StoryboardDraft.stage != 'delivered') | StoryboardDraft.canvas_id.in_(select(delivered.c.id)),
     )
-    return bool(await db.scalar(select(plans.exists())))
+    formal = select(ShootingPlan.id).where(ShootingPlan.chapter_id == chapter_id)
+    return bool(await db.scalar(select(formal.exists())) or await db.scalar(select(plans.exists())))
 
 
 async def canvas_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, int]:
