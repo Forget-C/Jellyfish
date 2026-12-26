@@ -1,4 +1,4 @@
-"""保存方案名称，沿用首次建立时的正式剧本和身份清单。"""
+"""保存方案名称和拍摄顺序，沿用首次建立时的正式剧本和身份清单。"""
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,15 +24,26 @@ async def read(db: AsyncSession, chapter_id: str, plan_id: str) -> ShootingPlan:
     return plan
 
 
+def _validate_order(plan: ShootingPlan, order: list[str] | None) -> None:
+    """范围只引用本方案正式剧本中的有效场次，不以场号或标题匹配。"""
+    if order is None:
+        return
+    valid = {scene["id"] for scene in plan.structured_script["scenes"]}
+    if len(set(order)) != len(order) or not valid.issuperset(order):
+        raise HTTPException(422, "拍摄顺序包含重复或无效场次")
+
+
 async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
     if plan:
         if body.basis_version != plan.basis_version:
             raise HTTPException(409, "方案依据不一致")
+        _validate_order(plan, body.shooting_order)
         if body.revision == 0 and plan.initial_name == body.name:
             return plan
-        if body.revision + 1 == plan.revision and body.name == plan.name:
+        same_order = body.shooting_order is None or body.shooting_order == plan.shooting_order
+        if body.revision + 1 == plan.revision and body.name == plan.name and same_order:
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
@@ -47,6 +58,9 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
             raise HTTPException(409, "请先采用正式剧本并确认身份")
         plan = ShootingPlan(id=plan_id, chapter_id=chapter.id, name=body.name, initial_name=body.name,
                             basis_version=body.basis_version, revision=1, structured_script=script.model_dump(mode="json"))
+        _validate_order(plan, body.shooting_order)
         db.add(plan)
+    if body.shooting_order is not None:
+        plan.selected_scenes = body.shooting_order
     await db.flush()
     return plan

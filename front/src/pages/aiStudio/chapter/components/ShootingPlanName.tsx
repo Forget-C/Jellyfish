@@ -29,7 +29,7 @@ export function ShootingPlanList({ chapterId, refresh, open }: {
 }
 
 /** 新建时分配一次编号。未知回执先查同一目标，避免在断网后另建。 */
-export function usePlanName(chapterId: string, version: string, initial?: PlanRead) {
+export function usePlanName(chapterId: string, version: string, initial?: PlanRead, scenes: PlanRead['structured_script']['scenes'] = []) {
   const t = useUiText()
   const [planId] = useState(() => initial?.id ?? crypto.randomUUID())
   const [plan, setPlan] = useState(initial)
@@ -37,18 +37,24 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
   const [name, setName] = useState(initial?.name ?? defaultName)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const changed = name.trim() !== (plan?.name ?? defaultName)
+  const [defaultOrder] = useState(() => scenes.map(scene => scene.id))
+  const [shootingOrder, setOrder] = useState(initial?.shooting_order ?? defaultOrder)
+  const setShootingOrder = (order: string[]) => { setOrder(order); setError('') }
+  const matchesOrder = (order: string[]) => order.length === shootingOrder.length &&
+    order.every((id, index) => shootingOrder[index] === id)
+  const changed = name.trim() !== (plan?.name ?? defaultName) || !matchesOrder(plan?.shooting_order ?? defaultOrder)
   const save = async () => {
     if (busy || !name.trim()) return
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
-    const requestBody = { name: name.trim(), revision: plan?.revision ?? 0, basis_version: version }
+    const requestBody = { name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
         if (cause instanceof ApiError && cause.status < 500) throw cause
         const receipt = await StudioChaptersService.getShootingPlan(scope)
-        if (receipt.data?.name !== requestBody.name || receipt.data.revision !== requestBody.revision + 1) throw cause
+        if (receipt.data?.name !== requestBody.name || !matchesOrder(receipt.data.shooting_order) ||
+          receipt.data.revision !== requestBody.revision + 1) throw cause
         return receipt
       })
       if (!data) throw new Error(t('保存失败'))
@@ -62,7 +68,7 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
     return () => window.clearTimeout(timer)
   })
   return {
-    plan, busy, changed,
+    plan, busy, changed, shootingOrder, setShootingOrder,
     editor: <Space direction="vertical" style={{ width: '100%', marginBlock: 12 }}>
       <Space wrap>
         <label>{t('方案名称')} <Input style={{ width: 195 }} value={name} maxLength={128}

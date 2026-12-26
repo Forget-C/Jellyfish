@@ -10,7 +10,7 @@ for (const failure of [true, false]) {
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: 16801, apiPort: 17801, env,
+    prefix: 's08-preparation-', port: 16807, apiPort: 17807, env,
   })
   try {
     const page = await device()
@@ -40,6 +40,19 @@ for (const failure of [true, false]) {
     await page.getByRole('textbox', { name: '全章明确要求' }).fill('不可露出窗外。')
     await click('添加动作')
     await page.getByRole('textbox', { name: '动作', exact: true }).fill('灯灭。')
+    if (!failure) {
+      for (let n = 2; n <= 8; n++) {
+        await click('插入空场')
+        await page.getByRole('textbox', { name: '场头', exact: true }).last().fill('夜景')
+        if (n === 8) {
+          await page.getByText('场头与本场要求', { exact: true }).last().click()
+          await page.getByRole('textbox', { name: '原稿场号', exact: true }).last().fill('1A')
+          await page.getByRole('textbox', { name: '剧情时间', exact: true }).last().fill('前一天')
+        }
+        await button('添加动作').last().click()
+        await page.getByRole('textbox', { name: '动作', exact: true }).last().fill('灯亮 ' + n)
+      }
+    }
     await save()
     if (failure) {
       await click('编辑原文')
@@ -113,6 +126,38 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   await field(fresh).fill('另一套')
   await saved(fresh)
   assert.deepEqual((await send(plans)).map(p => p.name).sort(), ['另一套', '夜色版'].sort())
+  const ids = before.structured_script.scenes.map(scene => scene.id)
+  const otherUrl = plans + '/' + (await send(plans)).find(p => p.name === '夜色版').id
+  const otherPlan = await send(otherUrl)
+  assert.deepEqual(otherPlan.shooting_order, ids)
+  const selected = n => fresh.getByRole('checkbox', { name: '纳入第 ' + n + ' 场', exact: true })
+  for (let n = 1; n <= 8; n++) assert.ok(await selected(n).isChecked({ timeout: 3000 }))
+  for (const n of [2, 4, 6, 7]) await selected(n).uncheck()
+  const rank = n => fresh.getByRole('combobox', { name: '第 ' + n + ' 场拍摄顺序', exact: true })
+  await rank(8).selectOption('1')
+  await rank(5).selectOption('3')
+  await saved(fresh)
+  await button(fresh, '返回画布列表').click()
+  const savedList = await send(plans)
+  await page.goto(listUrl)
+  await button(page, '另一套').click()
+  const order = [8, 1, 5, 3]
+  await page.getByText('8 → 1 → 5 → 3', { exact: true }).waitFor({ timeout: 4000 })
+  await page.getByText('灯亮 7', { exact: true }).click()
+  await button(page, '返回画布列表').click()
+  assert.deepEqual(await send(plans), savedList)
+  const active = plans + '/' + savedList.find(p => p.name === '另一套').id
+  const current = await send(active)
+  assert.deepEqual(current.shooting_order, order.map(n => ids[n - 1]))
+  assert.deepEqual(current.structured_script, before.structured_script)
+  assert.deepEqual((await send(path)).structured_script, before.structured_script)
+  assert.deepEqual(await send(otherUrl), otherPlan)
+  for (const shooting_order of [['unknown'], [ids[0], ids[0]]]) {
+    const data = { name: current.name, revision: current.revision, basis_version: current.basis_version, shooting_order }
+    assert.equal((await page.request.put(active, { data })).status(), 422)
+  }
+  assert.deepEqual(await send(active), current)
+  console.log('scope', order, current.revision)
   const chapters = path.slice(0, path.lastIndexOf('/'))
   const other = await send(chapters, { project_id: before.project_id, id: 'other-script', index: 3, title: '另一章' })
   const wrong = chapters + '/' + other.id + '/shooting-plans'

@@ -10,4 +10,5 @@ export type PlanRead = {
     chapter_id: string;
     basis_version: string;
     structured_script: AdoptedScript;
+    shooting_order: Array<string>;
 };
