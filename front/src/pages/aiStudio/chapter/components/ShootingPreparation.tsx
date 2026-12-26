@@ -3,7 +3,7 @@ import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
 import { Alert, Button, Checkbox, Modal, Space } from 'antd'
 import { useEffect, useState } from 'react'
-import { FilmService, StudioChaptersService, type PlanRead, type ChapterRead } from '../../../../services/generated'
+import { FilmService, StudioChaptersService, StudioProjectsService, type ProjectRead, type PlanRead, type ChapterRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { headerFields, itemFields, modes, pendingScriptTargets, roles, scriptKinds, scriptRows } from './scriptItems'
@@ -52,17 +52,41 @@ function MissingBasis({ chapter }: { chapter: ChapterRead }) {
   return <>{t('剧本缺少有效的全文身份依据')}{failed && <p>{t('最近一次章节分析失败，请前往故事理解核对。')}</p>}</>
 }
 
-export function ShootingPreparation({ chapter, close, edit, initial, onSaved }: {
+type PreparationProps = {
   initial?: PlanRead
   onSaved?: () => void
   chapter: ChapterRead
   close: () => void
   edit?: (panel: 'script' | 'story') => void
-}) {
+}
+
+// 两个入口共用一次项目预填。已建方案（包括旧稿）只读自己的要求。
+export function ShootingPreparation(props: PreparationProps) {
+  const t = useUiText()
+  const projectId = !props.initial && props.chapter.structured_script?.identity_basis?.status === 'confirmed'
+    ? props.chapter.project_id : undefined
+  const [project, setProject] = useState<ProjectRead>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!projectId) return
+    const request = StudioProjectsService.getProjectApiV1StudioProjectsProjectIdGet({ projectId })
+    void request.then(({ data }) => {
+      if (!data) throw new Error(t('读取项目失败'))
+      if (!request.isCancelled) setProject(data)
+    }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
+    return () => request.cancel()
+  }, [projectId, t])
+  if (projectId && !project) return <Modal open title={t('拍摄准备')} onCancel={props.close} footer={null}>
+    {error ? <Alert type="error" message={error} /> : t('加载中…')}
+  </Modal>
+  return <PreparationEditor {...props} project={project} />
+}
+
+function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
   const { plan, busy, changed, adopt, addObject, editor, shootingOrder, setShootingOrder } =
-    usePlanName(chapter.id, initial?.basis_version ?? chapter.basis_version, initial, script?.scenes)
+    usePlanName(chapter.id, initial?.basis_version ?? chapter.basis_version, initial, script?.scenes, project)
   const [editingDirection, setEditingDirection] = useState(false)
   const leave = (next: () => void) => {
     if (busy || ((changed || editingDirection) && !window.confirm(t('方案尚未保存，放弃修改？')))) return

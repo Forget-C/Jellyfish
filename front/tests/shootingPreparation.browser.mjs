@@ -91,10 +91,24 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   const button = (tab, name) => tab.getByRole('button', { name, exact: true })
   const field = tab => tab.getByRole('textbox', { name: '方案名称' })
   const saved = tab => tab.getByText('方案已保存', { exact: true }).waitFor()
+  const project = path.split('/chapters/')[0] + '/projects/canvas-project'
+  const defaults = { unify_style: true, visual_style: '动漫', style: '水墨画', default_video_ratio: '9:16',
+    creative_direction: '克制', sound_requirements: '雨声' }
+  await send(project, defaults, 'PATCH')
+  const value = (tab, name) => tab.getByRole('textbox', { name, exact: true })
+  const check = async (tab, direction, sound, art, style) => {
+    for (const [name, expected] of Object.entries({ 共同方向: direction, 声音要求: sound, 美术要求: art,
+      视觉风格: style, 画幅比例: '9:16' })) {
+      assert.equal(await value(tab, name).inputValue({ timeout: 4000 }), expected)
+    }
+  }
   await page.goto(listUrl)
   await button(page, '新建拍摄方案').click()
   const initial = await field(page).inputValue({ timeout: 4000 })
   assert.deepEqual(await send(plans), [])
+  await check(page, '克制', '雨声', '', '动漫')
+  await send(project, { unify_style: false, creative_direction: '明快' }, 'PATCH')
+  await check(page, '克制', '雨声', '', '动漫')
   let created
   await page.route('**/shooting-plans/*', async route => {
     if (route.request().method() !== 'PUT') return route.continue()
@@ -103,6 +117,12 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     assert.ok(response.ok(), await response.text())
     await route.abort()
   })
+  await value(page, '声音要求').fill('')
+  await saved(page)
+  assert.equal((await send(plans + '/' + (await send(plans))[0].id)).requirements.sound_requirements, '')
+  await page.unroute('**/shooting-plans/*')
+  await value(page, '共同方向').fill('慢速')
+  await value(page, '美术要求').fill('留白')
   await field(page).fill('夜色版')
   await saved(page)
   const first = (await send(plans))[0]
@@ -111,18 +131,20 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   assert.deepEqual((await send(detail)).structured_script, before.structured_script)
   assert.equal((await send(detail, created.postDataJSON(), 'PUT')).id, first.id)
   assert.equal((await send(plans)).length, 1)
-  await page.unroute('**/shooting-plans/*')
   await button(page, '返回画布列表').click()
   await button(page, '新建拍摄方案').click()
+  await check(page, '明快', '雨声', '', '')
   await button(page, '保存方案').click()
   await saved(page)
   assert.deepEqual((await send(plans)).map(p => p.name).sort(), [initial, '夜色版'].sort())
   await field(page).fill('夜色版')
   await saved(page)
+  await send(project, { creative_direction: '新方向' }, 'PATCH')
   const fresh = await device({ viewport: { width: 375, height: 812 } })
   await fresh.goto(listUrl)
   await button(fresh, '夜色版').nth(1).click()
   await fresh.getByRole('dialog', { name: '拍摄准备' }).getByText('灯灭。').waitFor()
+  await check(fresh, '慢速', '', '留白', '动漫')
   await field(fresh).fill('另一套')
   await saved(fresh)
   assert.deepEqual((await send(plans)).map(p => p.name).sort(), ['另一套', '夜色版'].sort())
@@ -140,7 +162,12 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   await button(fresh, '返回画布列表').click()
   const savedList = await send(plans)
   await page.goto(listUrl)
+  await button(page, '夜色版').click()
+  await check(page, '明快', '雨声', '', '')
+  await button(page, '返回画布列表').click()
   await button(page, '另一套').click()
+  await check(page, '慢速', '', '留白', '动漫')
+  assert.equal((await send(project)).creative_direction, '新方向')
   const order = [8, 1, 5, 3]
   await page.getByText('8 → 1 → 5 → 3', { exact: true }).waitFor({ timeout: 4000 })
   await page.getByText('灯亮 7', { exact: true }).click()
@@ -196,6 +223,10 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   const final = await send(active)
   assert.deepEqual(final.direction, { statement, decisions: { [item]: local } })
   assert.deepEqual(final.structured_script, before.structured_script)
+  assert.deepEqual(final.requirements, current.requirements)
+  const stale = { name: final.name, revision: final.revision - 1, basis_version: final.basis_version,
+    requirements: { ...final.requirements, sound_requirements: '旧窗口的雨声' } }
+  assert.equal((await page.request.put(active, { data: stale })).status(), 409)
   assert.deepEqual((await send(path)).structured_script, before.structured_script)
   assert.deepEqual(await send(otherUrl), otherPlan)
   for (const decisions of [{ missing: local }, { [item]: '  ' }]) {
@@ -211,7 +242,8 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   assert.equal((await page.request.get(wrong + '/' + first.id)).status(), 404)
   assert.equal((await page.request.put(wrong + '/' + first.id, { data: created.postDataJSON() })).status(), 409)
   assert.deepEqual(await send(wrong), [])
-  for (const invalid of [{ name: '   ' }, { structured_script: before.structured_script }]) {
+  for (const invalid of [{ name: '   ' }, { structured_script: before.structured_script },
+    { requirements: { video_ratio: 'x'.repeat(17) } }, { requirements: { project_id: 'wrong' } }]) {
     assert.equal((await page.request.put(plans + '/' + crypto.randomUUID(),
       { data: { ...created.postDataJSON(), ...invalid } })).status(), 422)
   }

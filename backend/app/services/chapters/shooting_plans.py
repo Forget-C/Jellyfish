@@ -1,4 +1,4 @@
-"""保存方案名称、拍摄顺序和导演决定，沿用首次建立时的正式剧本和身份清单。"""
+"""保存方案名称、要求、拍摄顺序和导演决定，沿用首次建立时的正式剧本和身份清单。"""
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,9 +53,10 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
         if not body.add_object and direction is None and body.revision == 0 and plan.initial_name == body.name:
             return plan
         same_order = body.shooting_order is None or body.shooting_order == plan.shooting_order
+        same_requirements = body.requirements is None or body.requirements.model_dump() == plan.requirements
         same_direction = direction is None or direction == plan.direction
-        if (not body.add_object and body.revision + 1 == plan.revision and body.name == plan.name
-                and same_order and same_direction):
+        same_content = body.name == plan.name and same_order and same_direction and same_requirements
+        if not body.add_object and body.revision + 1 == plan.revision and same_content:
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
@@ -83,6 +84,8 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
         plan.direction = direction
     if not body.revision:
         db.add(plan)
+    if body.requirements is not None:
+        plan.requirements = body.requirements.model_dump()
     if body.shooting_order is not None:
         plan.selected_scenes = body.shooting_order
     await db.flush()

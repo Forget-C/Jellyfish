@@ -4,7 +4,12 @@
 /* eslint-disable */
 import type { ManualObject } from './ManualObject';
 import type { PlanDirection } from './PlanDirection';
+import type { PlanRequirements } from './PlanRequirements';
 export type PlanSave = {
+    /**
+     * 整体替换本方案要求，省略或 null 保留原值
+     */
+    requirements?: (PlanRequirements | null);
     add_object?: (ManualObject | null);
     /**
      * 明确采用时提交完整决定，省略保留原值

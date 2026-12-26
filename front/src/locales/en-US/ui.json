@@ -5852,6 +5852,8 @@
   "视觉承接已变化，请重新核对": "Visual continuity changed. Review again.",
   "视觉承接影响": "Visual continuity impact",
   "视觉特征": "Visual features",
+  "画幅比例": "Aspect ratio",
+  "读取项目失败": "Could not load project",
   "视觉风格": "Visual style",
   "视角": "View",
   "视角默认": "Default for view",

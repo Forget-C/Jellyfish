@@ -4,6 +4,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.studio.production_objects import ManualObject, ProductionObject
+from app.schemas.studio.projects import ProjectRequirements
 from app.schemas.structured_script import AdoptedScript
 
 
@@ -14,8 +15,16 @@ class PlanDirection(BaseModel):
     decisions: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict)
 
 
+class PlanRequirements(ProjectRequirements):
+    """本方案实际保留的整套要求，留空的字段不回退到项目设置。"""
+    model_config = ConfigDict(extra="forbid")
+    visual_style: str = ""
+    video_ratio: str = Field(default="", max_length=16)
+
+
 class PlanSave(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    requirements: PlanRequirements | None = Field(None, description="整体替换本方案要求，省略或 null 保留原值")
     add_object: ManualObject | None = None
     direction: PlanDirection | None = Field(default=None, description="明确采用时提交完整决定，省略保留原值")
     name: str = Field(min_length=1, max_length=128)
@@ -32,6 +41,7 @@ class PlanSummary(BaseModel):
 
 
 class PlanRead(PlanSummary):
+    requirements: PlanRequirements | None
     chapter_id: str
     basis_version: str
     structured_script: AdoptedScript
