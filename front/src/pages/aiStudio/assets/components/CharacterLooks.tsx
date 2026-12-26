@@ -496,6 +496,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
                 }}>{t('局部修改')}</Button>
                 {batch && <Button onClick={() => setRecordId(batch.task_id)}>{t('本图生成记录')}</Button>}
                 {image.source === 'derived' && <Tag>{t('衍生')}</Tag>}
+                {image.source === 'profile' && <Tag>{t('档案照 #{{id}}', { id: image.actual_actor?.profile_image_id })}</Tag>}
                 {image.source === 'upload' && <Tag>{t('上传')}</Tag>}
                 {image.is_primary ? <Tag>{t('主图')}</Tag> :
                   <Button disabled={saving || selectionDisabled} onClick={() => changeImage(image.id, 'primary')}>

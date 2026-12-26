@@ -1,4 +1,11 @@
 {
+  "默认演员已变化，请重新核对": "Casting changed. Review it again.",
+  "档案照已变化，请重新核对": "The profile photo changed. Review it again.",
+  "已保存定妆照": "Look saved",
+  "档案照 #{{id}}": "Profile photo #{{id}}",
+  "用档案照 #{{id}} 建套": "Use photo #{{id}} for a new look",
+  "确认建套": "Create look",
+  "档案照建套": "Create look from profile photo",
   "从演员选角": "Cast from actors",
   "选用项目演员或从资产库导入": "Choose a project actor or import from the library",
   "选择演员": "Choose an actor",
