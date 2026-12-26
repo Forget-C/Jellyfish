@@ -47,21 +47,23 @@ export function DeriveLookForm({ projectId, characterName, source, value, onChan
       return <div key={image.id} className="flex flex-wrap items-center gap-2">
         <Image width={72} src={buildFileDownloadUrl(image.file_id)} alt={label} />
         <Checkbox disabled={disabled} checked={!!choice} onChange={() => onChange({ ...value, images: choice
-          ? images.filter(item => item !== choice) : [...images, { image_id: image.id, file_id: image.file_id }] })}>
+          ? images.filter(item => item !== choice) : [...images, { image_id: image.id, file_id: image.file_id, actor_id: image.actual_actor?.id }] })}>
           {label}
         </Checkbox>
         {image.is_primary && <Tag>{t('主图')}</Tag>}
         {image.is_view_default && <Tag>{t('视角默认')}</Tag>}
-        {image.actual_actor && <Checkbox disabled={disabled || !choice} checked={!!choice?.actor_id}
-          onChange={event => onChange({ ...value, images: images.map(item => item !== choice ? item : {
-            ...item, actor_id: event.target.checked ? image.actual_actor?.id : undefined,
-          }) })}>{t('实际演员 · {{name}}', { name: image.actual_actor.name })} · {image.actual_actor.id}</Checkbox>}
+        <Tag>{image.actual_actor ? t('实际演员 · {{name}}', { name: image.actual_actor.name }) : t('实际演员未记录')}</Tag>
       </div>
     })}
-    {notes.map(([field, label]) => source[field] && <Checkbox key={field} disabled={disabled}
-      checked={!!value[field]} onChange={event => onChange({ ...value, [field]: event.target.checked ? source[field] : undefined })}>
-      {t(label)} · {source[field]}
-    </Checkbox>)}
+    {notes.map(([field, label]) => <div key={field}>
+      <Checkbox disabled={disabled} checked={typeof value[field] === 'string'}
+        onChange={event => onChange({ ...value, [field]: event.target.checked ? source[field] ?? '' : undefined })}>
+        {t(label)}{source[field] && source[field] !== value[field] && <> · {source[field]}</>}
+      </Checkbox>
+      {typeof value[field] === 'string' && <Input.TextArea aria-label={t(label)} disabled={disabled} maxLength={16000}
+        autoSize={{ minRows: 2, maxRows: 6 }} value={value[field] ?? ''}
+        onChange={event => onChange({ ...value, [field]: event.target.value })} />}
+    </div>)}
     {groups?.map((group, index) => <div key={index} className="flex flex-wrap items-center gap-2">
       <Checkbox disabled={disabled} checked={references.includes(group[0])}
         onChange={event => onChange({ ...value, references: event.target.checked

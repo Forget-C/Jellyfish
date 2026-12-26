@@ -255,7 +255,8 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       return false
     } finally { setSaving(false) }
   }
-  const saveDerivation = async () => {
+  const saveDerivation = async (reviewed = false) => {
+    if (conflict && !reviewed) return false
     if (!selected || !derivation || saving || !canDerive) return false
     setSaving(true)
     setError('')
@@ -273,6 +274,30 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       leave(data.id)
       return true
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        try {
+          const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId })
+          const latest = data?.find(row => row.id === selected.id)
+          if (latest) {
+            // 只保留仍与原件及人选一致的选择，按新回执重新绑定参考复选框。
+            const { tasks: _tasks, derived_from: _origin, ...expected_source } = latest
+            const images = derivation.images.filter(choice => latest.images.some(image =>
+              image.id === choice.image_id && image.file_id === choice.file_id && image.actual_actor?.id === choice.actor_id))
+            const references = (derivation.references ?? []).flatMap(ref =>
+              latest.references?.find(item => JSON.stringify(item) === JSON.stringify(ref)) ?? [])
+            setPending(undefined)
+            setConflict(latest)
+            setDerivation({ ...derivation, images, references, expected_source })
+            if (images.length !== derivation.images.length || references.length !== (derivation.references?.length ?? 0)) {
+              setError(t('已取消失效的图片或参考，请核对剩余选择。'))
+              return false
+            }
+          }
+        } catch (refreshError) {
+          setError(apiErrorMessage(refreshError))
+          return false
+        }
+      }
       setError(t(apiErrorMessage(e)))
       return false
     } finally { setSaving(false) }
@@ -391,7 +416,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       }}
       footer={derivation ? <Space wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消衍生')}</Button>
-        <Button type="primary" loading={saving} disabled={!canDerive} onClick={saveDerivation}>{t('保存新套')}</Button>
+        <Button type="primary" loading={saving} disabled={!canDerive} onClick={() => void saveDerivation(true)}>{t(conflict ? '核对后保存' : '保存新套')}</Button>
       </Space> : borrow ? <Space wrap>
         <Button autoInsertSpace={false} disabled={saving} onClick={() => requestLeave()}>{t('取消')}</Button>
         <Button type="primary" loading={saving} disabled={selectionDisabled || !dirty || !borrow.choice || !borrow.purpose.trim()}
@@ -413,7 +438,8 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
         })}>{t('编辑定妆照')}</Button>}
         {!!selected?.images.length && <Button disabled={saving || selectionDisabled} onClick={() => {
           setError('')
-          setDerivation({ request_id: crypto.randomUUID(), name: '', images: [] })
+          const { tasks: _tasks, derived_from: _origin, ...expected_source } = selected
+          setDerivation({ request_id: crypto.randomUUID(), name: '', images: [], expected_source })
         }}>{t('衍生新套')}</Button>}
         {projectId && <Button disabled={saving || selectionDisabled} onClick={() => {
           setError('')
@@ -444,7 +470,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
             disabled={saving} onClick={() => requestLeave(look.id)}>{look.name}</Button>)}
         </div>
       )}
-      {conflict && <Alert type="warning" message={t('定妆照已变化，请核对后重试。')} description={<div className="break-all">
+      {conflict && draft && <Alert type="warning" message={t('定妆照已变化，请核对后重试。')} description={<div className="break-all">
         <div>{t('套名')} · {conflict.name}</div>
         {notes.map(([key, title]) => <div key={key}>{t(title)} · {conflict[key] || '—'}</div>)}
         <LookReferences projectId={projectId} value={conflict.references} />
@@ -453,7 +479,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
       {open && projectId && !editor &&
         <BorrowedImages key={characterId} characterId={characterId} disabled={saving || selectionDisabled} setSaving={setSaving}
           onEdit={value => { setError(''); setBorrow(value) }} />}
-      {derivation && selected ? <DeriveLookForm projectId={projectId} characterName={characterName} source={selected} value={derivation} onChange={setDerivation} disabled={saving} />
+      {derivation && selected ? <DeriveLookForm projectId={projectId} characterName={characterName} source={conflict ?? selected} value={derivation} onChange={setDerivation} disabled={saving} />
         : borrow && projectId ? <BorrowPicker projectId={projectId} characterId={characterId}
         draft={borrow} onChange={setBorrow} disabled={saving} /> : preparation ? <label>{t('新套名称')}<Input autoFocus disabled={saving} maxLength={255}
         value={preparation.name} onChange={e => setPreparation({ ...preparation, name: e.target.value })} /></label>

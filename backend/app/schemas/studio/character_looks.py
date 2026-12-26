@@ -145,13 +145,6 @@ class DeriveImage(BaseModel):
     actor_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
-class DeriveLook(LookNotes, PrepareLook):
-    """按确认顺序衍生独立成员。"""
-
-    target_character_id: str | None = Field(default=None, min_length=1, max_length=64)
-    images: list[DeriveImage] = Field(min_length=1)
-
-
 class PreferredLookChoice(BaseModel):
     """显式提交看到的原常用造型，传空取消。"""
 
@@ -168,6 +161,14 @@ class LookRemoval(LookNotes):
     name: str
     preferred: bool = False
     images: list[LookImageRead]
+
+
+class DeriveLook(LookNotes, PrepareLook):
+    """按确认顺序衍生独立成员。提供原套快照时允许编辑新套说明。"""
+
+    target_character_id: str | None = Field(default=None, min_length=1, max_length=64)
+    images: list[DeriveImage] = Field(min_length=1)
+    expected_source: LookRemoval | None = None
 
 
 class CharacterLookRead(LookRemoval):
