@@ -20,9 +20,10 @@ def chapter_entry(task):
     """正式章与工作稿的剧本请求也共用执行保护，专业分流仍由各自输入决定。"""
     snapshot = task.input_snapshot
     return (task.kind == "chapter_analysis" and task.target_type in {"chapter_analysis", "chapter_draft_analysis"}
-            and (snapshot.get("agent_request", {}).get("scope", "first") in ("first", "selection", "update", "classification", "identity_reading", "references", "story_facts", "outline", "script")
-                 or (task.target_type == "chapter_analysis" and snapshot.get("agent_request", {}).get("scope") == "full"
-                     and len(snapshot.get("agent_input", {}).get("identities", ())) >= 2)))
+            and snapshot.get("agent_request", {}).get("scope", "first") in (
+                "first", "full", "selection", "update", "classification", "identity_reading",
+                "references", "story_facts", "outline", "script",
+            ))
 
 
 async def verify_draft_access(db, task, *, lock=False):
