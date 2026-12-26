@@ -16,11 +16,11 @@ from .source_reviews import review_key
 
 
 def chapter_entry(task):
-    """本批覆盖正式章首次跨身份关系查证，批量和专项各自推进。"""
+    """本批覆盖正式章首次及整章重做的跨身份关系查证，批量和专项各自推进。"""
     snapshot = task.input_snapshot
     return (task.kind == "chapter_analysis" and task.target_type == "chapter_analysis"
             and "chapter_batch" not in snapshot and len(snapshot.get("agent_input", {}).get("identities", ())) >= 2
-            and snapshot.get("agent_request", {}).get("scope", "first") == "first")
+            and snapshot.get("agent_request", {}).get("scope", "first") in ("first", "full"))
 
 
 def _basis(task):
