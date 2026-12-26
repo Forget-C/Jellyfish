@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import replace
+import json
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -10,7 +11,7 @@ from sqlalchemy import select
 
 from app.agent_execution import (
     BasisCheck, CallDecision, ExecutionContext, ExecutionControl, ExecutionFeedback, ExecutionPolicy,
-    ExecutionRules, ModelCheck, admit,
+    ExecutionRules, ModelCheck, NecessaryStep, admit,
 )
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_execution import ModelExecutionBasis
@@ -138,7 +139,11 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                 estimate = None
                 if 'messages' in body:
                     messages = convert_to_messages(body['messages'])
-                    estimate = ('chat_messages', model_input_tokens(messages, None, body.get('tools', [])))
+                    size = model_input_tokens(messages, None, body.get('tools', []))
+                    if schema := body.get('response_format'):
+                        # 与消息保持每两个字符一单位的估算，结构声明也占用模型上下文。
+                        size += (len(json.dumps(schema, ensure_ascii=False, separators=(',', ':'))) + 1) // 2
+                    estimate = ('chat_messages', size)
                 if compact:
                     return await compact(reader, session, row, body, estimate, basis)
                 state, root = await load_reply(reader, session, row)
@@ -148,7 +153,9 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                 try:
                     state, ref = reserve_request(state, decision, body, reply_caps, owner,
                                                  session.chat_execution['owner'], input_estimate=estimate,
-                                                 reserve=reply_reservation(state, basis, draft=draft))
+                                                 reserve=reply_reservation(state, basis, nested=nested, draft=draft))
+                    if not nested:
+                        state['reply_request'] = ref.call_id
                     if draft:
                         draft.register(state['requests'][ref.call_id])
                 except ProviderDataError as error:
@@ -232,12 +239,32 @@ async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inferenc
     save_reply(row, root, progress)
 
 
-def reply_reservation(state, model, *, draft=None):
+def _delivery_plan(state, ledger, work, nested):
+    """推理工具还需内部请求和主答。独立受理或可直接保存的证据不强求额外答复。"""
+    if work.tool_value != 'inference' and work.ref.kind != 'model':
+        return ledger, work
+    minimum = {'requests': 1}
+    if nested:
+        # 本批工具共用一次主答。沿用触发本批的主请求估算，真正交付时按最终报文重算。
+        outer = state['requests'].get(state.get('reply_request'))
+        if not outer or outer.get('finish_reason') != 'tool_calls':
+            raise ProviderDataError('missing_reply_request')
+        minimum.update(input=outer['input'], output=outer['output'])
+    delivery = NecessaryStep(minimum, kind='review')
+    budget = replace(ledger.budget, plan={'reply': delivery})
+    if work.ref.kind == 'model' and not nested:
+        work = replace(work, step='reply')
+    return replace(ledger, budget=budget), work
+
+
+def reply_reservation(state, model, *, nested=None, draft=None):
     """在当前会话锁内使用已复核的模型与引用。一次申请只提交公共裁决返回的账本。"""
     basis = BasisCheck(version_current=True, references_current=True,
                        model=ModelCheck(state['model']['model_id'], model.model_id, enabled=True))
 
     def reserve(admission, ledger, facts, work):
+        if admission.context.carrier == 'turn':
+            ledger, work = _delivery_plan(state, ledger, work, nested)
         rules = ExecutionRules(admission, ledger)
         context = admission.context
         result = None
