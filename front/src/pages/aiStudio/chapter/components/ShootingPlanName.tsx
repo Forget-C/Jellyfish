@@ -159,11 +159,12 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
     key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
     adopt: (direction: PlanDirection, taskId?: string) => save({ direction, taskId }), shootingOrder, setShootingOrder,
-    async startDirection(target: string, requestId: string, redo: boolean, options?: { artPlace?: string; camera?: boolean }) {
+    async startDirection(target: string, requestId: string, redo: boolean, options?: { artPlace?: string; camera?: boolean; suggestion?: string }) {
       if (!writable || (!plan && !await save())) return
       const revision = plan?.revision ?? 1
       const { data } = await StudioChaptersService.generatePlanDirection({
-        chapterId, planId, requestBody: { edit_token: editToken, target, revision, redo, request_id: requestId, art_place: options?.artPlace, camera: options?.camera },
+        chapterId, planId, requestBody: { edit_token: editToken, target, revision, redo, request_id: requestId,
+          art_place: options?.artPlace, camera: options?.camera, suggestion: options?.suggestion },
       })
       return data && { taskId: data.task_id, revision }
     },

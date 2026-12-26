@@ -1,3 +1,4 @@
+import { usePlanSuggestion } from './usePlanSuggestion'
 import type { DirectionEntry, DirectionInput, Sharing } from './planDraft'
 import { Button, Checkbox, Input, Space } from 'antd'
 import { useRef, useState } from 'react'
@@ -7,8 +8,9 @@ import { FilmService, type PlanDirection, type PlanRead } from '../../../../serv
 import { useUiText } from '../../../../uiText'
 
 /** 草稿与方案自动保存隔离，一次只采用一个范围的决定。 */
-export function ShootingDirection({ scenes, order, value, busy, editing, edit, restored, remember, recoverable, adopt, start, revision, changed, pending }: {
-  start: (target: string, requestId: string, redo: boolean) => Promise<{ taskId: string; revision: number } | null | undefined>
+export function ShootingDirection({ draftKey, scenes, order, value, busy, editing, edit, restored, remember, recoverable, adopt, start, revision, changed, pending }: {
+  draftKey: string | null
+  start: (target: string, requestId: string, redo: boolean, options?: { suggestion?: string }) => Promise<{ taskId: string; revision: number } | null | undefined>
   revision?: number
   changed: boolean
   pending?: Set<string> | null
@@ -79,13 +81,19 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
   }
   const blocked = scenes.some(scene => order.includes(scene.id) && scene.items.some(item =>
     (!target || target === scene.id || target === item.id) && pending?.has(item.id)))
+  const affected = scenes.filter(scene => order.includes(scene.id) &&
+    (!target || target === scene.id || scene.items.some(item => item.id === target)))
+    .flatMap(scene => [scene.id, ...scene.items.filter(item => !target || target === scene.id || item.id === target).map(item => item.id)])
+  const relevant = [statement, ...affected.map(original)].filter(Boolean)
+  const advice = usePlanSuggestion(draftKey, target, relevant, busy || running, () => setRequestId(crypto.randomUUID()))
   const stale = candidate !== undefined && (candidate.revision !== revision || changed)
   const generate = async () => {
     setRunning(true)
     setNotice('')
     try {
-      const job = await start(target, requestId, !!original(target))
+      const job = await start(target, requestId, !!original(target), { suggestion: advice.text })
       if (!job) throw new Error(t('启动导演任务失败'))
+      advice.remember()
       for (;;) {
         const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: job.taskId })
         if (!data) throw new Error(t('读取任务失败'))
@@ -155,6 +163,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
         persist()
         if (!running) {
           setCandidate(undefined)
+          advice.reset()
           edit(false)
         }
       }
@@ -237,6 +246,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
         : !candidate && !common && !extra.length && sharing.reason === undefined && draft === original(target) && <>
           <p>{original(target) ? t('仅重做所选决定，选择并保存后替换。') : target ? t('只补所选位置的局部决定。') : t('为方案拍摄范围内的全部场次生成完整阐述。')}
             {t('沿用方案要求和相关决定，查阅所选正式剧本。最多两次文本模型请求，费用未知。首次授权会保存方案。')}</p>
+          {advice.field}
           <Button disabled={busy || changed || !order.length} loading={running} onClick={() => void generate()}>
             {original(target) ? t('授权重做所选决定') : t('授权生成导演决定')}
           </Button>
@@ -264,6 +274,7 @@ export function ShootingDirection({ scenes, order, value, busy, editing, edit, r
           if (entries.length && !window.confirm(t('放弃未采用的导演决定并清除本机暂存？'))) return
           choose('', [])
           setFilter('')
+          advice.reset()
           edit(false)
         }}>{t('取消编辑')}</Button>
         <Button type="primary" disabled={busy || stale || !draft.trim() || !modified || !!invalid ||

@@ -16,6 +16,7 @@ class DirectionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     camera: bool = Field(False, description="为指定场次单独生成摄影方向")
     art_place: str | None = Field(None, max_length=64, description='美术任务传项目场所编号或空串表示仅用文字，与摄影互斥')
+    suggestion: str = Field(default='', max_length=2000, description='只指导本次所选专业和位置的判断')
     edit_token: UUID
     redo: bool = False
     request_id: UUID
@@ -86,9 +87,10 @@ def direction_scope(plan, target, redo=False, *, art=False, camera=False):
                           script_requirements=script.get('requirements') or '', statement=statement, decisions=related)
 
 
-async def requested_scope(db, project_id, plan, target, redo, art_place, camera=False):
+async def requested_scope(db, project_id, plan, target, redo, art_place, suggestion, camera):
     """美术与摄影仅查本场制作安排。摄影引用已采用的美术决定，不额外读取项目场所。"""
     scope = direction_scope(plan, target, redo, art=art_place is not None, camera=camera)
+    scope.suggestion = suggestion
     if art_place is None and not camera:
         return scope
     place = await project_place(db, project_id, art_place) if art_place else None
@@ -135,7 +137,7 @@ async def submit_direction(db, chapter, plan_id, body):
     require_editor(db, plan, body.edit_token)
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
-    scope = await requested_scope(db, chapter.project_id, plan, body.target, body.redo, body.art_place, body.camera)
+    scope = await requested_scope(db, chapter.project_id, plan, body.target, body.redo, body.art_place, body.suggestion, body.camera)
     metadata = dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision)
     if body.art_place:
         metadata.update(place_id=body.art_place, place_version=place_version(scope.art['place']))
@@ -175,7 +177,7 @@ async def check_choice(db, chapter, plan, task_id, direction):
     result = task.result or {}
     target = scope.target
     art_place = (scope.art['place'] or {}).get('id', '') if scope.art else None
-    actual = await requested_scope(db, chapter.project_id, plan, target, scope.redo, art_place, bool(scope.camera))
+    actual = await requested_scope(db, chapter.project_id, plan, target, scope.redo, art_place, scope.suggestion, bool(scope.camera))
     if (meta['chapter_id'] != chapter.id or result.get('status') != 'candidate'
             or result.get('target') != target or scope != actual):
         raise HTTPException(409, '决定依据已变化，仅可比较')

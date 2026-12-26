@@ -895,6 +895,7 @@
   "复制当前文字": "Copy current text",
   "生成时会提交创意、当前原文和本次建议": "Generation sends your idea, current text and suggestion.",
   "创建后会清除本机创意、建议和候选稿。只有写入章节原文的文字会保存为正文。": "Creating clears local ideas, suggestions and candidates. Only the chapter text is saved as source text.",
+  "复用上次建议": "Reuse last suggestion",
   "本次生成建议": "Suggestion for this draft",
   "选填，仅指导本次生成": "Optional, for this generation only",
   "第 {{round}} 轮": "Round {{round}}",

@@ -151,6 +151,8 @@ class ControlledModel:
             excerpt = '不属于该稿' if mode == 'wrong-excerpt' else item['text']
             if status != 'candidate':
                 text = '表达要求冲突' if status == 'blocked' else '沿用既有要求'
+            if status == 'blocked' and '提前露灯' in scope.get('suggestion', ''):
+                text = '提前露灯与第八场先听开关声、避免提前露灯的决定冲突'
             candidate = dict(target=scope['target'], excerpt=excerpt, text=text, status=status)
             if mode == 'hold-direction':
                 deadline = monotonic() + 20

@@ -184,14 +184,14 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
           </div>
         }))}
     </ShootingScope>}
-    {ready && script && <ShootingDirection scenes={script.scenes} order={shootingOrder} value={plan?.direction}
+    {ready && script && <ShootingDirection draftKey={key && key + 'direction-suggestions'} scenes={script.scenes} order={shootingOrder} value={plan?.direction}
       start={startDirection} revision={plan?.revision} changed={changed} pending={waits}
       restored={direction.restored} recoverable={!!plan && !direction.failed}
       remember={input => { setDirectionInput(input); direction.persist(input) }}
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
-    {ready && script && <ShootingArt projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
+    {ready && script && <ShootingArt draftKey={key && key + 'art-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setArtRisk} />}
-    {ready && script && <ShootingArt camera projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
+    {ready && script && <ShootingArt camera draftKey={key && key + 'camera-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setCameraRisk} />}
     {ready && script && <ShootingObjects draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
       chapterId={chapter.id} basisVersion={chapter.basis_version}

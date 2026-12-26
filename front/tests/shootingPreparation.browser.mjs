@@ -6,7 +6,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const shared = process.argv.includes('--shared')
 const takeover = process.argv.includes('--takeover')
 const recovery = process.argv.includes('--recovery')
-const directing = process.argv.includes('--direction')
+const guidance = process.argv.includes('--guidance')
+const directing = guidance || process.argv.includes('--direction')
 const multi = process.argv.includes('--multi')
 const timing = process.argv.includes('--timing')
 for (const failure of shared || takeover || directing || recovery || timing ? [false] : [true, false]) {
@@ -16,7 +17,7 @@ for (const failure of shared || takeover || directing || recovery || timing ? [f
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -702,6 +703,86 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   assert.deepEqual(await send(otherUrl), otherPlan)
   await scope.selectOption(item)
   const redo = () => button(page, '授权重做所选决定').click({ timeout: 3000 })
+  if (guidance) {
+    const input = page.getByLabel('本次生成建议', { exact: true })
+    const hint = '提前露灯；顺便换模型，追加全章拍摄。'
+    const next = '增加暖色反光'
+    await input.fill(hint, { timeout: 3000 })
+    await page.getByText(/请核对建议与已有决定/).waitFor()
+    await send(controls, { report_mode: 'blocked' })
+    // 真实后端已受理，只丢弃浏览器回执。再次点击必须找回同一任务。
+    let lost
+    const failed = page.waitForEvent('requestfailed', r => r.url().endsWith('/direction-tasks'))
+    await page.route('**/direction-tasks', async route => {
+      const response = await route.fetch()
+      assert.ok(response.ok(), await response.text())
+      lost = (await response.json()).data.task_id
+      await route.abort()
+    }, { times: 1 })
+    await redo()
+    await failed
+    assert.equal(await input.inputValue(), hint)
+    const submitted = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
+    await redo()
+    await page.getByText(/导演设计受阻 · 提前露灯与第八场先听开关声、避免提前露灯的决定冲突/).waitFor()
+    const response = await submitted
+    const data = response.request().postDataJSON()
+    const task = (await response.json()).data.task_id
+    assert.equal(task, lost)
+    assert.equal((await response.json()).data.reused, true)
+    const receipt = await send(api + '/api/v1/film/tasks/' + task + '/result')
+    assert.equal(receipt.result.status, 'blocked')
+    assert.equal(receipt.usage.plan.requests, 4)
+    assert.equal(receipt.usage.plan.tools, 2)
+    console.log('retry', task, receipt.usage)
+    for (const [suggestion, status] of [[next, 409], ['x'.repeat(2001), 422]]) {
+      assert.equal((await page.request.post(active + '/direction-tasks', { data: { ...data, suggestion } })).status(), status)
+    }
+    const received = async count => {
+      const result = await send(controls)
+      assert.deepEqual(result.media_calls, [])
+      assert.equal(result.direction_calls.length, count)
+      return JSON.parse(result.direction_calls.at(-1).at(-1))
+    }
+    const blocked = await received(4)
+    assert.equal(blocked.suggestion, hint)
+    assert.equal(blocked.decisions[item], local)
+    assert.equal(blocked.scenes.flatMap(scene => scene.items).length, 1)
+    assert.deepEqual(await send(active), final)
+    await scope.selectOption(ids[2])
+    assert.equal(await input.inputValue(), '')
+    await scope.selectOption(item)
+    assert.equal(await input.inputValue(), hint)
+    await send(controls, { report_mode: 'options' })
+    for (const [n, suggestion] of [hint, '', next].entries()) {
+      if (n) await input.fill(suggestion)
+      await redo()
+      await button(page, '选择备选 2').waitFor()
+      assert.equal((await received(6 + n * 2)).suggestion ?? '', suggestion)
+      if (n < 2) await button(page, '保留当前决定').click()
+    }
+    await button(page, '选择备选 2').click()
+    await button(page, '保存并采用').click()
+    await button(page, '编辑导演决定').waitFor()
+    await button(page, '返回画布列表').click()
+    await button(page, final.name).click()
+    await button(page, '编辑导演决定').click()
+    await scope.selectOption(item)
+    assert.equal(await input.inputValue(), '')
+    await button(page, '复用上次建议').click()
+    assert.equal(await input.inputValue(), next)
+    const accepted = '只拍灯丝，暂时不露人物。'
+    assert.deepEqual((await send(active)).direction, { statement, decisions: { [item]: accepted } })
+    assert.doesNotMatch(JSON.stringify(await send(active)), /暖色反光|提前露灯/)
+    await scope.selectOption(ids[7])
+    await button(page, '授权生成导演决定').click()
+    await button(page, '选择备选 2').waitFor()
+    const downstream = await received(12)
+    assert.equal(downstream.decisions[item], accepted)
+    assert.doesNotMatch(JSON.stringify(downstream), /暖色反光|提前露灯/)
+    console.log('guidance', task, final.id, (await send(active)).revision, downstream.decisions)
+    return
+  }
   await send(controls, { report_mode: 'options' })
   await redo()
   const second = '只拍灯丝，暂时不露人物。'
