@@ -17,7 +17,7 @@ def mysql(request):
 
 
 def submit(point, mysql):
-    rounds = [(call('submit_events', request='initial', body=candidate()), 'tool_calls')]
+    rounds = [(call('submit_events', request='initial', body=candidate(), final=False), 'tool_calls')]
     return analyze(inputs(True), {'done': True}, merge_owner=True, rounds=rounds, verify_scope=True, interrupt=point, mysql=mysql,
                    final_reply=lambda _: json.dumps({'done': True}))
 

@@ -23,7 +23,7 @@ def test_out_of_order():
     def delay(_):
         arrived.set()
         assert release.wait(30)
-        return call("submit_events", request="initial", body=candidate())
+        return call("submit_events", request="initial", body=candidate(), final=False)
 
     replies = iter([(delay, "tool_calls"), (None, "unknown"), ('{"done":true}', "stop")])
     with workload(replies, provider_handler=measured, mysql=True, shared_chapters=True) as (client, _, receipts, launch):
