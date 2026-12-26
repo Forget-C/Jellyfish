@@ -15,6 +15,13 @@ function settingsValues(project: ProjectRead): ProjectUpdate {
     name: project.name,
     description: project.description ?? '',
     visual_style: project.visual_style ?? '现实',
+    creative_direction: project.creative_direction ?? '',
+    directing_requirements: project.directing_requirements ?? '',
+    cinematography_requirements: project.cinematography_requirements ?? '',
+    art_requirements: project.art_requirements ?? '',
+    performance_requirements: project.performance_requirements ?? '',
+    sound_requirements: project.sound_requirements ?? '',
+    editing_requirements: project.editing_requirements ?? '',
     style: project.style,
     seed: project.seed ?? 0,
     unify_style: project.unify_style ?? true,
@@ -45,7 +52,11 @@ export function SettingsTab({ project, saving, onSave }: {
     if (!dirty || saving) return
     setError('')
     try {
-      const update = { ...values, default_video_ratio: values.default_video_ratio ?? null }
+      // Only submit edits so another tab's changes to untouched settings survive.
+      const update: ProjectUpdate = Object.fromEntries(
+        Object.entries({ ...values, default_video_ratio: values.default_video_ratio ?? null })
+          .filter(([key, value]) => value !== saved[key as keyof ProjectUpdate]),
+      )
       if (typeof cover === 'string' || cover === null) update.cover_file_id = cover
       if (await onSave(update, cover instanceof File ? cover : undefined)) {
         setCover(undefined)
@@ -92,9 +103,27 @@ export function SettingsTab({ project, saving, onSave }: {
           <Select allowClear placeholder={uiText("未设置时由模型/供应商决定")} options={videoRatioOptions} />
         </Form.Item>
         </div><div className="project-settings-switch-row">
-          <div><span>{uiText("风格统一")}</span><p>{uiText("所有章节继承项目风格")}</p></div>
+          <div><span>{uiText("风格统一")}</span><p>{uiText("新拍摄方案默认采用项目视觉风格")}</p></div>
           <Form.Item name="unify_style" valuePropName="checked" noStyle><Switch aria-label={uiText("风格统一")} /></Form.Item>
         </div>
+        </section>
+        <section className="project-settings-group" aria-labelledby="project-settings-requirements">
+          <h2 id="project-settings-requirements">{uiText("项目创作要求")}</h2>
+          <Form.Item name="creative_direction" label={uiText("共同方向")}>
+            <Input.TextArea rows={3} />
+          </Form.Item>
+          {([
+            ["directing_requirements", uiText("导演要求")],
+            ["cinematography_requirements", uiText("摄影要求")],
+            ["art_requirements", uiText("美术要求")],
+            ["performance_requirements", uiText("表演要求")],
+            ["sound_requirements", uiText("声音要求")],
+            ["editing_requirements", uiText("剪辑要求")],
+          ] as const).map(([name, label]) => (
+            <Form.Item key={name} name={name} label={label}>
+              <Input.TextArea rows={2} />
+            </Form.Item>
+          ))}
         </section>
         <Space size={8} className="project-settings-actions">
           {dirty && <span role="status">{uiText("有未保存修改")}</span>}
