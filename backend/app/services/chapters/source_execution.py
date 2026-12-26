@@ -13,7 +13,7 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.integrations.model_capabilities import describe_operation
 from .source_evidence import delivery_plan
-from .source_reviews import review_key
+from .source_reviews import planned_requests, review_key
 
 
 def chapter_entry(task):
@@ -234,7 +234,7 @@ def reserve_source(root, row, principal, budget, body, output):
     step = progress.pop("pending_review", None)
     if step:
         last = messages[-1] if messages else {}
-        if last.get("role") != "tool" or review_key(last.get("tool_call_id"), last.get("content")) != step["key"]:
+        if last.get("role") != step.get("role", "tool") or review_key(last.get("tool_call_id"), last.get("content")) != step["key"]:
             raise ProviderDataError("必要复核请求缺少对应诊断")
     delta = record.reserved["input"] - budget.estimate
     for usage in (budget.usage, operation):
@@ -243,6 +243,7 @@ def reserve_source(root, row, principal, budget, body, output):
     budget.operation_used.update(operation)
     budget.estimate = record.reserved["input"]
     budget.current_response = None
+    budget.fact_plan = None
     budget.source_ref = ref
     budget.source_call = ref.call_id
     budget.source_usage = {}
@@ -296,7 +297,8 @@ def source_tool_decision(root, row, principal, budget):
         return BudgetLayer(caps, settled, reserved)
 
     # 仅供探索的工具不能借用必要复核的读取机会，已有候选仍可独立交付。
-    planned = len((root.execution_progress or {}).get("reviews", {})) if budget.tool_value == "inference" else 0
+    reviews = (root.execution_progress or {}).get("reviews", {})
+    planned = planned_requests(reviews) if budget.tool_value == "inference" else 0
     ledger = CallLedger(ExecutionBudget({
         "operation": layer(budget.operation_limits, root.execution_state["operation_usage"]),
         "task": layer(budget.task_limits, row.execution_state["budget_usage"], task=True),

@@ -305,6 +305,7 @@ class ChapterBudget(ExecutionBudget):
         self.input_cap = INPUT_LIMIT
         # 只保留当前未校验阶段的回包。恢复时逐个核对冻结输入，不向提供方重放。
         self.request_key = None
+        self.fact_plan = None
         self.current_response = None
         self.responses = list(state.get('unvalidated_responses', []))
         self.recovering = self.responses.copy()
@@ -503,7 +504,9 @@ class ChapterBudget(ExecutionBudget):
         """每次调用前扣减，包括格式纠错。"""
         self.check()
         self.review_message = None
-        if self.source_basis and isinstance(messages[-1], ToolMessage):
+        if self.fact_plan:
+            self.review_message = (getattr(messages[-1], 'tool_call_id', None), messages[-1].content)
+        elif self.source_basis and isinstance(messages[-1], ToolMessage):
             self.review_message = (messages[-1].tool_call_id, messages[-1].content)
         if self.usage['requests'] >= self.requests:
             raise BudgetExceeded('任务模型请求次数已达上限', 'task', 'requests')
@@ -733,6 +736,15 @@ class BudgetedModel:
             self.budget.usage.setdefault('search_results', []).append(result['status'])
             asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
             return result
+
+    def plan_facts(self, message, kind, protect):
+        """在预占前单独提交当前必要步骤，绑定本轮实际读取的材料。"""
+        from app.services.chapters.source_reviews import review_key
+
+        call_id = getattr(message, 'tool_call_id', None)
+        self.budget.fact_plan = dict(key=review_key(call_id, message.content), kind=kind,
+                                     role='tool' if call_id else 'user', protect_owner=protect)
+        asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
 
     def checkpoint_division(self, understanding):
         """先保存已核验的原文理解，再发起划分，接管时复用。"""
