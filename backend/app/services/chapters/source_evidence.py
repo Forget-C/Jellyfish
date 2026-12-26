@@ -41,6 +41,8 @@ def delivery_plan(messages, records):
             origin = "program"
         digest = material_digest(value)
         for index, record in pending.items():
+            if record.get("call_id") and record["call_id"] != message.get("tool_call_id"):
+                continue
             if record["origin"] == origin and digest in (record["original"], record["compact"]):
                 plan.append((index, digest))
                 del pending[index]

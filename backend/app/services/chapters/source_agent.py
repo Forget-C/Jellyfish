@@ -1,5 +1,6 @@
 """受控事件专项。仅使用原文业务能力，沿用 Worker 的同步计量模型。"""
 import json
+from contextvars import ContextVar
 from math import ceil
 from pathlib import Path
 
@@ -160,9 +161,12 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     if any(not left <= a < b <= right for a, b in evidence.spans):
         raise DirectingOutputError('查证范围无效')
 
+    parallel_search = False
+    search_id = ContextVar("search_id", default=None)
+
     @tool(args_schema=SearchArgs, description='offset 从 next_offset 续查。按 query 在授权原文逐字查证，返回全章起止位置（右端不含）与上下文，或仅给 reference 回读本次依据。')
     def search_source(query: str = '', reference: str = '', offset: int = 0) -> dict:
-        return llm.search(evidence, query, reference, offset)
+        return llm.search(evidence, query, reference, offset, call_id=search_id.get(), parallel=parallel_search)
 
     def denied(_error):
         if not llm.budget.source_basis:
@@ -307,7 +311,11 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
         if rejection := blocked(call, extras, writing):
             return ToolMessage(content=rejection, name=call['name'], tool_call_id=call['id'])
         if call['name'] == 'search_source':
-            result = handler(request)
+            token = search_id.set(call['id'])
+            try:
+                result = handler(request)
+            finally:
+                search_id.reset(token)
             payload = json.loads(result.content)
             if payload.get('status') == '后续范围无匹配':
                 partial_misses.add(call['args']['query'])
@@ -365,7 +373,9 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
 
     @wrap_model_call
     def decide(request, _handler):
-        nonlocal diagnosis
+        nonlocal diagnosis, parallel_search
+        if llm.budget.pending_searches:
+            raise BudgetExceeded(f"原文查证回执待核实，范围 {evidence.spans}")
         # 不将 Deep Agents 默认文件、委派等能力或其系统说明交给原文任务。
         llm.budget.review_plan = {}
         messages = _fit(llm.budget, system, request.messages, schemas)
@@ -467,9 +477,16 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             parallel_write = not replayable or any(
                 call['name'] != first['name'] or json.dumps(call['args'], sort_keys=True)
                 != json.dumps(first['args'], sort_keys=True) for call in response.tool_calls[1:])
-        if (parallel_write or response.invalid_tool_calls
+        ids = [call['id'] for call in response.tool_calls]
+        ambiguous = llm.budget.source_basis and (not all(ids) or len(set(ids)) != len(ids))
+        if (ambiguous or parallel_write or response.invalid_tool_calls
                 or any(call['name'] not in allowed for call in response.tool_calls)):
             raise DirectingOutputError('原文分析工具不可用')
+        # 引用和重复字面命中依赖此前查证，混合动作也保留原有串行锁。
+        queries = [call['args'].get('query') for call in response.tool_calls
+                   if call['name'] == 'search_source' and not call['args'].get('reference')]
+        parallel_search = bool(llm.budget.source_basis and len(ids) > 1 and len(queries) == len(ids)
+                               and all(isinstance(q, str) for q in queries) and len(set(queries)) == len(ids))
         withheld.clear()
         if llm.budget.variant and not llm.budget.replay_searches:
             view = llm.budget.report()
