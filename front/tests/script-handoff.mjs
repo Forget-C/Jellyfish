@@ -21,9 +21,18 @@ export async function checkPreparation(page, send, path, expectedWaits = []) {
   await button('进入拍摄准备').click({ timeout: 4000 })
   const modal = page.getByRole('dialog', { name: '拍摄准备', exact: true })
   await modal.waitFor()
-  assert.equal(await modal.getByRole('heading').count(), script.scenes.length)
+  assert.equal(await modal.getByRole('heading', { name: /^第 [0-9]+ 场/ }).count(), script.scenes.length)
   assert.deepEqual(await modal.getByText(/仅依赖未决判断的操作需等待/).allInnerTexts(),
     expectedWaits.map(text => '仅依赖未决判断的操作需等待 · ' + text))
+  if (script.recipient_edits?.length && !process.argv.includes('--cuts')) {
+    for (const n of [1, 2, 3]) await modal.getByRole('checkbox', { name: '本次工作第 ' + n + ' 场' }).check()
+    const review = await modal.getByRole('region', { name: '本次范围' }).innerText()
+    assert.match(review, /钥匙 · 林渡结束持有 · 江涛开始持有/)
+    assert.doesNotMatch(review, /阿旧开始持有|交给阿旧/)
+    assert.match(review, /第 2 场 · 1 · 可准备 · 江涛在院子里等。/)
+    assert.match(review, expectedWaits.length ? /第 3 场 · 1 · 交接未决 · 阿旧拿钥匙开门。/ : /第 3 场 · 1 · 可准备 · 江涛拿钥匙开门。/)
+    assert.doesNotMatch(await modal.innerText(), /钥匙交给阿旧/)
+  }
   await button('返回剧本').click()
   await modal.waitFor({ state: 'hidden' })
   assert.deepEqual(await send(path), current)
