@@ -307,6 +307,9 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     from app.services.chapters.analysis_scope import authorize
     from app.services.one_shot_tasks import find_one_shot_request
 
+    if body.scope == 'first' and not body.decision:
+        # 不同章节没有共同目标锁，在本租户内串行核实同一提交的原始目标。
+        await lock_model_settings(db)
     chapter = await _lock_task_chapter(db, chapter_id)
     if body.rewrite and any((body.scope != 'script', body.decision, body.boundary, body.interactive,
                              body.semantic, body.spans, body.followup and body.followup.intent == 'retry')):
@@ -328,6 +331,19 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
                    request_id=body.request_id, request_payload=body.model_dump(exclude_defaults=True, exclude={'project_id'}))
     if prior := await find_one_shot_request(db, **request):
         return prior
+    if body.scope == 'first':
+        from app.schemas.studio.projects import ChapterRead
+
+        conflict = await db.scalar(select(Task.id).where(
+            Task.kind == SOURCE_ANALYSIS.key, Task.target_id != chapter.id,
+            Task.input_snapshot['agent_request_id'].as_string() == body.request_id,
+        ).limit(1))
+        if conflict:
+            raise HTTPException(409, 'task_request_conflict')
+        version = ChapterRead.model_validate(chapter).basis_version
+        if body.basis_version is not None and body.basis_version != version:
+            raise HTTPException(409, '请重新核对章节与分析范围')
+        request['snapshot_metadata'] = dict(first_basis_version=version)
     if not chapter.raw_text.strip():
         raise HTTPException(422, '请先填写章节原文')
     inputs = basis(chapter)
@@ -392,7 +408,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
             if body.suggestion and body.suggestion != original.suggestion:
                 raise HTTPException(409, '重试不能改变本次生成建议')
             inputs = original
-            request['snapshot_metadata'] = dict(partial_basis_version=version)
+            request.setdefault('snapshot_metadata', {})['partial_basis_version'] = version
         elif first_done:
             raise HTTPException(409, '本章已有分析结果')
     return await submit_one_shot_task(db, **request, inputs=inputs, metadata={'chapter_id': chapter.id},

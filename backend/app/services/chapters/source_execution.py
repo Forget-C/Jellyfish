@@ -5,8 +5,9 @@ import json
 from uuid import uuid4
 
 from app.agent_execution import (
-    BudgetLayer, CallLedger, CallRecord, CallRef, Eligibility, ExecutionBudget, ExecutionContext, ExecutionPolicy,
-    TokenRequest, TokenUsage, WorkRequest, admit, record_call, reserve_work,
+    BudgetLayer, CallDecision, CallLedger, CallRecord, CallRef, Eligibility, ExecutionBudget, ExecutionContext, ExecutionPolicy,
+    BasisCheck, ExecutionControl, ExecutionFeedback, ExecutionRules, ModelCheck,
+    TokenRequest, TokenUsage, WorkRequest, admit, record_call,
 )
 from app.core.integrations.media_provider import ProviderDataError
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
@@ -16,18 +17,21 @@ from .source_reviews import review_key
 
 
 def chapter_entry(task):
-    """本批覆盖正式章首次及整章重做的跨身份关系查证，批量和专项各自推进。"""
+    """本批覆盖正式章首次分析及整章重做的跨身份关系查证，批量和专项各自推进。"""
     snapshot = task.input_snapshot
     return (task.kind == "chapter_analysis" and task.target_type == "chapter_analysis"
-            and "chapter_batch" not in snapshot and len(snapshot.get("agent_input", {}).get("identities", ())) >= 2
-            and snapshot.get("agent_request", {}).get("scope", "first") in ("first", "full"))
+            and "chapter_batch" not in snapshot
+            and (snapshot.get("agent_request", {}).get("scope", "first") == "first"
+                 or (snapshot.get("agent_request", {}).get("scope") == "full"
+                     and len(snapshot.get("agent_input", {}).get("identities", ())) >= 2)))
 
 
 def _basis(task):
     snapshot = task.input_snapshot
     facts = [task.project_id, task.target_id, task.initiator_user_id, task.tenant_id,
              snapshot.get("operation_root"), snapshot.get("agent_input"), snapshot.get("agent_request"),
-             snapshot.get("source_limits"), snapshot.get("model_execution_basis")]
+             snapshot.get("source_limits"), snapshot.get("model_execution_basis"),
+             snapshot.get("first_basis_version"), snapshot.get("partial_basis_version")]
     return sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
 
 
@@ -127,6 +131,31 @@ def _dispatch_messages(body):
     ]
 
 
+def _apply_work(row, admission, ledger, facts, work, *, model=None):
+    """仅在宿主重核章节与权限后使用。申请方只能提交动作，不能提交资格或改动账本。"""
+    expected = row.input_snapshot["model_execution_basis"]["model_name"]
+    basis = BasisCheck(version_current=True, references_current=True,
+                       model=ModelCheck(expected, model if model is not None else expected, True))
+    rules = ExecutionRules(admission, ledger)
+    outcome = None
+
+    def decide(request):
+        nonlocal outcome
+        outcome = rules.decide(facts, basis, ExecutionFeedback(frozenset()), work=request)
+        return outcome
+
+    def receipt(ref):
+        current = outcome.ledger if outcome else ledger
+        record = current.calls.get(ref.call_id)
+        return CallDecision(record.status if record and record.ref == ref else "unmatched", current)
+
+    control = ExecutionControl(rules.check, decide, receipt)
+    decision = control.decide(work)
+    if decision.action != "continue":
+        return decision, outcome.decision.capacity, None
+    return decision, None, outcome.ledger.calls[work.ref.call_id]
+
+
 def reserve_source(root, row, principal, budget, body, output):
     """宿主持有根任务和载体锁。临时估算只为组装输出参数，正式发送按实际 JSON 核准。"""
     admission = source_admission(row, principal)
@@ -149,9 +178,10 @@ def reserve_source(root, row, principal, budget, body, output):
                         current_claim=row.worker_instance_id, access=True, approved=True)
     ref = CallRef(uuid4().hex, budget.worker_id, "model", context.scope)
     tokens = TokenRequest(0, len(payload), 0, 0, 0, 0, 0, output)
-    result = reserve_work(admission, ledger, facts, WorkRequest(ref, tokens=tokens))
-    if result.decision.action != "continue":
-        raise ProviderDataError(f"章节查证超出可用额度：{result.decision.reason}")
+    decision, _, record = _apply_work(row, admission, ledger, facts, WorkRequest(ref, tokens=tokens),
+                                      model=body.get("model"))
+    if decision.action != "continue":
+        raise ProviderDataError(f"章节查证请求未获准：{decision.reason}")
     messages = _dispatch_messages(body)
     delivery = delivery_plan(messages, budget.usage.get("delivery", []))
     progress = dict(row.execution_progress)
@@ -160,18 +190,19 @@ def reserve_source(root, row, principal, budget, body, output):
         last = messages[-1] if messages else {}
         if last.get("role") != "tool" or review_key(last.get("tool_call_id"), last.get("content")) != step["key"]:
             raise ProviderDataError("必要复核请求缺少对应诊断")
-    delta = len(payload) - budget.estimate
+    delta = record.reserved["input"] - budget.estimate
     for usage in (budget.usage, operation):
         usage["input"] += delta
         usage["pending_input"] += delta
     budget.operation_used.update(operation)
-    budget.estimate = len(payload)
+    budget.estimate = record.reserved["input"]
     budget.current_response = None
     budget.source_ref = ref
     budget.source_call = ref.call_id
     budget.source_usage = {}
-    call = dict(delivery=delivery, owner=ref.owner, operation=root.id, scope=sorted(ref.scope), status="reserved",
-                digest=sha256(payload).hexdigest(), input_source="utf8_bytes", input=len(payload), output=output)
+    call = dict(delivery=delivery, owner=ref.owner, operation=root.id, scope=sorted(decision.scope), status=record.status,
+                digest=sha256(payload).hexdigest(), input_source="utf8_bytes", input=record.reserved["input"],
+                output=record.reserved["output"])
     if step:
         call["review_step"] = step
     row.execution_progress = {**progress, "calls": {**progress.get("calls", {}), ref.call_id: call}}
@@ -223,7 +254,8 @@ def source_tool_decision(root, row, principal, budget):
         "operation": layer(budget.operation_limits, root.execution_state["operation_usage"]),
         "task": layer(budget.task_limits, row.execution_state["budget_usage"], task=True),
     }, other_planned={"requests": planned}))
-    return reserve_work(admission, ledger, facts, WorkRequest(ref, tool_value=budget.tool_value)).decision
+    decision, capacity, _ = _apply_work(row, admission, ledger, facts, WorkRequest(ref, tool_value=budget.tool_value))
+    return decision, capacity
 
 
 def settle_late_source(root, row, budget, worker_id):

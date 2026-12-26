@@ -1323,17 +1323,17 @@ class TaskService:
             chapter = await require_chapter(self.db, row.target_id, "execute", lock=True)
             if not matches_analysis_basis(chapter, row):
                 raise AnalysisBasisChanged("原文分析依据已变化，请核对后重新提交")
-            approval = source_tool_decision(root, row, self.db.access.principal, budget)
+            approval, capacity = source_tool_decision(root, row, self.db.access.principal, budget)
             if approval.reason == "exhausted":
                 for scope, message in (("task", "任务工具次数已达上限"), ("operation", "操作总预算：工具次数已达上限")):
-                    if approval.capacity.checks[scope, "tools"].gap:
+                    if capacity.checks[scope, "tools"].gap:
                         raise task_budget.BudgetExceeded(message, scope, "tools")
             if approval.reason == "no_followup":
                 resources = {"requests": "请求", "input": "输入", "output": "输出"}
                 reasons = {"exhausted": "缺口", "protected": "必要复核预留", "verify": "占用待核实"}
                 details = "、".join(
                     f"{'任务' if scope == 'task' else '操作'}{resources[key]}{reasons[check.reason]}{check.gap}"
-                    for (scope, key), check in sorted(approval.capacity.checks.items()) if check.gap
+                    for (scope, key), check in sorted(capacity.checks.items()) if check.gap
                 )
                 raise task_budget.BudgetExceeded(f"工具结果没有后续读取额度：{details}")
             if approval.action != "continue":
