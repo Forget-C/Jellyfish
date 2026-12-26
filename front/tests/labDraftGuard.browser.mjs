@@ -276,6 +276,26 @@ try {
   assert.equal(stopRequests.length, 2)
   assert.equal(stopRequests.every(request => request.connected), true)
 
+  // A lost trial has a durable prefix, but no process or terminal message.
+  await selectModel('文本')
+  await textInput.fill('进程丢失')
+  await page.getByRole('button', {name: /^发\s*送$/}).click()
+  await stopButton.waitFor()
+  delta(live, '保留的前缀')
+  await page.getByText('保留的前缀', {exact: true}).waitFor()
+  live.finished = true
+  await page.reload()
+  await page.getByText('无法继续观察原试模，已恢复部分回复，最终状态待核实', {exact: true}).waitFor()
+  assert.equal(await stopButton.count(), 0)
+  await selectModel('文本')
+  await textInput.fill('另一次独立试模')
+  await page.getByRole('button', {name: /^发\s*送$/}).click()
+  await stopButton.waitFor()
+  const region = await page.getByRole('region', {name: '会话消息'}).innerText()
+  assert.ok(region.indexOf('保留的前缀') >= 0 && region.indexOf('保留的前缀') < region.indexOf('另一次独立试模'))
+  finish(live, 'completed')
+  await stopButton.waitFor({state: 'hidden'})
+
   // Temporary media edits block Back, and cancelling them removes their guard.
   await type('图片').click()
   await page.getByRole('heading', {name: '实验室 · 图片 · 新会话'}).waitFor()
