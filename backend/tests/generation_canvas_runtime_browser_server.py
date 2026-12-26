@@ -254,6 +254,21 @@ class ControlledModel:
                         id='lookup', name='identity_clues', args=dict(queries=json.loads(queries)))],
                         response_metadata={'finish_reason': 'tool_calls'})
                 control['identity_feedback'] = json.loads(messages[-1].content)
+            if os.getenv('CANVAS_BROWSER_ANALYSIS_GATE'):
+                deadline = monotonic() + 40
+                while not Path(os.environ['CANVAS_BROWSER_DATABASE']).with_suffix('.ready').exists():
+                    if monotonic() >= deadline:
+                        raise TimeoutError('analysis gate')
+                    sleep(.03)
+            if (fixture := os.getenv('CANVAS_BROWSER_REWRITE')) and 'rewrite' in json.loads(messages[1].content):
+                suggestion = json.loads(messages[1].content)['suggestion']
+                return AIMessage(content=json.dumps(json.loads(fixture)[suggestion]), response_metadata={'finish_reason': 'stop'})
+            if (fixture := os.getenv('CANVAS_BROWSER_SEMANTIC')) and 'semantic' in json.loads(messages[1].content):
+                mode = json.loads(messages[1].content)['semantic']
+                return AIMessage(content=json.dumps(json.loads(fixture)[mode]), response_metadata={'finish_reason': 'stop'})
+            if (novel := os.getenv('CANVAS_BROWSER_NOVEL')) and 'novel' in json.loads(messages[1].content):
+                arrangement = json.loads(novel)[json.loads(messages[1].content)['raw_text']]
+                return AIMessage(content=json.dumps(arrangement), response_metadata={'finish_reason': 'stop'})
             if conflicts := os.getenv('CANVAS_BROWSER_EXPLANATION_CONFLICTS'):
                 payload = json.loads(messages[1].content)
                 questions = [json.loads(conflicts)[note['text']] for note in payload['explanations']]
@@ -262,12 +277,6 @@ class ControlledModel:
             if os.getenv('CANVAS_BROWSER_ANALYSIS_TIMEOUT') and len(control['analysis_calls']) == 1:
                 from httpx import ReadTimeout
                 raise ReadTimeout('controlled analysis timeout')
-            if os.getenv('CANVAS_BROWSER_ANALYSIS_GATE'):
-                deadline = monotonic() + 40
-                while not Path(os.environ['CANVAS_BROWSER_DATABASE']).with_suffix('.ready').exists():
-                    if monotonic() >= deadline:
-                        raise TimeoutError('analysis gate')
-                    sleep(.03)
             if (fixture := revised.get('CLASSIFICATIONS') or os.getenv('CANVAS_BROWSER_CLASSIFICATIONS')) and 'structure' in json.loads(messages[1].content):
                 return AIMessage(content=fixture, response_metadata={'finish_reason': 'stop'})
             if fixture := revised.get('FACTS') or os.getenv('CANVAS_BROWSER_FACTS'):
@@ -329,6 +338,9 @@ class ControlledModel:
                         for candidate in item.get('candidates', []):
                             candidate['target'] = payload['identities'][candidate['target']]['id']
                     return AIMessage(content=json.dumps(dict(references=refs, mentions=mentions)), response_metadata={'finish_reason': 'stop'})
+            if revised.get('TRUNCATE_IDENTITY_ONCE') == 'true' and not control.get('identity_truncated'):
+                control['identity_truncated'] = True
+                return AIMessage(content='{"identities":[', response_metadata={'finish_reason': 'length'})
             return AIMessage(content=revised.get('ANALYSIS') or os.environ['CANVAS_BROWSER_ANALYSIS'],
                              response_metadata={'finish_reason': 'stop'})
         if os.getenv('CANVAS_TEST_MEASURE_TEXT') != '1':

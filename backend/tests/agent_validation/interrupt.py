@@ -42,6 +42,8 @@ def interrupt(frame, event, value):
     if event == 'call' and (
             (sys.argv[1] == 'shared-retry' and frame.f_code is BudgetedModel.invoke.__code__
              and not frame.f_locals['identity_round']
+             # 接管后消费已有回包不申请额度，不能计为争用到达。
+             and not frame.f_locals['self'].budget.recovering
              and frame.f_locals['self'].budget.usage['requests'] > 0)
             or (sys.argv[1] in ('shared-round', 'shared-split') and frame.f_code is BudgetedModel.invoke.__code__
              and frame.f_locals['identity_round'] and not next(first_correction, False))

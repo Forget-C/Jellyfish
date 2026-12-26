@@ -1,8 +1,9 @@
 """按原稿行拆分可靠结构。整行用于正文覆盖，字段仅作引用。"""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from app.services.directing.errors import DirectingOutputError
 from app.services.story_facts.coverage import Selection, Span
 from app.services.story_facts.source_structure import source_structure
 from app.services.story_facts.source_units import source_units
@@ -23,6 +24,10 @@ class ScriptRow:
     indent: int
     issue: str | None = None
     break_before: bool = False
+    boundary_question: str = ''
+    equivalent_start: int | None = None
+    continuity: tuple[dict, ...] = ()
+    decisions: tuple[tuple[dict, dict], ...] = ()
 
 
 def _heading_fields(heading, item):
@@ -88,6 +93,11 @@ def _content(item):
 _COLUMNS = {**_LABELS, '镜号': 'shot_number', '镜头': 'shot_number', '角色': 'speaker'}
 
 
+def column_field(label):
+    """固定表头含义优先，声明式规则不能改写。"""
+    return _COLUMNS.get(label)
+
+
 def _cells(item):
     text = item.quote
     if not re.search(r'[|｜\t]', text.strip()):
@@ -104,7 +114,7 @@ def _cells(item):
 
 
 def _table(cells, columns):
-    names = [_COLUMNS.get(cell.quote) for cell in cells]
+    names = [column_field(cell.quote) for cell in cells]
     if len(names) >= 2 and all(names) and len(set(names)) == len(names):
         return 'table_header', {}, None, names
     if columns and cells:
@@ -193,3 +203,14 @@ def script_structure(source: str, *, allowed: list[Span]) -> list[ScriptRow]:
     values = iter(locate_script_sources(source, evidence, allowed=allowed))
     return [ScriptRow(line, {key: next(values) for key in fields}, *rest)
             for line, fields, *rest in rows]
+
+
+def locate_field(line, field, offset):
+    """只在同一原句内纠正唯一摘录的起点。语义、跨句归属和重复摘录不能猜测。"""
+    if field is None:
+        raise DirectingOutputError('缺少地点原文')
+    quote = field.evidence.quote
+    start, end = line.span
+    if not start <= offset <= end - len(quote) or line.evidence.quote.count(quote) != 1:
+        raise DirectingOutputError('请核对地点在本句中的位置')
+    return replace(field, original_span=(offset, offset + len(quote)))

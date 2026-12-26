@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from app.schemas.studio.chapter_sources import DeletionChoice
+from app.schemas.structured_script import ScriptGuidance, AdoptedScript, ScriptDraft
 from app.schemas.source_explanations import chapter_basis_version
 from app.schemas.source_explanations import ReferenceEvidence, SourceClassification, SourceExplanation, SourceIdentity
 
@@ -180,6 +181,7 @@ class ChapterOutlineEdit(BaseModel):
 
 
 class ChapterCreate(ChapterBase):
+    structured_script: ScriptDraft | None = None
     project_instance_id: str | None = Field(None, description="打开新建稿时核实的项目实例")
     role_changes: RoleChanges | None = None
     outline_edit: ChapterOutlineEdit | None = None
@@ -223,6 +225,10 @@ class ChapterSave(ChapterUpdate):
     """正式保存必须核对编辑时读取的完整基线，预览仍可省略。"""
     expected_basis_version: str = Field(..., min_length=1)
     source_choice: DeletionChoice | None = None
+    script_guidance: list[ScriptGuidance] | None = None
+    structured_script: ScriptDraft | None = None
+    confirm_script_identities: list[str] | None = Field(None, min_length=1, description="仅确认已采用剧本留存的身份依据键。")
+    confirm_script_basis: bool = Field(False, strict=True, description="明确同意本次故事层修改与剧本一并正式保存。")
     undo_fact_task_id: str | None = Field(None, min_length=1, max_length=64,
                                           description="单独撤销最近一次未保存的剧情事实分析，仍待正式保存。")
 
@@ -233,6 +239,8 @@ class ChapterRead(ChapterBase):
     id: str
     draft_instance_id: str | None = Field(None, description="区分同号重建章节的本机暂存范围")
     understanding: dict | None = None
+    script_guidance: list[ScriptGuidance] | None = None
+    structured_script: AdoptedScript | None = None
     understanding_unsaved: bool = False
     outline_needs_review: bool = Field(False, description="正式章节大纲概述的依据已失效")
     summary_from_outline: bool = Field(False, description="摘要来自正式保存的章节大纲")
@@ -259,9 +267,14 @@ class ChapterRead(ChapterBase):
         # 旧回执按请求编号查回。新写入还须核实序号、摘要、状态和章节实例。
         # ChapterStatus 是字符串枚举，JSON 直接按原状态值编码。
         fields = [self.draft_instance_id, basis, self.index, self.summary, self.status]
+        if self.script_guidance:
+            fields.append([row.model_dump() for row in self.script_guidance])
+        if self.structured_script:
+            fields.append(self.structured_script.model_dump())
         return sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
 
     next_canvas_name: str = Field(default="", description="当前预计的下一个画布名称")
+    has_shooting_plan: bool | None = Field(None, description="章节详情是否有进行中或已交付的拍摄方案")
     canvas_count: int | None = Field(None, description="已交付章节画布数")
     sequence_count: int = Field(0, description="已确认场次数")
 

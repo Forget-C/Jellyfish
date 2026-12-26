@@ -18,7 +18,7 @@ export type DraftAnalysisRequest = {
     chapter_id?: (string | null);
     suggestion?: string;
     fact_target?: (FactTarget | null);
-    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full' | 'classification' | 'identity_reading' | 'references' | 'story_facts' | 'outline';
+    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full' | 'classification' | 'identity_reading' | 'references' | 'story_facts' | 'outline' | 'script';
     spans?: Array<SourceSpan>;
     previous_task_id?: (string | null);
     draft_id: string;

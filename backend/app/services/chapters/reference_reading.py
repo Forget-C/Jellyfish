@@ -74,3 +74,27 @@ def read_references(llm, inputs):
         return submissions.submit(reply, final=True)
     except ValueError as error:
         raise DirectingOutputError('请核对指代位置、目标与依据') from error
+
+
+def script_references(data, text):
+    """剧本只带可定位的缺口，保留有效旧判和未查单元的原稿范围，不造占位指代。"""
+    prior = previous_references(data)
+    for key in ('events', 'relations', 'fact_waits'):
+        prior[key] = data.get(key, [])
+    progress = data.get('reference_progress') or {}
+    units = dict(enumerate(source_units(text).values(), 1))
+    gaps = [row for row in progress.get('issues', []) if 'start' in row and 'end' in row
+            and text[row['start']:row['end']] == row.get('excerpt')]
+    for issue in data.get('mention_issues', []):
+        if span := units.get(issue['unit']):
+            a, b = span
+            quote = issue['excerpt']
+            if quote and text.count(quote, a, b) == 1:
+                a = text.index(quote, a, b)
+                b = a + len(quote)
+            gaps.append(dict(start=a, end=b, excerpt=text[a:b], issue=issue['issue']))
+    if gaps:
+        prior['reference_gaps'] = gaps
+    if unchecked := progress.get('unchecked_units'):
+        prior['unchecked_units'] = [dict(start=a, end=b) for i, (a, b) in units.items() if i in unchecked]
+    return prior

@@ -111,7 +111,7 @@ def _interludes(rows):
 
 def script_shots(rows: list[ScriptRow]) -> list[ShotLine]:
     """依原文顺序保留镜头和独立内容。"""
-    shots = [r for r in rows if r.kind == 'shot']
+    shots = [r for r in rows if r.kind == 'shot' and 'shot_number' in r.fields]
     scenes = [r for r in rows if r.kind == 'scene']
     result = []
     parent = None
@@ -121,10 +121,12 @@ def script_shots(rows: list[ScriptRow]) -> list[ShotLine]:
         if row.break_before:
             parent = None
             in_table = False
-        in_table = row.kind == 'table_header' or (in_table and bool(
-            re.search(r'[|｜\t]', row.line.evidence.quote.strip())))
+        # 声明式表格允许在镜号之间插入缩进附注，下一行仍按原表头取列。
+        in_table = row.kind == 'table_header' or (in_table and (
+            (row.kind == 'requirement' and row.indent > 0)
+            or bool(re.search(r'[|｜\t~;；¦·]', row.line.evidence.quote.strip()))))
         if row.kind == 'shot':
-            parent = row = row if in_table else _details(row)
+            parent = row = row if in_table or row.issue else _details(row)
         elif parent and (row.indent <= parent.indent or row.scene_id != parent.scene_id
                          or row.kind in ('scene', 'separator', 'table_header')):
             parent = None

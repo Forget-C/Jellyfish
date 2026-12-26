@@ -2,7 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AdoptedScript } from './AdoptedScript';
 import type { ChapterStatus } from './ChapterStatus';
+import type { ScriptGuidance } from './ScriptGuidance';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
 import type { SourceIdentity } from './SourceIdentity';
@@ -44,6 +46,8 @@ export type ChapterRead = {
      */
     draft_instance_id?: (string | null);
     understanding?: (Record<string, any> | null);
+    script_guidance?: (Array<ScriptGuidance> | null);
+    structured_script?: (AdoptedScript | null);
     understanding_unsaved?: boolean;
     /**
      * 正式章节大纲概述的依据已失效
@@ -58,6 +62,10 @@ export type ChapterRead = {
      * 当前预计的下一个画布名称
      */
     next_canvas_name?: string;
+    /**
+     * 章节详情是否有进行中或已交付的拍摄方案
+     */
+    has_shooting_plan?: (boolean | null);
     /**
      * 已交付章节画布数
      */

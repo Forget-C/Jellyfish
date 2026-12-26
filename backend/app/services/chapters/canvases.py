@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.directing import StoryboardDraft
 from app.models.studio import Chapter
 from app.services.chapters.explanations import explanation_basis, storyboard_explanations
 from app.services.chapters.storyboards import adopted_understanding
@@ -45,6 +46,16 @@ async def delivered_store(db: AsyncSession, project_id: str, chapter_id: str, ca
             Chapter.id == chapter_id, Chapter.project_id == project_id, GenerationCanvas.id == canvas_id)):
         raise HTTPException(404, '未找到该章节画布')
     return CanvasStore(db, project_id)
+
+
+async def has_shooting_plan(db: AsyncSession, chapter_id: str) -> bool:
+    """直接创建的画布没有方案。已交付的流程仅在其交付目标仍属于本章时计入。"""
+    delivered = delivered_chapter_canvases().where(Chapter.id == chapter_id).subquery()
+    plans = select(StoryboardDraft.id).where(
+        StoryboardDraft.chapter_id == chapter_id,
+        (StoryboardDraft.stage != 'delivered') | StoryboardDraft.canvas_id.in_(select(delivered.c.id)),
+    )
+    return bool(await db.scalar(select(plans.exists())))
 
 
 async def canvas_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, int]:

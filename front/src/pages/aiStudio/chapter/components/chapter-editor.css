@@ -162,6 +162,9 @@
   background: var(--app-surface, #fff);
   border-radius: 12px;
 }
+.chapter-script-rewrite,
+.chapter-script-origins { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.chapter-script-origins select { max-width: 100%; }
 .chapter-source-card .chapter-editor-input { --chapter-input-padding: 4px 0; }
 .chapter-source-card .chapter-editor-input::before { border: 0; }
 .chapter-editor-drawer .chapter-source-card .chapter-editor-input .chapter-editor-text {
@@ -372,3 +375,46 @@
 }
 
 .chapter-editor-drawer .chapter-editor-number { flex: 0 1 116px; }
+.chapter-script-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  column-gap: 12px;
+}
+
+.chapter-script-reading { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chapter-script-reading article { margin-block: 12px; }
+
+.chapter-script-nav {
+  display: flex;
+  align-items: center;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  gap: 4px;
+  padding-block: 4px;
+  background: var(--app-surface, #fff);
+}
+.chapter-script-nav select {
+  flex: 1;
+  min-width: 0;
+  max-width: 360px;
+  height: 36px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+}
+.chapter-script-active .ant-drawer-body { scroll-padding-top: 52px; }
+.chapter-script-active .chapter-source-card { grid-template-columns: minmax(0, 1fr); }
+.chapter-script-active .chapter-source-card > *,
+.chapter-script-active .ant-space-item { min-width: 0; max-width: 100%; }
+.chapter-script-active :is(select, .ant-space) { max-width: 100%; }
+.chapter-script-active .ant-drawer-body .ant-btn {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+}
+.chapter-script-editor :is(textarea, input, section, button) { scroll-margin-block: 6px; }
+.chapter-script-editor textarea.ant-input { max-height: 36dvh; overflow-y: auto; }
+@container chapter-editor (max-width: 480px) {
+  .chapter-script-nav .ant-btn { padding-inline: 6px; font-size: 12px; }
+}

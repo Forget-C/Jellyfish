@@ -8,6 +8,7 @@ import type { ChapterStatus } from './ChapterStatus';
 import type { DraftAnalysisReceipt } from './DraftAnalysisReceipt';
 import type { IdentityChange } from './IdentityChange';
 import type { RoleChanges } from './RoleChanges';
+import type { ScriptDraft } from './ScriptDraft';
 import type { SourceClassification } from './SourceClassification';
 import type { SourceExplanation } from './SourceExplanation';
 import type { SourceIdentity } from './SourceIdentity';
@@ -43,6 +44,7 @@ export type ChapterCreate = {
      * 章节状态
      */
     status?: ChapterStatus;
+    structured_script?: (ScriptDraft | null);
     /**
      * 打开新建稿时核实的项目实例
      */

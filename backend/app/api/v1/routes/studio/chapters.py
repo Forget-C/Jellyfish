@@ -31,7 +31,7 @@ from app.services.common import (
 from app.schemas.studio.projects import ChapterCreate, ChapterRead, ChapterSave, ChapterUpdate, IdentityImpact
 from app.schemas.task import TaskCreatedRead, TaskRetryRequest
 from app.schemas.generation_canvas import CanvasRead, CanvasRename, CanvasSaved, ChapterCanvasBasis, ChapterCanvasSummary
-from app.services.chapters.canvases import PAGE_SIZE, canvas_basis, canvas_counts, chapter_canvas_page, create_chapter_canvas, delivered_store
+from app.services.chapters.canvases import PAGE_SIZE, canvas_basis, canvas_counts, chapter_canvas_page, create_chapter_canvas, delivered_store, has_shooting_plan
 from app.services.chapters.storyboard_abandonment import Abandonment, abandonment
 from app.services.chapters import draft_analysis, storyboard_candidates, storyboard_context, storyboard_delivery, storyboard_generation, storyboard_objects, storyboard_sync, storyboards
 from app.services.chapters import tasks as chapter_tasks, storyboard_identity, storyboard_note_extraction
@@ -359,6 +359,7 @@ async def get_chapter(
     counts = await canvas_counts(db, [chapter_id])
     return success_response(ChapterRead.model_validate(obj).model_copy(update={
         "sequence_count": sequence_count, "canvas_count": counts.get(chapter_id, 0),
+        "has_shooting_plan": await has_shooting_plan(db, chapter_id),
     }))
 
 

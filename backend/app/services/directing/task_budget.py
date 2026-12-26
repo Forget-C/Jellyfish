@@ -308,6 +308,14 @@ class ChapterBudget(ExecutionBudget):
         self.recovering = self.responses.copy()
         self.replay_searches = []
 
+    def begin_script_batches(self, remaining, verified):
+        """原任务接管直接复用回包。关联重试仅沿用同一冻结输入下的检查点，不复制旧阶段计量。"""
+        if not self.responses and (saved := (self.analysis or {}).get('script_receipts')):
+            self.responses = [dict(receipt, stage=None) for receipt in saved]
+            self.recovering = self.responses.copy()
+        self.analysis = dict(unprocessed=remaining, verified=dict(script_batches=verified),
+                             script_receipts=self.responses)
+
     def recover(self, messages):
         """按顺序消费同一阶段的回包，输入变化时停止，避免误用或再次付费。"""
         if self.event_progress:
@@ -384,6 +392,10 @@ class ChapterBudget(ExecutionBudget):
                 progress['search_ranges'] = deepcopy(self.usage['search_ranges'])
         # 外发在途时接管者只能读取发送事务中的回执，须保留已核验分段或修正前初判。
         identity_progress = self.usage.get('identity_rounds') or (self.analysis or {}).get('identity_batch')
+        if (reason or pending) and 'script_batches' in (self.analysis or {}).get('verified', {}):
+            progress.update(unprocessed=self.analysis['unprocessed'], verified=self.analysis['verified'])
+            if correction := self.analysis.get('script_correction'):
+                progress['script_correction'] = correction
         if self.source_spans and (reason or (pending and identity_progress)):
             progress['unprocessed'] = self.source_spans
             if self.analysis and 'unprocessed' in self.analysis:

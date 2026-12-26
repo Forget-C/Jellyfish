@@ -1,7 +1,9 @@
+import { scriptPlan, verifyScript } from './script-facts.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 
+const script = process.env.S07_SCRIPT_CUSTODY === '1'
 const parties = ['工程师', '林渡', '眼镜']
 const owns = { source: 0, target: 2, code: 'owns' }
 const owners = [['工程师', 'owns', '眼镜'], ['林渡', 'owns', '眼镜']]
@@ -89,8 +91,9 @@ async function verify(raw, names, events, claims, expected, transfers = [], deta
   const links = { events: events.map((_, i) => i + 1), relations: relations.map((_, i) => i + 1) }
   const outline = { summary: raw, ...links, items: [{ kind: '重要变化', text: raw, ...links }] }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 'chapter-custody-', port: 35711, apiPort: 38711,
-    env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1',
+    prefix: 'chapter-custody-', port: script ? 16725 : 35711, apiPort: script ? 19725 : 38711,
+    env: { ...(script && { CANVAS_BROWSER_NOVEL: JSON.stringify({ [raw]: scriptPlan(raw) }) }),
+      CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1',
       CANVAS_BROWSER_EXPECT_SOURCE: raw,
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
       CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }), CANVAS_BROWSER_REFERENCES: JSON.stringify(references),
@@ -159,6 +162,11 @@ async function verify(raw, names, events, claims, expected, transfers = [], deta
     assert.deepEqual(chapter.understanding.relations ?? [], facts.relations)
     assert.deepEqual(chapter.understanding.events, facts.events)
     assert.equal((await read(controls)).analysis_calls.length, prompts.length)
+    if (script) {
+      await fresh.getByRole('button', { name: '剧本', exact: true }).click()
+      await fresh.getByRole('button', { name: '生成剧本', exact: true }).click()
+      await verifyScript(fresh, api, studio + '/chapters/' + id, chapter, read)
+    }
     console.log('正式重读', raw, id, chapter.basis_version)
   } finally {
     await cleanup()

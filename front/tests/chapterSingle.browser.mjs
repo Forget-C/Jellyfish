@@ -1,3 +1,5 @@
+import { scriptPlan, verifyScript } from './script-facts.mjs'
+import { deliver } from './script-handoff.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { analyzeChapter, createChapter, enterUnderstanding } from './chapter-entry.mjs'
@@ -47,6 +49,7 @@ if (review) {
   submission.readings = [{ ...quote(4), state: 'checked' }]
 }
 
+const scriptDelivery = process.argv.includes('--delivery')
 const third = process.argv.includes('--third')
 const verifySource = process.argv.includes('--source')
 const items = process.argv.includes('--items')
@@ -63,11 +66,12 @@ if (items) singleEnv.CANVAS_BROWSER_REVISION = JSON.stringify({ text: question, 
 const handoff = items || third || verifySource || process.argv.includes('--handoff')
 const identityOutline = process.argv.includes('--identity-outline')
 const projectOutline = process.argv.includes('--project-outline')
-const suffix = process.argv.includes('--replay') ? 454 : process.argv.includes('--collab-layouts') ? (process.argv.includes('--counter') ? 662 : 660) : process.argv.includes('--resolve') ? 436 : process.argv.includes('--counter') ? 435 : process.argv.includes('--receipts') ? 430 : process.argv.includes('--group') ? 428 : process.argv.includes('--relations') ? 426 : identityOutline ? 417 : items ? 407 : projectOutline ? 404 : third ? 401 : verifySource ? 202 : handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
+const suffix = scriptDelivery ? -18844 : process.argv.includes('--replay') ? 454 : process.argv.includes('--collab-layouts') ? (process.argv.includes('--counter') ? 662 : 660) : process.argv.includes('--resolve') ? 436 : process.argv.includes('--counter') ? 435 : process.argv.includes('--receipts') ? 430 : process.argv.includes('--group') ? 428 : process.argv.includes('--relations') ? 426 : identityOutline ? 417 : items ? 407 : projectOutline ? 404 : third ? 401 : verifySource ? 202 : handoff ? (review ? 132 : 32) : large ? 30 : layouts ? 31 : checkOwner ? 12 : compare ? 23 : review ? 16 : 1
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-single-', port: process.argv.includes('--publication') ? 36258 : 35600 + suffix,
   apiPort: process.argv.includes('--publication') ? 39258 : 38600 + suffix,
   env: { ...singleEnv,
+    ...(scriptDelivery && { CANVAS_BROWSER_NOVEL: JSON.stringify({ [raw]: scriptPlan(raw) }) }),
     CANVAS_BROWSER_FACTS: JSON.stringify(submission),
     CANVAS_BROWSER_OUTLINE: JSON.stringify(review ? { summary: '工程师在车间外。', events: [1] } : outline) },
 })
@@ -421,6 +425,24 @@ try {
       const denied = await project.request.get(lookup + '2')
       assert.equal(denied.status(), 403)
       assert.ok(!(await denied.text()).includes(lines[1]))
+    }
+    if (scriptDelivery || process.argv.includes('--script')) {
+      const choose = name => reopened.getByRole('button', { name, exact: true })
+      await choose('剧本').click()
+      await choose('生成剧本').click()
+      const preparation = reopened.getByRole('region', { name: '剧本生成准备' })
+      await preparation.getByText('有效剧情事实 ' + latest.understanding.events.filter(
+        row => !row.needs_review && !row.reference_issue && !row.pending_review).length, { exact: true }).waitFor()
+      await choose('按原稿生成候选').waitFor()
+      assert.equal(await choose('授权补查全文身份').count(), 0)
+      assert.equal(await choose('授权补查指代').count(), 0)
+      assert.deepEqual(await get(path), latest)
+      assert.equal((await get(controls)).analysis_calls.length, 6)
+      console.log('剧本依据', await preparation.innerText())
+      if (scriptDelivery) {
+        await verifyScript(reopened, api, path, latest, get)
+        await deliver({ device, url, api, studio, path, expected: latest, limited: review })
+      }
     }
     console.log('交接', id, latest.basis_version, records.map(row => [row.id, row.saved_at]))
   }

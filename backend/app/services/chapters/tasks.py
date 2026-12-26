@@ -1,7 +1,7 @@
 """Synchronize submission and retry of chapter-owned one-shot tasks."""
 
 from hashlib import sha256
-from typing import Literal
+from typing import Literal, get_args
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.chapter_idea import IdeaInput, IdeaRequest
 from app.core.contracts.directing.workspace import SourceSpan
-from app.core.contracts.source_analysis import FactTarget, SourceDecision
+from app.core.contracts.source_analysis import FactTarget, ScriptReview, ScriptRewrite, SourceDecision
 from app.core.contracts.task import TaskStatus
 from app.core.tenant_access import request_initiator
 from app.services.llm.settings_lock import lock_model_settings
@@ -262,7 +262,7 @@ class AnalysisFollowup(BaseModel, extra='forbid'):
 
 AnalysisScope = Literal['first', 'update', 'selection', 'identity', 'full', 'classification', 'identity_reading', 'references', 'story_facts', 'outline']
 ANALYSIS_TITLES = {
-    'first': '分析原文', 'update': '更新分析', 'classification': '内容分类',
+    'script': '生成剧本候选', 'first': '分析原文', 'update': '更新分析', 'classification': '内容分类',
     'identity_reading': '全文身份初判', 'references': '逐处指代', 'story_facts': '剧情事实', 'outline': '章节大纲',
 }
 
@@ -277,6 +277,13 @@ def _select_scope(inputs, body):
     inputs.suggestion = body.suggestion
 
 
+class ScriptBoundaryDecision(BaseModel, extra='forbid'):
+    """对指定候选中的一处场界作决定。"""
+    task_id: str
+    start: int = Field(strict=True, ge=0)
+    placement: Literal['continue', 'split']
+
+
 class SourceAnalysisRequest(TaskRetryRequest):
     """重新分析必须显式选择范围，位置按保存版本的 Unicode 码点计数。"""
     project_id: str | None = Field(None, description="仅供核对已有章节归属，不可切换项目")
@@ -285,7 +292,10 @@ class SourceAnalysisRequest(TaskRetryRequest):
     interactive: bool = False
     decision: SourceDecision | None = None
     fact_target: FactTarget | None = None
-    scope: AnalysisScope = 'first'
+    rewrite: ScriptRewrite | None = None
+    semantic: ScriptReview | None = None
+    boundary: ScriptBoundaryDecision | None = None
+    scope: Literal[*get_args(AnalysisScope), 'script'] = 'first'
     spans: list[SourceSpan] = []
     basis_version: str | None = None
 
@@ -298,6 +308,14 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     from app.services.one_shot_tasks import find_one_shot_request
 
     chapter = await _lock_task_chapter(db, chapter_id)
+    if body.rewrite and any((body.scope != 'script', body.decision, body.boundary, body.interactive,
+                             body.semantic, body.spans, body.followup and body.followup.intent == 'retry')):
+        raise HTTPException(422, '请单独授权剧本重做')
+    if body.semantic and any((body.scope != 'script', body.decision, body.boundary, body.interactive,
+                              body.suggestion, body.followup and body.followup.intent == 'retry')):
+        raise HTTPException(422, '请单独授权剧本语义核对')
+    if body.boundary and (body.scope != 'script' or body.decision or body.followup and body.followup.intent == 'retry'):
+        raise HTTPException(422, '仅剧本候选可核对场界')
     if body.fact_target and body.scope != 'story_facts':
         raise HTTPException(422, '仅剧情事实可指定事实目标')
     if 'project_id' in body.model_fields_set and body.project_id != chapter.project_id:
@@ -326,7 +344,33 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
         inputs.prior['identity_reading'] = (chapter.understanding or {}).get('identity_reading', {}).get('identities', [])
     if inputs.identity_only and chapter and (chapter.understanding or {}).get('confirmations'):
         inputs.prior['confirmations'] = (chapter.understanding or {})['confirmations']
-    inputs.authorized = authorize(chapter, body)
+    if body.rewrite:
+        from app.schemas.studio.projects import ChapterRead
+        if body.basis_version != ChapterRead.model_validate(chapter).basis_version:
+            raise HTTPException(409, '请重新核对章节与剧本范围')
+        inputs.script_basis = body.basis_version
+        if body.rewrite.selection:
+            from app.services.structured_script.rewrite import verify_sources
+            verify_sources(body.rewrite, chapter.raw_text)
+        inputs.rewrite = body.rewrite
+    else:
+        inputs.authorized = authorize(chapter, body)
+    if body.semantic:
+        from app.services.structured_script.semantic import authorize_review
+        authorize_review(inputs, body)
+    elif body.scope == 'script' and not body.rewrite:
+        from app.services.chapters.reference_reading import script_references
+
+        state = chapter.understanding or {}
+        if (chapter.understanding_unsaved or not state.get('identity_reading', {}).get('complete')
+                or len(inputs.authorized) != 1):
+            raise HTTPException(409, '请先保存全文身份并选择连续的剧本转换范围')
+        from app.services.structured_script.guidance import authorized_guidance
+        inputs.script_basis = body.basis_version
+        inputs.script_guidance = list(authorized_guidance(chapter, inputs.authorized[0]))
+        if body.boundary:
+            inputs.script_resume = await _boundary_source(db, chapter, inputs, body.boundary)
+        inputs.prior = script_references(state, inputs.raw_text)
     if inputs.facts_only or inputs.outline_only:
         require_fact_sources(inputs, body.fact_target, chapter.project_id, clue_project)
     first_done = body.scope == 'first' and (chapter.understanding or {}).get('analyzed')
@@ -342,7 +386,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
             require_task_initiator(db, parent)
             # 仅复用同范围局部采用前的输入。当前版本和范围仍须通过本次授权校验。
             original = AnalysisInput.model_validate(parent.input_snapshot['agent_input'])
-            keys = ('authorized', 'classification_only', 'references_only', 'outline_only', 'facts_only', 'fact_target', 'identity_only', 'clue_project')
+            keys = ('authorized', 'script_basis', 'semantic', 'rewrite', 'classification_only', 'references_only', 'outline_only', 'facts_only', 'fact_target', 'identity_only', 'clue_project')
             if any(getattr(original, key) != getattr(inputs, key) for key in keys):
                 raise HTTPException(409, '分析范围已变化，请重新确认')
             if body.suggestion and body.suggestion != original.suggestion:
@@ -353,7 +397,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
             raise HTTPException(409, '本章已有分析结果')
     return await submit_one_shot_task(db, **request, inputs=inputs, metadata={'chapter_id': chapter.id},
                                       project_id=chapter.project_id, reject_active=True,
-                                      title=ANALYSIS_TITLES.get(body.scope, '重新分析'))
+                                      title='剧本局部重做' if body.rewrite else '剧本语义核对' if body.semantic else ANALYSIS_TITLES.get(body.scope, '重新分析'))
 
 
 def require_fact_sources(inputs, target, project_id, clue_project):
@@ -397,7 +441,7 @@ class DraftAnalysisRequest(TaskRetryRequest):
     chapter_id: str | None = None
     suggestion: str = Field(default='', max_length=2000)
     fact_target: FactTarget | None = None
-    scope: AnalysisScope = 'first'
+    scope: Literal[*get_args(AnalysisScope), 'script'] = 'first'
     spans: list[SourceSpan] = []
     previous_task_id: str | None = None
     draft_id: UUID
@@ -463,6 +507,15 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         old = previous.input_snapshot['agent_input']
         if any(old[key] != getattr(inputs, key) for key in ('raw_text', 'identities', 'explanations', 'decisions')):
             raise HTTPException(409, '草稿分析归属或依据不符')
+    if body.scope == 'script':
+        from app.services.chapters.reference_reading import script_references
+        state = previous.result if previous else {}
+        if (chapter or not state.get('identity_reading', {}).get('complete')
+                or len(inputs.authorized) != 1 or state.get('classifications') != inputs.classifications):
+            raise HTTPException(409, '请先核对新建稿的全文身份与剧本转换范围')
+        # 新建稿没有正式章节版本，以提交时仍须共同采用的分析任务为依据。
+        inputs.script_basis = previous.id
+        inputs.prior = script_references(state, inputs.raw_text)
     if inputs.facts_only or inputs.outline_only:
         from app.services.chapters.story_analysis import draft_fact_basis, fact_basis
         if previous:
@@ -481,3 +534,22 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         request_payload=body.model_dump(mode='json', exclude_defaults=True) if body.followup or body.scope != 'first' else None,
         metadata=owner, reject_active=True, snapshot_metadata={'last_restoration': restoration},
         title=ANALYSIS_TITLES.get(body.scope, '重新分析'))
+
+
+async def _boundary_source(db, chapter, inputs, decision):
+    """只接受当前依据、相同授权范围的本章交付，正文及待处理片段均从任务取回。"""
+    task = await db.get(Task, decision.task_id)
+    if (not task or task.target_removed or task.status != 'succeeded'
+            or (task.target_type, task.target_id, task.project_id) != ('chapter_analysis', chapter.id, chapter.project_id)):
+        raise HTTPException(409, '剧本候选不可用')
+    require_task_initiator(db, task)
+    result = task.result or {}
+    candidate = result.get('script_candidate') or {}
+    proof = candidate.get('conversion') or {}
+    waits = result.get('script_waits') or []
+    if (proof.get('basis_version') != inputs.script_basis
+            or [[proof.get('start'), proof.get('end')]] != inputs.authorized
+            or not any(w['start'] == decision.start and w.get('segment') for w in waits)):
+        raise HTTPException(409, '剧本候选或等待范围已变化，请重新核对')
+    return dict(candidate=candidate, waits=waits, repairs=result.get('script_repairs', []),
+                decision=decision.model_dump())

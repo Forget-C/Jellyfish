@@ -117,7 +117,8 @@ def patch(before, **changes):
 
 async def check(api, path, result, history):
     current = await read(api, path)
-    assert dict(result, canvas_count=0) == current
+    # 回执只重放当次保存，章节详情另查当前画布与进行中或已交付的方案。
+    assert dict(result, canvas_count=0, has_shooting_plan=False) == current
     records = await read(api, path + '/history')
     assert [content(r) for r in records] == history
     return records
@@ -132,6 +133,7 @@ async def lost_then_retry(api, path, body, records):
 
     receipt = path + '/receipts/' + body['request_id']
     original = await read(api, receipt)
+    assert original['has_shooting_plan'] is None
     assert content(original) == content(records[0])
     assert (await submit(body)).raise_for_status().json()['data'] == original
     assert (await submit(dict(body, title='替换输入'))).status_code == 409

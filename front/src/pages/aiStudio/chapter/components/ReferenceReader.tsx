@@ -19,11 +19,12 @@ export type AutomaticReading = EvidenceReading & MentionReading & {
   relations?: ChapterRelation[]
   story_roles?: RoleDraft['groups']
   identity_reading?: IdentityReading
+  reference_progress?: { complete: boolean; unchecked_units?: number[]; issues?: Partial<ReferenceEvidence>[] }
   references?: Target['reference'][]
 }
 
 /** 标签用伪元素展示，选择并复制跨注解的正文时只包含原文。 */
-export function ReferenceReader({ raw, identities, reading }: { raw: string; identities: SourceIdentity[]; reading?: AutomaticReading | null }) {
+export function ReferenceReader({ raw, identities, reading, focus }: { focus?: SourceReference; raw: string; identities: SourceIdentity[]; reading?: AutomaticReading | null }) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<Target>()
@@ -104,7 +105,12 @@ export function ReferenceReader({ raw, identities, reading }: { raw: string; ide
   }
   const close = () => target ? closeDetail() : setOpen(false)
   return <>
-    <Button onClick={() => setOpen(true)}>{uiText("展开指代注解")}</Button>
+    {focus ? <Button onClick={() => {
+      setTarget(links.find(({ reference }) => reference.start === focus.start && reference.end === focus.end
+        && reference.excerpt === focus.excerpt))
+      setOpen(true)
+    }}>{uiText('核对指代')} · {focus.excerpt}</Button>
+      : <Button onClick={() => setOpen(true)}>{uiText("展开指代注解")}</Button>}
     <Modal open={open} title={target ? labelFor(target) : uiText("指代原文")} footer={null}
       onCancel={close} modalRender={node => <div onKeyDown={event => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return

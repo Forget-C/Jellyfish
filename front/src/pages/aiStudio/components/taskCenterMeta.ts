@@ -57,6 +57,7 @@ function sourceMeta(source: TaskSourceRead | null | undefined, task: TaskUiItem)
 }
 
 const CHAPTER_RELATION_TYPES = new Set([
+  'chapter_analysis',
   'consistency_check',
   'script_optimization',
   'script_simplification',

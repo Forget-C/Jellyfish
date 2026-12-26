@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { AnalysisFollowup } from './AnalysisFollowup';
 import type { FactTarget } from './FactTarget';
+import type { ScriptBoundaryDecision } from './ScriptBoundaryDecision';
+import type { ScriptReview } from './ScriptReview';
+import type { ScriptRewrite } from './ScriptRewrite';
 import type { SourceDecision } from './SourceDecision';
 import type { SourceSpan } from './SourceSpan';
 /**
@@ -20,7 +23,10 @@ export type SourceAnalysisRequest = {
     interactive?: boolean;
     decision?: (SourceDecision | null);
     fact_target?: (FactTarget | null);
-    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full' | 'classification' | 'identity_reading' | 'references' | 'story_facts' | 'outline';
+    rewrite?: (ScriptRewrite | null);
+    semantic?: (ScriptReview | null);
+    boundary?: (ScriptBoundaryDecision | null);
+    scope?: 'first' | 'update' | 'selection' | 'identity' | 'full' | 'classification' | 'identity_reading' | 'references' | 'story_facts' | 'outline' | 'script';
     spans?: Array<SourceSpan>;
     basis_version?: (string | null);
 };

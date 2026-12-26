@@ -19,7 +19,7 @@ from app.services.chapters.analysis_scope import automatic_classification, cover
 from app.services.chapters.analysis_segments import read_source
 from app.services.story_facts.source_structure import source_structure
 from app.services.story_facts.source_units import source_units
-from app.services.directing.errors import DirectingOutputError
+from app.services.directing.errors import AnalysisBasisChanged, DirectingOutputError
 
 
 def basis(chapter, previous=None):
@@ -229,6 +229,22 @@ def locate_references(passages, mentions, inputs, base, stop):
 
 def analyze(llm, inputs):
     """一次综合判断整章，拒绝遗漏、改写或打乱顺序的结果。"""
+    if inputs.rewrite:
+        from app.services.structured_script.rewrite import propose
+        return AnalysisResult(classifications=[], rewrite_report=propose(llm, inputs))
+    if inputs.semantic:
+        from app.services.structured_script.semantic import review
+        return AnalysisResult(classifications=[], semantic_report=review(llm, inputs))
+    if inputs.script_basis:
+        from app.services.structured_script.conversion import convert_script
+        progress = []
+        candidate, waits, repairs, deferred = convert_script(inputs, llm, progress)
+        return AnalysisResult(classifications=[], script_candidate=candidate, script_waits=waits,
+                              script_repairs=repairs, script_deferred=deferred, script_batches=progress)
+    return _analyze_story(llm, inputs)
+
+
+def _analyze_story(llm, inputs):
     if inputs.outline_only or inputs.facts_only:
         from app.services.chapters.outline import read_outline
         from app.services.chapters.story_analysis import read_facts
@@ -425,7 +441,7 @@ def _retain_events(previous, result, spans, text):
 
 def matches_analysis_basis(chapter, task):
     """授权区间来自任务，正文及人工决定必须与受理时一致。"""
-    if version := task.input_snapshot.get('partial_basis_version'):
+    if version := task.input_snapshot.get('partial_basis_version') or task.input_snapshot['agent_input'].get('script_basis'):
         return (chapter is not None and chapter.project_id == task.project_id
                 and ChapterRead.model_validate(chapter).basis_version == version)
     snapshot = dict(task.input_snapshot['agent_input'])
@@ -461,7 +477,7 @@ async def verify_analysis_basis(db, task):
     if task.target_type != 'chapter_draft_analysis':
         chapter = await db.get(Chapter, task.target_id)
         if not matches_analysis_basis(chapter, task):
-            raise DirectingOutputError('原文分析依据已变化，请核对后重新提交')
+            raise AnalysisBasisChanged('原文分析依据已变化，请核对后重新提交')
 
 
 def _record_goal(inputs, result):
@@ -610,6 +626,17 @@ async def deliver_analysis(db, task, result):
         from app.services.chapters.batch_basis import require_batch_basis
         await require_batch_basis(db, task, lock=True)
     inputs = task.input_snapshot['agent_input']
+    if inputs.get('script_basis'):
+        # 只交付候选。正式保存时再核验任务归属及章节版本。
+        if result.get('script_batches'):
+            remaining = [[w['start'], w['end']] for w in result.get('script_waits', [])]
+            result['goal'] = dict(target=inputs['authorized'], remaining=remaining,
+                                  complete=not remaining and bool(result.get('script_candidate')))
+        for key in ('script_candidate', 'script_deferred'):
+            if candidate := result.get(key):
+                candidate['conversion']['task_id'] = task.id
+        result['applied'] = False
+        return
     checks = (result.get('identity_reading') or {}).get('project_checks')
     if inputs.get('facts_only') or inputs.get('outline_only'):
         checks = inputs.get('prior', {}).get('project_checks')

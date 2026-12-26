@@ -17,6 +17,7 @@ from app.services.chat.harness import build_chat_agent
 from app.services.directing.task_budget import BudgetExceeded, SourceQuestion
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
+from app.services.structured_script.declared import ReuseRule, TableReview, TableRule, has_repeated_table, table_feedback
 
 
 class SearchArgs(BaseModel):
@@ -140,6 +141,26 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     search_source.handle_validation_error = denied
 
     tools = [search_source] if inputs.classification_only else [load_source_method, search_source, *events.tools()]
+    if has_repeated_table(inputs.raw_text, evidence.spans, include_known=True):
+        review = TableReview()
+
+        @tool
+        def split_script_table(rule: TableRule | ReuseRule | None = None, repair: int | None = None) -> dict:
+            """只读核对表格。省略 rule 按已有列名和场头取字。陌生重复表格可声明 rule。start/end 为获准整行半开区间，title、note 为场头和附注前缀，columns 从原表头映射到字段。
+            后续回合可仅用 reuse 指向已核实样本起点并指定 start/end。局部重拆传完整新规则与 repair 原批起点，只限未归属整行。"""
+            llm.tool()
+            return table_feedback(inputs.raw_text, rule, allowed=evidence.spans, review=review, repair=repair)
+
+        def invalid_rule(error):
+            llm.tool()
+            locations = [e['loc'] for e in error.errors()]
+            if any('TableRule' in loc for loc in locations):
+                locations = [tuple(key for key in loc if key != 'TableRule')
+                             for loc in locations if 'ReuseRule' not in loc]
+            return json.dumps(dict(issue='invalid_rule', locations=locations))
+
+        split_script_table.handle_validation_error = invalid_rule
+        tools.append(split_script_table)
     if llm.budget.interactive and not inputs.classification_only:
         @tool
         def ask_creator(excerpt: str, question: str, dependency: str) -> dict:
@@ -373,7 +394,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             # 写操作前面已做整组一致性校验。独立读取优先保留能落库的查证。
             slots = min(row['tools'] for row in remaining) - int(bool(receipt and receipt.report.issues and can_read))
             for call in sorted(response.tool_calls, key=lambda c: c['name'] != 'search_source'):
-                if call['name'] not in ('search_source', 'load_source_method', 'event_progress'):
+                if call['name'] not in ('search_source', 'load_source_method', 'event_progress', 'split_script_table'):
                     continue
                 if slots <= 0 or (not can_read and call['name'] != 'search_source'):
                     withheld.add(call['id'])

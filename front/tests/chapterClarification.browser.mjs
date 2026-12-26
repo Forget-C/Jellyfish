@@ -1,3 +1,4 @@
+import { scriptPlan, verifyScript } from './script-facts.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
@@ -5,13 +6,15 @@ import { singleEnv, raw, events, outline, identities, claim } from './chapter-si
 
 const variants = ['相信了', '不相信', '旁人', '先保存', '润色', '空结果', '漏判断', '连续', '检索', '拆句漏判断', '无关接收', '无关认知']
 const verifySource = process.argv.includes('--source')
+const scriptRevision = Number(process.env.S07_SCRIPT_REVISION)
+const delivery = process.argv.includes('--delivery')
 const basis = process.argv.includes('--basis')
 const interleave = process.argv.includes('--interleave')
 if (interleave) assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:/)
 const layouts = process.argv.includes('--layouts')
 for (const variant of verifySource ? ['连续'] : basis ? ['漏判断'] : layouts || interleave ? ['检索'] : process.argv.length > 2 ? process.argv.slice(2) : variants) {
   assert.ok(variants.includes(variant))
-  const offset = verifySource ? 109 : basis ? 1233 : interleave ? 1326 : layouts ? 918 : variants.indexOf(variant) * 100
+  const offset = delivery ? -18956 : scriptRevision ? -18989 : verifySource ? 109 : basis ? 1233 : interleave ? 1326 : layouts ? 918 : variants.indexOf(variant) * 100
   const other = variant === '旁人'
   const saved = variant === '先保存'
   const weather = variant === '无关认知'
@@ -70,11 +73,16 @@ for (const variant of verifySource ? ['连续'] : basis ? ['漏判断'] : layout
     REFERENCES: references, FACTS: { events: rows, relations: [claim] }, OUTLINE: { ...outline, summary, views, items: saved ? outline.items : [] },
   }
   if (unrelated) edited.OUTLINE.events = [1, 2, 3, 4, 5, received, received + 1]
+  const consistent = edited.OUTLINE
   if (failure) edited.OUTLINE = variant === '空结果' ? {} : { summary: '工程师在车间外。', events: [1] }
   const initial = polish ? { ...outline, items: clues.map((text, i) => ({ kind: '未决线索', text, events: [i + 1] })) } : outline
+  const repaired = { ...consistent, items: initial.items }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-clarification-', port: 35713 + offset, apiPort: 38713 + offset,
-    env: { ...singleEnv, CANVAS_BROWSER_OUTLINE: JSON.stringify(initial), CANVAS_BROWSER_REVISION: JSON.stringify({ text, edited }) },
+    env: { ...singleEnv,
+      ...(delivery && { CANVAS_BROWSER_OUTLINE_UPDATES: JSON.stringify(scriptRevision === 1 ? [initial, initial] : [edited.OUTLINE, repaired, repaired]) }),
+      ...(scriptRevision && { CANVAS_BROWSER_NOVEL: JSON.stringify({ [text]: scriptPlan(text), [raw]: scriptPlan(raw) }) }),
+      CANVAS_BROWSER_OUTLINE: JSON.stringify(initial), CANVAS_BROWSER_REVISION: JSON.stringify({ text, edited }) },
   })
   try {
     let page = await device()
@@ -185,6 +193,13 @@ for (const variant of verifySource ? ['连续'] : basis ? ['漏判断'] : layout
       await fresh.getByRole('button', { name: '故事理解', exact: true }).click()
       await fresh.getByRole('button', { name: '剧情事实', exact: true }).click()
       await fresh.getByRole('button', { name: '眼镜 · 林渡结束持有 · 阿旧开始持有' }).waitFor()
+      await fresh.getByRole('button', { name: /^剧\s*本$/ }).click()
+      await fresh.getByRole('button', { name: '生成剧本', exact: true }).click()
+      const preparation = fresh.getByRole('region', { name: '剧本生成准备' })
+      await preparation.getByText(expected.raw_text, { exact: true }).waitFor()
+      await preparation.getByText(/已分析指代/).waitFor()
+      await preparation.getByText(/有效剧情事实 6/).waitFor({ timeout: 3000 })
+      assert.equal(await preparation.getByRole('button', { name: /授权补查/ }).count(), 0)
       const read = storyboardRequests(fresh, controls).send
       assert.deepEqual(await read(path), expected)
       const records = await read(path + '/history')
@@ -233,9 +248,15 @@ for (const variant of verifySource ? ['连续'] : basis ? ['漏判断'] : layout
         assert.equal(sixth.cognition.stance, '不相信')
         assert.deepEqual(records[1].understanding, original.understanding)
       }
+      if (revision === scriptRevision) await verifyScript(fresh, api, path, expected, read)
+      if (delivery && revision === scriptRevision) {
+        const { deliver } = await import('./script-handoff.mjs')
+        await deliver({ device, url, api, studio, path, expected })
+      }
       await fresh.close()
     }
     if (basis) await verifyBasis(original, 1)
+    if (scriptRevision === 1) continue
     const first = original
     await check?.(first, '随后')
     const reopen = async () => {

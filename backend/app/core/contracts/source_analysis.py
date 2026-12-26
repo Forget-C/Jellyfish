@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from app.core.contracts.directing.workspace import SourceSpan
+from app.schemas.structured_script import ScriptLink, ScriptScene, ScriptGuidance
 from app.schemas.source_explanations import SourceClassification, SourceMarker, SourceUse
 
 
@@ -45,11 +46,96 @@ class FactTarget(BaseModel):
         return self
 
 
+class ReviewItem(BaseModel, extra='forbid'):
+    """本机稿按当前表达顺序提供，原文由服务端按位置取字。"""
+    text: str
+    spans: list[SourceSpan]
+    intentional: bool = False
+
+
+class ScriptReview(BaseModel, extra='forbid'):
+    """定向核对不得默认扩大为全篇。"""
+    mode: Literal['targeted', 'full']
+    items: list[ReviewItem] = Field(min_length=1)
+
+
+class RewriteScene(BaseModel, extra='forbid'):
+    """当前剧本中的场序与获准发送的内容。"""
+    position: int = Field(ge=1, strict=True)
+    scene: ScriptScene
+
+
+class ScriptInsertion(BaseModel, extra='forbid'):
+    """补入是新项。场内位置由前一项的稳定标识确定，空值表示场首。"""
+    target: str = Field(pattern=r'\S')
+    scene_id: str = Field(pattern=r'\S')
+    position: int = Field(ge=1, strict=True)
+    after: str | None = Field(None, pattern=r'\S')
+    kind: Literal['action', 'dialogue', 'description', 'sound', 'screen_text', 'transition', 'note']
+
+
+class ScriptRewrite(BaseModel, extra='forbid'):
+    """仅发送可重做的项和另行批准的相邻场。"""
+    selection: SourceSpan | None = None
+    sources: list[ScriptLink] = Field(default_factory=list)
+    insertion: ScriptInsertion | None = None
+    targets: list[RewriteScene]
+    neighbors: list[RewriteScene] = Field(default_factory=list)
+    guidance: list[ScriptGuidance] = Field(default_factory=list)
+
+    @model_validator(mode='after')
+    def check_selection(self):
+        """拒绝歧义标识、越区语境及不属于本次范围的建议。"""
+        if self.insertion:
+            self.check_insertion()
+            return self
+        if not self.targets:
+            raise ValueError('请选择剧本重做目标')
+        scenes = [*self.targets, *self.neighbors]
+        item_ids = [item.id for row in scenes for item in row.scene.items]
+        positions = {row.position for row in self.targets}
+        if (len(set(item_ids)) != len(item_ids) or len({row.scene.id for row in scenes}) != len(scenes)
+                or len({row.position for row in scenes}) != len(scenes)
+                or any(not {row.position - 1, row.position + 1} & positions for row in self.neighbors)):
+            raise ValueError('请核对剧本重做范围与相邻场次')
+        allowed = {'chapter': {None}, 'scene': {row.scene.id for row in self.targets},
+                   'item': {item.id for row in self.targets for item in row.scene.items}}
+        if self.selection or self.sources:
+            self.check_sources(allowed['item'])
+        if any(note.target not in allowed.get(note.scope, set()) for note in self.guidance):
+            raise ValueError('建议不属于重做范围')
+        return self
+
+    def check_insertion(self):
+        """未映射选段只能新建一项，不可附带重写其他内容。"""
+        span, insert = self.selection, self.insertion
+        if (self.targets or self.neighbors or not span or len(self.sources) != 1
+                or any(note.scope != 'chapter' for note in self.guidance)):
+            raise ValueError('请单独指定补入位置')
+        link = self.sources[0]
+        if (insert.target in (insert.after, insert.scene_id) or link.target != insert.target
+                or link.field != insert.kind or link.start != span.start or link.end != span.end):
+            raise ValueError('请核对补入出处与位置')
+
+    def check_sources(self, targets: set[str]):
+        """每个授权目标必须至少有一处选段内的引用，其余出处只随对应目标送核。"""
+        span = self.selection
+        if not span or not self.sources or any(link.target not in targets for link in self.sources):
+            raise ValueError('请核对原文重转范围')
+        if {link.target for link in self.sources if link.start < span.end and span.start < link.end} != targets:
+            raise ValueError('所选剧本内容未引用该选段')
+
+
 class AnalysisInput(BaseModel):
     """任务受理时固定的章节内容。"""
     batch_questions: list[dict[str, str]] = Field(default_factory=list, exclude_if=lambda value: not value)
     clue_project: str | None = Field(None, exclude_if=lambda value: value is None)
     fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)
+    rewrite: ScriptRewrite | None = Field(None, exclude_if=lambda value: value is None)
+    semantic: ScriptReview | None = Field(None, exclude_if=lambda value: value is None)
+    script_resume: dict | None = Field(None, exclude_if=lambda value: value is None)
+    script_guidance: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    script_basis: str | None = Field(None, exclude_if=lambda value: value is None)
     outline_only: bool = Field(default=False, exclude_if=lambda value: not value)
     facts_only: bool = Field(default=False, exclude_if=lambda value: not value)
     references_only: bool = Field(default=False, exclude_if=lambda value: not value)
@@ -430,6 +516,13 @@ class Reading(BaseModel):
 
 class AnalysisResult(BaseModel):
     """可按原文位置逐处核对的自动分类。"""
+    rewrite_report: dict | None = Field(None, exclude_if=lambda value: value is None)
+    semantic_report: dict | None = Field(None, exclude_if=lambda value: value is None)
+    script_batches: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    script_repairs: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    script_waits: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
+    script_deferred: dict | None = Field(None, exclude_if=lambda value: value is None)
+    script_candidate: dict | None = Field(None, exclude_if=lambda value: value is None)
     outline: dict | None = Field(None, exclude_if=lambda value: value is None)
     fact_target: FactTarget | None = Field(None, exclude_if=lambda value: value is None)
     source_mentions: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
