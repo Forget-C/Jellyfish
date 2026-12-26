@@ -279,11 +279,12 @@ class PlanSyncResult(BaseModel):
 
 
 class PlanCopy(BaseModel, extra="forbid", str_strip_whitespace=True):
-    """以来源修订和采用稿确认同稿复制，副本编号标识本次创建。"""
+    """锁定来源修订和采用稿，指定章节版本时改用该版正式剧本另建。"""
     target_id: UUID
     name: str = Field(min_length=1, max_length=128)
     revision: int = Field(ge=1)
     basis_version: str = Field(min_length=64, max_length=64)
+    chapter_version: str | None = Field(default=None, min_length=64, max_length=64)
     requirements: bool
     statement: bool
     designs: bool

@@ -1,6 +1,6 @@
-import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
+import { Alert, Button, Checkbox, Input, Modal, Radio, Space } from 'antd'
 import { useEffect, useState, type ReactNode } from 'react'
-import { StudioChaptersService, type PlanDiscardPreview, type PlanRead, type PlanSummary } from '../../../../../services/generated'
+import { StudioChaptersService, type ChapterRead, type PlanDiscardPreview, type PlanRead, type PlanSummary } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
 import { PlanLossDetails, planBusy } from '../../../chapter/components/PlanLossDetails'
@@ -55,7 +55,11 @@ function CopyPlan({ chapterId, plan, open }: {
   const [source, setSource] = useState<PlanRead>()
   const [target, setTarget] = useState('')
   const [name, setName] = useState('')
-  const [confirmed, setConfirmed] = useState(false)
+  const [chapter, setChapter] = useState<ChapterRead>()
+  const [script, setScript] = useState<'original' | 'current'>()
+  const current = script === 'current' ? chapter : undefined
+  const scenes = current?.structured_script?.scenes ?? source?.structured_script.scenes ?? []
+  const order = source?.shooting_order.filter(id => scenes.some(scene => scene.id === id)) ?? []
   const [selected, setSelected] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -65,10 +69,16 @@ function CopyPlan({ chapterId, plan, open }: {
     setBusy(true)
     setTarget(crypto.randomUUID())
     setSelected([])
-    setConfirmed(false)
+    setScript(undefined)
+    setChapter(undefined)
+    setSource(undefined)
     try {
       const { data } = await StudioChaptersService.getShootingPlan(scope)
       if (!data || data.revision !== plan.revision) throw new Error(t('来源方案已更新，请刷新列表'))
+      if (!plan.current_script) {
+        const result = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
+        setChapter(result.data ?? undefined)
+      }
       setSource(data)
       setName(t('{{name}} 副本', { name: data.name.slice(0, 122) }))
     } catch (cause) { setError(apiErrorMessage(cause)) }
@@ -80,6 +90,7 @@ function CopyPlan({ chapterId, plan, open }: {
     setError('')
     try {
       await StudioChaptersService.copyShootingPlan({ ...scope, requestBody: {
+        chapter_version: current?.basis_version,
         target_id: target, revision: source.revision, basis_version: source.basis_version, name: name.trim(),
         requirements: selected.includes('requirements'), statement: selected.includes('statement'),
         designs: selected.includes('designs'), objects: selected.includes('objects'),
@@ -89,25 +100,37 @@ function CopyPlan({ chapterId, plan, open }: {
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
-  return <>
+  const cancel = () => { if (!busy) { setTarget(''); setSource(undefined) } }
+  return <span onKeyDown={event => {
+    if (target && event.key === 'Escape') { event.stopPropagation(); cancel() }
+  }}>
     <Button type="text" aria-label={t('复制方案') + ' ' + plan.name} onClick={start}>{t('复制方案')}</Button>
     <Modal open={!!target} title={t('复制拍摄方案')} okText={t('创建副本')} cancelText={t('取消')}
-      confirmLoading={busy} onOk={submit} onCancel={() => { if (!busy) { setTarget(''); setSource(undefined) } }}
-      okButtonProps={{ disabled: !source || !confirmed || !name.trim() }}>
+      confirmLoading={busy} onOk={submit} onCancel={cancel}
+      okButtonProps={{ disabled: !source || !script || !name.trim() }}>
       {error && <Alert type="error" message={error} />}
       {source && <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-        <strong>{plan.name} · {plan.current_script ? t('当前剧本') : t('较早剧本')} · {t('共 {{count}} 场', { count: source.shooting_order.length })}</strong>
+        <strong>{plan.name} · {plan.current_script ? t('当前剧本') : t('较早剧本')}</strong>
+        <Radio.Group value={script} onChange={event => setScript(event.target.value)}>
+          <Space direction="vertical">
+            <Radio value="original">{t('沿用原方案剧本和拍摄范围')}</Radio>
+            {chapter && <Radio value="current" disabled={chapter.structured_script?.identity_basis?.status !== 'confirmed'}>
+              {t('改用当前正式剧本另建')}
+            </Radio>}
+          </Space>
+        </Radio.Group>
+        {chapter && chapter.structured_script?.identity_basis?.status !== 'confirmed' && <span>{t('请先采用正式剧本并确认身份')}</span>}
+        {current && <span>{t('仅保留能对应的场次与成果，新增场次需另选。原方案仍用旧稿。')}</span>}
         <details>
-          <summary>{t('拍摄范围')} · {source.basis_version.slice(0, 8)}</summary>
+          <summary>{t('拍摄范围')} · {t('共 {{count}} 场', { count: order.length })} · {(current ?? source).basis_version.slice(0, 8)}</summary>
           <ol style={{ maxHeight: 128, overflowY: 'auto' }}>
-            {source.shooting_order.map(id => {
-              const index = source.structured_script.scenes.findIndex(scene => scene.id === id)
-              const scene = source.structured_script.scenes[index]
+            {order.map(id => {
+              const index = scenes.findIndex(scene => scene.id === id)
+              const scene = scenes[index]
               return <li key={id}>{t('第 {{number}} 场', { number: index + 1 })} {scene.heading || scene.title}</li>
             })}
           </ol>
         </details>
-        <Checkbox checked={confirmed} onChange={event => setConfirmed(event.target.checked)}>{t('沿用原方案剧本和拍摄范围')}</Checkbox>
         <label>{t('副本名称')}<Input maxLength={128} value={name} onChange={event => setName(event.target.value)} /></label>
         <Checkbox.Group value={selected} onChange={setSelected}>
           <Space direction="vertical">{Object.entries(categories).map(([key, label]) =>
@@ -116,7 +139,7 @@ function CopyPlan({ chapterId, plan, open }: {
         <span>{t('只复制范围内已采用的内容。副本可独立修改，不带入任务和画布记录，不发起生成。')}</span>
       </Space>}
     </Modal>
-  </>
+  </span>
 }
 
 function DiscardPlan({ chapterId, plan, onDeleted }: {

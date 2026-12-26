@@ -230,6 +230,29 @@ async def _task_impacts(db, project_id, proposed, mapping):
                                    + '；'.join(impacts))
 
 
+def map_script(plan, current: ChapterRead, report: PlanSyncResult):
+    """同步与换稿另建共用稳定位置核对。仅返回正式内容，不改来源或转移任务。"""
+    after = current.structured_script
+    if not after or not after.identity_basis or after.identity_basis.status != "confirmed":
+        raise HTTPException(409, "请先采用正式剧本并确认身份")
+    before = AdoptedScript.model_validate(plan.structured_script)
+    if before == after:
+        raise HTTPException(409, "方案已使用当前正式剧本")
+    mapping = _Mapping(before, after, report)
+    order = [key for key in plan.shooting_order if mapping.keep(key, "拍摄范围", "", key in mapping.scenes)]
+    objects = _objects(plan, before, after, mapping)
+    data = _direction(plan, mapping, {look["id"] for look in objects["shared_looks"]})
+    if plan.object_reviews:
+        data["_object_reviews"] = [row for row in plan.object_reviews if row["item_id"] in mapping.safe]
+    requirements = dict(plan.requirements or {})
+    if "timings" in requirements:
+        requirements["timings"] = {key: row for key, row in requirements["timings"].items()
+                                   if not key or mapping.keep(key, "时长", row, key in mapping.safe)}
+    return mapping, dict(selected_scenes=order, requirements=requirements if plan.requirements is not None else None,
+                         design_data=data, structured_script=after.model_dump(mode="json"),
+                         basis_version=current.basis_version, **objects)
+
+
 async def sync(db, chapter, plan_id: str, body: PlanSync) -> PlanSyncResult:
     """调用方已锁章并验证读写权限。仅确认时一次写入整套正式内容。"""
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
@@ -241,38 +264,15 @@ async def sync(db, chapter, plan_id: str, body: PlanSync) -> PlanSyncResult:
         raise HTTPException(409, "正式章节已更新，请重新打开核对")
     if plan.revision != body.revision or plan.basis_version != body.basis_version:
         raise HTTPException(409, "方案已更新，请重新打开核对")
-    after = current.structured_script
-    if not after or not after.identity_basis or after.identity_basis.status != "confirmed":
-        raise HTTPException(409, "请先采用正式剧本并确认身份")
-    before = AdoptedScript.model_validate(plan.structured_script)
-    if before == after:
-        raise HTTPException(409, "方案已使用当前正式剧本")
     report = PlanSyncResult()
-    mapping = _Mapping(before, after, report)
-    order = [key for key in plan.shooting_order if mapping.keep(key, "拍摄范围", "", key in mapping.scenes)]
-    objects = _objects(plan, before, after, mapping)
-    data = _direction(plan, mapping, {look["id"] for look in objects["shared_looks"]})
-    if plan.object_reviews:
-        data["_object_reviews"] = [row for row in plan.object_reviews if row["item_id"] in mapping.safe]
-    requirements = dict(plan.requirements or {})
-    if "timings" in requirements:
-        requirements["timings"] = {key: row for key, row in requirements["timings"].items()
-                                   if not key or mapping.keep(key, "时长", row, key in mapping.safe)}
-    proposed = ShootingPlan(id=plan.id, chapter_id=chapter.id, name=plan.name, revision=plan.revision + 1,
-                            selected_scenes=order, requirements=requirements if plan.requirements is not None else None,
-                            design_data=data, structured_script=after.model_dump(mode="json"),
-                            basis_version=current.basis_version, **objects)
+    mapping, changes = map_script(plan, current, report)
+    proposed = ShootingPlan(id=plan.id, chapter_id=chapter.id, name=plan.name, revision=plan.revision + 1, **changes)
     await _task_impacts(db, chapter.project_id, proposed, mapping)
     if body.confirm:
         reviews = (plan.design_data or {}).get("_sync_reviews", [])
-        data["_sync_reviews"] = [*reviews, *report.review, *report.unavailable]
-        plan.design_data = data
-        plan.selected_scenes = order
-        plan.requirements = requirements if plan.requirements is not None else None
-        for field, value in objects.items():
+        changes["design_data"]["_sync_reviews"] = [*reviews, *report.review, *report.unavailable]
+        for field, value in changes.items():
             setattr(plan, field, value)
-        plan.structured_script = proposed.structured_script
-        plan.basis_version = current.basis_version
         plan.revision += 1
         await db.flush()
     return report
