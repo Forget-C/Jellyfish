@@ -538,6 +538,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   // 定妆照独立保存，离开页面时与角色档案共用一个路由拦截器。
   const [locationParams] = useSearchParams()
   const requestedLook = kind === 'character' && fullDetail && locationParams.has('file') ? locationParams.get('look') : null
+  const [lookPanel, setLookPanel] = useState<HTMLDivElement | null>(null)
+  const [profileLook, setProfileLook] = useState<CharacterLookRead>()
   const [looksOpen, setLooksOpen] = useState(false)
   useEffect(() => {
     if (open && requestedLook && resource?.id === assetId) setLooksOpen(true)
@@ -1173,7 +1175,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       {savedActions.includes(uiText("项目演员")) && <Alert type="info" message={uiText("演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。")} />}
     </>}
     {resource?.project_id && (!assetId || resource.id === assetId) && (
-      <DefaultActor characterDescription={description} characterStyle={[visualStyle, style].filter(Boolean).join(' · ')} onManage={setManagedActor} key={resource.id + refreshVersion} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
+      <DefaultActor characterDescription={description} characterStyle={[visualStyle, style].filter(Boolean).join(' · ')} onLookCreated={setProfileLook} onManage={setManagedActor} key={resource.id + refreshVersion} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
       disabled={controlsBusy} onConfirmed={() => recordSave(uiText("选角"))} onSaved={actorId => {
         if (savedResource.current?.id !== resource.id) return
         const next = { ...savedResource.current, default_actor_id: actorId }
@@ -1185,7 +1187,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={<>{actorTags}{detailStyles}</>} />)
   const detailPictures = <AssetPictures actorName={kind === 'actor' ? resource?.name : undefined} onPhotoRemoved={() => {
     if (resource) { onMainImageSaved?.(); void reloadImages(resource.id) }
-  }} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onCorrectAngle={correctAngle} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={blockImageChoice || controlsBusy}
+  }} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onCorrectAngle={correctAngle} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={blockImageChoice || controlsBusy}
     portraitUpload={kind === 'actor' && resource && (!assetId || resource.id === assetId) && <>
       {actorTrial.actions}
       <ActorPortraitUpload
@@ -1240,7 +1242,12 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     {resource?.derived_from_name && <small>{uiText('衍生自「{{name}}」', { name: resource.derived_from_name })}</small>}
     {detailFields}
     {lasting && <section><h3>{uiText("长期参考")}</h3>{referenceSection()}</section>}
-  </>} pictures={detailPictures} />
+  </>} pictures={kind === 'character' && resource && (!assetId || resource.id === assetId)
+    ? <div className="h-full overflow-y-auto">
+        <div ref={setLookPanel} />
+        {(!!images.length || imageError) && detailPictures}
+      </div>
+    : detailPictures} />
   if (castUnavailable) return <ResourceEditorFrame id={drawerId} drawer={isDrawer} inline={inline}
     open={open} title={uiText('角色设定')} backLabel={uiText('返回')} onClose={onClose}
     actions={null} renderToolbar={renderToolbar}>
@@ -1365,9 +1372,10 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       {error && <Alert type="error" message={error} />}{page === 'references' ? referencePicker : generationPanel}
       {Object.entries(tasks).filter(([, task]) => task?.status === 'failed').map(([angle, task]) => <Alert key={angle} type="error" message={`${angleLabel(angle)}：${task?.error}`} />)}
     </AssetGenerationDialog>}
-    {open && kind === 'character' && assetId && <CharacterLooks onGenerate={openGeneration}
+    {open && kind === 'character' && (assetId || resource) && <CharacterLooks
+      panel={lookPanel} onOpen={() => setLooksOpen(true)} profileLook={profileLook} onGenerate={openGeneration}
       generationDisabled={page === 'publish' || openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length}
-      key={assetId} characterId={assetId}
+      key={assetId ?? resource!.id} characterId={assetId ?? resource!.id}
       projectId={resource?.project_id ?? undefined} characterName={resource?.name} views={views}
       selectionDisabled={dirty || controlsBusy} open={looksOpen} onClose={() => setLooksOpen(false)} onState={setLookState} saveRef={saveLook} />}
     {open && relation && resource?.id === assetId && <ActorRelation key={relation.id} {...relation} onClose={() => setRelation(undefined)} />}

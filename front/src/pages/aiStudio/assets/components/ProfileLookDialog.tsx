@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { Alert, Button, Image, Input, Modal, message } from 'antd'
-import { StudioCharacterLooksService } from '../../../../services/generated'
+import { type CharacterLookRead, StudioCharacterLooksService } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { buildFileDownloadUrl } from '../utils'
 import { useAppearanceRequest } from './useAppearanceRequest'
 
 /** 明确选择当前演员的具体档案成员，独立确认建套。 */
-export function ProfileLookDialog({ characterId, characterName, actorId, actorName, photoId, fileId, disabled }: {
+export function ProfileLookDialog({ characterId, characterName, actorId, actorName, photoId, fileId, onLookCreated, disabled }: {
+  onLookCreated?: (look: CharacterLookRead) => void
   characterId: string; characterName: string; actorId: string; actorName: string
   photoId: number; fileId: string; disabled: boolean
 }) {
@@ -22,10 +23,11 @@ export function ProfileLookDialog({ characterId, characterName, actorId, actorNa
     const request = requests.begin(characterId, input)
     setSaving(true)
     try {
-      await StudioCharacterLooksService.createProfileLook({
+      const { data } = await StudioCharacterLooksService.createProfileLook({
         characterId, requestBody: { ...input, request_id: request.idempotencyKey },
       })
       request.accepted()
+      if (data) onLookCreated?.(data)
       setOpen(false)
       setName('')
       message.success(t('已保存定妆照'))

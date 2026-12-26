@@ -7,6 +7,7 @@ import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { receiptUncertain } from './useAppearanceRequest'
 import { AppearanceCandidateDrawer } from './AppearanceCandidateDrawer'
 import { LibraryImportDrawer } from './ResourceCreateButton'
+import type { CharacterLookRead } from '../../../../services/generated'
 import { ProfileLookDialog } from './ProfileLookDialog'
 import { ActorDerivation } from './ActorDerivation'
 import type { Resource } from './ResourceEditorDrawer'
@@ -38,13 +39,13 @@ function ActorProfile({ actor, onClose }: { actor: Actor; onClose: () => void })
   </Modal>
 }
 
-type ActorPickerProps = { characterStyle?: string; characterDescription?: string; preset?: Actor; onCancelPreset?: () => void; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
+type ActorPickerProps = { onLookCreated?: (look: CharacterLookRead) => void; characterStyle?: string; characterDescription?: string; preset?: Actor; onCancelPreset?: () => void; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
   | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
   | { actorId: null; batch?: never; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
 )
 
 /** 复用项目演员检索。补记定妆照时不提供导入、改选或解除默认选角。 */
-export function DefaultActor({ characterStyle, characterDescription, preset, onCancelPreset, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
+export function DefaultActor({ onLookCreated, characterStyle, characterDescription, preset, onCancelPreset, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState<'only' | Actor>()
@@ -204,7 +205,7 @@ export function DefaultActor({ characterStyle, characterDescription, preset, onC
                   setPhotos(previous => previous?.filter(row => row.id !== photo.id))
                 }} />
               {photo.is_primary && <small>{t('主图')}</small>}
-              {characterId && characterName && <ProfileLookDialog characterId={characterId} characterName={characterName}
+              {characterId && characterName && <ProfileLookDialog onLookCreated={onLookCreated} characterId={characterId} characterName={characterName}
                 actorId={actorId} actorName={name} photoId={photo.id} fileId={photo.file_id} disabled={disabled} />}
             </div>)}
           </Image.PreviewGroup>
