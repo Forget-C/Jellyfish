@@ -204,6 +204,11 @@ class EventReview:
                 if signature not in self._checks:
                     self._checks[signature] = _check_link(raw, counts, event, result is not None)
                 link, reasons = self._checks[signature]
+                # 角色及持有变化可独立编辑，须在端点缓存之外重新核对。
+                if result and not reasons and _transfer_only(link, event, links):
+                    issues.append(RelationIssue((i, j, k), deepcopy(raw), {'ownership': '交接缺少独立所属依据'},
+                                                (event.start, event.end), ('查证原文', '保留未决')))
+                    continue
                 if not reasons:
                     if result:
                         event.relations.append(link.model_copy(deep=True))
@@ -323,6 +328,18 @@ def _parse_link(raw):
                               in ('missing', 'string_too_short') else '关系结构错误')
         return None, reasons
     return link, {}
+
+
+def _transfer_only(link, event, rows):
+    """交接角色及同一物品的持有变化均不能单独证明所属。"""
+    if link.kind != '所属' or link.status != '成立':
+        return False
+    if any(p.name == link.target and p.role in ('递交者', '接收者') for p in event.participants):
+        return True
+    holders = [(row.get('subject'), row.get('status')) for row in rows if isinstance(row, dict)
+               and row.get('kind') == '持有' and row.get('target') == link.subject]
+    return any(person == link.target and state in ('成立', '结束') for person, state in holders) and all(
+        any(state == expected for _, state in holders) for expected in ('成立', '结束'))
 
 
 def _check_link(raw, counts, event, located):

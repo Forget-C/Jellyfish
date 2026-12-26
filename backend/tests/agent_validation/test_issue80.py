@@ -19,10 +19,11 @@ def test_wrong_owner_adoption(preset):
             assert result["pending_events"][0]["index"] == 1
             assert [event["start"] for event in result["events"]] == [0, 22, 34]
             return
-        # 人工反证清晰，程序仍采用错误所属。修复语义缺口后应更新该反例。
+        # 第 80 票曾采用错误所属。旧解析仍接受该结构，正式采用须隔离交接所推断的所属。
         assert transfer.excerpt == '林渡把工程师的眼镜递给阿旧。'
-        assert result['events'][1]['relations'][2]['target'] == '林渡'
-        assert result['goal']['complete']
+        assert [link['kind'] for link in result['events'][1]['relations']] == ['持有', '持有']
+        assert result['pending_relations'] == [[1, 0, 2]]
+        assert not result['goal']['complete']
 
 
 def test_large_output():
