@@ -20,3 +20,4 @@ from .tokens import TokenRequest, TokenUsage
 from .dispatch import DispatchDecision, check_dispatch
 from .corrections import Correction
 from .work import WorkDecision, WorkRequest, reserve_work
+from .checkpoint import ExecutionCheckpoint, resume
