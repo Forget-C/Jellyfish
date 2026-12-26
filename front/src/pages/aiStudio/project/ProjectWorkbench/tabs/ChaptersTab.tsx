@@ -183,8 +183,8 @@ function ChaptersContent() {
       }} />}
     {editingId && <ChapterRawTextEditorDrawer key={editingId} sourceTask={sourceTask} open chapterId={editingId} projectId={projectId} onClose={closeEditor}
       onReadDenied={denyRead} onReviewCanvases={position => {
-        if (state?.canvasReturn) closeEditor()
-        else setParams({ tab: 'chapters', canvases: editingId }, { state: { scriptReturn: position } })
+        // 「查看画布」明确进入列表，普通「返回」才恢复原方案与专业位置。
+        setParams({ tab: 'chapters', canvases: editingId }, { state: { scriptReturn: position } })
       }}
       onSaved={({ rawText }) => {
         void refresh()

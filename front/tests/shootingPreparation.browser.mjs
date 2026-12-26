@@ -324,9 +324,12 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
         assert.ok(await preview.evaluate(el => el.scrollWidth <= el.clientWidth))
         await button(page, '确认放弃方案').click()
         await startDiscard.waitFor({ state: 'hidden', timeout: 4000 })
-        assert.equal((await page.request.get(sourceUrl)).status(), 404)
-        assert.deepEqual(await send(targetUrl), target)
-        assert.deepEqual((await send(file)).plan_locations.map(row => row.plan_id), [target.id])
+        const reader = await device()
+        const read = storyboardRequests(reader, controls).send
+        assert.equal((await reader.request.get(sourceUrl)).status(), 404)
+        assert.deepEqual(await read(targetUrl), target)
+        assert.deepEqual((await read(file)).plan_locations.map(row => row.plan_id), [target.id])
+        await reader.close()
         assert.equal((await page.request.delete(file + '?project_id=canvas-project')).status(), 409)
         assert.deepEqual(await tasks(), originalTasks)
         assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
@@ -1436,6 +1439,10 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     await button(page, '编辑导演决定').waitFor()
     const complete = await send(active)
     assert.deepEqual(complete.direction, { statement, decisions: { [item]: second, [ids[2]]: custom } })
+    const reader = await device()
+    assert.deepEqual(await storyboardRequests(reader, controls).send(active), complete)
+    assert.deepEqual((await send(controls)).media_calls, [])
+    await reader.close()
     console.log('multi', final.id, id, partial.revision, complete.revision, complete.direction)
     return
   }

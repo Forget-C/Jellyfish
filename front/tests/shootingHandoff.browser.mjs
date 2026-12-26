@@ -40,7 +40,7 @@ try {
   const panel = page.getByRole('region', { name: '专业协作' })
   await page.getByLabel('本次工作第 1 场').check()
   await click('生成分镜')
-  assert.equal(await panel.getByRole('option').count(), 1)
+  assert.equal(await panel.getByLabel('协作条目').getByRole('option').count(), 1)
   assert.match(await panel.innerText(), /待补 · 美术、摄影、声音/)
   assert.match(await panel.innerText(), /费用未知/)
   await click('暂不授权')
