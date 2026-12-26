@@ -23,6 +23,7 @@ type UncertainSubmission = {
   taskId?: string
   accepted?: boolean
   recoverMedia?: MediaKind
+  retryText?: () => Promise<ChatTurnReceipt>
   accept: (receipt?: ChatTurnReceipt) => void
 }
 
@@ -101,13 +102,22 @@ export function useExperimentSubmission(sessionId: string | undefined, history: 
     if (isCurrent(attempt)) setNotice({ kind: 'rejected', message })
   }
 
-  const checkHistory = async () => {
+  const checkHistory = async (action: 'read' | 'retry-text' = 'read') => {
     const uncertain = uncertainRef.current
     if (!uncertain || checkingRef.current?.submission === uncertain) return
     const check: NonNullable<typeof checkingRef.current> = {submission: uncertain}
     checkingRef.current = check
     setNotice({ kind: 'checking', accepted: uncertain.accepted })
     try {
+      // 只有用户明确重试时才重送文本原命令。历史中的相同提示词不能证明受理。
+      if (action === 'retry-text' && uncertain.retryText) {
+        const receipt = await uncertain.retryText()
+        if (uncertainRef.current !== uncertain || !isCurrent(uncertain.attempt)) return
+        uncertainRef.current = undefined
+        setNotice(undefined)
+        uncertain.accept(receipt)
+        return
+      }
       const request = uncertain.recoverMedia && !uncertain.taskId
         ? bindChatSession(uncertain.recoverMedia, uncertain.sessionId).mediaReceipt(uncertain.attempt.requestId)
         : undefined
@@ -146,8 +156,13 @@ export function useExperimentSubmission(sessionId: string | undefined, history: 
       } else {
         setNotice({ kind: uncertain.accepted ? 'run-unavailable' : 'unknown', historyUnavailable: false })
       }
-    } catch {
+    } catch (error) {
       if (uncertainRef.current === uncertain && isCurrent(uncertain.attempt)) {
+        if (action === 'retry-text' && isRejectedSubmission(error)) {
+          uncertainRef.current = undefined
+          reject(uncertain.attempt, defaultTaskActionErrorMessage(error, uiText("文本请求提交失败，请检查模型配置")))
+          return
+        }
         setNotice({ kind: uncertain.accepted ? 'run-unavailable' : 'unknown', historyUnavailable: true })
       }
     } finally {
@@ -156,7 +171,7 @@ export function useExperimentSubmission(sessionId: string | undefined, history: 
   }
 
   const checkOutcome = async (
-    attempt: Attempt, targetSessionId: string, accept: (receipt?: ChatTurnReceipt) => void, result?: { taskId?: string; accepted?: boolean; recoverMedia?: MediaKind },
+    attempt: Attempt, targetSessionId: string, accept: (receipt?: ChatTurnReceipt) => void, result?: Pick<UncertainSubmission, 'taskId' | 'accepted' | 'recoverMedia' | 'retryText'>,
   ) => {
     if (!isCurrent(attempt)) return
     uncertainRef.current = { attempt, sessionId: targetSessionId, accept, ...result }

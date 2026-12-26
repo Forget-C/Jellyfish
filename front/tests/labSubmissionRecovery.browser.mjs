@@ -42,6 +42,7 @@ let holdTextSnapshot
 let textSendsAfterClear = false
 let textSnapshotUnavailable = false
 const newTextEventCursors = []
+const firstKeys = []
 const newTextSession = {
   id: 'text-new', lab_type: 'text', title: '新文本会话', created_at: timestamp, updated_at: timestamp,
 }
@@ -110,6 +111,8 @@ try {
     }
     if (url.pathname.endsWith('/text/text-new/turns')) {
       writes.push(request.postDataJSON())
+      firstKeys.push(request.headers()['idempotency-key'])
+      if (firstKeys.length <= 2) return route.abort('failed')
       return route.fulfill({status: 202, json: {data: {...turnReceipt(route, 'first-turn'), cursor: 8}}})
     }
     if (url.pathname.endsWith('/text/text-new/events')) {
@@ -518,6 +521,10 @@ try {
     if (new URL(response.url()).pathname.endsWith('/text/text-new/snapshot')) newSessionSnapshots.push(response.status())
   }
   page.on('response', trackSnapshot)
+  await textSubmit.click()
+  await page.getByText('提交结果未知', {exact: true}).waitFor()
+  assert.equal(await textInput.inputValue(), '从回执续读')
+  assert.equal(firstKeys.length, 2)
   const newTextReply = page.getByText('首次快照失败后仍收到回复', {exact: true})
   await Promise.all([
     page.waitForResponse(response => {
@@ -525,13 +532,15 @@ try {
       return url.pathname.endsWith('/text/text-new/events') && url.searchParams.get('after') === '10'
     }),
     newTextReply.waitFor(),
-    textSubmit.click(),
+    page.getByRole('button', {name: '按原请求重试', exact: true}).click(),
   ])
   page.off('response', trackSnapshot)
   assert.ok(newSessionSnapshots.includes(503))
   assert.deepEqual(newTextEventCursors.slice(0, 2), ['8', '10'])
   assert.equal(await newTextReply.count(), 1)
-  assert.equal(writes.length, beforeCheckpoint + 1)
+  assert.ok(firstKeys[0])
+  assert.deepEqual(firstKeys, Array(3).fill(firstKeys[0]))
+  assert.deepEqual(writes.slice(beforeCheckpoint), Array(3).fill({model_id: 'text-model', content: '从回执续读'}))
 
   await openLab('video')
   await videoInput.fill('离开时取消受理查询')

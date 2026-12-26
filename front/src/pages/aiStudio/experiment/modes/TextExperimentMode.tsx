@@ -208,28 +208,18 @@ export function TextExperimentMode({
 
     const attempt = submission.begin()
     if (!attempt) return
-    let targetSessionId: string | undefined
     let waiting = false
-    try {
-      const session = sessionId ? { id: sessionId } : await ensureSession('text')
-      if (!submission.isCurrent(attempt)) return
-      targetSessionId = session.id
-      attempt.sessionId = session.id
-      const bound = bindChatSession('text', session.id)
-      const send = () => bound.send({requestBody: {model_id: modelId, content: currentPrompt}, idempotencyKey: attempt.requestId})
-      const receipt = await send().catch(error => {
-        if (!submission.isCurrent(attempt) || isRejectedSubmission(error)) throw error
-        return send()
-      })
-      if (!submission.isCurrent(attempt)) return
+    let retryText: (() => Promise<ChatTurnReceipt>) | undefined
+    const accept = (receipt?: ChatTurnReceipt) => {
+      if (!receipt || !submission.isCurrent(attempt)) return
       waiting = true
       if (!sessionId) setFirstAdmission({receipt, epoch: historyState.checkpointEpoch})
       setCommand({
-        sessionId: session.id,
+        sessionId: receipt.session_id,
         turnId: receipt.turn_id,
         accepted: false,
         accept() {
-          const unchanged = submission.acceptInput(attempt, session.id, inputSignature(''))
+          const unchanged = submission.acceptInput(attempt, receipt.session_id, inputSignature(''))
           if (unchanged && !selectedTemplate) setDraft(current => current === draft ? '' : current)
         },
         finish(failed) {
@@ -240,10 +230,23 @@ export function TextExperimentMode({
           submission.finish(attempt)
         },
       })
+    }
+    try {
+      const session = sessionId ? { id: sessionId } : await ensureSession('text')
+      if (!submission.isCurrent(attempt)) return
+      attempt.sessionId = session.id
+      const bound = bindChatSession('text', session.id)
+      const send = () => bound.send({requestBody: {model_id: modelId, content: currentPrompt}, idempotencyKey: attempt.requestId})
+      retryText = send
+      const receipt = await send().catch(error => {
+        if (!submission.isCurrent(attempt) || isRejectedSubmission(error)) throw error
+        return send()
+      })
+      accept(receipt)
     } catch (error) {
       if (!submission.isCurrent(attempt)) return
-      if (targetSessionId && !isRejectedSubmission(error)) {
-        await submission.checkOutcome(attempt, targetSessionId, () => {})
+      if (attempt.sessionId && retryText && !isRejectedSubmission(error)) {
+        await submission.checkOutcome(attempt, attempt.sessionId, accept, {retryText})
       } else {
         submission.reject(attempt, defaultTaskActionErrorMessage(error, uiText("文本请求提交失败，请检查模型配置")))
       }
@@ -294,7 +297,7 @@ export function TextExperimentMode({
 
   return render({
     hasMessages: localMessages.length > 0 || waitingForReply,
-    clearContent: sessionId && localMessages.length && !busy ? handleClearSession : undefined,
+    clearContent: sessionId && localMessages.length && !busy && !submission.outcomePending ? handleClearSession : undefined,
     history: (
       <ExperimentHistory key={sessionId ?? 'draft'} history={historyState} messageCount={localMessages.length || Number(waitingForReply || submitting)} emptyDescription={uiText("选择模型并输入提示词，开始一轮文本实验")}>
         {localMessages.map((item) => (
@@ -356,6 +359,7 @@ export function TextExperimentMode({
             {liveRun && stopState === 'requested' && <p role="status">{uiText("已请求停止，等待本轮结束。")}</p>}
             {liveRun && stopState === 'failed' && <p role="alert">{uiText("停止生成请求失败，请重试。")}</p>}
             <ExperimentSubmissionFeedback notice={submission.notice ?? (disconnected && activeRunId ? {kind: 'run-unavailable', historyUnavailable: false} : undefined)}
+              onRetryText={() => void submission.checkHistory('retry-text')}
               onCheck={() => { void (submission.notice ? submission.checkHistory() : historyState.refresh()) }} onAcknowledge={submission.notice ? submission.acknowledgeUnknown : undefined} />
             <ExperimentPromptEditor
               template={selectedTemplate}
