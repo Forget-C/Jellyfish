@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Alert, message, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
@@ -16,7 +17,10 @@ import { LookUploadForm } from './LookUploadForm'
 import { DeriveLookForm, notes } from './DeriveLookForm'
 
 /** 定妆照单独提交，上传中的文件不进入正式套别。 */
-export function CharacterLooks({ projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
+export function CharacterLooks({ panel, onOpen, profileLook, projectId, characterId, characterName, views, selectionDisabled, generationDisabled, onGenerate, open, onClose, onState, saveRef }: {
+  panel: HTMLElement | null
+  onOpen: () => void
+  profileLook?: CharacterLookRead
   open: boolean
   onClose: () => void
   onState: (state: { dirty: boolean; busy: boolean }) => void
@@ -40,8 +44,11 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
   // 缩略图打开时由预览组定位，独立放大按钮才需要指定起始图。
   const [zoom, setZoom] = useState<{ index?: number }>()
   const [selectedId, setSelectedId] = useState(requested ?? '')
+  useEffect(() => {
+    if (profileLook?.character_id === characterId) setSelectedId(profileLook.id)
+  }, [profileLook, characterId])
   const locating = !!requested && selectedId === requested
-  const selected = looks?.find(item => item.id === selectedId) ?? (locating ? undefined : looks?.[0])
+  const selected = looks?.find(item => item.id === selectedId) ?? (locating ? undefined : looks?.find(item => item.preferred) ?? looks?.[0])
   const targetImage = locating && selected?.images.find(image =>
     image.id === params.get('member') && image.file_id === params.get('file'))
   const targetReference = locating ? selected?.references?.find(ref =>
@@ -74,7 +81,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     if (!open) setRecordId(undefined)
-    if (!open || saving || editor) return
+    if ((!open && !panel) || saving || editor) return
     let active = true
     let timer: number | undefined
     const refresh = () => {
@@ -88,7 +95,7 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
     }
     refresh()
     return () => { active = false; window.clearTimeout(timer) }
-  }, [open, characterId, saving, editor])
+  }, [open, panel, profileLook, characterId, saving, editor])
   // 差异读取失败时仍可查看原图和任务，补记演员的成功回执也不受影响。
   useEffect(() => {
     if (!open || !looks?.some(look => look.images.some(image => image.actual_actor))) {
@@ -324,6 +331,32 @@ export function CharacterLooks({ projectId, characterId, characterName, views, s
     }
   }
   return <>
+    {panel && !open && createPortal(<section className="flex flex-col gap-3">
+      <div className="actor-picture-heading">
+        <h2>{t('角色图片')}</h2>
+        <Button onClick={onOpen}>{t('定妆照')}</Button>
+      </div>
+      {error && <Alert type="error" message={error} />}
+      {!looks ? !error && <Spin /> : !selected ? <span>{t('暂无定妆照')}</span> : <>
+        <Space wrap>{looks.map(item => <Button key={item.id} autoInsertSpace={false}
+          className="!h-auto max-w-full whitespace-normal break-all"
+          aria-pressed={selected.id === item.id} type={selected.id === item.id ? 'primary' : 'default'}
+          onClick={() => setSelectedId(item.id)}>{item.name}</Button>)}</Space>
+        {!selected.images.length && <span>{t('尚无可用图片')}</span>}
+        <Image.PreviewGroup>
+          {selected.images.map(image => <figure className="m-0 break-all" key={image.id}>
+            <Image width="100%" style={{ maxHeight: '40dvh', objectFit: 'contain' }}
+              src={buildFileDownloadUrl(image.file_id)} alt={selected.name} />
+            <figcaption>{t(views.find(([angle]) => angle === image.view_angle)?.[1] ?? image.view_angle)}
+              {' · '}{image.actual_actor ? t('实际演员 · {{name}}', { name: image.actual_actor.name }) : t('实际演员未记录')}</figcaption>
+          </figure>)}
+        </Image.PreviewGroup>
+      </>}
+      <Button type="primary" disabled={!looks || saving} onClick={() => {
+        setUpload({ id: crypto.randomUUID() })
+        onOpen()
+      }}>{t('新建定妆照')}</Button>
+    </section>, panel)}
     <Modal centered title={<span className="break-all">{characterName} · {t(upload ? upload.target ? '追加图片' : '新建定妆照' : draft ? '编辑定妆照' : '定妆照')}</span>} open={open} onCancel={() => requestLeave()}
       modalRender={node => <div onKeyDown={event => {
         // 取消浏览器刷新后，焦点仍在编辑区时由本层处理退出，避免被其他浮层截走。
