@@ -37,6 +37,7 @@ export async function checkPreparation(page, send, path, expectedWaits = [], lim
     const record = await modal.getByRole('region', { name: '剧本承接' }).innerText()
     assert.match(record, /第 1 场 · 1.*交给江涛.*第 3 场 · 1/)
     assert.doesNotMatch(record, /交给阿旧|第 2 场/)
+    if (expectedWaits.length) assert.match(record, /缺少剧情状态/)
     if (expectedWaits.length) assert.match(record, /交接未决 · 第 3 场 · 1/)
     else assert.doesNotMatch(record, /交接未决|待核对|阿旧/)
   }
