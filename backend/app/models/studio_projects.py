@@ -340,7 +340,7 @@ class ShootingPlan(Base, TimestampMixin):
         """采用时的依据仅供服务端复查，不进入编辑、授权或候选内容。"""
         if self.design_data is None:
             return None
-        return {key: value for key, value in self.design_data.items() if key != "_basis"}
+        return {key: value for key, value in self.design_data.items() if key not in ("_basis", "_sync_reviews")} or None
 
     selected_scenes: Mapped[list[str] | None] = mapped_column("shooting_order", JSON)
 

@@ -278,6 +278,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
 def detail(plan: ShootingPlan) -> PlanRead:
     """按方案持有的剧本恢复直接列入和手动添加的制作对象。"""
     result = PlanRead.model_validate(plan)
+    result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.design_reviews = design_reviews(plan)
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
     return result

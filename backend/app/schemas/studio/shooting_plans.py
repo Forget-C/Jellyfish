@@ -191,3 +191,21 @@ class PlanRead(PlanIdentity):
     direction: PlanDirection | None
     design_reviews: dict[str, dict[str, list[str]]] = Field(
         default_factory=dict, description="按专业和采用位置列出已变化的直接依据")
+    sync_reviews: list[str] = Field(default_factory=list, description="同步后留存的原决定，仅供核对，不作为正式依据")
+
+
+class PlanSync(BaseModel, extra="forbid"):
+    """两侧正式内容和方案编辑权均按预览时所见核对。"""
+    edit_token: UUID
+    revision: int = Field(gt=0)
+    basis_version: str = Field(min_length=64, max_length=64)
+    chapter_version: str = Field(min_length=64, max_length=64)
+    confirm: bool = Field(strict=True)
+
+
+class PlanSyncResult(BaseModel):
+    """按稳定位置列出保留、留待核对及不可用的引用。"""
+    retained: list[str] = Field(default_factory=list)
+    review: list[str] = Field(default_factory=list)
+    unavailable: list[str] = Field(default_factory=list)
+    active_tasks: int = 0

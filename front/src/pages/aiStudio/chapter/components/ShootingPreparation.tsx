@@ -1,4 +1,4 @@
-import { ShootingScriptChanges } from './ShootingScriptChanges'
+import { ShootingScriptChanges, ScriptSync } from './ShootingScriptChanges'
 import { ShootingContinuity } from './ShootingContinuity'
 import { ShootingTeam } from './ShootingTeam'
 import { useLossWarning, usePlanDraft, type DirectionEntry, type DirectionInput } from './planDraft'
@@ -160,7 +160,15 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       message={!script ? t('尚未采用正式剧本') : missing ? <MissingBasis chapter={chapter} />
         : !ready ? t('剧本身份待确认') : basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')}
       description={ready ? t('可准备专业设计和文字分镜。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
-    {initial && <ShootingScriptChanges previous={initial.structured_script} current={chapter.structured_script} />}
+    {initial && <ShootingScriptChanges previous={initial.structured_script} current={chapter.structured_script}>
+      {plan && chapter.structured_script?.identity_basis?.status === 'confirmed' &&
+        <ScriptSync plan={plan} chapterVersion={chapter.basis_version} editToken={ownership.editToken} finish={() => leave(close)}
+          disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection} />}
+    </ShootingScriptChanges>}
+    {!!plan?.sync_reviews?.length && <details open>
+      <summary>{t('同步前的决定，仅供核对')}</summary>
+      {plan.sync_reviews.map((row, i) => <p key={i}>{row}</p>)}
+    </details>}
     {ownership.status}
     {ownership.paused && <>
       <Button onClick={showInputs}>{t('核对并复制输入')}</Button>

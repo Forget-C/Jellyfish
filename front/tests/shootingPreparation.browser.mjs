@@ -3,7 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const preview = process.argv.includes('--preview')
+const sync = process.argv.includes('--sync')
+const preview = sync || process.argv.includes('--preview')
 const reveal = process.argv.includes('--reveal')
 const beats = process.argv.includes('--beats')
 const shared = process.argv.includes('--shared')
@@ -20,7 +21,7 @@ for (const failure of preview || reveal || beats || shared || takeover || direct
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: sync ? 16852 : preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: sync ? 17852 : preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -152,6 +153,22 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
       if (name === '沿用旧稿') await button(page, '新建拍摄方案').click()
       await field(page).fill(name)
       await saved(page)
+      if (sync && name === '沿用旧稿') {
+        const active = plans + '/' + (await send(plans)).find(row => row.name === name).id
+        const update = async changes => {
+          const { revision, basis_version } = await send(active)
+          return send(active, { edit_token: editToken, revision, basis_version, name, ...changes }, 'PUT')
+        }
+        const [first, second, third] = before.structured_script.scenes
+        const obj = (await send(active)).production_objects.find(row => row.name === '阿旧')
+        const look = crypto.randomUUID()
+        await update({ shared_look: { id: look, object_id: obj.id, name: '灰衣', description: '灰衣白帽' } })
+        await update({ arrangement: { scene_id: first.id, item_id: obj.uses[0].item_id,
+          participant_id: obj.uses[0].participant_id, separate: false, position: '门口', state: '站立', look_id: look } })
+        await update({ direction: { shared: [{ targets: [first.id, second.id, third.id], text: '窄景深' }],
+          decisions: { [first.id]: '明确揭示来人', [first.items[0].id]: '灯灭后切黑' }, reasons: { [first.id]: '仅此一次' },
+          statement: '保留夜色' } })
+      }
       assert.equal(await page.getByText('核对剧本差异').count(), 0)
       await button(page, '返回画布列表').click()
     }
@@ -171,9 +188,23 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     await button(page, '保存').click()
     assert.ok((await savedScript).ok())
     const adopted = await send(path)
+    if (sync) {
+      await page.goto(listUrl)
+      await button(page, '沿用旧稿').click()
+      await page.getByText('核对剧本差异', { exact: true }).click()
+      await button(page, '预览同步').click()
+      await page.getByRole('dialog', { name: '同步正式剧本' }).waitFor()
+    }
     await send(path, { expected_basis_version: adopted.basis_version, raw_text: '黑场。远处传来脚步声。' }, 'PATCH')
     const current = await send(path)
     assert.deepEqual(current.structured_script, adopted.structured_script)
+    if (sync) {
+      await button(page, '确认整套同步').click({ timeout: 3000 })
+      await page.getByText(/正式章节已更新/).first().waitFor()
+      await button(page, '取消同步').click()
+      await button(page, '返回画布列表').click()
+      assert.deepEqual(await snapshots(), old)
+    }
     await page.goto(listUrl)
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: 812 })
@@ -186,12 +217,53 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
       }
       assert.ok(!summary.includes('脚步声'))
       await page.getByText(/当前原文已变化，可继续使用/).waitFor()
+      await field(page).click()
       assert.ok(await field(page).isEditable())
+      if (sync) {
+        await button(page, '预览同步').click({ timeout: 3000 })
+        const review = page.getByRole('dialog', { name: '同步正式剧本' })
+        assert.match(await review.innerText({ timeout: 3000 }), /拍摄范围/)
+        await button(page, '取消同步').click()
+      }
       await page.getByText('核对剧本差异', { exact: true }).click()
       await button(page, '返回画布列表').click()
     }
     assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
     assert.deepEqual(await snapshots(), old)
+    if (sync) {
+      await button(page, '沿用旧稿').click()
+      await page.getByText('核对剧本差异', { exact: true }).click()
+      await button(page, '预览同步').click()
+      const dialog = page.getByRole('dialog', { name: '同步正式剧本' })
+      await dialog.waitFor()
+      for (const text of ['阿旧', '江涛', '灰衣白帽', '门口', '明确揭示来人', '仅此一次', '窄景深', '后场状态']) {
+        assert.ok((await dialog.innerText()).includes(text), text)
+      }
+      await button(page, '确认整套同步').click()
+      await dialog.waitFor({ state: 'hidden' })
+      const fresh = await device()
+      await fresh.goto(listUrl)
+      await button(fresh, '沿用旧稿').click()
+      await fresh.getByText(/灯灭后切黑/).first().waitFor()
+      const again = storyboardRequests(fresh, api + '/test/runtime-controls').send
+      for (const prior of old) {
+        const result = await again(plans + '/' + prior.id)
+        if (prior.name === '对照方案') assert.deepEqual(result, prior)
+        else {
+          assert.deepEqual(result.structured_script, current.structured_script)
+          assert.equal(result.basis_version, current.basis_version)
+          assert.equal(result.revision, prior.revision + 1)
+          assert.equal(result.direction.statement, '保留夜色')
+          assert.deepEqual(result.direction.decisions, {})
+          assert.deepEqual(result.shared_looks ?? [], [])
+          assert.equal(result.production_objects.find(row => row.name === '江涛').uses[0].position, '')
+          assert.ok(JSON.stringify(result.sync_reviews).includes('灰衣白帽'))
+          assert.ok(JSON.stringify(result.sync_reviews).includes('灯灭后切黑'))
+          assert.deepEqual(result.shooting_order, prior.shooting_order.filter(id => current.structured_script.scenes.some(row => row.id === id)))
+        }
+      }
+      assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
+    }
     assert.deepEqual(await send(path), current)
     assert.deepEqual(await tasks(), originalTasks)
     return
