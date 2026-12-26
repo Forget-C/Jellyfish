@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
 from copy import deepcopy
 from hashlib import sha256
@@ -308,6 +308,7 @@ class ChapterBudget(ExecutionBudget):
         self.responses = list(state.get('unvalidated_responses', []))
         self.recovering = self.responses.copy()
         self.replay_searches = []
+        self.pending_searches = []
 
     def begin_script_batches(self, remaining, verified):
         """原任务接管直接复用回包。关联重试仅沿用同一冻结输入下的检查点，不复制旧阶段计量。"""
@@ -336,8 +337,10 @@ class ChapterBudget(ExecutionBudget):
             self.stage = self.usage['stages'][stage]
         self.current_response = saved
         self.replay_searches = list(saved.get('searches', ()))
-        if any('origin' in item and 'result' not in item for item in self.replay_searches):
+        pending = [item for item in self.replay_searches if 'origin' in item and 'result' not in item]
+        if any(not item.get('call_id') for item in pending):
             raise BudgetExceeded(f"原文查证回执待核实，范围 {self.accepted['ranges']}")
+        self.pending_searches = [item['call_id'] for item in pending]
         return AIMessage.model_validate(saved['response'])
 
     def remember(self, response):
@@ -388,6 +391,8 @@ class ChapterBudget(ExecutionBudget):
         progress = {}
         if self.source_agent:
             progress['accepted'] = self.accepted
+            if self.pending_searches:
+                progress['pending_searches'] = list(self.pending_searches)
             progress['search_results'] = list(self.usage.get('search_results', ()))
             if self.usage.get('delivery'):
                 progress['delivery'] = deepcopy(self.usage['delivery'])
@@ -668,8 +673,12 @@ class BudgetedModel:
                 asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
             return result
 
-    def search(self, evidence, query, reference, offset, *, origin="agent"):
+    def search(self, evidence, query, reference, offset, *, origin="agent", call_id=None, parallel=False):
         """已核对原请求输入后，每个已完成的同参查证只回放一次，重建本轮引用。"""
+        with nullcontext() if parallel else self.tool_lock:
+            return self._search(evidence, query, reference, offset, origin, call_id)
+
+    def _search(self, evidence, query, reference, offset, origin, call_id):
         with self.tool_lock:
             if self.budget.source_basis and not evidence.permits(query, reference, offset):
                 return dict(status='无权访问或参数无效')
@@ -678,12 +687,22 @@ class BudgetedModel:
             args = [query, reference, offset]
             for entry in self.budget.replay_searches:
                 if entry['args'] == args and entry.get('origin', 'agent') == origin:
+                    if entry.get('call_id') and entry['call_id'] != call_id:
+                        continue
                     self.verify_execution()
+                    if 'result' not in entry:
+                        return dict(status='回执待核实')
                     self.budget.replay_searches.remove(entry)
                     result = json.loads(entry['result'])
                     evidence.restore(result)
                     return result
+            # 同轮另一个编号的同一查询也不能重做。不同游标可能覆盖原未决范围。
+            if any('result' not in row and row.get('call_id') and row['args'][:2] == args[:2]
+                   for row in self.budget.replay_searches):
+                return dict(status='回执待核实')
             entry = dict(args=args, origin=origin)
+            if call_id and self.budget.source_basis:
+                entry['call_id'] = call_id
             searches.append(entry)
             try:
                 # 占用和未决范围同事务。中断不能把已执行、未存回执的动作当成未运行。
@@ -691,11 +710,13 @@ class BudgetedModel:
             except Exception:
                 searches.remove(entry)
                 raise
-            result = evidence.query(query, reference, offset)
+        result = evidence.query(query, reference, offset)
+        with self.tool_lock:
             # MySQL JSON 会重排对象键。保存原次序，确保下一轮工具消息与已核实输入一致。
             entry['result'] = json.dumps(result, ensure_ascii=False)
             if self.budget.source_basis:
-                self.budget.usage.setdefault('delivery', []).append(evidence.obtained(result, origin))
+                receipt = dict(evidence.obtained(result, origin), call_id=call_id)
+                self.budget.usage.setdefault('delivery', []).append(receipt)
             # 触限后无法再外发工具结果，回执只列新增和复用位置，不公开原文或执行引用。
             reused = [evidence.references[key] for key in result.get('references', [])]
             matches = result.get('matches', [])

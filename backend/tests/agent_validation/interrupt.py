@@ -19,6 +19,23 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if sys.argv[1] == 'parallel-1':
+        # 第一项预占后等待，第二项存妥即中断，第三项留给接管者。
+        if frame.f_code is BudgetedModel.search.__code__:
+            query = frame.f_locals['query']
+            if event == 'call' and query == '林渡':
+                assert split_completed.wait(8)
+            if event == 'call' and query == '不存在':
+                threading.Event().wait(12)
+                os._exit(84)
+            if event == 'return' and query == '林渡' and value:
+                os._exit(81)
+        if (event == 'return' and frame.f_code.co_name == 'query'
+                and frame.f_code.co_filename.endswith('/chapters/source_evidence.py')
+                and frame.f_locals['query'] == '工程师'):
+            split_completed.set()
+            threading.Event().wait(8)
+            os._exit(84)
     if (sys.argv[1] == 'edited-3' and event == 'return' and frame.f_code.co_name == 'authorize'
             and frame.f_code.co_filename.endswith('/chapters/source_agent.py')
             and frame.f_locals['request'].tool_call['name'] == 'edit_event'):
