@@ -16,7 +16,7 @@ from app.services.chapters.source_evidence import Evidence, Exploration
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.task_budget import BudgetExceeded, SourceQuestion
 from app.services.directing.errors import DirectingOutputError
-from app.services.generation_canvas.assistant_skills import skill_catalog
+from app.services.product_skills import BundledSkill
 from app.services.structured_script.declared import ReuseRule, TableReview, TableRule, has_repeated_table, table_feedback
 
 
@@ -88,7 +88,7 @@ def _fit(budget, system, history, schemas):
     return [system, *rows]
 
 
-def _split_output(llm, system, message, inputs, left, right):
+def _split_output(invoke, llm, system, message, inputs, left, right):
     """首次响应截断时只沿句界拆一次。两份分别核实，最终仍须通过全范围校验。"""
     view = llm.budget.report()
     text = inputs.raw_text
@@ -101,7 +101,7 @@ def _split_output(llm, system, message, inputs, left, right):
     for start, end in ((left, middle), (middle, right)):
         part = system.model_copy(update={'content': system.content +
             f'\n前次输出截断。本轮只提交 [{start},{end}) 的完整分类 JSON，坐标从全章起点算，其他原文只作依据。'})
-        response = llm.invoke([part, message])
+        response = invoke([part, message])
         finish = response.response_metadata.get('finish_reason')
         report = EventReview.from_response(inputs, response.text, finish, window=(start, end))
         # 增强候选允许把已定位的缺端关系交由全章候选簿暂缓，仍拒绝残片和覆盖错误。
@@ -115,15 +115,44 @@ def _split_output(llm, system, message, inputs, left, right):
     return response.model_copy(update={'content': json.dumps(dict(classifications=rows), ensure_ascii=False)})
 
 
+def _read_method(method):
+    try:
+        skill = BundledSkill.inspect(Path(__file__).with_name('skills') / method / 'SKILL.md')
+        if body := skill.instructions():
+            return f'{skill.id}@{skill.version}\n{body}'
+    except (OSError, ValueError) as exc:
+        raise DirectingOutputError(f'章节方法 {method} 不可用') from exc
+    raise DirectingOutputError(f'章节方法 {method} 为空')
+
+
 def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     """共享图负责工具回合。每次发送都通过原有模型的准入、计量和恢复。"""
-    skills = skill_catalog(Path(__file__).with_name('skills'))
-    optional = skills['counter-evidence']
+    method = 'content-classification' if inputs.classification_only else 'event-reading'
+    instructions = _read_method(method)
+    loaded = {method: instructions}
+    previous = (llm.budget.event_progress or {}).get('methods', {})
+    if previous:
+        if previous.get(method) != instructions or previous.keys() - {method, 'counter-evidence'}:
+            raise DirectingOutputError('章节方法已变化，请重新核对')
+        loaded.update(previous)
 
-    @tool(description=optional.description)
+    def verify_methods():
+        if any(_read_method(key) != body for key, body in loaded.items()):
+            raise DirectingOutputError('章节方法已变化，请重新核对')
+
+    def invoke(*args, **kwargs):
+        verify_methods()
+        response = llm.invoke(*args, **kwargs)
+        verify_methods()
+        return response
+
+    @tool(description='多种解读冲突时读取反证比较方法与示例。')
     def load_source_method() -> str:
-        llm.tool()
-        return optional.instructions()
+        with llm.tool_lock:
+            body = llm.read_method('counter-evidence', _read_method)
+            if loaded.setdefault('counter-evidence', body) != body:
+                raise DirectingOutputError('章节方法已变化，请重新核对')
+            return body
 
     events = EventTools(llm, inputs, left, right)
     evidence = Evidence(inputs, questions=lambda: events.book.questions(events.owner))
@@ -199,8 +228,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
 
         tools.append(ask_creator)
     schemas = [convert_to_openai_tool(t) for t in tools]
-    method = 'content-classification' if inputs.classification_only else 'event-reading'
-    system = SystemMessage(content=messages[0].content + '\n' + skills[method].instructions())
+    system = SystemMessage(content=messages[0].content + '\n' + instructions)
 
     direct = not inputs.classification_only and llm.budget.variant in ('E', 'F')
     if direct:
@@ -306,7 +334,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
                     data['material'] = dict(scope=evidence.spans, result=llm.search(evidence, query, '', 0, origin='program'))
                     result = result.model_copy(update={'content': json.dumps(data, ensure_ascii=False)})
             progress = events.book.snapshot(events.owner)
-            llm.tool(event_progress=dict(progress, call=original, feedback=result.content, lookups=list(lookups),
+            llm.tool(event_progress=dict(progress, methods=dict(loaded), call=original, feedback=result.content, lookups=list(lookups),
                                          evidence=list(evidence.references.values()),
                                          credited=sorted(evidence.credited)))
         return result
@@ -374,7 +402,7 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             if plan and prompt + len(str(plan)) + 128 < min(llm.budget.input_cap, left_now['input']):
                 llm.budget.review_plan = plan
         try:
-            response = llm.invoke(messages, tools=schemas, semantic=semantic, evidence=evidence)
+            response = invoke(messages, tools=schemas, semantic=semantic, evidence=evidence)
         except BudgetExceeded as error:
             if enhanced and llm.budget.interactive and error.resource and (not receipt or receipt.report.issues):
                 ask_extension(llm.budget, error, request.messages, prompt, delivery, events)
@@ -391,12 +419,12 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
             raise StopCorrection('末次回复缺失或截断，尚未完成必要复核')
         if finish_reason in ('length', 'max_tokens', 'max_output_tokens'):
             if not receipt and len(request.messages) == 1:
-                response = _split_output(llm, system, request.messages[0], inputs, left, right)
+                response = _split_output(invoke, llm, system, request.messages[0], inputs, left, right)
             elif complete:
                 # 只需确认已核验的提交，丢弃截断回包并关闭所有写入能力。
                 confirm = system.model_copy(update={'content': system.content +
                     '\n前次输出截断。已验证提交完整，仅确认是否结束，确认时只返回 {"done":true}。'})
-                response = llm.invoke(_fit(llm.budget, confirm, request.messages, ()))
+                response = invoke(_fit(llm.budget, confirm, request.messages, ()))
                 if response.tool_calls:
                     raise DirectingOutputError('确认阶段不可调用工具')
             if response.response_metadata.get('finish_reason') != 'stop':
