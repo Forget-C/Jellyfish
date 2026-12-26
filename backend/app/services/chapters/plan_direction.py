@@ -297,7 +297,17 @@ async def _coordinate(db, chapter, plan, scope, task_id):
             or task.input_snapshot['task_public_metadata']['chapter_id'] != chapter.id
             or DirectionScope.model_validate(task.input_snapshot['agent_input']) != scope):
         raise HTTPException(409, '请核对本场摄影受阻时的建议、走位与依据')
+    # 同一次授权重放已在入口返回。换请求编号不能重开同一障碍，未知回执也须先核对。
+    previous = await db.scalar(select(Task.id).where(
+        Task.kind == PLAN_DIRECTION.key, Task.target_id == plan.id,
+        Task.input_snapshot['agent_request']['coordinate_from'].as_string() == task.id).limit(1))
+    if previous:
+        raise HTTPException(409, '请先核对原协调回执，补充依据或决定后再从摄影受阻处继续')
+    scope.excluded = result.get('excluded', [])
+    if not scope.excluded:
+        raise HTTPException(409, '缺少已排除的拍法，请先核对本场摄影')
     scope.problem = result['text']
+    scope.problem_excerpt = result['excerpt']
 
 
 async def submit_direction(db, chapter, plan_id, body):
@@ -387,6 +397,8 @@ async def check_choice(db, chapter, plan, task_id, direction, exclude_story_chan
                                    camera=bool(scope.camera), sound=scope.sound, performance=bool(scope.performance), blocking=bool(scope.blocking), editing=scope.editing)
     # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
     actual.problem = scope.problem
+    actual.problem_excerpt = scope.problem_excerpt
+    actual.excluded = scope.excluded
     if (meta['chapter_id'] != chapter.id or result.get('status') != 'candidate'
             or result.get('target') != target or scope != actual):
         raise HTTPException(409, '决定依据已变化，仅可比较')
