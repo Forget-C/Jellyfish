@@ -97,6 +97,9 @@ def test_funded_retry_still_has_duplicate_risk_and_terminal_stays_closed():
     extra = replace(approval(), approval_id="more", amount=1)
     updated = ae.extend_budget(unknown.operation, work, extra, need)
     assert updated.capacity.reason == "allow"
+    for scope, remaining in (("task", 2), ("operation", 1)):
+        check = updated.capacity.checks[scope, "requests"]
+        assert (check.settled, check.reserved, check.remaining) == (8, 1, remaining)
     retry = ae.CallRef("again", "main", "model", SCOPE)
     blocked = updated.operation.record(work, retry, "reserve", eligibility=facts, assignment=assignment)
     assert blocked.reason == "duplicate_risk"
@@ -120,3 +123,35 @@ def test_task_approval_cannot_be_replayed_against_a_sibling():
     assert result.reason == "wrong_scope"
     assert result.operation == first.operation
     assert result.capacity.checks["task", "requests"].gap == 2
+
+
+@pytest.mark.parametrize(("condition", "reason"), [
+    ("stalled", "no_progress"), ("no_action", "unresolved"),
+    ("waiting", "human_required"), ("review", "protected"), ("ready", "reserved"),
+])
+def test_funded_chapter_rechecks_next_action(condition, reason):
+    problem = ae.Problem("精简", "chapter", "[0,8)", "coverage", "v1")
+    scan = (ae.Query(problem),)
+    exploration = ae.Exploration()
+    if condition == "stalled":
+        exploration = exploration.observe("scan", scan).observe("scan", scan)
+    question = ae.HumanQuestion(problem, "confirm", True) if condition == "waiting" else None
+    need = {"requests": 1}
+    first = ae.extend_budget(*start(), approval(), need)
+    grant = replace(approval(), approval_id="total", carrier=None)
+    funded = ae.extend_budget(first.operation, first.work, grant, need)
+    ledger = funded.operation.ledger(funded.work)
+    if condition == "review":
+        plan = {"review": ae.NecessaryStep({"requests": 2}, kind="review")}
+        ledger = replace(ledger, budget=ae.plan_budget(ledger.budget, plan).budget)
+    rules = ae.ExecutionRules(funded.work, ledger, exploration=exploration)
+    current = ae.Eligibility(principal=TASK.principal, operation_id="op", scope=SCOPE,
+                             access=True, approved=True, current_claim="main")
+    basis = ae.BasisCheck(version_current=True, references_current=True, model=ae.ModelCheck("m", "m", True))
+    work = None if condition == "no_action" else ae.WorkRequest(ae.CallRef("next", "main", "model", SCOPE))
+    feedback = ae.ExecutionFeedback(frozenset(), findings=(ae.Finding(problem, "diagnosis"),))
+    result = rules.decide(current, basis, feedback, work=work,
+                          problem=problem, question=question)
+    assert result.decision.reason == reason
+    if condition != "ready":
+        assert result.ledger == ledger
