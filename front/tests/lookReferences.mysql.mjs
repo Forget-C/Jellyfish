@@ -5,7 +5,7 @@ import { storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
   env: { PORTRAIT_BROWSER_FIXTURE: '1' },
-  prefix: 'jellyfish-s05a15-', port: 15115, apiPort: 18115,
+  prefix: 'jellyfish-s05a4-t26-ref-', port: 25266, apiPort: 25267,
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -179,7 +179,7 @@ try {
   for (const ref of [front, left, coat, glasses]) {
     const downloaded = await page.request.get(studio + '/files/' + ref.file_id + '/download')
     assert.deepEqual(await downloaded.body(), bytes.get(ref.file_id))
-    await page.locator('img[src*="' + ref.file_id + '"]').waitFor()
+    await page.locator('img[alt^="参考"][src*="' + ref.file_id + '"]').waitFor()
   }
   assert.deepEqual((await read()).references, [front, left, coat, glasses])
   await page.getByText('道具 · 圆框眼镜', { exact: false }).waitFor()

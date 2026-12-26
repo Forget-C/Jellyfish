@@ -12,6 +12,7 @@ import { DefaultActor } from './DefaultActor'
 import { buildFileDownloadUrl } from '../utils'
 
 import { angleLabels } from './ResourceReferencePage'
+import { ResourceDetails } from './ResourceDetails'
 import { LookReferences } from './LookReferences'
 import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
@@ -611,7 +612,8 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
                 </Popconfirm>
                 {!image.actual_actor && <Tag>{t('实际演员未记录')}</Tag>}
                 {image.actual_actor ? <div className="break-all">
-                  <div>{t('实际演员 · {{name}}', { name: image.actual_actor.name })}</div>
+                  <ResourceDetails key={image.actual_actor.id} kind="actor" id={image.actual_actor.id}
+                    label={t('演员')} performer={image.actual_actor.name} />
                   <Tag>{t(({ created: '设定创建', upload: '上传', library: '资产库导入', project: '项目转化' } as Record<string, string>)[image.actual_actor.origin] ?? '来源未提供')}</Tag>
                   <small>{image.actual_actor.id}</small>
                 </div> : projectId && <DefaultActor projectId={projectId} actorId={null} disabled={saving}

@@ -1,4 +1,7 @@
 {
+  "查看资料 · {{name}}": "View details · {{name}}",
+  "来源已不可用，请重新选择": "Source unavailable. Choose another resource.",
+  "无权查看资料，请联系管理员": "Access denied. Contact your administrator.",
   "造型参考": "Look reference",
   "本次演员外貌": "Actor appearance for this run",
   "本次角色要求": "Character requirements for this run",

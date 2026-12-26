@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
-const { studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 'jellyfish-s05a14-', port: 15114, apiPort: 18114,
+process.env.S05A_NO_GENERATION = '1'
+const { api, studio, origin, device, cleanup } = await storyRuntime({
+  prefix: 'jellyfish-s05a4-t26-actor-', port: 25264, apiPort: 25265, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -99,6 +100,31 @@ try {
   await page.getByText('实际演员 · 江涛', { exact: true }).waitFor()
   await page.getByText(b.id, { exact: true }).waitFor()
   await page.getByText('实际演员 · 吴凡', { exact: true }).waitFor()
+  const profile = button('查看资料 · 江帆')
+  await profile.click({ timeout: 5000 })
+  const modal = page.getByRole('dialog', { name: '江帆', exact: true })
+  await modal.getByRole('button', { name: '返回编辑' }).click()
+  await page.context().setOffline(true)
+  try {
+    await profile.click()
+    await page.getByText('暂时无法核对资料，请重新打开').waitFor()
+  } finally {
+    await page.context().setOffline(false)
+  }
+  await button('重试').click()
+  await profile.waitFor()
+  const controls = api + '/test/runtime-controls'
+  const operator = storyboardRequests(await device(), controls)
+  await operator.send(controls, { subject: ['default', 'admin'], denied_projects: [id] })
+  try {
+    await profile.click()
+    await page.getByText('无权查看资料，请联系管理员').waitFor({ timeout: 5000 })
+    assert.equal(await profile.count(), 0)
+    assert.equal(await modal.count(), 0)
+  } finally {
+    await operator.send(controls, { subject: ['default', 'admin'], denied_projects: [] })
+  }
+  await open()
   await select('晚宴')
   await button('记录实际演员').waitFor()
   assert.deepEqual((await read(work)).actual_actor, snapshot)
