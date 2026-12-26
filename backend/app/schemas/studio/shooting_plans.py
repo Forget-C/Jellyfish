@@ -34,6 +34,8 @@ class PlanRequirements(ProjectRequirements):
 
 class PlanSave(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    expected_project_requirements: PlanRequirements | None = Field(
+        None, description="主动核对时提交所见项目要求，仅用于写入前检查，不存入方案")
     requirements: PlanRequirements | None = Field(None, description="整体替换本方案要求，省略或 null 保留原值")
     arrangement: ParticipantArrangement | None = None
     add_object: ManualObject | None = None

@@ -118,6 +118,9 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   if (timing) {
     await value(page, '风格参考').fill('雨夜霓虹', { timeout: 2500 })
     await value(page, '画幅比例').fill('16:9')
+    await saved(page)
+    const active = plans + '/' + (await send(plans))[0].id
+    assert.equal((await send(active)).requirements.target_video_model, '')
     await value(page, '目标视频模型').fill('备选 A')
     await value(page, '摄影要求').fill('逆光')
     const scope = page.getByRole('combobox', { name: '时长范围' })
@@ -141,7 +144,6 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     await scope.selectOption(scene.items[1].id)
     assert.equal(await seconds('硬性秒数').inputValue(), '2.5')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375)
-    const active = plans + '/' + (await send(plans))[0].id
     const plan = await send(active)
     assert.deepEqual(plan.structured_script, before.structured_script)
     assert.deepEqual((await send(path)).structured_script, before.structured_script)
@@ -156,6 +158,11 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     assert.deepEqual(await send(active), plan)
     assert.deepEqual(await tasks(), originalTasks)
     assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
+    await scope.selectOption(scene.id)
+    await seconds('目标秒数').fill('9')
+    await saved(page)
+    assert.equal(await page.getByText('时长冲突', { exact: true }).count(), 0)
+    assert.deepEqual((await send(active)).structured_script, before.structured_script)
     console.log('timing', plan.id, plan.requirements)
     return
   }
@@ -195,7 +202,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   const fresh = await device({ viewport: { width: 375, height: 812 } })
   await fresh.goto(listUrl)
   await button(fresh, '夜色版').nth(1).click()
-  await fresh.getByRole('dialog', { name: '拍摄准备' }).getByText('灯灭。').waitFor()
+  await fresh.getByRole('dialog', { name: '拍摄准备' }).getByText('灯灭。', { exact: true }).waitFor()
   await check(fresh, '慢速', '', '留白', '动漫')
   await field(fresh).fill('另一套')
   await saved(fresh)
@@ -300,6 +307,78 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     assert.equal((await page.request.put(active, { data })).status(), 422)
   }
   assert.deepEqual(await send(active), final)
+  if (!directing) {
+    await send(project, { art_requirements: '留白' }, 'PATCH')
+    await send(project, { art_requirements: '', creative_direction: '慢速推进', editing_requirements: '长镜头' }, 'PATCH')
+    const latest = await send(project)
+    const compare = () => button(page, '对照项目要求').click({ timeout: 4000 })
+    await compare()
+    const reviewDialog = page.getByRole('dialog', { name: '对照项目要求' })
+    const row = name => reviewDialog.getByRole('region', { name, exact: true })
+    assert.match(await row('共同方向').innerText({ timeout: 4000 }), /本方案[\s\S]*慢速[\s\S]*项目最新[\s\S]*推进/)
+    assert.match(await row('美术要求').innerText(), /留白/)
+    assert.match(await row('剪辑要求').innerText(), /长镜头/)
+    const preview = async () => {
+      await button(row('共同方向'), '保留当前').click()
+      await button(row('美术要求'), '采用项目').click()
+      await button(row('剪辑要求'), '自定义').click()
+      await reviewDialog.getByRole('textbox', { name: '自定义剪辑要求' }).fill('转身后切黑')
+      await button(reviewDialog, '预览方案要求').click()
+      await reviewDialog.getByText('剪辑要求 · 转身后切黑', { exact: true }).waitFor({ timeout: 3000 })
+      await reviewDialog.getByText('美术要求 · 清空', { exact: true }).waitFor({ timeout: 3000 })
+    }
+    await page.setViewportSize({ width: 375, height: 812 })
+    await preview()
+    assert.ok(await reviewDialog.evaluate(el => el.scrollWidth <= el.clientWidth))
+    await button(reviewDialog, '返回核对').click()
+    assert.equal(await reviewDialog.getByRole('textbox', { name: '自定义剪辑要求' }).inputValue(), '转身后切黑')
+    await button(reviewDialog, '预览方案要求').click()
+    await button(reviewDialog, '取消核对').click()
+    assert.deepEqual(await send(active), final)
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await compare()
+    await preview()
+    await button(reviewDialog, '应用并保存').click()
+    await reviewDialog.waitFor({ state: 'hidden', timeout: 4000 })
+    await button(page, '返回画布列表').click()
+    await button(page, final.name).click()
+    await check(page, '慢速', '', '', '动漫')
+    assert.equal(await value(page, '剪辑要求').inputValue(), '转身后切黑')
+    const applied = await send(active)
+    assert.deepEqual(applied, { ...final, revision: final.revision + 1,
+      requirements: { ...final.requirements, editing_requirements: '转身后切黑', art_requirements: '' } })
+    assert.deepEqual(await send(otherUrl), otherPlan)
+    assert.deepEqual(await send(project), latest)
+    const conflict = async (change, message) => {
+      await compare()
+      await button(row('共同方向'), '采用项目').click()
+      await button(reviewDialog, '预览方案要求').click()
+      assert.equal(await reviewDialog.getByText(/已更新，请/).count(), 0)
+      await change()
+      await button(reviewDialog, '应用并保存').click()
+      await reviewDialog.getByText(message).waitFor({ timeout: 3000 })
+      await button(reviewDialog, '取消核对').click()
+    }
+    await conflict(() => send(project, { sound_requirements: '钟声' }, 'PATCH'), /项目要求已更新/)
+    assert.deepEqual(await send(active), applied)
+    await conflict(() => send(active, { revision: applied.revision, name: applied.name, basis_version: applied.basis_version,
+      requirements: { ...applied.requirements, creative_direction: '慢速拉远' } }, 'PUT'), /方案已更新/)
+    assert.equal((await send(active)).requirements.creative_direction, '慢速拉远')
+    assert.deepEqual(await send(otherUrl), otherPlan)
+    const copy = await value(page, '剪辑要求').inputValue()
+    await fresh.goto(listUrl.split('?')[0] + '?tab=settings')
+    await value(fresh, '剪辑要求').fill(copy + '，停顿一秒')
+    const write = fresh.waitForResponse(r => r.request().method() === 'PATCH')
+    await fresh.getByRole('button', { name: /保\s*存$/ }).click()
+    assert.equal((await write).status(), 200)
+    assert.equal((await send(project)).editing_requirements, '转身后切黑，停顿一秒')
+    assert.equal((await send(active)).requirements.editing_requirements, '转身后切黑')
+    assert.deepEqual(await send(otherUrl), otherPlan)
+    const incomplete = { revision: applied.revision + 1, name: applied.name, basis_version: applied.basis_version,
+      expected_project_requirements: {} }
+    assert.equal((await page.request.put(active, { data: incomplete })).status(), 422)
+    console.log('comparison', applied.id, applied.revision, applied.requirements)
+  }
   console.log('direction', final.id, final.revision, final.direction)
   console.log('scope', order, current.revision)
   const chapters = path.slice(0, path.lastIndexOf('/'))
@@ -326,7 +405,10 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
   assert.equal((await send(plans)).length, 2)
   assert.deepEqual(await tasks(), originalTasks)
   console.log('plans', await send(plans))
-  if (!directing) return
+  if (!directing) {
+    assert.equal((await send(controls)).direction_calls?.length ?? 0, 0)
+    return
+  }
   await button(page, '编辑导演决定').click()
   await scope.selectOption(item)
   await page.getByText(/复用已采用的决定/).waitFor()

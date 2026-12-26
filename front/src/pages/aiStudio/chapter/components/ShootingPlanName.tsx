@@ -1,4 +1,6 @@
 import { ShootingTiming } from './ShootingTiming'
+import { prefill, textFields } from './planRequirements'
+import { RequirementsComparison } from './RequirementsComparison'
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useState } from 'react'
 import { ApiError, StudioChaptersService, type ProjectRead, type PlanRequirements, type ManualObject, type ParticipantArrangement, type PlanDirection, type PlanRead, type PlanSummary } from '../../../../services/generated'
@@ -29,24 +31,8 @@ export function ShootingPlanList({ chapterId, refresh, open }: {
   </section> : null
 }
 
-const textFields = [
-  ['creative_direction', '共同方向'], ['directing_requirements', '导演要求'],
-  ['cinematography_requirements', '摄影要求'], ['art_requirements', '美术要求'],
-  ['performance_requirements', '表演要求'], ['sound_requirements', '声音要求'],
-  ['editing_requirements', '剪辑要求'],
-] as const
-
-function prefill(project?: ProjectRead): PlanRequirements {
-  const result: PlanRequirements = {
-    visual_style: project?.unify_style ? project.visual_style : '',
-    video_ratio: project?.default_video_ratio ?? '',
-  }
-  for (const [key] of textFields) result[key] = project?.[key] ?? ''
-  return result
-}
-
 /** 新建时分配一次编号。未知回执先查同一目标，避免在断网后另建。 */
-export function usePlanName(chapterId: string, version: string, initial?: PlanRead, scenes: PlanRead['structured_script']['scenes'] = [], project?: ProjectRead) {
+export function usePlanName(chapterId: string, projectId: string, version: string, initial?: PlanRead, scenes: PlanRead['structured_script']['scenes'] = [], project?: ProjectRead) {
   const t = useUiText()
   const [planId] = useState(() => initial?.id ?? crypto.randomUUID())
   const [plan, setPlan] = useState(initial)
@@ -61,22 +47,31 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
     order.every((id, index) => shootingOrder[index] === id)
   const [defaults] = useState(() => initial?.requirements ?? prefill(project))
   const [requirements, setRequirements] = useState(defaults)
-  const update = (key: keyof PlanRequirements, value: string | PlanRequirements["timings"]) => {
+  const update = (key: keyof PlanRequirements, value: string | PlanRequirements['timings']) => {
     setRequirements({ ...requirements, [key]: value })
     setError('')
   }
-  const matches = (other: PlanRequirements) => Object.entries(requirements)
-    .every(([key, value]) => key === 'timings'
-      ? JSON.stringify(value) === JSON.stringify(other.timings ?? {})
+  const matches = (other: PlanRequirements, expected = requirements) => {
+    const timings = expected.timings ?? {}
+    return Object.entries(expected).every(([key, value]) => key === 'timings'
+      ? Object.keys(timings).length === Object.keys(other.timings ?? {}).length &&
+        Object.entries(timings).every(([id, row]) => {
+          const actual = other.timings?.[id]
+          return actual && row.target === actual.target && row.exact === actual.exact && row.pace === actual.pace
+        })
       : value === other[key as keyof PlanRequirements])
+  }
   const changed = !matches(plan?.requirements ?? defaults) ||
     name.trim() !== (plan?.name ?? defaultName) || !matchesOrder(plan?.shooting_order ?? defaultOrder)
-  const save = async (addition?: ManualObject, direction?: PlanDirection, arrangement?: ParticipantArrangement) => {
+  const save = async ({ addition, direction, arrangement, review }: {
+    addition?: ManualObject; direction?: PlanDirection; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
+  } = {}) => {
     if (busy || !name.trim()) return false
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
-    const requestBody = { name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder, requirements, add_object: addition, direction, arrangement }
+    const requestBody = { name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
+      requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, add_object: addition, direction, arrangement }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
         if (cause instanceof ApiError && cause.status < 500) throw cause
@@ -85,7 +80,7 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
           receipt.data.revision !== requestBody.revision + 1) throw cause
         return receipt
       })
-      if (!data?.requirements || !matches(data.requirements)) throw new Error(t('保存失败'))
+      if (!data?.requirements || !matches(data.requirements, requestBody.requirements)) throw new Error(t('保存失败'))
       if (addition && !data.production_objects?.some(obj => obj.source === 'manual' && obj.source_id === addition.id)) {
         throw new Error(t('保存失败'))
       }
@@ -102,9 +97,14 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
           Object.keys(actual).length !== Object.keys(expected).length ||
           Object.entries(expected).some(([key, text]) => actual[key] !== text)) throw new Error(t('保存失败'))
       }
+      if (review) setRequirements(data.requirements)
       setPlan(data)
       return true
-    } catch (cause) { setError(apiErrorMessage(cause)); return false }
+    } catch (cause) {
+      if (review) throw cause
+      setError(apiErrorMessage(cause))
+      return false
+    }
     finally { setBusy(false) }
   }
   useEffect(() => {
@@ -113,6 +113,9 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
     return () => window.clearTimeout(timer)
   })
   return {
+    arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
+    plan, busy, changed, addObject: (addition: ManualObject) => save({ addition }),
+    adopt: (direction: PlanDirection) => save({ direction }), shootingOrder, setShootingOrder,
     async startDirection(target: string, requestId: string) {
       if (!plan && !await save()) return
       const revision = plan?.revision ?? 1
@@ -121,8 +124,6 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
       })
       return data && { taskId: data.task_id, revision }
     },
-    arrange: (value: ParticipantArrangement) => save(undefined, undefined, value),
-    plan, busy, changed, addObject: save, adopt: (direction: PlanDirection) => save(undefined, direction), shootingOrder, setShootingOrder,
     editor: <Space direction="vertical" style={{ width: '100%', marginBlock: 12 }}>
       <Space wrap>
         <label>{t('方案名称')} <Input style={{ width: 195 }} value={name} maxLength={128}
@@ -148,6 +149,8 @@ export function usePlanName(chapterId: string, version: string, initial?: PlanRe
       </div>
       <ShootingTiming scenes={scenes} order={shootingOrder} timings={requirements.timings ?? {}}
         change={next => update('timings', next)} />
+      {plan && <RequirementsComparison apply={(value, latest) => save({ review: { value, latest } })}
+        projectId={projectId} plan={plan} disabled={busy || changed} />}
       {error && <Alert type="error" message={error} />}
     </Space>,
   }
