@@ -697,6 +697,9 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
     execution = session.chat_execution if recovering else turn_recovery.new_execution(db.access.principal.user.user_id)
     owner = execution['owner']
     if recovering:
+        if not await turn_recovery.matches_checkpoint(db, session, history, prior):
+            await finish(db, session_id, body.request_id, 'failed', owner=owner, error_code='LAB_CHECKPOINT_CONFLICT')
+            return
         history = [message for message in history if message.sequence < prior.sequence]
     complete = _complete_turns(history)
     compaction = _usable_summary(_summary(session), complete)

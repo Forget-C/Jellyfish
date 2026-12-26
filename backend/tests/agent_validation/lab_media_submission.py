@@ -139,3 +139,52 @@ async def test_submitted_video_can_be_found_by_its_authorized_frame(lab, local_a
     await local_agent[0].restore_for_replay()
     await wait_for_chat_event(client, url, 'denied', 'turn.failed')
     assert len(receipts) == before + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('conflict', ['removed', 'decision', 'receipt', 'missing_card', 'none'])
+async def test_worker_checks_task_before_replaying_saved_receipt(lab, local_agent, monkeypatch, conflict):
+    from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
+    from tests.lab_interruption import interrupt_next_request
+
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    await _prepare(client, endpoint, 'image')
+    cases.extend([(tool('generate_image', prompt='rain', submit_only=True), 'tool_calls'), ('已受理', 'stop')])
+    body = {'request_id': 'verify', 'text': '/imagegen 雨景，只提交'}
+    resume = interrupt_next_request(client, 1, before_save=conflict == 'missing_card')
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    await resume()
+    history = (await client.get(url + '/snapshot')).json()['data']['history']
+    task, = [m for m in history['messages'] if m['role'] == 'task']
+    task_id = task['task_id']
+    assert (await client.post('/api/v1/film/tasks/' + task_id + '/cancel', json={})).is_success
+    async with client.canvas_sessions.begin() as db:
+        if conflict == 'removed':
+            (await db.get(Task, task_id)).target_removed = True
+        elif conflict == 'decision':
+            session = await db.get(ExperimentSession, url.rsplit('/', 1)[1])
+            execution = json.loads(json.dumps(session.chat_execution))
+            execution['steps'][0]['tool_calls'][0]['args']['prompt'] = 'sun'
+            session.chat_execution = execution
+        elif conflict == 'receipt':
+            row = await db.scalar(select(ExperimentMessage).where(ExperimentMessage.role == 'user'))
+            payload = json.loads(json.dumps(row.payload))
+            payload['_chat_tool_results']['rain-one']['content'] = '{"status":"succeeded"}'
+            row.payload = payload
+        elif conflict == 'missing_card':
+            await db.delete(await db.scalar(select(ExperimentMessage).where(ExperimentMessage.task_id == task_id)))
+    await take_over(client, monkeypatch)
+    end = await wait_for_chat_event(client, url, 'verify', 'turn.completed', 'turn.failed')
+    if conflict == 'none':
+        assert end['type'] == 'turn.completed', end
+        saved = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        assert saved['task_id'] == task_id and saved['status'] == 'queued'
+    else:
+        assert end['type'] == 'turn.failed', end
+        assert end['payload']['error_code'] == 'LAB_CHECKPOINT_CONFLICT'
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    accepted, = [e for e in await read_chat_events(client, url) if e['type'] == 'task.accepted']
+    assert accepted['payload']['task_id'] == task_id and len(receipts) == (2 if conflict == 'none' else 1)
+    assert (await state(client, url, body))['layers']['operation']['settled']['tools'] == 1
