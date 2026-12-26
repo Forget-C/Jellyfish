@@ -33,21 +33,28 @@ def segments():
                     return
                 self.wfile.write(b'data: {"type":"response.incomplete","response":{"status":"incomplete"}}\n\n')
                 return
-            for text, reason in [('阵', None), ('雨' * 256, self.server.reason)]:
+            chunks = [('阵', None), ('雨' * 256, self.server.reason)]
+            if self.server.reason == 'dense':
+                chunks = [('阵', None), ('转', None)] + [('小雨', None)] * 512 + [('晴', 'stop')]
+            for text, reason in chunks:
                 chunk = {'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': reason}]}
                 self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
                 self.wfile.flush()
                 if not release.wait(10):
                     return
+                if text == '转' and not self.server.resume.wait(10):
+                    return
             self.wfile.write(b'data: [DONE]\n\n')
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Stream) as server:
+        server.resume = Event()
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
             yield server, requests, release
         finally:
             release.set()
+            server.resume.set()
             server.shutdown()
             thread.join()
 
@@ -101,3 +108,41 @@ async def test_turn_cannot_exceed_model_output(lab, segments):
     terminal = await wait_for_chat_event(client, url, 'sky', 'turn.completed', 'turn.failed')
     assert not requests
     assert terminal['type'] == 'turn.failed'
+
+
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_dense_reply_resumes_from_first_snapshot(lab, segments):
+    client, url = lab
+    server, requests, release = segments
+    server.reason = 'dense'
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).base_url = f'http://127.0.0.1:{server.server_port}/v1'
+        (await db.get(Model, 'lab-text')).capability_profile = {}
+    body = {'request_id': 'dense', 'text': '天气'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    first = await wait_for_chat_event(client, url, 'dense', 'message.updated')
+    saved = (await client.get(url + '/snapshot')).json()['data']
+    assert saved['cursor'] == first['cursor']
+    assert saved['history']['partial_reply'] == '阵'
+    release.set()
+    replaced = await wait_for_chat_event(client, url, 'dense', 'message.updated', after=saved['cursor'])
+    assert replaced['payload'] == {'mode': 'replace', 'text': '阵转'}
+    refreshed = (await client.get(url + '/snapshot')).json()['data']
+    assert refreshed['history']['partial_reply'] == '阵转'
+    server.resume.set()
+    terminal = await wait_for_chat_event(client, url, 'dense', 'turn.completed', after=saved['cursor'])
+    tail = await read_chat_events(client, url, after=saved['cursor'])
+    updates = [e['payload'] for e in tail if e['type'] == 'message.updated']
+    assert 1 < len(updates) < 50
+    assert sum(len(u['text']) for u in updates) <= 1280
+    assert await read_chat_events(client, url, after=saved['cursor']) == tail
+    assert await read_chat_events(client, url, after=refreshed['cursor']) == tail[1:]
+    text = saved['history']['partial_reply']
+    for update in updates:
+        text = text + update['text'] if update['mode'] == 'append' else update['text']
+    assert text == terminal['payload']['text'] == '阵转' + '小雨' * 512 + '晴'
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    final = (await client.get(url + '/snapshot')).json()['data']
+    assert final['history']['messages'][-1]['content'] == text
+    assert await read_chat_events(client, url, after=terminal['cursor']) == []
+    assert len(requests) == 1

@@ -67,6 +67,49 @@ def laboratory_tools(tools, media, read_budget, reference_only=False):
     return select_tools
 
 
+async def _reply_segments(stream, can_publish):
+    """首段直出，后续最多积攒 256 字或 80 ms。超时只刷新正文，不取消模型读取。"""
+    loop = asyncio.get_running_loop()
+    first = True
+    pending = None
+    buffer = ''
+    deadline = 0
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.create_task(anext(stream, None))
+            if buffer:
+                done, _ = await asyncio.wait([pending], timeout=max(0, deadline - loop.time()))
+                if not done or loop.time() >= deadline:
+                    yield buffer
+                    buffer = ''
+                    continue
+            item = await pending
+            pending = None
+            if item is None:
+                if buffer:
+                    yield buffer
+                return
+            chunk, meta = item
+            if isinstance(chunk, ToolMessage):
+                can_publish = True
+                if buffer:
+                    yield buffer
+                    buffer = ''
+            if can_publish and isinstance(chunk, AIMessageChunk) and meta.get('langgraph_node') == 'model' and chunk.text:
+                if not buffer:
+                    deadline = loop.time() + 0.08
+                buffer += chunk.text
+                if first or len(buffer) >= 256:
+                    yield buffer
+                    first = False
+                    buffer = ''
+    finally:
+        if pending is not None:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
+
 async def session_for(db, session_id, *, lock=False):
     session = (await lock_experiment_session(db, session_id) if lock
                else await db.get(ExperimentSession, session_id, populate_existing=True))
@@ -464,15 +507,15 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                     # Opaque file references can be forwarded to tools but cannot support
                     # visual claims. Publish prose only after the model has used a tool.
                     can_publish_text = not reference_only or bool(shortcut)
-                    async for chunk, meta in stream:
-                        if isinstance(chunk, ToolMessage):
-                            can_publish_text = True
-                        if can_publish_text and isinstance(chunk, AIMessageChunk) and meta.get('langgraph_node') == 'model' and chunk.text:
+                    async with aclosing(_reply_segments(stream, can_publish_text)) as segments:
+                        short_reply = True
+                        async for segment in segments:
                             await media.require_active(db)
-                            # 短答沿用原替换事件。超过一小段后只存增量，首段始终重置旧展示。
-                            replace = not text or len(text) + len(chunk.text) <= 256
-                            text += chunk.text
-                            payload = {'text': text} if replace else {'text_delta': chunk.text}
+                            # 首段重置旧展示，仅第二段短答保留原替换语义。
+                            replace = not text or (short_reply and len(text) + len(segment) <= 256)
+                            short_reply = not text
+                            text += segment
+                            payload = {'text': text} if replace else {'text_delta': segment}
                             await append_session_event(db, session_id, body.request_id, 'message.updated', payload)
                             await db.commit()
             else:
