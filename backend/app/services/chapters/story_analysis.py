@@ -415,9 +415,13 @@ def _returned_needs(inputs, batch):
                 yield (anchor.start, anchor.excerpt, code, item), f'核对退回的{catalog[code].forward}关系'
 
 
+class FactStructureError(DirectingOutputError):
+    """候选尚不能按剧情事实格式读取。"""
+
+
 class FactBatches:
     """每次按同一份原文重新核对累计候选。未完成的批次不得改写此前进度。"""
-    correcting = False
+    correcting = None
 
     def __init__(self, inputs):
         self.inputs = inputs
@@ -438,8 +442,12 @@ class FactBatches:
             try:
                 result = self.submit(body)
             except DirectingOutputError as error:
+                # 重放工具时按原顺序重建诊断，重复退回同一问题沿用原轮次。
+                kind = 'structure' if isinstance(error, FactStructureError) else 'semantic'
+                self.correcting = kind if self.rejected != str(error) else None
                 self.rejected = str(error)
                 return dict(issue=self.rejected)
+            self.correcting = None
             llm.budget.verified_batch = (0, result)
             return result.stages[0]
         return submit_facts
@@ -470,9 +478,9 @@ class FactBatches:
         try:
             batch = parse_candidate(reply)
         except ValueError as error:
-            raise DirectingOutputError('剧情事实无法解析') from error
+            raise FactStructureError('剧情事实无法解析') from error
         if not isinstance(batch, dict) or any(not isinstance(rows, list) for rows in batch.values()):
-            raise DirectingOutputError('剧情事实须按类别提交列表')
+            raise FactStructureError('剧情事实须按类别提交列表')
         if self.rejected and not any(batch.values()):
             raise DirectingOutputError(self.rejected)
         combined = {key: list(rows) for key, rows in self.body.items()}

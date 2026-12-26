@@ -540,7 +540,7 @@ def rounds_used(budget):
 def can_recheck(view, issues):
     """指定摘要查证需要一次选择工具和一次接收证据后修正。"""
     inquiry = any(q.get('summary_index') for q in issues)
-    needs = dict(requests=2 if inquiry else 1, tools=int(inquiry), corrections=1)
+    needs = dict(requests=2 if inquiry else 1, tools=int(inquiry), corrections=int(bool(issues)))
     return all(view[scope]['remaining'][key] >= amount for scope in ('task', 'operation')
                for key, amount in needs.items())
 
@@ -678,9 +678,13 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
             if not llm.budget.recovering:
                 kind = 'review' if ownership_review else 'target' if len(request.messages) > 1 else 'independent'
                 llm.plan_facts(request.messages[-1], kind, protect)
+        correction = submissions and submissions.correcting
+        if submissions and method == 'story-facts':
+            # 同一诊断只在第一次处理时计量，补查送达后仍属本轮。
+            submissions.correcting = None
         response = llm.invoke([prompt, *request.messages], tools=active, evidence=evidence if watch else None,
-                              semantic=bool(submissions and submissions.correcting)
-                              or (ownership_review and len(request.messages) == 1)
+                              structure=correction == 'structure',
+                              semantic=correction in (True, 'semantic')
                               or (method == 'script-batch' and correcting and len(request.messages) == 1),
                               identity_round=method != 'script-batch' and correcting and len(request.messages) == 1)
         if len(response.tool_calls) > 1 and any(c['name'] in ('submit_references', 'submit_facts') for c in response.tool_calls):
