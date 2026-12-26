@@ -1,6 +1,7 @@
 """实验室短事务在每次实际发送前按原受理身份重查模型、会话及文件。"""
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -13,11 +14,13 @@ from app.agent_execution import (
 )
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_execution import ModelExecutionBasis
+from app.core.contracts.model_provider import DispatchStopped
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.experiment_sessions import ExperimentSession
 from app.models.llm import ModelCategoryKey
 from app.services.chat.artifact_revisions import user_turn
+from app.services.chat.lab_simplification import SimplificationDispatch
 from app.services.chat.lab_operations import load_reply, save_reply
 from app.services.chat.tool_results import CONTEXT_LIMIT_ERROR, model_input_tokens
 from app.services.chat.turn_recovery import now, tool_step
@@ -102,6 +105,8 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
     config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
     basis = freeze_model_execution(model, provider, config)
 
+    draft = SimplificationDispatch(nested[1]) if nested and nested[0] == 'simplify_script' else None
+
     async def verify(body):
         await verify_turn_member(access, session_id, turn_id, owner)
         async with access.session() as reader:
@@ -143,7 +148,9 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                 try:
                     state, ref = reserve_request(state, decision, body, reply_caps, owner,
                                                  session.chat_execution['owner'], input_estimate=estimate,
-                                                 reserve=reply_reservation(state, basis))
+                                                 reserve=reply_reservation(state, basis, draft=draft))
+                    if draft:
+                        draft.register(state['requests'][ref.call_id])
                 except ProviderDataError as error:
                     # 只有最终消息本身超过已知输入上限时，才提示缩小上下文。
                     if (str(error) == 'exhausted' and estimate and reply_caps.max_input_tokens
@@ -153,10 +160,19 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                 save_reply(row, root, state)
                 outputs = {} if nested else _tool_outputs(body, row)
                 await reader.commit()
-                return reply_receipt(access, session_id, turn_id, ref, nested=nested, outputs=outputs)
+                return reply_receipt(access, session_id, turn_id, ref, nested=nested, outputs=outputs, draft=draft)
         return None
 
-    return on_dispatch_loop(verify), basis
+    async def verify_draft(body):
+        # AgentBase.extract 会在普通异常后切换为非结构化请求，资格和额度拒绝必须终止。
+        try:
+            return await verify(body)
+        except HTTPException as error:
+            raise DispatchStopped('精简授权或模型已变化，请核实后重试') from error
+        except ProviderDataError as error:
+            raise DispatchStopped('精简请求未获准，请核对本轮额度与模型限制') from error
+
+    return on_dispatch_loop(verify_draft if draft else verify), basis
 
 
 async def media_bindings(db, choices):
@@ -216,7 +232,7 @@ async def admit_turn_tool(db, session, turn, *, value, media_kind=None, inferenc
     save_reply(row, root, progress)
 
 
-def reply_reservation(state, model):
+def reply_reservation(state, model, *, draft=None):
     """在当前会话锁内使用已复核的模型与引用。一次申请只提交公共裁决返回的账本。"""
     basis = BasisCheck(version_current=True, references_current=True,
                        model=ModelCheck(state['model']['model_id'], model.model_id, enabled=True))
@@ -246,6 +262,8 @@ def reply_reservation(state, model):
             return result
 
         control = ExecutionControl(rules.check, decide, receipt)
+        if draft:
+            work = replace(work, correction=draft.correction(state))
         decision = control.decide(work)
         if decision.action != 'continue':
             raise ProviderDataError(decision.reason)
@@ -317,7 +335,7 @@ def _confirm_delivery(row, outputs, request_id):
     row.payload = {**row.payload, LAB_TOOL_RESULTS_KEY: records}
 
 
-def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs):
+def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs, draft=None):
     """外部等待结束后才重取会话锁。迟到用量仅结算原调用。"""
     async def receive(response):
         # 租约仍在时成员资格也可能已变。先核实，失权后仅记原调用消耗。
@@ -335,10 +353,13 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs):
                       and (session.chat_execution or {}).get('owner') == ref.owner)
             state, root = await load_reply(db, session, row)
             state, reason = settle_request(state, ref, response, active)
+            followup = None
+            if active and draft:
+                followup = draft.assess(state['requests'][ref.call_id], ref.call_id, reason, response)
             save_reply(row, root, state)
             if active and outputs and reason in ('stop', 'tool_calls'):
                 _confirm_delivery(row, outputs, ref.call_id)
-            if active and nested and reason in ('stop', 'tool_calls'):
+            if active and nested and not followup and reason in ('stop', 'tool_calls'):
                 # 工具尚未完成业务校验。原始回包随结算保存，避免接管时再次推理。
                 tool, identity = nested
                 execution = session.chat_execution
@@ -348,7 +369,7 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs):
                         'tool': tool, 'call_id': ref.call_id, 'text': choice.text, 'calls': choice.tool_calls,
                     },
                 }}
-            elif active and reason == 'tool_calls':
+            elif active and not nested and reason == 'tool_calls':
                 execution = session.chat_execution
                 step = tool_step(execution, response.choices[0])
                 if step:
@@ -356,13 +377,15 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs):
                 else:
                     session.chat_execution = {**execution, 'invalid_tool_call': ref.call_id}
                     reason = 'invalid_tool_calls'
-            elif active and reason == 'stop':
+            elif active and not nested and reason == 'stop':
                 # 与原调用结算同事务保存，最终消息和事件成功写入时一起清除。
                 session.chat_execution = {**session.chat_execution, 'received': {
                     'call_id': ref.call_id, 'text': response.choices[0].text,
                 }}
         if denial:
             raise denial
+        if followup:
+            raise followup
         if active and reason == 'unknown':
             raise HTTPException(409, 'LAB_DISPATCH_UNKNOWN')
         if not active or reason not in ('stop', 'tool_calls'):
@@ -373,6 +396,10 @@ def reply_receipt(access, session_id, turn_id, ref, *, nested, outputs):
         pending = asyncio.create_task(receive(response))
         try:
             await asyncio.shield(pending)
+        except HTTPException as error:
+            if draft:
+                raise DispatchStopped('精简轮次已变化，请核实原回执') from error
+            raise
         except asyncio.CancelledError:
             await asyncio.gather(pending, return_exceptions=True)
             raise
