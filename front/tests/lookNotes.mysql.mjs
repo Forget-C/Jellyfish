@@ -6,7 +6,7 @@ import { storyboardRequests } from './browser-runtime.mjs'
 process.env.S05A_NO_GENERATION = '1'
 const { api, studio, origin, device, cleanup } = await storyRuntime({
   env: { PORTRAIT_BROWSER_FIXTURE: '1' },
-  prefix: 'jellyfish-s05a4-t20-', port: 25202, apiPort: 25203,
+  prefix: 'jellyfish-s05a4-t26-', port: 25262, apiPort: 25263,
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -45,6 +45,10 @@ try {
       source_kind, source_id: resource.id, source_image_id: member.id, view_angle }
   }
   const coat = await reference('costume', await create('costume', '大衣'), 'orange')
+  const side = await reference('costume', { name: '大衣', id: coat.source_id }, 'blue', 'LEFT')
+  const primary = ref => send(entities + 'costume/' + ref.source_id + '/images/' + ref.source_image_id, { is_primary: true }, 'PATCH')
+  await primary(coat)
+  const temporary = await reference('prop', await create('prop', '暂借雨伞'), 'pink')
   const glasses = await reference('prop', await create('prop', '圆框眼镜'), 'lime')
   await send(entities + 'prop/' + glasses.source_id, { prop_type: '剧情道具', supplementary_info: '用眼镜辨认失踪者' }, 'PATCH')
   await send(role, { references: [glasses], expected_references: [] }, 'PATCH')
@@ -103,6 +107,27 @@ try {
     await page.locator('img[alt^="参考"][src*="' + ref.file_id + '"]').waitFor()
   }
   await click('编辑定妆照')
+  const draft = page.getByRole('textbox', { name: '造型说明', exact: true })
+  await draft.fill('未保存的衣领')
+  for (const [name, ref] of [['大衣', coat], ['圆框眼镜', glasses]]) {
+    const detail = page.getByRole('button', { name: '查看资料 · ' + name, exact: true }).last()
+    await detail.click()
+    const dialog = page.getByRole('dialog', { name, exact: true })
+    await dialog.locator('img[src*="' + ref.file_id + '"]').waitFor()
+    if (ref === coat) await primary(side)
+    if (ref === coat) await send(entities + 'costume/' + ref.source_id, { name: '新大衣' }, 'PATCH')
+    await dialog.getByRole('button', { name: '返回编辑' }).click()
+    assert.equal(await draft.inputValue(), '未保存的衣领')
+  }
+  await page.getByRole('button', { name: '查看资料 · 新大衣' }).waitFor()
+  await page.getByRole('button', { name: '查看资料 · 新大衣' }).locator('img[src*="' + side.file_id + '"]').waitFor()
+  await page.locator('img[alt^="参考服装"][src*="' + coat.file_id + '"]').click({ force: true })
+  await page.locator('.ant-image-preview-img[src*="' + coat.file_id + '"]').waitFor()
+  await page.getByText('参考服装 · 正面 #' + coat.source_image_id, { exact: true }).waitFor()
+  await page.locator('.ant-image-preview-close').click()
+  await primary(coat)
+  await send(entities + 'costume/' + coat.source_id, { name: '大衣' }, 'PATCH')
+  await draft.fill('淋湿的衣领')
   await click('移除参考：参考道具 #' + glasses.source_image_id)
   await save()
   await open('巡夜工装')
@@ -120,6 +145,20 @@ try {
   await open('巡夜工装')
   assert.deepEqual(await read(), { ...stable, references: [coat] })
   assert.deepEqual(await snapshots(), before)
+  await click('编辑定妆照')
+  await click('参考道具')
+  await page.getByRole('dialog').last().getByText('项目资源', { exact: true }).click()
+  await page.getByLabel('选择参考资源 暂借雨伞', { exact: true }).click()
+  await click('正面 #' + temporary.source_image_id)
+  await click('应用参考')
+  const umbrella = page.getByRole('button', { name: '查看资料 · 暂借雨伞' })
+  await umbrella.waitFor()
+  const deleted = await page.request.delete(entities + 'prop/' + temporary.source_id)
+  assert.ok(deleted.ok(), await deleted.text())
+  await umbrella.click()
+  await page.getByText('来源已不可用，请重新选择').waitFor()
+  assert.equal(await umbrella.count(), 0)
+  assert.deepEqual(await read(), { ...stable, references: [coat] })
   console.log(look.id, coat, glasses, prompt)
 } finally {
   await cleanup()
