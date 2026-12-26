@@ -242,6 +242,12 @@ export function DefaultActor({ onLookCreated, characterStyle, characterDescripti
         t('演员「{{name}}」已建档，请核对选角结果。', { name: created.name })} />}
     <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => { if (!saving) { setOpen(false); onCancelPreset?.() } }}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
+      footer={characterId && actorId && choice && choice.id !== actorId ? buttons => <>
+        <div role="status" className="mb-2 break-all text-left text-sm">
+          {t('从「{{current}}」换为「{{next}}」。保留演员档案、角色设定、长期参考和已有定妆照。', { current: name, next: choice.name })}
+        </div>
+        {buttons}
+      </> : undefined}
       okText={onRecord ? t('确认记录') : batch ? t('确认选择') : characterId ? conflict ? t('核对后保存') : t('保存选角') : t('随建档保存')} confirmLoading={saving} onOk={() => save()}
       okButtonProps={{ 'aria-label': conflict ? t('核对后保存') : undefined, disabled: (choice?.id ?? null) === expected || loading || awaitingReview || !!preset && !!actorId && (!current || current.failed) }}>
       <Space direction="vertical" className="w-full">

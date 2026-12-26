@@ -55,6 +55,8 @@ try {
     await tab.goto(url + '?tab=roles')
     await button(tab, '林渡').click()
     await button(tab, '默认演员 · ' + current).waitFor()
+    // 选角先于草稿和文字字段加载，等表单可以编辑后再读取设定。
+    await field(tab, '角色设定').click({ trial: true })
   }
   const choose = async (tab, current, next) => {
     await button(tab, '默认演员 · ' + current).click()
@@ -97,7 +99,12 @@ try {
   const save = async (tab, path) => {
     const result = tab.waitForResponse(r => new URL(r.url()).pathname === new URL(path).pathname && r.request().method() === 'PATCH')
     await button(tab, '保存设定').click()
-    assert.equal((await result).status(), 200)
+    const response = await result
+    assert.equal(response.status(), 200)
+    if (path === role) {
+      assert.equal((await response.json()).data.description, '短发')
+      assert.equal((await read(role)).description, '短发')
+    }
   }
   assert.deepEqual((await read(actor(b) + '/removal')).roles, ['林渡'])
   assert.deepEqual((await read(actor(a) + '/removal')).roles, [])
@@ -115,6 +122,7 @@ try {
   await page.getByRole('alert').getByText('默认演员 · 江涛').waitFor()
   assert.equal((await read(role)).default_actor_id, a.id)
   await commit(page, 200, '核对后保存')
+  assert.equal((await read(role)).description, '短发')
   await open(page, '未选角')
   assert.equal(await field(page, '角色设定').inputValue(), '短发')
   const current = await read(role)
