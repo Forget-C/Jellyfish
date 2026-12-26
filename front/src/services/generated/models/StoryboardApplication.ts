@@ -13,4 +13,3 @@ export type StoryboardApplication = {
     review_token?: (string | null);
     accepted_conflict_ids?: Array<string>;
 };
-

@@ -13,4 +13,3 @@ export type UpdateReceipt = {
     current_history_id: number;
     current_matches: Record<string, string>;
 };
-

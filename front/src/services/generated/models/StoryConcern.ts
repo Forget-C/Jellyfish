@@ -20,4 +20,3 @@ export type StoryConcern = {
     split?: (SplitPreview | null);
     unassigned?: (Array<string> | null);
 };
-

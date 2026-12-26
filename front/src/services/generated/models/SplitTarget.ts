@@ -5,4 +5,3 @@
 export type SplitTarget = {
     identity_id: string;
 };
-

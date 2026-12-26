@@ -9,4 +9,3 @@ import type { RelationEdit } from './RelationEdit';
 export type StoryProposal = {
     items: Array<RelationEdit>;
 };
-

@@ -18,4 +18,3 @@ export type TextSimplificationRequest = {
      */
     script_text: string;
 };
-

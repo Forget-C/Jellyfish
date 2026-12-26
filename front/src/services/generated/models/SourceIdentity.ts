@@ -20,4 +20,3 @@ export type SourceIdentity = {
     excerpt: string;
     needs_review?: boolean;
 };
-

@@ -13,4 +13,3 @@ export type VideoCharacterUse = {
     target_card: string;
     subject_name: string;
 };
-

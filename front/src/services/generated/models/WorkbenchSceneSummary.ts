@@ -19,4 +19,3 @@ export type WorkbenchSceneSummary = {
     object_task: (WorkbenchTaskSummary | null);
     storyboard_task: (WorkbenchTaskSummary | null);
 };
-

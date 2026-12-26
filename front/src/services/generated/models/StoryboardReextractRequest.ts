@@ -17,4 +17,3 @@ export type StoryboardReextractRequest = {
     interactive?: boolean;
     adopt_current_source?: boolean;
 };
-

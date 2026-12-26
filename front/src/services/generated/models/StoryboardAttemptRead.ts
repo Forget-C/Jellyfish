@@ -14,4 +14,3 @@ export type StoryboardAttemptRead = {
     correction_notes?: string;
     diagnostics?: Array<string>;
 };
-

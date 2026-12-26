@@ -16,4 +16,3 @@ export type SplitReceipt = {
     relations: Array<StoryRelation>;
     assignments: Record<string, (string | null)>;
 };
-

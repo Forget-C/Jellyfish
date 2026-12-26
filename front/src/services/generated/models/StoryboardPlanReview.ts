@@ -10,4 +10,3 @@ export type StoryboardPlanReview = {
     expected_revision: number;
     overwrite_card_ids?: Array<string>;
 };
-

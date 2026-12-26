@@ -13,4 +13,3 @@ export type SourceNote = {
     manual?: boolean;
     needs_review?: boolean;
 };
-

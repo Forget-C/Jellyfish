@@ -10,4 +10,3 @@ export type StoryboardRepairTarget = {
     design_id?: (string | null);
     field_id: string;
 };
-

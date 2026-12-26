@@ -20,4 +20,3 @@ export type StoryIdentity = {
     merged_into?: (string | null);
     removed?: boolean;
 };
-

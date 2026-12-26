@@ -14,4 +14,3 @@ export type TaskDisplaySection = {
     kind: 'text' | 'list' | 'media';
     fields?: Array<TaskDisplayField>;
 };
-

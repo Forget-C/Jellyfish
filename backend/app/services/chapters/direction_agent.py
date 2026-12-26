@@ -13,7 +13,7 @@ from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
 
 
-LABELS = {'camera': '摄影', 'art': '美术', 'sound': '声音', 'direction': '导演'}
+LABELS = {'performance': '表演', 'camera': '摄影', 'art': '美术', 'sound': '声音', 'direction': '导演'}
 
 
 class DirectionScope(BaseModel):
@@ -21,6 +21,7 @@ class DirectionScope(BaseModel):
     target: str
     suggestion: str = Field(default='', max_length=2000)
     redo: bool = False
+    performance: dict | None = Field(None, exclude_if=lambda value: value is None)
     sound: bool = Field(False, exclude_if=lambda value: not value)
     camera: dict | None = Field(None, exclude_if=lambda value: value is None)
     art: dict | None = Field(None, exclude_if=lambda value: value is None)
@@ -113,7 +114,7 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
             status = 'unnecessary'
         return DirectionResult(target=scope.target, status=status, text='分项核对',
                                excerpt=scope.scenes[0]['items'][0]['text'], parts=parts)
-    key = 'sound' if scope.sound else 'camera' if scope.camera else 'art' if scope.art else 'direction'
+    key = 'performance' if scope.performance else 'sound' if scope.sound else 'camera' if scope.camera else 'art' if scope.art else 'direction'
     return _validate(scope, key, _ask(llm, scope, [key]))
 
 
@@ -133,7 +134,9 @@ def _validate(scope, key, content):
     if '' in options or len(set(options)) != len(options) or (result.alternatives and result.status != 'candidate'):
         raise DirectingOutputError(f'{subject}备选须为不同的有效决定')
     if result.target != scope.target or not any(
-            item['text'] == result.excerpt for scene in scope.scenes for item in scene['items']):
+            item['text'] == result.excerpt and (
+                not scope.performance or any(person['id'] == scope.target for person in item['participants']))
+            for scene in scope.scenes for item in scene['items']):
         raise DirectingOutputError(f'{subject}决定与本次范围或依据不符')
     if scope.camera and result.status == 'candidate':
         # 模型可能省略技术要求。随候选保留创作者原话，不换算单位或填入默认值。

@@ -13,4 +13,3 @@ export type StoryboardRepairDetails = {
     before_review: StoryboardReviewReport;
     changes?: Array<StoryboardRepairChange>;
 };
-

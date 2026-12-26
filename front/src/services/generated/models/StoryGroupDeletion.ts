@@ -9,4 +9,3 @@ export type StoryGroupDeletion = {
     story_id: string;
     members: Record<string, (string | null)>;
 };
-

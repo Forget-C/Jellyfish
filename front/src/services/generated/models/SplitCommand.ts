@@ -13,4 +13,3 @@ export type SplitCommand = {
     retain: number;
     assignments: Record<string, (number | null)>;
 };
-

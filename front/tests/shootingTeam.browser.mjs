@@ -105,6 +105,7 @@ try {
   const submit = patch => page.request.post(detail + '/direction-tasks', { data: {
     ...body, revision: final.revision, request_id: crypto.randomUUID(), ...patch,
   } })
+  assert.equal((await submit({ performance: true })).status(), 422)
   assert.equal((await submit({ camera: true })).status(), 422)
   assert.equal((await submit({ target: 'later' })).status(), 422)
   assert.equal((await submit({})).status(), 409)

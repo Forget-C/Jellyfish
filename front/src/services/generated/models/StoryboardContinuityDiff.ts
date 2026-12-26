@@ -12,4 +12,3 @@ export type StoryboardContinuityDiff = {
     can_review_plan?: boolean;
     conflicts?: Array<StoryboardConflictChoice>;
 };
-

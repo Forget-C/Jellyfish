@@ -7,4 +7,3 @@ export type UndoOrganization = {
     revision: number;
     expected_impact: Record<string, (string | null)>;
 };
-

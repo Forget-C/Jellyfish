@@ -17,4 +17,3 @@ export type StoryboardRetry = {
     targeted_repair?: (StoryboardTargetedRepair | null);
     review_plan?: (StoryboardPlanReview | null);
 };
-

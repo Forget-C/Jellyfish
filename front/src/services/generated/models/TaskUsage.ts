@@ -13,4 +13,3 @@ export type TaskUsage = {
     stages: Record<string, StageUsage>;
     plan?: (StageUsage | null);
 };
-

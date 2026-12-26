@@ -21,4 +21,3 @@ export type ShotDesignCard = {
     estimated_duration?: ReferenceDesignField;
     input_bindings?: Array<InputBinding>;
 };
-

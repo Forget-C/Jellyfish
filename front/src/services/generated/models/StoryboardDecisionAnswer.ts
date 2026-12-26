@@ -13,4 +13,3 @@ export type StoryboardDecisionAnswer = {
     feedback_id?: (string | null);
     alternative?: (number | null);
 };
-

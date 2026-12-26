@@ -12,4 +12,3 @@ export type StoryboardConflictChoice = {
     previously_accepted?: boolean;
     can_repair?: boolean;
 };
-

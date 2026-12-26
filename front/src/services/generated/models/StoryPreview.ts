@@ -10,4 +10,3 @@ export type StoryPreview = {
     items: Array<RelationImpact>;
     basis: Record<string, string>;
 };
-

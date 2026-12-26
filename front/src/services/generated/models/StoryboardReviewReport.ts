@@ -9,4 +9,3 @@ import type { StoryboardReviewIssue } from './StoryboardReviewIssue';
 export type StoryboardReviewReport = {
     issues: Array<StoryboardReviewIssue>;
 };
-

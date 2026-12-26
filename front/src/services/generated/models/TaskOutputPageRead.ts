@@ -10,4 +10,3 @@ export type TaskOutputPageRead = {
     items: Array<TaskOutputHistoryRead>;
     next_cursor?: (string | null);
 };
-

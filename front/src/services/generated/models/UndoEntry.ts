@@ -6,4 +6,3 @@ export type UndoEntry = {
     change_id: string;
     title: string;
 };
-

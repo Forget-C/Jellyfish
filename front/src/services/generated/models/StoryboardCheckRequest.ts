@@ -9,4 +9,3 @@ export type StoryboardCheckRequest = {
     request_id: string;
     expected_revision: number;
 };
-

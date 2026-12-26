@@ -13,4 +13,3 @@ export type TextContentCard = {
     text?: string;
     origin?: (CanvasContentOrigin | null);
 };
-

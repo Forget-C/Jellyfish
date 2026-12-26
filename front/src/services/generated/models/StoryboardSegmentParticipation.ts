@@ -10,4 +10,3 @@ export type StoryboardSegmentParticipation = {
     object_ids: Array<string>;
     reference_object_ids: Array<string>;
 };
-

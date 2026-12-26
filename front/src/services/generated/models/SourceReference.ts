@@ -20,4 +20,3 @@ export type SourceReference = {
     reason?: string;
     evidence?: Array<ReferenceEvidence>;
 };
-

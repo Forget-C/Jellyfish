@@ -12,4 +12,3 @@ export type StoryChangeReceipt = {
     originals: Array<StoryRelation>;
     results: Array<StoryRelation>;
 };
-

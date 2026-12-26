@@ -20,4 +20,3 @@ export type TaskSourceRead = {
     check_card_id?: (string | null);
     check_report_id?: (string | null);
 };
-

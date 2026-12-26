@@ -14,4 +14,3 @@ export type StoryboardFrozenBasis = {
     production_model_name?: (string | null);
     production_capability?: (CanvasModelCapability | null);
 };
-

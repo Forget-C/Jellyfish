@@ -9,4 +9,3 @@ export type StoryboardDiffStack = {
     id: string;
     name: string;
 };
-

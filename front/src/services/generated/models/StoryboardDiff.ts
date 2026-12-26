@@ -20,4 +20,3 @@ export type StoryboardDiff = {
     production_changes?: Array<string>;
     visual_continuity_impacts?: Array<string>;
 };
-
