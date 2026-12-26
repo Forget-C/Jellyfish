@@ -130,7 +130,7 @@ def test_foreign_candidate_reference_does_not_charge():
 
 
 def test_duplicate_submission_returns_same_receipt():
-    submission = call("submit_events", request="original", body=candidate())
+    submission = call("submit_events", request="original", body=candidate(), final=False)
     rounds = [(submission, "tool_calls"), (submission, "tool_calls")]
     with analyze(inputs(True), {"done": True}, merge_owner=True, rounds=rounds, expected_tools=1,
                  final_reply=lambda _: json.dumps({"done": True}), verify_scope=True) as run:

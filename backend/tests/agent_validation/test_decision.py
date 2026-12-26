@@ -164,7 +164,11 @@ def exercise(action, *, race=None):
         final = get(task + '/result')
         assert submit(decision=decision).raise_for_status().json()['data'] == receipt
         if action in ('reject', 'stop'):
-            assert final['status'] == 'failed' and len(receipts) == count
+            assert final['status'] == 'succeeded' and len(receipts) == count
+            result = final['result']
+            assert result['applied'] and 'pending' not in result
+            assert not result['goal']['complete']
+            assert result['events'] == waiting['verified'] == get(CHAPTER)['understanding']['events']
             assert submit(interactive=True, followup=dict(task_id=task_id, intent='retry')).status_code == 409
             assert submit(decision=dict(decision, action='answer', answer='继续')).status_code == 409
             return
