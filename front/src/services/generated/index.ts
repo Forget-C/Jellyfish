@@ -258,6 +258,8 @@ export type { BatchRequest } from './models/BatchRequest';
 export type { BatchRetry } from './models/BatchRetry';
 export type { BatchUsage } from './models/BatchUsage';
 export type { BatchVideoModel } from './models/BatchVideoModel';
+export type { BlockingDecision } from './models/BlockingDecision';
+export type { BlockingMove } from './models/BlockingMove';
 export type { Body_create_character_look } from './models/Body_create_character_look';
 export type { Body_stage_character_look_upload } from './models/Body_stage_character_look_upload';
 export type { Body_update_project_with_cover_upload_api_v1_studio_projects__project_id__cover_upload_patch } from './models/Body_update_project_with_cover_upload_api_v1_studio_projects__project_id__cover_upload_patch';

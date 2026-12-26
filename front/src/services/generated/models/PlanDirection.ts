@@ -3,15 +3,17 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ArtDecision } from './ArtDecision';
+import type { BlockingDecision } from './BlockingDecision';
 import type { CameraDecision } from './CameraDecision';
 import type { EditingDecision } from './EditingDecision';
 import type { SharedDirection } from './SharedDirection';
 import type { ShootingSpace } from './ShootingSpace';
 import type { SoundDecision } from './SoundDecision';
 /**
- * 方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、剪辑、按条目定位的声音及按参与者定位的临场表演。
+ * 方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、剪辑、按条目定位的声音与走位及按参与者定位的临场表演。
  */
 export type PlanDirection = {
+    blocking?: Record<string, BlockingDecision>;
     editing?: Record<string, EditingDecision>;
     performance?: Record<string, string>;
     spaces?: Array<ShootingSpace>;

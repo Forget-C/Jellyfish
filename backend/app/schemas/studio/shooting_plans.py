@@ -2,7 +2,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
                                                   ParticipantArrangement, ProductionObject, SharedLook)
@@ -67,9 +67,42 @@ class ShootingSpace(BaseModel):
     conflict: bool = False
 
 
-class PlanDirection(BaseModel):
-    """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、剪辑、按条目定位的声音及按参与者定位的临场表演。"""
+class BlockingMove(BaseModel):
+    """单个参与位置的动作。仅需通道的移动受通行条件限制。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    participant: str = Field(min_length=1)
+    start: str = Field(min_length=1)
+    facing: str = ""
+    focus: str = ""
+    path: str = Field(min_length=1)
+    speed: str = ""
+    contact: str = ""
+    reaction: str = ""
+    end: str = Field(min_length=1)
+    needs_passage: bool = False
+
+
+class BlockingDecision(BaseModel):
+    """按发生顺序保存各方职责。一次交接仅有一个结果，无独立完成标志。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    trigger: str = Field(min_length=1)
+    continuity: str = ""
+    outcome: Literal["none", "pending", "missed", "caught"]
+    moves: list[BlockingMove] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_moves(self):
+        if len({move.participant for move in self.moves}) != len(self.moves):
+            raise ValueError("同一参与者的动作请合并填写")
+        if self.outcome != "none" and sum(bool(move.contact) for move in self.moves) < 2:
+            raise ValueError("交接须注明双方各自的动作")
+        return self
+
+
+class PlanDirection(BaseModel):
+    """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、剪辑、按条目定位的声音与走位及按参与者定位的临场表演。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation")
+    blocking: dict[str, BlockingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     editing: dict[str, EditingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     performance: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     spaces: list[ShootingSpace] = Field(default_factory=list, exclude_if=lambda value: not value)

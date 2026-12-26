@@ -72,6 +72,36 @@ def performance_targets(script, order):
             if set(item["participation"].get(key, {}).get("modes", [])) != {"mentioned"}}
 
 
+def blocking_positions(item, people):
+    """仅允许该条实际在场者。剧本指定的位置作为不可替换的起点。"""
+    return {person["id"]: person.get("position", "").strip() for person in people
+            if person["id"] in item["participant_ids"] and
+            (not (modes := item["participation"].get(person["id"], {}).get("modes"))
+             or "present" in modes or "hidden" in modes)}
+
+
+def _validate_blocking(plan, direction, order):
+    changed = {key: row for key, row in direction.get("blocking", {}).items()
+               if row != (plan.direction or {}).get("blocking", {}).get(key)}
+    if not changed:
+        return
+    known = {key for space in direction.get("spaces", []) if not space["conflict"] and space["passage"]
+             for key in space["targets"]}
+    for scene in plan.structured_script["scenes"]:
+        if scene["id"] in order:
+            for item in scene["items"]:
+                if row := changed.pop(item["id"], None):
+                    positions = blocking_positions(item, scene["participants"])
+                    for move in row["moves"]:
+                        if move["needs_passage"] and scene["id"] not in known and row["outcome"] == "caught":
+                            raise HTTPException(422, "通道待核实，交接请先保留未定")
+                        key = move["participant"]
+                        if key not in positions or positions[key] not in ("", move["start"]):
+                            raise HTTPException(422, "请核对本条在场人物和指定位置")
+    if changed:
+        raise HTTPException(422, "走位须属于本次拍摄范围内的剧本条目")
+
+
 async def project_place(db, project_id, place_id):
     """场所只能由明确选择的本项目编号取得，不按名称回退，也不读取图片。"""
     from app.models.studio_assets import Scene
@@ -196,6 +226,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         if body.requirements and not (targets | {""}).issuperset(body.requirements.timings):
             raise HTTPException(422, "时长要求须属于本方案的场次或剧情条目")
         if direction:
+            _validate_blocking(plan, direction, body.shooting_order if body.shooting_order is not None else plan.shooting_order)
             if performance := direction.get("performance"):
                 order = body.shooting_order if body.shooting_order is not None else plan.shooting_order
                 allowed = performance_targets(plan.structured_script, order)

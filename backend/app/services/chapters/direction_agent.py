@@ -8,12 +8,12 @@ from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.schemas.studio.shooting_plans import EditingDecision, SoundDecision
+from app.schemas.studio.shooting_plans import BlockingDecision, EditingDecision, SoundDecision
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
 
 
-LABELS = {'editing': '剪辑', 'performance': '表演', 'camera': '摄影', 'art': '美术', 'sound': '声音', 'direction': '导演'}
+LABELS = {'editing': '剪辑', 'blocking': '走位', 'performance': '表演', 'camera': '摄影', 'art': '美术', 'sound': '声音', 'direction': '导演'}
 
 
 class DirectionScope(BaseModel):
@@ -21,6 +21,7 @@ class DirectionScope(BaseModel):
     target: str
     suggestion: str = Field(default='', max_length=2000)
     redo: bool = False
+    blocking: dict | None = Field(None, exclude_if=lambda value: value is None)
     performance: dict | None = Field(None, exclude_if=lambda value: value is None)
     editing: bool = Field(False, exclude_if=lambda value: not value)
     sound: bool = Field(False, exclude_if=lambda value: not value)
@@ -40,6 +41,7 @@ class Decision(BaseModel):
     model_config = ConfigDict(extra='forbid')
     target: str
     status: Literal['candidate', 'blocked', 'unnecessary']
+    blocking: BlockingDecision | None = Field(None, exclude_if=lambda value: value is None)
     editing: EditingDecision | None = Field(None, exclude_if=lambda value: value is None)
     story_change: str = Field('', exclude_if=lambda value: not value)
     sound: SoundDecision | None = Field(None, exclude_if=lambda value: value is None)
@@ -117,7 +119,7 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
             status = 'unnecessary'
         return DirectionResult(target=scope.target, status=status, text='分项核对',
                                excerpt=scope.scenes[0]['items'][0]['text'], parts=parts)
-    key = 'editing' if scope.editing else 'performance' if scope.performance else 'sound' if scope.sound else 'camera' if scope.camera else 'art' if scope.art else 'direction'
+    key = 'blocking' if scope.blocking else 'editing' if scope.editing else 'performance' if scope.performance else 'sound' if scope.sound else 'camera' if scope.camera else 'art' if scope.art else 'direction'
     return _validate(scope, key, _ask(llm, scope, [key]))
 
 
@@ -128,6 +130,16 @@ def _validate(scope, key, content):
     except ValidationError as exc:
         raise DirectingOutputError(f'{subject}决定格式不完整') from exc
     options = [result.text.strip(), *(text.strip() for text in result.alternatives)]
+    if bool(scope.blocking and result.status == 'candidate') != (result.blocking is not None):
+        raise DirectingOutputError('走位候选与本次授权不符')
+    if result.blocking:
+        positions = scope.blocking['positions']
+        if (result.blocking.outcome == 'caught' and not scope.blocking.get('space', {}).get('passage')
+                and any(move.needs_passage for move in result.blocking.moves)):
+            result.blocking.outcome = 'pending'
+        if result.text != result.blocking.trigger or result.alternatives or any(
+                positions.get(move.participant) not in ('', move.start) for move in result.blocking.moves):
+            raise DirectingOutputError('走位须遵守本条在场人物与指定位置')
     if (scope.editing and result.status == 'candidate') != (result.editing is not None):
         raise DirectingOutputError('剪辑候选与本次授权不符')
     if result.story_change and (not result.editing or not result.story_change.strip()):

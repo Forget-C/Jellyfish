@@ -171,6 +171,13 @@ class ControlledModel:
             candidate = dict(target=scope['target'], excerpt=excerpt, text=text, status=status)
             if scope.get('performance') and scope['target'] == 'voice' and status == 'candidate':
                 candidate['alternatives'] = ['为保护同伙而隐瞒']
+            if scope.get('blocking') and status == 'candidate':
+                candidate.update(text='铃响后', blocking=dict(
+                    trigger='铃响后', continuity='沿桌后向窗边，眼镜保持镜脚朝右', outcome='caught',
+                    moves=[dict(participant='left', start='桌左', facing='朝右', focus='镜脚', path='原地伸手',
+                                speed='慢', contact='递出', reaction='松指', end='留在桌左'),
+                           dict(participant='right', start='桌右', facing='朝左', focus='眼镜', path='避开窗框沿桌后靠近',
+                                speed='迟半拍', contact='接取', reaction='低头观察', end='窗边', needs_passage=True)]))
             if scope.get('editing') and status == 'candidate':
                 coverage = '听筒细节、站台环境和阿青反应'
                 candidate.update(text=coverage, editing=dict(coverage=coverage, transition='尾音桥接，停顿后切阿青反应'),
