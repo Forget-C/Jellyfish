@@ -1067,7 +1067,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           <strong>{uiText("长期参考")}</strong>
           {[...references.map(ref => ({ ref, purpose: '', name: referenceNames[ref.source_kind + ':' + ref.source_id] ?? uiText("长期参考") })),
             ...loans.map(item => ({
-              ref: { file_id: item.file_id, role: 'design' as const, view_angle: item.view_angle },
+              ref: { file_id: item.file_id, role: 'design' as const, view_angle: item.view_angle === 'UNKNOWN' ? undefined : item.view_angle },
               name: item.source_name + ' · ' + item.look_name, purpose: item.purpose,
             }))].map(({ ref, name, purpose }, index) => {
             const selected = current.find(item => item.file_id === ref.file_id && item.role === ref.role)
@@ -1279,6 +1279,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
 
       </div>
   const openGeneration = (look?: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number]) => {
+    if (source?.view_angle === 'UNKNOWN') return
     const changed = look?.id !== generationLook?.id
     setError('')
     const firstImage = !!look && !look.images.length && !retry && !source

@@ -111,7 +111,7 @@ async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, b
         db.add(CharacterLookImage(
             id=image_id, look_id=target.id, file_id=image.file_id, view_angle=image.view_angle,
             source="derived", actual_actor=image.actual_actor.model_dump() if image.actual_actor else None, is_primary=image is primary,
-            is_view_default=defaults.setdefault(image.view_angle, image) is image,
+            is_view_default=image.view_angle != "UNKNOWN" and defaults.setdefault(image.view_angle, image) is image,
         ))
         db.add(FileUsage(file_id=image.file_id, project_id=role.project_id,
                          usage_kind="character_look", source_ref=image_id))

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Form, UploadFile
 
 from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
-from app.models.types import AssetViewAngle
+from app.schemas.studio.character_looks import LookViewAngle
 from app.schemas.task import TaskCreatedRead
 from app.schemas.studio.character_looks import CastingDifference, DeriveLook, GenerateLook, LookRemoval, PreferredLookChoice, PrepareLook, ProfileLook
 from app.services.studio.look_generation import generation_looks, prepare_look, submit_look
@@ -107,7 +107,7 @@ async def generate(
 @router.post("", operation_id="create_character_look")
 async def upload_look(
     character_id: str, file: UploadFile, request_id: UUID = Form(),
-    name: str = Form(min_length=1, max_length=255), view_angle: AssetViewAngle = Form(),
+    name: str = Form(min_length=1, max_length=255), view_angle: LookViewAngle = Form(),
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[CharacterLookRead]:
     """以一张上传图建立定妆照，同次重试须保持原内容。"""

@@ -2,7 +2,6 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { AssetViewAngle } from './AssetViewAngle';
 /**
  * 仅返回借用图片与来源标识，不复制原套资料。
  */
@@ -17,5 +16,5 @@ export type BorrowedLookRead = {
     look_name: string;
     borrowed_source_name?: (string | null);
     borrowed_look_name?: (string | null);
-    view_angle: AssetViewAngle;
+    view_angle: 'FRONT' | 'LEFT' | 'RIGHT' | 'TOP' | 'BACK' | 'THREE_QUARTER' | 'DETAIL' | 'UNKNOWN';
 };
