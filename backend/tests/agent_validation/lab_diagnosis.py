@@ -68,3 +68,56 @@ def test_correct_mistaken_tool_reference(limit):
         assert reads['check']['lookup']['resolved']
         assert reads['check']['delivered_by'] in progress['requests']
         assert 'lookup:' not in str(events) + str(receipts)
+
+
+def test_no_new_direction_stops_repeated_index_before_dispatch():
+    cases = iter([(read('empty'), 'tool_calls'), (('再查一次。', read('repeat')), 'tool_calls'),
+                  ('没有结果', 'stop')])
+    with workload(cases, provider_handler=provider) as (client, database, receipts, _):
+        profile(database)
+        session, url = _chat(client)
+        body = {'request_id': '0', 'text': '查询历史记录。'}
+        assert client.post(url + '/turns', json=body).status_code == 202
+        events = _finished(client, url)
+        assert len(receipts) == 2
+        assert events[-1]['type'] == 'turn.failed'
+        assert '没有新进展' in events[-1]['payload']['text']
+        assert client.post(url + '/turns', json=body).status_code == 202
+        assert events == _finished(client, url) and len(receipts) == 2
+        state = payload(database, session, 0)['_execution_progress']
+        assert state['layers']['operation']['settled']['tools'] == 1
+
+
+def test_stalled_scope_keeps_other_batch_work_and_cannot_reuse_receipt():
+    cases = iter([(read('empty'), 'tool_calls'),
+                  (read('blocked') + read('another', turn_id='0'), 'tool_calls'),
+                  (read('empty'), 'tool_calls'), ('不应请求', 'stop')])
+    with workload(cases, provider_handler=provider) as (client, database, receipts, _):
+        profile(database)
+        session, url = _chat(client)
+        body = {'request_id': '0', 'text': '分别核实全会话和本轮的记录。'}
+        assert client.post(url + '/turns', json=body).status_code == 202
+        events = _finished(client, url)
+        outputs = {m['tool_call_id']: json.loads(m['content']) for m in receipts[2]['request']['messages']
+                   if m['role'] == 'tool'}
+        assert outputs['blocked']['status'] == 'no_progress'
+        assert outputs['another']['results'] == []
+        assert len(receipts) == 3 and events[-1]['type'] == 'turn.failed'
+        state = payload(database, session, 0)['_execution_progress']
+        assert state['layers']['operation']['settled']['tools'] == 2
+
+
+def test_two_unproductive_directions_do_not_buy_another_model_request():
+    ref = {'turn_id': '0', 'tool_call_id': 'missing'}
+    cases = iter([(read('receipt', **ref), 'tool_calls'), (read('current', view='current', **ref), 'tool_calls'),
+                  ('不应请求', 'stop')])
+    with workload(cases, provider_handler=provider) as (client, database, receipts, _):
+        profile(database)
+        session, url = _chat(client)
+        assert client.post(url + '/turns', json={'request_id': '0', 'text': '查回任务和当前状态。'}).status_code == 202
+        events = _finished(client, url)
+        assert len(receipts) == 2
+        assert events[-1]['type'] == 'turn.failed'
+        row = payload(database, session, 0)
+        assert row['_execution_progress']['layers']['operation']['settled']['tools'] == 2
+        assert 'delivered_by' not in row['_chat_tool_results']['current']

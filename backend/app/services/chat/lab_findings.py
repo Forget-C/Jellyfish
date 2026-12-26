@@ -3,7 +3,7 @@
 from dataclasses import replace
 import json
 
-from app.agent_execution import Correction, Finding, Problem
+from app.agent_execution import Correction, Exploration, Finding, Problem, Query
 from app.services.chat.turn_recovery import checkpoint_digest
 from app.services.studio.experiment_messages import LAB_TOOL_RESULTS_KEY
 
@@ -107,3 +107,59 @@ def read_findings(state, payload):
             yield Finding(problem, 'exclusion', target['excluded'])
         if target.get('resolved') and record.get('delivered_by'):
             yield Finding(problem, 'resolved')
+
+
+class ReadStalled(Exception):
+    """当前批次没有可继续的回读方向。"""
+
+
+def read_exploration(state, records, steps, target, *, reviewing=False):
+    """按已送达的整批反馈恢复本次取证，独立来源、分片和恢复回放不重置本项停滞。"""
+    location = checkpoint_digest([target['scope'], target['source']])
+    problem = Problem(state['goal'], state['scope'], location, 'read_result', state['input'])
+    history = Exploration()
+    tried = set()
+    following = set()
+    seen = set()
+    for step in steps if reviewing else steps[:-1]:
+        queries = []
+        for call in step['tool_calls']:
+            record = records.get(call['id'], {})
+            prior = record.get('lookup')
+            if not prior or call['id'] in seen:
+                continue
+            if not record.get('delivered_by') and not (reviewing and step is steps[-1]):
+                continue
+            seen.add(call['id'])
+            if prior['scope'] != target['scope'] or prior['source'] != target['source']:
+                continue
+            page = json.loads(record['content'])
+            tried.add((prior['view'], prior['offset']))
+            if page.get('next_offset') is not None:
+                following.add((prior['view'], page['next_offset']))
+            items = page.get('content') or page.get('results')
+            findings = ()
+            if items:
+                material = checkpoint_digest([prior['offset'], items])
+                findings = (Finding(problem, 'coverage', material),)
+            queries.append(Query(problem, findings))
+        if queries:
+            history = history.observe(location, tuple(queries))
+    direction = (target['view'], target['offset'])
+    alternative = direction not in tried and (direction in following or bool(target['source'] and not target['offset']))
+    return history, problem, alternative
+
+
+def check_batch_progress(state, records, steps):
+    """只在整批均无新方向时停止请求。原回执重放不产生新工作。"""
+    for call in steps[-1]['tool_calls']:
+        record = records.get(call['id'], {})
+        if record.get('delivered_by') or record.get('stalled'):
+            continue
+        target = record.get('lookup')
+        if not target:
+            return
+        history, problem, _ = read_exploration(state, records, steps, target, reviewing=True)
+        if problem not in history.stopped:
+            return
+    raise ReadStalled
