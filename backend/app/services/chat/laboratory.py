@@ -597,9 +597,9 @@ async def finish(db, session_id, turn_id, status, text='', owner=None, error_cod
     await db.commit()
 
 
-async def recover_turn(sessions, session_id, turn_id):
+async def recover_turn(sessions, session_id, turn_id, previous_owner):
     async with sessions() as db:
-        owner = await turn_recovery.claim(db, session_id, turn_id)
+        owner = await turn_recovery.claim(db, session_id, turn_id, previous_owner=previous_owner)
         if owner:
             try:
                 await require_experiment(db, session_id, 'chat')
