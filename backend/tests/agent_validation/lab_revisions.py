@@ -168,7 +168,7 @@ async def test_revision_only_waits_for_resumable_choices(lab, local_agent, case)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-@pytest.mark.parametrize('case', ['withdrawn', 'moved', 'removed', 'replay', 'stopped'])
+@pytest.mark.parametrize('case', ['withdrawn', 'moved', 'removed', 'replay', 'stopped', 'capability'])
 async def test_revision_answer_requires_original_visible_output(lab, local_agent, case):
     client, url = lab
     _, receipts, cases, endpoint = local_agent
@@ -218,14 +218,17 @@ async def test_revision_answer_requires_original_visible_output(lab, local_agent
         assert await activity() == complete
         assert (await client.post(path, json={**answer, 'file_id': 'second'})).status_code == 409
     async with client.canvas_sessions.begin() as db:
-        if case == 'moved':
+        if case == 'capability':
+            (await db.get(Model, 'lab-text')).capability_profile = {'tool_calling': False}
+        elif case == 'moved':
             await db.delete(await db.get(TaskOutput, ('prior', 1)))
             db.add(TaskOutput(task_id='prior', ordinal=3, file_id='original'))
         elif case == 'removed':
             (await db.get(Task, 'prior')).target_removed = True
         else:
             (await db.get(FileItem, 'original')).delete_requested_at = datetime.now(UTC)
-    assert (await client.post(path, json=answer)).status_code == 422
+    expected = 409 if case == 'capability' else 422
+    assert (await client.post(path, json=answer)).status_code == expected
     events = await read_chat_events(client, url, after=asked['cursor'])
     assert sum(event['type'] == 'question.answered' for event in events) == int(case == 'replay')
     state = (await client.get(url + '/snapshot')).json()['data']['history']

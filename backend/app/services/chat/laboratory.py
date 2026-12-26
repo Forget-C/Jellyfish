@@ -36,7 +36,7 @@ from app.services.chat.lab_access import (
 )
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
-from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer
+from app.services.chat.artifact_revisions import ArtifactQuestionPending, historical_artifacts, revision_tool, user_turn, record_answer, verify_inspected_outputs
 from app.services.chat.compaction import (
     COMPACTION_TIMEOUT_SECONDS, RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation,
 )
@@ -576,11 +576,16 @@ def inspection_tool(media, artifacts):
     """Let the selected model read a historical file only through its effective media capabilities."""
     from langchain.tools import ToolRuntime, tool
 
-    async def require_archive(reader, file_id):
+    async def bind_archive(reader, session, file_id):
         # 归档关系可能在主模型选择后或等待内层响应期间失效，文件仍可读也不能代替原归档。
         current = await historical_artifacts(reader, media.session_id, media.turn_id, selected_file=file_id)
-        if not any(item in artifacts for item in current):
+        source = next((item for item in current if item in artifacts), None)
+        if not source:
             raise HTTPException(422, 'CHAT_ARTIFACT_UNAVAILABLE')
+
+        execution = session.chat_execution
+        outputs = {**execution.get('inspected_outputs', {}), file_id: [source.task_id, source.ordinal, source.modality]}
+        session.chat_execution = {**execution, 'inspected_outputs': outputs}
 
     def observation(saved):
         if not saved or saved['calls'] or not saved['text'].strip():
@@ -593,7 +598,7 @@ def inspection_tool(media, artifacts):
         body = LabChatCommand(request_id=media.turn_id, text=question, file_ids=[file_id])
         async with media.sessions.begin() as reader:
             session = await media.require_active(reader)
-            await require_archive(reader, file_id)
+            await bind_archive(reader, session, file_id)
             nested = ('inspect_artifact', runtime.tool_call_id)
             row = await user_turn(reader, media.session_id, media.turn_id)
             saved = nested_response(session, row.payload[LAB_PROGRESS_KEY], nested)
@@ -615,7 +620,6 @@ def inspection_tool(media, artifacts):
             await model.ainvoke(messages)
         async with media.sessions.begin() as reader:
             session = await media.require_active(reader)
-            await require_archive(reader, file_id)
             row = await user_turn(reader, media.session_id, media.turn_id)
             return observation(nested_response(session, row.payload[LAB_PROGRESS_KEY], nested))
     return inspect_artifact
@@ -635,6 +639,8 @@ async def finish(db, session_id, turn_id, status, text='', owner=None, error_cod
     """A late model response cannot overwrite a stopped or superseded turn."""
     session = await lock_experiment_session(db, session_id)
     if session and session.active_turn == turn_id and (owner is None or (session.chat_execution or {}).get('owner') == owner):
+        if status == 'completed':
+            await verify_inspected_outputs(db, session)
         await checkpoint_time(db, session)
     matching = [ExperimentSession.id == session_id, ExperimentSession.active_turn == turn_id]
     if owner is not None:
@@ -879,9 +885,11 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                     async with aclosing(_reply_segments(stream, not reference_only)) as segments:
                         short_reply = True
                         async for segment in segments:
+                            # 每批正文都是公开交付，不能等到流结束才复核模型和文件。
+                            await reply.authorize(None)
                             try:
                                 await media.require_active(db)
-                            except ChatTurnStopped:
+                            except (ChatTurnStopped, HTTPException):
                                 # 关闭流时迟到回执需要同一把会话锁。
                                 await db.rollback()
                                 raise

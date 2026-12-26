@@ -21,7 +21,7 @@ from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIde
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.experiment_sessions import ExperimentSession
 from app.models.llm import ModelCategoryKey
-from app.services.chat.artifact_revisions import user_turn
+from app.services.chat.artifact_revisions import user_turn, verify_inspected_outputs
 from app.services.chat.lab_findings import read_correction, read_findings, with_rounds
 from app.services.chat.lab_simplification import SimplificationDispatch
 from app.services.chat.lab_operations import load_reply, save_reply
@@ -140,6 +140,7 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
             if trial:
                 return await trial(reader, body, basis)
             if dispatch:
+                await verify_inspected_outputs(reader, session)
                 row = await user_turn(reader, session_id, turn_id)
                 estimate = None
                 if 'messages' in body:

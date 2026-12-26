@@ -28,7 +28,7 @@ from app.services.studio.session_events import append_session_event
 from app.services.task_queries import TaskQueries
 
 
-from app.services.chat.artifact_revisions import historical_artifacts, user_turn, verify_revision_source
+from app.services.chat.artifact_revisions import historical_artifacts, user_turn, verify_inspected_outputs, verify_revision_source
 from app.services.chat.turn_recovery import record_acceptance
 from app.services.chat.lab_access import admit_task_tool, admit_turn_tool, verify_member
 from app.services.studio.experiment_access import require_experiment
@@ -113,6 +113,7 @@ class LaboratoryMediaTools:
         if (session.active_turn != self.turn_id or execution.get('owner') != self.owner
                 or execution.get('initiator') != db.access.principal.user.user_id):
             raise ChatTurnStopped()
+        await verify_inspected_outputs(db, session)
         return session
 
     async def report_tool(self, **fields):

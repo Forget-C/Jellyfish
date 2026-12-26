@@ -17,7 +17,7 @@ from tests.test_lab_chat_compaction_api import canvas_client, canvas_file_store,
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-@pytest.mark.parametrize('stage', ['decision', 'inspection'])
+@pytest.mark.parametrize('stage', ['decision', 'inspection', 'adoption'])
 async def test_archived_output_must_still_match(lab, local_agent, monkeypatch, stage):
     client, url = lab
     _, receipts, cases, endpoint = local_agent
@@ -29,10 +29,11 @@ async def test_archived_output_must_still_match(lab, local_agent, monkeypatch, s
     def pause(_request):
         entered.set()
         assert release.wait(10)
-        return decision if stage == 'decision' else '内部观察'
+        return {'decision': decision, 'inspection': '内部观察', 'adoption': '误发结论'}[stage]
 
     cases.extend([(pause if stage == 'decision' else decision, 'tool_calls'),
-                  (pause if stage == 'inspection' else '内部观察', 'stop'), ('误发结论', 'stop')])
+                  (pause if stage == 'inspection' else '内部观察', 'stop'),
+                  (pause if stage == 'adoption' else '误发结论', 'stop')])
     body = {'request_id': 'look', 'text': '解读上张图'}
     assert (await client.post(url + '/turns', json=body)).status_code == 202
     try:
@@ -44,7 +45,7 @@ async def test_archived_output_must_still_match(lab, local_agent, monkeypatch, s
         release.set()
     end = await wait_for_chat_event(client, url, 'look', 'turn.failed', 'turn.completed')
     assert end['type'] == 'turn.failed', end
-    assert len(receipts) == (1 if stage == 'decision' else 2)
+    assert len(receipts) == {'decision': 1, 'inspection': 2, 'adoption': 3}[stage]
     progress = await state(client, url, body)
     assert progress['layers']['operation']['settled']['requests'] == len(receipts)
     assert '误发结论' not in str(await read_chat_events(client, url))
@@ -156,3 +157,44 @@ async def test_inspection_requires_readable_media_and_complete_reply(lab, local_
     assert not [e for e in await read_chat_events(client, url) if e['type'] == 'message.updated']
     snapshot = (await client.get(url + '/snapshot')).text
     assert '撤权后的观察' not in snapshot and '内部片段' not in snapshot
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('change', ['archive', 'provider'])
+async def test_stream_checks_access_before_publishing_inspection(lab, local_agent, monkeypatch, change):
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    await setup(client, endpoint, image_inputs=True, native_streaming=True)
+    file_id = await archived_image(client, url, monkeypatch)
+    entered, release = Event(), Event()
+    decision = tool('inspect_artifact', file_id=file_id, question='颜色')
+
+    def pause(_request):
+        entered.set()
+        assert release.wait(10)
+        return [({'content': '撤回后的判断'}, 'stop')]
+
+    cases.extend([([({'tool_calls': [dict(decision[0], index=0)]}, 'tool_calls')], 'chunks'),
+                  ([({'content': '内部色块'}, 'stop')], 'chunks'), (pause, 'chunks')])
+    body = {'request_id': 'observe', 'text': '解读上张图'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    try:
+        assert await asyncio.to_thread(entered.wait, 8)
+        async with client.canvas_sessions.begin() as db:
+            if change == 'archive':
+                output = await db.scalar(select(TaskOutput).where(TaskOutput.file_id == file_id))
+                await db.delete(output)
+            else:
+                (await db.get(Provider, 'canvas-provider')).status = 'disabled'
+    finally:
+        release.set()
+    end = await wait_for_chat_event(client, url, 'observe', 'turn.failed', 'turn.completed')
+    assert end['type'] == 'turn.failed'
+    events = await read_chat_events(client, url)
+    assert not [e for e in events if e['type'] == 'message.updated']
+    assert '撤回后的判断' not in (await client.get(url + '/snapshot')).text
+    assert len(receipts) == 3
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    assert await read_chat_events(client, url) == events
+    assert len(receipts) == 3
