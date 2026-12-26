@@ -6,12 +6,13 @@ from fastapi import HTTPException
 from langchain_core.messages import convert_to_messages
 
 from app.agent_execution import ExecutionContext, ExecutionPolicy, admit
+from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.models.llm import ModelCategoryKey
 from app.services.chat.artifact_revisions import user_turn
 from app.services.chat.tool_results import model_input_tokens
 from app.services.generation_canvas.assistant_media import resolve_assistant_media
-from app.services.llm.execution_ledger import OUTPUT_KEYS, reserve_request, settle_request, has_pending_dispatch
+from app.services.llm.execution_ledger import OUTPUT_KEYS, execute_turn_tool, reserve_request, settle_request, has_pending_dispatch
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category, get_provider_by_model_or_id
 from app.services.llm.task_dispatch import on_dispatch_loop
@@ -83,6 +84,21 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
         return None
 
     return on_dispatch_loop(verify), basis
+
+
+async def admit_task_tool(db, session, turn):
+    """在会话锁内核对当前资格和原模型，将提交动作与独立任务同事务记账。"""
+    await verify_member(db.access)
+    row = await user_turn(db, session.id, turn.turn_id)
+    state = row.payload[LAB_PROGRESS_KEY]
+    model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=turn.models.text)
+    provider = await get_provider_by_model_or_id(db, model)
+    config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
+    basis = freeze_model_execution(model, provider, config)
+    profile = ModelCapabilityProfile.model_validate(model.capability_profile or {})
+    decision = authorize_reply(db.access.principal, state, session, turn.turn_id, turn.owner, basis, profile)
+    progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='effect')
+    row.payload = {**row.payload, LAB_PROGRESS_KEY: progress}
 
 
 def reply_decision(principal, progress, owner, supports_tools):

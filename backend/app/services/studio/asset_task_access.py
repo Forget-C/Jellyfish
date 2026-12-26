@@ -88,6 +88,10 @@ async def verified_task_project(db: TenantAsyncSession, task_id: str, project_id
         return project_id
     if row.target_type == "experiment_session":
         from app.services.studio.experiment_access import require_experiment
+        if action == "cancel":
+            # 取消可能等待任务锁，原请求身份在取得锁后须仍有效。
+            from app.services.chat.lab_access import verify_member
+            await verify_member(db.access)
         session = await require_experiment(db, row.target_id)
         if session.created_at > row.created_at:
             raise HTTPException(404, "Task not found")

@@ -75,6 +75,8 @@ async def test_lab_simplification_can_deliver_now_or_finish_a_durable_task(canva
     assert task['task_id'] == receipt['task_id']
     assert task['payload']['modality'] == 'analysis'
     assert task['payload']['turn_id'] == 'analysis-background'
+    assert task['payload']['tool_call_id'] == 'same-provider-call-id'
+    assert not task['payload'].get('result')
 
     async with httpx.AsyncClient() as model_client:
         worker = TaskWorker(canvas_client.canvas_sessions, client=model_client)
@@ -85,6 +87,16 @@ async def test_lab_simplification_can_deliver_now_or_finish_a_durable_task(canva
             worker.text_pool.shutdown(wait=True)
     public = (await canvas_client.get(f"/api/v1/film/tasks/{task['task_id']}/result")).json()['data']
     assert public['status'] == 'succeeded' and public['result'] == expected
+    from app.services.chat.artifact_revisions import user_turn
+    from app.models.task import Task
+    async with canvas_client.canvas_sessions.begin() as db:
+        turn = await user_turn(db, session.json()['data']['id'], 'analysis-background')
+        progress = turn.payload['_execution_progress']
+        for layer in progress['layers'].values():
+            assert layer['settled']['tools'] == 1
+            assert layer['settled']['requests'] == 2
+        execution = (await db.get(Task, task['task_id'])).execution_progress
+        assert execution['layers']['operation']['settled']['requests'] == 1
     after = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
     updated, = [row for row in after['messages'] if row['role'] == 'task']
     assert updated['id'] == task['id'] and updated['payload']['result'] == expected

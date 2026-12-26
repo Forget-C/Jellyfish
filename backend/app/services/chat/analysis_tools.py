@@ -11,12 +11,12 @@ from pydantic import ValidationError
 from app.models.llm import ModelCategoryKey
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.services.chat.artifact_revisions import user_turn
-from app.services.chat.lab_access import authorize_reply, chat_parameters, text_binding
-from app.services.llm.execution_ledger import execute_inference_tool
+from app.services.chat.lab_access import admit_task_tool, authorize_reply, chat_parameters, text_binding
+from app.services.llm.execution_ledger import execute_turn_tool
 from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.studio.experiment_messages import LAB_PROGRESS_KEY
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
-from app.services.one_shot_tasks import submit_one_shot_task
+from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request
 from app.services.one_shot_agents import SCRIPT_SIMPLIFICATION, SimplificationInput
 from app.services.studio.experiment_messages import ExperimentMessageDraft, append_experiment_messages, publish_analysis_task_message
 
@@ -50,7 +50,7 @@ def laboratory_analysis_tools(turn):
             row = await user_turn(db, turn.session_id, turn.turn_id)
             state = row.payload[LAB_PROGRESS_KEY]
             decision = authorize_reply(db.access.principal, state, session, turn.turn_id, turn.owner, basis, profile)
-            progress = execute_inference_tool(state, decision, session.chat_execution['owner'])
+            progress = execute_turn_tool(state, decision, session.chat_execution['owner'], value='inference')
             row.payload = {**row.payload, LAB_PROGRESS_KEY: progress}
         result = await asyncio.to_thread(SCRIPT_SIMPLIFICATION.invoke, llm, inputs.model_dump(mode='json'))
         async with turn.sessions.begin() as db:
@@ -64,20 +64,26 @@ def laboratory_analysis_tools(turn):
         call_id = runtime.tool_call_id
         key = sha256(json.dumps([turn.turn_id, call_id]).encode()).hexdigest()
         async with turn.sessions.begin() as db:
-            await turn.require_active(db)
-            receipt = await submit_one_shot_task(
+            session = await turn.require_active(db)
+            replay = await find_one_shot_request(
+                db, operation=SCRIPT_SIMPLIFICATION, request_id=key, request_payload=inputs.model_dump(mode='json'),
+                target_type='experiment_session', target_id=turn.session_id,
+            )
+            if replay:
+                return {**replay.model_dump(mode='json'), 'operation': operation}
+            await admit_task_tool(db, session, turn)
+            receipt = await create_one_shot_task(
                 db, operation=SCRIPT_SIMPLIFICATION, request_id=key, inputs=inputs,
                 target_type='experiment_session', target_id=turn.session_id, project_id=None,
                 metadata={'session_id': turn.session_id, 'turn_id': turn.turn_id},
                 reject_active=False, model_id=turn.models.text, title='原文精简',
             )
-            if not receipt.reused:
-                messages = await append_experiment_messages(db, session_id=turn.session_id, drafts=[
-                    ExperimentMessageDraft(role='task', task_id=receipt.task_id, content='原文精简',
-                        payload={'turn_id': turn.turn_id, 'tool_call_id': call_id, 'modality': 'analysis'}),
-                ])
-                await db.flush()  # 受限短事务不自动刷新，发布前须取得消息时间戳。
-                await publish_analysis_task_message(db, receipt.task_id, turn.session_id, message=messages[0])
+            messages = await append_experiment_messages(db, session_id=turn.session_id, drafts=[
+                ExperimentMessageDraft(role='task', task_id=receipt.task_id, content='原文精简',
+                    payload={'turn_id': turn.turn_id, 'tool_call_id': call_id, 'modality': 'analysis'}),
+            ])
+            await db.flush()  # 受限短事务不自动刷新，发布前须取得消息时间戳。
+            await publish_analysis_task_message(db, receipt.task_id, turn.session_id, message=messages[0])
         return {**receipt.model_dump(mode='json'), 'operation': operation}
 
     return [simplify_script, submit_analysis_task]

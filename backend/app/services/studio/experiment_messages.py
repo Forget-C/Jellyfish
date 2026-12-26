@@ -102,6 +102,8 @@ async def read_experiment_messages(
             if turn_id := (message.payload or {}).get('turn_id'):
                 payload['turn_id'] = turn_id
             if task is not None:
+                if call_id := (message.payload or {}).get("tool_call_id"):
+                    payload["tool_call_id"] = call_id
                 if source_file_id := (message.payload or {}).get('source_file_id'):
                     payload['source_file_id'] = source_file_id
                 payload.update(progress=task.progress, outputs=[item.model_dump() for item in task.outputs])
