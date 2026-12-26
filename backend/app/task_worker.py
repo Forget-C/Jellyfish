@@ -133,6 +133,10 @@ class WorkerLimits:
     tracking_seconds: int = 86400
 
 
+# 定妆照沿用人物图片的外发确认规则，任务和归档目标仍分别处理。
+_TRACKED_IMAGE_TARGETS = APPEARANCE_IMAGE_TARGETS | {"character_look_image_slot"}
+
+
 def _tracks_kling_external_id(task: Task) -> bool:
     snapshot = task.input_snapshot
     return (task.kind == "video_generation" and snapshot.get("provider_key") == "kling"
@@ -559,7 +563,7 @@ class TaskWorker:
 
     async def _invoke_media(self, task, provider, inp, tracks_external_id):
         """仅在创建调用处区分明确拒绝和回执不明，后续下载、保存错误仍按对应阶段处理。"""
-        appearance = task.target_type in APPEARANCE_IMAGE_TARGETS
+        appearance = task.target_type in _TRACKED_IMAGE_TARGETS
         # 同步图片没有远端号。外发前持久化边界，断线或进程退出后不能推断为未提交。
         if appearance and task.execution_mode == TaskExecutionMode.direct:
             async with self.sessions.begin() as db:
@@ -610,7 +614,7 @@ class TaskWorker:
             task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
             if task and (task.storyboard_interaction or {}).get('request_state') == 'pending':
                 return await TaskService(db).requeue_storyboard(task_id, worker_id=self.worker_id)
-            if task is None or (task.execution_mode != "remote" and task.target_type not in APPEARANCE_IMAGE_TARGETS):
+            if task is None or (task.execution_mode != "remote" and task.target_type not in _TRACKED_IMAGE_TARGETS):
                 return False
             return bool(task.provider_task_id) or await TaskService(db).mark_provider_submission_unknown(task_id)
 
