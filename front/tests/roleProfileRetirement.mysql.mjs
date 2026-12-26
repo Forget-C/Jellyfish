@@ -83,7 +83,7 @@ try {
   await click('管理江涛的档案照')
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), click('上传档案照')])
   await chooser.setFiles(red)
-  await page.getByText('正面', { exact: true }).last().click()
+  await page.getByRole('radio', { name: '正面', exact: true }).check()
   const confirmed = page.waitForResponse(r => r.url().endsWith('/images') && r.request().method() === 'POST')
   await click('确认加入档案')
   const photo = (await (await confirmed).json()).data

@@ -46,6 +46,8 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
       <ol className="space-y-2 pl-5">
         {[...result.outputs].sort((left, right) => left.ordinal - right.ordinal).map((output) => <li key={output.ordinal}>
           {output.deleted ? <FileDeletionProgress key={output.file_id} fileId={output.file_id} /> : <MediaPreview fileId={output.file_id} type={output.media_type} />}
+          {output.delivery_reason === 'character_profile_retired' &&
+            <Alert type="info" message={uiText("角色档案照已停写，请前往演员详情维护档案照。")} />}
           <CandidateProgress result={result} output={output} />
           {result.metadata?.appearance_candidate && !output.deleted && <CandidateDestinations key={output.file_id} fileId={output.file_id}
               deliveredTo={output.delivery_status === 'published' ? result.metadata.appearance_candidate?.portrait_actor_id : undefined} />}

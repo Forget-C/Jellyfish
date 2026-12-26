@@ -190,6 +190,7 @@ try {
   await view(changed)
   await detail.getByText('#' + changed.task.slice(tasks.length), { exact: false }).waitFor()
   await detail.locator('img').first().waitFor({ timeout: 5000 })
+  await detail.getByText("角色档案照已停写，请前往演员详情维护档案照。").waitFor({ timeout: 4000 })
   await tab.keyboard.press('Escape')
   await detail.waitFor({ state: 'hidden' })
   await view(unknown)
