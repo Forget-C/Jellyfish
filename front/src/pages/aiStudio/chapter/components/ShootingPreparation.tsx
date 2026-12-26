@@ -1,3 +1,4 @@
+import { ShootingScriptChanges } from './ShootingScriptChanges'
 import { ShootingContinuity } from './ShootingContinuity'
 import { ShootingTeam } from './ShootingTeam'
 import { useLossWarning, usePlanDraft, type DirectionEntry, type DirectionInput } from './planDraft'
@@ -159,6 +160,7 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       message={!script ? t('尚未采用正式剧本') : missing ? <MissingBasis chapter={chapter} />
         : !ready ? t('剧本身份待确认') : basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')}
       description={ready ? t('可准备专业设计和文字分镜。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
+    {initial && <ShootingScriptChanges previous={initial.structured_script} current={chapter.structured_script} />}
     {ownership.status}
     {ownership.paused && <>
       <Button onClick={showInputs}>{t('核对并复制输入')}</Button>
@@ -236,7 +238,7 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
             <BasisComparison chapter={{ ...chapter, structured_script: script }} />
           </details>
         </>}
-      <strong>{chapter.title} · {t('正式剧本')}</strong>
+      <strong>{chapter.title} · {initial ? t('方案留存稿') : t('正式剧本')}</strong>
       {script.notes && <p>{script.notes}</p>}
       {script.requirements && <p>{t('拍摄要求')} · {script.requirements}</p>}
       {script.scenes.map((scene, index) => <section key={scene.id}>
