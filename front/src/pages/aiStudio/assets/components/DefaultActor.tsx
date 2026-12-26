@@ -6,7 +6,7 @@ import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { receiptUncertain } from './useAppearanceRequest'
 import { AppearanceCandidateDrawer } from './AppearanceCandidateDrawer'
-import { LibraryImportDrawer } from './ResourceCreateButton'
+import { LibraryImportDrawer, ResourceImageSourceDrawer } from './ResourceCreateButton'
 import type { CharacterLookRead } from '../../../../services/generated'
 import { ProfileLookDialog } from './ProfileLookDialog'
 import { ActorDerivation } from './ActorDerivation'
@@ -39,14 +39,16 @@ function ActorProfile({ actor, onClose }: { actor: Actor; onClose: () => void })
   </Modal>
 }
 
-type ActorPickerProps = { onLookCreated?: (look: CharacterLookRead) => void; characterStyle?: string; characterDescription?: string; preset?: Actor; onCancelPreset?: () => void; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
+type ActorPickerProps = { renderActorEditor?: (onSaved: (actor: Actor) => void, close: () => void) => React.ReactNode; onLookCreated?: (look: CharacterLookRead) => void; characterStyle?: string; characterDescription?: string; preset?: Actor; onCancelPreset?: () => void; onManage?: (id: string) => void; onConfirmed?: () => void; projectId: string; disabled: boolean } & (
   | { actorId: string | null; batch?: boolean; characterId?: string; characterName?: string; onSaved: (id: string | null) => void; onRecord?: never }
   | { actorId: null; batch?: never; characterId?: never; characterName?: never; onSaved?: never; onRecord: (id: string) => Promise<void> }
 )
 
 /** 复用项目演员检索。补记定妆照时不提供导入、改选或解除默认选角。 */
-export function DefaultActor({ onLookCreated, characterStyle, characterDescription, preset, onCancelPreset, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
+export function DefaultActor({ renderActorEditor, onLookCreated, characterStyle, characterDescription, preset, onCancelPreset, onManage, onConfirmed, projectId, onRecord, batch, characterId, characterName, actorId, disabled, onSaved }: ActorPickerProps) {
   const t = useUiText()
+  const [editor, setEditor] = useState<'manual' | 'upload'>()
+  const closeEditor = () => { setEditor(undefined); setOpen(true) }
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState<'only' | Actor>()
   const [importing, setImporting] = useState(false)
@@ -176,6 +178,16 @@ export function DefaultActor({ onLookCreated, characterStyle, characterDescripti
       setSaving(false)
     }
   }
+  // 建档独立完成，返回选角时只预选回执中的新演员。
+  const preselectCreatedActor = (actor: Actor) => {
+    setError('')
+    choiceRef.current = actor
+    setCreated(actor)
+    setChoice(actor)
+    setQuery('')
+    setSource('')
+    setPage(1)
+  }
   const needsCheck = conflict || !!error
   const name = actorId ? current?.id === actorId ? current.name : '…' : t('未选角')
   return <>
@@ -256,6 +268,8 @@ export function DefaultActor({ onLookCreated, characterStyle, characterDescripti
           ? t('演员「{{name}}」已建档，请核对选角结果。', { name: created.name })
           : t('已建档「{{name}}」，尚未保存选角。取消选角仍保留演员。', { name: created.name })} />}
         {!characterId && !batch && !onRecord && <Alert type="info" message={t('演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。')} />}
+        {renderActorEditor && <Button disabled={saving} onClick={() => { setOpen(false); setEditor('manual') }}>{t('手动创建演员')}</Button>}
+        {characterId && !preset && <Button disabled={saving} onClick={() => { setOpen(false); setEditor('upload') }}>{t('上传照片建档')}</Button>}
         {characterId && !preset && <Button disabled={saving || !choice} onClick={derive}>{t('衍生所选演员')}</Button>}
         {onRecord && <div>{t('记录后保留当时的演员信息，不会更改默认选角。')}</div>}
         {characterId && !preset && <Button disabled={saving} onClick={() => { setOpen(false); setImporting(true) }}>{t('从资产库导入演员')}</Button>}
@@ -304,14 +318,14 @@ export function DefaultActor({ onLookCreated, characterStyle, characterDescripti
       </Space>
     </Modal>
     {profile && <ActorProfile actor={profile} onClose={() => setProfile(undefined)} />}
-    {derivation && <ActorDerivation {...derivation} onCreated={actor => {
-      choiceRef.current = actor
-      setCreated(actor)
-      setChoice(actor)
-      setQuery('')
-      setSource('')
-      setPage(1)
-    }} onClose={() => { setDerivation(undefined); setOpen(true) }} />}
+    {editor === 'manual' && renderActorEditor?.(preselectCreatedActor, closeEditor)}
+    {editor === 'upload' && <ResourceImageSourceDrawer kind="actor" projectUpload projectId={projectId}
+      onClose={closeEditor} onCreated={async id => {
+        const { data } = await StudioEntitiesApi.get('actor', id)
+        if (data?.id !== id || data.project_id !== projectId) throw new Error(t('加载失败'))
+        preselectCreatedActor({ id, name: data.name })
+      }} />}
+    {derivation && <ActorDerivation {...derivation} onCreated={preselectCreatedActor} onClose={() => { setDerivation(undefined); setOpen(true) }} />}
     {importing && characterId && <LibraryImportDrawer projectId={projectId} kind="actor"
       casting={{ character: characterName ?? characterId, current: name }}
       onClose={() => setImporting(false)} onCreated={async id => {

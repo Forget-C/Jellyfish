@@ -1176,6 +1176,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     </>}
     {resource?.project_id && (!assetId || resource.id === assetId) && (
       <DefaultActor characterDescription={description} characterStyle={[visualStyle, style].filter(Boolean).join(' · ')} onLookCreated={setProfileLook} onManage={setManagedActor} key={resource.id + refreshVersion} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
+      renderActorEditor={(select, closeActor) => <ResourceEditorDrawer open drawer forCasting kind="actor" projectId={resource.project_id!}
+        onSaved={actor => { recordSave(uiText("项目演员")); select(actor); closeActor() }} onClose={closeActor} />}
       disabled={controlsBusy} onConfirmed={() => recordSave(uiText("选角"))} onSaved={actorId => {
         if (savedResource.current?.id !== resource.id) return
         const next = { ...savedResource.current, default_actor_id: actorId }

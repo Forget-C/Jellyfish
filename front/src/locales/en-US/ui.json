@@ -83,6 +83,8 @@
   "再次导入": "Import again",
   "本项目已有该演员的副本，请查看已有演员或确认再次导入。": "This actor has already been imported. Review an existing actor or confirm another import.",
   "当前项目": "the current project",
+  "上传照片建档": "Create actor from photos",
+  "手动创建演员": "Create actor manually",
   "衍生所选演员": "Derive from selected actor",
   "无法衍生此演员": "Cannot derive from this actor",
   "已建档「{{name}}」，尚未保存选角。取消选角仍保留演员。": "Created “{{name}}”. Casting is pending. Canceling keeps the actor.",
