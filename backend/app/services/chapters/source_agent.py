@@ -370,6 +370,8 @@ def run_source_agent(llm, messages, inputs, left, right, *, measure=False):
     # 首次处理实际诊断才占一轮。接管时同样从最近一次写入回执重建，
     # BudgetedModel 先回放已存响应，回放不会再次占额。
     diagnosis = None
+    if (llm.budget.event_progress or {}).get('correction_started'):
+        diagnosis = events.book.read(events.owner).report.issues
 
     @wrap_model_call
     def decide(request, _handler):

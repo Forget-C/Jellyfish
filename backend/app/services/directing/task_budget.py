@@ -754,6 +754,9 @@ class BudgetedModel:
             self.budget.usage['identity_rounds'] = self.budget.usage.get('identity_rounds', 0) + 1
         elif semantic:
             self.budget.correct('semantic')
+            if self.budget.event_progress:
+                # 与请求占用一起落库，关联重试读取原诊断时仍在同一轮。
+                self.budget.event_progress['correction_started'] = True
         elif not tools and any(isinstance(message, AIMessage) for message in messages):
             self.budget.correct()
         system = self.budget.model_system_message(messages[0])

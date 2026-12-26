@@ -43,7 +43,7 @@ from app.services.chapters.simplification import freeze_simplification
 from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
     chapter_entry, finish_source, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
-    track_source,
+    track_source, transfer_exploration,
 )
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
@@ -247,6 +247,10 @@ class TaskService:
             # 只有显式追加才获得新额度。重试沿用累计用量，阶段回执仍按任务分列。
             state = previous.storyboard_interaction or {}
             usage = {k: v for k, v in state.get('budget_usage', {}).items() if k != 'stages'}
+            if snapshot.get('source_revision_from'):
+                # 旧稿的查证位置和送达记录只能在原任务查回，操作累计仍沿用。
+                for field in ('delivery', 'reading', 'search_results', 'search_ranges'):
+                    usage.pop(field, None)
             # 请求中断时最后一个检查点早于实际停止，终态回执还包括等待本次响应的时间。
             measured = state.get('previous_task_seconds', 0) + state.get('receipt', {}).get('elapsed_ms', 0) / 1000
             used = max(state.get('used_seconds', 0), measured)
@@ -265,7 +269,9 @@ class TaskService:
             if retry_of_task_id and prior.get('source_agent') and state.get('event_progress'):
                 from app.services.chapters.event_tools import retry_progress
                 try:
-                    row.storyboard_interaction['event_progress'] = retry_progress(state['event_progress'])
+                    progress = retry_progress(state['event_progress'])
+                    transfer_exploration(previous, row, progress)
+                    row.storyboard_interaction['event_progress'] = progress
                 except ValueError as exc:
                     raise HTTPException(409, str(exc)) from exc
             if retry_of_task_id and state.get('analysis') and previous.input_snapshot['agent_input'] == snapshot['agent_input']:

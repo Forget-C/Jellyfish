@@ -37,6 +37,17 @@ def freeze_source(task, principal):
     task.execution_progress = {"format_version": 1, "source_basis": _basis(task)}
 
 
+def transfer_exploration(previous, task, progress):
+    """同稿重试只在原查证记录与原冻结依据一致时转交。"""
+    exploration = progress.get("exploration")
+    if not exploration or not chapter_entry(task):
+        return
+    origin = (previous.execution_progress or {}).get("source_basis")
+    if not origin or origin != _basis(previous) or exploration.get("basis") != origin:
+        raise ValueError("查证依据已变更")
+    exploration["basis"] = task.execution_progress["source_basis"]
+
+
 def source_admission(task, principal):
     """领取及实际发送时按同一策略重审。缺策略不能退回旧循环。"""
     snapshot = task.input_snapshot
