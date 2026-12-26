@@ -1,4 +1,4 @@
-import { useLossWarning, usePlanDraft, type DirectionInput } from './planDraft'
+import { useLossWarning, usePlanDraft, type DirectionEntry, type DirectionInput } from './planDraft'
 import type { AutomaticReading } from './ReferenceReader'
 import { ShootingDirection } from './ShootingDirection'
 import { ShootingObjects } from './ShootingObjects'
@@ -97,11 +97,13 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
     setDelivery(ids => ids.filter(id => order.includes(id)))
     setShootingOrder(order)
   }
-  const direction = usePlanDraft<DirectionInput>(key && key + 'direction', input =>
+  const validEntry = (input: DirectionEntry) =>
     typeof input?.target === 'string' && typeof input.text === 'string' &&
     (input.candidate === undefined || (Number.isInteger(input.candidate?.revision)
       && typeof input.candidate.taskId === 'string' && typeof input.candidate.basis === 'string'
-      && Array.isArray(input.candidate.options) && input.candidate.options.every(option => typeof option === 'string'))))
+      && Array.isArray(input.candidate.options) && input.candidate.options.every(option => typeof option === 'string')))
+  const direction = usePlanDraft<DirectionInput>(key && key + 'direction', input =>
+    validEntry(input) && (input.others === undefined || (Array.isArray(input.others) && input.others.every(validEntry))))
   const [editingDirection, setEditingDirection] = useState(!!direction.restored)
   const [directionDirty, setDirectionDirty] = useState(!!direction.restored)
   const [objectRisk, setObjectRisk] = useState(false)

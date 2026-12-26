@@ -9,7 +9,9 @@ export function planDraftKey(chapter: ChapterRead, planId: string) {
     + 'plan:' + encodeURIComponent(chapter.id) + ':' + encodeURIComponent(planId) + ':'
 }
 
-export type DirectionInput = { target: string; text: string; candidate?: { taskId: string; revision: number; basis: string; options: string[] } }
+export type DirectionEntry = { target: string; text: string; candidate?: { taskId: string; revision: number; basis: string; options: string[] } }
+
+export type DirectionInput = DirectionEntry & { others?: DirectionEntry[] }
 
 /** 各编辑区独立结清。只替换自己读过或刚写的记录，避免旧回执清掉别处续写。 */
 export function usePlanDraft<T>(key: string | null, valid: (input: T) => boolean) {

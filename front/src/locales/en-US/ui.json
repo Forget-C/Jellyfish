@@ -1,4 +1,9 @@
 {
+  "筛选核对范围": "Filter review scopes",
+  "核对下一项": "Review next",
+  "最终预览": "Final preview",
+  "已选 {{chosen}} / {{total}}，匹配 {{matches}} 项": "{{chosen}} of {{total}} selected, {{matches}} matching",
+  "仅保存当前范围，其余决定继续暂存。": "Only this scope will be saved. Other decisions stay in local drafts.",
   "造型组成": "Part of the look",
   "群体总人数": "Total group size",
   "单列成员": "Separate member",
