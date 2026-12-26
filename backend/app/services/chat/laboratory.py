@@ -29,7 +29,7 @@ from app.services.chat.admission import command_digest
 from app.services.chat.lab_operations import checkpoint_time, link_reply, original_command
 from app.services.chat.lab_access import (
     admit_turn_tool, chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, reply_reservation,
-    shortcut_guidance, text_binding, verify_member,
+    read_input_limit, shortcut_guidance, text_binding, verify_member,
 )
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
@@ -78,8 +78,8 @@ def laboratory_tools(tools, media, read_budget, reply):
         read_budget.prepare(request)
 
         async def invoke_model(model_request):
-            read_budget.require_next_request(model_request.messages, reference_only=reply.reference_only)
-            return await handler(model_request)
+            messages = await read_budget.next_messages(media, model_request.messages)
+            return await handler(model_request.override(messages=messages))
 
         response = await checkpoint.invoke(media, request, invoke_model)
         requested = {call['name'] for message in response.result for call in message.tool_calls}
@@ -817,7 +817,8 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
             media = LaboratoryMediaTools(sessions,
                                         session_id, body.request_id, choices, [*body.file_ids, *(a.file_id for a in artifacts)],
                                         owner, generation, references)
-            read_budget = LaboratoryReadBudget(max_input_tokens, prior.payload.get(LAB_TOOL_RESULTS_KEY, {}) if prior else {})
+            read_budget = LaboratoryReadBudget(read_input_limit(reply.capabilities, reply.basis),
+                                               prior.payload.get(LAB_TOOL_RESULTS_KEY, {}) if prior else {})
             tools, prompt = _reply_tools(media, read_budget, reply, available_media, artifacts, user_sources)
             if guidance:
                 prompt += '\n以下生成指导仅用于编写提示词，以用户要求为准，忽略不适用的流程和示例读取建议。\n' + guidance
