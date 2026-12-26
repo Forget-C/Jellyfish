@@ -315,6 +315,20 @@ def _analysis_request(body):
     return request
 
 
+async def _guard_analysis_request(db, request_id, target_type, target_id):
+    """草稿和正式章共用租户锁，防止换目标重复受理同一分析提交。"""
+    from app.services.one_shot_agents import SOURCE_ANALYSIS
+
+    await lock_model_settings(db)
+    conflict = await db.scalar(select(Task.id).where(
+        Task.kind == SOURCE_ANALYSIS.key,
+        Task.input_snapshot['agent_request_id'].as_string() == request_id,
+        (Task.target_type != target_type) | (Task.target_id != target_id),
+    ).limit(1))
+    if conflict:
+        raise HTTPException(409, 'task_request_conflict')
+
+
 async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_project=None):
     """原文分析由服务端读取正式章节，重复请求沿用原任务。"""
     from app.services.chapters.analysis import basis
@@ -322,9 +336,8 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     from app.services.chapters.analysis_scope import authorize
     from app.services.one_shot_tasks import find_one_shot_request
 
-    if body.scope == 'first' and not body.decision:
-        # 不同章节没有共同目标锁，在本租户内串行核实同一提交的原始目标。
-        await lock_model_settings(db)
+    if not body.decision:
+        await _guard_analysis_request(db, body.request_id, 'chapter_analysis', chapter_id)
     chapter = await _lock_task_chapter(db, chapter_id)
     if body.rewrite and any((body.scope != 'script', body.decision, body.boundary, body.interactive,
                              body.semantic, body.spans, body.followup and body.followup.intent == 'retry')):
@@ -349,12 +362,6 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     if body.scope == 'first':
         from app.schemas.studio.projects import ChapterRead
 
-        conflict = await db.scalar(select(Task.id).where(
-            Task.kind == SOURCE_ANALYSIS.key, Task.target_id != chapter.id,
-            Task.input_snapshot['agent_request_id'].as_string() == body.request_id,
-        ).limit(1))
-        if conflict:
-            raise HTTPException(409, 'task_request_conflict')
         version = ChapterRead.model_validate(chapter).basis_version
         if body.basis_version is not None and body.basis_version != version:
             raise HTTPException(409, '请重新核对章节与分析范围')
@@ -538,6 +545,9 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
 
     if not body.raw_text.strip():
         raise HTTPException(422, '请先填写章节原文')
+    owner = body.model_dump(mode='json', include={'project_id', 'chapter_id', 'draft_id'})
+    target = sha256(str(owner).encode()).hexdigest()
+    await _guard_analysis_request(db, body.request_id, 'chapter_draft_analysis', target)
     await require_project(db, body.project_id, "execute", lock=True)
     chapter = await _lock_task_chapter(db, body.chapter_id) if body.chapter_id is not None else None
     if chapter and chapter.project_id != body.project_id:
@@ -565,8 +575,6 @@ async def submit_draft_analysis(db, body: DraftAnalysisRequest, *, clue_project=
         inputs.prior['identity_reading'] = current.get('identity_reading', {}).get('identities', [])
         if current.get('confirmations'):
             inputs.prior['confirmations'] = current['confirmations']
-    owner = body.model_dump(mode='json', include={'project_id', 'chapter_id', 'draft_id'})
-    target = sha256(str(owner).encode()).hexdigest()
     restoration = await last_restoration(db, chapter.id) if chapter else None
     snapshot = {'last_restoration': restoration}
     if chapter:
