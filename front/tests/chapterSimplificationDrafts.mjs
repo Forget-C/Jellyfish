@@ -89,6 +89,13 @@ export async function drafts({ page, origin, read, snapshot, before, submit }) {
   async function compare(tab) {
     const result = tab.getByRole('dialog', { name: '任务结果', exact: true })
     await result.getByText('#' + taskId, { exact: false }).first().waitFor()
+    const usage = receipt.usage.stages.script_simplify
+    assert.equal(usage.requests, 1)
+    assert.ok(usage.estimated_input > 0 && usage.estimated_output > 0)
+    await result.getByText(/请求 1 · 工具 0 · 修正 0/).first().waitFor()
+    const tokens = await result.innerText()
+    assert.ok(tokens.includes(`输入 0 + 按 UTF-8 字节数估算 ${usage.estimated_input}`))
+    assert.ok(tokens.includes(`输出 0 + 按 UTF-8 字节数估算 ${usage.estimated_output}`))
     await result.getByText(/查看生成核对/).click()
     assert.equal(await result.getByLabel('生成时依据').inputValue(), changed)
     assert.equal(await result.getByLabel('当前手改').inputValue(), current)

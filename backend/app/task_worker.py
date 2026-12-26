@@ -92,7 +92,7 @@ from app.services.llm.task_execution import freeze_model_execution, ChapterModel
 from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
 from app.services.chapters.source_execution import chapter_entry, source_admission
 from app.services.chapters.simplification import (
-    deliver_simplification, recover_simplification, simplification_admission, simplification_reservation, validate_simplification,
+    deliver_simplification, recover_simplification, editor_admission, editor_reservation, validate_simplification,
 )
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.appearance_receipts import archive_basis
@@ -789,8 +789,8 @@ class TaskWorker:
         if version is not None and operation is None:
             raise ProviderDataError("task_agent_version_unavailable")
         async with self.sessions() as db:
-            if operation is SCRIPT_SIMPLIFICATION:
-                simplification_admission(task, db.access.principal)
+            if task.kind in EDITOR_OPERATIONS:
+                editor_admission(task, db.access.principal)
             agent_input = task.input_snapshot.get('agent_input', {})
             if task.input_snapshot.get('prior_members'):
                 agent_input = {**agent_input, 'prior_members': task.input_snapshot['prior_members']}
@@ -830,8 +830,6 @@ class TaskWorker:
                 params["callbacks"] = [ScriptStopHandler(stopped, monotonic() + self.limits.execution_seconds)]
             if task.kind in EDITOR_OPERATIONS:
                 usage = EditorUsage(task.id, cfg.provider_key, model_name)
-                if operation is not SCRIPT_SIMPLIFICATION:
-                    params["callbacks"].append(usage)
                 active_editor_usage.set(usage)
             directing = task.kind in {"directing_storyboard", STORYBOARD_CHECK_KIND, "directing_object_extract", "directing_shooting_check", "directing_divide", "directing_design", "directing_review", "directing_review_revision"}
             if directing:
@@ -841,12 +839,12 @@ class TaskWorker:
                 params["extra_body"] = {**params.get("extra_body", {}), "enable_thinking": False}
             declaration = ModelCapabilityProfile.model_validate(profile or {})
             capability = describe_operation(cfg.provider_key, model_name, declaration, operation="chat").features
-            reserve = (simplification_reservation(params, declaration, self.worker_id)
-                       if operation is SCRIPT_SIMPLIFICATION else None)
+            reserve = (editor_reservation(params, declaration, self.worker_id)
+                       if task.kind in EDITOR_OPERATIONS else None)
             llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results,
                                        authorize=text_dispatch(
                                            self, task, basis, cfg, budget, reserve=reserve,
-                                           validate=validate_simplification if reserve else None,
+                                           validate=validate_simplification if operation is SCRIPT_SIMPLIFICATION else None,
                                        ), **params)
             if budget:
                 budget.provider, budget.model = cfg.provider_key, model_name
