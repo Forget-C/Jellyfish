@@ -209,8 +209,8 @@ function ObjectPurpose({ design, setDraft, items, scene, label, object, objects,
       } : {
         scene_id: scene, object_id: object.id, purposes: [], total: null, members: [], relations: [],
       })}>{label} · {t('用途')}</Button>
-    {current?.choice && <strong>{[t('人工选择'), t(methods[current.choice.method]),
-      current.choice.part_of && name(current.choice.part_of)].filter(Boolean).join(' · ')}</strong>}
+    {current?.choice && <div><strong>{[t('人工选择'), t(methods[current.choice.method]),
+      current.choice.part_of && name(current.choice.part_of)].filter(Boolean).join(' · ')}</strong></div>}
     {current && [
       current.total && t('共 {{total}} 人，单列 {{count}} 人，其余 {{rest}} 人', {
         total: current.total, count: current.members.length, rest: current.total - current.members.length,
