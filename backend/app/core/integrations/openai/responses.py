@@ -127,11 +127,17 @@ class OpenAIResponses(OpenAIConnection):
             await raw.aread()
             response = raw.json()
         if response.get("status") not in ("completed", "incomplete"):
+            if receipt:
+                reason = "cancelled" if response.get("status") == "cancelled" else "failed"
+                await receipt(ProviderChatResult([ProviderChatEvent("completed", finish_reason=reason)], _usage(response)))
             raise ValueError("Responses request did not produce a result")
         calls = [_call(item) for item in response["output"] if item["type"] == "function_call"]
         content = "".join(block.get("text") or block.get("refusal", "") for item in response["output"]
                           if item["type"] == "message" for block in item["content"])
         reason = _finish_reason(response, bool(calls))
+        if any(block.get("type") == "refusal" for item in response["output"]
+               if item["type"] == "message" for block in item["content"]):
+            reason = "refusal"
         result = ProviderChatResult([ProviderChatEvent("completed", text=content, tool_calls=calls, finish_reason=reason,
                                                      response_id=response.get("id"))],
                                     _usage(response))

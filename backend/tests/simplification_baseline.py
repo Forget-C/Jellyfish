@@ -99,11 +99,26 @@ def handler(requests, case):
                 "usage": RECEIPTS.get(outcome),
                 "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
             }
+            if outcome == "blank":
+                message["content"] = json.dumps({**RESULT, "simplified_script_text": "  "})
+            if outcome == "no_summary":
+                message["content"] = json.dumps({"simplified_script_text": "雨停了。"})
+            if outcome == "invalid_structure":
+                message["content"] = "[]"
+            if outcome in ("length", "tool_calls", "cancelled"):
+                response["choices"][0]["finish_reason"] = outcome
+            if outcome == "tool_calls":
+                message["tool_calls"] = [{"id": "x", "type": "function",
+                                          "function": {"name": "unknown", "arguments": "{}"}}]
+            if outcome == "refusal":
+                message["refusal"] = "拒绝"
             if outcome == "missing":
                 del response["usage"]
             if outcome == "failure":
                 response = {"error": {"message": "synthetic rejection", "type": "invalid_request_error"}}
-            self.send_response(400 if outcome == "failure" else 200)
+            if outcome in ("limited", "unavailable"):
+                response = {"error": {"message": "synthetic", "type": "rate_limit_error" if outcome == "limited" else "server_error"}}
+            self.send_response({"failure": 400, "limited": 429, "unavailable": 503}.get(outcome, 200))
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps(response).encode())
