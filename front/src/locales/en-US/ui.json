@@ -6446,6 +6446,7 @@
   "重试提取": "Retry extraction",
   "重试提取对象": "Retry object extraction",
   "重试来源": "Retry sources",
+  "按原请求重试": "Retry original request",
   "重试核对": "Retry status check",
   "重试检查": "Retry check",
   "重试模型信息": "Retry model information",
