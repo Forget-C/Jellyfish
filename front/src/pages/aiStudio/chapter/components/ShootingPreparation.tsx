@@ -4,7 +4,7 @@ import { ShootingDirection } from './ShootingDirection'
 import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
 import { Alert, Button, Checkbox, Modal, Space } from 'antd'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FilmService, StudioChaptersService, StudioProjectsService, type ProjectRead, type PlanRead, type ChapterRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
@@ -87,7 +87,7 @@ export function ShootingPreparation(props: PreparationProps) {
 function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, adopt, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
+  const { ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, adopt, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const [work, setWork] = useState<string[]>([])
@@ -109,14 +109,21 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
   const direction = usePlanDraft<DirectionInput>(key && key + 'direction', input =>
     validEntry(input) && (input.others === undefined || (Array.isArray(input.others) && input.others.every(validEntry))))
   const [editingDirection, setEditingDirection] = useState(!!direction.restored)
-  const [directionDirty, setDirectionDirty] = useState(!!direction.restored)
+  const [directionInput, setDirectionInput] = useState(direction.restored)
+  const fields = useRef<HTMLFieldSetElement>(null)
+  const [copy, setCopy] = useState<string>()
+  const showInputs = () => {
+    const inputs = fields.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox]), textarea')
+    const values = Array.from(inputs ?? [], field => field.value)
+    setCopy([...values, ...directionInput?.others?.map(row => row.text) ?? []].filter(Boolean).join('\n'))
+  }
   const [objectRisk, setObjectRisk] = useState(false)
-  const risk = objectRisk || settingsRisk || (directionDirty && (!plan || direction.failed))
+  const risk = objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
   useLossWarning(risk)
   const leave = (next: () => void) => {
     if (busy || (risk && !window.confirm(t('方案尚未保存，放弃修改？')))) return
     if (plan) onSaved?.()
-    next()
+    void ownership.release().then(next)
   }
   const basis = script?.identity_basis
   const ready = basis?.status === 'confirmed'
@@ -138,6 +145,13 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
       message={!script ? t('尚未采用正式剧本') : missing ? <MissingBasis chapter={chapter} />
         : !ready ? t('剧本身份待确认') : basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')}
       description={ready ? t('可准备专业设计和文字分镜。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
+    {ownership.status}
+    {ownership.paused && <>
+      <Button onClick={showInputs}>{t('核对并复制输入')}</Button>
+      {copy !== undefined && <textarea readOnly aria-label={t('本窗口输入')} value={copy}
+        rows={5} style={{ width: '100%' }} onFocus={event => event.target.select()} />}
+    </>}
+    <fieldset ref={fields} disabled={!ownership.writable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
     {ready && editor}
     {ready && script && <ShootingScope scenes={script.scenes} order={shootingOrder} change={changeOrder}
       work={work} delivery={delivery} setWork={setWork} setDelivery={setDelivery}>
@@ -170,11 +184,12 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
     {ready && script && <ShootingDirection scenes={script.scenes} order={shootingOrder} value={plan?.direction}
       start={startDirection} revision={plan?.revision} changed={changed} pending={waits}
       restored={direction.restored} recoverable={!!plan && !direction.failed}
-      remember={input => { setDirectionDirty(!!input); direction.persist(input) }}
+      remember={input => { setDirectionInput(input); direction.persist(input) }}
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
     {ready && script && <ShootingObjects draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
       chapterId={chapter.id} basisVersion={chapter.basis_version}
       script={script} plan={plan} busy={busy || reviewing} add={addObject} arrange={arrange} saveDesign={saveDesign} />}
+    </fieldset>
     {script && <>
       {missing ? <p>{t('请在故事理解中补齐全文身份，再主动更新剧本。')}</p>
         : script.source_text !== chapter.raw_text && <>

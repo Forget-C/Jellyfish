@@ -1,3 +1,4 @@
+import { usePlanEditor } from './usePlanEditor'
 import { planDraftKey, usePlanDraft } from './planDraft'
 import { ShootingTiming } from './ShootingTiming'
 import { prefill, textFields } from './planRequirements'
@@ -51,6 +52,8 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
   const resume = outdated ? undefined : restored
   const [reviewing, setReviewing] = useState(!!resume)
   const [plan, setPlan] = useState(initial)
+  const ownership = usePlanEditor(chapterId, planId, key, !!plan)
+  const { writable, editToken } = ownership
   const [defaultName] = useState(() => t('拍摄方案'))
   const [name, setName] = useState(resume?.name ?? initial?.name ?? defaultName)
   const [busy, setBusy] = useState(false)
@@ -80,18 +83,19 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     name.trim() !== (plan?.name ?? defaultName) || !matchesOrder(plan?.shooting_order ?? defaultOrder)
   // 刷新找回的输入先核对，避免打开页面就把本机文字写成正式要求。
   useLayoutEffect(() => {
-    if (outdated || !plan) return
+    if (ownership.paused && changed) setReviewing(true)
+    if (outdated || !plan || !writable) return
     persist(changed ? { revision: plan.revision, name, order: shootingOrder, requirements } : undefined)
     if (!changed) setReviewing(false)
-  }, [outdated, plan, changed, name, shootingOrder, requirements, persist])
+  }, [outdated, plan, changed, name, shootingOrder, requirements, persist, ownership.paused, writable])
   const save = async ({ addition, direction, taskId, arrangement, design, review }: {
     design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
   } = {}) => {
-    if (busy || !name.trim() || (reviewing && (addition || direction || arrangement || design))) return false
+    if (!writable || busy || !name.trim() || (reviewing && (addition || direction || arrangement || design))) return false
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
-    const requestBody = { name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
+    const requestBody = { edit_token: editToken, name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
       requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, object_design: design, add_object: addition, direction, direction_task_id: taskId, arrangement }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
@@ -148,20 +152,21 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     finally { setBusy(false) }
   }
   useEffect(() => {
-    if (reviewing || !changed || busy || error || !name.trim()) return
+    if (!writable || reviewing || !changed || busy || error || !name.trim()) return
     const timer = window.setTimeout(() => void save(), 350)
     return () => window.clearTimeout(timer)
   })
   return {
+    ownership,
     saveDesign: (design: ObjectDesign) => save({ design }),
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
     key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
     adopt: (direction: PlanDirection, taskId?: string) => save({ direction, taskId }), shootingOrder, setShootingOrder,
     async startDirection(target: string, requestId: string, redo: boolean) {
-      if (!plan && !await save()) return
+      if (!writable || (!plan && !await save())) return
       const revision = plan?.revision ?? 1
       const { data } = await StudioChaptersService.generatePlanDirection({
-        chapterId, planId, requestBody: { target, revision, redo, request_id: requestId },
+        chapterId, planId, requestBody: { edit_token: editToken, target, revision, redo, request_id: requestId },
       })
       return data && { taskId: data.task_id, revision }
     },

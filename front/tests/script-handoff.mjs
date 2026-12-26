@@ -225,7 +225,7 @@ async function verifyDirection(page, send, path, limited, controls, url) {
     const scene = script.scenes[0]
     await select.selectOption(scene.id)
     const post = target => page.request.post(plans + '/' + actual.id + '/direction-tasks', {
-      data: { request_id: crypto.randomUUID(), revision: actual.revision, target },
+      data: { edit_token: response.request().postDataJSON().edit_token, request_id: crypto.randomUUID(), revision: actual.revision, target },
     })
     assert.equal((await post('not-a-scene')).status(), 422)
     assert.equal((await post('')).status(), 409)

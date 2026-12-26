@@ -1,5 +1,6 @@
 """拍摄方案以章节为归属，导演决定独立于正式剧本。"""
-from typing import Annotated
+from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -41,7 +42,23 @@ class PlanRequirements(ProjectRequirements):
     video_ratio: str = Field(default="", max_length=16)
 
 
+class PlanEditorRequest(BaseModel, extra="forbid"):
+    """窗口每次打开使用新凭据。接管须带上所见归属版本，刷新可凭原凭据移交。"""
+    edit_token: UUID
+    action: Literal["open", "renew", "takeover", "release"]
+    previous_token: UUID | None = None
+    expected: UUID | None = None
+
+
+class PlanEditorRead(BaseModel):
+    """归属版本仅供竞争核对，不可作为写凭据。"""
+    version: UUID | None
+    owner: str | None
+    writable: bool
+
+
 class PlanSave(BaseModel):
+    edit_token: UUID
     direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用导演候选时传入原任务编号")
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     expected_project_requirements: PlanRequirements | None = Field(

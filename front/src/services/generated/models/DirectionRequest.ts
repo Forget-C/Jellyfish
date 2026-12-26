@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export type DirectionRequest = {
+    edit_token: string;
     redo?: boolean;
     request_id: string;
     revision: number;
