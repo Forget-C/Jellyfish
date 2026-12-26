@@ -218,5 +218,6 @@ async def _check_pending_source(db, previous, payload, accepted):
             call = (previous.execution_progress or {}).get('calls', {}).get(pending['call_id'])
             same_call = call and call['operation'] == owner and carrier == previous.id
             if (not accepted or not same_call or call['scope'] != scope or pending['scope'] != scope
+                    or previous.input_snapshot['agent_input'].get('fact_target') != payload.get('fact_target')
                     or previous.input_snapshot['agent_input']['raw_text'] != text):
                 raise HTTPException(409, '原操作仍有未核实的外发请求，请核对重复计费风险')

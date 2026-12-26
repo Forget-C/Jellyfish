@@ -256,8 +256,12 @@ class TaskService:
         if kind == 'chapter_analysis':
             if not chapter_entry(row):
                 raise HTTPException(422, '章节分析目标或范围无效')
-            limits = (prior['source_limits'] if previous else task_budget.source_limits(
-                facts_only=frozen_snapshot['agent_input'].get('facts_only', False)))
+            limits = task_budget.source_limits(facts_only=frozen_snapshot['agent_input'].get('facts_only', False))
+            if previous:
+                # 切换专项保留原操作的约束，同时遵守当前范围的硬上限。
+                for layer, resources in limits.items():
+                    for key, value in resources.items():
+                        resources[key] = min(value, prior['source_limits'][layer][key])
             root = prior.get('operation_root', row.id)
             if batch := frozen_snapshot.get('chapter_batch'):
                 root = batch.get('root_id') or root

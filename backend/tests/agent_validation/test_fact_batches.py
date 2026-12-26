@@ -37,7 +37,7 @@ def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparison
         worker = launch()
         followup = {}
 
-        def analyze(scope, *, cancel=False, **options):
+        def analyze(scope, *, cancel=False, denied=False, **options):
             nonlocal worker
             before = read()
             resume = interrupt and scope == 'story_facts'
@@ -54,7 +54,10 @@ def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparison
 
                 replies[-1] = (hold, delivery)
             accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
-                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup, **options))
+                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **(followup | options)))
+            if denied:
+                assert accepted.status_code == 409 and "未核实" in accepted.text
+                return None
             if resume:
                 assert launch(interrupt=interrupt).wait(timeout=45) == 81
                 assert read() == before
