@@ -89,9 +89,13 @@ async def append_uploads(db: TenantAsyncSession, character_id: str, look_id: str
     looks = await list_looks(db, role.id)
     current = next((look for look in looks if look.id == look_id), None)
     if not current:
-        raise HTTPException(404, "定妆照不存在")
-    members = {image.id: image for image in current.images}
-    if any(str(row.upload_id) in members for row in batch.images):
+        # 只允许显式待制作的目标接收首图，不能恢复已移除的旧套。
+        target = await db.get(CharacterLook, look_id, with_for_update=True, populate_existing=True)
+        if not target or target.id != look_id or target.character_id != role.id or not target.awaiting_first_image:
+            raise HTTPException(404, "定妆照不存在")
+        target.awaiting_first_image = False
+    members = {image.id: image for image in current.images} if current else {}
+    if current and any(str(row.upload_id) in members for row in batch.images):
         for row in batch.images:
             image = members.get(str(row.upload_id))
             if not image or image.file_id != _file_id(db, role, row.upload_id) or image.view_angle != row.view_angle:

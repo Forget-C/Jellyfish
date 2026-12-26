@@ -380,7 +380,8 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
           onClick={saveBorrow}>{t(borrow.replacing ? '确认替换' : '确认借用')}</Button>
       </Space> : preparation ? <Space wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消新建')}</Button>
-        <Button type="primary" disabled={!dirty} loading={saving} onClick={() => void prepare(true)}>{t('保存并配置生成')}</Button>
+        <Button disabled={!dirty} loading={saving} onClick={() => void prepare()}>{t('保存待制作套')}</Button>
+        <Button type="primary" disabled={!dirty || generationDisabled} loading={saving} onClick={() => void prepare(true)}>{t('保存并配置生成')}</Button>
       </Space> : draft ? <Space key="edit" wrap>
         <Button disabled={saving} onClick={() => requestLeave()}>{t('取消编辑')}</Button>
         <Button type="primary" loading={saving} aria-label={conflict ? t('核对后保存') : t('保存定妆照')} onClick={() => void update(true)}>{conflict ? t('核对后保存') : t('保存定妆照')}</Button>
@@ -405,7 +406,10 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
           onClose()
           onGenerate(selected)
         }}>{t('生成定妆照')}</Button>}
-        {!!selected?.images.length && <Button disabled={saving} onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t('追加图片')}</Button>}
+        {selected && <Button disabled={saving} onClick={() => setUpload({ id: crypto.randomUUID(), target: selected })}>{t(selected.images.length ? '追加图片' : '上传首图')}</Button>}
+        <Button disabled={saving || !looks} onClick={() => setPreparation({
+          name: '', request_id: crypto.randomUUID(),
+        })}>{t('新建空套')}</Button>
         <Button disabled={saving || generationDisabled || !looks} onClick={() => setPreparation({
           name: '', request_id: crypto.randomUUID(),
         })}>{t('生成新套')}</Button>
@@ -479,7 +483,7 @@ export function CharacterLooks({ panel, onOpen, profileLook, projectId, characte
             {t('衍生自')} · {selected.derived_from.character_name} · {selected.derived_from.look_name} <small>{selected.derived_from.look_id}</small>
           </p>}
           {selectionDisabled && <p>{t('对象设定尚未保存，请先保存再调整图片选择。')}</p>}
-          {!selected.images.length && <p>{t('尚无可用图片')}</p>}
+          {!selected.images.length && <p><Tag>{t('待制作')}</Tag>{t('尚无可用图片')}</p>}
           {selected.tasks?.map(task => <div key={task.task_id} className="mb-2 break-all" role="status">
             {t(views.find(([value]) => value === task.view_angle)?.[1] ?? task.view_angle)} · <Tag>{t(({
               queued: '排队中', running: '生成中', succeeded: task.delivery_status === 'published' ? '生成成功' : '生成成功，结果未写入', failed: '生成失败', cancelled: '已取消',
