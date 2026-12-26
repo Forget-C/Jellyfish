@@ -105,19 +105,24 @@ export function ShootingPreparation({ chapter, close, edit, initial, onSaved }: 
         scene.items.map(item => {
           const pending = script.recipient_edits?.some(edit => edit.pending.includes(item.id))
           const wait = proof?.fact_waits?.find(row => row.targets.includes(item.id))
+          const missingEvent = proof && item.kind === 'action' && !proof.events?.some(row => row.targets.includes(item.id))
+            && !continuity?.some(edge => edge.target === item.id)
           const reason = pending ? t('交接未决') : wait ? [wait.fact.need, wait.fact.reason].join(' · ')
-            : waits?.has(item.id) ? t('参与者待核对') : t('可准备')
+            : waits?.has(item.id) ? t('参与者待核对') : missingEvent ? t('缺少事件判断') : t('可准备')
           return <div key={item.id}>
-            <p>{positions.get(item.id)} · {reason} · {item.text}</p>
+            <p>{positions.get(item.id)} · {reason} · {item.text}
+              {missingEvent && !waits?.has(item.id) && <> · {t('可按正文准备')}</>}</p>
             {proof?.events?.map(({ fact, targets }, index) => {
+              // 跨项交接只在结果项展示一次，不能在递出时就认定接住。
               if (!targets.includes(item.id)) return null
-              const { transfer, participants } = fact as NonNullable<AutomaticReading['events']>[number]
-              if (!transfer) return null
-              const edit = script.recipient_edits?.find(row => row.event_index === index)
+              const { transfer, participants, outcome } = fact as NonNullable<AutomaticReading['events']>[number]
+              if (!transfer || !outcome || !proof.links.some(link => link.target === item.id &&
+                link.field === item.kind && link.start < outcome.end && outcome.end <= link.end)) return null
+              const decision = script.recipient_edits?.find(row => row.event_index === index)
               const name = (id: string) => participants.find(p => p.identity_id === id)?.name
-              const recipient = edit ? script.scenes.flatMap(s => s.participants ?? [])
-                .find(p => p.identity_id === edit.started)?.name : name(transfer.started)
-              return <p key={index}>{edit && t('人工调整') + ' · '}{name(transfer.item)} · {name(transfer.ended)}{t('结束持有')} · {recipient}{t('开始持有')}</p>
+              const recipient = decision ? script.scenes.flatMap(s => s.participants ?? [])
+                .find(p => p.identity_id === decision.started)?.name : name(transfer.started)
+              return <p key={index}>{decision && t('人工调整') + ' · '}{name(transfer.item)} · {name(transfer.ended)}{t('结束持有')} · {recipient}{t('开始持有')}</p>
             })}
           </div>
         }))}
@@ -190,6 +195,7 @@ function ShootingScope({ scenes, order, change, work, delivery, setWork, setDeli
       <strong>{t('本次工作')} · {list(work)}</strong>
       <p>{t('拟交付')} · {list(delivery)}</p>
       <small>{t('仅本次有效，退出清空。选择不会启动任务或交付。')}</small>
+      {!!(work.length || delivery.length) && <p>{t('未决或缺少判断时，仅依赖该判断的操作需等待，独立空镜仍可准备。')}</p>}
       {children}
     </section>
     {scenes.map(({ id, heading, title }, index) => {
