@@ -42,18 +42,21 @@ const invalid = [...parts.slice(0, 2), { ...parts[2], excerpt: '随后林渡遇�
   { ...parts[2].continuity[0], kind: '前因' },
 ] }]
 const misplaced = cause.map((part, i) => i === 3 ? { ...part, excerpt: '才会让警报响起。' } : part)
-const cases = { 错误结果: misplaced, 错误因果: invalid, 共同条件: cause, 插叙: flashback, 状态: parts }
+const shooting = process.argv.includes('--shooting')
+const cases = shooting ? { 插叙: flashback, 状态: parts, 共同条件: cause } : { 错误结果: misplaced, 错误因果: invalid, 共同条件: cause, 插叙: flashback, 状态: parts }
 const plans = Object.fromEntries(Object.values(cases).map(rows => [source(rows), { parts: rows }]))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-continuity-', port: 16725, apiPort: 17725,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { ...(shooting && { PORTRAIT_BROWSER_FIXTURE: '1' }), JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_SEMANTIC: JSON.stringify({ targeted: [{ index: 0, finding: '否定或条件变化' }] }),
     CANVAS_BROWSER_NOVEL: JSON.stringify(plans),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {
   const page = await device()
-  const { send } = storyboardRequests(page)
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const viewport = page.viewportSize()
   const url = origin + '/projects/canvas-project?tab=chapters'
   const button = name => page.getByRole('button', { name, exact: true })
   for (const [title, rows] of Object.entries(cases)) {
@@ -91,10 +94,68 @@ try {
     await button('应用到本机稿').click()
     await button('保存').click()
     await page.getByText('当前正式剧本', { exact: true }).waitFor()
+    if (shooting && (await read()).structured_script.identity_basis.status === 'pending') {
+      await open()
+      await page.getByText('核对正式剧本与当前原文的身份依据').click()
+      const confirmed = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/' + id))
+      await button('按剧本留存依据确认身份').click()
+      assert.ok((await confirmed).ok())
+    }
     const saved = (await read()).structured_script
     const [first, second, third] = saved.scenes.map(s => s.items[0].id)
     console.log(title, id, candidate.conversion.task_id)
     const { continuity, links } = saved.conversion
+    if (shooting) {
+      const beforeView = await send(controls)
+      const plans = studio + '/chapters/' + id + '/shooting-plans'
+      await page.goto(url + '&canvases=' + id)
+      await button('新建拍摄方案').click()
+      const name = await page.getByRole('textbox', { name: '方案名称' }).inputValue()
+      await page.getByRole('combobox', { name: '第 3 场拍摄顺序' }).selectOption('1')
+      await page.getByText('方案已保存', { exact: true }).waitFor()
+      const path = plans + '/' + (await send(plans))[0].id
+      if (rows === flashback) {
+        await button('编辑导演决定').click()
+        await page.getByRole('combobox', { name: '决定范围' }).selectOption(third)
+        await page.getByRole('textbox', { name: '决定内容' }).fill('人物情绪：林渡由紧张转为放松。窗外仍下雨。')
+        await button('保存并采用').click()
+        await button('编辑导演决定').waitFor()
+      }
+      const plan = await send(path)
+      await button('返回画布列表').click()
+      await page.setViewportSize({ width: 375, height: 812 })
+      await button(name).click()
+      await page.getByText('场记核对', { exact: true }).click({ timeout: 4000 })
+      const record = page.getByRole('region', { name: '剧本承接' })
+      const text = await record.innerText()
+      if (rows === parts) {
+        assert.match(text, /第 1 场 · 1.*林渡拿到钥匙.*第 3 场 · 1.*林渡握着钥匙/)
+        assert.match(text, /第 2 场 · 1.*江涛右手受伤.*第 3 场 · 1.*江涛/)
+        assert.match(text, /物主未知.*使用者未知/)
+      }
+      if (rows === flashback) {
+        assert.doesNotMatch(text, /十年前|右手受伤/)
+        assert.match(text, /导演决定 · 第 3 场 · 1 · 人物情绪：林渡由紧张转为放松。窗外仍下雨。/)
+        assert.equal(text.match(/窗外仍下雨/g)?.length, 1)
+        for (const kind of ['空间位置', '外观', '认知', '未完动作', '时间']) assert.ok(text.includes(kind + ' · '))
+      }
+      if (rows === cause) {
+        assert.match(text, /第 2 场 · 1.*按住按钮.*第 1 场 · 1/)
+        assert.match(text, /第 2 场 · 2.*转动钥匙.*第 1 场 · 1/)
+        assert.match(text, /同一事件 · 2 次呈现.*大门开启.*第 1 场 · 1.*第 3 场 · 1/)
+      }
+      assert.equal(plan.shooting_order[0], saved.scenes[2].id)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375)
+      const afterView = await send(controls)
+      assert.deepEqual(afterView.analysis_calls, beforeView.analysis_calls)
+      assert.deepEqual(afterView.media_calls, [])
+      assert.deepEqual(await send(path), plan)
+      assert.deepEqual((await read()).structured_script, saved)
+      await button('返回画布列表').click()
+      await page.setViewportSize(viewport)
+      console.log(plan.id, text)
+      continue
+    }
     if (rows === flashback) {
       await page.goto(url + '&canvases=' + id)
       await button('新建拍摄方案').click()

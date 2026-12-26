@@ -1,3 +1,4 @@
+import { ShootingContinuity } from './ShootingContinuity'
 import { ShootingTeam } from './ShootingTeam'
 import { useLossWarning, usePlanDraft, type DirectionEntry, type DirectionInput } from './planDraft'
 import type { AutomaticReading } from './ReferenceReader'
@@ -193,6 +194,8 @@ function PreparationEditor({ chapter, close, edit, initial, onSaved, project }: 
           </div>
         }))}
     </ShootingScope>}
+    {ready && script && proof && <ShootingContinuity script={script} proof={proof}
+      order={shootingOrder} waits={waits} positions={positions} direction={plan?.direction} />}
     {ready && script && <ShootingDirection draftKey={key && key + 'direction-suggestions'} scenes={script.scenes} order={shootingOrder} value={plan?.direction}
       requirements={script.requirements} start={startDirection} revision={plan?.revision} changed={changed} pending={waits}
       restored={direction.restored} recoverable={!!plan && !direction.failed}

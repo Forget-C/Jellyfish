@@ -33,6 +33,12 @@ export async function checkPreparation(page, send, path, expectedWaits = [], lim
     assert.match(review, /第 2 场 · 1 · 缺少事件判断 · 江涛在院子里等。 · 可按正文准备/)
     assert.match(review, expectedWaits.length ? /第 3 场 · 1 · 交接未决 · 阿旧拿钥匙开门。/ : /第 3 场 · 1 · 可准备 · 江涛拿钥匙开门。/)
     assert.doesNotMatch(await modal.innerText(), /钥匙交给阿旧/)
+    await modal.getByText('场记核对', { exact: true }).click()
+    const record = await modal.getByRole('region', { name: '剧本承接' }).innerText()
+    assert.match(record, /第 1 场 · 1.*交给江涛.*第 3 场 · 1/)
+    assert.doesNotMatch(record, /交给阿旧|第 2 场/)
+    if (expectedWaits.length) assert.match(record, /交接未决 · 第 3 场 · 1/)
+    else assert.doesNotMatch(record, /交接未决|待核对|阿旧/)
   }
   if (typeof limited === 'boolean' && process.argv.includes('--handoff')) {
     await modal.getByRole('checkbox', { name: '本次工作第 1 场' }).check()
