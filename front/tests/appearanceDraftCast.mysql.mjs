@@ -25,6 +25,7 @@ try {
     await button('新建制作角色').first().click()
     await page.getByRole('button', { name: /^填写设定/ }).click()
   }
+  const editor = page.getByRole('dialog', { name: '新建制作角色', exact: true })
   const prepare = async name => {
     await open()
     await field('名称').fill('林渡')
@@ -42,7 +43,7 @@ try {
     await draft.check()
     await button('创建并待选').click()
     await button('默认演员 · ' + name).waitFor({ timeout: 5000 })
-    await page.getByText(/^演员已独立保存/).waitFor({ timeout: 4000 })
+    await editor.getByText(/^演员已独立保存/).waitFor({ timeout: 4000 })
     assert.equal(await field('角色设定').inputValue(), description)
     assert.equal(await field('名称').inputValue(), '林渡')
     const actors = (await list('actor')).filter(actor => actor.name === name)
@@ -65,7 +66,6 @@ try {
   }
   const first = await prepare('江涛')
   assert.deepEqual(await list('character'), [])
-  const editor = page.getByRole('dialog', { name: '新建制作角色', exact: true })
   await editor.getByRole('button', { name: '返回', exact: true }).click()
   await page.getByText('项目演员已生效，放弃未保存的修改不会撤销这些操作。').waitFor({ timeout: 4000 })
   await button('放弃修改并离开').click()
@@ -76,7 +76,7 @@ try {
   const second = await prepare('江山')
   await send(controls, { subject: ['default', 'admin'], denied_actions: ['create'] })
   const failed = await save(403)
-  await page.getByText(/^演员已独立保存/).waitFor()
+  await editor.getByText(/^演员已独立保存/).waitFor()
   await send(controls, { subject: ['default', 'admin'] })
   assert.deepEqual(await list('character'), [])
   assert.deepEqual((await send(second.path + '/removal')).roles, [])
