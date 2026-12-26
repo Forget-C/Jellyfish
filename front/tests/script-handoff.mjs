@@ -212,6 +212,10 @@ async function verifyDirection(page, send, path, limited, controls, url, device)
   const actual = await read()
   assert.deepEqual(actual.direction, limited ? { statement: '', decisions: { [target.id]: expected } }
     : { statement: expected, decisions: {} })
+  const summaries = await send(plans)
+  const updated = summaries[0].updated_at
+  assert.ok(Date.parse(updated) >= Date.parse(created.updated_at))
+  assert.deepEqual(summaries, [{ ...created, revision: 2, updated_at: updated }])
   await button('返回画布列表').click()
   await button(created.name).click()
   await page.getByText(expected, { exact: true }).waitFor()
@@ -220,10 +224,8 @@ async function verifyDirection(page, send, path, limited, controls, url, device)
   await page.getByText(/复用已采用的决定/).waitFor()
   assert.equal(await launch.count(), 0)
   assert.equal((await send(controls)).direction_calls.length, 2)
-  const summaries = await send(plans)
-  const updated = summaries[0].updated_at
-  assert.ok(Date.parse(updated) >= Date.parse(created.updated_at))
-  assert.deepEqual(summaries, [{ ...created, revision: 2, updated_at: updated }])
+  // 返回释放、重开及只读核对不改变内容更新时间。
+  assert.deepEqual(await send(plans), summaries)
   const result = await send(controls.replace('/test/runtime-controls', '/api/v1/film/tasks/' + task + '/result'))
   assert.equal(result.usage.plan.requests, 2)
   assert.equal(result.usage.plan.tools, 1)
