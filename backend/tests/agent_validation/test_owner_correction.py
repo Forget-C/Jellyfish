@@ -34,10 +34,10 @@ def missing_owner_ref(request):
     return None
 
 
-def repair(request):
+def repair(request, **options):
     if ref := missing_owner_ref(request):
         return call('edit_event', request='owner', ref=ref, add='participants',
-                    value=dict(role='所有者', name='工程师'))
+                    value=dict(role='所有者', name='工程师'), **options)
     return []
 
 
@@ -58,7 +58,8 @@ def run_repair(interrupt=None, change_source=False):
 
     def respond(request):
         received.append(request)
-        return repair(request)
+        # 此组显式保留回执复核，覆盖第三次请求前后的接管。
+        return repair(request, final=False)
 
     rounds = [(call('submit_events', request='first', body=body), 'tool_calls'), (respond, 'tool_calls')]
     with analyze(basis, dict(done=True), merge_owner=True, shared=True, rounds=rounds, final_reply=finish, interrupt=interrupt,

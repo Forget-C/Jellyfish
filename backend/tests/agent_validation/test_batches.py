@@ -34,7 +34,7 @@ def test_batches(mismatch):
                 and '有依据的事件角色' in issues[0]['allowed']
                 and len(state['events'][1]['relations']) == 2):
             ref = next(k for k, v in state['refs'].items() if v == [1, 0, 'event'])
-            return call('edit_event', 'fix', request='two', ref=ref, add='participants', value=role)
+            return call('edit_event', 'fix', request='two', ref=ref, add='participants', value=role, final=False)
         return call('event_progress', 'wrong')
 
     def finish(request):
@@ -90,11 +90,11 @@ def test_unresolved_progress():
 def test_foreign_read():
     def reject(request):
         state = feedback(request, 'foreign')
-        return '{"done": true}' if state == {'blocked': '候选不可用'} else '{}'
+        return '{"done": true}' if state == {'status': '无权访问或参数无效'} else '{}'
 
-    rounds = [(call('submit_events', 'initial', request='one', body=candidate()), 'tool_calls'),
+    rounds = [(call('submit_events', 'initial', request='one', body=candidate(), final=False), 'tool_calls'),
               (call('event_progress', 'foreign', task='other'), 'tool_calls')]
-    with analyze(inputs(True), {'done': True}, shared=True, rounds=rounds, final_reply=reject) as run:
+    with analyze(inputs(True), {'done': True}, shared=True, rounds=rounds, final_reply=reject, expected_tools=1) as run:
         assert run.result['result']['applied']
 
 
@@ -102,14 +102,14 @@ def test_replayed_submission():
     def repeat(request):
         state = feedback(request, 'submit')
         if state.get('complete'):
-            return call('submit_events', 'retry', request='one', body=candidate())
+            return call('submit_events', 'retry', request='one', body=candidate(), final=False)
         return call('event_progress', 'wrong')
 
     def finish(request):
         first = next(m for m in request['messages'] if m.get('tool_call_id') == 'submit')
         return '{"done": true}' if feedback(request, 'retry') == json.loads(first['content']) else '{}'
 
-    rounds = [(call('submit_events', 'submit', request='one', body=candidate()), 'tool_calls'),
+    rounds = [(call('submit_events', 'submit', request='one', body=candidate(), final=False), 'tool_calls'),
               (repeat, 'tool_calls')]
     with analyze(inputs(True), {'done': True}, shared=True, merge_owner=True, rounds=rounds, final_reply=finish, expected_tools=1) as run:
         assert len(run.after['understanding']['events']) == 4
@@ -121,20 +121,15 @@ def test_uncertain_completion():
         assert run.after['understanding'] == run.before['understanding']
 
 
-def test_truncated_after_verified():
-    def finish(request):
-        messages = request['messages']
-        if ('仅确认' in messages[0]['content'] and '残片' not in str(messages)
-                and '模型请求 2/3' in messages[0]['content']
-                and '工程师在车间外' in str(messages) and '阿旧误以为' in str(messages)):
-            return '{"done": true}'
-        return '{}'
+def test_verified_submission_needs_no_confirmation():
+    def submit(request):
+        assert '工程师在车间外' in str(request) and '阿旧误以为' in str(request)
+        return call('submit_events', 'initial', request='one', body=candidate())
 
-    rounds = [(call('submit_events', 'initial', request='one', body=candidate()), 'tool_calls'),
-              ('{"残片":', 'length')]
-    with analyze(inputs(True), {'done': True}, shared=True, merge_owner=True, rounds=rounds, final_reply=finish) as run:
+    with analyze(inputs(True), {}, shared=True, merge_owner=True, delivery='tool_calls', final_reply=submit) as run:
         assert run.result['result']['applied']
         assert len(run.after['understanding']['events']) == 4
+        assert len(run.requests) == 1
 
 
 @pytest.mark.parametrize('second_truncated', [False, True])
