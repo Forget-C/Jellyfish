@@ -170,6 +170,53 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
     assert.equal((await page.request.put(active, { data })).status(), 422)
   }
   assert.deepEqual(await send(active), current)
+  await button(page, '另一套').click()
+  const local = '让观众先听见开关声。必须留白，避免提前露出灯。'
+  await button(page, '编辑导演决定').click({ timeout: 3000 })
+  const scope = page.getByRole('combobox', { name: '决定范围' })
+  const item = before.structured_script.scenes[7].items[0].id
+  await scope.selectOption({ label: '第 8 场 · 1 · 灯亮 8' })
+  await page.getByRole('textbox', { name: '决定内容' }).fill(local)
+  await button(page, '保存并采用').click()
+  await page.getByText('已采用 · 局部决定', { exact: false }).waitFor({ timeout: 4000 })
+  const adopted = await send(active)
+  assert.deepEqual(adopted.direction, { statement: '', decisions: { [item]: local } })
+  await button(page, '返回画布列表').click()
+  await fresh.goto(listUrl)
+  await button(fresh, '另一套').click()
+  await fresh.getByText(local, { exact: true }).waitFor({ timeout: 4000 })
+  const statement = '全片让观众与屋里的人同时发现真相。'
+  const edit = () => button(fresh, '编辑导演决定').click()
+  const text = fresh.getByRole('textbox', { name: '决定内容' })
+  await edit()
+  await text.fill(statement)
+  await button(fresh, '保存并采用').click()
+  await fresh.getByText('已采用 · 导演阐述', { exact: true }).waitFor({ timeout: 4000 })
+  await edit()
+  assert.equal(await text.inputValue(), statement)
+  await text.fill('不应保存的修改')
+  await field(fresh).fill('保留原决定')
+  await saved(fresh)
+  await button(fresh, '取消编辑').click()
+  await button(fresh, '返回画布列表').click()
+  await page.goto(listUrl)
+  await button(page, '保留原决定').click()
+  const dialog = page.getByRole('dialog', { name: '拍摄准备' })
+  await dialog.getByText(statement, { exact: true }).waitFor({ timeout: 4000 })
+  for (const label of ['已采用 · 导演阐述', '已采用 · 局部决定', local, '拍摄要求 · 不可露出窗外。']) {
+    assert.ok((await dialog.innerText()).includes(label))
+  }
+  const final = await send(active)
+  assert.deepEqual(final.direction, { statement, decisions: { [item]: local } })
+  assert.deepEqual(final.structured_script, before.structured_script)
+  assert.deepEqual((await send(path)).structured_script, before.structured_script)
+  assert.deepEqual(await send(otherUrl), otherPlan)
+  for (const decisions of [{ missing: local }, { [item]: '  ' }]) {
+    const data = { name: final.name, revision: final.revision, basis_version: final.basis_version, direction: { decisions } }
+    assert.equal((await page.request.put(active, { data })).status(), 422)
+  }
+  assert.deepEqual(await send(active), final)
+  console.log('direction', final.id, final.revision, final.direction)
   console.log('scope', order, current.revision)
   const chapters = path.slice(0, path.lastIndexOf('/'))
   const other = await send(chapters, { project_id: before.project_id, id: 'other-script', index: 3, title: '另一章' })

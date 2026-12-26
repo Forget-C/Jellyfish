@@ -221,7 +221,14 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
   const destination = useRef<string>()
   const restore = useRef<string>()
   const object = useRef<string>()
-  const [planId, setPlanId] = useState<string>()
+  const [planId, setPlanId] = useState<string | undefined>(() => !draftId && params.get('prepare') === 'new' ? 'new' : undefined)
+  // 从独立画布另开标签页时仅消费一次入口，刷新列表不再次发起准备。
+  useEffect(() => {
+    if (!params.has('prepare')) return
+    const next = new URLSearchParams(params)
+    next.delete('prepare')
+    setParams(next, { replace: true })
+  }, [params, setParams])
   const [planRefresh, setPlanRefresh] = useState(0)
   const [search, setSearch] = useState(params.get('canvasSearch') || '')
   const [canvasPage, setCanvasPage] = useState<number>()

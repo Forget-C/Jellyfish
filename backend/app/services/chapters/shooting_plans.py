@@ -1,4 +1,4 @@
-"""保存方案名称和拍摄顺序，沿用首次建立时的正式剧本和身份清单。"""
+"""保存方案名称、拍摄顺序和导演决定，沿用首次建立时的正式剧本和身份清单。"""
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,6 +36,9 @@ def _validate_order(plan: ShootingPlan, order: list[str] | None) -> None:
 
 async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
+    if body.direction and body.add_object:
+        raise HTTPException(422, "请分别保存导演决定与制作对象")
+    direction = body.direction.model_dump() if body.direction else None
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
     if plan:
         if body.basis_version != plan.basis_version:
@@ -47,10 +50,12 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
                     if row != body.add_object.model_dump(mode="json"):
                         raise HTTPException(409, "制作对象编号已占用")
                     return plan
-        if not body.add_object and body.revision == 0 and plan.initial_name == body.name:
+        if not body.add_object and direction is None and body.revision == 0 and plan.initial_name == body.name:
             return plan
         same_order = body.shooting_order is None or body.shooting_order == plan.shooting_order
-        if not body.add_object and body.revision + 1 == plan.revision and body.name == plan.name and same_order:
+        same_direction = direction is None or direction == plan.direction
+        if (not body.add_object and body.revision + 1 == plan.revision and body.name == plan.name
+                and same_order and same_direction):
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
@@ -70,6 +75,12 @@ async def save(db: AsyncSession, chapter: Chapter, plan_id: str, body: PlanSave)
         if not any(s["id"] == body.add_object.scene_id for s in plan.structured_script["scenes"]):
             raise HTTPException(422, "制作对象须属于本方案场次")
         plan.manual_objects = [*(plan.manual_objects or []), body.add_object.model_dump(mode="json")]
+    if direction is not None:
+        # 场次和条目共用正式剧本的唯一编号空间，调整拍摄范围时保留已有决定。
+        targets = {row["id"] for scene in plan.structured_script["scenes"] for row in [scene, *scene["items"]]}
+        if not targets.issuperset(direction["decisions"]):
+            raise HTTPException(422, "局部决定须属于本方案的场次或剧情条目")
+        plan.direction = direction
     if not body.revision:
         db.add(plan)
     if body.shooting_order is not None:

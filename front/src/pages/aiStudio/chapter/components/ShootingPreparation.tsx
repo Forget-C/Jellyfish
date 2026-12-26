@@ -1,4 +1,5 @@
 import type { AutomaticReading } from './ReferenceReader'
+import { ShootingDirection } from './ShootingDirection'
 import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
 import { Alert, Button, Checkbox, Modal, Space } from 'antd'
@@ -61,7 +62,7 @@ export function ShootingPreparation({ chapter, close, edit, initial, onSaved }: 
 }) {
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { plan, busy, changed, addObject, editor, shootingOrder, setShootingOrder } =
+  const { plan, busy, changed, adopt, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter.id, initial?.basis_version ?? chapter.basis_version, initial, script?.scenes)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const [work, setWork] = useState<string[]>([])
@@ -71,8 +72,9 @@ export function ShootingPreparation({ chapter, close, edit, initial, onSaved }: 
     setDelivery(ids => ids.filter(id => order.includes(id)))
     setShootingOrder(order)
   }
+  const [editingDirection, setEditingDirection] = useState(false)
   const leave = (next: () => void) => {
-    if (busy || (changed && !window.confirm(t('方案尚未保存，放弃修改？')))) return
+    if (busy || ((changed || editingDirection) && !window.confirm(t('方案尚未保存，放弃修改？')))) return
     if (plan) onSaved?.()
     next()
   }
@@ -120,6 +122,8 @@ export function ShootingPreparation({ chapter, close, edit, initial, onSaved }: 
           </div>
         }))}
     </ShootingScope>}
+    {ready && script && <ShootingDirection scenes={script.scenes} order={shootingOrder} value={plan?.direction}
+      busy={busy} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
     {ready && script && <ShootingObjects chapterId={chapter.id} basisVersion={chapter.basis_version}
       script={script} plan={plan} busy={busy} add={addObject} />}
     {script && <>
