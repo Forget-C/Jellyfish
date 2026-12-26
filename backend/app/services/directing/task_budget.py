@@ -748,7 +748,7 @@ class BudgetedModel:
         self.budget.responses.clear()
         asyncio.run_coroutine_threadsafe(self.budget.persist(None), self.loop).result()
 
-    def invoke(self, messages, *, tools=(), semantic=False, identity_round=False, evidence=None):
+    def invoke(self, messages, *, tools=(), semantic=False, structure=False, identity_round=False, evidence=None):
         """保留原始消息，纠错时重新报告实际余量。"""
         self.verify_execution()
         if saved := self.budget.recover(messages):
@@ -762,7 +762,7 @@ class BudgetedModel:
             if self.budget.event_progress:
                 # 与请求占用一起落库，关联重试读取原诊断时仍在同一轮。
                 self.budget.event_progress['correction_started'] = True
-        elif not tools and any(isinstance(message, AIMessage) for message in messages):
+        elif structure or (not tools and any(isinstance(message, AIMessage) for message in messages)):
             self.budget.correct()
         system = self.budget.model_system_message(messages[0])
         request = [system, *messages[1:]]
