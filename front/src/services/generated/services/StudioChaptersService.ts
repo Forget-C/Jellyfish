@@ -2771,7 +2771,7 @@ export class StudioChaptersService {
     }
     /**
      * Generate Plan Direction
-     * 明确授权后从当前方案范围生成导演候选。
+     * 明确授权后从当前方案范围生成导演或本场美术候选。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */

@@ -12,7 +12,7 @@ import type { SharedLook } from './SharedLook';
 export type PlanSave = {
     edit_token: string;
     /**
-     * 采用导演候选时传入原任务编号
+     * 采用导演或美术候选时传入原任务编号
      */
     direction_task_id?: (string | null);
     /**
