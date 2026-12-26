@@ -1236,7 +1236,13 @@ class TaskService:
                     if approval.capacity.checks[scope, "tools"].gap:
                         raise task_budget.BudgetExceeded(message, scope, "tools")
             if approval.reason == "no_followup":
-                raise task_budget.BudgetExceeded("工具结果没有后续读取额度")
+                resources = {"requests": "请求", "input": "输入", "output": "输出"}
+                reasons = {"exhausted": "缺口", "protected": "必要复核预留", "verify": "占用待核实"}
+                details = "、".join(
+                    f"{'任务' if scope == 'task' else '操作'}{resources[key]}{reasons[check.reason]}{check.gap}"
+                    for (scope, key), check in sorted(approval.capacity.checks.items()) if check.gap
+                )
+                raise task_budget.BudgetExceeded(f"工具结果没有后续读取额度：{details}")
             if approval.action != "continue":
                 raise task_budget.BudgetExceeded(f"章节工具未获准：{approval.reason}")
             if budget.tool_value == "candidate" and budget.event_progress:
