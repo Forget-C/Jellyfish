@@ -2258,7 +2258,7 @@ async def test_parallel_extraction_reserves_operation_budget(monkeypatch):
                 received.append((text, cap))
                 assert release.wait(20)
                 result = {'objects': [{'name': text[:2], 'kind': 'character', 'excerpt': text}]}
-            message = AIMessage(content=json.dumps(result), usage_metadata={
+            message = AIMessage(content=json.dumps(result), response_metadata={'finish_reason': 'stop'}, usage_metadata={
                 'input_tokens': 500, 'output_tokens': 100, 'total_tokens': 600})
             return ChatResult(generations=[ChatGeneration(message=message)])
 

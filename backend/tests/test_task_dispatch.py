@@ -245,7 +245,7 @@ async def test_identity_correction_checks_each_round(chapter_task_client, monkey
             basis = saved.raise_for_status().json()["data"]["basis_version"]
             before = (await client.get(client.chapter_path)).json()["data"]
             accepted = await client.post(client.chapter_path + "/analysis/tasks", json={
-                "request_id": "corrections", "scope": "identity_reading", "basis_version": basis,
+                "request_id": f"corrections-{client.model_id}", "scope": "identity_reading", "basis_version": basis,
             })
             path = "/api/v1/film/tasks/" + accepted.raise_for_status().json()["data"]["task_id"]
             await drain(worker)
