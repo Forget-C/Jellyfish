@@ -1,7 +1,7 @@
 """从章节页面经真实受理、隔离 Worker、回环提供方到正式保存。"""
+import argparse
 import json
 import subprocess
-import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
@@ -11,7 +11,7 @@ from .controlled import CHAPTER, provider
 from .handover import passage
 
 
-def run(*, mysql=False):
+def run(*, mysql=False, cancel=False):
     text = "雨停了。"
     answer = dict(classifications=[passage(text, "雨停了")])
     def hold(_request):
@@ -27,12 +27,19 @@ def run(*, mysql=False):
         assert json.loads(request['messages'][-1]['content'])['raw_text'] == text
         return json.dumps(dict(classifications=[dict(start=0, excerpt=text, category='背景设定')]))
 
+    def select(request):
+        payload = json.loads(request["messages"][-1]["content"])
+        assert payload["raw_text"] == "灯亮了。" and payload["segment_start"] == 10, payload
+        return json.dumps(dict(classifications=[passage("灯亮了。", "亮灯")]))
+
     handler = provider
     if mysql:
         from .test_mysql_budget import measured
         handler = measured
+    mode = "lost-save" if mysql else "cancel" if cancel else "selection"
+    replies = [(hold, "stop"), (classify, "stop"), (select, "stop")]
     with TemporaryDirectory() as root, workload(
-        iter([(hold, "stop"), (classify, "stop")]), provider_handler=handler, mysql=mysql
+        iter(replies), provider_handler=handler, mysql=mysql
     ) as (client, _, calls, launch):
         def read(path):
             return client.get(path).raise_for_status().json()["data"]
@@ -43,12 +50,20 @@ def run(*, mysql=False):
         release = Path(root) / "release"
         launch()
         subprocess.run(["node", "tests/firstChapter.mjs", str(client.base_url).rstrip("/"),
-                        str(Path(root) / "vite"), before["basis_version"], str(arrived), str(release), "lost-save" if mysql else "normal"], cwd=BACKEND.parent / "front", check=True)
-        call, _ = calls
+                        str(Path(root) / "vite"), before["basis_version"], str(arrived), str(release), mode],
+                       cwd=BACKEND.parent / "front", check=True)
+        assert len(calls) == {"lost-save": 2, "cancel": 1, "selection": 3}[mode]
+        if cancel:
+            assert read(CHAPTER) == before
+        call = calls[0]
         payload = json.loads(call["request"]["messages"][-1]["content"])
         assert payload["raw_text"] == text and not payload.get("identities") and not payload.get("classifications")
         print("实收", len(calls), payload, "重读", read(CHAPTER)["understanding"], flush=True)
 
 
 if __name__ == "__main__":
-    run(mysql=sys.argv[1:] == ["--mysql"])
+    parser = argparse.ArgumentParser()
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--mysql", action="store_true")
+    mode_group.add_argument("--cancel", action="store_true")
+    run(**vars(parser.parse_args()))
