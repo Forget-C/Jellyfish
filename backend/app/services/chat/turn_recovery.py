@@ -61,17 +61,12 @@ def _verified_steps(execution, progress):
     return expected == {index: checkpoint_digest(step) for index, step in enumerate(execution['steps'])}
 
 
-def result_digest(record):
-    # delivered_by 是后续主请求结算时才补充的事实，不属于待送达版本。
-    return checkpoint_digest({key: value for key, value in record.items() if key != 'delivered_by'})
-
-
 def _verified_results(execution, original, tasks, calls):
     records = original.payload.get(LAB_TOOL_RESULTS_KEY, {})
     progress = original.payload[LAB_PROGRESS_KEY]
     if not _verified_steps(execution, progress):
         return False
-    if execution.get('result_digests', {}) != {key: result_digest(record) for key, record in records.items()}:
+    if execution.get('result_digests', {}) != {key: checkpoint_digest(record) for key, record in records.items()}:
         return False
     for key, record in records.items():
         if record['tool'] != calls.get(key) or record.get('task_id') != tasks.get(key, {}).get('task_id'):

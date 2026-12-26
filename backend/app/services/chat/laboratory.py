@@ -900,6 +900,10 @@ async def answer_turn(db, session_id, turn_id, body, *, on_accepted, conversatio
     on_accepted(cursor - 1)
     try:
         await send(db, session_id, command, recovering=owner)
+    except SQLAlchemyError:
+        # 续答已提交。与首发一样保留检查点，避免把后续存储中断误判为轮次终结。
+        await db.rollback()
+        raise
     except Exception:
         await db.rollback()
         await finish(db, session_id, turn_id, 'failed', owner=owner)
