@@ -26,7 +26,7 @@ from app.services.task_queries import TaskQueries
 
 _MEDIA_TOOLS = frozenset({'generate_image', 'generate_video', 'revise_artifact'})
 _CAPTURED_TOOLS = _MEDIA_TOOLS | {'inspect_artifact', 'read_tool_result', 'simplify_script', 'submit_analysis_task'}
-_TASK_TOOL_IDENTITY = frozenset({'turn_id', 'tool_call_id', 'tool', 'model_id', 'parameters', 'source_file_id'})
+_TASK_TOOL_IDENTITY = frozenset({'turn_id', 'tool_call_id', 'tool', 'model_id', 'parameters', 'source_file_id', 'source_task_id', 'source_ordinal'})
 
 
 def _json(value):
@@ -118,7 +118,7 @@ def capture_lab_tool_results(media, max_input_tokens):
             return ToolMessage(content=saved['content'], status=saved['status'],
                                name=call['name'], tool_call_id=call['id'])
         # 框架默认忽略多余参数，不能把指定了不支持的参考用途的任务降为无参考生成。
-        if (call['name'] in ('generate_image', 'generate_video') and request.tool is not None
+        if (call['name'] in _MEDIA_TOOLS and request.tool is not None
                 and call['args'].keys() - request.tool.args.keys()):
             raise HTTPException(422, '聊天生成不支持本次指定的参数或参考用途')
         result = await handler(request)
