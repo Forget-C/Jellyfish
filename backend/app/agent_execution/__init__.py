@@ -4,6 +4,8 @@ from .admission import (
     ExecutionContext, ExecutionDecision, ExecutionFeedback, ExecutionOutcome,
     ExecutionPolicy, admit, verify,
 )
+from .assignment import Assignment
+from .operations import Operation, OperationKey, OperationResult, operation_key
 from .evidence import ExecutionProgress, Finding, Problem, Search
 from .budget import (
     BudgetDecision, BudgetLayer, CapacityCheck, ExecutionBudget, NecessaryStep,
