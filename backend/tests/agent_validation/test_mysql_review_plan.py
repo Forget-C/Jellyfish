@@ -41,10 +41,11 @@ def test_review_matches_actual_diagnosis():
         assert review["status"] == "received"
         assert review["review_step"]["positions"] == [issue["position"]]
         assert not state["reviews"]
-    asyncio.run(competition(url, result["task_id"], receipts[1]["request"]["messages"][-1]))
+        version = client.get(CHAPTER).raise_for_status().json()["data"]["basis_version"]
+    asyncio.run(competition(url, result["task_id"], receipts[1]["request"]["messages"][-1], version))
 
 
-async def competition(url, sample, diagnosis):
+async def competition(url, sample, diagnosis, version):
     """同一诊断另建并行载体，用真实锁和结算事务与规则样本逐项对照。"""
     from copy import deepcopy
     from uuid import uuid4
@@ -83,7 +84,8 @@ async def competition(url, sample, diagnosis):
                 row = Task(id=ids[name], kind=template.kind, project_id=template.project_id, status="running",
                            initiator_user_id=template.initiator_user_id, target_id=template.target_id,
                            target_type=template.target_type, worker_instance_id=name,
-                           input_snapshot=dict(template.input_snapshot, agent_input=current, operation_root=ids["A"]))
+                           input_snapshot=dict(template.input_snapshot, agent_input=current,
+                                               first_basis_version=version, operation_root=ids["A"]))
                 freeze_source(row, principal)
                 row.execution_state = initial if name == "A" else {}
                 db.add(row)
