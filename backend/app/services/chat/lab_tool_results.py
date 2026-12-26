@@ -251,6 +251,7 @@ async def _visible_records(db, media, payloads, file_id, call_id=None):
                 ExperimentMessage.session_id == media.session_id, ExperimentMessage.role == 'task'))).all()
         permissions = await task_reads(db, rows)
         owners = {row.id: row.payload for row in rows if permissions.get(row.id) == TaskRead.PRIVATE}
+        links = {key: {data['source_file_id']} for key, data in owners.items() if data.get('source_file_id')}
         for relation in (TaskInput, TaskOutput):
             for task_id, linked in await db.execute(select(relation.task_id, relation.file_id).where(
                     relation.task_id.in_(owners))):
