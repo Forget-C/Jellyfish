@@ -10,7 +10,7 @@ from app.services.generation_canvas.errors import diagnostic
 
 
 
-FIELD_LABELS = {'narrative_role': '叙事作用', 'visible_result': '可见结果', 'estimated_duration': '预计时长'}
+FIELD_LABELS = {'narrative_role': '叙事作用', 'visible_result': '可见结果', 'sound': '声音', 'estimated_duration': '预计时长'}
 RELATION_LABELS = {'participant': '参与对象'}
 
 

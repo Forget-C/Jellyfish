@@ -536,6 +536,7 @@ class ShotDesignCard(DesignCard):
     productions: list[ShotProduction] = Field(default_factory=list, exclude_if=lambda value: not value)
     narrative_role: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     visible_result: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
+    sound: ReferenceDesignField = Field(default_factory=ReferenceDesignField, exclude_if=lambda value: value == ReferenceDesignField())
     estimated_duration: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     input_bindings: list[InputBinding] = Field(default_factory=list)
     input_ports: ClassVar[tuple[str, ...]] = ('participant', 'text', 'image', 'video')

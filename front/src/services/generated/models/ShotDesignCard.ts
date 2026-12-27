@@ -18,6 +18,7 @@ export type ShotDesignCard = {
     productions?: Array<ShotProduction>;
     narrative_role?: ReferenceDesignField;
     visible_result?: ReferenceDesignField;
+    sound?: ReferenceDesignField;
     estimated_duration?: ReferenceDesignField;
     input_bindings?: Array<InputBinding>;
 };
