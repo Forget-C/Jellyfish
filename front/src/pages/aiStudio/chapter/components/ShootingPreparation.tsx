@@ -1,3 +1,4 @@
+import { ProductionImpact } from './ProductionImpact'
 import { UndeliveredProgress } from './UndeliveredProgress'
 import { BatchWriting } from './BatchWriting'
 import { PromptBatch } from './PromptComparison'
@@ -544,11 +545,13 @@ function ShootingScope({ adopt, locate, start, submitted, disabled, positions, w
   }, [order, work])
   const [checking, setChecking] = useState('')
   const [error, setError] = useState('')
-  const [removal, setRemoval] = useState<{ id: string; lines: string[]; tasks: string[] }>()
+  const [removal, setRemoval] = useState<{ id: string; lines: string[]; tasks: string[]; shots: PlanRead['shots'] }>()
   const remove = async (scene: typeof scenes[number]) => {
     const next = order.filter(id => id !== scene.id)
     if (!plan) return change(next)
     const lines = removedDesigns(scene, plan)
+    const items = new Set(scene.items.map(item => item.id))
+    const shots = plan.shots?.filter(shot => shot.item_ids.some(id => items.has(id)))
     setChecking(scene.id)
     setError('')
     try {
@@ -557,8 +560,8 @@ function ShootingScope({ adopt, locate, start, submitted, disabled, positions, w
       })
       if (!data) throw new Error(t('读取任务失败'))
       const tasks = data.items.map(task => task.title)
-      if (!lines.length && !tasks.length) change(next)
-      else setRemoval({ id: scene.id, lines, tasks })
+      if (!shots?.length && !lines.length && !tasks.length) change(next)
+      else setRemoval({ id: scene.id, lines, tasks, shots })
     } catch (cause) {
       setError(apiErrorMessage(cause))
     } finally { setChecking('') }
@@ -619,6 +622,8 @@ function ShootingScope({ adopt, locate, start, submitted, disabled, positions, w
       onOk={() => { change(order.filter(id => id !== removal.id)); setRemoval(undefined) }}>
       <p>{t('仅调整拍摄范围，保留设计、剧本和画布内容。')}</p>
       <p>{removal.tasks.length ? t('方案在途任务可能受影响，结果需重新核对。') + ' ' + removal.tasks.join('、') : t('方案暂无在途专业任务')}</p>
+      {plan && !!removal.shots?.length && <ProductionImpact plan={plan} stages={removal.shots}
+        exit={t('镜头、制作安排、正文和引用仍保存在方案中。重新纳入后可继续核对。')} />}
       {removal.lines.map((line, index) => <p key={index}>{line}</p>)}
     </Modal>}
     {scenes.map(({ id, heading, title }, index) => {
