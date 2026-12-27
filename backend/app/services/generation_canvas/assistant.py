@@ -2235,8 +2235,10 @@ class CanvasAssistant:
         if prefix and not reply.startswith(prefix):
             reply = '\n\n'.join(filter(None, [prefix, reply]))
         if edit_draft and edit_draft.proposal_issues:
-            if not reply:
-                reply = '本轮提案未通过预演，尚未写入画布。'
+            if not edit_draft.proposal and not (layout_draft and layout_draft.proposal):
+                notice = '本轮提案未通过预演，尚未生成可审批的修改。'
+                if notice not in reply:
+                    reply = '\n\n'.join(filter(None, (reply, notice)))
         elif write_plan or continue_plan:
             if (edit_draft and edit_draft.proposal) or (layout_draft and layout_draft.proposal):
                 if write_plan and not (prefix or earlier_design):

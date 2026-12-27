@@ -126,7 +126,10 @@ async def test_design_survives_a_failed_native_preview(canvas_client, monkeypatc
         assert design in turn['reply']
         if include_valid_group is not None:
             assert turn['proposal_issues'][0]['group'] == 1
+        if include_valid_group is False:
+            assert '尚未生成可审批的修改' in turn['reply']
         if include_valid_group:
+            assert '尚未生成可审批的修改' not in turn['reply']
             assert [group['title'] for group in turn['proposal']['groups']] == ['S04 镜头备注']
         else:
             assert turn['proposal'] is None
