@@ -41,6 +41,8 @@ execFileSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi
   '-pix_fmt', 'yuv420p', clipPath])
 const clip = await readFile(clipPath)
 const videoRequests = []
+const admissions = process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY === 'receipts'
+  ? { release: false } : undefined
 const reviewCalls = []
 const approvalReviews = []
 const reviewInputs = []
@@ -110,10 +112,20 @@ const provider = createHttpServer(async (request, response) => {
   if (pathname.endsWith('/videos') && request.method === 'POST') {
     videoRequests.push(JSON.parse(Buffer.concat(chunks).toString()))
     response.writeHead(200, { 'Content-Type': 'application/json' })
+    if (admissions && videoRequests.length === 2) {
+      response.destroy()
+      return
+    }
     response.end(JSON.stringify({ id: 'fixture-' + videoRequests.length }))
     return
   }
   if (pathname.includes('/videos/fixture-')) {
+    if (admissions) {
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify(admissions.release
+        ? { status: 'failed', error: { message: '受控后台失败' } } : { status: 'running' }))
+      return
+    }
     response.writeHead(200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify({ status: 'succeeded' }))
     return
@@ -1177,7 +1189,7 @@ try {
   } else if (process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY) {
     const { verifyAuthorization } = await import('./canvasAssistantAuthorization.mjs')
     await verifyAuthorization({ page, panel, open, base, canvasApi, canvasChatApi, free, scene,
-      readCanvasChat, startWorker, videoRequests })
+      readCanvasChat, startWorker, videoRequests, admissions })
   } else if (process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
     const { verifyCanvasLocation } = await import('./canvasAssistantLocation.mjs')
     await verifyCanvasLocation({ page, panel, open, base, api, canvasApi, canvasChatApi, free, scene,
