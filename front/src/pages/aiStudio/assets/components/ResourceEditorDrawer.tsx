@@ -1465,7 +1465,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     portraitUpload={kind === 'actor' && resource && (!assetId || resource.id === assetId) && <>
       {actorTrial.actions}
       <ActorPortraitUpload
-        actorId={resource.id} projectId={resource.project_id} name={resource.name} views={views}
+        actorId={resource.id} projectId={resource.project_id} name={resource.name} views={[...views, ['RIGHT', '右侧']]}
         disabled={busy || generating || analysisBusy || loadFailed}
         onSaved={() => { recordSave(uiText("档案照")); onMainImageSaved?.(); void reloadImages(resource.id) }} />
     </>}
