@@ -11,6 +11,7 @@ import pytest
 
 from app.core import storage
 from app.models.llm import Model, ModelSettings, Provider
+from tests.test_agent_tool_access import local_agent  # pylint: disable=unused-import
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
 from tests.chat_events import observe_canvas_turn, read_canvas_chat_snapshot
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
@@ -238,3 +239,57 @@ async def test_review_reports_only_the_interval_and_tracks_sent_to_the_provider(
     assert incompatible.detail['error_code'] == 'ASSISTANT_MODEL_INPUT_UNSUPPORTED'
     assert len(requests) == sent
     assert (await canvas_client.get(url + '/runtime')).json()['data']['runs'] == []
+
+
+@pytest.mark.asyncio
+async def test_revoked_reference_cannot_return_through_summary_or_same_name(recorded_media_storage, local_agent):
+    """撤销对另一成员原件的访问，重查旧 ID 时不能用自己的同名图或旧摘要作答。"""
+    from app.api.identity import get_identity_provider
+    from tests.chat_events import canvas_chat_url
+    from tests.test_experiment_access import Members
+
+    client = recorded_media_storage
+    _, receipts, cases, url = local_agent
+    members = Members()
+    members.tenant = 'default'
+    client._transport.app.dependency_overrides[get_identity_provider] = lambda: members
+    async with client.canvas_sessions.begin() as db:
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.api_key, provider.base_url = 'local-test-key', url
+        (await db.get(Model, 'canvas-text')).capability_profile = {'image_inputs': {'declaration': 'supported'}}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+
+    async def upload(color):
+        buffer = io.BytesIO()
+        Image.new('RGB', (12, 12), color).save(buffer, 'PNG')
+        response = await client.post('/files/upload', files={'file': ('same.png', buffer.getvalue(), 'image/png')})
+        assert response.status_code == 201, response.text
+        return response.json()['data']['id']
+
+    original = await upload('blue')
+    members.user, members.admin = 'admin', True
+    own = await upload('red')
+    canvas = (await client.post('/canvases', json={'name': '读图'})).json()['data']
+    path = f"/canvases/{canvas['id']}"
+    cases.extend((reply, 'stop') for reply in ['深蓝背景', '一', '二', '三', '蓝色调摘要', '原件不可用'])
+    command = {'request_id': 'first', 'text': '核对旧版底色', 'attachment_file_ids': [original]}
+    first = await observe_canvas_turn(client, path, json=command)
+    assert first.detail['attachments'][0]['observation'] == 'image'
+    assert 'image_url' in str(receipts[0]['request']['messages'])
+    for index in range(3):
+        sent = await observe_canvas_turn(client, path, json={'request_id': str(index), 'text': '继续'})
+        assert sent.receipt.status_code == 202
+    assert (await client.post(canvas_chat_url(path) + '/compact')).json()['data'] is True
+    assert '深蓝背景' in str(receipts[-1]['request']['messages'])
+
+    members.admin = False
+    assert (await client.get(f'/files/{original}')).status_code == 404
+    assert (await client.get(f'/files/{own}')).status_code == 200
+    later = await observe_canvas_turn(client, path, json=dict(command, request_id='later', text='再查这张图'))
+    assert later.receipt.status_code == 202, later.receipt.text
+    assert later.detail['attachments'][0]['observation'] == 'unavailable'
+    assert len(receipts) == 6
+    actual = str(receipts[-1]['request']['messages'])
+    assert 'unavailable' in actual
+    for excluded in ('image_url', own, 'same.png', '蓝色调摘要', '深蓝背景', '核对旧版底色'):
+        assert excluded not in actual

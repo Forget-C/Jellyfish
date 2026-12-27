@@ -14,15 +14,17 @@ const api = 'http://127.0.0.1:8464'
 const canvases = api + '/api/v1/studio/generation-canvases'
 const browserBase = 'http://127.0.0.1:4464'
 const observed = []
+const delivery = process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY === 'delivery'
 const provider = createHttpServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   const { model, messages, stream } = JSON.parse(Buffer.concat(chunks))
+  if (delivery) observed.push(messages)
   const hasSkill = messages.some(message => message.role === 'tool' && message.tool_call_id === 'review')
-  if (!hasSkill) observed.push(messages.filter(message => message.role === 'user').at(-1).content)
+  if (!delivery && !hasSkill) observed.push(messages.filter(message => message.role === 'user').at(-1).content)
   if (stream) {
     const hasContext = messages.some(message => message.role === 'tool' && message.tool_call_id === 'read-context')
-    const delta = hasSkill
+    const delta = delivery ? { role: 'assistant', content: '已核对本轮素材' } : hasSkill
       ? { role: 'assistant', content: '看过连续画面和音轨。建议保留现有节奏。' }
       : { role: 'assistant', tool_calls: [{ index: 0, id: hasContext ? 'review' : 'read-context', type: 'function',
         function: hasContext ? { name: 'load_canvas_skill', arguments: '{"skill_id":"footage-review"}' }
@@ -30,7 +32,7 @@ const provider = createHttpServer(async (request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     response.end('data: ' + JSON.stringify({
       id: 'review-reply', object: 'chat.completion.chunk', created: 1, model,
-      choices: [{ index: 0, finish_reason: hasSkill ? 'stop' : 'tool_calls', delta }],
+      choices: [{ index: 0, finish_reason: delivery || hasSkill ? 'stop' : 'tool_calls', delta }],
     }) + '\n\ndata: [DONE]\n\n')
     return
   }
@@ -67,7 +69,7 @@ try {
   assert.ok(response.ok)
   const canvas = (await response.json()).data
   server = await createViteServer({
-    root, server: { host: '127.0.0.1', port: 4464, strictPort: true, open: false, proxy: { '/api': api } },
+    root, cacheDir: join(output, 'vite'), server: { host: '127.0.0.1', port: 4464, strictPort: true, open: false, proxy: { '/api': api } },
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
@@ -87,7 +89,8 @@ try {
 
   if (process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY) {
     const { checkPendingAttachments } = await import('./canvasAssistantAttachments.mjs')
-    await checkPendingAttachments({ page, canvas, api, browserBase, png, observed })
+    await checkPendingAttachments({ page, canvas, api, browserBase, png, observed,
+      libraryId: (await file.json()).data.id, delivery })
   } else await checkMedia(page, canvas, png)
 } finally {
   await cleanup()
