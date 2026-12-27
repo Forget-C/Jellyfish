@@ -50,8 +50,8 @@ def _check_handoffs(positions):
             raise HTTPException(422, f"{left.end_seconds} 秒的动作接点为空或前后状态不一致")
 
 
-async def save_video(db, plan, positions):
-    """一次保存同镜主拍法的连续安排。按稳定位置身份写入，不按镜号推断。"""
+async def validate_video(db, plan, positions):
+    """核实同镜主拍法的连续安排。按稳定位置身份写入，不按镜号推断。"""
     key = str(positions[0].shot_id)
     shot = next((row for row in plan.shots if row["id"] == key), None)
     if not shot or any(str(row.shot_id) != key for row in positions):
@@ -82,5 +82,84 @@ async def save_video(db, plan, positions):
         start = row.end_seconds
     if start != shot["duration"]:
         raise HTTPException(422, "制作范围须覆盖整镜")
+    return option.capability
+
+
+async def save_video(db, plan, positions):
+    await validate_video(db, plan, positions)
+    key = str(positions[0].shot_id)
+    saved = plan.design_data or {}
     other = [row for row in saved.get("_video_positions", []) if row["shot_id"] != key]
     plan.design_data = dict(saved, _video_positions=other + [v.model_dump(mode="json") for v in positions])
+
+
+async def handoff_ranges(db, plan, positions):
+    """逐起点核对可连续制作的区间。只允许同配置，优先最小余量，不枚举所有排列。"""
+    from app.schemas.studio.shooting_plans import VideoPosition
+    rows = [VideoPosition.model_validate(row) for row in positions]
+    try:
+        cap = await validate_video(db, plan, rows)
+    except HTTPException as exc:
+        raise HTTPException(422, f"{rows[0].shot_id} · {exc.detail}，请换模型、调段、调整参考或留作外部制作") from exc
+    if not all(row.segment for row in rows):
+        raise HTTPException(422, "请先逐段标注动作接点")
+    configs = [row.model_dump(exclude={"position", "segment", "start_seconds", "end_seconds", "seconds"})
+               for row in rows]
+    ranges = []
+    for i, row in enumerate(rows):
+        seconds = video_planning_seconds(cap, cap.video_modes[row.mode], row.resolution)
+        for j in range(i, len(rows)):
+            if configs[i] != configs[j]:
+                break
+            end = rows[j].end_seconds
+            length = next((n for n in seconds if row.start_seconds + n >= end), None)
+            if length is None:
+                break
+            if i == 0 and j == len(rows)-1:
+                raise HTTPException(409, "单段已能覆盖整镜，请直接使用直配视频")
+            ranges.append([row.start_seconds, end, length])
+    if len(ranges) == len(rows):
+        raise HTTPException(409, "各接点只有直配安排可用，请调段或换模型")
+    return ranges
+
+
+def selected_positions(board, ends):
+    """只能选择完整路径。按来源还原动作与交接，不接受模型提供的配置或表演改写。"""
+    from app.services.directing.errors import DirectingOutputError
+    options = {(a, b): n for a, b, n in board["ranges"]}
+    rows = board["positions"]
+    positions = []
+    start = 0
+    first = 0
+    for end in ends:
+        seconds = options.get((start, end))
+        if not seconds:
+            raise DirectingOutputError(f"{start}–{end} 秒不在可行组合内，请核对接点或换模型")
+        last = next(i for i in range(first, len(rows)) if rows[i]["end_seconds"] == end)
+        positions.append(_join(rows[first:last+1], seconds, len(ends) == 1))
+        first, start = last+1, end
+    if start != rows[-1]["end_seconds"]:
+        raise DirectingOutputError("接点未覆盖整镜，请重新安排")
+    return positions
+
+
+def _join(rows, seconds, whole):
+    if len(rows) == 1:
+        return dict(rows[0], seconds=seconds)
+    first, last = rows[0], rows[-1]
+
+    def join(values):
+        return " → ".join(v for v in values if v)
+
+    counts = [row["segment"]["count"] for row in rows]
+    segment = {key: join(row["segment"][key] for row in rows) for key in ("dialogue", "pause", "sound")}
+    segment["count"] = sum(counts) if None not in counts else None
+    segment["sources"] = list(dict.fromkeys(key for row in rows for key in (
+        *row["segment"]["sources"], row["position"]["position_id"])))
+    segment["action"] = join(v for row in rows for v in (
+        row["segment"]["action"], row["position"]["end"] if row is not last else "",
+        row["position"]["handoff"] if row is not last else ""))
+    position = dict(first["position"], purpose="video" if whole else "segment",
+                    intent=join(dict.fromkeys(row["position"]["intent"] for row in rows)),
+                    end=last["position"]["end"], handoff=last["position"]["handoff"])
+    return dict(first, position=position, segment=segment, end_seconds=last["end_seconds"], seconds=seconds)

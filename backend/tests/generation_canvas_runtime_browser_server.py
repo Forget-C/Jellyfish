@@ -173,6 +173,9 @@ class ControlledModel:
             scope = json.loads(messages[-1].content)
             if 'storyboard' in scope:
                 if scope['storyboard'].get('structure'):
+                    if scope['storyboard']['structure']['action'] == 'handoff':
+                        key = scope['storyboard']['shots'][0]['id']
+                        return AIMessage(content=json.dumps(dict(shot_id=key, ends=[7, 12], reason='第三声后接续')))
                     key = scope['storyboard']['shots'][1]['id']
                     source = next(iter(scope['storyboard']['cues'][key]))
                     return AIMessage(content=json.dumps(dict(shot_id=key, source=source, seconds=0.5, reason='切到窗边')))

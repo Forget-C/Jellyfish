@@ -36,3 +36,8 @@ async def test_discrete_margin(tmp_path):
         assert saved["shots"] == original["shots"]
         assert [(v["start_seconds"], v["end_seconds"], v["seconds"], v["segment"]["count"])
                 for v in saved["video_positions"]] == [(0, 7, 8, 3), (7, 12, 5, 0)]
+        # 已明确的两段无法再组合，不应启动创作任务。
+        direct = await client.post(path + "/direction-tasks", json=dict(
+            edit_token=base["edit_token"], request_id=str(uuid4()), revision=3, storyboard=True,
+            target="gate", structure=dict(action="handoff", ids=[shot["id"]], guidance="第三声后接续")))
+        assert direct.status_code == 409 and "直配" in direct.text, direct.text

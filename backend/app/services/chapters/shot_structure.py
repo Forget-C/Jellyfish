@@ -3,19 +3,21 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, StrictFloat, ValidationError
 
 from app.services.directing.errors import DirectingOutputError
 
 
 class StructureRequest(BaseModel, extra="forbid"):
-    action: Literal["cue", "merge", "move", "split", "add", "delete"]
+    action: Literal["cue", "merge", "move", "split", "add", "delete", "handoff"]
     ids: list[UUID] = Field(min_length=1)
+    guidance: str | None = Field(None, min_length=1, max_length=500, exclude_if=lambda v: v is None)
 
 
 class Suggestion(BaseModel, extra="forbid", str_strip_whitespace=True):
     shot_id: UUID
     reason: str = Field(min_length=1)
+    ends: list[StrictFloat] | None = Field(None, min_length=1)
     seconds: float | None = Field(None, ge=0, strict=True, allow_inf_nan=False)
     source: str | None = None
     destination: UUID | None = None
@@ -23,11 +25,11 @@ class Suggestion(BaseModel, extra="forbid", str_strip_whitespace=True):
     picture: str | None = Field(None, min_length=1)
 
 
-_FIELDS = {"cue": {"source", "seconds"}, "merge": {"second"}, "move": {"destination"},
+_FIELDS = {"handoff": {"ends"}, "cue": {"source", "seconds"}, "merge": {"second"}, "move": {"destination"},
            "split": {"seconds"}, "add": {"seconds", "picture"}, "delete": set()}
 
 
-def attach_structure(plan, scope, request):
+async def attach_structure(db, plan, scope, request):
     """仅把拆后仍未落实的时机交给工具，已由范围外承担的也排除。"""
     from app.services.chapters.shooting_plans import detail
     ids = [str(key) for key in request.ids]
@@ -35,6 +37,14 @@ def attach_structure(plan, scope, request):
     shots = [shot for shot in plan.shots if shot["id"] in ids and items.issuperset(shot["item_ids"])]
     if [shot["id"] for shot in shots] != ids or plan.shots.index(shots[-1]) - plan.shots.index(shots[0]) != len(ids)-1:
         raise HTTPException(422, "请选择本场按现有顺序相邻的镜头")
+    if request.action == "handoff":
+        if len(ids) != 1:
+            raise HTTPException(422, "请选择一镜判断接点")
+        positions = [v for v in (plan.design_data or {}).get("_video_positions", []) if v["shot_id"] == ids[0]]
+        if len(positions) < 3:
+            raise HTTPException(409, "请用直配视频保存至少两个候选接点，明确安排无需智能判断")
+    elif request.guidance is not None:
+        raise HTTPException(422, "只有接点判断可带本次建议")
     view = detail(plan)
     used = {row.source for rows in view.shot_designs.values() for row in rows if row.status}
     cues = {str(child): {source: note for source, note in split.unassigned_cues.items() if source not in used}
@@ -47,6 +57,11 @@ def attach_structure(plan, scope, request):
                  and any(other != shot and set(other["item_ids"]).issuperset(shot["item_ids"]) for other in plan.shots)]
     scope.storyboard = dict(removable=removable, design=scope.storyboard["design"], structure=request.model_dump(mode="json"),
                             shots=shots, cues=cues, revision=plan.revision)
+    if request.action == "handoff":
+        from app.services.chapters.plan_video import handoff_ranges
+        ranges = await handoff_ranges(db, plan, positions)
+        scope.storyboard.update(positions=positions, ranges=ranges,
+                                requirements=[row.model_dump(mode="json") for row in view.shot_designs.get(ids[0], [])])
 
 
 def suggest(scope, text):
@@ -65,6 +80,9 @@ def suggest(scope, text):
     if set(values) != _FIELDS[action] | {"shot_id", "reason"}:
         raise DirectingOutputError("只允许获准的单项操作，不可改写人工约束")
     ids = basis["structure"]["ids"]
+    if action == "handoff":
+        from app.services.chapters.plan_video import selected_positions
+        values["positions"] = selected_positions(basis, row.ends)
     if action == "cue" and (row.source not in basis["cues"].get(key, {}) or row.seconds >= shot["duration"]):
         raise DirectingOutputError("仅可分配所选镜头待核对的时机，请核对镜内起点")
     if action == "move" and (str(row.destination) not in ids or str(row.destination) == key):

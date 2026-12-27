@@ -560,7 +560,7 @@ async def submit_direction(db, chapter, plan_id, body):
         scope = await requested_scope(db, chapter.project_id, plan, body.target, body.redo, body.art_place,
                                       body.suggestion, reveal_check=body.reveal_check, profession=profession)
     if body.structure:
-        attach_structure(plan, scope, body.structure)
+        await attach_structure(db, plan, scope, body.structure)
     if body.shot_review:
         await _inspection(db, chapter.project_id, plan, scope, body.shot_review)
         if body.shot_review.correction:
@@ -580,6 +580,8 @@ async def submit_direction(db, chapter, plan_id, body):
         await require_storyboard_tools(db, model_id)
         request['model_id'] = model_id
         metadata['storyboard_model'] = model_id
+        if body.structure and body.structure.action == 'handoff':
+            metadata['handoff'] = True
         if body.shot_review:
             metadata['inspection'] = body.shot_review.focus
             if body.shot_review.correction:
@@ -626,6 +628,11 @@ async def verify_direction(db, project_id, plan_id, metadata, *, task_id, record
         if not ((board.get('predecessor') or board.get('predecessors'))
                 and await matching_inputs(db, project_id, plan, scope, {})):
             raise HTTPException(409, '方案依据已变化，请重新核对')
+    # 目标视频能力可独立于方案修订变化；工具反馈外发前也要再核对。
+    if not recording_result and metadata.get('handoff'):
+        original = await db.scalar(select(Task.input_snapshot['agent_input']).where(Task.id == task_id))
+        if not await matching_inputs(db, project_id, plan, DirectionScope.model_validate(original), {}):
+            raise HTTPException(409, '接点或模型能力已变化，请核对后重新规划')
     if not recording_result and metadata.get('storyboard_model'):
         from app.services.llm.model_capabilities import require_storyboard_tools
         await require_storyboard_tools(db, metadata['storyboard_model'])
@@ -649,7 +656,7 @@ async def _current_scope(db, project_id, plan, scope):
                                    reveal_check='reveal' in (scope.camera or {}),
                                    profession=scope.profession())
     if request := (scope.storyboard or {}).get("structure"):
-        attach_structure(plan, actual, StructureRequest.model_validate(request))
+        await attach_structure(db, plan, actual, StructureRequest.model_validate(request))
     # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
     if scope.storyboard and (inspection := scope.storyboard.get('inspection')):
         await _inspection(db, project_id, plan, actual, ShotReview(
