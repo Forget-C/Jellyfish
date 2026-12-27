@@ -16,12 +16,13 @@ const api = 'http://127.0.0.1:18336', base = `${api}/api/v1/studio/generation-ca
 const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
 assert.equal(db.protocol, 'mysql+aiomysql:')
 assert.equal(db.hostname, '127.0.0.1')
-assert.match(db.pathname, /^\/jellyfish_check_s10a36/)
-const useFrame = process.env.CANVAS_SINGLE_FRAME === '1'
+const references = process.env.CANVAS_REFERENCE_ORDER === '1'
+assert.match(db.pathname, references ? /^\/jellyfish_check_s10a24/ : /^\/jellyfish_check_s10a36/)
+const useFrame = references || process.env.CANVAS_SINGLE_FRAME === '1'
 const video = await readFile(process.env.CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE)
 
 const backend = spawn('uv', ['run', '--no-sync', 'python', '-m', 'tests.generation_canvas_runtime_browser_server'], {
-  cwd: join(root, '../backend'), env: { ...process.env, PYTHONPATH: join(root, '../backend'), UV_CACHE_DIR: '/tmp/jellyfish-uv-cache', CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_PORT: '18336', CANVAS_BROWSER_PROJECT_ID: projectId, CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_SCENE_STORYBOARD: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
+  cwd: join(root, '../backend'), env: { ...process.env, PYTHONPATH: join(root, '../backend'), UV_CACHE_DIR: '/tmp/jellyfish-uv-cache', CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_SINGLE_FRAME: useFrame ? '1' : '0', CANVAS_BROWSER_PORT: '18336', CANVAS_BROWSER_PROJECT_ID: projectId, CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_SCENE_STORYBOARD: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
 })
 captureBackend(backend, output)
 let server, browser, page
@@ -78,13 +79,38 @@ try {
   }
 
   await page.goto(`http://127.0.0.1:19336/canvases/${canvas.id}`)
-  let secondFrame
+  let secondFrame, firstBytes
   const results = {}
   const attempts = []
   page.on('request', request => {
     if (/\/(runs|precheck)$/.test(new URL(request.url()).pathname) && request.method() === 'POST') attempts.push(request.url())
   })
   for (const card of cards) {
+    if (references && card.id === 'video') {
+      const saved = await request('', undefined, 'GET')
+      const doc = saved.document
+      for (const [id, bytes] of [['left', firstBytes], ['right', secondFrame.bytes]]) {
+        const form = new FormData()
+        form.append('file', new Blob([bytes], { type: 'image/png' }), 'same.png')
+        form.append('usage_kind', 'generation_upload')
+        const upload = await fetch(api + '/api/v1/studio/files/upload', { method: 'POST', body: form })
+        assert.ok(upload.ok, await upload.clone().text())
+        doc.cards.push({ id, type: 'content.image', file_id: (await upload.json()).data.id })
+        doc.edges.push({ id, source_card: id, source_port: 'image', target_card: 'video', target_port: 'first_frame' })
+      }
+      const order = doc.input_order.video
+      for (const [index, edges] of [['left', 'edge', 'right'], ['right', 'left', 'edge']].entries()) {
+        order.first_frame = edges
+        await request('', { request_id: 'sort-' + index, expected_revision: saved.revision + index, document: doc }, 'PUT')
+        const pre = await request('/precheck', { card_id: 'video' })
+        assert.ok(pre.can_run, JSON.stringify(pre.diagnostics))
+        assert.equal(pre.input.media.length, 1)
+        assert.equal(pre.input.media[0].token, '@图片' + (3 + index))
+        assert.equal(pre.input.media[0].file_id, secondFrame.id)
+        assert.deepEqual(pre.input.media[0].source, card.input_bindings[0].source)
+      }
+      await page.reload()
+    }
     await openCanvasCard(page, card.id)
     const details = page.locator('.wb-details:visible')
     const check = details.getByRole('button', { name: '预检运行', exact: true })
@@ -116,7 +142,7 @@ try {
     assert.equal(preview.model.id, card.model_id)
     assert.equal(preview.input.text, card.prompt.segments[0].text)
     assert.deepEqual(preview.execution_nodes, [card.id])
-    assert.equal(preview.revision, 2)
+    assert.equal(preview.revision, references && card.id === 'video' ? 4 : 2)
     assert.ok(preview.can_run, JSON.stringify(preview.diagnostics))
     const accepted = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/runs'))
     await page.getByRole('dialog', { name: '运行预检' }).getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
@@ -146,7 +172,8 @@ try {
         assert.equal(node.outputs.length, 2)
         const second = await readFile(join(output, 'media', 'generated', node.task_id, '1'))
         assert.notDeepEqual(second, file)
-        secondFrame = { id: node.outputs[1].file_id, bytes: second }
+        firstBytes = file
+        secondFrame = { key: `generated/${node.task_id}/1`, id: node.outputs[1].file_id, bytes: second }
         assert.ok(secondFrame.id && secondFrame.id !== node.outputs[0].file_id)
       }
       if (!image && useFrame) {
@@ -170,6 +197,26 @@ try {
   const snapshot = (await (await reopened).json()).data
   for (const card of cards) assert.equal(snapshot.current_outputs[card.id][0].result_set_id, results[card.id])
   if (useFrame) assert.equal(snapshot.current_outputs.image[1].file_id, secondFrame.id)
+  if (references) {
+    await control({ unavailable_media_key: secondFrame.key })
+    const lost = await request('/precheck', { card_id: 'video' })
+    assert.equal(lost.can_run, false, JSON.stringify(lost.diagnostics))
+    assert.ok(lost.diagnostics.some(issue => issue.code === 'OUTPUT_MISSING' && issue.blocks.includes('run') && issue.target.segment_id === 'second'), JSON.stringify(lost.diagnostics))
+    await control({ unavailable_media_key: null })
+    const saved = await request('', undefined, 'GET')
+    const target = saved.document.cards.find(card => card.id === 'video')
+    target.input_bindings[0].source.position = 2
+    await request('', { request_id: 'waiting', expected_revision: saved.revision, document: saved.document }, 'PUT')
+    await page.reload()
+    await openCanvasCard(page, 'video')
+    const pending = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/precheck'))
+    await page.getByRole('button', { name: '预检运行', exact: true }).click()
+    const blocked = (await (await pending).json()).data
+    assert.equal(blocked.can_run, false)
+    assert.ok(blocked.diagnostics.some(d => d.code === 'OUTPUT_MISSING' && d.target.segment_id === 'second'), JSON.stringify(blocked.diagnostics))
+    assert.deepEqual(blocked.input.media, [])
+    assert.equal((await control({})).media_calls.length, 2)
+  }
   console.log({ canvas: canvas.id, results })
 } catch (error) {
   if (page) console.log(await page.locator('body').innerText())
