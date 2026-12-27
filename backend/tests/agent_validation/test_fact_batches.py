@@ -13,16 +13,16 @@ from .test_admission import execute
 
 
 @contextmanager
-def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparisons=None, passages=None, mysql=False, request_cap=None):
+def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparisons=None, passages=None, mysql=False, request_cap=None, defaults=False):
     # 空列表表示经公开编辑准备人工身份，不再追加自动身份。
     replies = [(json.dumps(dict(classifications=[dict(excerpt=text, category='剧情正文') for text in passages or [raw]])), 'stop')]
     if identities is None:
         identities = [dict(unit=1, name='阿旧', excerpt='阿旧', reason='直接出现', attributes=dict(kind='person'))]
     if identities:
         replies.append((json.dumps(dict(identities=identities, comparisons=comparisons or [])), 'stop'))
-    options = {'JELLYFISH_SOURCE_AGENT': '1'}
+    options = {} if defaults else {}
     if request_cap is not None:
-        options['JELLYFISH_SOURCE_LIMITS'] = json.dumps({'task': {'requests': request_cap}})
+        options['tighten'] = json.dumps({'task': {'requests': request_cap}})
     with workload(iter(replies), worker_env=options,
                   provider_handler=provider, mysql=mysql) as (client, _, receipts, launch):
         def read():
@@ -37,7 +37,7 @@ def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparison
         worker = launch()
         followup = {}
 
-        def analyze(scope, *, cancel=False, **options):
+        def analyze(scope, *, cancel=False, denied=False, **options):
             nonlocal worker
             before = read()
             resume = interrupt and scope == 'story_facts'
@@ -54,7 +54,10 @@ def facts_task(raw, identities=None, *, prepare=None, interrupt=None, comparison
 
                 replies[-1] = (hold, delivery)
             accepted = client.post(CHAPTER + '/analysis/tasks', json=dict(
-                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup, **options))
+                request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **(followup | options)))
+            if denied:
+                assert accepted.status_code == 409 and "未核实" in accepted.text
+                return None
             if resume:
                 assert launch(interrupt=interrupt).wait(timeout=45) == 81
                 assert read() == before
@@ -146,11 +149,13 @@ def test_fact_delivery(delivery):
         assert [row['action'] for row in read()['understanding']['events']] == ['灯亮']
 
 
-@pytest.mark.parametrize('delivery', ['whole', 'split', 'reverse', 'recover'])
+@pytest.mark.parametrize('delivery', ['whole', 'split', 'reverse', 'recover', 'takeover'])
 def test_large_fact_delivery(delivery):
     actions = [f'{i:03}号灯亮起' for i in range(106)]
     raw = '阿旧出场。' + ''.join(word + '。' for word in actions)
-    with facts_task(raw) as (read, analyze, event, batch, replies, receipts):
+    takeover = delivery == 'takeover'
+    with facts_task(raw, defaults=takeover, interrupt='call-2' if takeover else None) as (
+            read, analyze, event, batch, replies, receipts):
         rows = list(map(event, actions))
         empty = [dict(start=0, excerpt='阿旧出场。', reason='无新增')]
         spans = [[5 + 8*i, 12 + 8*i] for i in range(106)]
@@ -170,7 +175,7 @@ def test_large_fact_delivery(delivery):
             assert [e['action'] for e in verified] == actions[:52]
             assert [e['action'] for e in read()['understanding']['events']] == actions[:52]
             expected = spans[52:]
-        elif delivery == 'split':
+        elif delivery == 'split' or takeover:
             batch(*rows[:52])
             remaining = rows[51:]
         elif delivery == 'reverse':
@@ -179,10 +184,16 @@ def test_large_fact_delivery(delivery):
         replies.append((json.dumps(dict(events=remaining, no_additions=empty)), 'stop'))
         result = analyze('story_facts')['result']
         assert result['goal'] == dict(complete=True, adopted_events=expected)
-        if delivery in ('split', 'reverse'):
+        if takeover:
+            assert len(receipts) == 4
+            for layer in ('task', 'operation'):
+                used = result['budget'][layer]['used']
+                assert (used['requests'], used['tools']) == (2, 1)
+            print('takeover', len(receipts), used)
+        if delivery in ('split', 'reverse') or takeover:
             feedback = receipts[-1]['request']['messages'][-1]
             assert feedback['role'] == 'tool'
-            assert json.loads(feedback['content'])['candidates']['events'] == (52 if delivery == 'split' else 54)
+            assert json.loads(feedback['content'])['candidates']['events'] == (54 if delivery == 'reverse' else 52)
         saved = read()
         assert saved['source_explanations'] == notes
         assert [e['action'] for e in saved['understanding']['events']] == actions

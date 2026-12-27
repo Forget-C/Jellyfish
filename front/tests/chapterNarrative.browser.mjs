@@ -40,7 +40,7 @@ const wrong = source(invalid)
 const plans = { [wrong]: { parts: invalid }, [source(montage)]: { parts: montage }, [memory]: { parts: views }, [source(parts)]: { parts } }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-narrative-', port: 16718, apiPort: 17718,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_NOVEL: JSON.stringify(plans),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })

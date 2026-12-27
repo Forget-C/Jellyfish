@@ -61,9 +61,9 @@ def check_inquiry(mode, *, mysql=False, handler=provider):
     issue = dict(left=1, right=2, unit=2, excerpt='黑衣人', reason='核对编号规则', summary_index=2)
     replies = [(json.dumps(dict(identities=people, recheck=[issue])), 'stop'),
                (choose, 'tool_calls'), (correct, 'stop')]
-    env = {'JELLYFISH_SOURCE_AGENT': '1'}
+    env = {}
     if mode == 'budget':
-        env['JELLYFISH_SOURCE_LIMITS'] = '{"operation":{"requests":2}}'
+        env['tighten'] = '{"operation":{"requests":2}}'
     if mode == 'skip':
         fake = dict(left=1, right=2, unit=2, excerpt=people[1]['excerpt'], basis='明示同一', reason='猜测')
         replies[1:] = [(json.dumps(dict(comparisons=[fake])), 'stop')]

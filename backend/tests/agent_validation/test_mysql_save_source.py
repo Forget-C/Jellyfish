@@ -14,7 +14,7 @@ from .test_mysql_budget import measured, submit
 @pytest.mark.skipif(not os.getenv(TARGET_ENV), reason='requires fresh isolated MySQL')
 def test_pending_source_on_save():
     call = dict(type='function', id='read', function=dict(name='search_source', arguments=json.dumps(dict(query='林渡'))))
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': '{"operation":{"requests":1}}'}
+    options = {'tighten': '{"operation":{"requests":1}}'}
     with workload(iter([([call], 'tool_calls')]), worker_env=options, provider_handler=measured,
                   mysql=True) as (client, _, requests, launch):
         task, get = submit(client, interactive=True)

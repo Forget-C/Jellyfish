@@ -29,9 +29,9 @@ def test_review_budget(limit, restart):
         dict(identities=[dict(unit=1, name=name, excerpt=name, reason='直接出现', attributes=dict(kind=kind))
                          for name, kind in [('阿旧', 'person'), ('怀表', 'object')]]),
         dict(events=[light, dict(light, start=3, excerpt=last, action=last)]))]
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps({'operation': {'requests': limit}})}
+    options = {'tighten': json.dumps({'operation': {'requests': limit}})}
     with workload(iter(replies), worker_env=options, provider_handler=measured, mysql=True,
-                  candidate_requests=3, variant='C', shared_drafts=True) as (client, _, receipts, launch):
+                  shared_drafts=True) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 

@@ -100,6 +100,16 @@ def _coarse_duplicate(row, other):
             and all(row[key] == other.get(key) for key in ('start', 'excerpt', 'scope', 'restriction')))
 
 
+class EndpointMismatch(DirectingOutputError):
+    """以事件、关联对象和实际端点标识被退回的组合，不依赖诊断文案或候选顺序。"""
+
+    def __init__(self, message, claim, ref):
+        super().__init__(message)
+        self.span = ref.start, ref.start + len(ref.excerpt)
+        self.relation = claim.code, claim.source, claim.target
+        self.positions = ref.source_start, ref.target_start
+
+
 def _event_links(claim, link, events):
     """按事件位置和动作唯一定位，交换读法时同时交换实际端点。"""
     result = []
@@ -108,11 +118,17 @@ def _event_links(claim, link, events):
                    and (event['start'], event['excerpt'], event['action']) == (ref.start, ref.excerpt, ref.action)]
         if len(matches) != 1:
             raise DirectingOutputError('请核对关系关联的事件及 source、target 两端')
+        issues = []
         for side, start, identity in [('source', ref.source_start, claim.source),
                                       ('target', ref.target_start, claim.target)]:
             people = [p for p in matches[0]['participants'] if p.get('start') == start]
             if len(people) != 1 or people[0].get('identity_id') != identity or people[0].get('needs_review'):
-                raise DirectingOutputError(f'请核对事件 [{ref.start}] 的关系端点 {side} [{start}]')
+                reason = '参与者无法唯一定位'
+                if len(people) == 1:
+                    reason = '参与者待核' if people[0].get('needs_review') else '参与者身份不匹配'
+                issues.append(f'请核对事件 [{ref.start}] 的关系端点 {side} [{start}]，{reason}，要求身份 {identity}。')
+        if issues:
+            raise EndpointMismatch(''.join(issues) + '只修正本事件中上述端点的引用，须指向同一身份的已核实参与者。', claim, ref)
         item = ref.model_dump()
         if claim.source != link.source:
             item.update(source_start=ref.target_start, target_start=ref.source_start)

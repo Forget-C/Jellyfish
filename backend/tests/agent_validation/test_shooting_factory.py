@@ -68,7 +68,7 @@ def test_factory():
 def factory(route):
     assert not (BACKEND / '.env').exists()
     replies = Replies()
-    with workload(replies, worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(replies,
                   provider_handler=observe) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)

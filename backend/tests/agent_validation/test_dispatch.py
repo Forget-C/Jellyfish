@@ -17,7 +17,7 @@ def test_unknown():
         return '{}'
 
     assert not (BACKEND / '.env').exists()
-    with workload(iter([(hold, 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter([(hold, 'stop')]), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
@@ -60,7 +60,7 @@ def run_dispatch(point, change=None):
         return provider(receipts, case, usage=dict(prompt_tokens=240, completion_tokens=75, total_tokens=315))
 
     assert not (BACKEND / '.env').exists()
-    with workload(iter([(answer, 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter([(answer, 'stop')]), worker_env={},
                   provider_handler=measured) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']

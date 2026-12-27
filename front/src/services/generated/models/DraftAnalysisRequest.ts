@@ -13,6 +13,10 @@ import type { SourceSpan } from './SourceSpan';
  */
 export type DraftAnalysisRequest = {
     request_id: string;
+    /**
+     * 首次或整章分析需分段时先返回 409 与预计范围，确认后置为 false 再提交
+     */
+    review_segments?: boolean;
     followup?: (AnalysisFollowup | null);
     project_id: string;
     chapter_id?: (string | null);

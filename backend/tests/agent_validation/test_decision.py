@@ -19,20 +19,20 @@ def test_answer(action):
 
 def exercise(action, *, race=None):
     assert not (BACKEND / '.env').exists()
-    options = {'JELLYFISH_SOURCE_AGENT': '1'}
+    options = {}
     args = dict(excerpt='林渡', question='此处指谁？', dependency='participant')
     call = dict(type='function', id='ask', function=dict(name='ask_creator', arguments=json.dumps(args)))
     if action == 'exhausted':
-        options['JELLYFISH_SOURCE_LIMITS'] = json.dumps({'task': {'requests': 2}})
+        options['tighten'] = json.dumps({'task': {'requests': 2}})
     if action == 'extend':
-        options['JELLYFISH_SOURCE_LIMITS'] = json.dumps({'operation': {'requests': 1}})
+        options['tighten'] = json.dumps({'operation': {'requests': 1}})
         call['function'] = dict(name='load_source_method', arguments='{}')
     if action == 'optional':
         call['function']['arguments'] = json.dumps(dict(args, dependency='optional'))
     rounds = [([call], 'tool_calls'), (json.dumps(candidate(), ensure_ascii=False), 'stop')]
     needs_answer = action not in ('optional', 'extend')
     if needs_answer:
-        submission = dict(name='submit_events', arguments=json.dumps(dict(request='events', body=candidate())))
+        submission = dict(name='submit_events', arguments=json.dumps(dict(request='events', body=candidate(), final=False)))
         rounds.insert(0, ([dict(type='function', id='submit', function=submission)], 'tool_calls'))
         rounds[-1] = ('{"done":true}', 'stop')
     if action in ('resolved', 'conflict'):
@@ -107,7 +107,12 @@ def exercise(action, *, race=None):
             cancelled = client.post(task + '/cancel', json=dict(reason='撤回授权')).raise_for_status()
             assert cancelled.json()['data']['effective_immediately']
             wait_for(worker, lambda: get(task + '/status')['status'] == 'cancelled')
-            assert get(task + '/status')['status'] == 'cancelled'
+            terminal = get(task + '/result')
+            assert terminal['status'] == 'cancelled'
+            assert 'pending' not in terminal['result']
+            assert terminal['result']['verified'] == waiting['verified']
+            assert terminal['result']['budget']['stop_reason'] == '撤回授权'
+            assert get(CHAPTER)['understanding'] == before['understanding']
             assert submit(interactive=True, followup=dict(task_id=task_id, intent='retry')).status_code == 409
             reject_old_answer()
             assert len(receipts) == count
@@ -159,7 +164,11 @@ def exercise(action, *, race=None):
         final = get(task + '/result')
         assert submit(decision=decision).raise_for_status().json()['data'] == receipt
         if action in ('reject', 'stop'):
-            assert final['status'] == 'failed' and len(receipts) == count
+            assert final['status'] == 'succeeded' and len(receipts) == count
+            result = final['result']
+            assert result['applied'] and 'pending' not in result
+            assert not result['goal']['complete']
+            assert result['events'] == waiting['verified'] == get(CHAPTER)['understanding']['events']
             assert submit(interactive=True, followup=dict(task_id=task_id, intent='retry')).status_code == 409
             assert submit(decision=dict(decision, action='answer', answer='继续')).status_code == 409
             return
@@ -191,7 +200,7 @@ def exercise(action, *, race=None):
 @pytest.mark.parametrize('scope', ['task', 'operation'])
 def test_extend_time(scope):
     assert not (BACKEND / '.env').exists()
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps({scope: {'seconds': 0}})}
+    options = {'tighten': json.dumps({scope: {'seconds': 0}})}
     rounds = [(json.dumps(candidate(), ensure_ascii=False), 'stop')]
     with workload(iter(rounds), worker_env=options, provider_handler=provider) as (client, _, receipts, launch):
         def get(path):

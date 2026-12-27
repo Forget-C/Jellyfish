@@ -4,7 +4,7 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's08-timing-', port: 16840, apiPort: 17840,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1',
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 try {

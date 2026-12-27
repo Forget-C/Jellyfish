@@ -30,7 +30,7 @@ const timing = process.argv.includes('--timing')
 for (const failure of preview || reveal || beats || shared || takeover || directing || recovery || timing ? [false] : [true, false]) {
   const env = failure
     ? { CANVAS_BROWSER_ANALYSIS_TIMEOUT: '1', CANVAS_BROWSER_ANALYSIS: '{}' }
-    : { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
+    : { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({

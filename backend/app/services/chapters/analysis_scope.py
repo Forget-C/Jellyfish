@@ -21,7 +21,43 @@ def authorize(chapter, body):
         return []
     if body.basis_version != ChapterRead.model_validate(chapter).basis_version:
         raise HTTPException(409, '请重新核对章节与分析范围')
-    return authorized_ranges(chapter, body)
+    spans = authorized_ranges(chapter, body)
+    if body.scope == 'identity':
+        state = chapter.understanding or {}
+        verify_identity_positions(chapter.raw_text, state.get('identities', []), state, body)
+    return spans
+
+
+def verify_identity_positions(text, identities, state, body):
+    """界面仅提交所列位置，用归并前的引文反查唯一身份，不能按同名扩展。"""
+    positions = {}
+
+    def valid(row):
+        return (not row.get('needs_review') and 0 <= row['start'] < row['end'] <= len(text)
+                and text[row['start']:row['end']] == row.get('excerpt', row.get('quote')))
+
+    def include(key, row, *support):
+        if key and valid(row):
+            positions.setdefault(key, set()).update(
+                (item['start'], item['end']) for item in (row, *support) if valid(item))
+
+    for person in [*identities, *state.get('identity_reading', {}).get('identities', [])]:
+        if valid(person):
+            include(person['id'], person, *person.get('aliases', []), *person.get('evidence', []))
+            for ref in person.get('references', []):
+                include(person['id'], ref, *ref.get('evidence', []))
+    for row in state.get('mentions', []):
+        for owner in (row.get('identity_id'), row.get('target')):
+            include(owner, row, *row.get('clues', []))
+    for row in state.get('source_mentions', []):
+        for candidate in row.get('candidates', []):
+            include(candidate['target'], row, candidate['evidence'])
+    for ref in state.get('references', []):
+        for owner in ref.get('targets') or []:
+            include(owner, ref, *ref.get('evidence', []))
+    selected = {(span.start, span.end) for span in body.spans}
+    if sum(selected <= linked for linked in positions.values()) != 1:
+        raise HTTPException(422, '关联位置失效或无法确定唯一身份，请重新选择依据；跨范围重判需另行授权全文身份分析')
 
 
 def authorized_ranges(chapter, body):
@@ -30,6 +66,8 @@ def authorized_ranges(chapter, body):
         return []
     if body.scope in ('full', 'classification', 'identity_reading', 'references', 'story_facts', 'outline') and not body.spans:
         return [[0, len(chapter.raw_text)]]
+    if body.scope == 'identity' and not body.spans:
+        raise HTTPException(422, '缺少身份关联位置，请选择有效依据；全文身份分析需另行授权')
     if body.scope == 'outline':
         raise HTTPException(422, '片段不能生成全章大纲，请使用全章范围')
     if body.scope in ('first', 'full', 'classification', 'identity_reading', 'story_facts') or not body.spans:
@@ -91,7 +129,9 @@ def retain(rows, spans, text):
             if start >= end:
                 break
             stop = min(left, end)
-            if start < stop and not row.get('needs_review') and text[start:stop].strip():
+            # 不能把跨界旧引文的失效部分换成新正文，误报为已覆盖。
+            if (start < stop and not row.get('needs_review') and text[start:stop].strip()
+                    and text[start:stop] == row['excerpt'][start - row['start']:stop - row['start']]):
                 yield dict(row, id=f'auto-{start}-{stop}', start=start, end=stop, excerpt=text[start:stop])
             start = max(start, right)
 

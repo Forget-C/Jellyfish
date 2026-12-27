@@ -15,7 +15,7 @@ from .test_script_batches import plan, roster, setup_script
 def test_script_limit_keeps_verified_scene(layer):
     raw = '场1 山顶\n雪停。\n场2 海边\n潮涨。'
     replies = [roster(raw), plan('雪停。'), plan('潮涨。')]
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps({layer: {'requests': 1}})}
+    options = {'tighten': json.dumps({layer: {'requests': 1}})}
     with workload(iter(replies), worker_env=options, provider_handler=provider) as (client, _, receipts, launch):
         worker = launch()
         read, body = setup_script(client, worker, raw)
@@ -40,7 +40,7 @@ def test_resume_script(interrupt):
                 columns={'番': 'shot_number', '内容': 'action', '长度': 'duration'})
     replies = [roster(raw), plan('雪停。'), *((json.dumps(dict(parts=[], tables=[r])), 'stop')
                                           for r in (rule, dict(rule, separator=';')))]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         first = launch()
         read, body = setup_script(client, first, raw)
@@ -132,7 +132,7 @@ def test_resume_script(interrupt):
 def test_retry_only_resends_failed_scene():
     raw = '场1 山顶\n雪停。\n场2 海边\n潮涨。'
     replies = [roster(raw), plan('雪停。'), ('', 400), plan('潮涨。')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         worker = launch()
         read, body = setup_script(client, worker, raw)
@@ -166,7 +166,7 @@ def test_resume_script_with_verified_lookup():
 
     raw = '场1 山顶\n雪停。\n场2 海边\n潮涨。'
     replies = [roster(raw), plan('雪停。'), (call('search_source', query='潮涨'), 'tool_calls'), plan('潮涨。')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         first = launch()
         read, body = setup_script(client, first, raw)

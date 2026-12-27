@@ -39,7 +39,7 @@ const references = [
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-journey-', port: 15151, apiPort: 18151,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+  env: { CANVAS_TEST_CONTEXT: '1',
     CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ idea: { candidate } }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),

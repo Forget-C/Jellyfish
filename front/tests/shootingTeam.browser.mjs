@@ -17,7 +17,7 @@ const sync = race ? 'race' : process.argv.find(arg => arg.startsWith('--sync='))
 const port = budget ? 17667 : race ? 17666 : revoke ? 17665 : navigation ? 17650 : sync ? 17653 : 16844
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: sync ? 's08-team-sync-' : 's08-team-', port, apiPort: port + 1000,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1',
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 async function run() {

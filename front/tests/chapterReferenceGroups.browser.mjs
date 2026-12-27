@@ -22,7 +22,7 @@ const references = [
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-reference-reading-', port: 15125, apiPort: 18125,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {

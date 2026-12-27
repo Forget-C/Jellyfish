@@ -31,7 +31,7 @@ def test_parallel_readings(first_scope):
         return json.dumps(labels if scope == 'classification' else roster)
 
     replies = [(respond, 'stop')] * 2
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -73,7 +73,7 @@ def test_draft_specialists_survive_save(first_scope):
     scopes = dict(identity_reading=roster, classification=labels)
     ordered = [first_scope, next(key for key in scopes if key != first_scope)]
     replies = [(json.dumps(scopes[key]), 'stop') for key in ordered]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         worker = launch()
         url = '/api/v1/studio/chapters'
@@ -108,7 +108,7 @@ def test_failed_specialist_preserves_success(failure):
         replies[-1] = (None, 400)
     else:
         replies[-1] = (json.dumps(dict(identities=[])), 'stop')
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']

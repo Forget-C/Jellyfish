@@ -9,6 +9,7 @@ chains/agents/base.py create_agent _lc_create_agent
 chains/agents/base.py extract chain.invoke
 chains/agents/base.py run chain.invoke
 chains/agents/base.py run self.create_agent
+chains/agents/consistency_checker_agent.py extract self._model.invoke
 chains/agents/script_optimizer_agent.py extract self._model.invoke
 core/integrations/kling/client.py _request client.request
 core/integrations/kling/task_api.py create_async_task KlingClient(cfg=cfg, timeout_s=timeout_s).post
@@ -29,11 +30,12 @@ services/chapters/identity_reading.py decide llm.invoke
 services/chapters/identity_reading.py reading_agent build_chat_agent
 services/chapters/source_agent.py _split_output invoke
 services/chapters/source_agent.py decide invoke
-services/chapters/source_agent.py decide invoke
 services/chapters/source_agent.py invoke llm.invoke
 services/chapters/source_agent.py run_source_agent agent.invoke
 services/chapters/source_agent.py run_source_agent build_chat_agent
-services/chapters/source_lookup.py run llm.invoke
+services/chapters/source_lookup.py review agent.invoke
+services/chapters/source_lookup.py review build_chat_agent
+services/chapters/source_lookup.py review_segments llm.invoke
 services/chapters/storyboard_batches.py _ask llm.invoke
 services/chat/analysis_tools.py simplify_script build_provider_agent_model
 services/chat/commands.py send CanvasAssistant(worker_db, project or '').send

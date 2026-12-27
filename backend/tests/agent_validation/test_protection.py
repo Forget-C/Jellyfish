@@ -62,7 +62,7 @@ def test_decline_extension_preserves_accepted_draft():
     from .controlled import provider
 
     assert not (BACKEND / '.env').exists()
-    env = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': '{"operation":{"requests":1}}'}
+    env = {'tighten': '{"operation":{"requests":1}}'}
     method = dict(type='function', id='method', function=dict(name='load_source_method', arguments='{}'))
     rounds = [([method], 'tool_calls'), (json.dumps(candidate(), ensure_ascii=False), 'stop')]
     with workload(iter(rounds), worker_env=env, provider_handler=provider) as (client, _, receipts, launch):

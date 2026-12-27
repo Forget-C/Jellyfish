@@ -14,7 +14,7 @@ const identities = [{
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's08-objects-', port: checking ? 16631 : 16817, apiPort: checking ? 17631 : 17817,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 try {
   const page = await device()

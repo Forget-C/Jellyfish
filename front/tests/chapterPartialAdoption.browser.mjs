@@ -41,7 +41,7 @@ for (const row of events.slice(0, 2)) {
 const relations = [{ code: 'owns', source: 0, target: 2, ...quote(events[0].excerpt), scope: '交接时' }]
 const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-partial-', port: 15445, apiPort: 18445,
-  env: { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
     CANVAS_BROWSER_FACT_SEARCHES: JSON.stringify([raw.length, raw.length + 1].map(offset => ({ query: '镜', offset }))),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations }),

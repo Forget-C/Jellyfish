@@ -10,7 +10,7 @@ const references = [1, 2].map(occurrence => ({
 }))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-retranslate-', port: 16737, apiPort: 17737,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_REWRITE: JSON.stringify({ '分选': { changes: [{ index: 0, text: '林渡回身。' }, { index: 1, text: '响了一声。' }] }, '补入': { changes: [{ index: 0, text: '门响。' }] }, '': { changes: [{ index: 0, text: '还要 3.5 元。' }] } }),
+  env: { CANVAS_BROWSER_REWRITE: JSON.stringify({ '分选': { changes: [{ index: 0, text: '林渡回身。' }, { index: 1, text: '响了一声。' }] }, '补入': { changes: [{ index: 0, text: '门响。' }] }, '': { changes: [{ index: 0, text: '还要 3.5 元。' }] } }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })

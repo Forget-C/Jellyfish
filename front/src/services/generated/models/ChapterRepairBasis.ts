@@ -12,6 +12,10 @@ export type ChapterRepairBasis = {
      */
     issues: Array<SelectedRepairIssue>;
     /**
+     * 已核对的非空原文行号，从 1 开始。旧报告无此依据
+     */
+    checked_lines?: (Array<number> | null);
+    /**
      * 是否发现问题
      */
     has_issues: boolean;

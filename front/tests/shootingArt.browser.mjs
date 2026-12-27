@@ -7,7 +7,7 @@ const camera = space || process.argv.includes('--camera')
 const textOnly = process.argv.includes('--text-only')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's08-art-', port: space ? 36833 : camera ? 16836 : 16832, apiPort: space ? 37833 : camera ? 17836 : 17832,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1',
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 try {

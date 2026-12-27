@@ -29,7 +29,7 @@ const invalid = [...call, { excerpt: '电话断了。', kind: 'sound', location:
 const plans = { [source(invalid)]: { parts: invalid }, [source(intercut)]: { parts: intercut }, [source(call)]: { parts: call } }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-intercut-', port: 16717, apiPort: 17717,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_NOVEL: JSON.stringify(plans),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })

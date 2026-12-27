@@ -67,7 +67,7 @@ def test_correct_submission_and_independent_review_are_free():
         receipt = feedback(request, 'submit_events')
         return call('event_progress') if receipt.get('complete') else []
 
-    rounds = [(call('submit_events', request='initial', body=candidate()), 'tool_calls'),
+    rounds = [(call('submit_events', request='initial', body=candidate(), final=False), 'tool_calls'),
               (review, 'tool_calls')]
     with analyze(inputs(True), {'done': True}, merge_owner=True, rounds=rounds, shared=True,
                  final_reply=lambda _: json.dumps({'done': True})) as run:

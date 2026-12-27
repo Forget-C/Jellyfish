@@ -15,7 +15,7 @@ def test_first_draft_candidates():
     row = dict(name='林先生', unit=1, excerpt='林先生', reason='正在招手', attributes=dict(kind='person'))
     answer = (json.dumps(dict(identities=[row])), 'stop')
     replies = [lookup(question, dict(name='招手', project=True), dict(name='老林', project=True)), answer, answer, lookup(question), answer]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
+    with workload(iter(replies), mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
         people = []
         for name, speaker in [('林渡', '学徒'), ('林宁', '病人')]:

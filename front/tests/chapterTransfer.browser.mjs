@@ -34,7 +34,7 @@ for (const [i, action] of [[1, '听见'], [2, '听懂'], [3, '听清']]) {
 }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-transfer-', port: 16726, apiPort: 19726,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: lines.map(excerpt => ({ excerpt, category: '剧情正文' })) }),
     CANVAS_BROWSER_NOVEL: JSON.stringify({ [raw]: scriptPlan(raw) }) },

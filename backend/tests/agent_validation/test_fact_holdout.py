@@ -63,7 +63,7 @@ def test_holdout_joint_cause_survives_ownership_repair(positive):
         owner, = saved['relations']
         used = result['budget']['task']['used']
         print(positive, used, result['goal'], result['stages'][0].get('questions'))
-        assert (used['requests'], used['tools'], used['corrections']) == (3, 1, 1)
+        assert (used['requests'], used['tools'], used['corrections']) == (3, 1, 0)
         if not positive:
             assert owner['source'] == ids['林渡'] and owner['pending_review']
             assert not result['goal']['complete']

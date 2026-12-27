@@ -92,7 +92,7 @@ from app.services.llm.task_execution import freeze_model_execution, ChapterModel
 from app.services.one_shot_agents import ONE_SHOT_AGENTS, SCRIPT_SIMPLIFICATION
 from app.services.chapters.source_execution import chapter_entry, source_admission
 from app.services.chapters.simplification import (
-    deliver_simplification, recover_simplification, simplification_admission, simplification_reservation, validate_simplification,
+    deliver_simplification, recover_simplification, editor_admission, editor_reservation, validate_simplification,
 )
 from app.services.script_processing_worker import generate_script_result
 from app.services.studio.appearance_receipts import archive_basis
@@ -382,7 +382,7 @@ class TaskWorker:
                 task = await self._load(task_id)
                 if task is None:
                     return
-                if chapter_entry(task) or (isinstance(task.execution_progress, dict) and task.execution_progress.get("source_basis")):
+                if task.kind == "chapter_analysis" or (isinstance(task.execution_progress, dict) and task.execution_progress.get("source_basis")):
                     async with self.sessions() as db:
                         source_admission(task, db.access.principal)
                 if task.kind not in MEDIA_KINDS:
@@ -407,7 +407,7 @@ class TaskWorker:
                             """返回当前执行范围。指定补查时只重试该次读取，避免重跑模型。"""
                             async def check(db):
                                 await resolve_chapter_model(db, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
-                                if budget.source_agent:
+                                if budget.source_basis:
                                     from app.services.chapters.analysis import verify_analysis_basis
                                     await verify_analysis_basis(db, task)
                                 return db.access if read is None else await read(db)
@@ -515,8 +515,8 @@ class TaskWorker:
             await self._fail(task_id, 'chapter_model_changed', f'{error}，已停止后续请求。请核对模型后再继续。')
         except BudgetExceeded as error:
             budget = active_budget.get()
-            interactive = budget and budget.source_agent and budget.interactive
-            if error.resource and interactive and not budget.variant and not budget.usage.get('pending_output'):
+            interactive = budget and budget.source_basis and budget.interactive
+            if error.resource and interactive and not budget.usage.get('pending_output'):
                 item = dict(question=str(error), scope=error.scope, resource=error.resource)
                 async with self.sessions.begin() as db:
                     await TaskService(db).pause_source(task_id, self.worker_id, item)
@@ -621,8 +621,8 @@ class TaskWorker:
                 await TaskService(db).finish(task_id, error_code='chapter_budget_exhausted', error=reason)
                 return
             task = await db.get(Task, task_id, with_for_update=True)
-            if (budget.source_agent and budget.interactive and reason == budget.time_error
-                    and (task.storyboard_interaction or {}).get('request_state') != 'pending'):
+            if (budget.source_basis and budget.interactive and reason == budget.time_error
+                    and (task.execution_state or {}).get('request_state') != 'pending'):
                 scope = 'operation' if reason.startswith('操作总预算') else 'task'
                 await TaskService(db).pause_source(task_id, self.worker_id,
                     dict(question=reason, scope=scope, resource='seconds'))
@@ -630,7 +630,7 @@ class TaskWorker:
             result = dict(task.result or {})
             if task.target_type == 'storyboard_draft':
                 result.update(stop_reason=reason, request_limit=budget.requests, seconds_limit=budget.limit_seconds,
-                              pending_request=(task.storyboard_interaction or {}).get('request_state') == 'pending')
+                              pending_request=(task.execution_state or {}).get('request_state') == 'pending')
             await TaskService(db).finish(task_id, error_code='chapter_budget_exhausted', error=reason, result=result)
 
     async def _preserve_unknown_submission(self, task_id: str) -> bool:
@@ -638,7 +638,7 @@ class TaskWorker:
             if await preserve_approved_provider_submission(db, task_id):
                 return True
             task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
-            if task and (task.storyboard_interaction or {}).get('request_state') == 'pending':
+            if task and (task.execution_state or {}).get('request_state') == 'pending':
                 return await TaskService(db).requeue_storyboard(task_id, worker_id=self.worker_id)
             if task is None or (task.execution_mode != "remote" and task.target_type not in _TRACKED_IMAGE_TARGETS):
                 return False
@@ -793,8 +793,8 @@ class TaskWorker:
         if version is not None and operation is None:
             raise ProviderDataError("task_agent_version_unavailable")
         async with self.sessions() as db:
-            if operation is SCRIPT_SIMPLIFICATION:
-                simplification_admission(task, db.access.principal)
+            if task.kind in EDITOR_OPERATIONS:
+                editor_admission(task, db.access.principal)
             agent_input = task.input_snapshot.get('agent_input', {})
             if task.input_snapshot.get('prior_members'):
                 agent_input = {**agent_input, 'prior_members': task.input_snapshot['prior_members']}
@@ -834,8 +834,6 @@ class TaskWorker:
                 params["callbacks"] = [ScriptStopHandler(stopped, monotonic() + self.limits.execution_seconds)]
             if task.kind in EDITOR_OPERATIONS:
                 usage = EditorUsage(task.id, cfg.provider_key, model_name)
-                if operation is not SCRIPT_SIMPLIFICATION:
-                    params["callbacks"].append(usage)
                 active_editor_usage.set(usage)
             directing = task.kind in {"directing_storyboard", STORYBOARD_CHECK_KIND, "directing_object_extract", "directing_shooting_check", "directing_divide", "directing_design", "directing_review", "directing_review_revision"}
             if directing:
@@ -845,12 +843,12 @@ class TaskWorker:
                 params["extra_body"] = {**params.get("extra_body", {}), "enable_thinking": False}
             declaration = ModelCapabilityProfile.model_validate(profile or {})
             capability = describe_operation(cfg.provider_key, model_name, declaration, operation="chat").features
-            reserve = (simplification_reservation(params, declaration, self.worker_id)
-                       if operation is SCRIPT_SIMPLIFICATION else None)
+            reserve = (editor_reservation(params, declaration, self.worker_id)
+                       if task.kind in EDITOR_OPERATIONS else None)
             llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results,
                                        authorize=text_dispatch(
                                            self, task, basis, cfg, budget, reserve=reserve,
-                                           validate=validate_simplification if reserve else None,
+                                           validate=validate_simplification if operation is SCRIPT_SIMPLIFICATION else None,
                                        ), **params)
             if budget:
                 budget.provider, budget.model = cfg.provider_key, model_name
@@ -868,7 +866,7 @@ class TaskWorker:
                 await db.commit()
         if task.kind == 'directing_storyboard':
             harness = StoryboardHarness(llm, self.limits.execution_seconds, budget=budget,
-                used_seconds=(task.storyboard_interaction or {}).get('used_seconds', 0),
+                used_seconds=(task.execution_state or {}).get('used_seconds', 0),
                 tools_available=capability.tool_results, max_input_tokens=capability.max_input_tokens) if interactive else None
             await self._storyboard_task(task, harness or llm, stopped, harness=harness)
             return

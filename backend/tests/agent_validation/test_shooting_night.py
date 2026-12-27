@@ -53,7 +53,7 @@ def factory_night(route):
     replies = Replies()
     person = dict(unit=1, name='林渡', excerpt='林渡夜入工厂', reason='直接出现', attributes=dict(kind='person'))
     replies.queue = [(json.dumps(dict(identities=[person])), 'stop')]
-    with workload(replies, worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(replies,
                   provider_handler=observe) as (client, _, receipts, launch):
         worker = launch()
         initial = initial_plan(client, worker)

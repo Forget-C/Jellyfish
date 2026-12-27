@@ -9,7 +9,7 @@ const first = { name: '林渡', attributes: { kind: 'person' }, unit: 1, excerpt
 const second = { ...first, excerpt: '另一位林先生', reason: '被扶者', aliases: [{ ...title, occurrence: 2 }] }
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-aliases-', port: 15112, apiPort: 18112,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [first, second] }) },
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [first, second] }) },
 })
 try {
   const page = await device()

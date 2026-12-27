@@ -58,7 +58,7 @@ const outline = { summary: '林渡递交眼镜，设备首次停机后重启。'
     { kind: '剧情推进', text: '设备重启。', events: [6] }] }
 const update = { summary: '眼镜转递，设备首次停机。', events: [1, 5], assessments,
   items: [{ kind: '剧情推进', text: '首次停机。', events: [5] }] }
-export const factEntryEnv = { CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_TEST_CONTEXT: '1',
+export const factEntryEnv = { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_CONTEXT: '1',
     CANVAS_TEST_SOURCE_REVIEW: JSON.stringify({ idea: { candidate } }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: lines.map(excerpt => ({ excerpt, category: '剧情正文' })) }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }), CANVAS_BROWSER_REFERENCES: JSON.stringify(references),

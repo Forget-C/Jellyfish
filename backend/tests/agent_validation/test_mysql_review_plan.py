@@ -41,10 +41,11 @@ def test_review_matches_actual_diagnosis():
         assert review["status"] == "received"
         assert review["review_step"]["positions"] == [issue["position"]]
         assert not state["reviews"]
-    asyncio.run(competition(url, result["task_id"], receipts[1]["request"]["messages"][-1]))
+        version = client.get(CHAPTER).raise_for_status().json()["data"]["basis_version"]
+    asyncio.run(competition(url, result["task_id"], receipts[1]["request"]["messages"][-1], version))
 
 
-async def competition(url, sample, diagnosis):
+async def competition(url, sample, diagnosis, version):
     """同一诊断另建并行载体，用真实锁和结算事务与规则样本逐项对照。"""
     from copy import deepcopy
     from uuid import uuid4
@@ -74,7 +75,7 @@ async def competition(url, sample, diagnosis):
         budgets = {}
         ids = {n: uuid4().hex for n in "ABCD"}
         initial = dict(operation_usage={"requests": 4}, budget_usage={
-            "requests": 1, "stages": template.storyboard_interaction["budget_usage"]["stages"],
+            "requests": 1, "stages": template.execution_state["budget_usage"]["stages"],
         })
         async with access.sessions().begin() as db:
             # 样本任务已交付。后续并行载体都从当前章节重新冻结依据。
@@ -83,9 +84,10 @@ async def competition(url, sample, diagnosis):
                 row = Task(id=ids[name], kind=template.kind, project_id=template.project_id, status="running",
                            initiator_user_id=template.initiator_user_id, target_id=template.target_id,
                            target_type=template.target_type, worker_instance_id=name,
-                           input_snapshot=dict(template.input_snapshot, agent_input=current, operation_root=ids["A"]),
-                           storyboard_interaction=initial if name == "A" else {})
+                           input_snapshot=dict(template.input_snapshot, agent_input=current,
+                                               first_basis_version=version, operation_root=ids["A"]))
                 freeze_source(row, principal)
+                row.execution_state = initial if name == "A" else {}
                 db.add(row)
                 budget = budgets[name] = ChapterBudget.for_task(row, 180)
                 budget.worker_id = name
@@ -116,7 +118,7 @@ async def competition(url, sample, diagnosis):
         async def check(pending, planned, remaining):
             async with access.session() as db:
                 root = await db.get(Task, ids["A"])
-                usage = root.storyboard_interaction["operation_usage"]
+                usage = root.execution_state["operation_usage"]
                 reviews = root.execution_progress.get("reviews", {})
                 assert usage["pending_requests"] == pending
                 assert set(reviews) == {ids[n] for n in planned}
@@ -163,7 +165,7 @@ async def competition(url, sample, diagnosis):
             await db.rollback()
         await check(0, "A", 1)
         async with access.session() as db:
-            assert not (await db.get(Task, ids["C"])).storyboard_interaction
+            assert not (await db.get(Task, ids["C"])).execution_state
         results = await asyncio.gather(send("C"), send("D"), return_exceptions=True)
         success, = [name for name, status in zip("CD", results) if status is None]
         failed, = [status for status in results if status is not None]

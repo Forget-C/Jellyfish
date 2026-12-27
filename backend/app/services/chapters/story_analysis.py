@@ -2,10 +2,12 @@
 import json
 import re
 from collections import Counter
+from copy import deepcopy
 
 from langchain_core.tools import tool
 from pydantic import BaseModel, ConfigDict, Field
 
+from app import agent_execution as ae
 from app.core.contracts.source_analysis import AnalysisResult, ContextFeature, LocatedEvent, StateEvidence
 from app.core.story_relations import Endpoint, relations as relation_catalog
 from app.models.task import Task
@@ -13,8 +15,8 @@ from app.services.chapters.candidate_json import parse_candidate
 from app.services.chapters.analysis_scope import covered
 from app.services.chapters.event_causes import check_causes, locate_causes
 from app.services.chapters.identity_reading import can_recheck, reading_agent
-from app.services.chapters.independent_relations import read_relations, review_ownership, same_relation_evidence
-from app.services.chapters.ownership_evidence import review_missing_transfer_participant, restore_owner, supplement_review
+from app.services.chapters.independent_relations import EndpointMismatch, read_relations, review_ownership, same_relation_evidence
+from app.services.chapters.ownership_evidence import ownership_gaps, review_missing_transfer_participant, restore_owner, supplement_review
 from app.services.chapters.reference_reading import previous_references, reading_identities
 from app.services.chapters.fact_coverage import fact_stage, source_units
 from app.services.chapters.fact_references import (
@@ -335,6 +337,10 @@ def _check_time_links(events):
                 raise ValueError('时间参照须指向另一件可辨事件')
 
 
+class _FactsReady(Exception):
+    """候选已核验，结束当前收集阶段，后续仍须检查独立复核。"""
+
+
 def read_facts(llm, inputs):
     """与上游共用查证工具、预算和停止规则，不启动身份重读。"""
     inputs.identities = reading_identities(inputs)
@@ -349,10 +355,15 @@ def read_facts(llm, inputs):
     try:
         reply = ask(payload)
         result = batches.submit(reply)
+        if feedback := batches.unseen_gaps(llm.budget):
+            result = batches.submit(ask(dict(payload, **feedback)))
+    except _FactsReady:
+        result = batches.result
     except DirectingOutputError as error:
         if isinstance(error, BudgetExceeded) or not batches.result:
             raise
         return batches.partial(str(error))
+    batches.preflight(result, llm.budget)
     risks = [row for row in result.relations if row['code'] == 'owns' and not row.get('review_reason')]
     if risks:
         llm.budget.verified_batch = (0, result)
@@ -371,6 +382,7 @@ def read_facts(llm, inputs):
                 extra = reread(dict(evidence, review_gap='补查交接经手者'))
                 review = supplement_review(partial, extra)
         result = restore_owner(batches, review)
+        batches.preflight(result, llm.budget)
     return result
 
 
@@ -409,13 +421,20 @@ def _returned_needs(inputs, batch):
                 yield (anchor.start, anchor.excerpt, code, item), f'核对退回的{catalog[code].forward}关系'
 
 
+class FactStructureError(DirectingOutputError):
+    """候选尚不能按剧情事实格式读取。"""
+
+
 class FactBatches:
     """每次按同一份原文重新核对累计候选。未完成的批次不得改写此前进度。"""
-    correcting = False
+    correcting = None
 
     def __init__(self, inputs):
         self.inputs = inputs
         self.body = {}
+        self.first_gap = {}
+        self.watch = ae.Exploration()
+        self.endpoint = None
         self.returned = {}
         self.result = None
         self.rejected = None
@@ -428,24 +447,178 @@ class FactBatches:
             response = llm.budget.current_response
             if not response.get('facts_metered'):
                 response['facts_metered'] = True
-                llm.tool()
+                llm.tool(value="candidate")
+            previous = self.body
             try:
                 result = self.submit(body)
             except DirectingOutputError as error:
+                # 重放工具时按原顺序重建诊断，重复退回同一问题沿用原轮次。
+                kind = 'structure' if isinstance(error, FactStructureError) else 'semantic'
+                self.correcting = kind if self.rejected != str(error) else None
                 self.rejected = str(error)
+                if isinstance(error, EndpointMismatch):
+                    problem = ae.Problem('剧情事实', json.dumps(error.relation), str(error.span), '关系端点',
+                                         llm.budget.source_basis or 'current', frozenset({'参与者'}))
+                    self.endpoint = error.span, problem
+                    judgment = ae.Judgment(str(error.positions), '关系端点不匹配', '改正端点')
+                    query = ae.Query(problem, (ae.Finding(problem, 'diagnosis'),))
+                    # 首次重复仍可查证原句，第二次重复或回到被否定的组合即停。
+                    self.watch = self.watch.observe('改正端点', (query,), judgments={problem: judgment},
+                                                    alternatives=frozenset({problem}))
                 return dict(issue=self.rejected)
+            if previous and previous == self.body:
+                focus = next((p for p in self._problems(llm.budget).values() if p not in self.watch.stopped), None)
+                if focus:
+                    self.watch = self.watch.observe('补交事实', (ae.Query(focus),))
+            self.correcting = self.endpoint = None
             llm.budget.verified_batch = (0, result)
-            return result.stages[0]
+            self.preflight(result, llm.budget)
+            stage = result.stages[0]
+            # 重放须还原当时的预算和动作，避免以当前余额改变下一笔已存请求的输入。
+            for key in ('coverage_gaps', 'ownership_gaps'):
+                if gaps := stage.get(key):
+                    stage[key] = json.loads(response.setdefault(key, json.dumps(gaps, ensure_ascii=False)))
+                    for gap in stage[key]:
+                        anchor = (gap['start'], gap['item']) if key == 'ownership_gaps' else gap['start']
+                        self.first_gap[anchor] = gap['first_request']
+            return stage
         return submit_facts
+
+    def unseen_gaps(self, budget):
+        """直接交稿或改端后，首次可处理的覆盖缺口仍须送达。工具已反馈的方向不重复催交。"""
+        self.endpoint = None
+        previous = set(self.first_gap)
+        self.preflight(self.result, budget)
+        stage = self.result.stages[0]
+        response = budget.current_response
+        if any(gap['actions'] and gap['start'] not in previous for gap in stage.get('coverage_gaps', ())):
+            response.setdefault('collection_feedback', {key: stage.get(key, [])
+                                                        for key in ('coverage_gaps', 'ownership_gaps')})
+        # 接管时使用原回包固定的合法动作和当时余额，避免重算改变已发请求。
+        if feedback := response.get('collection_feedback'):
+            budget.verified_batch = (0, self.result)
+            for gap in feedback['coverage_gaps']:
+                self.first_gap[gap['start']] = gap['first_request']
+            for gap in feedback['ownership_gaps']:
+                self.first_gap[gap['start'], gap['item']] = gap['first_request']
+            return feedback
+        return None
+
+    def preflight(self, result, budget):
+        """按已有误认疑问记录复核方向，并在隔离副本演算逐句覆盖。"""
+        ownership_gaps(result, budget, self.first_gap)
+        stage = result.stages[0]
+        missing = [q for q in stage['questions'] if q['need'] == '核实有无新增']
+        if not missing or not self.inputs.authorized:
+            return
+        snapshot = self.inputs.model_dump(mode='json')
+        preview = result.model_dump(mode='json')
+        merge_facts(deepcopy(self.inputs.prior), preview, snapshot.get('decisions', []), snapshot=snapshot)
+        coverage = preview['coverage']
+        view = budget.report()
+        remaining = {key: view[key]['remaining'] for key in ('task', 'operation')}
+        reserve = int(bool(stage['pending_review']))
+        available = can_recheck(view, []) and all(
+            row['requests'] > reserve and all(row[key] > 0 for key in ('input', 'output', 'seconds'))
+            for row in remaining.values())
+        gaps = []
+        for question in missing:
+            start = question['start']
+            end = start + len(question['excerpt'])
+            if not covered(dict(start=start, end=end), coverage['scope']):
+                continue
+            first = self.first_gap.setdefault(start, view['task']['used']['requests'])
+            problem = self._problem(budget, start, end, question['need'])
+            stalled = problem in self.watch.stopped
+            gaps.append(dict(question, span=[start, end], first_request=first,
+                             checked=coverage['body']['checked'], scope=coverage['scope'],
+                             dependencies=['剧情正文'], reserved_reviews=reserve,
+                             stalled=stalled, remaining=remaining,
+                             actions=['submit_facts', 'no_additions'] if available and not stalled else []))
+        if gaps:
+            stage['coverage_gaps'] = gaps
+
+    @staticmethod
+    def _problem(budget, start, end, need):
+        return ae.Problem('剧情事实', need, f'{start}:{end}', '查证',
+                          budget.source_basis or 'current', frozenset({'剧情正文'}))
+
+    def _problems(self, budget):
+        """独立复核不受前置收集的空查影响。"""
+        if self.endpoint:
+            span, problem = self.endpoint
+            return {(*span, '关系端点'): problem}
+        questions = self.result.stages[0]['questions'] if self.result else []
+        spans = [(q['start'], q['start'] + len(q['excerpt']), q['need'])
+                 for q in questions if q['need'] != '核实真实归属']
+        if not spans:
+            spans = [(0, len(self.inputs.raw_text), '提交剧情事实')]
+        return {span: self._problem(budget, *span) for span in spans}
+
+    def _observe_searches(self, budget):
+        """从本轮已保存回执重建进展，接管重放同样的轮次。未指明的问题只归首个待查位置。"""
+        rows = (budget.current_response or {}).get('searches', [])
+        problems = self._problems(budget)
+        focus = next((p for p in problems.values() if p not in self.watch.stopped), None)
+        checks = []
+        for row in rows:
+            if 'result' not in row:
+                continue
+            hits = json.loads(row['result']).get('matches', [])
+            found = [ae.Query(problem, (ae.Finding(problem, 'obtained', f"{hit['start']}:{hit['end']}"),))
+                     for hit in hits for (a, b, _), problem in problems.items()
+                     if a <= hit['start'] < hit['end'] <= b and not row['args'][1]]
+            checks.extend(found or ([ae.Query(focus)] if focus else []))
+        if checks:
+            self.watch = self.watch.observe('剧情事实', tuple(checks))
+            for finding in self.watch.progress.gains:
+                if finding.problem in self.watch.stopped:
+                    view = budget.report()
+                    self.watch = self.watch.reassess(finding, authorized=True, terminal=False,
+                                                     within_limits=can_recheck(view, []))
+        return all(p in self.watch.stopped for p in problems.values())
+
+    def plan_collection(self, budget):
+        """重放沿用原分流。每次候选或查证后，先保护已知必要的物主复核。"""
+        stalled = self._observe_searches(budget)
+        if self.endpoint and (reason := self.watch.stopped.get(self.endpoint[1])):
+            raise DirectingOutputError('判断往返' if reason == 'judgment_cycle' else '无进展')
+        if not self.result:
+            if stalled:
+                raise DirectingOutputError('提交剧情事实前补查无进展')
+            return False
+        if stalled:
+            self.result.correction_stop = '无进展'
+        response = budget.current_response
+        if response.get('collection_done'):
+            raise _FactsReady
+        stage = self.result.stages[0]
+        reserve = bool(stage['pending_review'])
+        if not budget.recovering:
+            view = budget.report()
+            # 仅剩已交给独立复核的疑问时，收集者没有新的可执行方向。
+            reviewing = {(gap['start'], gap['excerpt'], gap['need']) for gap in stage.get('ownership_gaps', ())
+                         if 'ownership_review' in gap['actions']}
+            review_only = reserve and all((q['start'], q['excerpt'], q['need']) in reviewing
+                                          for q in stage['questions'])
+            if (stalled or stage['complete'] or review_only
+                    or any(view[scope]['remaining']['requests'] <= int(reserve) for scope in ('task', 'operation'))):
+                # 首判的查证材料不能泄入盲审。保留出处及未送达状态，不计为复核输入。
+                for receipt in budget.usage.get('delivery', ()):
+                    if receipt['received'] is None:
+                        receipt['retained_only'] = True
+                response['collection_done'] = True
+                raise _FactsReady
+        return reserve
 
     def submit(self, reply):
         """只在完整校验通过后替换进度。"""
         try:
             batch = parse_candidate(reply)
         except ValueError as error:
-            raise DirectingOutputError('剧情事实无法解析') from error
+            raise FactStructureError('剧情事实无法解析') from error
         if not isinstance(batch, dict) or any(not isinstance(rows, list) for rows in batch.values()):
-            raise DirectingOutputError('剧情事实须按类别提交列表')
+            raise FactStructureError('剧情事实须按类别提交列表')
         if self.rejected and not any(batch.values()):
             raise DirectingOutputError(self.rejected)
         combined = {key: list(rows) for key, rows in self.body.items()}
@@ -491,6 +664,10 @@ class FactBatches:
         """末批失败时只接纳与完整原句一致且无其他依赖的现场动作。"""
         result = self.result.model_copy(deep=True)
         stage = result.stages[0]
+        if self.endpoint:
+            span, problem = self.endpoint
+            stage['endpoint_regression'] = dict(span=list(span), issue=self.rejected,
+                                                attempts=[j.candidate for j in self.watch.history[problem]])
         stage.update(complete=False, deferred_events=[], deferred_relations=len(result.relations),
                      deferred_reason='末批未通过，仍需核对依赖和反证',
                      verified=self.result.model_dump(mode='json', include={'events', 'relations', 'fact_waits'}))
@@ -560,9 +737,12 @@ def _verify(inputs, body):
             else:
                 waits.append(dict(row, status='待核对', reason='所指已明确，仍需独立关系依据'))
         deferred = check_causes(events, inputs.prior.get('events', []))
-        stage = fact_stage(inputs, units, events, relations, waits, empty)
+        from .review_coverage import reading_progress, retained_units
+        retained = retained_units(inputs, units)
+        stage = fact_stage(inputs, units, events, relations, waits, empty, retained=retained)
+        if retained:
+            stage['retained_units'] = retained
         if body.get('readings'):
-            from .review_coverage import reading_progress
             stage['readings'] = reading_progress(units, body['readings'], empty)
         # 记录本批候选规模及结构核验范围。实际新增由交付时的合并结果决定。
         submitted = body.get('events', [])

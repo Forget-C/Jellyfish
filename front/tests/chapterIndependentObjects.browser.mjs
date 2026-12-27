@@ -25,7 +25,7 @@ const identities = [
 const questions = [{ unit: 12, excerpt: '他', reason: '缺少辨识依据' }]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-independent-', port: 15111, apiPort: 18111,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities, questions }) },
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities, questions }) },
 })
 try {
   const page = await device()

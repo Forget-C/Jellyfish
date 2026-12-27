@@ -14,7 +14,6 @@ from app.core.permissions import PermissionUnavailable
 from app.models.llm import ModelCategoryKey
 from app.models.task import Task
 from app.services.chapters.source_execution import chapter_entry
-from app.services.chapters.editor_usage import active_editor_usage
 from app.services.directing.errors import AnalysisBasisChanged
 from app.services.llm.execution_ledger import output_limit
 from app.services.llm.task_execution import resolve_task_model_execution, without_model_credentials
@@ -109,25 +108,25 @@ async def _verify_current(worker, task, recording_result):
                 raise TimeoutError
             if _task_basis(current) != _task_basis(task):
                 raise DispatchDenied("task_basis_changed", "原任务依据已变化，请核实后重新提交")
-            if task.target_type == "script_simplification" or chapter_entry(task):
-                from app.services.studio.project_access import require_chapter
-                chapter = await require_chapter(db, task.target_id, "execute")
-                if chapter.project_id != task.project_id:
-                    raise DispatchDenied()
             if task.kind == 'shooting_direction':
                 from app.services.chapters.plan_direction import verify_direction
                 await verify_direction(db, task.project_id, task.target_id, task.input_snapshot['task_public_metadata'],
                                        recording_result=recording_result)
-            if task.input_snapshot.get('chapter_batch'):
-                if (current.storyboard_interaction or {}).get('batch_pause'):
+            if task.target_type == "chapter_draft_analysis" and chapter_entry(task):
+                from app.services.chapters.source_execution import verify_draft_access
+                if (current.execution_state or {}).get('batch_pause'):
                     raise DispatchDenied('batch_paused', '已按要求暂停核对')
-                from app.services.chapters.batch_basis import require_batch_basis
                 try:
-                    await require_batch_basis(db, current)
+                    await verify_draft_access(db, current)
                 except HTTPException as exc:
                     if exc.status_code == 409:
                         raise DispatchDenied('task_basis_changed', exc.detail) from exc
                     raise
+            elif task.target_type == "script_simplification" or chapter_entry(task):
+                from app.services.studio.project_access import require_chapter
+                chapter = await require_chapter(db, task.target_id, "execute")
+                if chapter.project_id != task.project_id:
+                    raise DispatchDenied()
         return access
     except (InvalidMembership, MissingIdentity, UnknownUser, HTTPException) as error:
         raise DispatchDenied() from error
@@ -175,7 +174,6 @@ async def settle_model(access, task_id, ref, response, *, assess=None):
 def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, validate=None):
     """同步 Agent 使用自己的事件循环，所有数据库操作仍在 Worker 的循环执行。"""
 
-    editor = active_editor_usage.get()
     retry = {}
 
     async def check(body):
@@ -216,6 +214,9 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                             await settle_model(access, task.id, ref, "sent")
                         raise DispatchDenied("response_not_saved", "模型回执未可靠保存，已暂停重复发送") from error
 
+                    # 单答复编辑保留供应商的 HTTP 错误和检查器的截断诊断。
+                    if validate is None and (response == "failed" or (task.kind == "script_consistency" and reason == "length")):
+                        return
                     if (body.get("response_format") and not retry
                             and task.input_snapshot["execution_policy"]["requests"] > 1):
                         if reason == "unavailable" and isinstance(response, str):
@@ -257,9 +258,6 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
         except (DispatchDenied, TimeoutError):
             if budget and not budget.source_call:
                 await budget.unsent()
-            if editor and not reserve:
-                editor.stage.requests -= 1
-                editor.stage.unavailable -= 1
             raise
 
     return on_dispatch_loop(verify)

@@ -20,6 +20,7 @@ from app.services.chapters.identity_clues import IdentityClues, previous_rows
 from app.services.chapters.identity_groups import connected_groups, resolve_groups
 from app.services.chapters.source_agent import SearchArgs
 from app.services.chapters.source_evidence import Evidence, Exploration
+from app.services.chapters.source_lookup import check_segment_lookup
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
@@ -315,6 +316,8 @@ def batch_prompt(system):
     """分段只开放原文工具，估算与实发都不携带本轮不可用的项目查证说明。"""
     before, _, rest = system.content.partition('## 项目查证')
     _, output, after = rest.partition('## 身份输出')
+    # 全章分组协议只在候选齐备后发送，避免挤占本段原文窗口。
+    after = ''.join(line for line in after.splitlines(keepends=True) if not line.startswith('收到 candidates'))
     return SystemMessage(content=before + output + after) if output else system
 
 
@@ -326,7 +329,7 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
     if not spans:
         raise DirectingOutputError("没有可供身份阅读的单元")
     if inputs.batch_questions and (saved := (budget.analysis or {}).get('batch_correction')):
-        return reconsider(budget, ask, inputs, spans, Roster.model_validate(saved['roster']), saved)
+        return reconsider(budget, ask, inputs, spans, payload, Roster.model_validate(saved['roster']), saved)
     cursor = 0
     # 仅同依据重试或接管能取得已验证清单，仍需通过首尾核对后才能采用。
     if saved := (budget.analysis or {}).get('identity_batch'):
@@ -357,7 +360,7 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
             return stop
 
         if cursor == 0 and fitting_end(schemas) == len(units):
-            return reconsider(budget, ask, inputs, spans, Roster.model_validate_json(ask(dict(payload, units=units))))
+            return reconsider(budget, ask, inputs, spans, payload, Roster.model_validate_json(ask(dict(payload, units=units))))
         # 分段初判只查原文，待全章候选齐备后再开放项目查证。
         stop = fitting_end(schemas[:1])
         if stop == cursor or (not budget.recovering and remaining['requests'] < 2):
@@ -414,6 +417,13 @@ def read_batches(budget, system, schemas, ask, inputs, spans, units, payload):
     chosen = []
     for group in review.groups:
         members = [candidates[i - 1] for i in group.members]
+        # 同名或共享称谓只能提出候选，统一须走逐对依据校验。
+        names = set()
+        for row in members:
+            terms = {row.name, *(alias.excerpt for alias in row.aliases)}
+            if names & terms:
+                raise DirectingOutputError(f'跨段同名缺少逐对依据，请核对候选 {group.members}')
+            names.update(terms)
         evidence = [cite for row in members for cite in row.evidence]
         evidence.extend(Citation(unit=row.unit, excerpt=row.excerpt, reason=row.reason)
                         for row in members if row is not candidates[group.primary - 1])
@@ -540,7 +550,7 @@ def rounds_used(budget):
 def can_recheck(view, issues):
     """指定摘要查证需要一次选择工具和一次接收证据后修正。"""
     inquiry = any(q.get('summary_index') for q in issues)
-    needs = dict(requests=2 if inquiry else 1, tools=int(inquiry), corrections=1)
+    needs = dict(requests=2 if inquiry else 1, tools=int(inquiry), corrections=int(bool(issues)))
     return all(view[scope]['remaining'][key] >= amount for scope in ('task', 'operation')
                for key, amount in needs.items())
 
@@ -562,7 +572,7 @@ class StaleClue(ValueError):
     """本轮查证依据在服务端返回前已变化。"""
 
 
-def reconsider(budget, ask, inputs, spans, roster, saved=None):
+def reconsider(budget, ask, inputs, spans, payload, roster, saved=None):
     """按初判序号集中处理未决归属，每轮可在同一 Agent 调用中使用工具。"""
     reading = verify_roster(inputs, spans, roster)
     _, issues = split_issues(inputs, spans, roster, reading, locate_issues(inputs, spans, roster))
@@ -593,7 +603,9 @@ def reconsider(budget, ask, inputs, spans, roster, saved=None):
                                    issues=issues, held=held, history=history))
             if not budget.recovering:
                 budget.responses.clear()
-        data = dict(correction=issues, identities=[r.model_dump(exclude_defaults=True) for r in roster.identities],
+        # 每轮独立对话，沿用初判已授权的人工依据，候选序号仍以本次初判为准。
+        data = dict(payload, manual_identities=payload['identities'], correction=issues,
+                    identities=[r.model_dump(exclude_defaults=True) for r in roster.identities],
                     comparisons=[r.model_dump(exclude_defaults=True) for r in roster.comparisons])
         try:
             reply = ask(data)
@@ -625,11 +637,7 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
     @tool(args_schema=SearchArgs)
     def search_source(query: str = '', reference: str = '', offset: int = 0) -> dict:
         """按 query 查授权原文或按 reference 回读。"""
-        if llm.budget.source_agent:
-            result = llm.search(evidence, query, reference, offset)
-        else:
-            llm.tool()
-            result = evidence.query(query, reference, offset)
+        result = llm.search(evidence, query, reference, offset)
         if method == 'chapter-outline' and (matches := result.get('matches')):
             # 仅命中本章原句时附上有效的全章解释与本处解释。
             notes = [note for note in inputs.explanations if note.get('start') is None or any(
@@ -655,6 +663,7 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
         dependencies.checks = checks
     active = schemas
     correcting = False
+    required = 0
 
     @wrap_model_call
     def decide(request, _handler):
@@ -673,9 +682,20 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
                 if watch.observe([(method,)], 'search_source', results[0]):
                     raise DirectingOutputError('补查无进展，请核对原文依据后再继续')
         prompt = batch_prompt(system) if clues and len(active) == 1 else system
-        response = llm.invoke([prompt, *request.messages], tools=active, evidence=evidence if watch else None,
-                              semantic=bool(submissions and submissions.correcting)
-                              or (ownership_review and len(request.messages) == 1)
+        if method == 'story-facts':
+            protect = submissions.plan_collection(llm.budget) if submissions else False
+            if not llm.budget.recovering:
+                kind = 'review' if ownership_review else 'target' if len(request.messages) > 1 else 'independent'
+                llm.plan_facts(request.messages[-1], kind, protect)
+        correction = submissions and submissions.correcting
+        if submissions and method == 'story-facts':
+            # 同一诊断只在第一次处理时计量，补查送达后仍属本轮。
+            submissions.correcting = None
+        # 剧情事实收集和独立复核都按实发内容核对新增原文，重定位不能算首次送达。
+        response = llm.invoke([prompt, *request.messages], tools=active,
+                              evidence=evidence if watch or method == 'story-facts' else None,
+                              structure=correction == 'structure',
+                              semantic=correction in (True, 'semantic')
                               or (method == 'script-batch' and correcting and len(request.messages) == 1),
                               identity_round=method != 'script-batch' and correcting and len(request.messages) == 1)
         if len(response.tool_calls) > 1 and any(c['name'] in ('submit_references', 'submit_facts') for c in response.tool_calls):
@@ -684,6 +704,8 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
         if (response.response_metadata.get('finish_reason', expected) != expected or response.invalid_tool_calls
                 or any(call['name'] not in {item['function']['name'] for item in active} for call in response.tool_calls)):
             raise DirectingOutputError('原文分析输出截断或工具调用无效')
+        if clues and response.tool_calls and (len(active) == 1 or (llm.budget.analysis or {}).get('identity_batch')):
+            check_segment_lookup(llm.budget, required)
         if watch and response.tool_calls and not llm.budget.recovering:
             # 只读补查不能直接交付。余量不足以接收结果时，避免扣减无用工具。
             budget = llm.budget.report()
@@ -695,7 +717,10 @@ def reading_agent(llm, inputs, method, clues=None, submissions=None, *, ownershi
     agent = build_chat_agent(llm.model, tools=tools, middleware=[decide], system_prompt=system.content)
 
     def ask(data):
-        nonlocal active, correcting
+        nonlocal active, correcting, required
+        required = 0
+        if data.get("batch") and clues:
+            required = 1 + int(data['units'][-1]['unit'] < len(llm.budget.source_spans))
         correcting = "correction" in data or (method == 'script-batch' and 'feedback' in data)
         active = schemas[:1] if data.get("batch") else schemas
         before = len(clues.checks) if clues else 0

@@ -68,6 +68,7 @@ export type ScriptConsistencyCheckResult = {
     /**
      * 是否发现问题
      */
+    checked_lines?: number[] | null;
     has_issues: boolean;
     review_version?: string | null;
     policy_version?: number | null;
@@ -79,3 +80,15 @@ export type ScriptConsistencyCheckResult = {
      */
     summary?: (string | null);
 };
+
+
+/** 旧报告没有覆盖依据。重开时按当前稿逐行复核，避免异稿显示已核清。 */
+export function clearedSource(result: ScriptConsistencyCheckResult, raw: string) {
+  const lines = result.checked_lines
+  if (result.has_issues !== false || !Array.isArray(result.issues) || result.issues.length
+    || !Array.isArray(lines) || !lines.length) return false
+  const remaining = new Set(lines)
+  if (remaining.size !== lines.length) return false
+  return raw.split('\n').every((line, index) => !line.trim() || remaining.delete(index + 1))
+    && remaining.size === 0
+}

@@ -10,7 +10,7 @@ const references = [1, 2].map(occurrence => ({
 }))
 const { api, studio, origin, output, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-basis-', port: 16753, apiPort: 17753,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {

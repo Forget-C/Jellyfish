@@ -100,15 +100,20 @@ def test_confirm_change_for_verified_progress():
         failed = execute(client, worker, submit(client))
         assert failed['result']['unprocessed'] == [[len(first) + 2, len(first) + 2 + len(last)]], failed
         client.patch(MODEL, json=dict(name='replacement')).raise_for_status()
-        request = dict(request_id=str(uuid4()))
+        request = dict(request_id=str(uuid4()), followup=dict(intent='retry', task_id=failed['task_id']))
         path = CHAPTER + '/analysis/tasks'
+        blocked = client.post(path, json=request)
+        assert blocked.status_code == 409 and len(receipts) == 2, blocked.text
+        request['followup']['intent'] = 'revise'
         blocked = client.post(path, json=request)
         assert blocked.status_code == 409 and len(receipts) == 2, blocked.text
         token = blocked.json()['data']['target']['confirmation']
         accepted = client.post(path, json=request, headers={'X-Storyboard-Model': token}).raise_for_status()
         result = execute(client, worker, accepted)
-        assert result['status'] == 'succeeded', result
-        assert [r['request']['model'] for r in receipts] == ['gpt-4o'] * 2 + ['replacement'] * 2
+        print(result['task_id'], result['error'], len(receipts))
+        assert [r['request']['model'] for r in receipts] == ['gpt-4o'] * 2 + ['replacement']
+        assert result['status'] == 'failed' and result['result']['review_pending']
+        assert result['result']['budget']['operation']['used']['requests'] == 3
         assert json.loads(receipts[2]['request']['messages'][-1]['content'])['raw_text'] == last
 
 

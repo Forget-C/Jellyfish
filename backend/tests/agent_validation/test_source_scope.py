@@ -130,7 +130,7 @@ def test_foreign_candidate_reference_does_not_charge():
 
 
 def test_duplicate_submission_returns_same_receipt():
-    submission = call("submit_events", request="original", body=candidate())
+    submission = call("submit_events", request="original", body=candidate(), final=False)
     rounds = [(submission, "tool_calls"), (submission, "tool_calls")]
     with analyze(inputs(True), {"done": True}, merge_owner=True, rounds=rounds, expected_tools=1,
                  final_reply=lambda _: json.dumps({"done": True}), verify_scope=True) as run:
@@ -164,14 +164,17 @@ def test_obtained_without_followup(limits):
         assert record["origin"] == "agent" and record["received"] is None
 
 
-def test_compact_search_keeps_literal_evidence():
+@pytest.mark.parametrize("interrupt", [None, "call-2"])
+def test_compact_search_keeps_literal_evidence(interrupt):
     basis = inputs(True)
     basis.raw_text += "灯亮。" * 20
     search = call("search_source", query="灯亮")
-    with analyze(basis, {}, merge_owner=True, limits={"task": {"input": 49200}},
+    with analyze(basis, {}, merge_owner=True, limits={"task": {"input": 49200}}, interrupt=interrupt,
                  rounds=[(search, "tool_calls")], final_reply=lambda _: "{}") as run:
         result = json.loads(run.requests[1]["messages"][-1]["content"])
         assert len(result["matches"]) == 20
+        assert len({row["reference"] for row in result["matches"]}) == 20
+        assert all(basis.raw_text[row["start"]:row["end"]] == row["excerpt"] for row in result["matches"])
         assert all(row["excerpt"] == "灯亮" and "context" not in row for row in result["matches"])
         report = run.result["result"]["budget"]
         record, = report["delivery"]

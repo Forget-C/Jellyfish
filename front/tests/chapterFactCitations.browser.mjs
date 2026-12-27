@@ -21,7 +21,7 @@ const events = [raw.indexOf(action), raw.lastIndexOf(action)].map((index, identi
 }))
 const { api, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-citations-', port: 15307, apiPort: 18377,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
+  env: { CANVAS_BROWSER_FACTS: JSON.stringify({ events }),
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: [{ excerpt: raw, category: '剧情正文' }] }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }), CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })

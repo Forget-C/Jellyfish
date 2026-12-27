@@ -22,16 +22,15 @@ def test_resource_gap():
 
 @pytest.mark.parametrize('mode', ['deliver', 'repeat', 'empty', 'partial', 'all'])
 def test_evidence_then_extend(mode):
-    env = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': '{"operation":{"requests":1}}'}
+    env = {'tighten': '{"operation":{"requests":1}}'}
     if mode in ('partial', 'all'):
-        env['JELLYFISH_SOURCE_LIMITS'] = '{"task":{"requests":1,"output":256},"operation":{"requests":1}}'
+        env['tighten'] = '{"task":{"requests":1,"output":256},"operation":{"requests":1}}'
     rounds = [([call('first', query='工程师')], 'tool_calls'), (json.dumps(candidate(), ensure_ascii=False), 'stop')]
     if mode == 'repeat':
         rounds[1] = ([call('again', query='工程师')], 'tool_calls')
     if mode == 'empty':
         rounds[0] = ([call('empty', query='不存在')], 'tool_calls')
-    with workload(iter(rounds), worker_env=env, provider_handler=provider,
-                  variant='C', candidate_requests=3) as (client, database, receipts, launch):
+    with workload(iter(rounds), worker_env=env, provider_handler=provider) as (client, database, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -111,17 +110,18 @@ def test_repair_after_evidence(mode):
     from app.core.contracts.source_analysis import LocatedEvent
     from .test_handover import assert_handover
     from .test_full_path import submit, expand, verified_edit
-    from .test_owner_correction import repair, finish, missing_owner_ref
+    from .test_owner_correction import repair, missing_owner_ref
 
     ordinary = mode == "ordinary"
     rounds = [([call('first', query='工程师', offset=40)], 'tool_calls'), (submit, 'tool_calls'),
-              (expand, 'tool_calls'), (verified_edit, 'tool_calls'), (finish, 'stop')]
-    env = {'JELLYFISH_SOURCE_AGENT': '1'}
+              (expand, 'tool_calls'), (verified_edit, 'tool_calls')]
+    env = {}
+    if mode == 'partial':
+        env['tighten'] = '{"task":{"tools":3}}'
     if ordinary:
-        env['JELLYFISH_SOURCE_LIMITS'] = '{"task":{"tools":2,"corrections":0}}'
-        rounds = rounds[:2] + [(repair, 'tool_calls'), (finish, 'stop')]
-    with workload(iter(rounds), worker_env=env, provider_handler=provider,
-                  variant='C', candidate_requests=3) as (client, _, receipts, launch):
+        env['tighten'] = '{"task":{"requests":2,"tools":2,"corrections":0}}'
+        rounds = rounds[:2] + [(repair, 'tool_calls')]
+    with workload(iter(rounds), worker_env=env, provider_handler=provider) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -199,12 +199,15 @@ def test_repair_after_evidence(mode):
                                              for k in ('requests', 'tools', 'corrections')]
             decision = dict(task_id=key, question_id=pending['id'], action='extend', increments=pending['increments'])
         else:
-            assert pending['increments'] == [dict(scope='task', resource='requests', amount=2)]
+            grants = [dict(scope='task', resource='requests', amount=1)]
+            if mode == 'partial':
+                grants.append(dict(scope='task', resource='tools', amount=1))
+            assert pending['increments'] == grants
             assert pending['unresolved'] == [[8, 22]] and len(receipts) == 3
             assert pending['verified_count'] > 0
             assert '修正关系' in pending['purpose'] and '可拒绝' in pending['question']
-            assert pending['expected']['requests'] == 2 and pending['expected']['tools'] == 1
-            decision = dict(task_id=key, question_id=pending['id'], action='extend', amount=2)
+            assert pending['expected']['requests'] == 1 and pending['expected']['tools'] == 1
+            decision = dict(task_id=key, question_id=pending['id'], action='extend', amount=1)
             worker.terminate()
             worker.wait(timeout=10)
             worker = launch()
@@ -227,7 +230,7 @@ def test_repair_after_evidence(mode):
 
             receipt = resolve()
             assert resolve() == receipt
-            late = dict(decision, action='extend', amount=2)
+            late = dict(decision, action='extend', amount=1)
             assert respond(late).status_code == 409
             retry = dict(request, request_id=str(uuid4()), followup=dict(task_id=key, intent='retry'))
             assert client.post(endpoint, json=retry).status_code == 409
@@ -258,14 +261,14 @@ def test_repair_after_evidence(mode):
         if mode == 'partial':
             respond(dict(decision, amount=1)).raise_for_status()
             partial = get(path + '/result')['result']
-            assert partial['pending']['increments'] == [dict(scope='task', resource='requests', amount=1)]
+            assert partial['pending']['increments'] == grants[1:]
             assert partial['budget']['task']['remaining']['requests'] == 1 and len(receipts) == 3
             decision.update(question_id=partial['pending']['id'], amount=1)
         accepted = respond(decision).raise_for_status().json()['data']
         assert accepted['task_id'] == key
         wait_for(worker, lambda: get(path + '/status')['stage'] in ('awaiting_source_answer', 'finished'))
         result = get(path + '/result')['result']
-        assert len(receipts) == (4 if ordinary else 5), result['budget']['stop_reason']
+        assert len(receipts) == (3 if ordinary else 4), result['budget']['stop_reason']
         assert result['events'] == get(CHAPTER)['understanding']['events']
         assert result['budget']['task']['used']['corrections'] == 1
         if not ordinary:
@@ -274,15 +277,15 @@ def test_repair_after_evidence(mode):
             assert original and missing_owner_ref(dict(messages=resumed[:-2])) == original
             history = get(CHAPTER + '/history')
             assert respond(decision).raise_for_status().json()['data'] == accepted
-            assert get(CHAPTER + '/history') == history and len(receipts) == 5
+            assert get(CHAPTER + '/history') == history and len(receipts) == 4
             assert result['applied'] and result['goal']['complete']
             assert result['goal']['adopted_events'] == [[0, 8], [8, 22], [22, 34], [34, 46]]
             assert_handover(basis, [LocatedEvent.model_validate(e) for e in result['events']])
             task = result['budget']['task']
-            assert task['limits']['requests'] == 5 and task['remaining']['requests'] == 0
+            assert task['limits']['requests'] == 4 and task['remaining']['requests'] == 0
             for scope in ('task', 'operation'):
                 used = result['budget'][scope]['used']
-                assert (used['requests'], used['tools'], used['corrections']) == (5, 4, 1)
+                assert (used['requests'], used['tools'], used['corrections']) == (4, 4, 1)
 
 
 def test_extension_constraints():
@@ -293,3 +296,18 @@ def test_extension_constraints():
         dict(scope='task', resource=key, amount=1) for key in ('tools', 'seconds', 'corrections')]
     for constraint in ('permission', 'cost', 'identity_corrections'):
         assert not extension_plan(report, dict(need, **{constraint: 1}))
+
+
+def test_operation_hard_limit_cannot_be_extended():
+    from app.services.directing.task_budget import remaining_gaps
+    from app.services.execution_limits import OPERATION_LIMITS
+
+    need = dict(requests=2, input=100, output=100)
+    operation = dict(remaining=dict(need, requests=1), reserved={}, limits=OPERATION_LIMITS.copy(),
+                     settled=dict(requests=143))
+    report = dict(task=dict(remaining=need, reserved={}), operation=operation, max_input=200, max_output=200)
+    assert not extension_plan(report, need)
+    grant = dict(scope='operation', resource='requests', amount=1)
+    with pytest.raises(ValueError):
+        remaining_gaps(dict(item=dict(increments=[grant]), increments=[grant]), report)
+    assert operation['limits']['requests'] == 144

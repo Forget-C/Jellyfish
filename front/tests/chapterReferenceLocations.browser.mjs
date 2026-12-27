@@ -5,7 +5,7 @@ import { createChapter, analyzeChapter } from './chapter-entry.mjs'
 import { raw, lines, classifications, identities, mentions, references, events } from './chapter-reference-manuscript.mjs'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-mixed-', port: 31606, apiPort: 32606,
-  env: { CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
+  env: { CANVAS_TEST_EMPTY_PROJECT: '1', CANVAS_BROWSER_EXPECT_SOURCE: raw,
     CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities, comparisons: [{ unit: 13, left: 1, right: 2, excerpt: '东侧黑衣林渡和西侧白衣林舟都在场', basis: '明确不同', reason: '同时分处东西' }] }),
     CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions), CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events }) },

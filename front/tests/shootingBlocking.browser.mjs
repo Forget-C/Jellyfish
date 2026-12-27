@@ -6,7 +6,7 @@ const coordinate = process.argv.includes('--coordinate')
 const reverse = process.argv.includes('--reverse')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's08-blocking-', port: coordinate ? 16845 : reverse ? 16837 : 16835, apiPort: coordinate ? 17845 : reverse ? 17837 : 17835,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', JELLYFISH_SOURCE_AGENT: '1',
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 try {

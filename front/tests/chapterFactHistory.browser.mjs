@@ -44,7 +44,7 @@ for (const revised of [false, true]) {
   ]
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
     prefix: 'chapter-fact-history-', port: 26555, apiPort: 27555,
-    env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+    env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
       CANVAS_BROWSER_CLASSIFICATIONS: JSON.stringify({ classifications: lines.map(line => ({ excerpt: line + '。', category: '剧情正文' })) }),
       CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_FACTS: JSON.stringify({ events, relations }) },
   })

@@ -19,7 +19,7 @@ const references = [
 ]
 const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-layouts-', port: 16755, apiPort: 17755,
-  env: { CANVAS_BROWSER_REWRITE: JSON.stringify({ '': { changes: [{ index: 0, text: '钟声响起。' }] } }), JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_REWRITE: JSON.stringify({ '': { changes: [{ index: 0, text: '钟声响起。' }] } }), CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 console.log(output)

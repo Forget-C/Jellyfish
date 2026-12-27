@@ -1106,6 +1106,8 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
         raise HTTPException(409, '请等待原文分析结束或取消生效后再保存')
     if body.draft_analysis:
         task = await db.get(Task, body.draft_analysis.task_id)
+        if task and (version := task.input_snapshot.get('draft_basis_version')) and version != body.expected_basis_version:
+            raise HTTPException(409, '草稿分析依据已变化，请重新核对')
         if task and task.project_id == obj.project_id and (task.input_snapshot or {}).get('chapter_batch'):
             from app.services.chapters.batch_review import save_request
             if (obj.understanding_unsaved or 'basis_version' not in task.input_snapshot['chapter_batch']

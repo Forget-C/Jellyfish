@@ -32,6 +32,8 @@ if operation := os.getenv('CANVAS_TEST_OPERATION'):
         'tools': dict(tools=1),
         'input': dict(input=1_000_001),
         'single': dict(requests=1),
+        'last-slot': dict(requests=3),
+        'shared': dict(requests=2),
         'requests': dict(requests=4),
         'retry': dict(requests=6),
     }[operation])
@@ -284,6 +286,9 @@ class ControlledModel:
                     assert [item['excerpt'] for item in selected] == [
                         item['excerpt'] for item in json.loads(fixture)['check']['issues']]
             response = json.loads(fixture)[key]
+            if key == 'check' and 'checked_lines' not in response:
+                source = prompt.split('## 原文剧本\n', 1)[1].rsplit('\n\n## 补充解释', 1)[0]
+                response['checked_lines'] = [i for i, line in enumerate(source.split('\n'), 1) if line.strip()]
             if key == 'idea' and 'variants' in response:
                 response = {'candidate': response['variants'][json.loads(prompt)['suggestion']]}
             return AIMessage(content=json.dumps(response, ensure_ascii=False))
@@ -1627,7 +1632,7 @@ class HarnessProvider(BaseChatModel):
         return self.bind(tools=tools, **kwargs)
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        if (os.getenv('CANVAS_BROWSER_ANALYSIS') and os.getenv('JELLYFISH_SOURCE_AGENT') == '1'
+        if (os.getenv('CANVAS_BROWSER_ANALYSIS')
                 and not messages[1].content.startswith('## 一致性检查结果')):
             control['classification_tools'] = [tool['function']['name'] for tool in kwargs.get('tools', [])]
             control['classification_prompt'] = messages[0].content
@@ -1700,8 +1705,7 @@ class HarnessProvider(BaseChatModel):
 
 
 def controlled_model(**params):
-    if os.getenv("CANVAS_TEST_SOURCE_REVIEW") or (
-            os.getenv('CANVAS_BROWSER_ANALYSIS') and os.getenv('JELLYFISH_SOURCE_AGENT') == '1'):
+    if os.getenv("CANVAS_TEST_SOURCE_REVIEW") or os.getenv('CANVAS_BROWSER_ANALYSIS'):
         return HarnessProvider(**params)
     if params.get('streaming') and params.get('callbacks') and 'http_async_client' in params:
         return HarnessProvider(**params)

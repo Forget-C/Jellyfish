@@ -16,7 +16,7 @@ const references = [['他', 1, 0], ['他', 2, 1], ['扶住桌子', 1, 0]].map(([
 }))
 const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-understanding-layouts-', port: 15152, apiPort: 18152,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS_GATE: '1',
+  env: { CANVAS_BROWSER_ANALYSIS_GATE: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }), CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 process.stdout.write(output + '\n')

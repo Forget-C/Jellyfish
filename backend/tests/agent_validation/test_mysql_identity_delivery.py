@@ -43,7 +43,7 @@ def test_identity_delivery(action):
                                                attributes=dict(kind='person'), reason='坐着')]))
 
     with workload(iter([(answer, 'stop')]), mysql=True, provider_handler=measured,
-                  worker_env={'JELLYFISH_SOURCE_AGENT': '1'}) as (client, _, receipts, launch):
+                  worker_env={}) as (client, _, receipts, launch):
         def read(path=CHAPTER):
             return client.get(path).raise_for_status().json()['data']
 

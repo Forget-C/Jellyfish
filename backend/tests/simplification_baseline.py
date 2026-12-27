@@ -156,31 +156,24 @@ def wait_for(process, check):
 def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
+    # 原候选组条件只作历史对照。当前 API 只接收能收紧默认值的隔离约束。
+    limits = (worker_env or {}).get("tighten")
+    if variant or candidate_requests is not None:
+        raise ValueError("旧候选组已退出，不能选择策略或固定候选额度")
     if isolated_images:
-        if mysql or candidate_requests is not None or reload_api or (BACKEND / '.env').exists():
+        if mysql or limits or shared_drafts or shared_chapters or reload_api or (BACKEND / '.env').exists():
             raise ValueError('内存参考图仅供隔离 SQLite 受控任务使用')
         api_module = ['uvicorn', 'tests.agent_validation.image_api:image_api', '--factory']
-    if variant and (variant not in ('C', 'D', 'E', 'F') or candidate_requests is None):
-        raise ValueError('增强策略须使用隔离候选入口')
-    if candidate_requests is not None:
-        selection = dict(worker_env or {})
-        if variant:
-            selection.pop('JELLYFISH_SOURCE_LIMITS', None)
-        if ((mysql and (variant != "C" or candidate_requests != 3)) or reload_api or (BACKEND / ".env").exists()
-                or type(candidate_requests) is not int or candidate_requests not in ((3, 4, 5, 6, 8, 12) if variant in ("C", "E") else (3, 8, 12))
-                or selection != {"JELLYFISH_SOURCE_AGENT": "1"} or api_env):
-            raise ValueError("需要隔离测试库、共享原文分析和固定候选额度")
-        api_module = ["tests.agent_validation.candidate_api", str(candidate_requests)]
-        if variant:
-            api_module.extend(["--variant", variant])
-    if shared_drafts:
-        if not mysql or variant != 'C':
-            raise ValueError('共享草稿只适用于隔离 MySQL')
-        api_module.append('--shared-drafts')
-    if shared_chapters:
-        if not mysql or candidate_requests is not None:
-            raise ValueError('正式章竞争须使用独立 MySQL 及默认策略')
-        api_module = ["tests.agent_validation.candidate_api", "3", "--shared-chapters"]
+    elif limits or shared_drafts or shared_chapters:
+        if reload_api or (BACKEND / ".env").exists():
+            raise ValueError("需要无 .env 的独立验证进程")
+        api_module = ["tests.agent_validation.candidate_api"]
+        if limits:
+            api_module.extend(["--tighten", limits])
+        if shared_drafts or shared_chapters:
+            if not mysql or shared_drafts and shared_chapters:
+                raise ValueError("共享操作只用于隔离 MySQL")
+            api_module.append("--shared-drafts" if shared_drafts else "--shared-chapters")
     requests = []
     with ExitStack() as stack:
         root = Path(stack.enter_context(TemporaryDirectory())).resolve()
@@ -218,9 +211,7 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
                 *(["--reload", "--reload-dir", str(root)] if reload_api else []),
             ],
             cwd=BACKEND,
-            env={**env, **{k: v for k, v in (worker_env or {}).items()
-                           if k in ("JELLYFISH_SOURCE_AGENT", "JELLYFISH_SOURCE_LIMITS")},
-                 **{k: v for k, v in (api_env or {}).items() if k.startswith("OTEL_")}},
+            env={**env, **{k: v for k, v in (api_env or {}).items() if k.startswith("OTEL_")}},
             pass_fds=(sock.fileno(),),
             stderr=diagnostics,
         )
@@ -231,7 +222,7 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
         wait_for(api, lambda: client.get("/health").is_success)
 
         def launch(*, interrupt=None):
-            options = {k: v for k, v in (worker_env or {}).items() if k.startswith("OTEL_") or k == "JELLYFISH_SOURCE_AGENT"}
+            options = {k: v for k, v in (worker_env or {}).items() if k.startswith("OTEL_")}
             if interrupt:
                 isolated = {**env, **options}
                 validate_worker_environment(isolated, sqlite_root=sqlite_root)

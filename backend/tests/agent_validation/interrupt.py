@@ -19,6 +19,22 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if sys.argv[1] == 'slow-lookup' and event == 'call':
+        # 在真实段内核验和原文查证各停留一秒，第三次外发前终止。
+        if ((frame.f_code.co_name == 'verify_roster'
+             and frame.f_code.co_filename.endswith('/chapters/identity_reading.py'))
+                or (frame.f_code.co_name == 'query'
+                    and frame.f_code.co_filename.endswith('/chapters/source_evidence.py'))):
+            threading.Event().wait(1)
+        if frame.f_code is BudgetedModel.invoke.__code__ and calls == 2:
+            os._exit(81)
+    if (sys.argv[1] == 'identity-reviewed' and event == 'return' and value is not None
+            and frame.f_code.co_name == 'read_batches'
+            and frame.f_code.co_filename.endswith('/chapters/identity_reading.py')):
+        os._exit(81)
+    if (sys.argv[1] in ("source-unsent", f"source-unsent-{calls}") and event == "call" and frame.f_code.co_name == "check"
+            and frame.f_back.f_code is BudgetedModel.invoke.__code__):
+        os._exit(81)
     if sys.argv[1].startswith('last-') and frame.f_code in (
             BudgetedModel.invoke.__code__, BudgetedModel.search.__code__):
         _, resource, winner = sys.argv[1].split('-')
@@ -184,6 +200,10 @@ if __name__ == '__main__':
                 os.kill(os.getpid(), signal.SIGSTOP)
 
         sys.setprofile(pause_recovery)
+    if sys.argv[1] == "source-reclaim":
+        from tests.agent_validation.test_mysql_source_reclaim import reclaim
+        asyncio.run(reclaim())
+        sys.exit(0)
     if sys.argv[1] == "simplification-reclaim":
         from tests.agent_validation.simplification_takeover import reclaim
         asyncio.run(reclaim())

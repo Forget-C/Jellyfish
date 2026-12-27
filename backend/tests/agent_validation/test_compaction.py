@@ -48,7 +48,7 @@ def test_independent_capacity():
 
     messages = [HumanMessage(content=inputs().raw_text)]
     budget = ChapterBudget('chapter_analysis', 180, {})
-    budget.source_agent = True
+    budget.source_basis = 'synthetic'
     capability = SimpleNamespace(context_window=16, max_input_tokens=None, max_output_tokens=8)
     budget.configure_output({}, capability)
     with pytest.raises(BudgetExceeded, match='模型上下文容量不足'):

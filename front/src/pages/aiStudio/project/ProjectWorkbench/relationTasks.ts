@@ -14,6 +14,7 @@ export const COSTUME_INFO_ANALYSIS_RELATION_TYPE = 'costume_info_analysis'
 
 export type RelationTaskState = {
   taskId: string
+  stage?: string
   status: TaskStatus
   progress: number
   cancelRequested: boolean
@@ -69,6 +70,7 @@ export function toRelationTaskStateFromStatusRead(
     TaskStatusRead,
     | 'task_id'
     | 'status'
+    | 'stage'
     | 'progress'
     | 'cancel_requested'
     | 'started_at_ts'
@@ -79,6 +81,7 @@ export function toRelationTaskStateFromStatusRead(
   return {
     taskId: data.task_id,
     status: data.status,
+    stage: data.stage,
     progress: data.progress ?? 0,
     cancelRequested: !!data.cancel_requested,
     startedAtTs: data.started_at_ts,

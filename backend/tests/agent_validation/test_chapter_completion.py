@@ -21,7 +21,7 @@ def test_sibling_calls_block_whole_goal():
         pending.update(asyncio.run(sibling_calls(task)))
         return '{"done":true}'
 
-    replies = iter([(call("submit_events", request="initial", body=candidate()), "tool_calls"),
+    replies = iter([(call("submit_events", request="initial", body=candidate(), final=False), "tool_calls"),
                     (review, "stop")])
     with workload(replies, provider_handler=provider, mysql=True) as (client, _, receipts, launch):
         for fields in [dict(raw_text=inputs().raw_text),
@@ -76,8 +76,9 @@ async def sibling_calls(task):
                 row = Task(id=key, kind=template.kind, project_id=template.project_id, status="running",
                            initiator_user_id=template.initiator_user_id, target_id=template.target_id,
                            target_type=template.target_type, worker_instance_id=key,
-                           input_snapshot=template.input_snapshot, storyboard_interaction={})
+                           input_snapshot=template.input_snapshot)
                 freeze_source(row, principal)
+                row.execution_state = {}
                 db.add(row)
                 budget = ChapterBudget.for_task(row, 180)
                 budget.worker_id = key

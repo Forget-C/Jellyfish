@@ -9,7 +9,7 @@ const references = [{ excerpt: '另一个人', role: '主体', reason: '原文�
   origin: '原文明示', evidence: ['另一个人是谁故意不说明'], certainty: '有意留白' }]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-handoff-', port: 15146, apiPort: 18146,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {

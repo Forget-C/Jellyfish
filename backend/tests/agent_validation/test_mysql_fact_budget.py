@@ -30,9 +30,9 @@ def test_last_fact_allowance(resource, reason, restart):
                               attributes=dict(kind='object' if name == '眼镜' else 'person'))
                          for name in ('林渡', '工程师', '眼镜')]))]
     limits = {'operation': {resource: 1}}
-    options = {'JELLYFISH_SOURCE_AGENT': '1', 'JELLYFISH_SOURCE_LIMITS': json.dumps(limits)}
+    options = {'tighten': json.dumps(limits)}
     with workload(iter(replies), worker_env=options, provider_handler=measured, mysql=True,
-                  candidate_requests=3, variant='C', shared_drafts=True) as (client, _, receipts, launch):
+                  shared_drafts=True) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 

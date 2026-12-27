@@ -13,7 +13,7 @@ const identities = [{
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-roles-', port: 15117, apiPort: 18117,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 try {
   const page = await device()

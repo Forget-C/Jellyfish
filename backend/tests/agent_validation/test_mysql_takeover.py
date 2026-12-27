@@ -28,10 +28,10 @@ def test_takeover(mode):
 
     call = dict(type='function', id='read', function=dict(name='search_source', arguments=json.dumps(dict(query='林渡'))))
     rounds = iter([([call], 'tool_calls'), (answer, 'stop')])
-    options = {'JELLYFISH_SOURCE_AGENT': '1'}
+    options = {}
     waiting = mode in ('revoke', 'stale')
     if waiting:
-        options['JELLYFISH_SOURCE_LIMITS'] = '{"operation":{"requests":1}}'
+        options['tighten'] = '{"operation":{"requests":1}}'
     with workload(rounds, worker_env=options, provider_handler=measured,
                   mysql=True) as (client, _, receipts, launch):
         draft = str(uuid4()) if mode == 'draft' else None
@@ -133,7 +133,7 @@ def test_late_unconfirmed_request():
         assert release.wait(30)
         return json.dumps(candidate(), ensure_ascii=False)
 
-    with workload(iter([(delayed, 'stop'), (json.dumps(candidate(), ensure_ascii=False), 'stop')]), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter([(delayed, 'stop'), (json.dumps(candidate(), ensure_ascii=False), 'stop')]), worker_env={},
                   provider_handler=measured, mysql=True) as (client, _, receipts, launch):
         task, get = submit(client, interactive=True)
         before = get(CHAPTER)

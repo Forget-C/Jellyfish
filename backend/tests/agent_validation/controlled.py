@@ -13,6 +13,11 @@ from uuid import uuid4
 
 from tests.simplification_baseline import BACKEND, wait_for, workload
 
+def task_cap(value, resource='requests'):
+    """保留原 API 作为默认对照，只有收紧组启动隔离受理进程。"""
+    return {} if value is None else {'tighten': json.dumps({'task': {resource: value}})}
+
+
 CHAPTER = '/api/v1/studio/chapters/chapter'
 
 
@@ -158,9 +163,9 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
     if prior_answer is not None:
         assert delivery != "cancel"
         answers.insert(0, (json.dumps(prior_answer, ensure_ascii=False), "stop"))
-    options = {"JELLYFISH_SOURCE_AGENT": "1"} if shared else {}
+    options = {}
     if limits:
-        options['JELLYFISH_SOURCE_LIMITS'] = json.dumps(limits)
+        options['tighten'] = json.dumps(limits)
     provider_handler = partial(provider, usage=usage)
     if mysql:
         from .test_mysql_budget import measured

@@ -2,6 +2,8 @@
 import json
 from uuid import uuid4
 
+import pytest
+
 from tests.simplification_baseline import BACKEND, workload
 from .controlled import CHAPTER, provider
 from .test_admission import execute
@@ -24,7 +26,7 @@ def test_project_clues():
     relation_id = str(uuid4())
     replies = [lookup(question, dict(question, source_id=foreign_id), dict(name='医生'), dict(name='诊室', project=True)),
                lookup(question, dict(question, source_id=counter_id), dict(question, source_id=relation_id)), (json.dumps(dict(identities=[row])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -87,7 +89,7 @@ def test_clue_boundaries():
                       dict(query, cursor='broken'), dict(query, summary_index=2)),
                lookup(dict(query, summary_index=2, summary_line=3), dict(query, summary_index=2, summary_line=2)),
                (json.dumps(dict(identities=[row])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -122,7 +124,7 @@ def test_prior_local_candidates_and_incomplete_page():
                 aliases=[dict(unit=1, excerpt='林工', conditions=dict(speaker='医生'))])
     reply = (json.dumps(dict(identities=[item])), 'stop')
     replies = [reply, lookup(dict(name='林工'), dict(name='他')), reply]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -150,7 +152,7 @@ def test_excluded_role_is_absent_from_prompt_and_lookup():
     role = dict(unit=2, name='值班者', excerpt='秘密夜班', reason='值班', scope='夜晚')
     replies = [(json.dumps(dict(identities=[dict(item, roles=[role])])), 'stop'),
                lookup(dict(name='医生')), (json.dumps(dict(identities=[item])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -176,7 +178,7 @@ def test_draft_requires_current_summary_at_save():
     row = dict(unit=1, name='林渡', excerpt='医生', reason=note, attributes=dict(kind='person'))
     replies = [lookup(dict(name='医生', project=True, summary_index=2)),
                (json.dumps(dict(identities=[row])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         url = '/api/v1/studio/chapters'
         source = client.post(url, json=dict(id='other', project_id='project', index=2, title='前情',
@@ -203,7 +205,7 @@ def test_confirmation_rechecks_clues_after_successful_analysis():
     row = dict(unit=1, name='林渡', excerpt='医生', reason=note, attributes=dict(kind='person'))
     replies = [lookup(dict(name='医生', project=True, summary_index=2)),
                (json.dumps(dict(identities=[row])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
+    with workload(iter(replies), worker_env={},
                   provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
@@ -255,7 +257,8 @@ def test_confirmation_rechecks_clues_after_successful_analysis():
         assert read() == before
 
 
-def test_story_fact_save_rechecks_project_clues_after_identity_was_saved():
+@pytest.mark.parametrize('scope', ['story_facts', 'outline'])
+def test_story_fact_save_rechecks_project_clues_after_identity_was_saved(scope):
     """复用既有身份清单时，事实原判和人工决定都须核实实际引用。"""
     raw = '医生走进诊室。'
     note = '医生名叫林渡。'
@@ -263,8 +266,7 @@ def test_story_fact_save_rechecks_project_clues_after_identity_was_saved():
     replies = [(json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')])), 'stop'),
                lookup(dict(name='医生', project=True, summary_index=2)),
                (json.dumps(dict(identities=[row])), 'stop')]
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'},
-                  provider_handler=provider) as (client, _, receipts, launch):
+    with workload(iter(replies), provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -299,8 +301,44 @@ def test_story_fact_save_rechecks_project_clues_after_identity_was_saved():
                      participants=[dict(start=0, excerpt='医生', role='行动者', identity_id=doctor['id'])])
         replies.append((json.dumps(dict(events=[event])), 'stop'))
         action, = analyze('story_facts')['events']
+        if scope == 'outline':
+            project_source = client.get(url + '/other').raise_for_status().json()['data']
+            upstream = read()
+            replies.append((json.dumps(dict(summary='林渡走进诊室。', events=[1])), 'stop'))
+            result = analyze('outline')
+            for layer in ("task", "operation"):
+                assert result["budget"][layer]["used"]["requests"] == 1
+            outline = dict(summary='林渡走进诊室。', events=[action])
+            assert result['outline'] == outline
+            assert raw[action['start']:action['end']] == action['excerpt'] == raw
+            assert len(receipts) == 5
+            payload = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+            assert payload['events'] == [action] and payload['identities'][0]['name'] == '林渡'
+            assert read()['understanding'] == dict(upstream['understanding'], outline=outline)
+            assert read()['raw_text'] == raw
+            assert client.get(url + '/other').raise_for_status().json()['data'] == project_source
         before = read()
+        from tests.simplification_baseline import stop
+        stop(worker)
+        queued = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup))
+        queued.raise_for_status()
         summary('医生名叫林宁。')
+        count = len(receipts)
+        replies.append((json.dumps(dict(events=[event])), 'stop'))
+        failed = execute(client, launch(), queued)
+        assert failed['status'] == 'failed' and len(receipts) == count, failed
+        assert '身份查证依据' in failed['error']
+        followup['followup'] = dict(task_id=failed['task_id'], intent='reanalyze_with_new_budget')
+        stale_task = client.post(CHAPTER + '/analysis/tasks', json=dict(
+            request_id=str(uuid4()), scope=scope, basis_version=before['basis_version'], **followup))
+        assert stale_task.status_code == 409 and '身份查证依据' in stale_task.text, stale_task.text
+        if scope == 'outline':
+            draft = client.post(url + '/drafts/analysis/tasks', json=dict(
+                request_id=str(uuid4()), scope=scope, project_id='project', chapter_id='chapter',
+                draft_id=str(uuid4()), raw_text=raw, source_classifications=before['source_classifications']))
+            assert draft.status_code == 409 and '身份查证依据' in draft.text, draft.text
+        assert len(receipts) == count
         response = save()
         assert response.status_code == 409 and '身份查证依据' in response.text
         assert read() == before

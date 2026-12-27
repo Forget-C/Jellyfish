@@ -65,7 +65,8 @@ def measured_model(calls, selected):
     class Model(_MockChatModel):
         def _generate(self, prompts, **kwargs):
             args = json.loads(prompts[-1].content)
-            assert not kwargs.get('tools')
+            assert {t['function']['name'] for t in kwargs['tools']} == {
+                'load_source_method', 'search_source', 'submit_events', 'edit_event', 'event_progress'}
             calls.append(dict(source=args.pop('raw_text'),
                               extra={k: v for k, v in args.items() if v and k != 'segment_start'},
                               input_bytes=sum(len(m.content.encode()) for m in prompts),

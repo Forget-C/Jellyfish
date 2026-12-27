@@ -25,7 +25,7 @@ def test_mentions_survive_independently():
                      evidence=['张明'])
     with workload(iter([(json.dumps(dict(mentions=mentions)), 'stop'),
                         (json.dumps(dict(mentions=[invalid], references=[reference])), 'stop')]),
-                  worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 

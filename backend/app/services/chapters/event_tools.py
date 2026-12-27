@@ -46,10 +46,6 @@ def retry_progress(previous):
         raise ValueError('原候选或查证引用无法还原，请重新核对') from exc
 
 
-def enhanced_variant(variant):
-    return variant in ('C', 'D', 'E', 'F')
-
-
 class EventTools:
     """冻结归属，不允许通过工具参数选择项目、章节或任务。"""
 
@@ -58,10 +54,8 @@ class EventTools:
         self.owner = Ownership(budget.project_id, 'draft' if budget.is_draft else 'chapter',
                                budget.plan_id, budget.task_id, inputs)
         saved = budget.event_progress or {}
-        self.review_ownership = budget.variant == 'E'
-        self.enhanced = enhanced_variant(budget.variant)
         self.book = CandidateBook(self.owner, window=(left, right), issued=saved.get('issued', ()),
-                                  check_coverage=self.enhanced)
+                                  check_coverage=False)
         self.book.restore(self.owner, saved.get('commands', ()))
         if saved and saved.get('feedback') is None:
             saved['feedback'] = json.dumps(self._feedback(self.book.read(self.owner)), ensure_ascii=False)
@@ -73,7 +67,7 @@ class EventTools:
         if extras:
             return '工具参数错误：' + '、'.join(sorted(extras))
         receipt = self.book.read(self.owner)
-        if not receipt or (not self.enhanced and not receipt.report.issues):
+        if not receipt or not receipt.report.issues:
             return None
         args = call['args']
         if call['name'] == 'submit_events':
@@ -92,8 +86,6 @@ class EventTools:
         i, j, field, *slot = path
         issues = [item for item in receipt.report.issues if item.position[:2] == (i, j)]
         value = args.get('value')
-        if self.enhanced and field == 'event' and args.get('add') in ('ownership_review', 'relations'):
-            return _review_error(receipt, args, i, j)
         if field == 'event' and args.get('add') == 'participants':
             event = receipt.report.verified.events[receipt.event_indices[i, j]]
             return self._participant_error(issues, value, event)
@@ -159,9 +151,6 @@ class EventTools:
             elif 'ownership' not in issue['reasons']:
                 allowed.append('仅修正本条未决关系')
             issue['next_actions'] = [*allowed, '保留未决']
-        if self.review_ownership and any(link['kind'] == 'owns' for event in data.get('events', [])
-                                         for link in event.get('relations', [])):
-            data['ownership_review'] = '逐条核对拥有关系的适用范围、原文支持与反证，区分动作、陈述、人物相信和客观归属。'
         return data
 
     def tools(self):
@@ -190,10 +179,6 @@ class EventTools:
             self.charge()
             return self._feedback(self.book.read(self.owner))
 
-        if self.enhanced:
-            edit_event.description += (  # pylint: disable=no-member
-                '按事件引用补交拥有关系认知时 add 为 ownership_review，value 含 source（从零计数的证据事件序号）、'
-                'actor（认知者原名）、stance（相信或误认）、subject 和 target（所审事件内拥有者和物的引用）。')
         return [submit_events, edit_event, event_progress]
 
     def finish(self, response):
@@ -257,15 +242,3 @@ def diagnostic_query(data, basis, spans):
     if len(identities) != 1 or identities[0].get('needs_review'):
         return None
     return name if basis.raw_text[left:right].count(name) == 1 else None
-
-
-def _review_error(receipt, args, i, j):
-    """有反证在先时只允许追加将被隔离的同一判断。"""
-    if args['add'] == 'ownership_review':
-        return None
-    for review in receipt.stage.get('ownership_reviews', ()):
-        if (review['event'] == receipt.event_indices[i, j] and review['outcome'] != '无冲突'
-                and args.get('value') == dict(subject=review['subject'], target=review['target'],
-                                              kind='owns', status='成立')):
-            return None
-    return '超出未决关系修正范围'

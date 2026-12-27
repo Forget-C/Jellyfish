@@ -22,7 +22,7 @@ const rows = [
 const raw = rows.map(r => r.excerpt).join('\n').replaceAll('\n｜', '｜')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-classify-', port: 15107, apiPort: 18107,
-  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: rows }), JELLYFISH_SOURCE_AGENT: '1' },
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ classifications: rows }) },
 })
 try {
   const page = await device()

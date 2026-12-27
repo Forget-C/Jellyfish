@@ -13,7 +13,7 @@ from app.schemas.studio.projects import ChapterRead
 from app.schemas.source_explanations import PRONOUNS, SourceClassification, SourceUse
 from app.services.chapters.explanations import storyboard_explanations
 from app.services.chapters.fact_migration import migrate_facts
-from app.services.chapters.history import propagate_uncertainty, validate_targets
+from app.services.chapters.history import propagate_uncertainty, review_references, validate_targets
 from app.services.chapters.source_lookup import summarize
 from app.services.chapters.analysis_scope import automatic_classification, covered, gaps, restrict, retain, withdrawal_conflict
 from app.services.chapters.analysis_segments import read_source
@@ -244,7 +244,47 @@ def analyze(llm, inputs):
     return _analyze_story(llm, inputs)
 
 
-def _analyze_story(llm, inputs):
+def forecast_source(task):
+    """用与执行时相同的材料、Skill、工具定义及模型能力估计首读，不创建模型。"""
+    from app.core.contracts.model_capabilities import ModelCapabilityProfile
+    from app.core.integrations.model_capabilities import describe_operation
+    from app.services.directing.task_budget import BudgetedModel, ChapterBudget
+
+    snapshot = task.input_snapshot
+    model = snapshot['model_execution_basis']
+    profile = ModelCapabilityProfile.model_validate(model.get('capability_profile') or {})
+    features = describe_operation(model['provider_key'], model['model_name'], profile, operation='chat').features
+    budget = ChapterBudget.for_task(task, snapshot['source_limits']['task']['seconds'])
+    budget.configure_output(model.get('model_params') or {}, features)
+    inputs = AnalysisInput.model_validate(snapshot['agent_input'])
+    try:
+        return _analyze_story(BudgetedModel(None, budget), inputs, forecast=True)
+    except DirectingOutputError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def _classify_numbers(inputs):
+    """只有明确场镜编号和人工决定时直接交付。已有自动判断仍允许创作者主动重做。"""
+    if inputs.suggestion or any(automatic_classification(row) or row.get('question')
+                                for row in inputs.classifications):
+        return None
+    text = inputs.raw_text
+    units = source_units(text)
+    rows = []
+    for heading in source_structure(text, excluded=[(r['start'], r['end']) for r in inputs.classifications]):
+        if marker := heading.marker:
+            start = units[marker.unit][0] + marker.offset
+            end = start + len(marker.quote)
+            rows.append(SourceClassification(id=f'auto-{start}-{end}', start=start, end=end,
+                                              excerpt=marker.quote, category='剧本结构',
+                                              marker='镜号' if '镜' in marker.quote else '场号'))
+    covered_rows = inputs.classifications + [row.model_dump() for row in rows]
+    if any(gaps(text, covered_rows, [[0, len(text)]])):
+        return None
+    return AnalysisResult(classifications=rows)
+
+
+def _analyze_story(llm, inputs, *, forecast=False):
     if inputs.outline_only or inputs.facts_only:
         from app.services.chapters.outline import read_outline
         from app.services.chapters.story_analysis import read_facts
@@ -276,7 +316,8 @@ def _analyze_story(llm, inputs):
     if inputs.classification_only:
         prompt += '也可只补缺口，此时每项 start 必填全章从零起的字符位置，按序且不重叠。仅返回内容分类 JSON，units 是原文单元范围，structure 是已识别的标题字段。'
         prompt += json.dumps(ClassificationReading.model_json_schema(), ensure_ascii=False)
-        return read_source(llm, inputs, prompt, validate_reading)
+        local = None if forecast else _classify_numbers(inputs)
+        return local or read_source(llm, inputs, prompt, forecast=forecast)
     prompt += ('mentions 按出现顺序逐处摘录姓名、稳定称谓和临时描述，略过孤立代词。name 写全章核对后的姓名或可辨认的匿名代称。'
               'conditions 记录称谓的说话人、关系、时间、地点及剧情阶段。即使同名或只有一位候选，也允许新身份。'
               '候选 target 写既有身份 id，也可填全章唯一的另一提及原词，每段关联须分别取证。在 clues 中逐条写唯一原句 quote 和比较实际候选后的适用条件 condition，留空 evidence。'
@@ -306,7 +347,7 @@ def _analyze_story(llm, inputs):
               '例如同一大屏正常显示、花屏、黑屏到破碎分别记录，不决定制作形象。未再提眼镜不记摘下，明确摘下才结束佩戴。'
               '文档信息不生成特征或事件，不参与后续判断。仅返回符合以下结构的 JSON：' +
               json.dumps(Reading.model_json_schema(), ensure_ascii=False, separators=(',', ': ')))
-    return read_source(llm, inputs, prompt, validate_reading)
+    return read_source(llm, inputs, prompt, forecast=forecast)
 
 
 def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
@@ -451,6 +492,9 @@ def matches_analysis_basis(chapter, task):
     snapshot.pop('clue_project', None)
     if chapter is None or chapter.project_id != task.project_id:
         return False
+    if version := task.input_snapshot.get('first_basis_version'):
+        if ChapterRead.model_validate(chapter).basis_version != version:
+            return False
     current = basis(chapter).model_dump(mode='json')
     if snapshot.pop('facts_only', False) or snapshot.pop('outline_only', False):
         from app.services.chapters.story_analysis import fact_basis
@@ -480,13 +524,14 @@ async def verify_analysis_basis(db, task):
             raise AnalysisBasisChanged('原文分析依据已变化，请核对后重新提交')
 
 
-def _record_goal(inputs, result):
+def _record_goal(inputs, result, *, merged=None):
     """阶段按窗口核验。整体覆盖按受理范围重算，采用只计终态实际写入的事件。"""
-    if not (stages := result.get('stages')):
+    stages = result.get('stages', [])
+    if not stages and merged is None:
         return
     text = inputs['raw_text']
     target = inputs.get('authorized') or [[0, len(text)]]
-    remaining = list(gaps(text, result['classifications'], target))
+    remaining = list(gaps(text, result['classifications'] if merged is None else merged, target))
     applied = result.get('applied')
     result['goal'] = dict(
         target=target, remaining=remaining,
@@ -530,8 +575,12 @@ def merge_reading(understanding, result, spans, identities, text, scoped):
             understanding.pop(key, None)
 
 
-def classification_ranges(inputs, result):
-    """只在交付的实际片段内替换自动分类，遗漏不等于撤回。"""
+def classification_ranges(task, result):
+    """普通分类仅替换实际交付处。修订的待查区间已失效，遗漏处不能再用原判断补齐。"""
+    inputs = task.input_snapshot['agent_input']
+    followup = task.input_snapshot.get('agent_request', {}).get('followup') or {}
+    if inputs.get('classification_only') and followup.get('intent') == 'revise':
+        return inputs['authorized']
     if inputs.get('classification_only'):
         spans = []
         for row in result['classifications']:
@@ -565,7 +614,7 @@ def classification_progress(inputs, rows, submitted):
     return progress
 
 
-async def _deliver_draft(db, task, result, scoped):
+async def _deliver_draft(db, task, result):
     inputs = task.input_snapshot['agent_input']
     result.update(task.input_snapshot['task_public_metadata'])
     if inputs.get('facts_only') or inputs.get('outline_only'):
@@ -592,7 +641,7 @@ async def _deliver_draft(db, task, result, scoped):
                 if key in kept:
                     result[key] = kept[key]
         elif not inputs.get('classification_only') and not inputs.get('identity_only'):
-            merge_reading(kept, result, inputs['authorized'], inputs['identities'], inputs['raw_text'], scoped)
+            merge_reading(kept, result, inputs['authorized'], inputs['identities'], inputs['raw_text'], True)
         for key in ('mentions', 'events', 'references', 'features'):
             result[key] = kept.get(key, [])
         if kept.get('outline'):
@@ -607,10 +656,11 @@ async def _deliver_draft(db, task, result, scoped):
         _record_goal(inputs, result)
         result['summaries'] = indexed.get('summaries', {})
         existing = inputs['classifications']
-        if spans := classification_ranges(inputs, result):
+        if spans := classification_ranges(task, result):
             existing = list(retain(existing, spans, inputs['raw_text']))
         rows = merge_classifications(inputs['raw_text'], existing, result)
         if inputs.get('classification_only'):
+            _record_goal(inputs, result, merged=rows)
             result['classification_progress'] = classification_progress(inputs, rows, result['classifications'])
         result['classifications'] = rows
     if result.get('outline'):
@@ -622,9 +672,6 @@ async def deliver_analysis(db, task, result):
     """终态事务内核对依据，保留已有人工分类，不覆盖期间发生的编辑。"""
     from app.services.chapters.identity_clues import current_clues
 
-    if task.input_snapshot.get('chapter_batch'):
-        from app.services.chapters.batch_basis import require_batch_basis
-        await require_batch_basis(db, task, lock=True)
     inputs = task.input_snapshot['agent_input']
     if inputs.get('script_basis'):
         # 只交付候选。正式保存时再核验任务归属及章节版本。
@@ -644,22 +691,23 @@ async def deliver_analysis(db, task, result):
         project = inputs.get('clue_project')
         if project != task.project_id or not await current_clues(db, project, checks, lock=True):
             raise DirectingOutputError('身份查证依据已变化，请核对后重新提交')
-    scoped = task.input_snapshot.get("source_agent", False)
+    from app.services.chapters.source_execution import chapter_entry, source_admission, verify_draft_access
+
     if task.target_type == "chapter_draft_analysis":
-        await _deliver_draft(db, task, result, scoped)
+        if chapter_entry(task):
+            await verify_draft_access(db, task, lock=True)
+        await _deliver_draft(db, task, result)
         return
     if db.bind.dialect.name == 'sqlite':
         # SQLite 忽略 FOR UPDATE，先取得写锁，防止同时交付时整份理解互相覆盖。
         await db.execute(update(Chapter).where(Chapter.id == task.target_id).values(updated_at=Chapter.updated_at))
     chapter = await db.get(Chapter, task.target_id, with_for_update=True, populate_existing=True)
-    spans = classification_ranges(task.input_snapshot['agent_input'], result)
+    spans = classification_ranges(task, result)
     if not matches_analysis_basis(chapter, task):
         result['applied'] = False
         _record_goal(task.input_snapshot['agent_input'], result)
-        if scoped:
-            result['not_applied_reason'] = '原文分析依据已变化，请核对后重新提交'
+        result['not_applied_reason'] = '原文分析依据已变化，请核对后重新提交'
         return
-    from app.services.chapters.source_execution import chapter_entry, source_admission
 
     # 首交查证在任务与章节都已锁定时复核原主体和冻结依据。回执随终态提交。
     before = None
@@ -670,12 +718,12 @@ async def deliver_analysis(db, task, result):
         if not await allows_chapter(db, chapter, 'execute') or not await allows_chapter(db, chapter, 'update'):
             raise HTTPException(403, '无权采用本章分析结果')
         before = ChapterRead.model_validate(chapter).basis_version
-    _apply_analysis(chapter, task, result, spans, scoped)
+    _apply_analysis(chapter, task, result, spans)
     if before and result.get('applied'):
         result['adoption'] = dict(before=before, after=ChapterRead.model_validate(chapter).basis_version)
 
 
-def _apply_analysis(chapter, task, result, spans, scoped):
+def _apply_analysis(chapter, task, result, spans):
     """在已锁定、依据一致的章节上仅更新本次任务负责的部分。"""
     existing = chapter.source_classifications
     result['applied'] = True
@@ -728,12 +776,19 @@ def _apply_analysis(chapter, task, result, spans, scoped):
         chapter.understanding = understanding
         return
     if not task.input_snapshot['agent_input'].get('classification_only'):
-        merge_reading(understanding, result, spans, chapter.source_identities, chapter.raw_text, scoped)
+        merge_reading(understanding, result, spans, chapter.source_identities, chapter.raw_text, True)
     _record_goal(task.input_snapshot['agent_input'], result)
     if spans:
         existing = list(retain(existing, spans, chapter.raw_text))
     rows = merge_classifications(chapter.raw_text, existing, result)
     if task.input_snapshot['agent_input'].get('classification_only'):
+        # 自动采用也会改变用途依据，复用手工保存时的依赖检查。
+        if understanding.get('references') and rows != chapter.source_classifications:
+            updated = review_references(chapter, {'source_classifications': rows}, understanding)
+            if updated != understanding['references']:
+                understanding['references'] = updated
+                migrate_facts(chapter.understanding, understanding, chapter.raw_text)
+        _record_goal(task.input_snapshot['agent_input'], result, merged=rows)
         result['classification_progress'] = classification_progress(
             task.input_snapshot['agent_input'], rows, result['classifications'])
     if any(gaps(chapter.raw_text, rows, [[0, len(chapter.raw_text)]])):
@@ -741,9 +796,9 @@ def _apply_analysis(chapter, task, result, spans, scoped):
     else:
         understanding.pop('needs_update', None)
     chapter.understanding = summarize({**understanding, 'classifications': rows, 'analyzed': True}, chapter.raw_text)
-    if scoped and result.get('correction_stop') and not result['goal']['complete']:
+    if result.get('correction_stop') and not result['goal']['complete']:
         # 仅本次局部采用产生的变化可与原始输入配对，后续编辑须重新授权。
-        task.storyboard_interaction = {**(task.storyboard_interaction or {}),
+        task.execution_state = {**(task.execution_state or {}),
                                        'partial_basis_version': ChapterRead.model_validate(chapter).basis_version}
 
 
@@ -767,7 +822,14 @@ def merge_classifications(raw_text, existing, result):
 
 def supplement_division(llm, inputs):
     """只补方案缺失的原文范围。补查与划分使用同一模型、计量和恢复记录。"""
-    if completed := (llm.budget.analysis or {}).get('completed'):
+    budget = getattr(llm, "budget", None)
+    if not (budget and budget.task_id and budget.worker_id and budget.verify and budget.persist):
+        raise DirectingOutputError("补分析缺少原任务、执行资格或检查点")
+    if (not inputs.storyboard_division or inputs.understanding is None
+            or budget.division_input != inputs.model_dump(mode="json")):
+        raise DirectingOutputError("补分析未取得原划分任务的冻结输入授权")
+    llm.verify_execution()
+    if completed := (budget.analysis or {}).get('completed'):
         return completed
     reading = inputs.understanding
     text = inputs.script_text

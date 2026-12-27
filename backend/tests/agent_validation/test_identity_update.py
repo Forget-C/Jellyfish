@@ -24,7 +24,7 @@ def test_authorized_identity_update():
                dict(identities=[person, brother]),
                dict(classifications=[dict(category='剧情正文', excerpt=first)])]
     with workload(iter((json.dumps(reply), 'stop') for reply in replies),
-                  worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -97,7 +97,7 @@ def test_ambiguous_quote_is_retained_for_review_only():
     answers = [dict(identities=[person]), dict(identities=[], questions=[
         dict(unit=1, excerpt='林渡', reason='同一句出现两次，待核对')])]
     with workload(iter((json.dumps(reply), 'stop') for reply in answers),
-                  worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 
@@ -139,7 +139,7 @@ def test_confirmed_fields_block_only_matching_revisions():
                    aliases=[dict(unit=1, excerpt='林先生', conditions=dict(speaker='陌生人'))])
     replies = [dict(identities=[person]), dict(identities=[updated, other])]
     with workload(iter((json.dumps(reply), 'stop') for reply in replies),
-                  worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, provider_handler=provider) as (client, _, receipts, launch):
+                  provider_handler=provider) as (client, _, receipts, launch):
         def read():
             return client.get(CHAPTER).raise_for_status().json()['data']
 

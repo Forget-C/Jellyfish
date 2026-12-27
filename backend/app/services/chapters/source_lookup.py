@@ -1,12 +1,27 @@
 """身份摘要只保存原始记录的索引，改稿后不沿用旧推断。"""
+from contextvars import ContextVar
 import json
 from typing import Literal
 
+from langchain.agents.middleware import ModelResponse, wrap_model_call, wrap_tool_call
 from langchain_core.messages import ToolMessage
+from langchain_core.tools import tool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.services.chat.harness import build_chat_agent
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.task_budget import BudgetExceeded
+
+
+def check_segment_lookup(budget, required):
+    """查证需另一次请求接收结果，不能挤占后续各段首读及跨段核对。"""
+    if budget.recovering or budget.replay_searches:
+        return
+    view = budget.report()
+    for layer in ('task', 'operation'):
+        left = view[layer]['remaining']
+        if left['requests'] <= required or any(not left[key] for key in ('input', 'output', 'seconds')):
+            raise DirectingOutputError('跨段核对预留或查证结果读取额度不足，请核对未完成范围')
 
 
 def summarize(data, text):
@@ -183,22 +198,47 @@ class SourceLookup:
                 self.sent.add(key)
         return delta
 
-    def run(self, llm, messages):
-        """工具和模型请求共享 Worker 额度，无写操作或媒体入口。"""
-        tools = [LOOKUP] if self.people or self.review_sources else []
-        while True:
-            if llm.budget.remaining_input(messages, tools) < 0:
+    def review(self, llm, messages):
+        """跨段复核只可查阅本章短编号，沿用共享图和 Worker 的发送授权。"""
+        results = {}
+        call_id = ContextVar('review_lookup')
+
+        @tool(args_schema=SourceQuery, description=LOOKUP['function']['description'])
+        def lookup_source(**args):
+            return results[call_id.get()]
+
+        active = [lookup_source] if self.people or self.review_sources else []
+        schemas = [LOOKUP] if active else []
+
+        @wrap_model_call
+        def review_segments(request, _handler):
+            history = [messages[0], *request.messages]
+            if llm.budget.remaining_input(history, schemas) < 0:
                 raise BudgetExceeded('原文分析超过模型可用输入容量')
-            response = llm.invoke(messages, tools=tools)
+            response = llm.invoke(history, tools=schemas)
             if response.response_metadata.get('finish_reason') in ('length', 'max_tokens', 'max_output_tokens'):
                 raise DirectingOutputError('原文分析输出被截断，未能完成核对')
-            if not tools or not response.tool_calls:
-                return response
-            messages.append(response)
-            available = llm.budget.remaining_input(messages, [LOOKUP])
+            results.clear()
+            available = llm.budget.remaining_input([*history, response], schemas)
+            # 别名和摘录按声明顺序增量分配，不依赖工具线程到达顺序。
             for call in response.tool_calls:
+                if not call['id'] or call['id'] in results or not active or call['name'] != 'lookup_source':
+                    raise DirectingOutputError('跨段查证工具不可用')
                 llm.tool()
-                result = self.query(call, available)
-                message = ToolMessage(content=json.dumps(result, ensure_ascii=False), tool_call_id=call['id'])
-                messages.append(message)
-                available -= len(str(message).encode())
+                value = self.query(call, available)
+                result = ToolMessage(content=json.dumps(value, ensure_ascii=False), tool_call_id=call['id'])
+                results[call['id']] = value
+                available -= len(str(result).encode())
+            return ModelResponse(result=[response])
+
+        @wrap_tool_call
+        def deliver(request, handler):
+            token = call_id.set(request.tool_call['id'])
+            try:
+                return handler(request)
+            finally:
+                call_id.reset(token)
+
+        agent = build_chat_agent(llm.model, tools=active, middleware=[review_segments, deliver],
+                                 system_prompt=messages[0].content)
+        return agent.invoke({'messages': messages[1:]})['messages'][-1]

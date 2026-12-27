@@ -1,3 +1,4 @@
+import { AnalysisQuestion } from './AnalysisQuestion'
 import { NewProjectIdentity } from './NewProjectIdentity'
 import { ChapterImpacts } from './ChapterImpacts'
 import { ChapterSuggestionDraft, type DraftChoice } from './ChapterSuggestionDraft'
@@ -57,7 +58,7 @@ import { ApiError, FilmService, StudioChaptersService, StudioProjectsService, Te
 import { ClassificationMarks, SourceClassifications } from './SourceClassifications'
 import type { ChapterSave, DeletionPreview, SourceAnalysisRequest, ChapterRecord, SourceIdentity, SourceClassification, ChapterRead, ChapterCreate, SourceExplanation, SourceSpan } from '../../../../services/generated'
 import { SourceExplanationsEditor, sourceVersion, SOURCE_POLICY_VERSION } from './SourceExplanationsEditor'
-import type { ScriptConsistencyCheckResult } from './scriptConsistencyResult'
+import { clearedSource, type ScriptConsistencyCheckResult } from './scriptConsistencyResult'
 import {
   CONSISTENCY_CHECK_RELATION_TYPE,
   SCRIPT_OPTIMIZATION_RELATION_TYPE,
@@ -94,7 +95,7 @@ function retainsReferenceBasis(before: SourceIdentity[], after: SourceIdentity[]
 
 type ScriptRepair = { original: number; corrected: number; excerpt: string }
 type ScriptWait = SourceSpan & { reference_gap?: SourceSpan & { excerpt: string }; boundary_question?: string; segment?: ScriptDraft; format_issue?: string; structural: boolean; excerpt: string; reference?: NonNullable<AutomaticReading['references']>[number] }
-type DraftReading = { referenceTask?: boolean; reading?: AutomaticReading; id: string; source?: string; completed?: string; latest?: string }
+type DraftReading = { classificationTask?: boolean; referenceTask?: boolean; reading?: AutomaticReading; id: string; source?: string; completed?: string; latest?: string }
 type CheckBasis = { taskId: string; raw: string; notes: SourceExplanation[] }
 type RepairReceipt = { id: string; instructions: string; requestId: string }
 type SourceRequestKind = 'check' | 'repair' | 'analysis'
@@ -955,7 +956,7 @@ function ChapterEditor({
       failedFallbackMessage: uiText("一致性检查失败"),
       onSucceeded: (resultValue) => {
         const result = resultValue as ScriptConsistencyCheckResult | null
-        if (!result || typeof result.has_issues !== 'boolean') {
+        if (!result || !Array.isArray(result.issues) || result.has_issues !== !!result.issues.length) {
           setSourceTaskError(uiText("读取一致性检查结果失败"))
           message.error(uiText("读取一致性检查结果失败"))
           return
@@ -971,7 +972,7 @@ function ChapterEditor({
         if (result.has_issues) {
           message.warning(uiText("发现 {{value1}} 个原文一致性问题", { value1: Array.isArray(result.issues) ? result.issues.length : 0 }))
         } else {
-          message.success(uiText("未发现原文一致性问题"))
+          message.info(uiText("检查报告已返回，请查看检查结果"))
         }
       },
       onFailed: (errorMessage) => {
@@ -1037,6 +1038,26 @@ function ChapterEditor({
     }
     return { source: data.source_text, text: data.rejected_text, selectedRanges: data.selected_ranges, rejected: true as const }
   }, [chapterId, draftId, projectId])
+  // 关闭后只留回执。重开对照必须重新核实读权，关闭前的迟到响应不能恢复正文。
+  const rejectionId = receipts.rejection?.id
+  const rejectionRequest = receipts.rejection?.requestId
+  const [rejectionUnavailable, setRejectionUnavailable] = useState(false)
+  useEffect(() => {
+    setRejectionUnavailable(false)
+    if (!open || !checkOpen || !rejectionId || !rejectionRequest) {
+      setRejectedRepair(undefined)
+      return
+    }
+    if (rejectedRepair) return
+    let live = true
+    void readRejection(rejectionId, rejectionRequest).then(value => {
+      if (live) setRejectedRepair(value)
+    }).catch(() => {
+      if (live) setRejectionUnavailable(true)
+    })
+    return () => { live = false }
+  }, [open, checkOpen, rejectionId, rejectionRequest, rejectedRepair, readRejection])
+
   const [readingOptimize, setReadingOptimize] = useState(false)
   const applyOptimizeResult = useCallback(async (taskId: string) => {
     setReadingOptimize(true)
@@ -1050,7 +1071,7 @@ function ChapterEditor({
           if (!requestId || result.rejection_reason !== 'outside_selection') {
             throw new Error('repair_comparison_unavailable')
           }
-          setRejectedRepair(await readRejection(taskId, requestId))
+          setRejectedRepair(undefined)
           setViewValid(false)
           // 只保存查看凭据，拒绝回执不能替换可应用稿的依据。兼容旧暂存把拒绝回执放在 repair 的情况。
           setReceipts(old => ({ ...old, pendingRepair: undefined,
@@ -1085,7 +1106,7 @@ function ChapterEditor({
         setReceipts(old => old.pendingRepair?.id === taskId ? { ...old, pendingRepair: undefined } : old)
       }
     }).finally(() => setReadingOptimize(false))
-  }, [uiText, readRejection, local, sourceTask])
+  }, [uiText, local, sourceTask])
 
   const { task: consistencyTask, settledTask: consistencySettledTask, trackTaskData: trackConsistencyTaskData, applyCancelData: applyConsistencyCancelData } = useCancelableRelationTask({
     enabled: open,
@@ -1144,6 +1165,22 @@ function ChapterEditor({
     return true
   }, [])
   // 打开时与章节一起核实任务，避免列表尚未返回时允许保存。
+  type AnalysisOptions = { reviseFrom?: string } & Pick<SourceAnalysisRequest, 'scope' | 'spans' | 'fact_target' | 'boundary' | 'semantic' | 'rewrite'>
+  type Attempt = {
+    taskId: string; parent?: string; source: string; version?: string; formal: boolean
+    options: AnalysisOptions; suggestion: string
+  }
+  const submittedAnalysis = useRef<Attempt>()
+  const [settledAnalysis, setSettledAnalysis] = useState<Attempt & { error?: string; requests?: number }>()
+  const settleAnalysis = (taskId: string, result: unknown, error?: string) => {
+    const attempt = submittedAnalysis.current
+    if (attempt?.taskId !== taskId) return
+    if (error) setAnalysisSuggestion(current => current || attempt.suggestion)
+    // 阶段用量仅属于当前任务，操作总数包含上次的请求。
+    const stages = (result as { budget?: { stages?: Record<string, { requests: number }> } } | null)?.budget?.stages
+    const requests = stages && Object.values(stages).reduce((sum, stage) => sum + stage.requests, 0)
+    setSettledAnalysis({ ...attempt, error, requests })
+  }
   const analysis = useCancelableRelationTask({
     enabled: open, relationType: 'chapter_analysis',
     onTaskSettled: async (taskId, task) => {
@@ -1156,7 +1193,8 @@ function ChapterEditor({
       try {
         await handleTaskResultSafely(taskId, {
           failedFallbackMessage: uiText('原文分析失败'), readErrorMessage: uiText('读取原文分析失败'),
-          onFailed: reason => {
+          onFailed: (reason, data) => {
+            settleAnalysis(taskId, data.result, reason)
             setAnalysisId(undefined)
             setScriptTask(previous => previous?.taskId === taskId ? undefined : previous)
             if (preparationTask.current === taskId) setPreparationError(reason)
@@ -1164,6 +1202,7 @@ function ChapterEditor({
           },
           onReadError: () => { message.error(uiText('读取原文分析失败')) },
           onSucceeded: async result => {
+            settleAnalysis(taskId, result)
             const reading = result as AutomaticReading & FactReceipt & {
               classification_progress?: ClassificationReceipt; project_id?: string; chapter_id?: string
               rewrite_report?: RewriteReport
@@ -1190,10 +1229,18 @@ function ChapterEditor({
               && outlineStart.source !== latestOutlineInput.current
             const facts = 'fact_target' in reading ? reading : undefined
             if (reading.draft_id) {
+              // 任务终态到浏览器收到候选之间，另一窗口可能已经保存。
+              const latest = chapterId ? await readLatest(chapterId) : undefined
               const [, raw, , items, notes, mentions, , , , localOutline] = JSON.parse(currentText.current)
               const active = currentReading.current.draftReading
-              if (!mounted.current || reading.draft_id !== active?.id || reading.project_id !== projectId ||
+              if (!canWrite() || reading.draft_id !== active?.id || (active.latest && active.latest !== taskId)
+                  || reading.project_id !== projectId ||
                   (reading.chapter_id ?? undefined) !== chapterId) return
+              if (latest && latest.basis_version !== base?.basis_version) {
+                setConflict(latest)
+                setOldAnalysis(reading)
+                return
+              }
               if (revised() || active.source !== JSON.stringify([raw, items, notes, mentions])) {
                 setOldAnalysis(reading)
                 return
@@ -1210,7 +1257,7 @@ function ChapterEditor({
               setUndoChange({ kind: 'analysis', raw, before: items, after: reading.classifications })
               setProgress({ raw, rows: reading.classifications, report: reading.classification_progress, facts })
               setClassifications(reading.classifications)
-              setDraftReading({ referenceTask: 'reference_progress' in reading, reading: { reference_progress: reading.reference_progress, source_mentions: reading.source_mentions, mention_issues: reading.mention_issues,
+              setDraftReading({ classificationTask: active.classificationTask, referenceTask: 'reference_progress' in reading, reading: { reference_progress: reading.reference_progress, source_mentions: reading.source_mentions, mention_issues: reading.mention_issues,
                 identity_reading: reading.identity_reading, mentions: reading.mentions, references: reading.references,
                 outline: reading.outline, relations: reading.relations, fact_waits: reading.fact_waits, summaries: reading.summaries, events: reading.events, features: reading.features }, id: reading.draft_id, completed: taskId,
                 source: JSON.stringify([raw, reading.classifications, notes, mentions]) })
@@ -1258,7 +1305,6 @@ function ChapterEditor({
   const admission = useToolAdmission()
   const confirmAnalysisModel = useModelConfirmation()
   const [analysisSuggestion, setAnalysisSuggestion] = useState(local?.analysisSuggestion ?? '')
-  type AnalysisOptions = Pick<SourceAnalysisRequest, 'scope' | 'spans' | 'fact_target' | 'boundary' | 'semantic' | 'rewrite'>
   const [reviewAnalysis, setReviewAnalysis] = useState<AnalysisOptions>()
   const submitAnalysis = (options: AnalysisOptions = {}) => {
     // 无法仅凭文字判断建议是否冲突。先让创作者对照已有决定，再授权实际请求。
@@ -1276,14 +1322,14 @@ function ChapterEditor({
     submitAnalysis({ scope: 'script', spans: [{ start: proof.start, end: proof.end }],
       boundary: { start, placement, task_id: proof.task_id } })
   }
-  const startAnalysis = async (options: AnalysisOptions) => {
+  const startAnalysis = async ({ reviseFrom, ...options }: AnalysisOptions, retryOf?: string) => {
     if (!canWrite()) return
     setSubmittingAnalysis(true)
     try {
       const formal = !!options.rewrite || !!options.semantic || !hasUnsavedChanges
       const suggestion = options.scope === 'script' ? options.semantic || options.boundary ? undefined : once : analysisSuggestion
       const request = sourceTaskRequest('analysis', {
-        analysisSource, analysisSuggestion: suggestion, options, hasUnsavedChanges, receipt, version: base?.basis_version,
+        retryOf, reviseFrom, analysisSource, analysisSuggestion: suggestion, options, hasUnsavedChanges, receipt, version: base?.basis_version,
       })
       const request_id = request.id
       const id = creating ? draftId : draftReading?.id ?? request_id
@@ -1299,16 +1345,43 @@ function ChapterEditor({
         const latest = history.data?.items[0]
         if (latest && !isActiveTaskStatus(latest.status)) previous = latest.task_id
       }
-      const followup = independent && previous
+      const followup = retryOf ? { task_id: retryOf, intent: 'retry' as const } : reviseFrom
+        ? { task_id: reviseFrom, intent: 'revise' as const } : independent && previous
         ? { task_id: previous, intent: 'reanalyze_with_new_budget' as const } : undefined
-      const send = (followup: SourceAnalysisRequest['followup']) => confirmAnalysisModel(xStoryboardModel => chapterId && formal
-        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion, ...options, basis_version: options.scope && base?.basis_version } })
+      const submit = (followup: SourceAnalysisRequest['followup'], review_segments: boolean) => confirmAnalysisModel(xStoryboardModel => chapterId && formal
+        ? StudioChaptersService.analyzeChapterSource({ xStoryboardModel, chapterId, requestBody: { request_id, followup, suggestion, ...options, review_segments,
+          interactive: !options.scope || options.scope === 'first' ? true : undefined, basis_version: base?.basis_version } })
         : !creating && options.scope === 'script' ? Promise.reject(new Error(uiText('请先保存或放弃本机修改，再按正式原文准备剧本。')))
         : StudioChaptersService.analyzeChapterDraft({ xStoryboardModel, requestBody: {
-          followup, previous_task_id: options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,
+          review_segments, followup, previous_task_id: !reviseFrom && options.scope && options.scope !== 'full' ? receipt?.task_id : undefined,
           request_id, ...options, scope: options.scope, suggestion, project_id: projectId, chapter_id: chapterId, draft_id: id, raw_text: rawText,
           source_classifications: classifications, source_explanations: explanations, source_identities: identities,
         } }))
+      const send = async (link: SourceAnalysisRequest['followup']) => {
+        try {
+          return await submit(link, true)
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 409 || error.body?.data?.code !== 'REVIEW_SOURCE_SEGMENTS') throw error
+          if (!canWrite() || pendingSourceRequests.current.analysis !== request) return
+          const { source_plan: plan, request_limit: limit } = error.body.data.target
+          const end = plan.processable.at(-1)?.[1]
+          const confirmed = await new Promise<boolean>(resolve => Modal.confirm({
+            zIndex: 2200, title: uiText('长文分析预估'),
+            content: <>
+              <p>{uiText('分为 {{count}} 段，含跨段复核预计需 {{requests}} 次请求，本次任务上限 {{limit}} 次。', {
+                count: plan.segments.length, requests: plan.requests, limit,
+              })}</p>
+              <p>{end ? uiText('预计可读第 1 至 {{end}} 字。', { end }) : uiText('预计无法读完首段。')}</p>
+              <p>{uiText('预计输入 {{input}}，输出至少 {{output}} Token。', { input: plan.estimated_input, output: plan.minimum_output })}</p>
+              {!!plan.shortfalls.length && <p>{uiText('预计额度或模型容量不足，可能无法完成全章复核。')}</p>}
+              <p>{uiText('补查会占用同一额度，实际消耗和费用未知。')}</p>
+            </>,
+            okText: uiText('继续分析'), cancelText: uiText('返回编辑'),
+            onOk: () => resolve(true), onCancel: () => resolve(false),
+          }))
+          if (confirmed && canWrite() && pendingSourceRequests.current.analysis === request) return submit(link, false)
+        }
+      }
       const accepted = await send(followup).catch(async error => {
         if (!(error instanceof ApiError) || error.status !== 409 || error.body?.data?.code !== 'CONFIRM_DUPLICATE_CHARGE') throw error
         const taskId = error.body.data.target?.task_id
@@ -1324,6 +1397,11 @@ function ChapterEditor({
       if (!accepted || !canWrite()) return
       const { data } = accepted
       if (data) {
+        setSettledAnalysis(undefined)
+        submittedAnalysis.current = options.scope === 'script' ? undefined : {
+          taskId: data.task_id, parent: retryOf, source: analysisSource, version: base?.basis_version,
+          formal, options, suggestion: analysisSuggestion,
+        }
         if (options.scope === 'script' && !options.semantic) {
           setScriptTask({ taskId: data.task_id, basis: rewriteBasis, rewrite: !!options.rewrite })
           setScriptResult(undefined)
@@ -1346,7 +1424,7 @@ function ChapterEditor({
         } else setAnalysisSuggestion(current => current === analysisSuggestion ? '' : current)
       }
       if (!options.semantic && !options.rewrite) setDraftReading(hasUnsavedChanges || creating
-        ? { ...(receipt ? draftReading : undefined), id, source: analysisSource, latest: data?.task_id }
+        ? { ...(receipt ? draftReading : undefined), id, classificationTask: options.scope === 'classification', source: analysisSource, latest: data?.task_id }
         : undefined)
       if (!creating && formal) setLastFormalAnalysis(data?.task_id)
       if (preparing && ['identity_reading', 'references', 'script'].includes(options.scope ?? '')) {
@@ -1469,16 +1547,18 @@ function ChapterEditor({
   const reportOutdated = !!consistencyResult && (!reportId || consistencyResult.check_scope !== 'source_consistency'
     || consistencyResult.review_version !== reviewVersion || consistencyResult.policy_version !== SOURCE_POLICY_VERSION
     || consistencyResult.source_version !== rawVersion || consistencyResult.explanation_version !== explanationVersion)
+  const cleared = !!consistencyResult && !reportOutdated && !sourceTaskError && !consistencyBusy
+    && clearedSource(consistencyResult, rawText)
   const reviewOnly = reportOutdated ? [] : explanations.filter(item =>
     item.source_version !== rawVersion || item.policy_version !== SOURCE_POLICY_VERSION)
   const repairOutdated = !!repairPreview && (!consistencyResult || receipts.repair?.id !== repairPreview.taskId
     || receipts.repair.instructions !== repairInstructions || reportOutdated || !repairPreview.source || repairPreview.instructions !== repairInstructions || repairPreview.reviewVersion !== reviewVersion
     || repairPreview.policyVersion !== SOURCE_POLICY_VERSION || repairPreview.source !== rawText
     || repairPreview.explanationVersion !== explanationVersion)
-  const preview = viewValid && repairPreview ? repairPreview : rejectedRepair ?? repairPreview
+  const preview = !rejectionId || (viewValid && repairPreview) ? repairPreview : rejectedRepair
   const displayedRepair = showRepairPreview || !consistencyResult ? preview : undefined
   const showingRepair = !!displayedRepair
-  const hasCheckResult = !!consistencyResult || !!repairPreview || !!rejectedRepair
+  const hasCheckResult = !!consistencyResult || !!repairPreview || !!rejectionId
 
   // 回执读取期间关闭核对、切换目标或修改依据，均使本次应用失效。
   const applyingTask = useRef<symbol>()
@@ -1621,10 +1701,13 @@ function ChapterEditor({
         }
         if (directed && success) { setShowRepairPreview(false); setCheckOpen(true) }
       } else if (data.operation_key === 'script_optimize' && saved?.rejection?.id === taskId) {
+        if (!directed) return
         const rejected = await readRejection(taskId, saved.rejection.requestId)
         if (!live) return
         setRejectedRepair(rejected)
-        if (directed) { setViewValid(false); setShowRepairPreview(true); setCheckOpen(true) }
+        setViewValid(false)
+        setShowRepairPreview(true)
+        setCheckOpen(true)
       } else if (data.operation_key === 'script_optimize' && (saved?.pendingRepair ?? saved?.repair)?.id === taskId) {
         trackOptimizeTaskData(data)
         if (directed && success) setCheckOpen(true)
@@ -2285,6 +2368,9 @@ function ChapterEditor({
   // 处理意见按报告内的问题序号关联，只需本机保护，不能单独触发正式保存。
   const review = useMemo(() => consistencyResult
     ? { taskId: reportId, basis: checkBasis, report: consistencyResult, decisions, intent } : undefined, [reportId, checkBasis, consistencyResult, decisions, intent])
+  const classificationTask = creating || hasUnsavedChanges
+    ? draftReading?.classificationTask && draftReading.completed
+    : settledAnalysis?.options.scope === 'classification' && settledAnalysis.formal && !settledAnalysis.error && lastFormalAnalysis
   const needsDraft = !!projectChoices.length || !!scriptTask || hasReasons || !!unverifiedSimplify || !!Object.keys(receipts.requests ?? {}).length || !!analysisSuggestion
     || !!conflict || hasUnsavedChanges || !!review || !!receipts.check || !!receipts.simplify?.pending
   useLayoutEffect(() => {
@@ -2828,7 +2914,7 @@ function ChapterEditor({
           ? uiText("浏览器暂存不可用。")
           : uiText(creating ? "有新建稿暂存损坏，无法续写。" : "本章暂存损坏，已打开正式内容。")} />}
         {historicalTask && <TaskResultDialog taskId={historicalTask}
-          simplification={{ current: condensedText || rawText, basis: receipts.simplify?.id === historicalTask ? receipts.simplify.source : null }}
+          simplification={{ current: rawText, basis: receipts.simplify?.id === historicalTask ? receipts.simplify.source : null }}
           onClose={() => setHistoricalTask(undefined)} />}
         {!checkOpen && sourceTaskError && <Alert type="warning" message={sourceTaskError} />}
         {!ownership.editable && <Alert type="info" showIcon message={ownership.message || uiText(ownership.state === 'unsupported'
@@ -2953,6 +3039,14 @@ function ChapterEditor({
                 <strong>{uiText(creating ? '新建稿' : hasUnsavedChanges ? '未保存编辑' : '正式稿')} · {chapterTitle}</strong>
                 <p>{uiText('首次分析读取当前全文和有效解释。更新与补查仅替换所选范围内的自动判断。')}</p>
                 <p>{uiText('建议仅指导本轮查证，保留人工决定和排除项。冲突请手工核对。')}</p>
+                {classificationTask && <>
+                  <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict
+                    || !!pending || !ownership.editable || !rawText.trim()}
+                    onClick={() => submitAnalysis({ scope: 'classification', reviseFrom: classificationTask })}>
+                    {uiText('继续内容分类')}
+                  </Button>
+                  <p>{uiText('沿用原操作的剩余额度。仅补查缺口和受影响的分类，修改建议或全章解释可能需要重读全文。')}</p>
+                </>}
                 <p>{uiText('以下各项均独立分析，会新增消耗，费用未知。')}</p>
                 <Button disabled={actionsLoading || admission.reason !== '' || analysisBusy || !!identityDraft || !!conflict || !rawText.trim()}
                   onClick={() => submitAnalysis({ scope: 'classification' })}>{uiText('仅内容分类')}</Button>
@@ -3004,12 +3098,30 @@ function ChapterEditor({
               stage={draft => { setAdjustmentSource(draft && analysisSource); setRoleDraft(draft) }}
               disabled={!ownership.editable || actionsLoading || analysisBusy || !!conflict || !!identityDraft || !!pending}
               preview={(role_changes, expected) => previewAdjustment({ role_changes }, expected)} />
+            {!analysis.task && settledAnalysis && (settledAnalysis.error || settledAnalysis.parent) && <Space wrap>
+              <span role="status">
+                {settledAnalysis.parent && <>{settledAnalysis.parent.slice(0, 8)} → </>}
+                {settledAnalysis.taskId.slice(0, 8)}
+                {settledAnalysis.requests !== undefined && <> · {uiText('新增请求')} {settledAnalysis.requests}</>}
+                {settledAnalysis.error && <> · {settledAnalysis.error}</>}
+              </span>
+              {settledAnalysis.error && <Button loading={submittingAnalysis}
+                disabled={actionsLoading || analysisBusy || !!conflict || !!identityDraft || admission.reason !== ''
+                  || settledAnalysis.source !== analysisSource || settledAnalysis.version !== base?.basis_version
+                  || settledAnalysis.formal !== !hasUnsavedChanges || settledAnalysis.suggestion !== analysisSuggestion}
+                onClick={() => void startAnalysis(settledAnalysis.options, settledAnalysis.taskId)}>
+                {uiText('按原输入重试')}
+              </Button>}
+            </Space>}
             {!analysis.task && admission.reason && <Space>
               <span role="status">{uiText(admission.reason)}</span>
               <Button onClick={admission.retry}>{uiText("重试")}</Button>
             </Space>}
             {(analysis.task ? <Space>
-              <span role="status">{uiText(analysis.task.cancelRequested ? '正在核实分析停止状态' : '分析中')} {analysis.task.progress}%</span>
+              {chapterId && analysis.task.stage === 'awaiting_source_answer' && !analysis.task.cancelRequested
+                ? <AnalysisQuestion key={analysis.task.taskId} chapterId={chapterId} taskId={analysis.task.taskId}
+                    editable={ownership.editable} canWrite={canWrite} />
+                : <span role="status">{uiText(analysis.task.cancelRequested ? '正在核实分析停止状态' : '分析中')} {analysis.task.progress}%</span>}
               <Button disabled={!ownership.editable || analysis.task.cancelRequested} onClick={() => void cancelAnalysis()}>{uiText('取消分析')}</Button>
               {creating && draftReading?.id === draftId && analysis.task.taskId === analysisId &&
                 <Button disabled={!!stopForCreation || actionsLoading || !chapterTitle.trim()} onClick={async () => {
@@ -3591,6 +3703,7 @@ function ChapterEditor({
           )}
         </div>}
       >
+        {rejectionUnavailable && <Alert type="error" showIcon message={uiText("无法读取完整修复稿，建议未应用。请返回原检查报告核对。")} />}
         {sourceTaskError && <Alert type="error" showIcon message={sourceTaskError} />}
         {(reportOutdated || (displayedRepair && repairOutdated)) && <Alert type="warning" showIcon message={uiText("原文、解释、处理意见或检查规则已变化，请重新检查后修复")} />}
         {preview?.rejected && <Alert type="warning" showIcon message={uiText("修改超出所选范围，整份建议未应用且不可应用")} />}
@@ -3606,8 +3719,8 @@ function ChapterEditor({
         </div>}
         {!showingRepair && consistencyResult && <div ref={checkContent} tabIndex={-1} className="space-y-3">
           <Space wrap>
-            <Tag color={consistencyIssues.length ? 'red' : 'green'}>
-              {consistencyIssues.length ? uiText("发现问题") : uiText("无问题")}
+            <Tag color={consistencyIssues.length ? 'red' : cleared ? 'green' : 'default'}>
+              {consistencyIssues.length ? uiText("发现问题") : cleared ? uiText("已核清") : uiText("未核清")}
             </Tag>
             <span>{uiText("问题：")}{consistencyIssues.length}</span>
           </Space>
@@ -3628,7 +3741,7 @@ function ChapterEditor({
           </details>}
           {consistencyResult.summary && <p>{consistencyResult.summary}</p>}
           {consistencyIssues.length === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("未发现原文一致性问题")} />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={cleared ? uiText("未发现原文一致性问题") : uiText("无法确认当前稿已完整检查，请重新检查")} />
           ) : (
             <List
               size="small"
@@ -3658,13 +3771,17 @@ function ChapterEditor({
                       <Button disabled={actionsLoading || consistencyResult.source_version !== rawVersion}
                         onClick={() => {
                           const excerpt = it.excerpt ?? ''
+                          const anchor = it.evidence?.[0]
                           const start = rawText.indexOf(excerpt)
-                          if (start < 0 || start !== rawText.lastIndexOf(excerpt)) {
+                          const span = anchor?.chunk_id === 'source' && anchor.start_char != null && anchor.end_char != null
+                            ? { start: anchor.start_char, end: anchor.end_char }
+                            : start >= 0 && start === rawText.lastIndexOf(excerpt)
+                              ? selectionSpan(rawText, start, start + excerpt.length) : undefined
+                          if (!span || span.start < 0 || span.end !== span.start + Array.from(excerpt).length
+                            || sourceSlice(rawText, span) !== excerpt) {
                             message.warning(uiText("无法定位原位置。问题所指的正文片段已不可用。"))
                             return
                           }
-                          const span = selectionSpan(rawText, start, start + excerpt.length)
-                          if (!span) return
                           issueLocation.current = span
                           setCheckOpen(false)
                         }}>{uiText("定位原文")}</Button>

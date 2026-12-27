@@ -22,7 +22,7 @@ def test_chapter_only_alias_remains_readable():
 
 def _check_saved_sources(chapter_only):
     replies = []
-    with workload(iter(replies), worker_env={'JELLYFISH_SOURCE_AGENT': '1'}, mysql=bool(os.getenv(TARGET_ENV)),
+    with workload(iter(replies), mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
         worker = launch()
         base = CHAPTER.rsplit('/', 1)[0]

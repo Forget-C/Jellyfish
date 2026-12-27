@@ -17,7 +17,7 @@ const references = [{ excerpt: '林渡本人', role: '主体', reason: '署名',
 references.push({ ...references[0], excerpt: '他', reason: '依赖有反证的称谓', evidence: ['另一位林先生'] })
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-counter-', port: 15142, apiPort: 18142,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references), CANVAS_BROWSER_MENTIONS: JSON.stringify(mentions) },
 })
 try {

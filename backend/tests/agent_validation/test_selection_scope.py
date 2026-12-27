@@ -37,3 +37,21 @@ def test_uncertain_input_is_not_authorization(quote, reason):
 def test_moved_gap_cannot_authorize_deleting_the_original_gap():
     scope = repair_scope('甲甲甲，乙乙乙', [{'excerpt': '甲甲甲'}, {'excerpt': '乙乙乙'}])
     assert not scope.allows('甲甲甲乙乙乙，')
+
+
+def test_repeated_sentence_only_authorizes_checked_occurrence():
+    anchor = dict(chunk_id='source', start_char=7, end_char=10, quote='灯亮。')
+    scope = repair_scope('  🌙灯亮。\n灯亮。 ', [dict(excerpt='灯亮。', evidence=[anchor])])
+    assert scope.writable == [(7, 10)]
+    assert scope.allows('  🌙灯亮。\n灯灭。 ')
+    assert not scope.allows('  🌙灯灭。\n灯亮。 ')
+
+
+@pytest.mark.parametrize('change', [
+    {'start_char': 6, 'end_char': 9}, {'end_char': 11}, {'quote': '灯亮。 '},
+    {'chunk_id': 'other'}, {'start_char': None},
+])
+def test_invalid_checked_location_cannot_expand_selection(change):
+    anchor = dict(chunk_id='source', start_char=7, end_char=10, quote='灯亮。')
+    with pytest.raises(ValueError, match='重新检查'):
+        repair_scope('  🌙灯亮。\n灯亮。 ', [dict(excerpt='灯亮。', evidence=[anchor | change])])

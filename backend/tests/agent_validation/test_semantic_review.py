@@ -16,6 +16,7 @@ def test_later_counter_survives_different_evidence_group():
         counter = dict(start=len(first), excerpt=last)
         replies.extend([
             (json.dumps(dict(relations=[claim])), 'stop'),
+            ('{}', 'stop'),
             (json.dumps(dict(findings=[
                 dict(claim=claim, kind='客观归属', reason='首句明示', counter=[]),
                 dict(claim=dict(claim, joint_sources=[counter]), kind='转述', reason='后文澄清', counter=[counter]),
@@ -23,7 +24,9 @@ def test_later_counter_survives_different_evidence_group():
         ])
         task = analyze('story_facts')
         assert task['status'] == 'succeeded', task
-        assert len(receipts) == 4
+        assert len(receipts) == 5
+        gap, = json.loads(receipts[3]['request']['messages'][-1]['content'])['coverage_gaps']
+        assert gap['excerpt'] == last and gap['reserved_reviews'] == 1
         blind = json.loads(receipts[-1]['request']['messages'][-1]['content'])
         assert blind['raw_text'] == first + last and 'relations' not in blind
         assert blind['review_spans'] == [[0, len(first)]]
