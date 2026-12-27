@@ -1736,7 +1736,7 @@ def controlled_model(**params):
 
 @asynccontextmanager
 async def lifespan(_app):
-    if not (portrait_fixture and os.getenv("PORTRAIT_TEXT_HTTP")):
+    if not (portrait_fixture and os.getenv("PORTRAIT_TEXT_HTTP")) and not os.getenv("CANVAS_DIRECT_CHECK"):
         worker_module.build_langchain_chat = controlled_model
     from app.services.directing import storyboard_confirmation_feedback
     storyboard_confirmation_feedback.build_langchain_chat = lambda **_: ConfirmationFeedbackProvider()
@@ -1768,6 +1768,24 @@ async def lifespan(_app):
         import httpx
 
         async def media_provider(request):
+            if os.getenv('CANVAS_DIRECT_CHECK') and request.url.path.endswith('/chat/completions'):
+                from base64 import b64decode
+                from io import BytesIO
+                from PIL import Image
+                parts = json.loads(request.content)['messages'][1]['content']
+                if isinstance(parts, str):
+                    payload = json.loads(parts)
+                    evidence = {'submitted_excerpt': payload.get('text') or payload['output_text']}
+                else:
+                    payload = json.loads(parts[0]['text'])
+                    payload['pixels'] = [Image.open(BytesIO(b64decode(part['image_url']['url'].split(',')[1]))).getpixel((0, 0))
+                                         for part in parts[1:]]
+                    evidence = {'visible_evidence': '背景颜色可见'}
+                control['check_calls'].append(payload)
+                results = [{'item_id': item['item_id'], 'outcome': 'risk', 'message': '核对材料',
+                            'suggestion': '保留原件', **evidence} for item in payload['requirements']]
+                return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
+                    'role': 'assistant', 'content': json.dumps({'results': results})}}]})
             if portrait_fixture:
                 from base64 import b64encode
                 from io import BytesIO
@@ -2072,6 +2090,11 @@ async def prepare():
                 context.update(video)
             db.add(StoryboardDraft(chapter_id='planning', stage='configure', name='测试1 · 画布 01',
                                    initial_video_model=video, **data))
+        if os.getenv('CANVAS_DIRECT_CHECK'):
+            db.add(Provider(tenant_id='default', id='vision', provider_key='aliyun_bailian', name='aliyun_bailian',
+                            api_key='test', base_url='https://vision.test/compatible-mode/v1'))
+            await db.flush()
+            db.add(Model(id='view', name='qwen3-vl-plus', provider_id='vision', category='text'))
         db.add(Model(id=model_id, name=model_id if database_url else 'controlled-text', provider_id=provider_id, category='text',
                      params={'temperature': 0.2}, capability_profile={'tool_calling': {'declaration': 'supported'}} if assistant else
                      {'max_input_tokens': int(os.environ['CANVAS_TEST_INPUT_TOKENS'])} if os.getenv('CANVAS_TEST_INPUT_TOKENS') else None))
