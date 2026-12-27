@@ -1231,3 +1231,99 @@ async def test_canvas_reply_charges_one_dispatch_before_followup(canvas_client, 
         assert len(sent) == 2
     else:
         assert len(sent) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('limit, description, allowed', [
+    (8191, '', False), (512, '', True), (512, '结构说明' * 4096, False),
+], ids=['output', 'fits', 'schema'])
+async def test_canvas_final_window_reserves_output_before_dispatch(canvas_client, monkeypatch, limit, description, allowed):
+    sent = []
+    original = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, request=request, json={
+            'id': 'reply', 'object': 'chat.completion', 'created': 1, 'model': 'canvas-text',
+            'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': '已核对'}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'test-key'
+        model = await db.get(Model, 'canvas-text')
+        model.capability_profile = {'context_window': 8192, 'max_output_tokens': limit}
+        model.params = {'response_format': {'type': 'json_schema', 'json_schema': {
+            'name': 'result', 'description': description, 'schema': {'type': 'object'},
+        }}}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    canvas = (await canvas_client.post('/canvases', json={'name': '上下文'})).json()['data']
+    path = f"/canvases/{canvas['id']}"
+    result = await observe_canvas_turn(canvas_client, path, json={'request_id': 'window', 'text': '检查画布'})
+    if allowed:
+        assert result.event['type'] == 'turn.completed'
+        assert len(sent) == 1 and sent[0]['response_format']['json_schema']['name'] == 'result'
+        assert sent[0]['max_tokens'] == limit
+        return
+    assert not sent
+    assert result.detail['error_code'] == 'ASSISTANT_CONTEXT_LIMIT_EXCEEDED'
+    assert '缩小' in result.detail['reply']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['disabled', 'credentials', 'capability'])
+async def test_canvas_followup_rechecks_current_service(canvas_client, monkeypatch, change):
+    """工具回包后原连接失效时，不用旧凭据或替代模型继续。"""
+    sent = []
+    original = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        body = json.loads(request.content)
+        sent.append((body['model'], request.headers['Authorization']))
+        if len(sent) == 1:
+            async with canvas_client.canvas_sessions.begin() as db:
+                provider = await db.get(Provider, 'canvas-provider')
+                if change == 'disabled':
+                    provider.status = 'disabled'
+                elif change == 'credentials':
+                    provider.api_key = 'new-test-key'
+                else:
+                    (await db.get(Model, 'canvas-text')).capability_profile = {'text_outputs': False}
+            reason = 'tool_calls'
+            message = {'role': 'assistant', 'tool_calls': [{
+                'id': 'read', 'type': 'function', 'function': {'name': 'read_canvas', 'arguments': '{}'},
+            }]}
+        else:
+            reason = 'stop'
+            message = {'role': 'assistant', 'content': '独立咨询'}
+        return httpx.Response(200, request=request, json={
+            'id': 'reply', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': reason, 'message': message}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'test-key'
+        (await db.get(Model, 'canvas-text')).capability_profile = {'tool_calling': {'declaration': 'supported'}}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    canvas = (await canvas_client.post('/canvases', json={'name': '检查'})).json()['data']
+    path = f"/canvases/{canvas['id']}"
+    command = {'request_id': 'read', 'text': '检查画布', 'context': {
+        'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas',
+    }}
+    outcome = await observe_canvas_turn(canvas_client, path, json=command)
+    assert outcome.event['type'] == 'turn.interrupted'
+    history = (await read_canvas_chat_snapshot(canvas_client, path)).json()['data']['history']
+    assert history['pending_request']['request_id'] == 'read'
+    assert '模型或服务' in outcome.detail['reply']
+    assert sent == [('canvas-text', 'Bearer test-key')]
+    if change == 'credentials':
+        independent = (await canvas_client.post('/canvases', json={'name': '新咨询'})).json()['data']
+        reply = await observe_canvas_turn(canvas_client, f"/canvases/{independent['id']}",
+                                          json={'request_id': 'new', 'text': '检查画布'})
+        assert reply.detail['reply'] == '独立咨询'
+        assert sent[1:] == [('canvas-text', 'Bearer new-test-key')]
