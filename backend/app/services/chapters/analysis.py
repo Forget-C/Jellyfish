@@ -845,12 +845,11 @@ def supplement_division(llm, inputs):
     if not spans:
         return reading
     request = AnalysisInput(raw_text=text, explanations=inputs.source_explanations,
-                            classifications=rows, identities=reading.get('identities', []),
-                            decisions=reading.get('decisions', []), authorized=spans)
+                            classifications=rows, identities=[], decisions=[], classification_only=True, authorized=spans)
     result = analyze(llm, request).model_dump(mode='json')
     combined = dict(reading, classifications=merge_classifications(text, rows, result))
-    for key in ('events', 'mentions', 'features', 'references'):
-        if result[key]:
-            combined[key] = sorted(reading.get(key, []) + result[key], key=lambda item: item['start'])
+    if remaining := list(gaps(text, combined['classifications'], spans)):
+        raise DirectingOutputError(f'补分析仍缺分类 {remaining}，无法继续划分')
     llm.checkpoint_division(combined)
+    budget.source_spans = ()
     return combined
