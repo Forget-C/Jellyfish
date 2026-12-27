@@ -18,9 +18,7 @@ from tests.chat_events import (canvas_chat_action_url, canvas_chat_url, observe_
                               read_canvas_chat_snapshot, read_canvas_events)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('runtime', ['independent', pytest.param('mysql', marks=pytest.mark.integration)], indirect=True)
-async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
+async def _controlled_text_generation(runtime, monkeypatch, second_started=None, release=None):
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
@@ -30,9 +28,6 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
             db.add(settings)
         settings.default_text_model_id = model.id
 
-    from app.core.identity import SingleUserIdentityProvider
-    from app.core.tenant_access import TenantAccess
-    scoped = TenantAccess(await SingleUserIdentityProvider().current(), runtime.sessions.kw['bind'])
     original_send = httpx.AsyncClient.send
     execution_inputs = []
 
@@ -42,6 +37,9 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
         body = json.loads(request.content)
         if body.get('stream'):
             execution_inputs.append(body['messages'][-1]['content'])
+            if len(execution_inputs) == 2 and second_started is not None:
+                second_started.set()
+                await release.wait()
             chunk = {'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': 'Result'},
                                   'finish_reason': 'stop'}]}
             return httpx.Response(200, request=request, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
@@ -59,6 +57,88 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
         })
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    return execution_inputs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
+@pytest.mark.parametrize(('action', 'expected'), [
+    ('stop', ['succeeded', 'succeeded']),
+    ('withdraw_other', ['succeeded'] * 3),
+    ('cancel', ['succeeded', 'cancelled', 'succeeded']),
+])
+async def test_three_versions_keep_independent_deliveries(runtime, monkeypatch, action, expected):
+    second_started, release = asyncio.Event(), asyncio.Event()
+    inputs = await _controlled_text_generation(runtime, monkeypatch, second_started, release)
+    current = (await runtime.client.get(runtime.url)).json()['data']
+    endpoint, _, query = runtime.url.partition('?')
+    suffix = '?' + query if query else ''
+    assistant = endpoint + '/assistant' + suffix
+    runs = endpoint + '/runtime' + suffix
+    command = {'request_id': 'variants', 'text': '请按当前配置生成三版', 'context': {
+        'draft': current['document'], 'revision': current['revision'], 'scope': 'selection', 'card_ids': ['m'],
+    }}
+    sent = await observe_canvas_turn(runtime.client, assistant, json=command)
+    assert sent.receipt.status_code == 202, sent.receipt.text
+    async with httpx.AsyncClient() as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            async with asyncio.timeout(12):
+                while not second_started.is_set():
+                    await worker.tick()
+                    await asyncio.sleep(0.1)
+            first, second = (await runtime.client.get(runs)).json()['data']['runs']
+            assert first['nodes'][0]['status'] == 'succeeded'
+            assert second['nodes'][0]['status'] == 'running'
+            if action == 'cancel':
+                cancelled = await runtime.client.post(endpoint + f"/runs/{second['id']}/cancel" + suffix)
+                assert cancelled.status_code == 200, cancelled.text
+                assert cancelled.json()['data']['nodes'][0]['task_id'] == second['nodes'][0]['task_id']
+            else:
+                target = 'variants'
+                if action == 'withdraw_other':
+                    target = 'additional'
+                    extra = await observe_canvas_turn(runtime.client, assistant, json={
+                        **command, 'request_id': target, 'text': '请按当前配置生成一版',
+                    })
+                    assert extra.detail['generation']['state'] == 'queued'
+                stop = canvas_chat_action_url(assistant, f'/turns/{target}/stop/snapshot')
+                stopped = await runtime.client.post(stop)
+                assert stopped.status_code == 200, stopped.text
+                assert stopped.json()['data']['turns'][-1]['generation']['state'] == 'stopped'
+        finally:
+            release.set()
+            await asyncio.gather(*worker.jobs.values())
+            worker.text_pool.shutdown(wait=False)
+
+        resumed = TaskWorker(runtime.sessions, client=transport)
+        try:
+            for _ in range(4):
+                await resumed.tick()
+                await asyncio.gather(*resumed.jobs.values())
+        finally:
+            resumed.text_pool.shutdown(wait=False)
+    history = (await read_canvas_chat_snapshot(runtime.client, assistant)).json()['data']['history']
+    if action == 'withdraw_other':
+        withdrawn = history['turns'][1]['generation']
+        assert withdrawn['state'] == 'stopped' and withdrawn['versions'] == []
+    generation = history['turns'][0]['generation']
+    published = (await runtime.client.get(runs)).json()['data']['runs']
+    assert published[0] == first
+    assert published[1]['id'] == second['id']
+    assert [item['run_id'] for item in generation['versions']] == [run['id'] for run in published]
+    assert [item['state'] for item in generation['versions']] == expected
+    assert [run['nodes'][0]['status'] for run in published] == expected
+    assert inputs == ['Frozen prompt'] * len(expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent', pytest.param('mysql', marks=pytest.mark.integration)], indirect=True)
+async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
+    execution_inputs = await _controlled_text_generation(runtime, monkeypatch)
+    from app.core.identity import SingleUserIdentityProvider
+    from app.core.tenant_access import TenantAccess
+    scoped = TenantAccess(await SingleUserIdentityProvider().current(), runtime.sessions.kw['bind'])
     current = (await runtime.client.get(runtime.url)).json()['data']
     endpoint, _, query = runtime.url.partition('?')
     assistant = endpoint + '/assistant' + ('?' + query if query else '')
