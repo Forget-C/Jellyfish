@@ -745,7 +745,8 @@ def detail(plan: ShootingPlan) -> PlanRead:
                               (plan.design_data or {}).get("_still_positions", []) if row["shot_id"] in current]
     result.alternatives = [VideoAlternativeRead.model_validate(row) for row in
                            (plan.design_data or {}).get("_alternatives", []) if row["positions"][0]["shot_id"] in current]
-    result.video_positions = [VideoPosition.model_validate(row) for row in (plan.design_data or {}).get("_video_positions", [])]
+    result.video_positions = [VideoPosition.model_validate(row) for row in
+                              (plan.design_data or {}).get("_video_positions", []) if row["shot_id"] in current]
     result.video_models = (plan.design_data or {}).get("_video_models", {})
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)

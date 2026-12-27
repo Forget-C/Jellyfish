@@ -84,3 +84,17 @@ async def test_choose_once_per_scope_and_restore(tmp_path):
             assert [row["selected"] for row in saved["alternatives"]] == expected
             assert data(await client.put(path, json=change)) == data(await client.get(path)) == saved
             assert saved["shots"] == main["shots"] and saved["video_positions"] == main["video_positions"]
+
+
+@pytest.mark.asyncio
+async def test_actual_cut_replaces_shot_not_segments(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        path, base, key, main = await setup_plan(client, sessions)
+        [shot] = main["shots"]
+        alt = dict(source_ids=["a"], positions=[video(key, str(uuid4()), "side", 0, 4, "video")])
+        data(await client.put(path, json=dict(base, revision=3, plan_alternative=alt)))
+        parts = [dict(shot, id=str(uuid4()), duration=n) for n in (4, 8)]
+        split = dict(shot_id=key, kind="time", note="第四秒切入", parts=parts)
+        saved = data(await client.put(path, json=dict(base, revision=4, split_shot=split)))
+        assert saved == data(await client.get(path))
+        assert saved["shots"] == parts and not saved["alternatives"] and not saved["video_positions"]
