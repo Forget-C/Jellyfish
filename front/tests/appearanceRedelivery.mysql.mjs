@@ -79,6 +79,12 @@ try {
   await send(controls, { unavailable_media_key: null })
   assert.deepEqual(await reread(), initial)
   assert.equal((await send(studio + '/files/' + file)).usage_count, 0)
+  const downloadFirst = async () => {
+    const response = await page.request.get(studio + '/files/' + file + '/download')
+    assert.equal(response.status(), 200)
+    return response.body()
+  }
+  const archivedBytes = await downloadFirst()
   const history = async () => {
     await page.goto(origin)
     await button('任务中心').click()
@@ -135,6 +141,7 @@ try {
   assert.deepEqual([member.view_angle, member.is_primary, member.is_view_default], ['LEFT', false, false])
   assert.equal((await send(studio + '/files/' + file)).usage_count, 1)
   assert.deepEqual((await read(first.id)).outputs, [receipt])
+  assert.deepEqual(await downloadFirst(), archivedBytes)
   assert.equal((await send(controls)).media_calls.length, 1)
   process.stdout.write(JSON.stringify({task: first.id, receipt, member: member.id}) + '\n')
   assert.equal((await page.request.delete(studio + '/files/' + file)).status(), 409)
@@ -168,8 +175,21 @@ try {
   await history()
   await dialog.getByText('张河 · ' + old.id).waitFor({ timeout: 5000 })
   assert.equal(await button('恢复原交付').count(), 0)
-  await button('另行采用').click({ timeout: 4000 })
-  await page.getByRole('radio', { name: new RegExp(replacement.id) }).check({ timeout: 5000 })
+  const chooseReplacement = async () => {
+    await button('另行采用').click({ timeout: 4000 })
+    await page.getByRole('radio', { name: new RegExp(replacement.id) }).check({ timeout: 5000 })
+  }
+  const replacementImages = actors + '/' + replacement.id + '/images'
+  const beforeAdoption = await send(replacementImages)
+  await chooseReplacement()
+  const adoption = page.getByRole('dialog', { name: '另行采用', exact: true })
+  await adoption.getByRole('button', { name: /取\s*消/ }).click({ timeout: 4000 })
+  await adoption.waitFor({ state: 'hidden' })
+  assert.deepEqual(await send(replacementImages), beforeAdoption)
+  assert.equal((await send(otherUrl)).usage_count, 0)
+  assert.deepEqual((await read(second.id)).outputs, lost.outputs)
+  assert.equal((await send(controls)).media_calls.length, 2)
+  await chooseReplacement()
   const append = actors + '/' + replacement.id + '/candidate-photos'
   const confirm = async status => {
     const [response] = await Promise.all([
@@ -187,7 +207,7 @@ try {
   const added = await confirm(201)
   const [newMember] = await send(append, added)
   assert.deepEqual([newMember.file_id, newMember.view_angle], [otherFile, 'BACK'])
-  assert.deepEqual((await send(actors + '/' + replacement.id + '/images')).items.filter(row => row.file_id), [newMember])
+  assert.deepEqual((await send(replacementImages)).items.filter(row => row.file_id), [newMember])
   assert.equal((await send(otherUrl)).usage_count, 1)
   assert.deepEqual(await (await page.request.get(otherUrl + '/download')).body(), bytes)
   assert.deepEqual((await read(second.id)).outputs, lost.outputs)

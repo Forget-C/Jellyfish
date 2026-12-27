@@ -1,6 +1,7 @@
 // 样本 E/G：同次创建跨批选图，按实际提交核实建档成员和重放。
 import { recordEvidence } from './appearance-evidence.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
+import { deniedCandidateAdoption } from './appearance-private-adoption.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -20,6 +21,7 @@ try {
   await button('新建').first().click()
   await page.getByRole('button', { name: /^智能创建/ }).click()
   const { submit, status, choose } = appearanceSelection({ page, api, studio, send, button })
+  const submitted = page.waitForRequest(r => r.url().endsWith('/appearance-candidates') && r.method() === 'POST')
   const [front, spare] = await submit('卷发', ['正面', '背面'])
   await status(front.task).getByRole('button', { name: '选用这张图片' }).click()
   await page.getByRole('dialog', { name: '智能创建' }).getByRole('button', { name: '返回' }).click()
@@ -115,10 +117,58 @@ try {
   await dialog.getByText('已采用至演员「江涛」').waitFor({ timeout: 5000 })
   await dialog.getByText('输出 #1 · ' + side.file).waitFor({ timeout: 4000 })
   await dialog.getByText('#' + side.task).waitFor({ timeout: 4000 })
-  await send(controls, { subject: ['default', 'reader'] })
-  const hidden = await fresh.request.get(api + '/api/v1/film/tasks/asset-images/actor/' + actor.id + '/' + members[0].id + '/parameters')
-  assert.ok(hidden.status() === 404 || (await hidden.json()).data === null)
+  await fresh.goto('about:blank')
+  const tasks = api + '/api/v1/film/tasks'
+  const asset = actors + '/' + actor.id
+  const generation = studio + '/generation-tasks'
+  const basis = (await send(tasks + '/' + spare.task + '/result')).metadata.appearance_candidate
+  const rounds = generation + '/appearance-candidates/' + basis.creation_id + '/rounds?project_id=' + project.id
+  assert.equal((await send(rounds)).length, 3)
+  const request = await submitted
+  const key = request.headers()['idempotency-key']
+  assert.ok(key)
+  const originals = []
+  for (const photo of [front, spare]) {
+    const url = studio + '/files/' + photo.file
+    const download = await fresh.request.get(url + '/download')
+    assert.equal(download.status(), 200)
+    originals.push({ ...photo, url, bytes: await download.body() })
+  }
+  for (const subject of [['default', 'editor'], ['default', 'library-manager'], ['default', 'reader'], ['another', 'admin']]) {
+    await send(controls, { subject })
+    const adoption = await deniedCandidateAdoption(fresh, asset, project.id, spare.task, spare.file)
+    if (subject[0] === 'default') {
+      const replay = await fresh.request.post(request.url(), {
+        data: request.postDataJSON(), headers: { 'Idempotency-Key': key },
+      })
+      assert.equal(replay.status(), subject[1] === 'reader' ? 403 : 409)
+    }
+    assert.deepEqual((await send(tasks)).items, [])
+    assert.equal((await fresh.request.get(rounds)).status(), 404)
+    for (const { task, url, bytes } of originals) {
+      assert.equal((await fresh.request.get(tasks + '/' + task + '/result')).status(), 404)
+      assert.equal((await fresh.request.post(generation + '/appearance-tasks/' + task + '/retry')).status(), 404)
+      const download = await fresh.request.get(url + '/download')
+      if (subject[0] === 'another') {
+        assert.equal(download.status(), 404)
+        assert.equal((await fresh.request.get(url)).status(), 404)
+        continue
+      }
+      assert.equal(download.status(), 200)
+      assert.deepEqual(await download.body(), bytes)
+      const detail = await send(url)
+      assert.deepEqual(detail.task_locations, [])
+      assert.equal(detail.visible_usage_count, Number(task === front.task))
+      for (const privateValue of ['卷发', basis.creation_id, task]) assert.ok(!JSON.stringify(detail).includes(privateValue))
+    }
+    const source = await fresh.request.get(tasks + '/asset-images/actor/' + actor.id + '/' + members[0].id + '/parameters')
+    assert.ok(source.status() === 404 || (source.status() === 200 && (await source.json()).data === null))
+    recordEvidence({ subject, adoption, creation: basis.creation_id })
+  }
   await send(controls, { subject: ['default', 'admin'] })
+  assert.deepEqual((await send(asset + '/images')).items, members)
+  assert.equal((await send(studio + '/files/' + spare.file)).usage_status, 'history')
+  assert.equal((await send(tasks)).items.length, 5)
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.deepEqual(media_calls.map(row => row.body.n), [1, 1, 1, 1, 1])
