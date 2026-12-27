@@ -252,6 +252,9 @@ def _supported_parts(group, entries, redirects, originals, sources=None):
         return
     edges = defaultdict(set)
     for link in group.links:
+        # 同场重复只由 _consolidate 核对，不能再充当跨场身份证据。
+        if link.basis == 'duplicate':
+            continue
         left = members.get(redirects.get(link.left, link.left))
         right = members.get(redirects.get(link.right, link.right))
         if not left or not right or left['scene'] == right['scene'] or left['kind'] != right['kind']:
@@ -460,11 +463,16 @@ def preview(row, task, original, groups, result, context, positions, reviewed):
     links = {id(link): dict(link.model_dump(), evidence=group.evidence, effective=False,
                             reason='invalid', missing=[])
              for group in groups for link in group.links if link.basis not in ('related', 'detail', 'duplicate')}
-    trial = {**result, 'assignments': {}, 'link_checks': links}
+    survivors = {}
+    trial = {**result, 'assignments': {}, 'link_checks': links, 'survivors': survivors}
     _apply(deepcopy(row), task, original, groups, trial, context, positions.copy(), reviewed, original)
-    entries = {item['id']: item for item in trial['report']['entries']}
+    # 未选成员只提供保留归属，参与逐边核对，但不扩大本轮可操作名单。
+    entries = {key: dict(story=item['story'], reason='protected' if item['protected'] else 'existing')
+               for key, item in original.items()}
+    entries.update((item['id'], item) for item in trial['report']['entries'])
     for link in links.values():
-        left, right = entries.get(link['left']), entries.get(link['right'])
+        # 证据仍指向原始端点，关系是否生效按同场去重后保留的成员核对。
+        left, right = (entries.get(survivors.get(key, key)) for key in (link['left'], link['right']))
         if not left or not right or link['missing']:
             continue
         if link['reason'] == 'conflict' and left['story'] == right['story']:
@@ -602,13 +610,22 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
                 reasons[link.right] = 'suggestion'
             continue
         # 整条制作关系一起核对，防止通过不明成员间接合并已区分的身份。
-        identities = {item['source_identity_id'] for item in valid if item.get('source_identity_id')}
+        # 旧归属仍保留的成员也约束整组身份，即使本轮只提议移动其中一员。
+        stories = {positions[item['id']][0] for item in valid}
+        identities = {item['source_identity_id'] for key, item in current.items()
+                      if item.get('source_identity_id') and key in positions and positions[key][0] in stories}
         if len(identities) > 1 and not group.split_members:
             reasons.update((item['id'], 'protected') for item in valid)
             continue
-        decision = _separation(row, {positions[item['id']][0] for item in valid}, basis)
-        if decision == 'independent':
-            reasons.update((item['id'], decision) for item in valid)
+        decision = _separation(row, stories, basis)
+        # 同场人工独立也约束整条提议，先于去重，避免经第三个对象间接吞并。
+        by_scene = defaultdict(set)
+        for item in valid:
+            by_scene[item['scene']].add(item['id'])
+        if decision == 'independent' or any(
+                ids.issuperset(pair) for scene, ids in by_scene.items() if scene in draft.contexts
+                for pair in draft.contexts[scene].independent_pairs):
+            reasons.update((item['id'], 'independent') for item in valid)
             continue
         if (group.split_members or group.corrected_kind) and (keys & conflicts or any(link.basis == 'duplicate' for link in group.links)):
             continue
@@ -642,6 +659,8 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
         redirects = {}
         if not decision:
             valid, redirects = _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates)
+            if 'survivors' in result:
+                result['survivors'].update(redirects)
         for item in valid:
             key = item['id']
             if item['description'] != original[key]['description']:
