@@ -1352,7 +1352,15 @@ class CanvasAssistant:
                         proposal = None
                         edit_draft.proposal_issues.append(CanvasAssistantProposalIssue(
                             message='修订需要保留原冲突改动组的操作范围。'))
-                    if proposal is not None:
+                    if proposal is not None and any(
+                        group['id'] == command.revises_group_id and group['state'] == 'rejected'
+                        for group in revised_proposal.proposal.get('groups') or ()
+                    ):
+                        receipt = revised_proposal.proposal_receipt or {}
+                        revised_proposal.proposal_receipt = {**receipt, '_replaced_rejections': {
+                            **receipt.get('_replaced_rejections', {}), command.revises_group_id: command.request_id,
+                        }}
+                    elif proposal is not None:
                         original = revised_proposal.proposal
                         revisable_ids = {group['id'] for group in revision.get('groups') or ()}
                         original_groups = [
@@ -2425,6 +2433,16 @@ def _revision_scope(turn, group_id=None):
     proposal = turn.proposal
     if proposal.get('groups') is None:
         return proposal
+    # A declined group can seed one explicit, separately approved card revision.
+    # Only the planning copy is pending. The original decision stays final.
+    if group_id and group_id not in (turn.proposal_receipt or {}).get('_replaced_rejections', {}):
+        for group in proposal['groups']:
+            if group['id'] == group_id and group['state'] == 'rejected' and any(
+                entry['outcome'] == 'rejected' and group_id in entry.get('group_ids', ())
+                for entry in turn.approval_audit or ()
+            ):
+                return {**proposal, **group['edits'][0], 'state': 'pending',
+                        'groups': [{**group, 'state': 'pending'}]}
     signed = {group_id for entry in turn.approval_audit or () if entry['outcome'] == 'approved'
               for group_id in entry.get('group_ids') or ()}
     groups = [group for group in proposal['groups'] if group['state'] == 'pending' and group['id'] not in signed
