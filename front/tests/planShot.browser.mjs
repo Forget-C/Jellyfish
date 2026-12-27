@@ -4,7 +4,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const migration = process.argv.includes('--migration')
 const stale = process.argv.includes('--stale-writing')
-const batch = migration || stale || process.argv.includes('--batch-writing')
+const compare = process.argv.includes('--compare-writing')
+const batch = compare || migration || stale || process.argv.includes('--batch-writing')
 const dynamic = process.argv.includes('--dynamic')
 const correction = process.argv.includes('--prompt-correction')
 const review = correction || process.argv.includes('--prompt-review')
@@ -29,7 +30,7 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: compare ? 37161 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -796,7 +797,42 @@ try {
     }
   }
   const panel = page.getByRole('group', { name: '选择编写位置' })
-  if (batch) {
+  if (compare) {
+    await page.getByText('批量编写', { exact: true }).click()
+    const methods = panel.getByLabel('编写方式')
+    const read = storyboardRequests(other, controls).send
+    const all = []
+    for (const modes of [['design', 'design', 'design'], ['smart', 'smart', 'smart'], ['smart', 'design', 'smart']]) {
+      const start = performance.now()
+      const offset = (await send(controls)).direction_calls?.length ?? 0
+      for (const [i, mode] of modes.entries()) await methods.nth(i).selectOption(mode)
+      await panel.getByRole('button', { name: '确认批量编写' }).click()
+      const drafts = panel.getByLabel('批量编写候选')
+      await drafts.nth(2).waitFor({ timeout: 20000 })
+      const texts = await drafts.evaluateAll(nodes => nodes.map(n => n.value))
+      const calls = ((await send(controls)).direction_calls ?? []).slice(offset)
+      console.log(modes, texts, texts.map(t => t.length), calls.length, performance.now() - start)
+      const rows = [...result.still_positions, ...result.video_positions]
+      const scopes = calls.filter(row => row.at(-1).includes('"storyboard"')).map(row => JSON.parse(row.at(-1)).storyboard.writing)
+      assert.deepEqual(scopes.map(s => s.position.position.position_id).sort(),
+        rows.filter((_, i) => modes[i] === 'smart').map(row => row.position.position_id).sort())
+      for (const scope of scopes) {
+        const saved = result.position_prompts.find(p => p.position_id === scope.position.position.position_id)
+        assert.equal(scope.references.length, saved?.references?.length ?? 0)
+      }
+      assert.equal(calls.length, modes.filter(m => m === 'smart').length * 2)
+      assert.deepEqual(await read(detail), result)
+      all.push(texts)
+      await panel.getByRole('button', { name: '清空本批候选并重新选择' }).click()
+    }
+    const [rule, smart, mixedTexts] = all
+    assert.match(rule[0], /姿态特写.*摄影机全程跟拍/s)
+    assert.doesNotMatch(rule[0], /敲门|转身/)
+    assert.deepEqual(smart, ['桌左青年，柔光', '桌左青年，柔光', '桌左青年，柔光'])
+    assert.match(rule[1], /缓推，敲门三声.*第七秒结束第三声.*余量 1 秒/s)
+    assert.match(rule[2], /第三声已落，尚未转身.*第三声后转身.*谁在那儿.*不重放第三声/s)
+    assert.deepEqual(mixedTexts, [smart[0], rule[1], smart[2]])
+  } else if (batch) {
     await page.getByText('批量编写', { exact: true }).click({ timeout: 4000 })
     const methods = panel.getByLabel('编写方式')
     assert.equal(await methods.count(), 3)
@@ -892,7 +928,7 @@ try {
       assert.equal(result.position_prompts.find(p => p.purpose === 'image').text, '人工例外：保留逆光')
     }
   }
-  if (batch && !stale) {
+  if (batch && !stale && !compare) {
     assert.deepEqual(await send(detail), result)
     await panel.getByRole('button', { name: '保存本份正文' }).first().waitFor({ timeout: 3000 })
     const adopt = panel.getByRole('button', { name: '保存本份正文' })
@@ -1016,7 +1052,7 @@ try {
       assert.deepEqual(cross.production_history.position_prompts.filter(p => p.shot_id === joined.shots[0].id), joined.position_prompts)
       result = cross
     }
-  } else if (writing && !stale) {
+  } else if (writing && !stale && !compare) {
     const imagePrompt = page.getByLabel('图片提示词正文').locator('xpath=ancestor::fieldset[1]')
     await imagePrompt.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
     await imagePrompt.getByLabel('本次编写建议').fill('突出青年')
