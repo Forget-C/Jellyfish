@@ -52,7 +52,11 @@ async def test_preview_checks_saved_and_draft_scope_without_granting_generation(
     body = {"asset_type": "actor", "resource": resource}
     policy.level = ProjectAccess.READ
     assert "红发" in (await data(client.post(saved, json={})))["execution_prompt"]
-    await data(client.post(draft, json=body))
+    for actor_id in ("a", "unsaved"):
+        payload = {**body, "resource": {**resource, "id": actor_id, "hair": "蓝发"}}
+        preview = await data(client.post(draft, json=payload))
+        assert "蓝发" in preview["execution_prompt"]
+        assert "红发" not in preview["execution_prompt"]
     submit = f"{STUDIO}/generation-tasks/actors/a/slots/{slot}/tasks"
     assert (await client.post(submit, json=BODY)).status_code == 403
     policy.level = ProjectAccess.NONE

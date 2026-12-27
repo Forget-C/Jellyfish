@@ -11,7 +11,8 @@ const url = process.env.CANVAS_BROWSER_DATABASE_URL
 assert.match(url ?? '', /^mysql\+aiomysql:\/\/[^/?#]+@127\.0\.0\.1:\d+\/jellyfish_check_s05a5_\w+$/)
 assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
 const reuse = process.env.CHECK_REUSE === '1'
-const lastUse = reuse || process.env.CHECK_LAST_USE === '1'
+const race = process.env.CHECK_RACE === '1'
+const lastUse = race || reuse || process.env.CHECK_LAST_USE === '1'
 const sharedLooks = process.env.CHECK_SHARED_LOOKS === '1'
 const samples = []
 const ownership = sharedLooks || lastUse || process.env.CHECK_OWNERSHIP === '1'
@@ -24,6 +25,7 @@ async function start(phase) {
     ...(ownership ? { port: 25825, apiPort: 25826 } : {}),
     ...(sharedLooks ? { port: 25934, apiPort: 25935 } : {}),
     ...(lastUse ? { port: 25933, apiPort: 25934 } : {}),
+    ...(race ? { port: 25962, apiPort: 25963 } : {}),
     ...(reuse ? { port: 25942, apiPort: 25943 } : {}),
     ...(process.env.CHECK_INTERRUPT ? { port: 25972, apiPort: 25973 } : {}),
     ...(process.env.CHECK_RELEASE ? { port: 25434, apiPort: 25435 } : {}),
@@ -64,7 +66,9 @@ try {
   assert.equal(side.is_primary, false)
   if (ownership) {
     if (lastUse) {
-      for (const [color, view_angle] of [['pink', 'BACK'], ['red', 'TOP']]) {
+      const colors = [['pink', 'BACK'], ['red', 'TOP']]
+      if (race) colors.push(['cyan', 'DETAIL'], ['yellow', 'THREE_QUARTER'])
+      for (const [color, view_angle] of colors) {
         const file = await picture(color)
         const response = await first.page.request.post(files + 'upload', { multipart: { project_id, file } })
         const file_id = (await response.json()).data.id
@@ -194,7 +198,10 @@ try {
     recovery.refresh(inventory())
     assert.deepEqual(await snapshot(), final)
   }
-  if (ownership) {
+  if (race) {
+    const { checkReleaseRace } = await import('./checkReleaseRace.mjs')
+    await checkReleaseRace({ ...next, project_id, role, samples, inventory, hashes })
+  } else if (ownership) {
     const { checkOwnership } = await import('./checkOwnership.mjs')
     await checkOwnership({ ...next, inventory, project_id, side, original, legacy, other,
       lastUse: (lastUse || sharedLooks) && { samples, hashes, role, sharedLooks } })
