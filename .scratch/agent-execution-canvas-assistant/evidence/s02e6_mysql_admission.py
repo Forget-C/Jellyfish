@@ -23,10 +23,10 @@ from tests.simplification_baseline import workload
 BASE = '/api/v1/studio'
 
 
-def race(client, other, db, url, commands, endpoint='/turns'):
+def race(client, other, db, url, commands, endpoint='/turns', *, existing_session=False):
     """由第三条连接只占锁，依次确认两个等待线程再释放。"""
     with ThreadPoolExecutor(2) as pool, db.cursor() as cursor:
-        lock = ('SELECT id FROM generation_canvases WHERE id=%s FOR UPDATE' if endpoint == '/turns'
+        lock = ('SELECT id FROM generation_canvases WHERE id=%s FOR UPDATE' if endpoint == '/turns' and not existing_session
                 else 'SELECT canvas_id FROM canvas_assistant_sessions WHERE canvas_id=%s FOR UPDATE')
         cursor.execute(lock, url.split('/')[-1])
         assert cursor.fetchone()
