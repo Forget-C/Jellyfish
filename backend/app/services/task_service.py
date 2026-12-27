@@ -1430,10 +1430,12 @@ class TaskService:
     async def requeue_unsent_canvas_media(self, task_id: str, worker_id: str | None) -> bool:
         """与外发共用行锁。仅退回仍由旧进程持有的未发送任务，重新领取时复核资格。"""
         row = await self._lock(task_id)
-        if (not worker_id or not row or row.worker_instance_id != worker_id
-                or row.status != TaskStatus.running or row.stage != 'submitting'
-                or row.target_type != 'canvas_node' or row.kind not in ('image_generation', 'video_generation')
-                or row.provider_task_id or (row.execution_progress or {}).get('canvas_unsent_owner') != worker_id):
+        if not worker_id or not row or row.worker_instance_id != worker_id:
+            return False
+        if (row.status != TaskStatus.running or row.stage != 'submitting'
+                or row.target_type != 'canvas_node' or row.kind not in ('image_generation', 'video_generation')):
+            return False
+        if row.provider_task_id or (row.execution_progress or {}).get('canvas_unsent_owner') != worker_id:
             return False
         if row.cancel_requested_at:
             await self.finish(task_id, cancelled=True)
