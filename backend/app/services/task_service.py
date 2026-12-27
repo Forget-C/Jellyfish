@@ -401,6 +401,9 @@ class TaskService:
         if snapshot.get('await_clues'):
             status = await self.db.scalar(select(Task.status).where(Task.id == snapshot['clue_task']).with_for_update())
             snapshot['await_clues'] = status not in TERMINAL_TASK_STATUSES
+        if source.target_type == 'storyboard_draft':
+            # 原入口以耗尽任务重试表示追加，须在创建关联任务、判断是否继承用量之前确定。
+            snapshot['budget_extension'] = source.error_code == 'chapter_budget_exhausted'
         if source.target_type == 'storyboard_organization':
             snapshot.pop('await_extractions', None)
             snapshot['object_order'] = str(time_ns())

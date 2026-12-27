@@ -10,11 +10,11 @@ def data(response):
     return response.json()['data']
 
 
-def prepare(client):
-    raw = '红伞落地。蓝帽落地。绿鞋落地。'
+def prepare(client, raw='红伞落地。蓝帽落地。绿鞋落地。'):
     data(client.patch(CHAPTER, json=dict(raw_text=raw,
                                         expected_basis_version=data(client.get(CHAPTER))['basis_version'])))
-    scenes = [dict(id=key, title=key, span=dict(start=i * 5, end=i * 5 + 5)) for i, key in enumerate('abc')]
+    keys = 'abcde'[:len(raw) // 5]
+    scenes = [dict(id=key, title=key, span=dict(start=i * 5, end=i * 5 + 5)) for i, key in enumerate(keys)]
     path = CHAPTER + '/storyboard-drafts/' + str(uuid4())
     draft = data(client.put(path, params=dict(project_id='project'),
                             json=dict(revision=0, source_version=sha256(raw.encode()).hexdigest(),

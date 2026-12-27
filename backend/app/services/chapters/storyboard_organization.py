@@ -553,6 +553,38 @@ def _ordered_proposals(groups, original):
     return relations, others + storyboard_batches.combine(chains)
 
 
+def _changed_dependencies(original, current, positions, unchanged, groups):
+    """交付时沿原归属、现归属和共同提议传播变化，避免只应用失效方案的一部分。"""
+    if original is current:  # 预演仍使用同一份冻结成员。
+        return set()
+    owners = defaultdict(set)
+    changed = set()
+    for key, item in original.items():
+        owners[item['story']].add(key)
+        if item != current.get(key) or item['scene'] not in unchanged:
+            changed.add(key)
+    for key, (story, _, _) in positions.items():
+        if story in owners:
+            owners[story].add(key)
+            if key not in original:
+                changed.add(key)
+
+    neighbors = defaultdict(set)
+    for members in [*owners.values(), *(group.members for group in groups)]:
+        if not members:
+            continue
+        first = next(iter(members))
+        neighbors[first].update(members)
+        for key in members:
+            neighbors[key].add(first)
+    pending = list(changed)
+    while pending:
+        for key in neighbors[pending.pop()] - changed:
+            changed.add(key)
+            pending.append(key)
+    return changed
+
+
 def _apply(row, task, original, groups, result, context, positions, reviewed, current):
     """按本次读取的草稿投影整理结果，预演和正式写入走同一套规则。"""
     initial = positions.copy()
@@ -579,6 +611,7 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
     names = dict(draft.story_names)
     automatic = dict((row.organization_state or {}).get('automatic_names', {}))
     relations, groups = _ordered_proposals(groups, original)
+    changed = _changed_dependencies(original, current, initial, unchanged, groups)
     # 同一成员同时出现在不同身份方案时，不能因模型的输出顺序提前占用它。
     proposed = defaultdict(set)
     for group in groups:
@@ -591,6 +624,9 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             if key not in conflicts:
                 evidence[key] = group.evidence[:500]
             reasons[key] = 'ambiguous' if len(proposed[key]) > 1 else 'invalid'
+        if keys & changed:
+            reasons.update((key, 'expired') for key in keys)
+            continue
         if len(keys) != len(group.members):
             continue
         valid = [item for key, item in original.items() if key in keys and len(proposed[key]) <= 1 and key in positions and key not in assignments
