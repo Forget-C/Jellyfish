@@ -1458,6 +1458,20 @@ async def database():
             raise
 
 
+@app.post('/test/history/retained/{canvas_id}')
+async def retained_history(canvas_id: str):
+    """为已独立保存的章节画布附上退出流程的历史失败任务。"""
+    from app.models.generation_canvas import GenerationCanvas
+    from app.models.task import Task
+    from app.services.generation_canvas.retirement_upgrade import RETIRED_STAGE, EXPIRED_REASON
+    async with sessions.begin() as db:
+        row = await db.get(GenerationCanvas, canvas_id)
+        assert row.project_id == project_id and row.document['fixed_source']['chapter_id']
+        db.add(Task(id='retired-image', project_id=project_id, tenant_id='default', initiator_user_id='admin',
+                    kind='image_generation', status='failed', stage=RETIRED_STAGE, error_message=EXPIRED_REASON,
+                    input_snapshot={'canvas_id': canvas_id, 'card_id': 'retired-model'}))
+
+
 @app.post('/test/history/criterion/{canvas_id}')
 async def import_criterion_fixture(canvas_id: str):
     """在隔离空画布中升级一张带历史限制的要求卡。"""
