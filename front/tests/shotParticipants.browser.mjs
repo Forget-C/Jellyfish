@@ -1,3 +1,4 @@
+import { addParticipantSources } from './participantSources.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -14,29 +15,7 @@ try {
   await send(studio + '/chapters', { id: 'retained', project_id: project, title: '旧雨', index: 1, raw_text: '月下雨停。' })
   const { id, document } = await send(chapter + '/canvases' + query + '&request_id=' + crypto.randomUUID(), undefined, 'POST')
   const path = studio + '/generation-canvases/' + id + query
-  const files = []
-  for (const color of ['red', 'blue']) {
-    const png = await page.evaluate(value => {
-      const canvas = document.createElement('canvas')
-      const ctx = canvas.getContext('2d')
-      ctx.fillStyle = value
-      ctx.fillRect(0, 0, 300, 150)
-      return canvas.toDataURL().split(',')[1]
-    }, color)
-    const buffer = Buffer.from(png, 'base64')
-    const upload = await page.request.post(studio + '/files/upload', { multipart: {
-      project_id: project, usage_kind: 'generation_upload', file: { name: color + '.png', mimeType: 'image/png', buffer },
-    } })
-    assert.ok(upload.ok(), await upload.text())
-    const file_id = (await upload.json()).data.id
-    files.push({ file_id, buffer })
-    const card_id = color + '-image'
-    const source = { canvas_id: id, card_id, port_id: 'image', position: 0 }
-    document.cards.push({ id: card_id, type: 'content.image', file_id },
-      { id: color, type: 'reference.costume', name: color, angle: '正面', image_binding: { file_id, source } })
-    document.edges.push({ id: color, source_card: card_id, source_port: 'image', target_card: color, target_port: 'image_source' })
-    document.input_order[color] = { image_source: [color] }
-  }
+  const files = await addParticipantSources(page, studio, project, id, document)
   const shot = { id: 'shot', type: 'direction.shot', name: '双影', sound: { text: '江涛去哪了？' } }
   const save = (revision, card) => page.request.put(path, { data: {
     request_id: crypto.randomUUID(), expected_revision: revision, document: { ...document, cards: [...document.cards, card] },

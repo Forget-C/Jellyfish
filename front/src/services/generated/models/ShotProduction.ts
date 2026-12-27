@@ -8,6 +8,7 @@ import type { AppliedVideoConfig } from './AppliedVideoConfig';
  */
 export type ShotProduction = {
     model_card_id: string;
+    kept_video?: (string | null);
     applied_video?: (AppliedVideoConfig | null);
     role: 'image' | 'start_frame' | 'end_frame' | 'segment' | 'alternative' | 'text';
     position_id?: (string | null);
