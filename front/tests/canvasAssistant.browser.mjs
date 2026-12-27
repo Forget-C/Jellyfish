@@ -48,8 +48,18 @@ const locationRequests = []
 const intentOnly = process.env.CANVAS_ASSISTANT_INTENT_ONLY
 const namedEdit = '把窗边特写的推近放慢，先给我看改动'
 const readCoverageOnly = process.env.CANVAS_ASSISTANT_READ_ONLY
-const proposalOnly = readCoverageOnly || intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
+const singleCard = process.env.CANVAS_ASSISTANT_SINGLE_ONLY
+const proposalOnly = singleCard || readCoverageOnly || intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
 const proposalRequests = []
+function slowPush(read) {
+  assert.deepEqual(read.cards.map(card => card.id), ['target'])
+  const [card] = read.cards
+  const segment = card.prompt.segments.find(item => item.text === '快速推近')
+  assert.ok(segment)
+  return [{ title: '推近速度', changes: [{ kind: 'edit_field', change: {
+    card_id: card.id, target: { kind: 'video_prompt_segment', segment_id: segment.id }, text: '缓慢推近',
+  } }] }]
+}
 const observed = []
 const replyGates = new Map()
 const multipleToolRequest = '核对连续与并行画布读取'
@@ -665,7 +675,7 @@ const provider = createHttpServer(async (request, response) => {
       const card = draft.cards.find(item => item.id === (proposalOnly ? 'target' : draft.target_card_ids[0]))
       const target = { kind: 'video_prompt_segment', segment_id: 'text' }
       const edit = { card_id: card.id, target, text: '缓慢推近' }
-      const operation = readCoverageOnly ? preview(['target', 'other'].map(card_id => ({
+      const operation = singleCard ? preview(slowPush(draft)) : readCoverageOnly ? preview(['target', 'other'].map(card_id => ({
         title: card_id + '推近速度', changes: [editChange({ ...edit, card_id,
           target: { ...target, segment_id: draft.cards.find(item => item.id === card_id).prompt.segments[0].id },
         })],
@@ -722,6 +732,13 @@ const provider = createHttpServer(async (request, response) => {
   }
   const writeRequest = turns.at(-1)
   const actualText = typeof writeRequest === 'string' ? writeRequest.split('\n\n用户请求：\n').at(-1) : writeRequest
+  if (singleCard && actualText === '把这张卡的推近放慢') {
+    const read = JSON.parse(writeRequest.match(/本轮画布参考数据：\n(.+)\n\n用户请求：/)[1])
+    const content = JSON.stringify({ reply: '已给出修改建议', groups: slowPush(read) })
+    replyJson({ id: 'slow-push', object: 'chat.completion', created: 1, model,
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] })
+    return
+  }
   if (typeof writeRequest === 'string' && /用户请求：\n(?:写入画布|按此方案继续)$/.test(writeRequest)) {
     const content = JSON.stringify({ reply: '请审批镜头卡', groups: [{ title: '镜头方案', changes: [{
       kind: 'add_card', reference: 'shot-01', card: { kind: 'add_text_card', text: '镜头 01 用慢速推近。' },
@@ -2626,7 +2643,7 @@ try {
       ...(generated ? { generated_prompt: { version: 1, edit_confirmed: true } } : {}),
     })
     const document = { ...saved.document, cards: [...(saved.document.cards || []),
-      card('target', '已保存正文', true), card('other', '另一个同名模型卡')] }
+      card('target', singleCard ? '快速推近' : '已保存正文', true), card('other', '另一个同名模型卡')] }
     if (intentOnly) {
       document.cards.push(card('race-a', '巷口追逐'), card('race-b', '街尾追逐'))
       document.display_titles = { ...document.display_titles,
@@ -2644,6 +2661,28 @@ try {
     const originalReadDocument = readCoverageOnly ? (await (await fetch(url)).json()).data.document : null
     await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
     await page.locator('[data-card-id="target"]').click()
+    if (singleCard) {
+      const before = (await (await fetch(url)).json()).data
+      await open()
+      if (singleCard === 'native') {
+        await panel.getByRole('combobox', { name: '助手模型' }).click()
+        await page.locator('.ant-select-item-option').getByText('browser-tool-model · 可读画布与提出修改', { exact: true }).click()
+        await panel.getByText('browser-tool-model', { exact: true }).waitFor()
+      }
+      proposalRequests.length = 0
+      const admission = page.waitForResponse(response =>
+        response.request().method() === 'POST' && response.url().includes('/' + canvas.id + '/turns'))
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('把这张卡的推近放慢')
+      await panel.getByRole('button', { name: '发送消息' }).click()
+      const { verifyPendingProposal } = await import('./canvasAssistantProposal.mjs')
+      await verifyPendingProposal({ page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat,
+        requests: proposalRequests, decision: activeDecision(approvalTitle), entry: decisionEntry(approvalTitle), singleCard })
+      const after = (await (await fetch(url)).json()).data
+      assert.equal(after.revision, before.revision)
+      assert.deepEqual(after.document, before.document)
+      assert.equal(videoRequests.length, 0)
+      continue
+    }
     await page.getByRole('button', { name: '编辑提示词', exact: true }).click()
     const draft = page.getByRole('textbox', { name: '模型正文', exact: true })
     await draft.fill('只在本地编辑器看到')
