@@ -1,3 +1,4 @@
+import { reopenJourney } from './personJourneyReopen.mjs'
 import { retryReceipt } from './personReceipt.mjs'
 // 样本 M。正面在途，侧面先归档，背面首次明确被拒。按具体原任务核实重试范围。
 import assert from 'node:assert/strict'
@@ -66,6 +67,8 @@ try {
       await page.locator('.ant-select-item-option:visible').getByText(name, { exact: true }).click()
       await page.locator('.ant-select-item-option:visible').first().waitFor({ state: 'hidden' })
     }
+    const preview = await page.getByRole('textbox', { name: '最终提示词' }).evaluateAll(nodes => nodes.map(node => node.value))
+    assert.equal(preview.length, 3)
     if (portrait) await retryReceipt(page, peer, api, '**/actor-portraits/*', data => data.task_ids)
     const pending = page.waitForResponse(r => r.url().includes(portrait ? '/actor-portraits/' : '/appearance-candidates') && r.request().method() === 'POST')
     await button(portrait ? '生成并补入档案' : '生成候选').click()
@@ -214,11 +217,16 @@ try {
     assert.equal((await read(back)).metadata.appearance_candidate.retry_task_id, child)
     assert.equal(await button('仅重试这一张').count(), 0)
     if (!portrait) assert.deepEqual((await send(actors + '?project_id=' + project.id)).items, [])
+    if (portrait) await reopenJourney({
+      device, api, studio, actors: [[actor, await members()]],
+      tasks: [completed, early, retried].map(task => [task.task_id, task.outputs[0].file_id]),
+    })
     const { calls, media_calls } = await send(controls)
     assert.deepEqual(calls, [])
     assert.equal(media_calls.length, portrait ? 9 : 4)
     const current = media_calls.slice(-4)
     assert.deepEqual(current.map(call => call.body.prompt.slice(-2)).sort(), ['侧面', '正面', '背面', '背面'])
+    assert.deepEqual([completed, early, failed].map(task => task.metadata.appearance_candidate.execution_prompt), preview)
     const expected = [completed, early, failed, retried].map(task => task.metadata.appearance_candidate.execution_prompt)
     assert.deepEqual(current.map(call => call.body.prompt).sort(), expected.sort())
     for (const { body } of current) {

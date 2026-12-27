@@ -1,3 +1,4 @@
+import { reopenJourney } from './personJourneyReopen.mjs'
 // 52 从未保存角色的归档候选连续制作工装、补图、换角重制及局改。
 import { editLook, selectImage } from './lookConfirmations.mjs'
 import { recordEvidence } from './appearance-evidence.mjs'
@@ -414,6 +415,10 @@ try {
   await enter(remake)
   assert.deepEqual(await send(looks), before)
   assert.equal((await send(role)).default_actor_id, replacement.id)
+  await reopenJourney({
+    device, api, studio, role: await send(role), actors: [[actor, members]], looks: await send(looks + '?include_pending=true'),
+    tasks: [[first.task, first.file], [second.task, second.file]],
+  })
   recordEvidence({ work, updated })
 
   // 逐图核对历史文件、当前资料与原任务。打开详情再返回不能改变选套或生成新图。

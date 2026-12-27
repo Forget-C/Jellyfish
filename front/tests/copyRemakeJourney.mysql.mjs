@@ -1,3 +1,4 @@
+import { reopenJourney } from './personJourneyReopen.mjs'
 import { retryReceipt } from './personReceipt.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -428,6 +429,13 @@ try {
     assert.deepEqual(await rows(actor), photos)
   }
   assert.deepEqual(await download(chosen), originals.get('yellow'))
+  await reopenJourney({
+    device, api, studio, role: await send(entity), looks: final,
+    actors: [[first, updated[2].photos], [updated[3].actor, updated[3].photos], [replacement, await rows(replacement)]],
+  })
+  const runtime = await send(controls)
+  assert.deepEqual(runtime.calls, [])
+  assert.equal(runtime.media_calls.length, 6)
   process.stdout.write(JSON.stringify({ final, role: await send(entity) }) + '\n')
 } finally {
   await cleanup()

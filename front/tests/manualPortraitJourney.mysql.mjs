@@ -1,3 +1,4 @@
+import { reopenJourney } from './personJourneyReopen.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -152,6 +153,9 @@ try {
   await verify(front, right, back)
   await checkLook()
   assert.deepEqual((await send(api + '/api/v1/film/tasks')).items, [])
+  await reopenJourney({
+    device, api, studio, actors: [[actor, await members()]], role: await send(entity), looks: [look],
+  })
   console.log(id, actor.id, role.id, look.id, image.id, (await members()).map(row => [row.id, row.file_id, row.view_angle]))
 } finally {
   await cleanup()
