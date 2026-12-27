@@ -5,7 +5,7 @@ import { CanvasAssociations, type AssociationEntry, type AssociationDetailContex
 import { associationSources, includeConnectedSources, pendingOutputLabel, associationIssues } from './associationSources'
 import { InputBindingReferences } from './InputBindingReferences'
 import { DesignVideoMediaUses } from './DesignVideoMediaUses'
-import { Alert, Dropdown, Popover, Space, Switch, theme } from 'antd'
+import { Alert, Input, Dropdown, Popover, Space, Switch, theme } from 'antd'
 import { ArrowUpOutlined, DownOutlined, ExclamationCircleTwoTone } from '@ant-design/icons'
 import { StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { AudioCapability, CanvasResolvedOutput, ImageModelCard, ModelCategoryKey, TextModelCard } from '../../../services/generated'
@@ -29,7 +29,7 @@ import { resultScopeIncludes } from './resultConnections'
 import { referenceLabels } from './referenceLabels'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import { activeNode, canvasNodeStageLabels, canvasNodeStatusLabels, resultOnlyInHistory } from './useGenerationCanvasRuntime'
-import { PromptDraftContext, PromptEditingContext } from './PromptEditingContext'
+import { WritePromptContext, PromptDraftContext, PromptEditingContext } from './PromptEditingContext'
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CardComposer } from './CardComposer'
@@ -52,9 +52,13 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const [referenceTools, setReferenceTools] = useState<HTMLDivElement | null>(null)
   const card = raw as TextModelCard | ImageModelCard | VideoCard
   const generated = card.type === 'model.video' ? (card as VideoCard).generated_prompt : undefined
-  const shotVideo = card.type === 'model.video' && document.cards?.some(source =>
+  const linkedShot = document.cards?.some(source =>
     source.type === 'direction.shot' && 'productions' in source && source.productions?.some(item => item.model_card_id === card.id))
-  const protectedPrompt = !!generated || !!shotVideo
+  const protectedPrompt = !!generated || (card.type === 'model.video' && !!linkedShot)
+  const writePrompt = useContext(WritePromptContext)
+  const [writing, setWriting] = useState(false)
+  const [suggestion, setSuggestion] = useState('')
+  const [assistantBusy, setAssistantBusy] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [promptDraft, setPromptDraft] = useState<EditorPromptDocument>()
   const promptSession = useId()
@@ -461,12 +465,24 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
         </> : <>
           <WorkbenchButton size="small" disabled={disabled || busy} onClick={startPromptEdit}>{uiText("编辑提示词")}</WorkbenchButton>
           <Dropdown trigger={['click']} menu={{ items: [
+            ...(!linkedShot ? [{ key: 'write', label: uiText("智能编写"), disabled: disabled || busy,
+              onClick: () => { setAssistantBusy(false); setWriting(true) } }] : []),
             { key: 'preview', label: uiText("查看完整执行提示词"), onClick: () => setPreviewOpen(true) },
           ] }}>
             <WorkbenchButton size="small" aria-label={uiText("提示词操作")} icon={<DownOutlined />} />
           </Dropdown>
         </>}
       </Space.Compact>
+      <WorkbenchModal title={uiText("智能编写")} open={writing} okText={uiText("开始编写")}
+        onCancel={() => setWriting(false)} onOk={() => {
+          if (disabled || busy || linkedShot || !writePrompt(card.id, suggestion.trim())) setAssistantBusy(true)
+          else setWriting(false)
+        }}>
+        <p>{uiText('仅为选中的生成卡编写提示词，提交正文修改建议，不生成媒体，不修改设计。')}</p>
+        <Input.TextArea aria-label={uiText("本次生成建议")} placeholder={uiText("本次生成建议")} maxLength={2000}
+          value={suggestion} onChange={event => setSuggestion(event.target.value)} />
+        {assistantBusy && <Alert type="warning" message={uiText("请先完成当前操作")} />}
+      </WorkbenchModal>
       <WorkbenchModal title={uiText("完整执行提示词")} open={previewOpen} onCancel={() => setPreviewOpen(false)} footer={null}>
         <CanvasTextPreview text={!documentPending && !resolved.loading && resolved.compiled?.revision === savedRevision && resolved.compiled?.text || uiText("保存并读取后查看完整提示词")} label={uiText("完整执行提示词")} />
       </WorkbenchModal>
