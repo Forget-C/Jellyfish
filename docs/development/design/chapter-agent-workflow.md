@@ -6,6 +6,8 @@
 
 人物资产的后续决定见[专题设计](person-assets.md)、[旧决策替代说明](person-asset-transition.md)与[人物资产确认索引](../../../.scratch/chapter-agent-workflow/person-assets-index.md)。人物资产 P、R 独立编号。F103～F106 与 Q48 按下文更新，故事角色及实际出镜的划分继续有效。
 
+[S02f 标准业务流程编排与智能执行协作](standard-workflows.md)细化 F536、F539～F544、F555、F559。标准流程按既定业务依赖推进，开放意图由助手自主规划，后台工作仍由现有任务体系承接。各入口按[替代与交接规则](standard-workflows-transition.md)分别验证。S02f 的 Q、B、R 独立编号。
+
 ## 本轮共识与首期范围
 
 面向短剧等短篇剧情作品。创作者可以从创意、已有正文、剧本、分镜稿或制作素材开始。正式流程沿用同一条创作路径，已经具备且适用的成果可以直接复用。仅想试拍时，可以直接创建章节画布。

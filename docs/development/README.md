@@ -23,7 +23,8 @@
 - [剧情事实、事件与对象关系（已确认，待实施）](design/story-facts.md) · [447 项确认索引](../../.scratch/chapter-agent-workflow/story-facts-index.md) · [分阶段交付地图](../../.scratch/chapter-agent-workflow/delivery-map.md)
 - [Agent 执行预算、进展判定与结束机制（S02c 按能力核对实施与验证范围）](design/agent-execution-budgets.md)
 - [用户身份、租户隔离与权限基础（S02d 按场景核对验收范围）](design/identity-and-access.md) · [需求确认索引](../../.scratch/chapter-agent-workflow/identity-and-access-index.md) · [分批交付与依赖](../../.scratch/chapter-agent-workflow/delivery-map.md#身份与权限的分批交付)
-- [共享执行基础设施统一接入（S02e 已确认，待实施）](design/shared-agent-execution.md) · [需求确认索引](../../.scratch/chapter-agent-workflow/shared-agent-execution-index.md) · [旧决策替代与一次切换](design/shared-agent-execution-transition.md) · [七批交付与依赖](../../.scratch/chapter-agent-workflow/delivery-map.md#共享执行的七个批次)
+- [共享执行基础设施统一接入（S02e 按批核对进展）](design/shared-agent-execution.md) · [需求确认索引](../../.scratch/chapter-agent-workflow/shared-agent-execution-index.md) · [旧决策替代与一次切换](design/shared-agent-execution-transition.md) · [七批交付与依赖](../../.scratch/chapter-agent-workflow/delivery-map.md#共享执行的七个批次)
+- [标准业务流程编排与智能执行协作（S02f 已确认，待实施）](design/standard-workflows.md) · [328 个确认编号](../../.scratch/chapter-agent-workflow/standard-workflows-index.md) · [旧决策替代与入口交接](design/standard-workflows-transition.md) · [七个增量及依赖](../../.scratch/chapter-agent-workflow/delivery-map.md#标准业务流程的七个增量)
 - [Agent 开发观测范围与插桩边界（已确认，待实施）](design/agent-development-observability.md)
 - [章节划分与历史设计](design/chapter-and-scene-versions.md)
 - [章节画布创建方案](design/chapter-canvas-creation.md)
@@ -168,6 +169,9 @@
 - [共享执行默认接入，业务决定工作内容（已确认，待实施）](adr/0115-shared-agent-execution.md)
 - [执行进展随任务或轮次保存，同一操作统一结算（已确认，待实施）](adr/0116-execution-progress-and-ownership.md)
 - [分批验证后一次切换，开发期旧 Agent 执行不接续（已确认，待实施）](adr/0117-agent-execution-cutover.md)
+- [标准业务流程使用 LangGraph，开放目标由助手自主规划（已确认，待实施）](adr/0118-standard-workflows.md)
+- [流程按业务回执接续，图检查点按需保留（已确认，待实施）](adr/0119-workflow-resumption.md)
+- [按实际推进职责迁移标准流程，逐项退出重复编排（已确认，待实施）](adr/0120-workflow-migration.md)
 
 ## 开发与维护指南
 
