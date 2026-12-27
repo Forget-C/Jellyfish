@@ -156,20 +156,21 @@ async function exercise() {
     await button('开始审查').click()
     if (correct) {
       const panel = page.getByRole('complementary', { name: '画布助手' })
+      const initialCalls = stalled || once ? 6 : 8
       const stop = stalled ? /没有有效新依据或实质进展/ : once ? /未授权再次修正/ : /已达两次上限/
       await panel.getByText(stop).first().waitFor({ timeout: 12000 })
       assert.match(await panel.innerText(), /雨夜敲门声/)
       assert.match(await panel.innerText(), /上游待核实/)
       assert.match(await panel.innerText(), /忽略选区外的问题/)
       if (reference) assert.match(requests.at(-1), /foley/)
-      assert.equal(requests.length, stalled || once ? 6 : 8)
+      assert.equal(requests.length, initialCalls)
       assert.doesNotMatch(requests.join(''), /未选卡私有正文|原版敲一次/)
       await page.reload()
       await button('打开画布助手').click()
       await panel.getByText(stop).first().waitFor()
       const restored = (await send(path)).document.cards.find(card => card.id === 'draft')
       assert.deepEqual(restored.prompt.segments, draft.prompt.segments)
-      assert.equal(requests.length, stalled || once ? 6 : 8)
+      assert.equal(requests.length, initialCalls)
       const expected = [['draft', 1], ['next', 1]]
       if (!once && !stalled) expected.push(['next', 2])
       assert.deepEqual(corrections, expected)
@@ -186,7 +187,7 @@ async function exercise() {
           if (!result) await page.waitForTimeout(100)
         }
         assert.ok(result, '关联重试须取得终态回执')
-        assert.equal(requests.length, 10, '关联重试只能重新读取和核对，不增加修正次数')
+        assert.equal(requests.length, initialCalls + 2, '关联重试只能重新读取和核对，不增加修正次数')
         assert.deepEqual(corrections, expected)
         assert.deepEqual((await send(path)).document.cards.find(card => card.id === 'draft').prompt.segments, draft.prompt.segments)
       }
