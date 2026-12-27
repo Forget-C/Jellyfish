@@ -144,6 +144,20 @@ try {
   assert.equal((await send(file(photo))).visible_usage_count, 0)
   const replacement = await create(null)
   const same = await add('red', '正面', replacement)
+  assert.notEqual(replacement.id, source.id)
+  const retained = () => Promise.all([local, imported, replacement].map(actor => send(path(actor))))
+  const unchanged = await retained()
+  for (const copy of [local, imported]) {
+    for (const [from, to] of [[copy, replacement], [replacement, copy]]) {
+      const rejected = await page.request.post(path(from) + '/update-library-copy', { data: {
+        request_id: crypto.randomUUID(), target_id: to.id, expected_source: { age_appearance: null },
+        expected_target: { age_appearance: null }, values: { age_appearance: '青年' },
+      } })
+      assert.equal(rejected.status(), 409, await rejected.text())
+      assert.match(await rejected.text(), /直接关联/)
+    }
+  }
+  assert.deepEqual(await retained(), unchanged)
   const files = new Set()
   const check = async row => {
     assert.ok(row.is_primary && row.is_view_default && row.view_angle === 'FRONT')

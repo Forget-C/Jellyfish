@@ -1,3 +1,4 @@
+import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -152,6 +153,22 @@ try {
   await check(null, '31岁')
   await send(controls, { subject: ['default', 'admin'] })
   assert.equal((await send(role)).default_actor_id, null)
+  const chosen = await send(actors, {
+    id: crypto.randomUUID(), project_id, name: '现任演员', age_appearance: '青年',
+  })
+  await assignActor(send, role, chosen.id)
+  const chosenPath = actors + '/' + chosen.id
+  const cast = await lookup()
+  assert.equal(cast[0].default_actor_id, chosen.id)
+  assert.equal((await send(chosenPath)).library_copy_id, null)
+  const inherited = await page.request.post(chosenPath + '/update-library-copy', { data: {
+    request_id: crypto.randomUUID(), target_id: cast[3].id, expected_source: { age_appearance: '青年' },
+    expected_target: { age_appearance: '31岁' }, values: { age_appearance: '青年' },
+  } })
+  assert.equal(inherited.status(), 409, await inherited.text())
+  assert.match(await inherited.text(), /直接关联/)
+  assert.deepEqual(await lookup(), cast)
+  await assignActor(send, role, null)
   const { review } = await send(role + '/removal')
   await send(role + '?review=' + review, undefined, 'DELETE')
   await check(null, '31岁')
