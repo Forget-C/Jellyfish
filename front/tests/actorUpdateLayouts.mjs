@@ -1,11 +1,10 @@
+import { personLayouts } from './personLayouts.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const english = JSON.parse(readFileSync(new URL('../src/locales/en-US/ui.json', import.meta.url), 'utf8'))
 
-const sizes = [[683, 384], [1440, 900], [375, 768], [390, 844], [767, 800], [768, 800],
-  [1024, 440], [1024, 768], [1366, 768], [1920, 1080]]
-
+// 快照按甲、库、乙、乙二排列。临时修改库演员制造差异，正常完成后还原。
 export async function actorUpdateLayouts({ device, origin, send, snapshot, libraryUrl, edited }) {
   const changes = { name: '江涛LongNameLongNameLongName', hair: '长发', age_appearance: '中年',
     build: '健壮', supplementary_info: '左撇子', tags: ['都市'], style: '动漫3D', visual_style: '动漫' }
@@ -15,7 +14,7 @@ export async function actorUpdateLayouts({ device, origin, send, snapshot, libra
   const [, library, project] = before
   const source = library.photos.find(row => row.is_primary)
   const old = project.photos.find(row => row.is_primary)
-  for (const [width, height] of sizes) for (const theme of ['mist', 'solid']) for (const language of ['en-US', 'zh-CN']) {
+  for (const { width, height, theme, language } of personLayouts) {
     const touch = width < 800
     const keyboard = width === 1440
     const page = await device({ viewport: { width, height }, hasTouch: touch })

@@ -1,8 +1,16 @@
+import { personLayouts } from './personLayouts.mjs'
 import { assignActor } from './lookConfirmations.mjs'
-import english from '../src/locales/en-US/ui.json' with { type: 'json' }
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
+
+const english = JSON.parse(readFileSync(new URL('../src/locales/en-US/ui.json', import.meta.url), 'utf8'))
+const selected = process.env.S05A3_LAYOUTS ? process.env.S05A3_LAYOUTS.split(',') : []
+for (const key of selected) {
+  assert.ok(personLayouts.some(layout => layout.key === key), 'Unknown S05A3_LAYOUTS key: ' + key)
+}
+const requested = personLayouts.filter(layout => !selected.length || selected.includes(layout.key))
 
 process.env.S05A_NO_GENERATION = '1'
 const { api, studio, origin, device, cleanup } = await storyRuntime({
@@ -57,11 +65,10 @@ try {
     entries.push({ scope, actor, main, side, other, before: await send(actor + '/images') })
     if (scope) await assignActor(send, role, actor.split('/').at(-1))
   }
-  const selected = process.env.S05A3_LAYOUTS?.split(',').filter(Boolean) ?? []
+  const completed = []
   const failures = []
-  const check = async (width, height, language, theme) => {
-    const key = [width + 'x' + height, language, theme].join('-')
-    if (selected.length && !selected.includes(key)) return
+  // 同名夹具以 entries[1] 为默认演员。只读核对所选组合的档案、来源和角色。
+  const check = async ({ width, height, language, theme, key }) => {
     const touch = width < 800
     const view = await device({ viewport: { width, height }, hasTouch: touch })
     const t = k => language === 'en-US' ? english[k] ?? k : k
@@ -143,22 +150,18 @@ try {
       await checkBody()
       for (const { actor, before } of entries) assert.deepEqual(await send(actor + '/images'), before)
       assert.equal((await send(role)).default_actor_id, entries[1].actor.split('/').at(-1))
+      completed.push(key)
       console.log('PASS', key, view.url())
     } catch (error) {
       console.error(key, error, (await view.locator('body').innerText()).slice(-500))
       failures.push(key)
     } finally { await view.close() }
   }
-  const sizes = [[683, 384], [1440, 900], [375, 768], [390, 844], [767, 800], [768, 800],
-    [1024, 440], [1024, 768], [1366, 768], [1920, 1080]]
-  for (const [w, h] of sizes) {
-    for (const theme of ['mist', 'solid']) {
-      for (const lang of ['zh-CN', 'en-US']) await check(w, h, lang, theme)
-    }
-  }
+  for (const layout of requested) await check(layout)
   for (const [file, bytes] of originals) {
     assert.deepEqual(await (await page.request.get(studio + '/files/' + file + '/download')).body(), bytes)
   }
   assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   assert.deepEqual(failures, [])
+  assert.deepEqual(completed, requested.map(layout => layout.key))
 } finally { await cleanup() }

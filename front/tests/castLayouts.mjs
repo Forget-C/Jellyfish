@@ -1,14 +1,13 @@
+import { personLayouts } from './personLayouts.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 const english = JSON.parse(readFileSync(new URL('../src/locales/en-US/ui.json', import.meta.url), 'utf8'))
 
-const sizes = [[1366, 768], [683, 384], [1440, 900], [375, 768], [1024, 440],
-  [1920, 1080], [1024, 768], [390, 844], [767, 800], [768, 800]]
-
-export async function checkLayouts({ device, origin, target, role, primary, first, replacement, source, remake, final, controls, send, entity }) {
+// 换角后按来源任务核对原套和新人重制套，页面往返须保持选角和实收不变。
+export async function checkCastLayouts({ device, origin, target, role, primary, first, replacement, source, remake, final, controls, send, entity }) {
   const task = final.flatMap(look => look.tasks).find(row => row.archived_file_id === source.file_id)
   const before = await send(controls)
-  for (const [width, height] of sizes) for (const theme of ['mist', 'solid']) for (const language of ['en-US', 'zh-CN']) {
+  for (const { width, height, theme, language } of personLayouts) {
     const touch = width < 800
     const keyboard = width === 1366
     const page = await device({ viewport: { width, height }, hasTouch: touch })

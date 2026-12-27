@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { reopenJourney } from './personJourneyReopen.mjs'
 import { retryReceipt } from './personReceipt.mjs'
 import assert from 'node:assert/strict'
@@ -6,7 +7,8 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 const updateLayouts = process.env.S05A3_LAYOUTS === "actorUpdate"
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 's05a4_t51-', port: updateLayouts ? 25639 : 25512, apiPort: updateLayouts ? 26639 : 25513, env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
+  prefix: 's05a4_t51-', port: updateLayouts ? 25639 : 25512, apiPort: updateLayouts ? 26639 : 25513,
+  env: { LOOK_ANGLE_FIXTURE: '1', RECORD_IMAGE_DIGEST: '1', PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -79,8 +81,24 @@ try {
   const savedUniform = await readUniform()
   assert.equal(savedUniform.tasks[0].task_id, sourceTask.task_id)
   assert.equal(savedUniform.tasks[0].delivery_status, 'published')
+  // 串行任务每步只增一笔实收，保存已按响应摘要核准的字节供局改使用。
+  const verified = new Map()
+  const verifyOutput = async (task, file, call) => {
+    const response = await page.request.get(studio + '/files/' + file + '/download')
+    assert.equal(response.status(), 200)
+    const bytes = await response.body()
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    process.stdout.write(['OUTPUT', task, file, digest].join(' ') + '\n')
+    assert.equal(bytes.readUInt32BE(16), 81 + verified.size)
+    assert.equal(digest, call.digest)
+    verified.set(file, bytes)
+  }
   const sourceCalls = (await send(controls)).media_calls
   assert.equal(sourceCalls.length, 1)
+  const sourceFile = savedUniform.tasks[0].generation.file_id
+  assert.equal(sourceResult.outputs[0].file_id, sourceFile)
+  assert.equal(savedUniform.tasks[0].archived_file_id, sourceFile)
+  await verifyOutput(sourceTask.task_id, sourceFile, sourceCalls[0])
   assert.deepEqual(Buffer.from(sourceCalls[0].body.images[0].image_url.split(',')[1], 'base64'), originals.get('blue'))
   process.stdout.write(JSON.stringify({ sourceRole: sourceRole.id, look: uniform.id, task: sourceTask.task_id,
     file: savedUniform.tasks[0].generation.file_id }) + '\n')
@@ -251,7 +269,7 @@ try {
     const expected = [[identity.file_id, 'identity', originals.get(actor === first ? 'red' : 'coral')]]
     if (withDesign) expected.push([chosen.file_id, 'design', originals.get('yellow')])
     if (source) {
-      expected.splice(0, 1, [source.file_id, 'design', await download(source)])
+      expected.splice(0, 1, [source.file_id, 'design', verified.get(source.file_id)])
       await page.getByLabel('修改要求').fill('加白边')
       await page.getByLabel('保持内容').fill('保留银扣')
     } else {
@@ -346,6 +364,7 @@ try {
     assert.deepEqual(basis.references, record.references)
     assert.equal(record.execution_prompt, prompt)
     const member = look.images.find(row => row.file_id === record.file_id)
+    await verifyOutput(job.task_id, member.file_id, media_calls.at(-1))
     assert.equal(member.view_angle, angle)
     assert.deepEqual(member.actual_actor, record.actual_actor)
     assert.equal(member.actual_actor.id, actor.id)
@@ -406,8 +425,8 @@ try {
   await page.getByText('多人', { exact: true }).first().waitFor()
   const final = await looks()
   if (process.env.S05A3_LAYOUTS === 'cast') {
-    const { checkLayouts } = await import('./castLayouts.mjs')
-    await checkLayouts({ device, origin, target, role, primary, first, replacement, source, remake, final, controls, send, entity })
+    const { checkCastLayouts } = await import('./castLayouts.mjs')
+    await checkCastLayouts({ device, origin, target, role, primary, first, replacement, source, remake, final, controls, send, entity })
   }
   assert.equal(final.length, 3)
   for (const saved of [rain, remake]) assert.deepEqual(final.find(row => row.id === saved.id).images, saved.images)
@@ -429,14 +448,17 @@ try {
     assert.deepEqual(await rows(actor), photos)
   }
   assert.deepEqual(await download(chosen), originals.get('yellow'))
-  await reopenJourney({
-    device, api, studio, role: await send(entity), looks: final,
-    actors: [[first, updated[2].photos], [updated[3].actor, updated[3].photos], [replacement, await rows(replacement)]],
-  })
   const runtime = await send(controls)
   assert.deepEqual(runtime.calls, [])
   assert.equal(runtime.media_calls.length, 6)
+  assert.equal(new Set(runtime.media_calls.map(call => call.digest)).size, 6)
   process.stdout.write(JSON.stringify({ final, role: await send(entity) }) + '\n')
+  await reopenJourney({
+    pages: [page, peer], device, api, studio, role: await send(entity), looks: final, verified,
+    actors: [[local, updated[0].photos], [first, updated[2].photos], [second, updated[3].photos],
+      [replacement, await rows(replacement)]],
+    tasks: [[sourceTask.task_id, sourceFile]],
+  })
 } finally {
   await cleanup()
 }

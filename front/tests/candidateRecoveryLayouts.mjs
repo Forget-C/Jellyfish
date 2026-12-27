@@ -1,13 +1,12 @@
+import { personLayouts } from './personLayouts.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const english = JSON.parse(readFileSync(new URL('../src/locales/en-US/ui.json', import.meta.url), 'utf8'))
-const sizes = [[683, 384], [375, 768], [1366, 768], [1024, 440], [1920, 1080],
-  [1440, 900], [1024, 768], [390, 844], [767, 800], [768, 800]]
-
+// 独立项目仅有三项已归档未建档的候选任务，往返后核对全部任务和实收次数。
 export async function candidateRecoveryLayouts({ device, origin, controls, tasks, project, first, second, spare, track, send, list }) {
   const failures = []
-  for (const [width, height] of sizes) for (const theme of ['mist', 'solid']) for (const language of ['en-US', 'zh-CN']) {
+  for (const { width, height, theme, language } of personLayouts) {
     const key = [width + 'x' + height, language, theme].join('-')
     const touch = width < 800
     const page = await device({ viewport: { width, height }, hasTouch: touch })

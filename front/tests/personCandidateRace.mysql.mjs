@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -8,7 +9,7 @@ import { recordEvidence } from './appearance-evidence.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
   prefix: 's05a6_t16-', port: 25616, apiPort: 26616,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANDIDATE_VIEWS: '1' },
+  env: { RECORD_IMAGE_DIGEST: '1', PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', LOOK_ANGLE_FIXTURE: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -40,14 +41,15 @@ try {
     const response = await pending
     assert.equal(response.status(), 201, await response.text())
     const { data } = await response.json()
-    recordEvidence(data)
+    recordEvidence({ ...data, request: response.request().headers()['idempotency-key'] })
     assert.equal(data.task_ids.length, angles.length)
     return data
   }
   await page.goto(entry)
   await button('新建').first().click()
   await page.getByRole('button', { name: /^智能创建/ }).click()
-  await send(controls, { media_hold: true })
+  const fronts = ['卷发', '短发'].map(text => defaultPrompt(text) + '\n视角：正面')
+  await send(controls, { media_hold_prompts: fronts })
   const a = await generate('卷发', ['正面', '侧面'])
   await button('继续调整').click()
   const b = await generate('短发', ['正面', '背面'])
@@ -67,11 +69,18 @@ try {
     const file = outputs[0].file_id
     const bytes = await page.request.get(studio + '/files/' + file + '/download')
     assert.equal(bytes.status(), 200)
-    const width = (await bytes.body()).readUInt32BE(16)
-    assert.equal(width, angle === 'FRONT' ? 91 : 92)
+    const original = await bytes.body()
+    const width = original.readUInt32BE(16)
+    const digest = createHash('sha256').update(original).digest('hex')
+    const { media_calls } = await send(controls)
+    const preview = previews[(batch === a ? 0 : 2) + batch.task_ids.indexOf(task)]
+    assert.equal(basis.execution_prompt, preview)
+    const index = media_calls.findIndex(call => call.body.prompt === basis.execution_prompt)
+    assert.equal(media_calls[index].digest, digest)
+    assert.equal(width, 81 + index)
     assert.ok((await status(task).getByRole('img', { name: '外貌候选' }).getAttribute('src')).includes(file))
-    recordEvidence({ task, file, angle, width })
-    return { task, file, prompt: basis.execution_prompt }
+    recordEvidence({ task, file, angle, width, digest, ordinal: index + 1, body: media_calls[index].body })
+    return { task, file, digest, prompt: basis.execution_prompt }
   }
   const switchBatch = number => page.getByRole('button', { name: new RegExp('^第 ' + number + ' 批') }).click()
   await switchBatch(1)
@@ -95,7 +104,7 @@ try {
   await compare()
   for (const task of [a.task_id, late]) assert.equal((await result(task)).status, 'running')
   const firstPrompt = (await result(a.task_id)).metadata.appearance_candidate.execution_prompt
-  await send(controls, { media_hold: false, media_hold_prompts: [firstPrompt] })
+  await send(controls, { media_hold_prompts: [firstPrompt] })
   const spare = await photo(late, b, 'FRONT')
   assert.equal((await result(a.task_id)).status, 'running')
   await compare()
@@ -175,10 +184,13 @@ try {
   assert.deepEqual(await members(saved.id), rows)
   assert.deepEqual(await send(rounds), expected)
   const photos = [left, right, spare, first]
+  assert.equal(new Set(photos.map(item => item.digest)).size, 4)
   for (const item of photos) {
     assert.equal((await result(item.task)).outputs[0].file_id, item.file)
     const path = studio + '/files/' + item.file
-    assert.equal((await peer.request.get(path + '/download')).status(), 200)
+    const response = await peer.request.get(path + '/download')
+    assert.equal(response.status(), 200)
+    assert.equal(createHash('sha256').update(await response.body()).digest('hex'), item.digest)
     const detail = await send(path)
     assert.ok(detail.task_locations.some(row => row.task_id === item.task && row.state === 'history'))
     assert.equal(detail.asset_locations.length, item === first ? 2 : item === right ? 1 : 0)

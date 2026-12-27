@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict'
 import { storyboardRequests } from './browser-runtime.mjs'
 
-// 同一合成主体，全新浏览器上下文，逐项重读公开资源，不继承本机稿。
-export async function reopenJourney({ device, api, studio, actors, role, looks = [], tasks = [] }) {
+// 调用方完成操作并传入快照后，关闭所有原窗口，再以同一合成主体重读并核对实收未增加。
+export async function reopenJourney({ pages, device, api, studio, actors, role, looks = [], tasks = [], verified }) {
+  const controls = api + '/test/runtime-controls'
+  const before = await storyboardRequests(pages[0], controls).send(controls)
+  for (const original of pages) await original.context().close()
+  assert.ok(pages.every(original => original.isClosed()))
   const page = await device({ viewport: { width: 1440, height: 900 } })
   try {
-    const { send } = storyboardRequests(page, api + '/test/runtime-controls')
+    const { send } = storyboardRequests(page, controls)
+    const checkDownload = async file => {
+      const original = await page.request.get(studio + '/files/' + file + '/download')
+      assert.equal(original.status(), 200)
+      const bytes = await original.body()
+      assert.ok(bytes.length)
+      if (verified?.has(file)) assert.deepEqual(bytes, verified.get(file))
+    }
     const checkTask = async (id, file) => {
       const result = await send(api + '/api/v1/film/tasks/' + id + '/result')
       assert.equal(result.outputs[0].file_id, file)
@@ -29,9 +40,7 @@ export async function reopenJourney({ device, api, studio, actors, role, looks =
           const file = studio + '/files/' + image.file_id
           const detail = await send(file)
           assert.ok(detail.asset_locations.some(row => row.look_id === look.id && row.look_image_id === image.id))
-          const original = await page.request.get(file + '/download')
-          assert.equal(original.status(), 200)
-          assert.ok((await original.body()).length)
+          await checkDownload(image.file_id)
         }
       }
     }
@@ -39,8 +48,13 @@ export async function reopenJourney({ device, api, studio, actors, role, looks =
       await checkTask(id, file)
       const path = studio + '/files/' + file
       assert.ok((await send(path)).usage_count > 0)
-      assert.equal((await page.request.get(path + '/download')).status(), 200)
+      await checkDownload(file)
     }
+    const after = await send(controls)
+    assert.deepEqual(after.media_calls, before.media_calls)
+    assert.deepEqual(after.calls, before.calls)
+    process.stdout.write(JSON.stringify({ reopened: actors.map(([actor]) => actor.id), role: role?.id,
+      looks: looks.map(look => look.id), images: after.media_calls.length, text: after.calls.length }) + '\n')
   } finally {
     await page.close()
   }

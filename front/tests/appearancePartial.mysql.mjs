@@ -217,10 +217,6 @@ try {
     assert.equal((await read(back)).metadata.appearance_candidate.retry_task_id, child)
     assert.equal(await button('仅重试这一张').count(), 0)
     if (!portrait) assert.deepEqual((await send(actors + '?project_id=' + project.id)).items, [])
-    if (portrait) await reopenJourney({
-      device, api, studio, actors: [[actor, await members()]],
-      tasks: [completed, early, retried].map(task => [task.task_id, task.outputs[0].file_id]),
-    })
     const { calls, media_calls } = await send(controls)
     assert.deepEqual(calls, [])
     assert.equal(media_calls.length, portrait ? 9 : 4)
@@ -234,5 +230,9 @@ try {
     }
     const backs = current.filter(call => call.body.prompt.endsWith('背面'))
     assert.deepEqual(backs[0], backs[1])
+    if (portrait) await reopenJourney({
+      pages: [page, peer], device, api, studio, actors: [[actor, await members()]],
+      tasks: [completed, early, retried].map(task => [task.task_id, task.outputs[0].file_id]),
+    })
   }
 } finally { await cleanup() }

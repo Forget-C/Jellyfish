@@ -415,10 +415,6 @@ try {
   await enter(remake)
   assert.deepEqual(await send(looks), before)
   assert.equal((await send(role)).default_actor_id, replacement.id)
-  await reopenJourney({
-    device, api, studio, role: await send(role), actors: [[actor, members]], looks: await send(looks + '?include_pending=true'),
-    tasks: [[first.task, first.file], [second.task, second.file]],
-  })
   recordEvidence({ work, updated })
 
   // 逐图核对历史文件、当前资料与原任务。打开详情再返回不能改变选套或生成新图。
@@ -574,6 +570,10 @@ try {
   assert.equal(runtime.media_calls.length, 9)
   assert.deepEqual(runtime.calls, [])
   recordEvidence({ media: runtime.media_calls.length, calls: runtime.calls })
+  await reopenJourney({
+    pages: [page, peer], device, api, studio, role: await send(role), actors: [[actor, members]], looks: final,
+    tasks: [[first.task, first.file], [second.task, second.file]],
+  })
 } finally {
   await cleanup()
 }
