@@ -204,3 +204,6 @@ def test_plan_staging():
         assert updated == data(client.get(path))
         assert updated['position_prompts'][0]['references'] == refs
         assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']
+        locations = data(client.get(files + file_id))['plan_locations']
+        assert [(r['participant_id'], r['purpose']) for r in locations if r.get('position_id') == 'portrait'] == [
+            ('right', '正文：体态'), ('left', '正文：主体')]

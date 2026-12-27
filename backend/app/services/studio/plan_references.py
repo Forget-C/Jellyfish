@@ -50,12 +50,13 @@ async def plan_references(db, ids: set[str], project_id: str | None = None) -> l
                 ))
     # 只认当前镜头。拆合的历史快照及未采用的提案均不登记。
     shots = select(Chapter.project_id, Chapter.id, Chapter.title, ShootingPlan.id, ShootingPlan.name,
-                   ShootingPlan.structured_script, ShootingPlan.design_data["_shots"]).select_from(ShootingPlan).join(
+                   ShootingPlan.structured_script, ShootingPlan.design_data).select_from(ShootingPlan).join(
         Chapter, Chapter.id == ShootingPlan.chapter_id,
     ).where(ShootingPlan.design_data["_shots"].as_string().is_not(None))
     if project_id is not None:
         shots = shots.where(Chapter.project_id == project_id)
-    for project, chapter, title, plan, name, script, rows in await db.execute(shots):
+    for project, chapter, title, plan, name, script, saved in await db.execute(shots):
+        rows = saved.get("_shots") or []
         scenes = {p["id"]: scene["id"] for scene in script["scenes"] for p in scene.get("participants", [])}
         for shot, participant, span_id, ref in player_images(rows or []):
             if ref["file_id"] in ids:
@@ -64,7 +65,41 @@ async def plan_references(db, ids: set[str], project_id: str | None = None) -> l
                     plan_id=plan, plan_name=name, scene_id=scenes[participant], object_id=ref["object_id"],
                     shot_id=shot["id"], participant_id=participant, span_id=span_id, purpose=ref["purpose"],
                 ))
+        items = {item["id"]: scene["id"] for scene in script["scenes"] for item in scene["items"]}
+        for shot, position, file_id, purpose in position_images(rows, saved):
+            if file_id in ids:
+                result.append(FilePlanLocation(
+                    file_id=file_id, project_id=project, chapter_id=chapter, chapter_title=title,
+                    plan_id=plan, plan_name=name, scene_id=items[shot["item_ids"][0]], object_id="",
+                    shot_id=shot["id"], position_id=position, purpose=purpose,
+                ))
+        for shot, position, ref, purpose in member_inputs(rows, saved):
+            if ref["file_id"] in ids:
+                result.append(FilePlanLocation(
+                    file_id=ref["file_id"], project_id=project, chapter_id=chapter, chapter_title=title,
+                    plan_id=plan, plan_name=name, scene_id=items[shot["item_ids"][0]], object_id=ref["object_id"],
+                    shot_id=shot["id"], position_id=position, participant_id=ref["participant_id"],
+                    span_id=ref.get("span_id"), purpose=purpose,
+                ))
     return result
+
+
+def member_inputs(shots, saved):
+    """按保存时的原件和成员核对正文，不随之后的镜头换图漂移。"""
+    current = {shot["id"]: shot for shot in shots}
+    for prompt in saved.get("_position_prompts", []):
+        if prompt["shot_id"] in current:
+            for ref in prompt.get("references", []):
+                yield current[prompt["shot_id"]], prompt["position_id"], ref, "正文：" + ref["purpose"]
+
+
+def position_images(shots, saved):
+    """仅保护现有镜头的正式制作位置，不把待补位置登记为原件。"""
+    current = {shot["id"]: shot for shot in shots}
+    for row in saved.get("_still_positions", []):
+        if row["shot_id"] in current and row.get("file_id"):
+            position = row["position"]
+            yield current[row["shot_id"]], position["position_id"], row["file_id"], position["purpose"]
 
 
 def player_images(shots):

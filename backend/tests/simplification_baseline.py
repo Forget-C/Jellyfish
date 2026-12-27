@@ -161,8 +161,8 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
     if variant or candidate_requests is not None:
         raise ValueError("旧候选组已退出，不能选择策略或固定候选额度")
     if isolated_images:
-        if mysql or limits or shared_drafts or shared_chapters or reload_api or (BACKEND / '.env').exists():
-            raise ValueError('内存参考图仅供隔离 SQLite 受控任务使用')
+        if limits or shared_drafts or shared_chapters or reload_api or (BACKEND / '.env').exists():
+            raise ValueError('内存参考图仅供隔离受控任务使用')
         api_module = ['uvicorn', 'tests.agent_validation.image_api:image_api', '--factory']
     elif limits or shared_drafts or shared_chapters:
         if reload_api or (BACKEND / ".env").exists():
