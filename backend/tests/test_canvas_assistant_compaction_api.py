@@ -244,6 +244,9 @@ async def test_compaction_keeps_the_previous_context_on_failure_or_new_turn(canv
         assert retry.status_code == 409, retry.text
         assert len(received) == count
 
+    if kind == 'concurrent':
+        snapshot = (await canvas_client.get(canvas_chat_url(assistant_url) + '/snapshot')).json()['data']
+        assert snapshot['history']['turns'][-1]['text'] == '其他窗口先发送'
     await send(5, '失败后继续使用原历史')
     next_material = json.dumps(received[-1], ensure_ascii=False)
     assert '最早的对话原文' in next_material

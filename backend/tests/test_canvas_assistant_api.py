@@ -1579,6 +1579,12 @@ async def test_canvas_rejected_reply_never_becomes_an_answer(canvas_client, monk
     assert outcome.event['type'] == 'turn.interrupted'
     history = (await read_canvas_chat_snapshot(canvas_client, path)).json()['data']['history']
     assert '不可采纳的正文' not in str(history)
+    if failure == 'unknown':
+        reset = await canvas_client.post(canvas_chat_url(path) + '/reset')
+        assert reset.status_code == 409, reset.text
+        assert reset.json()['detail']['code'] == 'CANVAS_ASSISTANT_RECEIPT_PENDING'
+        retry = await observe_canvas_turn(canvas_client, path, json={'request_id': 'retry', 'text': '检查画布'})
+        assert retry.receipt.status_code == 409 and len(sent) == 1
 
 
 @pytest.mark.asyncio

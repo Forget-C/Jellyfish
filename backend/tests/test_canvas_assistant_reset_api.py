@@ -24,7 +24,8 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
 @pytest.mark.asyncio
 @pytest.mark.parametrize('scene_owned', [False, True])
 @pytest.mark.parametrize('canvas_client', ['foreign-keys'], indirect=True)
-async def test_reset_replaces_the_conversation_in_both_canvas_kinds(canvas_client, monkeypatch, scene_owned):
+@pytest.mark.parametrize('lost', [False, True])
+async def test_reset_replaces_the_conversation_in_both_canvas_kinds(canvas_client, monkeypatch, scene_owned, lost):
     prompts = []
     compacting, release_compaction = asyncio.Event(), asyncio.Event()
     summary_calls = 0
@@ -40,9 +41,11 @@ async def test_reset_replaces_the_conversation_in_both_canvas_kinds(canvas_clien
         if body['messages'][0]['content'].startswith('压缩较早的对话'):
             summary_calls += 1
             text = '旧摘要'
-            if summary_calls > 1:
+            if summary_calls == 2:
                 compacting.set()
                 await release_compaction.wait()
+                if lost:
+                    raise httpx.ReadTimeout('lost', request=request)
         return httpx.Response(200, request=request, json={
             'id': 'answer', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
             'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': text}}],
@@ -77,7 +80,8 @@ async def test_reset_replaces_the_conversation_in_both_canvas_kinds(canvas_clien
         reset = await canvas_client.post(session_url + '/reset', headers={'X-Conversation-Generation': '0'})
     finally:
         release_compaction.set()
-    assert (await asyncio.wait_for(late_compaction, timeout=5)).status_code == 409
+    late = await asyncio.wait_for(late_compaction, timeout=5)
+    assert late.status_code == 409, late.text
     assert reset.is_success, reset.text
     new = reset.json()['data']
     assert new['session_id'] == canvas['id']
@@ -112,6 +116,24 @@ async def test_reset_replaces_the_conversation_in_both_canvas_kinds(canvas_clien
         'conversation.reset', 'turn.accepted', 'turn.completed',
     ]
 
+    headers = {'X-Conversation-Generation': '1'}
+    for index in range(3):
+        turn = await canvas_client.post(session_url + '/turns', headers=headers,
+            json={'request_id': f'old-{index}', 'text': f'新对话 {index}'})
+        assert turn.status_code == 202, turn.text
+        await wait_for_chat_event(canvas_client, session_url, f'old-{index}', 'turn.completed', after=new['cursor'])
+    assert '旧摘要' not in json.dumps(prompts[-1], ensure_ascii=False)
+    compact = await canvas_client.post(session_url + '/compact', headers=headers)
+    if lost:
+        assert compact.status_code == 409 and 'CHAT_COMPACTION_BUSY' in compact.text, compact.text
+        assert summary_calls == 2
+        again = await canvas_client.post(session_url + '/reset', headers=headers)
+        assert again.status_code == 409, again.text
+        assert again.json()['detail']['code'] == 'CANVAS_ASSISTANT_RECEIPT_PENDING'
+    else:
+        assert compact.is_success and compact.json()['data'] is True, compact.text
+        assert summary_calls == 3
+
 
 @pytest.mark.asyncio
 async def test_canvas_reset_waits_for_the_active_reply_and_discards_late_provider_result(canvas_client, monkeypatch):
@@ -145,6 +167,9 @@ async def test_canvas_reset_waits_for_the_active_reply_and_discards_late_provide
         assert stopped.is_success, stopped.text
         new = await canvas_client.post(session + '/reset')
         assert new.is_success, new.text
+        retry = await canvas_client.post(session + '/turns', headers={'X-Conversation-Generation': '1'},
+                                         json={'request_id': 'repeat', 'text': '正在执行的回复'})
+        assert retry.status_code == 409, retry.text
     finally:
         release.set()
     snapshot = (await canvas_client.get(session + '/snapshot')).json()['data']

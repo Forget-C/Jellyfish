@@ -44,7 +44,7 @@ from app.schemas.generation_canvas import CanvasDocument, CanvasRead, VideoModel
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
 from app.services.generation_canvas.assistant_execution import (
     IncompleteCanvasReply, NO_FOLLOWUP, accept_turn, compaction_dispatch, configure_output, preview_repair, require_new_intent, start_canvas_read,
-    runtime_summary, start_evidence_tool, time_offer,
+    reset_progress, runtime_summary, start_evidence_tool, time_offer,
 )
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
 from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
@@ -253,6 +253,8 @@ class CanvasAssistant:
         require_conversation_generation(session.conversation_generation, conversation_generation)
         await self._require_compaction_idle(session)
         previous = session.compaction or {}
+        if previous.get('retired'):
+            raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
         turns = await self._turns(canvas_id)
         history, references, sources = await reusable_history(self.store, turns)
         if len(history) != len(turns):
@@ -308,6 +310,9 @@ class CanvasAssistant:
         if await active_canvas_task(self.db, [canvas_id], include_checks=False):
             raise diagnostic('CANVAS_TASK_BUSY', '画布仍有活动任务，请等待任务结束后再重置对话',
                              {'canvas_id': canvas_id}, status=409, blocks=['reset'])
+        archived = await self.db.scalars(select(CanvasAssistantTurn.execution_progress).where(
+            CanvasAssistantTurn.canvas_id == canvas_id).with_for_update())
+        session.compaction = reset_progress(session, archived)
         await clear_removed_canvas_assistant_records(self.db, self.store.project_id, [canvas_id])
         for model in (CanvasAssistantGeneration, CanvasAssistantTurn, CanvasAssistantEvent, CanvasAssistantQueuedMessage):
             await self.db.execute(delete(model).where(model.canvas_id == canvas_id))
@@ -316,7 +321,7 @@ class CanvasAssistant:
             FileUsage.source_ref == f'{canvas_id}:assistant',
         ))
         session.pending_token = session.pending_until = session.pending_request = session.pending_checkpoint = None
-        session.model_id = session.compaction = None
+        session.model_id = None
         # Archived turns from before persisted events used their turn sequence as the SSE cursor.
         session.event_cursor = max(session.event_cursor, session.sequence)
         session.sequence = 0
@@ -1028,11 +1033,13 @@ class CanvasAssistant:
         selected = {card['id'] for card in scoped.cards} if context and scoped.scope == 'selection' else None
         turns = await self._turns(canvas_id)
         if not resuming:
-            require_new_intent(request, pending, turns)
+            require_new_intent(request, pending, turns, session.compaction)
         if explanation is not None:
             turns = []
         history, dependencies, history_media = await reusable_history(self.store, turns, selected)
         compaction = session.compaction if turns and len(turns) == len(history) and selected is None else None
+        if compaction and compaction.get('retired'):
+            compaction = None
         if compaction:
             # 工具定位和人工决定来自原回执，不能依赖模型在分段合并时逐字保留。
             references = []

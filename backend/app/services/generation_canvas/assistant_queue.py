@@ -67,7 +67,7 @@ async def enqueue_message(db, session, command, turns):
     if pending['command']['request_id'] == command.request_id or await db.get(CanvasAssistantTurn, (canvas_id, command.request_id)):
         raise HTTPException(409, 'Turn request already used')
     request = command.model_dump(mode='json')
-    require_new_intent(request, pending, turns)
+    require_new_intent(request, pending, turns, session.compaction)
     for waiting in await pending_queue(db, canvas_id):
         require_new_intent(request, {'command': {k: v for k, v in waiting.command.items() if not k.startswith('_')}}, ())
     entry = CanvasAssistantQueuedMessage(
