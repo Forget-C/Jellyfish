@@ -259,7 +259,7 @@ class ChapterBudget(ExecutionBudget):
                 budget.operation_limits[key] += extensions * value
         budget.plan_id = (snapshot.get('task_public_metadata') or {}).get('draft_id') or task.target_id
         # 同稿可独立重提。对象回执按原操作归并，不能将历史线索和新提取再次加总。
-        if (task.execution_progress or {}).get('objects_basis'):
+        if task.target_type != 'directing_sequence' and (task.execution_progress or {}).get('objects_basis'):
             budget.plan_id = budget.operation_root
         budget.is_draft = bool((snapshot.get('task_public_metadata') or {}).get('draft_id'))
         if snapshot.get('budget_extension'):
