@@ -34,7 +34,7 @@ from app.models.studio import FileUsage
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.models.llm import ModelCategoryKey
 from app.schemas.interaction import ChatToolCall, InteractionEvent
-from app.schemas.canvas_assistant import (CanvasAssistantApprovalSetting, CanvasAssistantExchange, CanvasAssistantHistory, CanvasAssistantMessage,
+from app.schemas.canvas_assistant import (CanvasAssistantApprovalSetting, CanvasAssistantExchange, CanvasAssistantHistory, CanvasAssistantMessage, CanvasAssistantRetry,
                                           CanvasAssistantModelSelection, CanvasAssistantProgress, CanvasAssistantSkillLoad, CanvasAssistantQuestion, CanvasAssistantQuestionAnswer,
                                           CanvasAssistantReadContext, CanvasAssistantReadOnlyPreview, CanvasAssistantSkillUse,
                                           CanvasAssistantEventPayload)
@@ -43,7 +43,8 @@ from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument, CanvasRead, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
 from app.services.generation_canvas.assistant_execution import (
-    IncompleteCanvasReply, NO_FOLLOWUP, accept_turn, compaction_dispatch, configure_output, preview_repair, require_new_intent, start_canvas_read,
+    IncompleteCanvasReply, NO_FOLLOWUP, accept_turn, compaction_dispatch, duplicate_call_id, operation_summary, retry_source,
+    configure_output, preview_repair, require_new_intent, start_canvas_read,
     RecoveringProvider, reset_progress, runtime_summary, start_evidence_tool, time_offer,
 )
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
@@ -362,6 +363,7 @@ class CanvasAssistant:
             pending_question=session.pending_request.get('question') if pending and session else None,
             pending_progress={
                 **progress, 'tool_calls': pending_calls,
+                'duplicate_call_id': duplicate_call_id(session.pending_request.get('execution_progress')) if session.pending_request.get('failure_reply') else None,
                 'read_cards': await read_card_events(self.db, canvas_id, pending['request_id']),
                 'skill_loads': await self._turn_skill_loads(canvas_id, pending['request_id']),
                 'error_code': session.pending_request.get('error_code'),
@@ -433,6 +435,10 @@ class CanvasAssistant:
     async def _exchange(self, turn: CanvasAssistantTurn, approval_mode='manual', *,
                         events: Sequence[CanvasAssistantEvent] | None = None) -> CanvasAssistantExchange:
         exchange = CanvasAssistantExchange.model_validate(turn)
+        exchange.operation = operation_summary(turn.execution_progress)
+        exchange.duplicate_call_id = duplicate_call_id(turn.execution_progress)
+        if retry := (turn.execution_progress or {}).get('retry'):
+            exchange.retry = CanvasAssistantRetry.model_validate(retry)
         if events is None:
             exchange.tool_calls, exchange.error_code = await self._turn_tool_calls(turn.canvas_id, turn.request_id)
             exchange.read_cards = await read_card_events(self.db, turn.canvas_id, turn.request_id)
@@ -507,7 +513,7 @@ class CanvasAssistant:
             canvas_id=session.canvas_id, request_id=source_id, sequence=session.sequence, text=command['text'],
             model_id=pending['model_id'], reply=pending.get('failure_reply') or (pending.get('progress') or {}).get('reply') or '',
             stopped=True, context=pending['context'], tool_results=pending.get('tool_results'),
-            execution_progress=pending.get('execution_progress'),
+            execution_progress=_archived_progress(pending, session.pending_until),
             subtasks=pending_canvas_subtasks(pending),
             revises=command['revises'], repairs=command.get('repairs'),
             instructions=pending.get('instructions'), revises_field=command.get('revises_field'),
@@ -748,7 +754,7 @@ class CanvasAssistant:
             canvas_id=canvas_id, request_id=command.request_id, sequence=session.sequence,
             text=command.text, model_id=pending['model_id'], reply=progress.get('reply') or '',
             context=pending.get('context'), tool_results=pending.get('tool_results'),
-            execution_progress=pending.get('execution_progress'),
+            execution_progress=_archived_progress(pending, session.pending_until),
             subtasks=pending_canvas_subtasks(pending),
             question_answers=[*pending.get('answers', []), answer.model_dump(mode='json')],
             instructions=pending.get('instructions'), canvas_references=command.model_dump(mode='json')['canvas_references'],
@@ -1035,8 +1041,10 @@ class CanvasAssistant:
         # 已压缩的历史无法安全拆出被排除的卡片。收窄选择时只沿用原范围内的对话和回读凭据。
         selected = {card['id'] for card in scoped.cards} if context and scoped.scope == 'selection' else None
         turns = await self._turns(canvas_id)
+        retry = None
         if not resuming:
-            require_new_intent(request, pending, turns, session.compaction)
+            retry = retry_source(request, turns, model_id, self.db.access.principal)
+            require_new_intent(request, pending, turns, session.compaction, source=retry)
         if explanation is not None:
             turns = []
         history, dependencies, history_media = await reusable_history(self.store, turns, selected)
@@ -1061,6 +1069,8 @@ class CanvasAssistant:
             messages.append(compacted_history_message(summary))
         origin = continuation[2] if continuation else pending if resuming else None
         operation = ((origin or {}).get('execution_progress') or {}).get('operation_id')
+        if retry and command.retry.mode != 'independent':
+            operation = retry['operation_id']
         for turn in history:
             if turn.tool_results:
                 read_history[turn.request_id] = (turn.context, turn.tool_results,
@@ -1136,7 +1146,7 @@ class CanvasAssistant:
             tuple(dependencies), tuple((history_media | sources).values()),
         )
         execution = accept_turn(access, session, request, model_id, capability, MODEL_DEADLINE_SECONDS,
-                                pending if resuming else None, predecessor=continuation[2] if continuation else None)
+                                pending if resuming else None, predecessor=continuation[2] if continuation else None, retry=retry)
         budget = ExecutionBudget(execution['limits']['seconds'], used_seconds=used)
         authorize = access.dispatch(model, provider, budget, capability, received=received)
         client = await self._model_client(model, provider, capability, stream_reply=command.stream_reply,
@@ -1480,7 +1490,7 @@ class CanvasAssistant:
                         await self.db.flush()
                         if authorization.state == 'queued':
                             await freeze_generation_basis(self.db, self.store.project_id, authorization)
-                turn.execution_progress = {**execution_progress, 'terminal_budget': {
+                turn.execution_progress = {**execution_progress, 'elapsed': budget.used_seconds, 'terminal_budget': {
                     'budget': budget.view(running=False), 'error_code': recovery_error,
                 }}
                 exchange = await self._exchange(turn, session.approval_mode)
@@ -1582,7 +1592,7 @@ class CanvasAssistant:
             canvas_id=session.canvas_id, request_id=command.request_id, sequence=session.sequence,
             text=command.text, model_id=pending['model_id'], reply=pending['failure_reply'],
             context=pending.get('context'), tool_results=pending.get('tool_results'),
-            execution_progress=pending.get('execution_progress'),
+            execution_progress=_archived_progress(pending, session.pending_until),
             subtasks=pending_canvas_subtasks(pending),
             revises=command.revises, repairs=command.repairs,
             revises_field=command.revises_field.model_dump() if command.revises_field else None,
@@ -2571,6 +2581,13 @@ def canvas_coverage_notice(observed: int, total: int) -> str:
 def without_observed_cards(context):
     """Compare replay commands against the requested scope, excluding server-produced evidence."""
     return {key: value for key, value in context.items() if key != 'observed_card_ids'} if context is not None else None
+
+
+def _archived_progress(pending, lease_until):
+    """关联重试从原终态读取未取整的实际活跃时间。"""
+    if progress := pending.get('execution_progress'):
+        return {**progress, 'elapsed': pending_budget_elapsed(pending, lease_until)}
+    return None
 
 
 def pending_budget_elapsed(pending, lease_until, *, now=None):

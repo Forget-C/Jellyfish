@@ -21,7 +21,7 @@ BASE = '/api/v1/studio'
 
 @pytest.mark.skipif(not os.getenv(TARGET_ENV), reason='requires fresh isolated MySQL 8')
 def test_canvas_response_restart():
-    cases = iter([('细雨', 'stop'), ('微风', 'stop'), ('残片', 'cut_body'), ('未知', 'unknown')])
+    cases = iter([('细雨', 'stop'), ('微风', 'stop'), ('残片', 'cut_body'), ('未知', 'unknown'), ('微雨', 'stop'), ('重做', 'stop')])
     with workload(cases, mysql=True, provider_handler=provider) as (_, _, receipts, _), TemporaryDirectory() as root:
         target = isolated_mysql_url(os.environ[TARGET_ENV])
         module = lab_mysql_isolation.__name__
@@ -68,3 +68,33 @@ def test_canvas_response_restart():
                 events = [item['type'] for item in _events(client, url)]
                 assert events.count('turn.accepted') == 1 and len(receipts) == 4
                 print(body['request_id'], events, len(receipts))
+
+            # R-07。两项断连只能逐项核准，重新登录后再次读取原中断和实际剩余额。
+            url, body, _, _ = pending[3]
+            risk = _history(client, url)['pending_progress']['duplicate_call_id']
+            retry = dict(source_request_id=body['request_id'], mode='linked')
+            command = dict(body, request_id='linked', retry=retry)
+            assert client.post(url + '/turns', json=command).status_code == 409
+            retry['accept_duplicate_call_id'] = risk
+            receipt = client.post(url + '/turns', json=command)
+            assert receipt.status_code == 202, receipt.text
+            _wait(lambda: len(_history(client, url)['turns']) == 2)
+            assert client.post(url + '/turns', json=command).json() == receipt.json()
+            assert client.post(url + '/turns', json=dict(command, request_id='repeat')).status_code == 409
+            other, previous, _, _ = pending[2]
+            redo = dict(previous, request_id='redo', retry=dict(source_request_id=previous['request_id'],
+                        mode='independent', accept_duplicate_call_id=risk))
+            assert client.post(other + '/turns', json=redo).status_code == 409
+            redo['retry']['accept_duplicate_call_id'] = _history(client, other)['pending_progress']['duplicate_call_id']
+            assert client.post(other + '/turns', json=redo).status_code == 202
+            _wait(lambda: len(_history(client, other)['turns']) == 2)
+        with _windows(Path(root), application=module, worker_module=module) as client:
+            for path, linked, expected in ((url, True, '微雨'), (other, False, '重做')):
+                original, new = _history(client, path)['turns']
+                assert original['duplicate_call_id'] == new['retry']['accept_duplicate_call_id']
+                assert new['reply'] == expected
+                assert (original['operation']['id'] == new['operation']['id']) == linked
+                assert new['operation']['reserved_requests'] == int(linked)
+                assert new['operation']['settled_requests'] == 1
+                print(new['request_id'], new['operation'])
+            assert len(receipts) == 6

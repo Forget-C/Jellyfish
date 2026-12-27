@@ -62,7 +62,7 @@ async def enqueue_message(db, session, command, turns):
         raise HTTPException(409, 'No active assistant turn')
     if pending.get('initiator_user_id') != user_id:
         raise HTTPException(403, 'Not your active turn')
-    if command.submit_preview_id or command.conflict_retry:
+    if command.retry or command.submit_preview_id or command.conflict_retry:
         raise HTTPException(422, 'Only independent messages can be queued')
     if pending['command']['request_id'] == command.request_id or await db.get(CanvasAssistantTurn, (canvas_id, command.request_id)):
         raise HTTPException(409, 'Turn request already used')
