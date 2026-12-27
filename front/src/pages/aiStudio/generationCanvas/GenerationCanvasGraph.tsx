@@ -1,3 +1,4 @@
+import { ShotDeletionReview } from './ShotArrangement'
 import { CheckPreparation } from './CheckPreparation'
 import { rememberDetached } from './productionRebuild'
 import { CardDesign } from './CanvasDesign'
@@ -1744,6 +1745,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     </WorkbenchModal>
     <WorkbenchModal title={uiText("删除 {{value1}} 张卡片？", { value1: pendingDeletion?.length || 0 })} open={!!pendingDeletion} width={480} onCancel={() => setPendingDeletion(undefined)} footer={<WorkbenchDialogActions secondary={<Button onClick={() => setPendingDeletion(undefined)}>{uiText("取消")}</Button>}><Button variant="danger" onClick={() => { const ids = pendingDeletion; setPendingDeletion(undefined); if (ids) removeCards(ids, true) }}>{uiText("确认删除")}</Button></WorkbenchDialogActions>}>
       {uiText("相关连线将一并移除，可撤销恢复；已生成的媒体文件保留。")}
+      {pendingDeletion && <ShotDeletionReview canvas={document} ids={pendingDeletion} />}
       {cards.some(card => card.type?.startsWith('model.') && pendingDeletion?.includes(card.id)) && <p>{uiText("关联结果卡会随生成卡一并移除，已独立的内容卡按本次选择处理。")}</p>}
     </WorkbenchModal>
     <Modal title={uiText("堆叠内容（只读）")} open={!!stacks.find(group => group.id === viewStackId)} onCancel={() => setViewStackId(undefined)} footer={null} width={1100} maskClosable destroyOnHidden>

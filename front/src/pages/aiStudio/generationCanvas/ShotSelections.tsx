@@ -1,3 +1,4 @@
+import { ShotArrangement } from './ShotArrangement'
 import { useState } from 'react'
 import { Flex } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
@@ -84,8 +85,9 @@ export function ShotSelections({ canvas, shots, runs, outputs, onChange, onLocat
   const label = (pick: ShotSelection) => pick.card_id + ' · ' + (typeof pick.position !== 'number'
     ? t('外部成果') : t('结果 {{index}}', { index: pick.position + 1 }))
   return <div className="generation-files-list">
-    {shots.map(shot => <section key={shot.id}>
+    {shots.map((shot, index) => <section key={shot.id}>
       <h4>{canvas.display_titles?.['card:' + shot.id] || shot.name || shot.id}</h4>
+      {onChange && <ShotArrangement canvas={canvas} shots={shots} index={index} apply={onChange} />}
       <OfficialArrangement shot={shot} apply={onChange && (next => onChange({
         ...canvas, cards: canvas.cards?.map(card => card.id === shot.id ? next : card),
       }))} />
