@@ -11,6 +11,7 @@ from app.schemas.studio.projects import ChapterRead, ProjectRequirements
 from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanSummary
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
+from app.services.chapters.shot_designs import apply_design, shot_designs
 from app.services.chapters.plan_editor import new_editor, require_editor
 from app.services.chapters.production_objects import arranged, check_batch, enumerate_objects, update_designs, validate_designs, validate_looks
 
@@ -185,7 +186,7 @@ async def _validate_spaces(db, chapter, plan, direction, order):
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    actions = (body.add_shot, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
+    actions = (body.apply_design, body.add_shot, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
     if sum(bool(value) for value in actions) > 1:
         raise HTTPException(422, "请分别保存镜头、导演决定、制作对象、参与安排、用途与制作取舍")
     if body.expected_project_requirements is not None:
@@ -195,7 +196,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     reveal_target = None
     direction = body.direction.model_dump() if body.direction else None
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
-    if body.add_shot and (not plan or not body.revision):
+    if (body.apply_design or body.add_shot) and (not plan or not body.revision):
         raise HTTPException(422, "请先保存方案再添加镜头")
     if body.object_review and not plan:
         raise HTTPException(422, "请先创建方案并补查")
@@ -241,10 +242,14 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                 if shot in plan.shots:
                     return plan
                 raise HTTPException(409, "镜头编号已占用")
-        if not any((body.add_shot, body.object_review, body.add_object)) and same_design and body.revision + 1 == plan.revision and same_content and same_arrangements:
+        if not any((body.apply_design, body.add_shot, body.object_review, body.add_object)) and same_design and body.revision + 1 == plan.revision and same_content and same_arrangements:
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
+        if body.apply_design:
+            if not same_content:
+                raise HTTPException(409, "请先保存方案变化")
+            apply_design(plan, detail(plan), body.apply_design)
         if body.add_shot:
             allowed = {item["id"] for scene in plan.structured_script["scenes"] if scene["id"] in plan.shooting_order
                        for item in scene["items"]}
@@ -367,4 +372,5 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
     result.design_reviews = design_reviews(plan, result.production_objects)
+    result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
     return result
