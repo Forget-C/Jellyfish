@@ -1,3 +1,4 @@
+import { ShotStagingFields, stagingForSave } from './ShotStagingFields'
 import { Button, Input, Space } from 'antd'
 import { ShotDesigns, type ShotDesignProps } from './ShotDesigns'
 import type { ShotChange } from './ShootingPlanName'
@@ -52,6 +53,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
   const submit = async () => {
     if (!draft) return
     const shot = { ...draft }
+    if (draft.staging) shot.staging = stagingForSave(draft.staging)
     for (const field of fields) shot[field] = draft[field]?.trim() ?? ''
     shot.original_number = shot.original_number?.trim() || null
     if (await save(editing ? { edit_shot: shot } : { add_shot: shot, shot_position: position })) {
@@ -66,6 +68,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       {shot.original_number && <> · {t('原稿镜号')} {shot.original_number}</>}
       {timing(shot)}
       {shot.item_ids.map(source)}
+      <ShotStagingFields plan={plan} shot={shot} />
       {fields.map(field => shot[field] && <p key={field}>{t(labels[field])} · {shot[field]}</p>)}
       <ShotDesigns plan={plan} shot={shot} busy={busy || !!draft || !!deleting || (!!applying && applying !== shot.id)}
         apply={apply} locate={locate} navigatingDisabled={navigatingDisabled}
@@ -111,6 +114,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       <label>{t('时限秒数')}<Input type="number" min={0} step="any" value={draft.limit_seconds ?? ''}
         onChange={e => update({ limit_seconds: e.target.value === '' ? null : Number(e.target.value) })} /></label>
       {timing(draft)}
+      <ShotStagingFields plan={plan} shot={draft} change={staging => update({ staging })} />
       <Space wrap>
         <Button disabled={busy || (draft.limit_seconds != null && draft.limit_seconds <= 0)
           || (!editing && !options.some(row => row.id === draft.item_ids[0])) || !draft.intent.trim()

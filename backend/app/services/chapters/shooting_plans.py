@@ -82,6 +82,25 @@ def blocking_positions(item, people):
              or "present" in modes or "hidden" in modes)}
 
 
+def check_shot_staging(plan, shot):
+    """逐人核对正式条目。同一条目记录过的同一交接不能跨镜再记。"""
+    staging = shot.get("staging")
+    if not staging:
+        return
+    keys = set(shot["item_ids"])
+    available = {key for scene in plan.structured_script["scenes"] for item in scene["items"]
+                 if item["id"] in keys for key in item["participant_ids"]
+                 if set(item["participation"].get(key, {}).get("modes", [])) != {"mentioned"}}
+    if any(player["participant_id"] not in available for player in staging.get("players", [])):
+        raise HTTPException(422, "请安排所选剧本条目的参与者，仅提及者不能出镜")
+    if transfer := staging.get("transfer"):
+        for row in plan.shots:
+            prior = (row.get("staging") or {}).get("transfer")
+            if row["id"] != shot["id"] and prior and keys.intersection(row["item_ids"]) and all(
+                    prior[k] == transfer[k] for k in ("giver", "receiver", "prop")):
+                raise HTTPException(422, "该条目已记录同一交接，请只在实际换手的镜头填写")
+
+
 def _validate_continuity(plan, direction, order):
     """按留存剧本的引用和拆项原位核对，移出范围后仅允许保留旧记录。"""
     script = plan.structured_script
@@ -213,7 +232,10 @@ def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
         keys = incoming.item_ids
         if keys != shot.get("item_ids") and (len(set(keys)) != len(keys) or not allowed.issuperset(keys)):
             raise HTTPException(422, "请选择拍摄范围内的剧本条目，每条仅选一次")
+        if body.edit_shot and "staging" not in incoming.model_fields_set and shot.get("staging"):
+            incoming = type(incoming).model_validate(dict(incoming.model_dump(), staging=shot["staging"]))
         shot = incoming.model_dump(mode="json")
+        check_shot_staging(plan, shot)
     if body.delete_shot:
         saved["_retired_shots"] = [*retired, key]
         if key in saved.get("_shot_designs", {}):
