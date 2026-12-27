@@ -58,6 +58,9 @@ async def writing_scope(db, chapter, plan, body):
         position['position'].pop('intent', None)
     writing = dict(position=position, shot={k: shot.get(k) for k in fields}, designs=designs,
                    changes=changes, text=draft.text, references=selected)
+    if video and body.prompt_review:
+        from app.services.generation_canvas.capabilities import video_timing
+        writing['capability'] = video_timing(option.capability)
     return DirectionScope(target=body.target, suggestion=body.suggestion, statement='', decisions={},
                           requirements={}, script_requirements='', scenes=[dict(items=[dict(id=draft.position_id)])],
                           storyboard=dict(writing=writing, original=draft.model_dump(mode='json')))

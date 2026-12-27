@@ -172,6 +172,19 @@ class ControlledModel:
                                  response_metadata={'finish_reason': 'tool_calls'})
             scope = json.loads(messages[-1].content)
             if 'storyboard' in scope:
+                if prompts := scope['storyboard'].get('prompt_review'):
+                    first = prompts[0]['position']['position']['position_id']
+                    if len(prompts) == 1:
+                        findings = [dict(position=first, layer='引用', location='图1', reference=1,
+                                         category='设计冲突', evidence='背影来源与正面特写不符', impact='主体姿态错误')]
+                    else:
+                        cases = [('漏击', '敲两声', '规定三声', '节拍缺失'), ('提前转身', '两声就转身', '第三声后', '悬念提前揭开'),
+                                 ('越界', '第八秒', '七秒结束', '动作被截断'), ('跨段重复', '转身', '下一段再转身', '动作重复'),
+                                 ('承接跳变', '已在走廊', '下段尚未转身', '位置突变'), ('声音断裂', '声音中断', '第三声须落完', '声音被剪断')]
+                        findings = [dict(position=first, layer='正文', location=name, evidence=word + ' · ' + basis,
+                                         impact=impact, category='技术错误' if name == '越界' else '设计冲突')
+                                    for name, word, basis, impact in cases if word in prompts[0]['text']]
+                    return AIMessage(content=json.dumps(dict(findings=findings)))
                 if writing := scope['storyboard'].get('writing'):
                     reply = dict(text='桌左青年，柔光', check='双人站位不变', codes=[r['code'] for r in writing['references']])
                     if writing['position'].get('start_seconds') == 7 and control.get('writing_faults'):
