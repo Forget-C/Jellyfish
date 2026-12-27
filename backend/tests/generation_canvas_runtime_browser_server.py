@@ -175,6 +175,9 @@ class ControlledModel:
                 if scope['storyboard'].get('structure'):
                     if scope['storyboard']['structure']['action'] == 'handoff':
                         key = scope['storyboard']['shots'][0]['id']
+                        if scope['storyboard']['structure'].get('cut_ids'):
+                            return AIMessage(content=json.dumps(dict(shot_id=key, ends=[7], reason='第三声后接续',
+                                start_state='右手持伞', end_state='第三声已落，尚未转身')))
                         return AIMessage(content=json.dumps(dict(shot_id=key, ends=[7, 12], reason='第三声后接续')))
                     key = scope['storyboard']['shots'][1]['id']
                     source = next(iter(scope['storyboard']['cues'][key]))
