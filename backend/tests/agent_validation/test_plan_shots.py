@@ -1,6 +1,8 @@
 """空镜以已确认的正式条目为依据，手写不调用模型。"""
 from uuid import uuid4
 
+import pytest
+
 from tests.simplification_baseline import BACKEND, workload
 from .controlled import CHAPTER
 from .test_script_batches import setup_script
@@ -75,7 +77,8 @@ def test_insert_move_edit_and_delete_by_identity():
             data(client.put(path, json=dict(base, revision=rev, move_shot=b['id'], shot_position=pos)))
             assert data(client.get(path))['shots'][pos-1] == b
         edited = dict(a, intent='留白', duration=5)
-        data(client.put(path, json=dict(base, revision=5, edit_shot=edited)))
+        estimate = {key: value for key, value in edited.items() if key != 'limit_seconds'}
+        data(client.put(path, json=dict(base, revision=5, edit_shot=estimate)))
         actual = data(client.get(path))
         assert actual['shots'] == [b, edited] and actual['shooting_order'] == ['b', 'a']
         for invalid in [dict(edit_shot=dict(a, original_number='2')), dict(edit_shot=dict(a, limit_seconds=0)),
@@ -86,3 +89,23 @@ def test_insert_move_edit_and_delete_by_identity():
         assert client.put(path, json=dict(base, revision=7, add_shot=b)).status_code == 409
         assert data(client.get(path))['shots'] == [edited]
         assert replies.paths == ['/v1/chat/completions'] and len(receipts) == 1
+
+
+@pytest.mark.asyncio
+async def test_manual_limit_without_model(tmp_path):
+    """人工限定与模型档位独立。预置已确认剧本，不运行分析。"""
+    from tests.directing.test_api import client_for
+    from tests.directing.test_plan_video import prepare
+    from tests.directing.test_store import database
+
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        path, base = await prepare(sessions, client)
+        data(await client.put(path, json=base))
+        shot = dict(id=str(uuid4()), item_ids=['gate-item'], intent='留白', picture='雨', sound='', technique='固定',
+                    duration=7, original_number=None, limit_seconds=5)
+        data(await client.put(path, json=dict(base, revision=1, add_shot=shot)))
+        for revision, limit in [(2, 8), (3, None)]:
+            request = dict(base, revision=revision, edit_shot=dict(shot, limit_seconds=limit))
+            data(await client.put(path, json=request))
+            assert (await client.put(path, json=dict(request, edit_shot=shot))).status_code == 409
+            assert data(await client.get(path))['shots'] == [dict(shot, limit_seconds=limit)]

@@ -202,6 +202,9 @@ def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
             raise HTTPException(409, "镜头已不存在")
         shot = shots.pop(index)
     if incoming:
+        # 未提交的人工时限沿用原值，只有明确提交 null 才清除。
+        if body.edit_shot and "limit_seconds" not in incoming.model_fields_set:
+            incoming = incoming.model_copy(update={"limit_seconds": shot.get("limit_seconds")})
         if body.edit_shot and shot.get("original_number") != incoming.original_number:
             raise HTTPException(422, "不能改写原稿镜号")
         allowed = {item["id"] for scene in plan.structured_script["scenes"] if scene["id"] in plan.shooting_order
