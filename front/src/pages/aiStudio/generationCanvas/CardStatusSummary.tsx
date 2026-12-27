@@ -32,7 +32,8 @@ export function CardStatusSummary({ card, node, outputs, readonly, missingImage,
     {card.type === 'content.image' && <><span>{uiText("图片")}</span>{imageDimensions && <span>{imageDimensions}</span>}</>}
     {readonly && <span>{uiText("只读")}</span>}
     {model && <span className="generation-card-adopted"><LinkOutlined aria-hidden /> {uiText("已采用")} {card.input_bindings?.length || 0}</span>}
-    {retained && <span>{uiText("保留上次成果")}</span>}
+    {retained && <span>{uiText(card.type === 'model.image' && node.status === 'failed' && node.outputs.length
+      ? "未完整完成，沿用上次完整输出" : "保留上次成果")}</span>}
     {stale && <span data-problem>{uiText("依据已变")}</span>}
     {changed && <span data-problem>{uiText("本次结果仅入历史")}</span>}
     {missingImage && <span data-problem>{uiText("缺少主图")}</span>}
