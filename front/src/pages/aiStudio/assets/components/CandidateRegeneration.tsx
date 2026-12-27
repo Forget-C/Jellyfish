@@ -15,7 +15,15 @@ import { candidatePrompt, type Direction } from './CandidateDirection'
 import { CandidateReferences, referencePrompt } from './CandidateReferences'
 import { useCandidateViews, viewNames } from './CandidateViews'
 
-type Mode = 'original' | 'latest'
+type Mode = 'original' | 'latest' | 'legacy'
+
+class MissingReference extends Error {
+  number: number
+  constructor(number: number) {
+    super()
+    this.number = number
+  }
+}
 type Request = ProjectAppearanceCandidateRequest & Direction & { references: CandidateReference[] }
 
 function previewPrompt(body: Request) {
@@ -25,8 +33,21 @@ function previewPrompt(body: Request) {
     ...(angle === 'UNKNOWN' ? [] : ['视角：' + viewNames[angle]])].join('\n')
 }
 
-async function readBasis(taskId: string) {
+async function readBasis(taskId: string, mode: Mode) {
   const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })
+  if (mode === 'legacy') {
+    const old = data?.metadata?.legacy_portrait
+    if (!old?.execution_prompt || data?.status !== 'succeeded') throw new Error()
+    // 仅取原文字与有序文件，旧槽位及请求身份不进入新候选。
+    return {
+      project_id: old.project_id, appearance: old.execution_prompt,
+      direction: { actor_features: '', performance: '', style: '', portrait_template: '', suggestion: '' },
+      references: old.references.map(({ file_id, ordinal }: { file_id: string | null; ordinal: number }) => {
+        if (!file_id) throw new MissingReference(ordinal + 1)
+        return { file_id, purpose: 'other' }
+      }),
+    }
+  }
   const basis = data?.metadata?.appearance_candidate
   if (!basis?.direction || !basis.model_id || basis.portrait_changes?.unavailable || data?.status !== 'succeeded') throw new Error()
   return basis
@@ -34,7 +55,7 @@ async function readBasis(taskId: string) {
 
 /** 先验证原件和原成员。即使要求最新资料，失效原件也不能直接换成新主图。 */
 async function prepare(taskId: string, mode: Mode) {
-  const basis = await readBasis(taskId)
+  const basis = await readBasis(taskId, mode)
   const projectId: string | undefined = basis.project_id ?? undefined
   const actorId: string | undefined = basis.actor?.id
   const portraitId: string | undefined = basis.portrait_actor_id
@@ -48,7 +69,7 @@ async function prepare(taskId: string, mode: Mode) {
     creation_id: portraitId ? undefined : basis.creation_id, edit_source: edit,
     references: edit ? [] : references, views: [edit ? 'UNKNOWN' : basis.view?.angle ?? 'UNKNOWN'],
   }
-  if (previewPrompt(body) !== basis.execution_prompt) throw new Error()
+  if (mode !== 'legacy' && previewPrompt(body) !== basis.execution_prompt) throw new Error()
   const files = new Set(references.map(ref => ref.file_id))
   const latest = mode === 'latest' && !edit
   let name = basis.actor?.name
@@ -73,7 +94,13 @@ async function prepare(taskId: string, mode: Mode) {
     if (latest && body.actor_features) body.actor_features = data.description ?? ''
   }
   for (const fileId of files) {
-    await StudioFilesService.downloadFileApiApiV1StudioFilesFileIdDownloadGet({ fileId, range: 'bytes=0-0' })
+    try {
+      await StudioFilesService.downloadFileApiApiV1StudioFilesFileIdDownloadGet({ fileId, range: 'bytes=0-0' })
+    } catch (cause) {
+      const index = references.findIndex(ref => ref.file_id === fileId)
+      if (index < 0) throw cause
+      throw new MissingReference(index + 1)
+    }
   }
   const descriptions: string[] = []
   if (latest) {
@@ -100,7 +127,7 @@ async function prepare(taskId: string, mode: Mode) {
 type Preview = Awaited<ReturnType<typeof prepare>>
 
 /** 历史只提供逐张主动新建。预览、取消和重新取材都不提交任务。 */
-export function CandidateRegeneration({ taskId }: { taskId: string }) {
+export function CandidateRegeneration({ taskId, legacy }: { taskId: string; legacy?: boolean }) {
   const t = useUiText()
   const [preview, setPreview] = useState<Preview>()
   const [loading, setLoading] = useState(false)
@@ -110,14 +137,18 @@ export function CandidateRegeneration({ taskId }: { taskId: string }) {
     setError('')
     setLoading(true)
     try { setPreview(await prepare(taskId, mode)) }
-    catch { setError(t('请核对任务权限、原演员和参考图。失效图片请回到创建或补图入口重新选择。')) }
+    catch (cause) {
+      setError(cause instanceof MissingReference
+        ? t('参考图 {{number}} 不可用，请回到创建入口重新选择。', { number: cause.number })
+        : t('请核对任务权限、原演员和参考图。失效图片请回到创建或补图入口重新选择。'))
+    }
     finally { setLoading(false) }
   }
   return <div className="my-3 space-y-2">
-    <Space wrap>
+    {legacy ? <Button disabled={loading} onClick={() => open('legacy')}>{t('取用原提示词和参考图')}</Button> : <Space wrap>
       <Button disabled={loading} onClick={() => open('original')}>{t('按原参数再生')}</Button>
       <Button disabled={loading} onClick={() => open('latest')}>{t('按最新资料再生')}</Button>
-    </Space>
+    </Space>}
     {error && <Alert type="warning" message={error} />}
     {preview && <RegenerationPreview preview={preview} onClose={() => setPreview(undefined)}
       onCreated={id => { setCreated(id); setPreview(undefined) }} />}
@@ -131,14 +162,14 @@ function RegenerationPreview({ preview, onClose, onCreated }: {
   onCreated: (taskId: string) => void
 }) {
   const t = useUiText()
-  const { taskId, projectId, portraitId, name, mode, basis, descriptions, references } = preview
+  const { taskId, projectId, portraitId, name, mode, basis, descriptions } = preview
   const [body, setBody] = useState(preview.body)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const lock = useRef(false)
-  const { model, valid, warning } = useCandidateViews(references.length)
+  const { model, valid, warning } = useCandidateViews(body.edit_source ? preview.references.length : body.references.length)
   const changed = mode === 'original' && model && (model.model_id !== basis.model_id || model.model_name !== basis.model_name)
-  const editable = mode === 'latest' && !body.edit_source
+  const editable = mode !== 'original' && !body.edit_source
   const request = useAppearanceRequest()
   const submit = async () => {
     if (lock.current || !model || !valid || changed) return
@@ -147,7 +178,7 @@ function RegenerationPreview({ preview, onClose, onCreated }: {
     let submitted = false
     setError('')
     try {
-      await prepare(taskId, 'original')
+      await prepare(taskId, mode === 'legacy' ? 'legacy' : 'original')
       const requestBody = {
         ...body, appearance: body.appearance.trim(), actor_features: body.actor_features.trim(), performance: body.performance.trim(),
         expected_model_id: model.model_id, expected_model_name: model.model_name,
@@ -177,7 +208,7 @@ function RegenerationPreview({ preview, onClose, onCreated }: {
       </Space>
     </>}>
     <div className="grid min-w-0 gap-2 [overflow-wrap:anywhere]">
-      <strong>{mode === 'original' ? t('按原参数再生') : t('按最新资料再生')} · {t('任务编号')} {taskId}</strong>
+      <strong>{mode === 'legacy' ? t('取用原提示词和参考图') : mode === 'original' ? t('按原参数再生') : t('按最新资料再生')} · {t('任务编号')} {taskId}</strong>
       <p>{projectId || t('资产库')} · {portraitId ? t('补入演员档案') + ' · ' + name + ' · ' + portraitId : t('外貌候选')}</p>
       {!portraitId && name && <p>{t('参考演员')} · {name} · {body.source_actor_id}</p>}
       {editable && <>
@@ -200,7 +231,8 @@ function RegenerationPreview({ preview, onClose, onCreated }: {
               onClick={() => setBody({ ...body, performance: part.trim() })}>{part}</Button>)}
         </Space>}
       </>}
-      <CandidateReferences value={references} />
+      <CandidateReferences value={body.edit_source ? preview.references : body.references} projectId={projectId} disabled={busy}
+        onChange={mode === 'legacy' ? references => setBody({ ...body, references }) : undefined} />
       <p>{model?.model_name} · {t('目标比例')} 1:1 · {t('{{count}} 张', { count: 1 })}</p>
       <p className="whitespace-pre-wrap">{previewPrompt(body)}</p>
     </div>

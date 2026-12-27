@@ -204,6 +204,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
       </Descriptions> : null}
       <PortraitChanges changes={candidate?.portrait_changes} />
       {candidate?.references && <CandidateReferences value={candidate.references} />}
+      {portrait?.execution_prompt && result.status === 'succeeded' && <CandidateRegeneration key={result.task_id} taskId={result.task_id} legacy />}
       {candidate?.direction && result.status === 'succeeded' && <CandidateRegeneration key={result.task_id} taskId={result.task_id} />}
       {!candidate && result.stage === 'submission_unknown' && <Alert type="warning" showIcon
         message={uiText('外发受理未知，请先核实原任务。再次生成可能重复消耗。')} />}

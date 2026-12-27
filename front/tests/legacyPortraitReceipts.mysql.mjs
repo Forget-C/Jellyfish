@@ -11,7 +11,7 @@ const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-run
 assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
 const start = async phase => {
   const runtime = await (phase === 'resume' ? storyRuntime : old.storyRuntime)({
-    env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', PORTRAIT_CUTOVER: phase },
+    env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_RESUME_HISTORY: phase === 'resume' ? '1' : '0' },
     prefix: 's05a5_t04-', port: 28404, apiPort: 29404,
   })
   const page = await runtime.device({ viewport: { width: 1440, height: 900 } })
@@ -30,6 +30,7 @@ const oldApp = await start('')
 const { studio, api, origin, send, page } = oldApp
 const project_id = crypto.randomUUID()
 const tasks = api + '/api/v1/film/tasks/'
+let oldBody
 const samples = []
 const refs = []
 const media = ids => ({ references: ids.map((file_id, ordinal) => ({ file_id, ordinal, media_kind: 'image' })) })
@@ -75,6 +76,7 @@ try {
   const { media_calls, calls } = await oldApp.control()
   assert.deepEqual(calls, [])
   assert.deepEqual(media_calls.map(c => c.body.prompt), samples.map(s => s.data.execution_prompt))
+  oldBody = media_calls[0].body
 } finally {
   await oldApp.cleanup()
 }
@@ -118,6 +120,11 @@ try {
       assert.equal(wrong.status(), 404)
       for (const action of ['retry', 'delivery']) {
         const retry = await tab.request.post(studio + '/generation-tasks/appearance-tasks/' + task + '/' + action)
+        if (kind === 'actor' && !removed && action === 'delivery') {
+          assert.equal(retry.status(), 200, await retry.text())
+          assert.deepEqual((await retry.json()).data, history.outputs[0])
+          continue
+        }
         assert.ok([404, 409].includes(retry.status()), await retry.text())
       }
       await control({ subject: ['default', 'artist'] })
@@ -144,6 +151,7 @@ try {
   await tab.getByRole('button', { name: '任务中心', exact: true }).click()
   await tab.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
   const history = tab.getByRole('dialog', { name: '任务历史' })
+  let replay
   for (const sample of samples) {
     await history.locator('[data-row-key="' + sample.task + '"]').getByRole('button', { name: '查看结果' }).click()
     const detail = tab.getByRole('dialog', { name: '任务结果' })
@@ -152,7 +160,67 @@ try {
     assert.ok(text.includes(sample.id) && text.includes('1:1') && text.includes('gpt-image-1'))
     assert.ok(text.indexOf(refs[0]) >= 0 && text.indexOf(refs[1]) > text.indexOf(refs[0]))
     await detail.locator('img').first().waitFor()
-    await tab.keyboard.press('Escape')
+    if (sample.kind === 'character') {
+      const original = await read(tasks + sample.task + '/result')
+      const open = detail.getByRole('button', { name: '取用原提示词和参考图' })
+      const preview = tab.getByRole('dialog', { name: '新任务预览' })
+      await control({ unavailable_media_key: 'files/' + refs[1] + '.png' })
+      await open.click({ timeout: 5000 })
+      await detail.getByText(/参考图 2.*重新选择/).waitFor({ timeout: 5000 })
+      assert.equal(await preview.count(), 0)
+      await control({ unavailable_media_key: null })
+      await open.click()
+      await preview.getByLabel('外貌要求').fill('放弃调整')
+      await preview.getByRole('button', { name: /取\s*消/ }).click()
+      await open.click()
+      assert.equal(await preview.getByLabel('外貌要求').inputValue(), sample.data.execution_prompt)
+      await preview.getByLabel('外貌要求').fill('短发卷曲')
+      await preview.getByRole('combobox', { name: '参考图 1 用途' }).click()
+      await tab.locator('.ant-select-item-option').getByText('造型', { exact: true }).click()
+      const prompt = '短发卷曲\n参考图 1：造型\n参考图 2：其他参考'
+      await preview.getByText(prompt, { exact: true }).waitFor({ timeout: 5000 })
+      assert.deepEqual((await control()).media_calls, [])
+      assert.equal((await read(tasks + '?project_id=' + project_id)).items.length, 2)
+      const [response] = await Promise.all([
+        tab.waitForResponse(r => r.url().endsWith('/appearance-candidates') && r.request().method() === 'POST'),
+        preview.getByRole('button', { name: '确认生成新任务' }).click(),
+      ])
+      assert.equal(response.status(), 201, await response.text())
+      assert.notEqual(response.request().headers()['idempotency-key'], sample.headers['Idempotency-Key'])
+      const id = (await response.json()).data.task_id
+      assert.notEqual(id, sample.task)
+      const result = () => read(tasks + id + '/result')
+      await until(async () => ['succeeded', 'failed'].includes((await result()).status))
+      const next = await result()
+      assert.equal(next.status, 'succeeded', JSON.stringify(next))
+      assert.equal(next.outputs[0].delivery_status, 'skipped')
+      const candidate = next.metadata.appearance_candidate
+      assert.equal(candidate.project_id, project_id)
+      assert.equal(candidate.execution_prompt, prompt)
+      assert.deepEqual(candidate.references, refs.map((file_id, index) => ({ file_id, purpose: index ? 'other' : 'look' })))
+      assert.deepEqual((await control()).media_calls[0].body, { ...oldBody, prompt })
+      assert.deepEqual(await read(tasks + sample.task + '/result'), original)
+      assert.equal((await tab.request.get(sample.entity)).status(), 404)
+      await control({ subject: ['default', 'reader'] })
+      assert.equal((await tab.request.get(studio + '/files/' + refs[0] + '/download')).status(), 200)
+      for (const task of [sample.task, id]) assert.equal((await tab.request.get(tasks + task + '/result')).status(), 404)
+      const denied = await tab.request.post(response.url(), { headers: sample.headers, data: response.request().postDataJSON() })
+      assert.equal(denied.status(), 403, await denied.text())
+      await control({ subject: owner })
+      replay = { task: id, prompt }
+      process.stdout.write(JSON.stringify({ id, prompt, file: next.outputs[0].file_id }) + '\n')
+    }
+    await detail.locator('button.ant-modal-close').click()
+    await detail.waitFor({ state: 'hidden' })
+  }
+  await tab.reload()
+  await tab.getByRole('button', { name: '任务中心', exact: true }).click()
+  await tab.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
+  for (const { task, prompt } of [replay, { task: samples[0].task, prompt: samples[0].data.execution_prompt }]) {
+    await history.locator('[data-row-key="' + task + '"]').getByRole('button', { name: '查看结果' }).click()
+    const detail = tab.getByRole('dialog', { name: '任务结果' })
+    await detail.getByText(prompt, { exact: true }).first().waitFor()
+    await detail.locator('button.ant-modal-close').click()
     await detail.waitFor({ state: 'hidden' })
   }
   // 同号项目已经不是任务原属范围。即使发起人相同，也不能接回历史。
@@ -162,7 +230,7 @@ try {
     assert.equal((await tab.request.get(tasks + task + '/result')).status(), 404)
     assert.equal((await tab.request.post(url, { data, headers })).status(), 404)
   }
-  assert.deepEqual((await control()).media_calls, [])
+  assert.equal((await control()).media_calls.length, 1)
   assert.deepEqual((await control()).calls, [])
 } finally {
   await current.cleanup()
