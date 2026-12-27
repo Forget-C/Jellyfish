@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
+
+const requests = []
+const assistant = await startAssistant(async (messages, turn) => {
+  requests.push(JSON.stringify(messages))
+  const tools = turn.filter(m => m.role === 'tool')
+  if (tools.length >= 2) return { role: 'assistant', content: '已准备雨夜初稿' }
+  const name = tools.length ? 'preview_canvas_changes' : 'read_canvas'
+  const args = tools.length ? { groups: [{ title: '雨夜改稿', changes: [{
+    kind: 'edit_field', change: { card_id: 'draft', target: { kind: 'model_prompt_segment', segment_id: 'body', basis_ids: [] }, text: '雨夜的街道' },
+  }] }] } : {}
+  return { role: 'assistant', tool_calls: [{ id: name, type: 'function', index: 0, function: { name, arguments: JSON.stringify(args) } }] }
+})
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 's10a-draft-prompt-', port: 19328, apiPort: 18328, env: { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url, CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
+}).catch(error => { assistant.close(); throw error })
+try {
+  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const project = 'canvas-project'
+  const query = '?project_id=' + project
+  const chapter = studio + '/chapters/retained'
+  await send(studio + '/chapters', { id: 'retained', project_id: project, title: '旧雨', index: 1, raw_text: '月下雨停。' })
+  const { id, document } = await send(chapter + '/canvases' + query + '&request_id=' + crypto.randomUUID(), undefined, 'POST')
+  const path = studio + '/generation-canvases/' + id + query
+  const shot = { id: 'rain', type: 'direction.shot', name: '雨停', production_positions: [
+    { purpose: 'segment', position_id: 'original', intent: '原版敲一次' },
+  ], alternatives: [{ alternative_id: 'alternate', replaces: ['original'], production_positions: [
+    { purpose: 'segment', position_id: 'p2', start: '门闭', intent: '敲三次后转身', end: '背向门', handoff: '等待上镜画面' },
+  ] }], productions: [{ model_card_id: 'clip', role: 'segment' }, { model_card_id: 'draft', role: 'segment', position_id: 'p2' }] }
+  const clip = { id: 'clip', type: 'model.video', model_id: 'story-video-model', prompt: { segments: [{ id: 'body', kind: 'text', text: '未选卡私有正文' }] } }
+  const draft = { ...clip, id: 'draft', prompt: { segments: [{ id: 'body', kind: 'text', text: '手写雨夜' }] } }
+  await send(path, { request_id: crypto.randomUUID(), expected_revision: 0, document: { ...document, cards: [...document.cards, shot, clip, draft] } }, 'PUT')
+  await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  await page.locator('article[data-card-id="draft"]').click()
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('提示词操作').click()
+  await page.getByRole('menuitem', { name: '智能编写' }).click({ timeout: 5000 })
+  await page.getByRole('textbox', { name: '本次生成建议' }).fill('采用雨夜')
+  await button('开始编写').click()
+  const panel = page.getByRole('complementary', { name: '画布助手' })
+  const approve = panel.getByRole('button', { name: '同意', exact: true })
+  await approve.waitFor()
+  const editor = page.getByRole('textbox', { name: '模型正文', exact: true })
+  assert.equal(await editor.textContent(), '手写雨夜')
+  assert.equal(requests.length, 3)
+  const received = requests.join('')
+  for (const value of ['采用雨夜', '手写雨夜', '门闭', '敲三次后转身', '背向门', '等待上镜画面', 'story-video-model'])
+    assert.ok(received.includes(value), value)
+  assert.doesNotMatch(received, /原版敲一次|月下雨停|未选卡私有正文/)
+  await approve.click()
+  await editor.filter({ hasText: '雨夜的街道' }).waitFor()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  const saved = await send(path)
+  assert.equal(saved.document.cards.find(card => card.id === 'draft').prompt.segments[0].text, '雨夜的街道')
+  assert.equal(saved.document.cards.find(card => card.id === 'clip').prompt.segments[0].text, '未选卡私有正文')
+  await page.reload()
+  await page.locator('article[data-card-id="draft"]').click()
+  await editor.filter({ hasText: '雨夜的街道' }).waitFor()
+  assert.equal(requests.length, 3)
+  const receipts = await send(controls)
+  assert.deepEqual([receipts.check_calls, receipts.media_calls], [[], []])
+  console.log('Shot prompt passed', id)
+} finally { assistant.close(); await cleanup() }

@@ -2,7 +2,7 @@ import { createContext } from 'react'
 import type { CanvasCheckIssue } from '../../../services/generated'
 import type { GenerationCard } from './graphRules'
 
-export type WritePrompt = (cardId: string, suggestion: string) => boolean
+export type WritePrompt = (cardId: string, suggestion: string, basis?: string) => boolean
 export const WritePromptContext = createContext<WritePrompt>(() => false)
 
 export type AskCheckRepair = (cardId: string, issue: CanvasCheckIssue) => void

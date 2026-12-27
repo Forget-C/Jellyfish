@@ -90,6 +90,9 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
     for item in visible:
         item.pop('legacy_criterion', None)
         info = production.get(item['id'], {})
+        if (info.get('kind') == 'shot_intent' and scope == 'selection' and len(targets) == 1
+                and item['id'] not in targets and requests_prompt(intent)):
+            _scope_shot_positions(item, targets[0])
         if info.get('ranges') and item['id'] not in targets and 'text' in item:
             item['text'] = scoped_original(item['text'], info)
     return CanvasAssistantReadContext(
@@ -102,6 +105,22 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
         layout_positions={card_id: request.layout_positions[card_id] for card_id in targets
                           if card_id in request.layout_positions} if request.layout_positions is not None else None,
     )
+
+
+def _scope_shot_positions(shot, target):
+    """单卡编写只开放实际位置。保留备选身份和替代范围，不把原版动作混入备选。"""
+    links = [link for link in shot['productions'] if link['model_card_id'] == target]
+    positions = {link.get('position_id') for link in links}
+    shot['productions'] = links
+    for group in [shot, *shot.get('alternatives', [])]:
+        group['production_positions'] = [position for position in group.get('production_positions', [])
+                                         if position['position_id'] in positions]
+        for position in group['production_positions']:
+            if position['purpose'] in ('start_frame', 'key_frame'):
+                position.pop('end', None)
+            if position['purpose'] in ('end_frame', 'key_frame'):
+                position.pop('start', None)
+    shot['alternatives'] = [group for group in shot.get('alternatives', []) if group['production_positions']]
 
 
 def _appearance_scope(draft, cards, adopted, selection, intent):

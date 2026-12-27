@@ -914,11 +914,12 @@ export function CanvasAssistant({ writePrompt, askRepair, basisAnalysis, canvasI
     setRepairRequest(undefined)
     void sendRef.current(repairRequest)
   }, [repairRequest, open, historyError, turns, snapshot, lifecycle.busy, pendingQuestion, sending, savingModel, savingApproval, uploadingReference])
-  useImperativeHandle(writePrompt, () => (cardId, suggestion) => {
+  useImperativeHandle(writePrompt, () => (cardId, suggestion, basis) => {
     if (repairRequest || sendingNow.current || lifecycle.busy || pendingQuestion || savingModel || savingApproval || uploadingReference || draftPromoting) return false
     openDrawer(false)
     setRepairRequest({ request_id: crypto.randomUUID(), stream_reply: true,
       text: uiText('仅为选中的生成卡编写提示词，提交正文修改建议，不生成媒体，不修改设计。') +
+        (basis ? '\n' + uiText('按设计编写') + ' · ' + basis : '') +
         (suggestion ? '\n' + uiText('本次生成建议') + ' · ' + suggestion : ''),
       context: { ...readDraft(), scope: 'selection', card_ids: [cardId] } })
     return true

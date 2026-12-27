@@ -1,6 +1,6 @@
 import { departments } from './CanvasDesign'
 import type { VideoCard } from './videoCardOptions'
-import { positionDraft } from './positionDraft'
+import { positionBasis, positionDraft } from './positionDraft'
 import { PromptBasisEditor } from './PromptBasisEditor'
 import { useUiText } from '../../../uiText'
 import { CanvasAssociations, type AssociationEntry, type AssociationDetailContext } from './CanvasAssociations'
@@ -229,6 +229,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     if (typeof value.audio === 'boolean' && !audioSwitch) diagnostics.push(uiText("当前视频模式无法切换音轨，已有设置已保留"))
     if (typeof value.seed === 'number' && !capability.supports_seed) diagnostics.push(uiText("当前模型不支持已有随机种子，配置已保留"))
   }
+  const writingBasis = writing && linkedShot && card.type !== 'model.text'
+    ? positionBasis(document, card, videoCard?.config?.seconds) : undefined
   const designDraft = designOpen && linkedShot && card.type !== 'model.text'
     ? positionDraft(document, card, videoCard?.config?.seconds) : undefined
   const designIssue = designDraft && ('issue' in designDraft ? uiText(designDraft.issue) :
@@ -483,7 +485,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
           <Dropdown trigger={['click']} menu={{ items: [
             ...(linkedShot && card.type !== 'model.text' ? [{ key: 'design', label: uiText('按设计编写'),
               disabled: disabled || busy, onClick: () => setDesignOpen(true) }] : []),
-            ...(!linkedShot ? [{ key: 'write', label: uiText("智能编写"), disabled: disabled || busy,
+            ...(!linkedShot || card.type !== 'model.text' ? [{ key: 'write', label: uiText("智能编写"), disabled: disabled || busy,
               onClick: () => { setAssistantBusy(false); setWriting(true) } }] : []),
             { key: 'preview', label: uiText("查看完整执行提示词"), onClick: () => setPreviewOpen(true) },
           ] }}>
@@ -502,11 +504,15 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
         </>}
       </WorkbenchModal>}
       <WorkbenchModal title={uiText("智能编写")} open={writing} okText={uiText("开始编写")}
+        okButtonProps={{ disabled: disabled || busy || !!(writingBasis && 'issue' in writingBasis) }}
         onCancel={() => setWriting(false)} onOk={() => {
-          if (disabled || busy || linkedShot || !writePrompt(card.id, suggestion.trim())) setAssistantBusy(true)
+          if (writingBasis && 'issue' in writingBasis) return
+          if (disabled || busy || !writePrompt(card.id, suggestion.trim(), writingBasis?.text)) setAssistantBusy(true)
           else setWriting(false)
         }}>
         <p>{uiText('仅为选中的生成卡编写提示词，提交正文修改建议，不生成媒体，不修改设计。')}</p>
+        {writingBasis && ('issue' in writingBasis ? <Alert type="warning" message={uiText(writingBasis.issue)} />
+          : <CanvasTextPreview text={writingBasis.text} label={uiText('按设计编写')} />)}
         <Input.TextArea aria-label={uiText("本次生成建议")} placeholder={uiText("本次生成建议")} maxLength={2000}
           value={suggestion} onChange={event => setSuggestion(event.target.value)} />
         {assistantBusy && <Alert type="warning" message={uiText("请先完成当前操作")} />}

@@ -6,6 +6,11 @@ import { arrangedPositions } from './ShotPositions'
 export function positionDraft(document: CanvasDocument, card: ImageModelCard | VideoModelCard, seconds?: number | null) {
   if (card.prompt?.segments?.some(part => part.kind !== 'text' || part.text))
     return { issue: '已有正文或引用，请先手动核对' }
+  return positionBasis(document, card, seconds)
+}
+
+/** 两种编写方式共用取材规则。智能编写另由助手读取现稿，候选仍须用户采用。 */
+export function positionBasis(document: CanvasDocument, card: ImageModelCard | VideoModelCard, seconds?: number | null) {
   const matches = document.cards?.flatMap(shot => shot.type === 'direction.shot' && 'productions' in shot
     ? (shot.productions ?? []).filter(item => item.model_card_id === card.id).map(item => ({ shot, item })) : [])
   if (matches?.length !== 1 || !matches[0].item.position_id) return { issue: '请在镜头卡中指定唯一制作位置' }
