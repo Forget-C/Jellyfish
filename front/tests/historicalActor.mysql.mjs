@@ -24,7 +24,7 @@ const role = first.studio + '/entities/character/' + id
 const actors = first.studio + '/entities/actor'
 const files = first.studio + '/files/'
 const character = { id, project_id, name: '林渡', description: '旧角色' }
-let actor, member, original, side, gallery
+let actor, member, original, side, gallery, publication
 try {
   const { send, page, studio } = first
   await send(studio + '/projects', { id: project_id, name: '甲', style: '真人都市' })
@@ -37,9 +37,10 @@ try {
   assert.ok(upload.ok(), await upload.text())
   const file_id = (await upload.json()).data.id
   const image = await send(role + '/images', { file_id, view_angle: 'FRONT' })
-  const copy = await send(role + '/publish-to-library', { name: '历史演员', expected_profile_images: [{
+  publication = { name: '历史演员', expected_profile_images: [{
     id: image.id, file_id, view_angle: 'FRONT', is_primary: true, is_view_default: true,
-  }] })
+  }] }
+  const copy = await send(role + '/publish-to-library', publication)
   assert.equal((await send(role)).library_copy_id, copy.id)
   // 旧版公开上传第二张照片，保留不同角度成员与首图，升级后重放旧选图。
   await page.setContent('<body style="background:blue">')
@@ -98,6 +99,17 @@ try {
   assert.deepEqual(before[1].items.map(row => row.id), gallery.map(row => row.id))
   const primary = gallery.find(row => row.is_primary)
   assert.equal(before[1].items.find(row => row.is_primary).id, primary.id)
+  const libraryBefore = await send(actors)
+  const replay = await page.request.post(role + '/publish-to-library', { data: publication })
+  assert.equal(replay.status(), 409, await replay.text())
+  const update = await page.request.post(actors + '/' + id + '/update-library-copy', { data: {
+    request_id: crypto.randomUUID(), target_id: before[3].id, expected_source: { age_appearance: null },
+    expected_target: { age_appearance: '30岁' }, values: { age_appearance: '50岁' },
+  } })
+  assert.equal(update.status(), 409, await update.text())
+  assert.match(await update.text(), /直接关联/)
+  assert.deepEqual(await send(actors), libraryBefore)
+  assert.deepEqual(await lookup(), before)
   const item = album.replace('/character/', '/CHARACTER/') + '/' + side.id
   for (const [url, method, data] of [
     [album, 'POST', { file_id: primary.file_id, view_angle: 'BACK' }],

@@ -6901,6 +6901,7 @@
   "从默认演员入库": "Open default actor to publish",
   "选择或新建项目演员入库": "Choose or create a project actor to publish",
   "进入资产库": "Add to asset library",
+  "档案照可能保留角色造型，请确认所选图片适合作为库演员档案照。": "Profile photos may still show character styling. Check that the selected photos are suitable for the library actor’s profile.",
   "进入资产库 · 独立副本": "Add independent copy to asset library",
   "进度": "Progress",
   "进行中的分析记录读取失败": "Could not load ongoing analysis",

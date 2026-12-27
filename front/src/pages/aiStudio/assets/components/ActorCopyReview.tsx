@@ -153,6 +153,7 @@ export function ActorCopyPhotos({ review, disabled, publish, previewOpen, onPrev
     {review.blockedPhotos && <Alert type="warning" message={t('已选照片无法读取，请取消勾选并核对主图和视角默认。')} />}
     {review.lostPhotos && <Alert type="warning" message={t('原选档案照已失效，请核对剩余选择。未选照片时，确认后将不带照片。')} />}
     <p aria-live="polite">{t('有效档案照 {{count}} 张', { count: review.validCount })} · {t('将复制 {{count}} 张档案照', { count: review.photos.length })}</p>
+    {publish && review.photos.length > 0 && <Alert type="info" message={t('档案照可能保留角色造型，请确认所选图片适合作为库演员档案照。')} />}
     <Image.PreviewGroup preview={{ visible: previewOpen, onVisibleChange: onPreview }}>
       <div className="resource-import-pictures">{review.members.map(row => {
         const unavailable = review.unavailable.includes(row.id)
