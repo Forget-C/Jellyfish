@@ -1317,7 +1317,9 @@ def _revision_inputs(task: Task, body: CandidateRevision) -> dict:
             shot.visible_result = StoryboardField(state='proposal', text=body.description, excerpt=shot.excerpt)
             descriptions[shot.id] = body.description
             if len(prior.shots) > 1:
-                revision['chapter_recheck'] = {'report': task.result['review'], 'recheck_shot_ids': [shot.id]}
+                neighbors = prior.shots[max(0, index - 1):index + 2]
+                revision['chapter_recheck'] = {'report': task.result['review'], 'changed_shot_ids': [shot.id],
+                                               'recheck_shot_ids': [item.id for item in neighbors]}
             validate_storyboard(prior, args)
         else:
             ids = [shot.id]

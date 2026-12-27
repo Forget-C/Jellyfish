@@ -127,3 +127,34 @@ def test_direct_candidate(case):
         assert retried['stages']['structure']['requests'] == 1
         assert json.loads(receipts[2]['request']['messages'][1]['content'])['mode'] == 'faithful'
         assert '只修正' in receipts[3]['request']['messages'][-1]['content']
+
+        application = tasks + '/' + other
+        choice = dict(expected_revision=saved['revision'], overwrite_card_ids=[])
+
+        def submit(action):
+            response = client.post(application + '/' + action, json=choice)
+            assert response.status_code == 200, response.text
+            return response.json()['data']
+
+        assert submit('diff') == submit('diff')
+        assert submit('receipt') is None
+        assert get(canvas) == saved
+        # A separate save after preview invalidates the old command.
+        document = get(canvas)['document']
+        document['cards'].append(dict(type='content.text', id='manual', text='保留笔记'))
+        client.put(canvas, json=dict(request_id='edit', expected_revision=saved['revision'],
+                                     document=document)).raise_for_status()
+        edited = get(canvas)
+        note = next(card for card in edited['document']['cards'] if card['id'] == 'manual')
+        for action in ('diff', 'apply'):
+            assert client.post(application + '/' + action, json=choice).status_code == 409
+        assert submit('receipt') is None
+        assert get(canvas) == edited
+        choice['expected_revision'] = edited['revision']
+        assert submit('diff')
+        applied = submit('apply')
+        assert note in applied['document']['cards']
+        assert applied['revision'] == edited['revision'] + 1
+        assert applied['document']['storyboard']['task_id'] == other
+        assert submit('receipt') == submit('apply') == applied == get(canvas)
+        assert len(receipts) == 5
