@@ -34,7 +34,13 @@ try {
   const { id, document } = await send(chapter + '/canvases' + query + '&request_id=' + crypto.randomUUID(), undefined, 'POST')
   const endpoint = suffix => studio + '/generation-canvases/' + id + suffix + query
   const files = await addParticipantSources(page, studio, project, id, document)
-  const prompt = '背影转身，问：“江涛去哪了？”'
+  const segments = [
+    { id: 'action', kind: 'text', text: '近景。背影转身，' },
+    { id: 'camera', kind: 'instruction', command: '画布共同要求', parameters: { canvas_id: id, role: 'cinematography' }, references: [] },
+    { id: 'dialogue', kind: 'text', text: '问：“江涛去哪了？”' },
+  ]
+  document.design_requirements = { cinematography: '近景。' }
+  const prompt = '近景。背影转身，逆光。问：“江涛去哪了？”'
   document.cards.push({ id: 'shot', type: 'direction.shot', name: '双影', participants: [
     { participant_id: 'one', identity: '林渡', look: '青年', visible: '背影，不得露脸',
       references: [{ card_id: 'red', file_id: files[0].file_id, purpose: '造型' }] },
@@ -44,7 +50,7 @@ try {
   ], production_positions: [{ position_id: 'main', purpose: 'video' }],
   productions: [{ position_id: 'main', role: 'segment', model_card_id: 'video' }] },
   { id: 'video', type: 'model.video', model_id: 'story-video-model', config: { seconds: 5, resolution: '720p', ratio: '16:9' },
-    prompt: { segments: [{ id: 'prompt', kind: 'text', text: prompt }] } })
+    prompt: { segments } })
   document.display_titles['card:video'] = '转身'
   document.input_order.video = { subject_image: ['blue', 'red'].map(c => 'for-' + c) }
   for (const source_card of ['blue', 'red']) document.edges.push({ id: 'for-' + source_card, source_card, source_port: 'image',
@@ -56,6 +62,7 @@ try {
   assert.equal(blocked.can_run, false)
   assert.ok(blocked.diagnostics.some(d => d.code === 'SUBJECT_IMAGE_AMBIGUOUS'))
   assert.ok(!blocked.preview_token)
+  document.design_requirements.cinematography = '逆光。'
   await send(endpoint(''), { expected_revision: blocked.revision, request_id: crypto.randomUUID(), document }, 'PUT')
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
   const button = name => page.getByRole('button', { name, exact: true })
@@ -109,6 +116,10 @@ try {
     assert.deepEqual(await download.body(), await readFile(fixture))
     await page.reload()
     await card.waitFor()
+    const reopened = await send(endpoint(''))
+    assert.deepEqual(reopened.document.cards.find(c => c.id === 'video').prompt.segments, segments)
+    assert.deepEqual(reopened.document.design_requirements, document.design_requirements)
+    await comparePreview(send(endpoint('/precheck'), { card_id: 'video' }))
     const { runs } = await send(endpoint('/runtime'))
     assert.deepEqual(runs.map(r => r.id).sort(), [...ids].sort())
     assert.deepEqual(runs.find(r => r.id === run.id).nodes[0].outputs, run.nodes[0].outputs)
