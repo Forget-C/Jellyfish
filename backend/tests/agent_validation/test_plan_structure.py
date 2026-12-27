@@ -40,7 +40,7 @@ def test_structure():
         request = dict(edit_token=token, request_id=str(uuid4()), revision=5, storyboard=True, target="mill",
                        structure=dict(action="cue", ids=ids[:2]))
         url = path + "/direction-tasks"
-        for patch in (dict(storyboard=False), dict(wait_for_scene="mill"), dict(redo=True),
+        for patch in (dict(shot_review=dict(focus="all")), dict(storyboard=False), dict(wait_for_scene="mill"), dict(redo=True),
                       dict(structure=dict(action="cue", ids=ids[::2]))):
             assert client.post(url, json=dict(request, **patch)).status_code == 422
         task = execute(client, worker, client.post(url, json=request))

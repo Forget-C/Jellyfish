@@ -2,15 +2,17 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ShotReview } from './ShotReview';
 import type { StructureRequest } from './StructureRequest';
 export type DirectionRequest = {
+    shot_review?: (ShotReview | null);
     structure?: (StructureRequest | null);
     /**
      * 单独授权等待指定前场正式分镜齐备后自动生成一次本场草案
      */
     wait_for_scene?: (string | null);
     /**
-     * 仅生成指定场次的待审文字分镜，不写入正式镜头
+     * 生成待审文字分镜，指定 shot_review 时仅读取已保存分镜
      */
     storyboard?: boolean;
     object_question?: ('missing' | 'group' | 'independent' | 'appearance' | null);

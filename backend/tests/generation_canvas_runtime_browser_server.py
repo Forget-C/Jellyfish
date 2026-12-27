@@ -166,6 +166,8 @@ class ControlledModel:
                     key = scope['storyboard']['shots'][1]['id']
                     source = next(iter(scope['storyboard']['cues'][key]))
                     return AIMessage(content=json.dumps(dict(shot_id=key, source=source, seconds=0.5, reason='切到窗边')))
+                if scope['storyboard'].get('inspection'):
+                    return AIMessage(content=json.dumps(dict(findings=[])))
                 if scope['storyboard'].get('arrange'):
                     order = [dict(item_ids=[item['id']], beat='鸣笛' if i == 0 else '灯',
                                   before=str(i), after=str(i + 1)) for i, item in enumerate(scope['scenes'][0]['items'])]

@@ -45,8 +45,8 @@ def _control(llm, scope, kind, covered=frozenset()):
         snapshot = task.input_snapshot
         meta = snapshot['task_public_metadata']
         original = snapshot['agent_input']
-        authorized = frozenset(row['id'] for row in original['scenes'][0]['items'])
-        items = frozenset(row['id'] for row in scope.scenes[0]['items'])
+        authorized = frozenset(row['id'] for scene in original['scenes'] for row in scene['items'])
+        items = frozenset(row['id'] for scene in scope.scenes for row in scene['items'])
         principal = db.access.principal
         context = ExecutionContext(
             principal=principal, carrier='task', carrier_id=task.id, operation_id=task.id,
@@ -130,7 +130,15 @@ def generate_structure(llm, scope):
 
 
 def generate_draft(llm, scope):
-    reply, prompt = _read_and_propose(llm, scope, "plan-storyboard", "请完成本场文字分镜草案。")
+    inspection = scope.storyboard.get('inspection')
+    name = 'plan-shot-review' if inspection else 'plan-storyboard'
+    instruction = '调用 read_direction_scope 查阅一次，仅审查 inspection。' if inspection else '请完成本场文字分镜草案。'
+    reply, prompt = _read_and_propose(llm, scope, name, instruction)
+    if inspection:
+        coverage = inspection['coverage']
+        gaps = _coverage_gaps(scope, coverage) if inspection['focus'] in ('all', 'coverage') else []
+        review = _read_review(reply, gaps, coverage)
+        return [], _control(llm, scope, None, frozenset(coverage)), review
     if scope.storyboard.get('arrange'):
         shots = _detail(llm, scope, reply.text, prompt)
     else:
@@ -251,6 +259,12 @@ def _timing_findings(scope, shots, coverage):
                           impact=deviation['impact'], next_step=deviation['step'])
 
 
+def _coverage_gaps(scope, coverage):
+    return [Finding(target=item['id'], position=0, severity='error', basis=item['text'],
+                    reason='缺少承担镜头', impact='剧本内容未覆盖', next_step='在相邻位置补镜或并入已有镜头')
+            for scene in scope.scenes for item in scene['items'] if not coverage[item['id']]]
+
+
 def review_draft(llm, scope, shots):
     """新上下文只读取授权材料与结构化候选，不沿用生成者的消息。"""
     coverage = {item['id']: [] for item in scope.scenes[0]['items']}
@@ -258,9 +272,7 @@ def review_draft(llm, scope, shots):
         for key in shot.item_ids:
             coverage[key].append(index)
     checks = dict(coverage=coverage, seconds=sum(shot.duration for shot in shots))
-    gaps = [Finding(target=item['id'], position=0, severity='error', basis=item['text'],
-                    reason='缺少承担镜头', impact='剧本内容未覆盖', next_step='在相邻位置补镜或并入已有镜头')
-            for item in scope.scenes[0]['items'] if not coverage[item['id']]]
+    gaps = _coverage_gaps(scope, coverage)
     gaps.extend(Finding(target=shot.item_ids[0], position=index, severity='error', basis='一镜关联多个条目',
                         reason='未分配各条声画范围', impact='无法核实交接位置', next_step='逐项补齐声画范围')
                 for index, shot in enumerate(shots, 1) if len(shot.item_ids) > 1 and not shot.source_ranges)
@@ -272,6 +284,10 @@ def review_draft(llm, scope, shots):
         _control(llm, scope, 'model')
     reply = llm.invoke([SystemMessage(content=skill.instructions()),
                         HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
+    return _read_review(reply, gaps, coverage)
+
+
+def _read_review(reply, gaps, coverage):
     review = DraftReview(findings=gaps, complete=False)
     if reply.tool_calls or reply.invalid_tool_calls or reply.response_metadata.get('finish_reason', 'stop') != 'stop':
         return review
