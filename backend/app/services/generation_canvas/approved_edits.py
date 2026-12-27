@@ -137,6 +137,14 @@ async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id
                            options=[defer(CanvasEditApprovalSnapshot.plan, raiseload=True)] if denied else None)
     if not snapshot or snapshot.next_scan_at is None or (not force and snapshot.next_scan_at > now):
         return False
+    if not denied:
+        # 画布与审批快照均可能等待锁。即时执行和 Worker 在落笔前重核同一成员。
+        try:
+            await db.access.verify_member()
+        except (InvalidMembership, MissingIdentity, UnknownUser):
+            denied = True
+        except IdentityUnavailable:
+            return False
     if denied:
         decisions, pending = await denied_decisions(db, request_id, canvas_id)
         for decision in decisions:

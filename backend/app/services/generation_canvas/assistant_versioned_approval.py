@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
 from app.schemas.canvas_assistant import CanvasAssistantConflictRetry, CanvasAssistantExchange, CanvasAssistantMessage
 from app.schemas.canvas_assistant_edit import (
@@ -201,6 +202,16 @@ class _CanvasAutomaticPolicy:
         )
 
 
+async def _require_edit_member(db):
+    # 锁等待和跨事务执行均可能跨过撤权，不能沿用入口身份签发或回传画布。
+    try:
+        await db.access.verify_member()
+    except (InvalidMembership, MissingIdentity, UnknownUser) as error:
+        raise HTTPException(403, 'Canvas assistant access denied') from error
+    except IdentityUnavailable as error:
+        raise HTTPException(503, 'Canvas assistant access unavailable') from error
+
+
 async def _locked_turn(db, project_id, canvas_id, source_id):
     canvas = await CanvasStore(db, project_id).get(canvas_id, lock=True)
     if db.get_bind().dialect.name == 'sqlite':
@@ -210,6 +221,7 @@ async def _locked_turn(db, project_id, canvas_id, source_id):
     turn = await db.get(CanvasAssistantTurn, (canvas_id, source_id), with_for_update=True, populate_existing=True)
     if not session or not turn or not turn.proposal:
         raise HTTPException(404, 'Canvas assistant proposal not found')
+    await _require_edit_member(db)
     require_unexpired_approval(turn, 'edit')
     if not (turn.approval_requests or {}).get('edit'):
         raise expired_approval()
@@ -605,6 +617,7 @@ async def decide_confirmation_choices(db, project_id, canvas_id, source_id, body
     approved = [decision for decision in decisions.values() if decision.action == 'approve']
     if approved:
         await execute_assistant_edit_request(sessions, request.id, canvas_id, project_id, len(request.group_ids))
+        await _require_edit_member(db)
     revision_failures, in_progress = await _resume_confirmation_revisions(db, project_id, canvas_id, source_id, body,
         [choice for choice in revisions if choice.group_id not in failed])
     if revision_failures:
@@ -742,6 +755,7 @@ async def decide_proposal_version(
     await db.commit()
     if choices and body.action == 'approve':
         await execute_assistant_edit_request(sessions, request.id, canvas_id, project_id, len(request.group_ids))
+        await _require_edit_member(db)
     # A new transaction sees the accepted decision and any Worker progress.
     db.expire_all()
     turn = await db.get(CanvasAssistantTurn, (canvas_id, source_id), populate_existing=True)
