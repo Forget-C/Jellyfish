@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.core.contracts.task import TaskStatus
 from app.core.tenant_access import request_initiator
 from app.models.task import Task
-from app.schemas.studio.shooting_plans import ObjectQuestion
+from app.schemas.studio.shooting_plans import ObjectQuestion, PositionPrompt
 
 from app.services.chapters.shot_structure import StructureRequest, attach_structure
 from app.services.chapters.direction_agent import DirectionScope
@@ -42,7 +42,13 @@ class ShotReview(BaseModel, extra='forbid'):
     scenes: list[str] = Field(default_factory=list, description="除 target 外同时审查的场次")
 
 
+class PromptDraft(PositionPrompt):
+    """首次编写可没有现稿。"""
+    text: str = ''
+
+
 class DirectionRequest(BaseModel):
+    writing: PromptDraft | None = Field(None, description='单独授权对该位置的现稿和已选引用智能编写')
     shot_review: ShotReview | None = None
     model_config = ConfigDict(extra='forbid')
     structure: StructureRequest | None = None
