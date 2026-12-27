@@ -41,7 +41,8 @@ const videoRequests = []
 const reviewCalls = []
 const reviewInputs = []
 const prompts = []
-const refreshOnly = process.env.CANVAS_ASSISTANT_REFRESH_ONLY
+const stopOnly = process.env.CANVAS_ASSISTANT_STOP_ONLY
+const refreshOnly = stopOnly || process.env.CANVAS_ASSISTANT_REFRESH_ONLY
 const refreshRequests = []
 const locationRequests = []
 const intentOnly = process.env.CANVAS_ASSISTANT_INTENT_ONLY
@@ -236,6 +237,7 @@ const provider = createHttpServer(async (request, response) => {
     assert.ok(stream)
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     const chunk = (delta, finish_reason = null) => response.write('data: ' + JSON.stringify({
+      ...(stopOnly && { usage: { prompt_tokens: 31 } }),
       id: 'partial', model, choices: [{ index: 0, delta, finish_reason }],
     }) + '\n\n')
     chunk({ role: 'assistant', content: '尚未写完第' + refreshRequests.length + '段。' })
@@ -245,7 +247,10 @@ const provider = createHttpServer(async (request, response) => {
     }
     await new Promise(resolve => replyGates.set(reading, resolve))
     if (reason === 'disconnect' || reason === 'tool') return response.destroy()
-    chunk({}, reason)
+    if (reason === 'stop') {
+      chunk({ content: '迟到正文', tool_calls: [{ index: 0, id: 'late', type: 'function',
+        function: { name: 'read_canvas', arguments: '{}' } }] }, 'tool_calls')
+    } else chunk({}, reason)
     response.end('data: [DONE]\n\n')
     return
   }
@@ -1080,7 +1085,10 @@ try {
     await attachment.waitFor()
     assert.equal(await panel.getByRole('button', { name: '发送消息' }).isEnabled(), true)
   }
-  if (refreshOnly) {
+  if (stopOnly) {
+    const { verifyCanvasStop } = await import('./canvasAssistantStop.mjs')
+    await verifyCanvasStop({ page, panel, open, free, canvasApi, canvasChatApi, readCanvasChat, replyGates, refreshRequests })
+  } else if (refreshOnly) {
     const { verifyCanvasRefresh } = await import('./canvasAssistantRefresh.mjs')
     await verifyCanvasRefresh({ page, panel, open, free, canvasApi, canvasChatApi, readCanvasChat, replyGates, refreshRequests })
   } else if (process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {

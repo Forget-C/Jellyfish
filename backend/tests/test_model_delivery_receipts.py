@@ -102,3 +102,27 @@ async def test_responses_stream_keeps_call_and_response_identity():
     assert choice.response_id == 'resp_test' and choice.finish_reason == 'tool_calls'
     call, = choice.tool_calls
     assert call['id'] == 'job' and json.loads(call['function']['arguments']) == {'file_id': 'x'}
+
+
+@pytest.mark.parametrize('adapter,chunk', [
+    (OpenAICompatibleChat, {'choices': [{'index': 0, 'delta': {'content': '片段'}}]}),
+    (OpenAIResponses, {'type': 'response.output_text.delta', 'delta': '片段'}),
+])
+async def test_stream_cancel_after_first_delta_retains_one_partial_receipt(adapter, chunk):
+    receipts = []
+    waiting = asyncio.Event()
+
+    async def content():
+        yield ('data: ' + json.dumps(chunk) + '\n\n').encode()
+        waiting.set()
+        await asyncio.Event().wait()
+
+    provider = model(adapter, content(), receipts)
+    stream = provider.stream([{'role': 'user', 'content': '测试'}])
+    assert (await anext(stream)).text == '片段'
+    read = asyncio.create_task(anext(stream))
+    await asyncio.wait_for(waiting.wait(), 2)
+    read.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await read
+    assert receipts == ['partial']
