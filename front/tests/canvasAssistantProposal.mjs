@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { chromium } from 'playwright'
 
 // 只核对送审前的事实。保留默认旅程中历史入口的原始断言。
 export async function verifyPendingProposal({
@@ -201,6 +202,77 @@ export async function verifyApproval({ page, panel, open, admission, canvas, req
   const groups = turn.proposal.groups
   assert.deepEqual(groups.map(group => [group.title, group.state, group.edits.length]),
     [['推近速度', 'pending', 1], ['节奏备注', 'pending', 1], ['镜头连线', 'pending', 3]])
+  if (process.env.CANVAS_ASSISTANT_REJECT_REVISE) {
+    const reader = await page.context().browser().newContext()
+    try {
+      const query = canvas.project_id ? '?project_id=' + canvas.project_id : ''
+      const endpoint = canvasChatApi + '/' + canvas.id + '/proposals/' + id + query
+      const post = data => reader.request.post(endpoint, { data })
+      const body = { action: 'reject', group_ids: [groups[0].id], decision_id: 'decline',
+        expected_revision: accepted.request().postDataJSON().context.revision }
+      const refusal = await post(body)
+      assert.equal(refusal.status(), 200, await refusal.text())
+      assert.deepEqual(await (await post(body)).json(), await refusal.json())
+      const source = await inspect()
+      assert.deepEqual(source.proposal.groups.map(item => item.state), ['rejected', 'pending', 'pending'])
+      assert.equal(requests.length, 3)
+      const revise = request_id => reader.request.post(accepted.url(), { data: {
+        ...accepted.request().postDataJSON(), request_id, revises: id,
+        revises_group_id: groups[0].id, revises_card_id: 'target', text: '改成极慢推近',
+      } })
+      const replacement = await revise('revision')
+      assert.equal(replacement.status(), 202, await replacement.text())
+      const snapshot = async () => (await (await reader.request.get(canvasChatApi + '/' + canvas.id + '/snapshot')).json()).data.history.turns
+      let updated
+      for (let n = 0; n < 40 && !updated; n++) {
+        updated = (await snapshot()).find(item => item.request_id === 'revision')
+        if (!updated) await new Promise(resolve => setTimeout(resolve, 250))
+      }
+      assert.equal(updated?.proposal?.state, 'pending', JSON.stringify(updated))
+      assert.equal((await revise('second-revision')).status(), 409)
+      assert.equal(updated.revises, id)
+      assert.equal(updated.revises_group_id, groups[0].id)
+      assert.equal(requests.length, 6)
+      assert.equal((await post({ ...body, action: 'approve', decision_id: 'late' })).status(), 409)
+      const independent = { ...body, action: 'approve', group_ids: [groups[1].id], decision_id: 'independent' }
+      const written = await post(independent)
+      assert.equal(written.status(), 200, await written.text())
+      assert.ok((await written.json()).data.receipt)
+      assert.deepEqual(await (await post(independent)).json(), await written.json())
+      const original = (await snapshot()).find(item => item.request_id === id)
+      assert.deepEqual(original.proposal.groups.map(item => item.state), ['rejected', 'applied', 'pending'])
+      assert.deepEqual(original.approval_audit[0], source.approval_audit[0])
+      const document = (await (await reader.request.get(url)).json()).data.document
+      assert.equal(document.cards.find(card => card.id === 'target').prompt.segments[0].text, '快速推近')
+      assert.equal(document.cards.filter(card => card.text === '先停顿').length, 1)
+      assert.equal(requests.length, 6)
+      const closed = await post({ ...body, group_ids: [groups[2].id], decision_id: 'decline-last' })
+      assert.equal(closed.status(), 200, await closed.text())
+      const restarted = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
+      try {
+        const fresh = await restarted.newPage({ viewport: { width: 1440, height: 960 } })
+        fresh.setDefaultTimeout(8000)
+        await fresh.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+        await fresh.goto(page.url())
+        await fresh.getByRole('button', { name: '打开画布助手', exact: true }).click()
+        await fresh.locator('summary[title="revision"]').click()
+        await fresh.getByText('极慢推近', { exact: true }).first().waitFor()
+        const late = await fresh.request.post(endpoint, { data: { ...body, action: 'approve', decision_id: 'after-restart' } })
+        assert.equal(late.status(), 409)
+        const replay = (await (await fresh.request.post(endpoint, { data: independent })).json()).data
+        assert.deepEqual(replay.receipt, (await written.json()).data.receipt)
+        assert.equal(replay.graph_resumed, false)
+        assert.deepEqual(replay.proposal.groups.map(item => item.state), ['rejected', 'applied', 'rejected'])
+      } finally {
+        await restarted.close()
+      }
+      assert.equal(requests.length, 6)
+      console.log(canvas.id, id, original.approval_audit.map(entry => entry.outcome))
+    } finally {
+      await reader.close()
+    }
+    return
+  }
   const language = process.env.CANVAS_ASSISTANT_LANGUAGE
   const composer = panel.getByRole('textbox', { name: '给画布助手发消息' })
   const agree = async () => {

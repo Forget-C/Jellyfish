@@ -436,7 +436,7 @@ const provider = createHttpServer(async (request, response) => {
     const draft = result && JSON.parse(result.content)
     const draftText = Array.isArray(turns.at(-1)) ? turns.at(-1)[0]?.text : turns.at(-1)
     const requestDraftCard = draftText?.startsWith('新增潮水文本卡')
-    const requestEdit = draftText === unchangedRequest || draftText === batchRequest || draftText === durationRequest || draftText === namedEdit || turns.at(-1) === '把这张卡的推近放慢' || draftText === '把所有视频卡的推近放慢'
+    const requestEdit = draftText === '改成极慢推近' || draftText === unchangedRequest || draftText === batchRequest || draftText === durationRequest || draftText === namedEdit || turns.at(-1) === '把这张卡的推近放慢' || draftText === '把所有视频卡的推近放慢'
     const reference = Array.isArray(turns.at(-1)) && turns.at(-1).find(block => block.text?.startsWith('参考素材 1 '))
     const layoutRequest = typeof turns.at(-1) === 'string' && turns.at(-1).startsWith('把布局卡')
     const useSkill = ['只从摄影角度看', '/shot-staging 只从摄影角度看'].includes(turns.at(-1))
@@ -732,6 +732,10 @@ const provider = createHttpServer(async (request, response) => {
         { title: '局部改稿', changes: [editChange({ card_id: 'target',
           target: { kind: 'model_prompt_segment', segment_id: 'text', match_text: '快速推近' }, text: '缓慢推近' })] },
       ]) }] }
+    } else if (draftText === '改成极慢推近' && draft && !proposed) {
+      const groups = slowPush({ cards: draft.cards.filter(card => card.id === 'target') })
+      groups[0].changes[0].change.text = '极慢推近'
+      answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
     } else if (draftText === batchRequest && draft) {
       const groups = singleCard !== 'failed' ? [...slowPush(draft), {
         title: '节奏备注', changes: [{ kind: 'add_card', reference: 'note', card: { kind: 'add_text_card', text: '先停顿' } }],
