@@ -12,4 +12,3 @@ export type PlanVideoSelection = {
      */
     model_id: (string | null);
 };
-

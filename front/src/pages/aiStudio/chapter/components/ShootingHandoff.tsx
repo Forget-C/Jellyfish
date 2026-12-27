@@ -28,7 +28,7 @@ export function ShootingHandoff({ plan, delivery, positions, waits, preview, chi
   const title = preview ? t('工作范围内的设计依据') : t('分镜交接')
   return <section aria-label={title}>
     <strong>{title} · {plan.name} · {t('修订')} {plan.revision}</strong>
-    <p>{t('剧本身份已核对。仅列已保存的设计，未进入分镜、画布交付或制作。')}</p>
+    <p>{plan.shots?.length ? t('已保存文字分镜，尚未交付画布。') : t('剧本身份已核对。仅列已保存的设计，未进入分镜、画布交付或制作。')}</p>
     <p>{join(script.requirements, r?.creative_direction, r?.directing_requirements, r?.visual_style,
       r?.video_ratio, r?.art_requirements, r?.cinematography_requirements, r?.performance_requirements,
       r?.sound_requirements, r?.editing_requirements, d?.statement, intent(''))}</p>

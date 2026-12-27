@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
                                                   ParticipantArrangement, ProductionObject, SharedLook)
 from app.schemas.studio.projects import ProjectRequirements
+from app.schemas.studio.shot_content import ShotContent
 from app.schemas.structured_script import AdoptedScript, ScriptContinuity
 
 
@@ -212,6 +213,12 @@ class ReviewedProposal(ObjectProposal):
     selected: bool
 
 
+class PlanShot(ShotContent):
+    """方案内稳定镜头编号与正式剧本条目，列表位置仅表示呈现顺序。"""
+    id: UUID
+    item_ids: list[str] = Field(min_length=1)
+
+
 class PlanVideoSelection(BaseModel, extra="forbid", str_strip_whitespace=True):
     """创建时选择全方案起点，已有方案只改指定场次。"""
     scene_id: str | None = Field(None, min_length=1)
@@ -220,6 +227,7 @@ class PlanVideoSelection(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 class PlanSave(BaseModel):
     video_selection: PlanVideoSelection | None = Field(None, description="省略时新方案使用可规划默认模型，已有方案保持原值")
+    add_shot: PlanShot | None = None
     edit_token: UUID
     exclude_story_change: bool = Field(False, strict=True, description="创作者明确排除候选中的剧情变化建议")
     direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用专业候选时传入原任务编号")
@@ -254,6 +262,7 @@ class PlanSummary(PlanIdentity):
 
 
 class PlanRead(PlanIdentity):
+    shots: list[PlanShot] = Field(default_factory=list)
     video_models: dict[str, str | None] = Field(default_factory=dict, description="按正式场次保存的目标模型编号，null 仅做设计")
     requirements: PlanRequirements | None
     chapter_id: str

@@ -16,3 +16,14 @@
 - [ ] 用清晨工厂空镜和远处汽笛演示无参与者、演员、参考图或视频模型也可保存，不虚构人物或事件。
 - [ ] 关闭重开和另一获准会话重读均显示同一镜头、实际剧本依据、人工内容与先前专业设计，未提交的输入不冒充正式结果。
 - [ ] 手写、查看和保存不自动审查或调用模型，不产生制作片段、模型提示词或占位画布。
+
+## Comments
+
+### S09a 独立验收
+
+基线 3d074dc0d，合入 01 的 b1c348720。仅用本树锁定依赖、Chrome、Node 24.22.1、新 SQLite、独立媒体目录与回环提供方。上游按 S08 已有方案公开接口复建空厂和摄影方向，不扩展 S08 原验收。首败为 PUT 拒绝 add_shot（422），修后发现工厂场所本身属于制作对象，改核对只列场所。反例首败为无效条目获 200、仅换备注后镜头消失。浏览器首败为找不到「手写一镜」，合并复验时列表曾先于摄影保存回执返回，现明确等待 PUT 成功。
+
+- 02.1、02.2　在 backend 运行 `uv run --frozen pytest tests/agent_validation/test_plan_shots.py tests/agent_validation/test_shooting_dependencies.py -q`。正式条目 dawn 只含清晨空厂与远声。身份准备实际 Worker 消耗 1 次受控文本请求，随后人工采用固定全景、保存 4.5 秒空镜，公开重读保留原剧本和摄影。无效条目、重复引用、声画全空、非正秒数与空意图 422。同一镜头 UUID重放不增镜，编号冲突和旧修订写入 409。更新专业设计和只换备注均保留镜头，换掉所用条目则保留整镜内容供核对，退出有效列表。13 项通过，`uv run pylint app` 为 10.00。
+- 02.3、02.4　在根目录运行 `CANVAS_TEST_PYTHON="$PWD/backend/.venv/bin/python" node front/tests/planShot.browser.mjs`。修后章 6a63c846、方案 6a816879、镜头 8e8459e9，修订 2。填写未提交时读回原方案，保存回执与独立重读一致。关闭重开和第二个获准浏览器上下文（375 × 768）均见剧本位置、固定全景和全部手写内容。任务、画布列表与分析、专业设计、媒体调用记录前后不变。此处只证明手工路径无新增调用，正向视频计数对照另验。未验证真实语义或费用。
+- 公共内容 b2a3fc43e 位于 backend/app/schemas/studio/shot_content.py，方案扩展 cc4013400。例见 test_plan_shots.py 中 shot，intent、picture、sound、technique、duration 以秒表达，独立画布无需方案条目。方案新增镜头使用 UUID 和 item_ids，PlanRead.shots 以呈现顺序返回，已有专业决定分开保存，不需要迁移。8000 已有其他进程，改从本树 39002 仅取 OpenAPI 再执行 `pnpm --dir front run openapi:gen`。核对仅变更 PlanRead、PlanSave、PlanShot，去掉无关文件尾部空行差异。集成其他契约后须重生成并重验本例。
+- 追加旧方案对照。无要求的已有文字方案保存纯声音镜头首败 409，原因是随镜头错误提交项目预填要求。改为沿用已存要求，重跑上述浏览器脚本，章 3c5dd31d、首方案 ebacca49、镜头 088bd6fa，修订 2。第二方案无画面、无模型要求，重读保留汽笛和空要求。两组均通过，`pnpm --dir front run typecheck` 通过。合入 19283edfa 的身份补验只改测试与记录。

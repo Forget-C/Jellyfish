@@ -351,6 +351,11 @@ class ShootingPlan(Base):
         return {key: value for key, value in self.design_data.items() if not key.startswith("_")} or None
 
     @property
+    def shots(self) -> list[dict]:
+        """只读有序镜头，导演决定单独维护。"""
+        return (self.design_data or {}).get("_shots", [])
+
+    @property
     def object_reviews(self) -> list[dict]:
         """补查核对记录不随导演决定外发。"""
         return (self.design_data or {}).get("_object_reviews", [])

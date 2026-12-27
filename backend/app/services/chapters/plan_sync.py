@@ -245,6 +245,12 @@ def map_script(plan, current: ChapterRead, report: PlanSyncResult):
     if models := (plan.design_data or {}).get("_video_models"):
         data["_video_models"] = {key: value for key, value in models.items()
                                  if mapping.keep(key, "目标模型", value or "仅做设计", key in mapping.scenes)}
+    for shot in plan.shots:
+        # 一镜可关联多处，任一处失去依据就留整镜供核对，避免冒充完整成果。
+        keys = shot["item_ids"]
+        missing = next((key for key in keys if key not in mapping.safe), None)
+        if mapping.keep(missing or keys[0], "文字分镜", shot, missing is None):
+            data.setdefault("_shots", []).append(shot)
     if plan.object_reviews:
         data["_object_reviews"] = [row for row in plan.object_reviews if row["item_id"] in mapping.safe]
     requirements = dict(plan.requirements or {})
