@@ -116,11 +116,18 @@ try {
     assert.equal((await result(late)).remote_cancellation, 'unsupported')
     assert.ok((await media()).filter(call => call.held).every(call => call.returned))
 
+    const source = studio + '/files/' + original.images[0].file_id
+    const assertPendingInput = async taskId => {
+      const { task_locations } = await send(source)
+      assert.deepEqual(task_locations.filter(row => row.task_id === taskId),
+        [{ task_id: taskId, role: 'input', state: 'unknown' }])
+    }
     const unknown = []
     for (const reply of ['lost', 'missing']) {
       await control({ media_submit_reply: reply })
       const pending = await edit(reply === 'lost' ? '增加领花' : '增加袖扣')
       await until(async () => (await result(pending)).stage === 'submission_unknown')
+      await assertPendingInput(pending)
       unknown.push(pending)
     }
     await control({ restart_worker: true })
@@ -130,6 +137,7 @@ try {
     await row(late).getByText('已取消', { exact: true }).waitFor()
     await row(id).getByText('生成成功', { exact: true }).waitFor()
     for (const pending of unknown) {
+      await assertPendingInput(pending)
       await row(pending).getByText('外发受理未知', { exact: false }).waitFor()
       assert.equal((await result(pending)).stage, 'submission_unknown')
       assert.equal(await row(pending).getByRole('button', { name: /重试|补交|取回|采用/ }).count(), 0)
