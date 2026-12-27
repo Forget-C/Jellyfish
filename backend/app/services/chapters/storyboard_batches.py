@@ -12,6 +12,7 @@ from openai import APIConnectionError, APIError
 from app.core.contracts.directing.scene_objects import OrganizationResult, StoryGroup
 
 from app.services.llm.task_execution import ChapterModelChanged
+from app.services.directing.errors import DirectingOutputError
 from app.services.directing.task_budget import CORRECTION_LIMIT, LIMITS, BudgetedModel, BudgetExceeded
 
 
@@ -148,6 +149,23 @@ def _receipt_basis(inputs, keys):
     return sha256(dumps([members, context, guards], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def _refresh_receipts(inputs):
+    """重试只补仍在授权范围内、依据已变化的组合。缺失成员留给过期报告。"""
+    current = {row['id'] for row in inputs['candidates']}
+    retry = list(inputs['retry'])
+    pending = {frozenset(keys) for keys in retry}
+    retained = []
+    for record in inputs['receipts']:
+        keys = frozenset(record['members'])
+        if keys <= current and record['basis'] != _receipt_basis(inputs, keys):
+            if keys not in pending:
+                retry.append([row['id'] for row in inputs['candidates'] if row['id'] in keys])
+                pending.add(keys)
+        else:
+            retained.append(record)
+    inputs.update(retry=retry, receipts=retained)
+
+
 def _summary(inputs, finished, omitted, failed):
     """正常结束和耗时截止时采用相同的成员、证据与歧义核对。"""
     groups = []
@@ -162,6 +180,7 @@ def _summary(inputs, finished, omitted, failed):
             receipts.append(record.copy())
         else:
             expired.update(keys)
+    reused = len(receipts)
     for allowed, clues, response in finished.values():
         receipts.append(dict(members=sorted(allowed), basis=_receipt_basis(inputs, allowed), clues=clues,
                              response=response.model_dump(mode='json')))
@@ -190,6 +209,8 @@ def _summary(inputs, finished, omitted, failed):
                 decisions.pop(key)
     result = dict(assignments={}, omitted=sorted(omitted), participants=sorted(participants),
                   decisions=decisions, checked_clues=sorted(checked))
+    if reused:
+        result['reused_batches'] = reused
     if expired:
         result['expired_batches'] = sorted(expired)
     if len(receipts) > 1 or failed:
@@ -227,6 +248,17 @@ def _unresolved(error):
     return isinstance(error, (RequestError, APIConnectionError, TimeoutError)) or status == 408 or status >= 500
 
 
+def _progress_digest(saved):
+    """整份核对成功、失败与修正，避免错位回执被当作本批结果。"""
+    payload = {key: value for key, value in saved.items() if key != 'digest'}
+    return sha256(dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _checkpoint(inputs, saved):
+    saved['digest'] = _progress_digest(saved)
+    inputs['checkpoint'](saved)
+
+
 def organize(llm, inputs):
     """同一 Worker 线程内顺序处理，复用截止时间与取消信号。"""
     omitted = set()
@@ -234,11 +266,15 @@ def organize(llm, inputs):
     failure = None
     causes = inputs['failure_reasons'] = {}
     prior_state = inputs.get('saved') or {}
+    if inputs.get('saved') is not None and prior_state.get('digest') != _progress_digest(prior_state):
+        raise DirectingOutputError('整理进展与批次回执待核，请核对原任务后再试')
     inputs['material_capacity'] = prior_state.get('material_capacity', _capacity(llm, inputs))
     inputs['batch_limit'] = llm.budget.requests if isinstance(llm, BudgetedModel) else LIMITS['directing_object_organize'][0]
+    if inputs.get('receipts') and inputs.get('retry'):
+        _refresh_receipts(inputs)
     pending = _pending(inputs, omitted)
     finished = inputs['finished'] = {}
-    basis = sha256(dumps([inputs['candidates'], inputs['context'], inputs.get('guards'), inputs['max_tokens'], inputs['material_capacity'], inputs['retry']],
+    basis = sha256(dumps([inputs['candidates'], inputs['context'], inputs.get('guards'), inputs['max_tokens'], inputs['material_capacity'], inputs['retry'], inputs.get('receipts')],
                          sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     saved = inputs.get('saved') or {'basis': basis, 'batches': {}, 'material_capacity': inputs['material_capacity']}
     if saved['basis'] != basis:
@@ -249,6 +285,11 @@ def organize(llm, inputs):
         keys = [item['id'] for item in batch['organization_members']]
         if isinstance(llm, BudgetedModel):
             llm.budget.progress = f'已完成 {len(finished)} 批，当前待核对 {len(keys)} 个成员，另有 {len(failed)} 批未完成。'
+        if reason := saved.get('failures', {}).get(str(index)):
+            failed.append(keys)
+            causes[tuple(keys)] = reason
+            failure = DirectingOutputError(f'整理批次未完成：{reason}')
+            continue
         try:
             prior = saved['batches'].get(str(index))
             response = OrganizationResult.model_validate(prior) if prior else inputs['invoke'](llm, batch)
@@ -260,13 +301,17 @@ def organize(llm, inputs):
             if isinstance(error, (BudgetExceeded, ChapterModelChanged)) or _unresolved(error):
                 failed.extend([item['id'] for item in rest['organization_members']] for rest in pending)
                 break
+            # 确定失败留给公开重试入口。未知外发在上方停止，不清除原在途凭据。
+            if inputs.get('checkpoint'):
+                saved.setdefault('failures', {})[str(index)] = causes[tuple(keys)]
+                _checkpoint(inputs, saved)
             continue
         clues = [clue['id'] for scene in batch['scene_context'] for clue in scene.get('clues', [])
                  if clue['id'] in response.checked_clues]
         finished[index] = set(keys), clues, response
         if not prior and inputs.get('checkpoint'):
             saved['batches'][str(index)] = response.model_dump(mode='json')
-            inputs['checkpoint'](saved)
+            _checkpoint(inputs, saved)
     if failure and not finished and not inputs.get('receipts') and not isinstance(failure, BudgetExceeded):
         raise failure
     groups, result = _summary(inputs, finished, omitted, failed)
@@ -433,7 +478,7 @@ def _repair(llm, inputs, groups, result, saved):
             saved['repair'] = dict(groups=[group.model_dump(mode='json') for group in groups],
                                    decisions=result['decisions'], checked_clues=result['checked_clues'],
                                    corrections=result['corrections'], scene_reads=reads)
-            inputs['checkpoint'](saved)
+            _checkpoint(inputs, saved)
     return groups, result
 
 
