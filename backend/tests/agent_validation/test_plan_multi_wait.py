@@ -1,7 +1,11 @@
 """第三场只读获准的前场状态，实收与持久化分别核对。"""
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from uuid import uuid4
 
+from tests.isolated_mysql import TARGET_ENV
 from tests.simplification_baseline import BACKEND, workload
 from .controlled import CHAPTER
 from .test_admission import execute
@@ -12,7 +16,7 @@ from .test_shooting_factory import TEXT, Replies, observe, lookup, data
 def test_multiple_required_boards():
     assert not (BACKEND / '.env').exists()
     replies = Replies()
-    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+    with workload(replies, provider_handler=observe, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)
         scenes = [dict(id='s'+key, story_time=time, participants=[dict(id='p'+key, name='林渡', object_id='lin')],
@@ -56,14 +60,36 @@ def test_multiple_required_boards():
         assert len(receipts) == 4 and '开门' not in str(receipts[1:])
         wind = dict(id=str(uuid4()), item_ids=['wind'], picture='树梢摇动', intent='交代', technique='远景', duration=4)
         saved = data(client.put(path, json=dict(base, revision=saved['revision'], add_shot=wind)))
-        for item, picture in [('key', '钥匙在左手'), ('hurt', '右手有伤口')]:
-            source = dict(id=str(uuid4()), item_ids=[item], picture=picture, intent='交代', technique='近景', duration=4)
-            saved = data(client.put(path, json=dict(base, revision=saved['revision'], add_shot=source)))
-            if item == 'key':
-                blocked = submit(wait='shurt')
-                assert blocked.status_code == 409 and '伤势' in blocked.text and '钥匙' not in blocked.text
-            assert data(client.get(path)) == saved
-            assert len(receipts) == 4
+        sources = [dict(id=str(uuid4()), item_ids=[item], picture=picture, intent='交代', technique='近景', duration=4)
+                   for item, picture in [('key', '钥匙在左手'), ('hurt', '右手有伤口')]]
+        if os.getenv(TARGET_ENV):
+            # 同一修订只接收一份写入。先核对仍缺哪一份，再用最新版本补齐。
+            barrier = Barrier(2)
+
+            def complete(row):
+                barrier.wait(timeout=10)
+                return client.put(path, json=dict(base, revision=saved['revision'], add_shot=row))
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(complete, sources))
+            assert sorted(row.status_code for row in results) == [200, 409]
+            saved = data(next(row for row in results if row.is_success))
+            remaining = [row for row, response in zip(sources, results) if response.status_code == 409]
+        else:
+            saved = data(client.put(path, json=dict(base, revision=saved['revision'], add_shot=sources[0])))
+            remaining = sources[1:]
+        source, = remaining
+        missing = source['item_ids'][0]
+        blocked = submit(wait='s' + missing)
+        needed, ready = ('伤势', '钥匙') if missing == 'hurt' else ('钥匙', '伤势')
+        assert blocked.status_code == 409 and needed in blocked.text and ready not in blocked.text
+        before = data(client.get(tasks))
+        saved = data(client.put(path, json=dict(base, revision=saved['revision'], add_shot=source)))
+        blocked = submit(wait='s' + missing)
+        assert blocked.status_code == 409 and '手动继续' in blocked.text
+        assert data(client.get(tasks)) == before
+        assert data(client.get(path)) == saved and len(receipts) == 4
+        source = sources[1]
         door = generate('sdoor', 'door')
         assert len(receipts) == 7
         feedback = receipts[-2]['request']['messages'][-1]['content']

@@ -65,6 +65,25 @@ def test_plan_access(monkeypatch):
         token = str(uuid4())
         save = dict(edit_token=token, name='清晨', basis_version=chapter['basis_version'])
         data(editor.put(path, json=dict(save, revision=0, video_selection=dict(model_id=None))))
+        # 已授权等待解除后、领取之前失去操作资格，恢复权限和重放都不重启旧工作。
+        another = CHAPTER + '/shooting-plans/' + str(uuid4())
+        data(editor.put(another, json=dict(save, name='接续', revision=0)))
+        wait = dict(edit_token=token, request_id=str(uuid4()), revision=1, storyboard=True,
+                    target='room', wait_for_scene='mill')
+        waiting = data(editor.post(another + '/direction-tasks', json=wait))['task_id']
+        source = dict(id=str(uuid4()), item_ids=['dawn'], picture='空厂', technique='全景', intent='交代场地', duration=4)
+        data(editor.put(another, json=dict(save, name='接续', revision=1, add_shot=source)))
+        status = f'/api/v1/film/tasks/{waiting}/status'
+        assert data(editor.get(status))['stage'] == 'queued'
+        worker = TaskWorker(sessions, identity_provider=members, policy=members)
+        members.operate.clear()
+        asyncio.run(drain(worker))
+        members.operate.add('project')
+        assert data(editor.get(f'/api/v1/film/tasks/{waiting}/result'))['error_code'] == 'task_access_denied'
+        assert data(editor.post(another + '/direction-tasks', json=wait))['task_id'] == waiting
+        asyncio.run(drain(worker))
+        assert len(receipts) == 1
+
         bucket = ImageBucket()
         monkeypatch.setattr(settings, 's3_bucket_name', 'isolated-images')
         monkeypatch.setattr(storage, '_build_s3_client', lambda: bucket)
@@ -85,7 +104,6 @@ def test_plan_access(monkeypatch):
         members.operate.add('project')
         task = data(editor.post(url, json=body))['task_id']
         members.operate.clear()
-        worker = TaskWorker(sessions, identity_provider=members, policy=members)
         asyncio.run(drain(worker))
         members.operate.add('project')
         result = data(editor.get(f'/api/v1/film/tasks/{task}/result'))

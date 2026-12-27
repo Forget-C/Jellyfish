@@ -1588,6 +1588,9 @@ class TaskService:
                 and row.input_snapshot.get("agent_input", {}).get("storyboard")):
             # 同一方案前场失败或停止时，后场授权失效。只终结仍在等待的任务。
             metadata = row.input_snapshot["task_public_metadata"]
+            # 尚未取得前场镜头的等待不允许串接。避免并发撤回时再互锁扫描其他排队任务。
+            if metadata.get("wait_for_scene") and not row.input_snapshot["agent_input"]["storyboard"].get("predecessor"):
+                return
             reference = Task.input_snapshot["task_public_metadata"]
             waiting = await self.db.scalars(select(Task).where(
                 Task.project_id == row.project_id, Task.target_id == row.target_id, Task.kind == row.kind,
