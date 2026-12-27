@@ -13,18 +13,22 @@ def stream(content):
     return [(dict(role='assistant', content=json.dumps(content, ensure_ascii=False)), 'stop')], 'chunks'
 
 
-@pytest.mark.parametrize('redo', [False, True, 'unknown'])
-def test_failure_card_retry(redo):
-    assert not (BACKEND / '.env').exists()
+def failure_responses(redo):
     shot = dict(id='conversation', excerpt=SOURCE, designs=[dict(
         id='blocking', topic='blocking', object_id='brothers',
         fields=dict(position=dict(state='proposal', text='保持原地交谈。')))])
     draft = dict(missed_objects=[dict(id='brothers', kind='character', name='兄弟', excerpt='兄弟')], shots=[shot])
     fixed = dict(draft, shots=[dict(shot, object_ids=['brothers'])])
     intent = dict(intent='expand', retry='regenerate') if redo else dict(intent='revise')
-    answers = [stream(draft), stream('保留问题'), (json.dumps(dict(intent='answer', reply='可以补齐关联。')), 'stop'),
+    return [stream(draft), stream('保留问题'), (json.dumps(dict(intent='answer', reply='可以补齐关联。')), 'stop'),
                (json.dumps(intent), 'stop'),
                stream(fixed), stream(dict(issues=[]))]
+
+
+@pytest.mark.parametrize('redo', [False, True, 'unknown'])
+def test_failure_card_retry(redo):
+    assert not (BACKEND / '.env').exists()
+    answers = failure_responses(redo)
     if redo == 'unknown':
         answers = [('', 'unknown')]
     with workload(iter(answers), provider_handler=provider) as (client, _, receipts, launch):

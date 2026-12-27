@@ -11,11 +11,7 @@ from .test_shooting_card_baseline import SOURCE, card_provider, data
 from .test_storyboard_wait import workbench_run
 
 
-@pytest.mark.parametrize('conflict', [False, True])
-def test_revision_from_original_card(conflict):
-    assert not (BACKEND / '.env').exists()
-    corrected = '两人靠窗站立交谈。'
-    opinion = '请让' + corrected
+def revision_responses(corrected, conflict):
     tool = dict(index=0, type='function', id='repair', function=dict(
         name='repair_storyboard_issue', arguments=json.dumps(dict(issue=0, approach=corrected))))
 
@@ -23,13 +19,21 @@ def test_revision_from_original_card(conflict):
         return [(dict(role='assistant', content=json.dumps(content, ensure_ascii=False)), 'stop')], 'chunks'
 
     new_issue = dict(kind='conflict', shot_ids=['conversation'], requirements='窗帘遮挡人物', suggestion='移开窗帘')
-    handler = partial(card_provider, gate=None, continuation=[
+    return [
         (json.dumps(dict(intent='revise', retry='regenerate')), 'stop'),
         (json.dumps(dict(intent='revise')), 'stop'),
         ([(dict(role='assistant', tool_calls=[tool]), 'tool_calls')], 'chunks'),
         chunk(dict(edits=[dict(shot_id='conversation', field_id='narrative_role', text=corrected)])),
         chunk(dict(issues=[new_issue] if conflict else [])), chunk('已处理分镜。'),
-    ])
+    ]
+
+
+@pytest.mark.parametrize('conflict', [False, True])
+def test_revision_from_original_card(conflict):
+    assert not (BACKEND / '.env').exists()
+    corrected = '两人靠窗站立交谈。'
+    opinion = '请让' + corrected
+    handler = partial(card_provider, gate=None, continuation=revision_responses(corrected, conflict))
     with workload(False, provider_handler=handler) as (client, _, receipts, launch):
         data(client.patch(CHAPTER, json=dict(raw_text=SOURCE, expected_basis_version=data(client.get(CHAPTER))['basis_version'])))
         task, read, path = workbench_run(client)
