@@ -37,3 +37,17 @@ def test_manual_factory_shot():
         assert data(client.get(path)) == saved
         changed = dict(statement='晨雾留白')
         assert data(client.put(path, json=dict(base, revision=2, direction=changed)))['shots'] == [shot]
+        refreshed = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
+                                                         structured_script=dict(scenes=[scene], notes='校订版'))))
+        sync = dict(edit_token=base['edit_token'], revision=3, basis_version=base['basis_version'],
+                    chapter_version=refreshed['basis_version'], confirm=True)
+        data(client.post(path + '/sync', json=sync))
+        assert data(client.get(path))['shots'] == [shot]
+        replacement = dict(scene, items=[dict(id='other', kind='action', text=TEXT)])
+        latest = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
+                                                      structured_script=dict(scenes=[replacement]))))
+        sync.update(revision=4, basis_version=refreshed['basis_version'], chapter_version=latest['basis_version'])
+        data(client.post(path + '/sync', json=sync))
+        after = data(client.get(path))
+        assert not after['shots']
+        assert any(shot['id'] in row and shot['intent'] in row for row in after['sync_reviews'])
