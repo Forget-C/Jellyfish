@@ -224,6 +224,38 @@ def test_production_segments(scenario):
             assert [cards[s['model_card_id']]['prompt']['segments'][0]['text']
                     for s in shot['segments']] == [first, second], result
             assert [(s['seconds'], s['mode']) for s in shot['segments']] == [(5, mode) for mode in modes_used]
+            if scenario == 'legal':
+                base = canvas_path.split('?')[0]
+                for index, segment in enumerate(shot['segments']):
+                    check = post(base + '/precheck?project_id=project', card_id=segment['model_card_id'])
+                    assert check['revision'] == canvas['revision']
+                    assert check['can_run'] == (index == 0), check
+                    if index:
+                        assert any('帧' in d['message'] for d in check['diagnostics']), check
+                assert len(receipts) == before_compile
+                check_path = tasks.removesuffix('/storyboards') + '/canvases/' + accepted['canvas_id'] + '/continuity-check'
+                review_id = post(check_path + '/tasks', request_id='check', expected_revision=canvas['revision'])['task_id']
+                assert finish(tasks + '/' + review_id)['status'] == 'succeeded'
+                assert get(check_path)['candidate']['base_revision'] == canvas['revision']
+                assert get(check_path)['review_state'] == 'passed'
+                usage = get('/api/v1/film/tasks/' + review_id + '/result')['usage']
+                assert usage['plan']['requests'] == len(receipts) - before_compile == 1
+                edited = get(canvas_path)
+                assert edited == canvas
+                card_id = shot['segments'][0]['model_card_id']
+                card = next(c for c in edited['document']['cards'] if c['id'] == card_id)
+                card['config']['seconds'] = 6
+                card['prompt']['segments'][0]['text'] += ' @图片999'
+                client.put(canvas_path, json=dict(request_id='unresolved', expected_revision=canvas['revision'],
+                                                  document=edited['document'])).raise_for_status()
+                blocked = post(base + '/precheck?project_id=project', card_id=card_id)
+                assert not blocked['can_run'] and not blocked['preview_token']
+                issues = {d['code']: d for d in blocked['diagnostics']}
+                assert 'run' in issues['UNCONFIRMED_REFERENCE']['blocks']
+                mismatch = issues['VIDEO_PARAMETER_DECLARATION_MISMATCH']
+                assert mismatch['target']['path'] == ['config', 'seconds'] and not mismatch['blocks']
+                assert not get(base + '/runtime?project_id=project')['runs']
+                assert len(paths) == len(receipts) == before_compile + 1
         else:
             assert not canvas['document'].get('storyboard')
             assert result['candidate']['document']['storyboard']['shots'][0]['estimated_seconds'] == 10
