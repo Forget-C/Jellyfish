@@ -47,8 +47,7 @@ try {
   } }))
   await closeCanvasDetails(page)
   const button = name => page.getByRole('button', { name, exact: true })
-  await button('更多操作').click()
-  await button('画布文件').click()
+  await button('画布成果').click()
   const chosen = page.getByRole('checkbox', { name: '选择 ' + detail.name })
   await chosen.check()
   await button('预览 ' + detail.name).click()
@@ -104,8 +103,7 @@ try {
     await layout.goto(url)
     const zh = locale === 'zh-CN'
     const action = name => layout.getByRole('button', { name, exact: true })
-    await action(zh ? '更多操作' : 'More actions').click()
-    await action(zh ? '画布文件' : 'Canvas files').click()
+    await action(zh ? '画布成果' : 'Canvas results').click()
     await action((zh ? '预览 ' : 'Preview ') + detail.name).click()
     const jump = layout.getByRole('link', { name: zh ? '在文件管理中查看当前画布' : 'View this canvas in File Manager' })
     for (const [width, height] of sizes) {

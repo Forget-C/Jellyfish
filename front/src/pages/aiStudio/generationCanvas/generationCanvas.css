@@ -577,3 +577,13 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.generation-control { height: 100%; overflow-y: auto; overflow-wrap: anywhere; }
+.generation-control > * { flex-shrink: 0; }
+.generation-control article { padding: 10px; }
+.generation-control article[aria-current="true"] { background: var(--wb-selected); }
+.generation-control strong + small { margin-inline-start: 8px; }
+.generation-control img { object-fit: contain; }
+.generation-control section > .wb-action { width: 100%; justify-content: flex-start; white-space: normal; height: auto; }
+.generation-control section > .wb-action::before { content: '▸'; }
+.generation-control section > .wb-action[aria-expanded="true"]::before { content: '▾'; }
