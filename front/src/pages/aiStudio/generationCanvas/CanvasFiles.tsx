@@ -228,7 +228,7 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
             <Button size="small" aria-pressed={!design && picking} onClick={() => { setDesign(false); setPicking(design || !picking) }}>{uiText('镜头选片')}</Button>
           </div>}
           {design && shots.length ? <ShotPreview canvas={canvas} selectedCards={selectedCards} catalog={context.catalog} outputs={context.outputs} />
-            : picking && shots.length ? <ShotSelections canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
+            : picking && shots.length ? <ShotSelections onLocate={locate} canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
           <div className="generation-files-filters">
             <Select aria-label={uiText('媒体类型')} value={mediaType ?? ''} options={[
               { value: '', label: uiText('全部类型') },

@@ -169,7 +169,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       onChange={checked => updateCard({ ...card, post_check_categories: checked ? [...new Set([...selectedCategories, category.id])] : selectedCategories.filter(id => id !== category.id) })} /></label>)}</fieldset>}
     {product && currentOutput(product)?.basis_current === false &&
       <Alert type="warning" showIcon message={uiText('生成输入已变化，仍按产出该结果时的输入验收。')} />}
-    <p>{uiText("仅验收当前输出。新生成未完成、失败或取消时，仍使用上次正式结果。")}</p>
+    <p>{uiText("仅验收当前输出。新生成未完成、失败或取消时，仍使用上次正式结果。要验收历史成果，请在运行历史中另存为内容卡，再连接到这张验收卡。")}</p>
     {error && <Alert type="warning" showIcon message={error} />}
     <label>{uiText("当前输出")}
       <Select aria-label={uiText("当前输出")} placeholder={uiText("请选择要检查的具体产物")} value={unavailable ? historicalProductOptionLabel(selection) : selected} allowClear
