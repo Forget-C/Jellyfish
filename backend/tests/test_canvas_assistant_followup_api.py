@@ -6,8 +6,9 @@ import json
 import httpx
 import pytest
 
-from app.models.llm import Model, ModelSettings
+from app.models.llm import Model, ModelSettings, Provider
 from app.task_worker import TaskWorker
+from tests.test_generation_canvas_checks import connect_check
 from tests.test_generation_canvas_runs import runtime  # pylint: disable=unused-import
 from tests.chat_events import canvas_chat_url, observe_canvas_turn, read_canvas_chat_snapshot
 from tests.test_generation_canvas_images import image_storage  # pylint: disable=unused-import
@@ -125,7 +126,10 @@ async def test_stop_keeps_accepted_run_across_worker_restart(runtime, monkeypatc
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent'], indirect=True)
-@pytest.mark.parametrize('followup', ['审看构图', '看看成片', '点评动作', '复看', '检查', None])
+@pytest.mark.parametrize('followup', [
+    '审看构图', '看看成片', '点评动作', '复看', '检查', pytest.param('正式验收', id='formal'),
+    pytest.param('验收', id='limited'), None,
+])
 async def test_worker_reviews_only_the_authorized_immutable_generation(runtime, image_storage, monkeypatch, followup):
     import base64
     from io import BytesIO
@@ -145,6 +149,18 @@ async def test_worker_reviews_only_the_authorized_immutable_generation(runtime, 
         id='review-image', type='model.image', model_id='followup-image',
         config={'count': 1, 'target_ratio': '1:1', 'resolution_profile': 'standard'},
     )
+    formal = followup == '正式验收'
+    if formal:
+        async with runtime.sessions.begin() as db:
+            db.add(Provider(tenant_id='default', id='visual-provider', provider_key='aliyun_bailian',
+                            name='aliyun_bailian', api_key='test', base_url='https://frozen.test/compatible-mode/v1'))
+            await db.flush()
+            db.add(Model(id='visual', name='qwen3-vl-plus', provider_id='visual-provider', category='text'))
+    if formal or followup == '验收':
+        document['cards'].append({'id': 'check', 'type': 'review.check',
+                                  'check_model_id': 'visual' if formal else runtime.model_id,
+                                  'acceptance_requirements': [{'id': 'red', 'content': '红色背景', 'stage': 'post'}]})
+        connect_check(document, source='review-image')
     saved = await runtime.client.put(runtime.url, json={'request_id': 'image', 'expected_revision': current['revision'],
                                                         'document': document})
     assert saved.status_code == 200, saved.text
@@ -172,6 +188,15 @@ async def test_worker_reviews_only_the_authorized_immutable_generation(runtime, 
         used_tools = [item for item in body['messages'] if item['role'] == 'tool']
         if is_review and not used_tools:
             reviews.append(body)
+            if formal:
+                content = body['messages'][1]['content']
+                requirements = json.loads(content[0]['text'])['requirements']
+                return httpx.Response(200, request=request, json={'choices': [{
+                    'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': json.dumps({
+                        'results': [{'item_id': item['item_id'], 'outcome': 'conforming', 'message': '可见红色',
+                                     'visible_evidence': '画面中红色区域清晰'} for item in requirements],
+                    })},
+                }]})
             name, args = 'load_canvas_skill', '{"skill_id":"footage-review"}'
         elif not is_review and not used_tools:
             name, args = 'read_canvas', '{}'
@@ -194,7 +219,9 @@ async def test_worker_reviews_only_the_authorized_immutable_generation(runtime, 
     })
     assert sent.receipt.status_code == 202, sent.receipt.text
     assert bool(sent.detail['generation']['review']) is bool(followup)
-    # The worker completes and reviews the run before the assistant conversation is reopened.
+    if followup:
+        assert sent.detail['generation']['review'] == {'state': 'waiting', 'results': []}
+    # Generation can only prepare a plan before the user confirms the actual product.
     async with httpx.AsyncClient() as transport:
         worker = TaskWorker(runtime.sessions, client=transport)
         task = asyncio.create_task(worker.run())
@@ -218,7 +245,47 @@ async def test_worker_reviews_only_the_authorized_immutable_generation(runtime, 
     if followup:
         result, = generation['review']['results']
         assert result['run_id'] == published[0]['id']
-        assert result['version'] == 1 and '准备验收卡' in result['reply']
+        assert result['version'] == 1
+        if formal:
+            await _confirm_product(runtime, result, reviews, png.getvalue())
+        elif followup == '验收':
+            assert '无法判断画面' in result['reply']
+            assert (await runtime.client.get(runtime.url + '/checks/check/reports')).json()['data'] == []
+        else:
+            assert '准备验收卡' in result['reply']
         assert not result.get('evidence') and not result.get('skills')
     else:
         assert generation['review'] is None
+
+
+async def _confirm_product(runtime, result, reviews, original):
+    import base64
+
+    client = runtime.client
+    check = runtime.url + '/checks/check'
+    product, = (await client.get(check + '/products')).raise_for_status().json()['data']
+    assert product['run_id'] == result['run_id']
+    assert all(value in result['reply'] for value in (product['file_id'], '红色背景', '确认后')), result
+    path = check + f"/products/{product['run_id']}/{product['node_id']}/{product['position']}"
+    plan = (await client.get(path)).raise_for_status().json()['data']
+    assert plan['estimated_calls'] == 1 and not reviews
+    assert (await client.get(check + '/reports')).json()['data'] == []
+    (await client.post(path + '/runs', json={
+        'request_id': 'confirmed-red', 'expected_revision': plan['revision'],
+        'basis_hash': plan['basis']['basis_hash'], 'expected_calls': 1,
+    })).raise_for_status()
+    async with httpx.AsyncClient() as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    request, = reviews
+    content = request['messages'][1]['content']
+    assert '红色背景' in content[0]['text']
+    assert base64.b64decode(content[1]['image_url']['url'].split(',')[1]) == original
+    report, = (await client.get(check + '/reports')).json()['data']
+    assert report['product']['result_set_id'] == product['result_set_id']
+    assert report['results'][0]['observed_media'][0]['file_id'] == product['file_id']
+    assert report['results'][0]['outcome'] == 'conforming'
