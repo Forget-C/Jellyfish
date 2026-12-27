@@ -15,7 +15,7 @@ from app.services.chat.execution_budget import AttemptBudget, AttemptUsage
 
 PREVIEW_ATTEMPT_LIMIT = 3
 _BATCH_SCOPE = 'preview_batch_shape'
-_EXHAUSTED = '此问题的预演额度已用完。请交付已有设计、询问用户或在新轮次继续。'
+_EXHAUSTED = '此问题的预演额度已用完。请交付已有设计或询问用户。仅追加时间不会重置预演次数。'
 
 
 class PreviewHistory(AttemptUsage):

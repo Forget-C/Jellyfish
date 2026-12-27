@@ -4,6 +4,7 @@ import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
+from math import ceil
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -11,9 +12,9 @@ from langchain_core.messages import convert_to_messages
 from pydantic import TypeAdapter
 
 from app.agent_execution import (
-    BasisCheck, BudgetLayer, CallDecision, CallLedger, CallRecord, CallRef, Correction, Eligibility,
+    BasisCheck, BudgetApproval, BudgetLayer, CallDecision, CallLedger, CallRecord, CallRef, Correction, Eligibility,
     ExecutionBudget, ExecutionContext, ExecutionControl, ExecutionFeedback, ExecutionPolicy,
-    NecessaryStep, WorkRequest, record_call,
+    NecessaryStep, Operation, WorkRequest, extend_budget, operation_key, record_call,
     ExecutionRules, ModelCheck, Problem, admit,
 )
 from app.core.contracts.model_provider import DispatchStopped
@@ -85,6 +86,39 @@ def require_new_intent(request, pending, turns):
             raise HTTPException(409, 'Assistant request still awaiting a receipt')
 
 
+def time_offer(source, used, deadline):
+    """只补足下一轮可用时间。操作累计按整秒向上取整，保留上轮尚未使用的份额。"""
+    consumed = ceil(source.get('prior_seconds', 0) + used)
+    total = _LAYERS.validate_python(source['layers'])['operation']
+    hard = OPERATION_LIMITS['seconds']
+    available = max(0, min(deadline, hard - consumed))
+    amount = max(0, consumed + available - total.effective_limits()['seconds'])
+    return {'seconds': amount, 'deadline': available, 'hard': hard}
+
+
+def _continue_time(principal, source, predecessor, token, deadline):
+    """在原问题的答复事务内核实展示值。重复答复直接返回原受理，不再次申请。"""
+    used = predecessor['execution_budget']['used_seconds']
+    offer = time_offer(source, used, deadline)
+    if not offer['deadline'] or offer != predecessor.get('time_offer'):
+        raise HTTPException(409, 'Canvas assistant time offer unavailable')
+    elapsed = source.get('prior_seconds', 0) + used
+    layers = _LAYERS.validate_python(source['layers'])
+    total = layers['operation']
+    total = replace(total, settled=total.settled | {'seconds': ceil(elapsed)},
+                    hard=total.hard | {'seconds': offer['hard']}, extendable=frozenset({'seconds'}))
+    if offer['seconds']:
+        work = _admit(principal, source, token, source['native_tools'])
+        operation = Operation(operation_key(work.context, source['intent']), source['operation_id'], total)
+        approval = BudgetApproval(predecessor['question']['id'], operation.operation_id, None,
+                                  'seconds', offer['seconds'], verified=True, approved=True, current=True)
+        result = extend_budget(operation, work, approval, {})
+        if result.reason != 'extended':
+            raise HTTPException(409, 'Canvas assistant time approval unavailable')
+        total = result.operation.total
+    return elapsed, offer['deadline'], _LAYERS.dump_python({'operation': total}, mode='json')
+
+
 def accept_turn(access, session, request, model_id, caps, deadline, previous, *, predecessor=None):
     """接续可更新本次目标与模型，但不得重置原操作累计或更换受理主体。"""
     principal = access.access.principal
@@ -99,14 +133,10 @@ def accept_turn(access, session, request, model_id, caps, deadline, previous, *,
                     or not source.get('operation_id') or has_pending_dispatch(source)
                     or 'operation' not in source.get('layers', {})):
                 raise HTTPException(409, 'Canvas assistant predecessor unavailable')
-            # 调用归属留在原轮。只传递操作层的结算、占用与累计时间，新轮重新领取自己的额度。
-            elapsed = source.get('prior_seconds', 0) + predecessor['execution_budget']['used_seconds']
-            remaining = int(OPERATION_LIMITS['seconds'] - elapsed)
-            if remaining <= 0:
-                raise HTTPException(409, 'Canvas assistant operation time exhausted')
+            elapsed, seconds, layers = _continue_time(principal, source, predecessor, access.token, deadline)
             state.update(operation_id=source['operation_id'], prior_seconds=elapsed)
-            state['limits']['seconds'] = min(deadline, remaining)
-            state['layers'] = {'operation': source['layers']['operation'], 'task': {'limits': state['limits']}}
+            state['limits']['seconds'] = seconds
+            state['layers'] = {**layers, 'task': {'limits': state['limits']}}
     else:
         state = previous.get('execution_progress')
         if not state:

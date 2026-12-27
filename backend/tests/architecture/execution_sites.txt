@@ -72,7 +72,7 @@ services/directing/task_budget.py invoke model.invoke
 services/directing/task_budget.py invoke self.budget.request
 services/generation/media_execution.py _authorized_download client.send
 services/generation/runtime/text_chat_streaming.py _stream_chat model.stream
-services/generation_canvas/assistant.py _finish_budget_question self.send
+services/generation_canvas/assistant.py _finish_question self.send
 services/generation_canvas/assistant.py _model_client build_text_chat_model
 services/generation_canvas/assistant.py _reply build_chat_agent
 services/generation_canvas/assistant.py _reply build_chat_agent
