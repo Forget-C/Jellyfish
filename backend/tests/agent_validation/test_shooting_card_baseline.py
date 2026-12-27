@@ -116,7 +116,7 @@ def check_card(client, get, tasks, command, launch, receipts, db, failed, gate):
     print('card', task, answer, before, observed-started, elapsed, rss(worker.pid), rss(launch.api_pid))
 
 
-def card_provider(receipts, failed, *, gate, follow_up=False, continuation=None, second_shot=None):
+def card_provider(receipts, failed, *, gate, follow_up=False, continuation=None, second_shot=None, usage=None):
     """失败组拒绝分镜请求。待答组提供矛盾草案、复查诊断、补读和提问。"""
     def chunk(content):
         return [(dict(role='assistant', content=json.dumps(content, ensure_ascii=False)), 'stop')], 'chunks'
@@ -136,7 +136,7 @@ def card_provider(receipts, failed, *, gate, follow_up=False, continuation=None,
         chunk(draft), chunk(report), tool('read_storyboard_issue', issue=0),
         tool('ask_storyboard_question', issue=0, question='两人要坐下交谈吗？', suggestion='两人面对面坐在桌旁。')]
     if continuation:
-        return provider(receipts, iter(answers + continuation))
+        return provider(receipts, iter(answers + continuation), usage=usage)
     if follow_up:
         # 待答期间让重启的 Worker 处理另一入口无需提问的独立任务。
         answers.extend([chunk(dict(shots=[dict(id='clean', excerpt=SOURCE)])), chunk(dict(issues=[]))])

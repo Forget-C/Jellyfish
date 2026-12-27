@@ -134,14 +134,28 @@ def _basis(task):
     return sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
 
 
-def _preparation_key(task):
+def preparation_key(task):
+    """受理、检查点和发送共用同一组已接入的任务类别。"""
     if task.kind == "shooting_direction":
         return "direction"
     if storyboard_entry(task):
         return "storyboard"
     if object_entry(task):
         return "objects"
-    return "notes" if note_entry(task) else "division"
+    if note_entry(task):
+        return "notes"
+    return "division" if task.kind == "directing_divide" else None
+
+
+def preparation_limits(task):
+    """对象任务共用检查点类别，但分别保留三种额度。"""
+    return {
+        "direction": "direction_limits", "storyboard": "storyboard_limits",
+        "notes": "note_limits", "division": "division_limits",
+    }.get(preparation_key(task)) or {
+        "directing_object_organize": "organization_limits", "directing_chapter_clues": "clue_limits",
+        "directing_object_extract": "extraction_limits",
+    }.get(task.kind)
 
 
 def freeze_preparation(task, principal, prior):
@@ -149,7 +163,7 @@ def freeze_preparation(task, principal, prior):
     task.tenant_id = principal.membership.tenant_id
     root = task.input_snapshot.get("operation_root") if object_entry(task) or task.target_type == "storyboard_draft" else None
     task.input_snapshot["operation_root"] = root or prior.get("operation_root", task.id)
-    key = _preparation_key(task)
+    key = preparation_key(task)
     task.execution_progress = {"format_version": 1, key: {}, key + "_basis": _basis(task)}
 
 
@@ -157,7 +171,7 @@ def preparation_admission(task, principal, budget):
     """核实冻结稿件和领取身份，草稿划分及工作台交互分镜需要工具。"""
     state = task.execution_progress or {}
     snapshot = task.input_snapshot
-    kind = _preparation_key(task)
+    kind = preparation_key(task)
     storyboard = kind == "storyboard"
     key = kind + "_basis"
     target_valid = kind != "division" or task.target_type in ("storyboard_division", "directing_chapter")
@@ -379,7 +393,7 @@ def _apply_work(row, admission, ledger, facts, work, *, model=None):
 
 def reserve_source(root, row, principal, budget, body, output):
     """宿主持有根任务和载体锁。临时估算只为组装输出参数，正式发送按实际 JSON 核准。"""
-    admission = (preparation_admission(row, principal, budget) if row.kind in ("directing_divide", "shooting_direction") or note_entry(row) or object_entry(row) or storyboard_entry(row)
+    admission = (preparation_admission(row, principal, budget) if preparation_key(row)
                  else source_admission(row, principal, budget=budget))
     context = admission.context
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()

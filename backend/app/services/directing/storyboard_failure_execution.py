@@ -4,20 +4,18 @@ from hashlib import sha256
 import json
 
 from fastapi import HTTPException
-from sqlalchemy.orm.attributes import flag_modified
 
 from app.agent_execution import ExecutionContext, ExecutionPolicy, admit
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.task import Task
-from app.services.chat.lab_access import has_extra_context, reply_reservation
+from app.services.chat.lab_access import reply_reservation
 from app.services.execution_limits import OPERATION_LIMITS
+from app.services.task_service import TaskService
 from app.services.llm.execution_ledger import reserve_request, settle_request
 
 
 async def _save(db, task, key, state):
-    progress = task.execution_progress or {}
-    task.execution_progress = {**progress, 'failure_feedback': {**progress.get('failure_feedback', {}), key: state}}
-    flag_modified(task, 'updated_at')
+    TaskService.save_failure_feedback(task, key, state)
     await db.commit()
 
 
@@ -28,16 +26,13 @@ def failure_basis(task, submitted, card):
     return sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
-async def reserve_failure_feedback(db, task, submitted, card, basis, profile, body):
+async def reserve_failure_feedback(db, task, submitted, card, request):
     """在原卡锁内核准最终报文。提交在途或已收未处理时均不允许重新发送。"""
     key = submitted['feedback_id']
     task_id = task.id
     if key in (task.execution_progress or {}).get('failure_feedback', {}):
         raise HTTPException(409, '该意见正在处理或回执待核实，请刷新查看，未重复提交')
-    inputs = [body[name] for name in ('messages', 'input') if name in body]
-    if (has_extra_context(body) or len(inputs) != 1 or body.get('n', 1) != 1
-            or task.input_snapshot['model_execution_basis'] != basis.model_dump(mode='json')):
-        raise HTTPException(409, '解释请求超出原卡范围')
+    basis, profile, body = request.basis, request.profile, request.body
     digest = failure_basis(task, submitted, card)
     scope = frozenset({submitted['question_id']})
     operation = f'failure_feedback:{task_id}:{key}'

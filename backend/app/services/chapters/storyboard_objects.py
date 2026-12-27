@@ -20,7 +20,7 @@ from app.services.chapters.explanations import camera_note, division_evidence, e
 from app.services.chapters.storyboard_appearances import choose_appearance, copy_appearance, validate_appearances
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import CHAPTER_CLUES, OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
-from app.services.task_service import WAITING_EXTRACTIONS
+from app.services.task_service import WAITING_EXTRACTIONS, TaskService
 from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request, submit_one_shot_task
 
 
@@ -399,10 +399,7 @@ async def bind_operation(db, draft, scenes, clues, organization):
         clues['operation_root'] = root
         for key in filter(None, tasks):
             task = await db.get(Task, key)
-            if task.input_snapshot.get('operation_root') != root:
-                from app.services.chapters.source_execution import freeze_preparation
-                task.input_snapshot = {**task.input_snapshot, 'operation_root': root}
-                freeze_preparation(task, db.access.principal, {})
+            TaskService(db).bind_object_operation(task, root)
 
 
 async def submit_object_batch(db, project_id, draft, body: ObjectBatch):

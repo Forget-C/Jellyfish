@@ -10,11 +10,12 @@ from fastapi import HTTPException
 from app.agent_execution import BudgetLayer, admit
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.task import Task
+from app.services.chapters.editor_usage import add_reported_usage
 from app.services.chapters.source_execution import preparation_admission
-from app.services.chat.lab_access import has_extra_context, reply_reservation
+from app.services.chat.lab_access import reply_reservation
 from app.services.directing.task_budget import ChapterBudget, LIMITS, OUTPUT_LIMIT
 from app.services.llm.execution_ledger import has_pending_dispatch, reserve_request, settle_request
-from app.services.task_service import save_usage
+from app.services.task_service import TaskService
 
 
 def remaining_output(task):
@@ -29,28 +30,12 @@ def _layer(limits, usage):
     return BudgetLayer(caps, {key: usage.get(key, 0) for key in caps})
 
 
-def _save(task, budget, key, state, delta):
-    # 只把本笔增量记回当前累计，迟到回执不能覆盖已经续跑的任务。
-    progress = task.execution_progress
-    task.execution_progress = {**progress, 'confirmation_feedback': {
-        **progress.get('confirmation_feedback', {}), key: state}}
-    operation = dict(task.execution_state['operation_usage'])
-    for resource, amount in delta.items():
-        budget.usage[resource] += amount
-        operation[resource] += amount
-    # 待答保留 Worker 已预留的执行时限，解释耗时只计入任务累计。
-    task.execution_state = {**task.execution_state, 'operation_usage': operation, 'used_seconds': budget.used_seconds}
-    budget.provider = progress['receipt']['provider']
-    budget.model = progress['receipt']['model']
-    save_usage(task, budget)
-
-
 def pending_basis(storyboard_basis, submitted, card):
     """将解释限定在原分镜依据及所见问题内。"""
     return sha256(json.dumps([storyboard_basis, submitted, card], sort_keys=True).encode()).hexdigest()
 
 
-async def reserve_pending_feedback(db, task, submitted, card, basis, profile, body):
+async def reserve_pending_feedback(db, task, submitted, card, request):
     """在原任务锁内核实依据和最终报文，网络请求前提交占用。"""
     key = submitted['feedback_id']
     task_id = task.id
@@ -58,19 +43,17 @@ async def reserve_pending_feedback(db, task, submitted, card, basis, profile, bo
     if key in prior or any(has_pending_dispatch(item) for item in prior.values()):
         raise HTTPException(409, '该意见正在处理或回执待核实，请刷新查看，未重复提交')
     budget = ChapterBudget.for_task(task, LIMITS[task.kind][1])
-    if budget.operation_root != task_id or task.worker_instance_id or task.target_removed or not budget.remaining_seconds:
+    root = await TaskService(db).feedback_root(task, budget)
+    if task.worker_instance_id or task.target_removed or not budget.remaining_seconds:
         raise HTTPException(409, '原分镜不允许继续解释')
-    if (task.input_snapshot['model_execution_basis'] != basis.model_dump(mode='json')
-            or has_extra_context(body) or body.get('n', 1) != 1
-            or sum(name in body for name in ('messages', 'input')) != 1):
-        raise HTTPException(409, '解释请求超出原卡范围')
+    basis, profile, body = request.basis, request.profile, request.body
     try:
         original = preparation_admission(task, db.access.principal, budget)
         digest = pending_basis(original.context.basis, submitted, card)
         context = replace(original.context, carrier='request', carrier_id=key, basis=digest)
         decision = admit(context, original.policy)
         layers = dict(task=_layer(dict(budget.task_limits, requests=budget.requests), budget.usage),
-                      operation=_layer(budget.operation_limits, task.execution_state['operation_usage']))
+                      operation=_layer(budget.operation_limits, root.execution_state['operation_usage']))
         state = {'model': {'model_id': basis.model_id}}
         state, ref = reserve_request(state, decision, body, profile, key, None, layers=layers,
                                      reserve=reply_reservation(state, basis))
@@ -82,7 +65,7 @@ async def reserve_pending_feedback(db, task, submitted, card, basis, profile, bo
     stage['requests'] += 1
     stage['unavailable'] += 1
     held = state['calls'][ref.call_id]['reserved']
-    _save(task, budget, key, state, held)
+    TaskService.save_pending_feedback(task, root, budget, key, state, held)
     await db.commit()
     started = monotonic()
 
@@ -103,15 +86,13 @@ async def reserve_pending_feedback(db, task, submitted, card, basis, profile, bo
                 additional['unavailable'] -= 1
             if not isinstance(response, str):
                 additional['unavailable'] -= 1
-                for side in ('input', 'output'):
-                    usage = call['usage']
-                    additional[side + '_tokens'] += usage[side] or 0
-                    additional['estimated_' + side] += usage['estimated_' + side] or 0
+                add_reported_usage(additional, call['usage'])
             delta = {name: call['settled'].get(name, 0) + call['reserved'].get(name, 0) - amount
                      for name, amount in held.items()}
-            _save(row, current, key, settled, delta)
+            owner = await TaskService(writer).feedback_root(row, current)
+            TaskService.save_pending_feedback(row, owner, current, key, settled, delta)
             await writer.commit()
         if reason != 'stop':
             raise ProviderDataError(reason)
 
-    return receive
+    return receive, budget.remaining_seconds

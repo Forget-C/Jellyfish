@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import LargeBinary, case, cast, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.integrations.media_provider import ProviderDataError
 from app.core.permissions import Action, PermissionResource, PermissionUnavailable
@@ -42,7 +43,7 @@ from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.chapters.simplification import freeze_editor
 from app.services.chapters.source_reviews import guard_storyboard, plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
-    chapter_entry, finish_source, freeze_preparation, freeze_source, storyboard_entry, note_entry, object_entry, reserve_source, settle_late_source, settle_source, source_tool_decision,
+    chapter_entry, finish_source, freeze_preparation, freeze_source, storyboard_entry, note_entry, preparation_key, preparation_limits, reserve_source, settle_late_source, settle_source, source_tool_decision,
     consistent_source_usage, track_source, transfer_exploration,
 )
 from app.services.chat.lab_activity import analysis_activity, split_operation, start_analysis
@@ -280,11 +281,7 @@ class TaskService:
         if (kind in METERED_OPERATIONS and "agent_output_version" in snapshot) or target_type in APPEARANCE_TEXT_TARGETS:
             freeze_editor(row, self.db.access.principal)
         prior = previous.input_snapshot if previous else {}
-        key = 'storyboard_limits' if storyboard_entry(row) else 'note_limits' if note_entry(row) else {
-            'directing_divide': 'division_limits', 'directing_object_organize': 'organization_limits',
-            'directing_chapter_clues': 'clue_limits', 'shooting_direction': 'direction_limits',
-            'directing_object_extract': 'extraction_limits',
-        }.get(kind)
+        key = preparation_limits(row)
         if key:
             requests, seconds = task_budget.LIMITS[kind]
             if key == 'direction_limits':
@@ -300,7 +297,7 @@ class TaskService:
                     accepted = {'requests': snapshot.get('agent_request', {}).get('request_limit', requests)}
             frozen_snapshot[key] = dict(requests=min(requests, accepted.get('requests', requests)),
                                                       seconds=min(seconds, accepted.get('seconds', seconds)))
-            if key in ('note_limits', 'division_limits', 'storyboard_limits', 'direction_limits') or object_entry(row):
+            if preparation_key(row):
                 freeze_preparation(row, self.db.access.principal, prior)
         if kind == 'chapter_analysis':
             if not chapter_entry(row):
@@ -1049,6 +1046,66 @@ class TaskService:
         self._publish_status(row)
         await self.db.flush()
         return cursor, True
+
+    @staticmethod
+    def save_failure_feedback(task, key, state):
+        """失败卡单独保存解释，不改变原任务终态时间。"""
+        progress = task.execution_progress or {}
+        task.execution_progress = {**progress, 'failure_feedback': {**progress.get('failure_feedback', {}), key: state}}
+        flag_modified(task, 'updated_at')
+
+    @staticmethod
+    def save_feedback_receipt(task, command, cursor, turn_id=None):
+        """在原卡决定或关联任务受理事务内登记重放回执。"""
+        state = task.storyboard_interaction or {}
+        receipt = {'command': command.model_dump(mode='json'), 'cursor': cursor}
+        if turn_id:
+            receipt['turn_id'] = turn_id
+        task.storyboard_interaction = {**state, 'feedback_receipts': {
+            **state.get('feedback_receipts', {}), command.feedback_id: receipt}}
+
+    def bind_object_operation(self, task, root):
+        """仅在同批受理事务内为新任务冻结最终操作归属。"""
+        if task.input_snapshot.get('operation_root') != root:
+            task.input_snapshot = {**task.input_snapshot, 'operation_root': root}
+            freeze_preparation(task, self.db.access.principal, {})
+
+    @staticmethod
+    def restore_storyboard_retry(task, request, result, state):
+        """为新建的关联任务保存获准的重试快照、检查点和已有答复。"""
+        task.input_snapshot = {**task.input_snapshot, 'chapter_request': request}
+        task.result = result
+        task.storyboard_interaction = {key: value for key, value in state.items() if key in ('answers', 'resume', 'repair')}
+
+    async def feedback_root(self, task, budget):
+        """待答时复用本任务已占用的操作时段，不为关联重试重新领额。"""
+        root = task if task.id == budget.operation_root else await self._operation_root(budget.operation_root)
+        if not root or (root.tenant_id, root.initiator_user_id, root.project_id, root.target_id,
+                        root.input_snapshot.get('operation_root')) != (
+                task.tenant_id, task.initiator_user_id, task.project_id, task.target_id, root.id):
+            raise HTTPException(409, '原分镜操作归属已变化')
+        seconds = self._operation_usage(budget, root.execution_state)
+        budget.limit_seconds = min(budget.limit_seconds, budget.previous_task_seconds + seconds.get(task.id, 0))
+        return root
+
+    @staticmethod
+    def save_pending_feedback(task, root, budget, key, state, delta):
+        """预占与回执均在任务和操作锁内记入同一累计。"""
+        # 只把本笔增量记回当前累计，迟到回执不能覆盖已经续跑的任务。
+        progress = task.execution_progress
+        task.execution_progress = {**progress, 'confirmation_feedback': {
+            **progress.get('confirmation_feedback', {}), key: state}}
+        operation = dict(root.execution_state['operation_usage'])
+        for resource, amount in delta.items():
+            budget.usage[resource] += amount
+            operation[resource] += amount
+        # 待答保留 Worker 已预留的执行时限，解释耗时只计入任务累计。
+        root.execution_state = {**root.execution_state, 'operation_usage': operation}
+        task.execution_state = {**task.execution_state, 'used_seconds': budget.used_seconds}
+        budget.provider = progress['receipt']['provider']
+        budget.model = progress['receipt']['model']
+        save_usage(task, budget)
+
 
     async def record_storyboard_feedback(self, task: Task, feedback_id: str, command: dict, reply: str,
                                          *, pending: dict | None = None, failed_suggestion: str | None = None) -> int:

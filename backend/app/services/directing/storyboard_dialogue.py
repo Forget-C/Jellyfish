@@ -180,9 +180,7 @@ async def _handle_failed_feedback(db, task, scope, command, card, result):
             raise HTTPException(409, str(error)) from error
         state = task.storyboard_interaction or {}
         cursor = len(state.get('events', []))
-        task.storyboard_interaction = {**state, 'feedback_receipts': {**state.get('feedback_receipts', {}), command.feedback_id: {
-            'command': command.model_dump(mode='json'), 'turn_id': task_read.task_id, 'cursor': cursor,
-        }}}
+        service.save_feedback_receipt(task, command, cursor, task_read.task_id)
         return task_read.task_id, cursor
     submitted = command.model_dump(mode='json')
     cursor = await service.record_storyboard_feedback(task, command.feedback_id, submitted, reply or
@@ -194,10 +192,7 @@ async def _handle_pending_feedback(db, task, command, result):
     service = TaskService(db)
     if result is None or result.intent == 'revise':
         cursor, _ = await service.answer_storyboard_question(task.id, command, current_scene=True)
-        state = task.storyboard_interaction
-        task.storyboard_interaction = {**state, 'feedback_receipts': {
-            **state.get('feedback_receipts', {}), command.feedback_id: {
-                'command': command.model_dump(mode='json'), 'cursor': cursor}}}
+        service.save_feedback_receipt(task, command, cursor)
         return task.id, cursor
     next_card = await _expanded_card(db, task, result.change) if result.intent == 'expand' and result.change else None
     reply = result.reply if result.intent != 'expand' else (
