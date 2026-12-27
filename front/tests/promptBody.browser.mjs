@@ -15,8 +15,10 @@ try {
   const { id, document } = await send(chapter + '/canvases' + query + '&request_id=' + crypto.randomUUID(), undefined, 'POST')
   const path = studio + '/generation-canvases/' + id + query
   const shot = { id: 'rain', type: 'direction.shot', name: '雨停', production_positions: [
+    { purpose: 'segment', position_id: 'original', intent: '原版敲一次' },
+  ], alternatives: [{ alternative_id: 'alternate', replaces: ['original'], production_positions: [
     { purpose: 'segment', position_id: 'p2', start: '门闭', intent: '敲三次后转身', end: '背向门', handoff: '等待上镜画面' },
-  ], productions: [{ model_card_id: 'clip', role: 'segment' }, { model_card_id: 'draft', role: 'segment', position_id: 'p2' }] }
+  ] }], productions: [{ model_card_id: 'clip', role: 'segment' }, { model_card_id: 'draft', role: 'segment', position_id: 'p2' }] }
   const text = '雨停后，人物穿过长廊。'.repeat(100)
   const clip = { id: 'clip', type: 'model.video', model_id: 'story-video-model', prompt: { segments: [{ id: 'body', kind: 'text', text }] } }
   await send(path, { request_id: crypto.randomUUID(), expected_revision: 0, document: { ...document, cards: [...document.cards, shot, clip, { ...clip, id: 'free' }, { ...clip, id: 'draft', prompt: { segments: [] } }] } }, 'PUT')
@@ -63,6 +65,7 @@ try {
     throw new Error(await design.innerText(), { cause: error })
   })
   assert.match(await editor.textContent(), /等待上镜画面.*门闭.*敲三次后转身.*背向门/s)
+  assert.doesNotMatch(await editor.textContent(), /原版敲一次/)
   await button('撤销操作').click()
   assert.doesNotMatch(await editor.textContent(), /敲三次/)
   await button('重做操作').click()
