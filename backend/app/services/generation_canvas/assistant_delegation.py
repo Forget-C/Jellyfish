@@ -49,12 +49,16 @@ class CanvasDelegation:
     async def run(self, tasks):
         """Run independent specialists concurrently and hold tasks with failed prerequisites."""
         pending = {item.id: item for item in tasks}
-        if (len(tasks) != len(pending) or any(set(task.depends_on) - pending.keys() for task in tasks)
-                or any(set(task.card_ids) - self._cards.keys() for task in tasks)):
-            raise ToolException('Delegated tasks must have distinct IDs, known prerequisites, and in-scope cards')
-        schedule = self._schedule(pending)
+        if len(tasks) != len(pending):
+            raise ToolException('Delegated tasks must have distinct IDs')
+        if any(set(task.card_ids) - self._cards.keys() for task in tasks):
+            raise ToolException('Delegated tasks require in-scope cards')
         async with self._batch_lock:
-            if len(self.results.keys() | pending.keys()) > 4:
+            known = self.results.keys() | pending.keys()
+            if any(set(task.depends_on) - known for task in tasks):
+                raise ToolException('Delegated tasks require known prerequisites')
+            schedule = self._schedule(pending)
+            if len(known) > 4:
                 raise ToolException('A turn can use at most four specialist tasks')
             for wave in schedule:
                 await asyncio.gather(*(self._execute(pending[identity]) for identity in wave))

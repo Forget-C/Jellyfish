@@ -1591,3 +1591,95 @@ async def test_single_specialist_receives_only_assigned_card_and_returns_advice(
     assert (await observe_canvas_turn(canvas_client, url, json=request)).detail == sent.detail
     assert len(calls) == 4
     assert (await canvas_client.get(url + '/runtime')).json()['data']['runs'] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('scenario,reason', [
+    ('ordered', 'at most four'),
+    ('resume', 'at most four'),
+    ('duplicate', 'distinct IDs'),
+    ('unknown', 'known prerequisites'),
+    ('scope', 'in-scope cards'),
+    ('cycle', 'cycle'),
+])
+async def test_specialist_batches_validate_before_dispatch(canvas_client, monkeypatch, scenario, reason):
+    async with canvas_client.canvas_sessions.begin() as db:
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.api_key = 'local-test-key'
+        model = await db.get(Model, 'canvas-text')
+        model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
+        db.add(ModelSettings(id=1, default_text_model_id=model.id))
+    canvas = (await canvas_client.post('/canvases', json={'name': '专项顺序'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+
+    def task(key, *requires):
+        role = 'footage-continuity-review' if key == 'a' else 'storyboard-design'
+        return {'id': key, 'role': role, 'task': f'专项{key}', 'depends_on': list(requires)}
+
+    batches = {
+        'ordered': [[task('a')], [task('b', 'a'), task('c', 'b'), task('d', 'c')], [task('renamed')]],
+        'duplicate': [[task('a'), task('a')]],
+        'unknown': [[task('a'), task('b', 'missing')]],
+        'scope': [[task('a'), dict(task('b'), card_ids=['outside'])]],
+        'cycle': [[task('a'), task('b', 'c'), task('c', 'b')]],
+    }['ordered' if scenario == 'resume' else scenario]
+    if scenario == 'resume':
+        batches[2:2] = [None, [task('a')]]
+    original = httpx.AsyncClient.send
+    children, main = [], []
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        body = json.loads(request.content)
+        answer = {'role': 'assistant', 'content': '本轮结束'}
+        if body.get('tools'):
+            main.append(body['messages'])
+            if len(main) <= len(batches):
+                batch = batches[len(main) - 1]
+                name = 'delegate_canvas_tasks' if batch else 'ask_canvas_question'
+                args = {'tasks': batch} if batch else {'question': '还需要补充吗？', 'options': ['补充']}
+                answer = {'role': 'assistant', 'tool_calls': [{
+                    'id': f'batch-{len(main)}', 'type': 'function', 'function': {
+                        'name': name, 'arguments': json.dumps(args),
+                    }}]}
+        else:
+            payload = json.loads(body['messages'][-1]['content'])
+            children.append((payload['任务'], payload['前置结果']))
+            answer['content'] = '建议' + payload['任务']
+        return httpx.Response(200, request=request, json={
+            'id': 'batches', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop',
+                         'message': answer}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    request = {'request_id': 'batches', 'text': '先审看后分镜', 'context': {
+        'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas'}}
+    sent = await observe_canvas_turn(canvas_client, url, json=request)
+    assert sent.receipt.status_code == 202
+    detail = sent.detail
+    if scenario == 'resume':
+        session = canvas_chat_url(url)
+        answer = await canvas_client.post(session + '/turns/batches/answer', json={
+            'question_id': detail['question']['id'], 'answer': '补充'})
+        assert answer.status_code == 202
+        event = await wait_for_chat_event(canvas_client, session, 'batches', 'turn.completed',
+                                          after=answer.json()['data']['cursor'])
+        detail = event['detail']
+    expected = 'abcd' if scenario in ('ordered', 'resume') else ''
+    assert children == [('专项a', []), ('专项b', ['建议专项a']), ('专项c', ['建议专项b']),
+                        ('专项d', ['建议专项c'])][:len(expected)]
+    assert len(main) == len(batches) + 1 and reason in str(main[-1][-1])
+    turns = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns']
+    assert turns[-1]['subtasks'] == detail['subtasks']
+    assert [(item['id'], item['result']) for item in turns[-1]['subtasks']] == [
+        (key, '建议专项' + key) for key in expected]
+    replay = await observe_canvas_turn(canvas_client, url, json=request)
+    assert replay.detail == sent.detail
+    if scenario == 'resume':
+        completed = await wait_for_chat_event(canvas_client, session, 'batches', 'turn.completed',
+                                              after=replay.event['cursor'])
+        assert completed['detail'] == detail
+        assert '建议专项a' in str(main[-2][-1])
+    assert len(children) == len(expected) and len(main) == len(batches) + 1
