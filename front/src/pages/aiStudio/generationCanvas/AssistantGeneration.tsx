@@ -48,7 +48,8 @@ export function AssistantGeneration({ generation, openRun, cancelRun, reapprove,
   const states: Record<CanvasAssistantGenerationRead['state'], string> = {
     waiting_approval: uiText("批准修改后生成"),
     queued: uiText("已排队，等待提交"),
-    running: uiText("生成进行中"),
+    running: generation.versions?.some(version => version.state === 'unknown')
+      ? uiText('已受理，生成结果待核实') : uiText("生成进行中"),
     completed: uiText("已生成"),
     failed: uiText("生成未完成"),
     rejected: uiText("修改未获批准，未生成"),
@@ -61,6 +62,7 @@ export function AssistantGeneration({ generation, openRun, cancelRun, reapprove,
     queued: uiText("已排队，等待提交"),
     running: uiText("生成进行中"),
     failed: uiText("生成未完成"),
+    unknown: uiText('已受理，生成结果待核实'),
     cancelled: uiText("已取消"),
   }
   return <div className="canvas-assistant-generation" role="status" aria-label={uiText("生成回执")}>

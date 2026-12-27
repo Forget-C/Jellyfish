@@ -3,7 +3,7 @@ import { storyboardCanvasPath } from './storyboard-canvas-fixture.mjs'
 
 /** Stage both instructions before starting the Worker so a later edit cannot race admission. */
 export async function verifyAuthorization({ page, panel, open, base, canvasApi, canvasChatApi, free, scene,
-  readCanvasChat, startWorker, videoRequests }) {
+  readCanvasChat, startWorker, videoRequests, admissions }) {
   const staged = []
   for (const canvas of [free, scene]) {
     const query = canvas.project_id ? '?project_id=' + canvas.project_id : ''
@@ -37,7 +37,9 @@ export async function verifyAuthorization({ page, panel, open, base, canvasApi, 
         && response.url().includes('/' + canvas.id + '/turns'))
       await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
       await panel.getByRole('button', { name: '发送消息' }).click()
-      assert.equal((await receipt).status(), 202)
+      const accepted = await receipt
+      assert.equal(accepted.status(), 202)
+      return { url: accepted.url(), body: accepted.request().postData(), receipt: await accepted.json() }
     }
     await panel.getByRole('button', { name: '添加素材或引用', exact: true }).press('Enter')
     const choosing = page.waitForEvent('filechooser')
@@ -54,7 +56,7 @@ export async function verifyAuthorization({ page, panel, open, base, canvasApi, 
     await send(inspect)
     await panel.getByText('答复 ' + inspect, { exact: true }).waitFor()
     assert.equal(await generation(), null)
-    await send('生成一版')
+    const turn = await send('生成一版')
     await panel.getByText('已授权生成版本数 1 · 已排队，等待提交', { exact: true }).waitFor()
     const authorization = await generation()
     assert.equal(authorization.card_id, 'target')
@@ -67,10 +69,10 @@ export async function verifyAuthorization({ page, panel, open, base, canvasApi, 
       current.document.cards.find(card => card.id === 'target').prompt.segments[0].text = finalPrompt
       await save(current)
     }
-    staged.push({ canvas, url, query, request, generation, prompt, finalPrompt, revision: (await request()).revision })
+    staged.push({ turn, canvas, url, query, request, generation, prompt, finalPrompt, revision: (await request()).revision })
   }
   startWorker()
-  for (const { canvas, url, query, request, generation, prompt, finalPrompt, revision } of staged) {
+  for (const { turn, canvas, url, query, request, generation, prompt, finalPrompt, revision } of staged) {
     await page.goto(url)
     await open()
     if (canvas.project_id) {
@@ -83,6 +85,36 @@ export async function verifyAuthorization({ page, panel, open, base, canvasApi, 
       assert.deepEqual((await request('/runtime')).runs, [])
       assert.equal(videoRequests.length, 1)
       await approve.click()
+    }
+    if (admissions) {
+      await panel.getByRole('button', { name: '查看运行', exact: true }).waitFor({ timeout: 30_000 })
+      const [accepted] = (await generation()).versions
+      if (!canvas.project_id) assert.ok(['queued', 'running'].includes(accepted.state))
+      await panel.getByRole('button', { name: '关闭画布助手' }).click()
+      const [run] = (await request('/runtime')).runs
+      assert.equal(run.id, accepted.run_id)
+      assert.ok(run.nodes[0].task_id)
+      const replay = await fetch(turn.url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: turn.body })
+      assert.deepEqual(await replay.json(), turn.receipt)
+      admissions.release = true
+      await page.reload()
+      await open()
+      const status = panel.getByRole('status', { name: '生成回执' })
+      await status.getByText(canvas.project_id ? /版本 1 · 已受理，生成结果待核实/ : /版本 1 · 生成未完成/)
+        .waitFor({ timeout: 30_000 })
+      const history = await readCanvasChat(canvas.id, query)
+      assert.equal(history.turns.length, 2)
+      const [current] = history.turns.at(-1).generation.versions
+      console.log(canvas.id, accepted, current, run.nodes[0].task_id)
+      assert.equal(current.state, canvas.project_id ? 'unknown' : 'failed')
+      assert.equal(current.error, canvas.project_id ? '供应商受理结果未确定，系统会保留原任务等待核对' : '供应商生成失败')
+      await status.getByText(current.error, { exact: true }).first().waitFor()
+      assert.equal(current.request_id, accepted.request_id)
+      assert.equal(current.run_id, run.id)
+      assert.deepEqual((await request('/runtime')).runs.map(item => item.nodes[0].task_id), [run.nodes[0].task_id])
+      assert.equal(videoRequests.at(-1).prompt, finalPrompt)
+      continue
     }
     await panel.getByText('已授权生成版本数 1 · 已生成', { exact: true }).waitFor({ timeout: 30_000 })
     await page.reload()
