@@ -127,7 +127,7 @@ async def test_cross_scene_without_model(tmp_path):
         ranges = {'mill-item': dict(scope='天亮至出门，雨声先入', handoff='门框遮满画面'),
                   'gate-item': dict(scope='越过门框到雨中，雨声渐强')}
         long = dict(id=str(uuid4()), item_ids=list(ranges), intent='一镜出厂', picture='厂内跟到门外',
-                    technique='跟移', duration=7, source_ranges=ranges)
+                    technique='跟移', duration=7, source_ranges=ranges, staging=dict(phase='穿门', continuity='雨声'))
         data(await client.put(path, json=dict(base, revision=1, add_shot=long)))
         reaction = dict(id=str(uuid4()), item_ids=['gate-item'], intent='反应', picture='抬头', technique='近景', duration=2)
         data(await client.put(path, json=dict(base, revision=2, add_shot=reaction)))
@@ -144,7 +144,7 @@ async def test_cross_scene_without_model(tmp_path):
             request = dict(base, revision=5, edit_shot=dict(long, source_ranges=invalid))
             assert (await client.put(path, json=request)).status_code == 422
         assert data(await client.get(path)) == reread
-        edit = {key: value for key, value in long.items() if key != 'source_ranges'}
+        edit = {key: value for key, value in long.items() if key not in ('source_ranges', 'staging')}
         data(await client.put(path, json=dict(base, revision=5, edit_shot=dict(edit, duration=8))))
         assert data(await client.get(path))['shots'][1] == dict(reread['shots'][1], duration=8)
 

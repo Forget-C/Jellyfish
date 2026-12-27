@@ -1,0 +1,67 @@
+"""B-07。正式剧本人物、镜头持物与剧情事实分开核对。"""
+from uuid import uuid4
+
+from tests.simplification_baseline import BACKEND, workload
+from .controlled import CHAPTER
+from .test_script_batches import setup_script
+from .test_shooting_factory import TEXT, Replies, data, observe
+
+
+def test_plan_staging():
+    assert not (BACKEND / '.env').exists()
+    replies = Replies()
+    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+        read, _ = setup_script(client, launch(), TEXT)
+        people = [('left', '林渡', 'lin'), ('right', '林渡', 'lin'), ('old', '阿旧', 'jiu'), ('owner', '工程师', 'eng')]
+        scene = dict(id='room', participants=[dict(id=k, name=n, object_id=o) for k, n, o in people], items=[
+            dict(id='watch', kind='action', text='林渡递表，另一位林渡接住观看。', participant_ids=['left', 'right']),
+            dict(id='glasses', kind='action', text='林渡将工程师的眼镜转交阿旧，阿旧误以为是林渡的。',
+                 participant_ids=['left', 'old', 'owner'], participation=dict(owner=dict(modes=['mentioned'])))])
+        script = dict(scenes=[scene], objects=[dict(id=o, name=n, origin='manual') for _, n, o in people[1:]])
+        chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
+                                                       structured_script=script)))
+        path = CHAPTER + '/shooting-plans/' + str(uuid4())
+        base = dict(edit_token=str(uuid4()), name='递接', basis_version=chapter['basis_version'])
+        data(client.put(path, json=dict(base, revision=0)))
+        chapter = read()
+        shots = []
+        left = dict(participant_id='left', alias='青年', interval='开场至第三秒', position='桌左', gaze='桌右',
+                    holding='右手持表', action='递出')
+        right = dict(participant_id='right', alias='老年', interval='第二秒入画', position='桌右', gaze='表盘',
+                     holding='空手', action='伸手')
+
+        def save(phase, players, item='watch', **extra):
+            shot = dict(id=str(uuid4()), item_ids=[item], intent='交代流向', original_number=None, limit_seconds=None, picture=phase, sound='', duration=4, technique='近景',
+                        staging=dict(phase=phase, continuity='保持桌边站位', players=players, **extra))
+            saved = data(client.put(path, json=dict(base, revision=len(shots)+1, add_shot=shot)))
+            shots.append(shot)
+            assert saved == data(client.get(path))
+            assert saved['shots'] == shots
+
+        save('递表', [left, right])
+        transfer = dict(prop='怀表', giver='left', receiver='right', from_hand='右手', to_hand='左手', moment='第二秒')
+        held = dict(right, holding='左手持表', action='握住')
+        save('接住', [dict(left, holding='空手', action='松开'), held], transfer=transfer)
+        save('观看', [dict(held, action='看表')])
+        save('眼镜转交', [dict(left, holding='右手松开眼镜', action='转交'),
+                         dict(right, participant_id='old', alias='阿旧', gaze='眼镜', action='接过',
+                              holding='左手持镜', belief='误以为是林渡的')], item='glasses',
+             ownership='工程师所有', audience='只看到转交', transfer=dict(transfer, prop='眼镜', receiver='old'))
+        for invalid in [shots[1]['staging'], dict(players=[left, left]),
+                        dict(players=[dict(left, participant_id='owner')]),
+                        dict(players=[dict(left, participant_id='unknown')]),
+                        dict(players=[left], transfer=transfer),
+                        dict(players=[left], transfer=dict(transfer, receiver='left'))]:
+            candidate = dict(shots[0], id=str(uuid4()), staging=invalid)
+            if invalid.get('players', [{}])[0].get('participant_id') == 'owner':
+                candidate['item_ids'] = ['glasses']
+            response = client.put(path, json=dict(base, revision=5, add_shot=candidate))
+            assert response.status_code == 422, response.text
+        assert data(client.get(path))['shots'] == shots
+        edit = dict(shots[1], technique='推近')
+        del edit['staging']
+        data(client.put(path, json=dict(base, revision=5, edit_shot=edit)))
+        shots[1]['technique'] = '推近'
+        assert data(client.get(path))['shots'] == shots
+        assert read() == chapter
+        assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']

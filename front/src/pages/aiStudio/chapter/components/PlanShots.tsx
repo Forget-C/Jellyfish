@@ -1,3 +1,4 @@
+import { ShotStagingFields, stagingForSave } from './ShotStagingFields'
 import { Button, Input, Space } from 'antd'
 import { ShotDesigns, type ShotDesignProps } from './ShotDesigns'
 import type { ShotChange } from './ShootingPlanName'
@@ -67,6 +68,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       const range = draft.source_ranges?.[id]
       return range?.scope?.trim() ? [[id, { scope: range.scope.trim(), handoff: index < draft.item_ids.length - 1 ? range.handoff?.trim() ?? '' : '' }]] : []
     }))
+    if (draft.staging) shot.staging = stagingForSave(draft.staging)
     for (const field of fields) shot[field] = draft[field]?.trim() ?? ''
     if (!Object.keys(shot.source_ranges).length) delete shot.source_ranges
     shot.original_number = shot.original_number?.trim() || null
@@ -89,6 +91,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       {shot.original_number && <> · {t('原稿镜号')} {shot.original_number}</>}
       {timing(shot)}
       {shot.item_ids.map(id => source(id, shot))}
+      <ShotStagingFields plan={plan} shot={shot} />
       {fields.map(field => shot[field] && <p key={field}>{t(labels[field])} · {shot[field]}</p>)}
       <ShotDesigns plan={plan} shot={shot} busy={busy || !!draft || !!deleting || (!!applying && applying !== shot.id)}
         apply={apply} locate={locate} navigatingDisabled={navigatingDisabled}
@@ -151,6 +154,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       <label>{t('时限秒数')}<Input type="number" min={0} step="any" value={draft.limit_seconds ?? ''}
         onChange={e => update({ limit_seconds: e.target.value === '' ? null : Number(e.target.value) })} /></label>
       {timing(draft)}
+      <ShotStagingFields plan={plan} shot={draft} change={staging => update({ staging })} />
       <Space wrap>
         <Button disabled={busy || (draft.limit_seconds != null && draft.limit_seconds <= 0)
           || (draft.item_ids.length > 1 && draft.item_ids.some(id => !draft.source_ranges?.[id]?.scope.trim()))
