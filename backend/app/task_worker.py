@@ -896,6 +896,8 @@ class TaskWorker:
             async with self.sessions() as db:
                 positions, reviewed = {}, []
                 row, original = await organization.members(db, task, positions=positions, reviewed=reviewed)
+                previous = await db.get(Task, task.retry_of_task_id) if task.retry_of_task_id else None
+                receipts = (previous.result or {}).get('organization_batches', []) if previous else []
             candidates = organization.proposals(original)
             context = [{**item, 'clues': list(item['clues'])} for item in task.input_snapshot['scene_context']]
             for item in context:
@@ -912,7 +914,7 @@ class TaskWorker:
             def checkpoint_batch(saved):
                 asyncio.run_coroutine_threadsafe(save_batch(saved), loop).result()
 
-            payload = dict(candidates=candidates, context=context,
+            payload = dict(candidates=candidates, context=context, receipts=receipts,
                            checkpoint=checkpoint_batch if budget else None,
                            saved=(task.execution_state or {}).get('organization'),
                            guards={key: item['guard'] for key, item in original.items()}, max_tokens=capability.max_input_tokens, preview=preview,

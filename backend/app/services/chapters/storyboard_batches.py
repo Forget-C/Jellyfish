@@ -12,11 +12,26 @@ from openai import APIConnectionError, APIError
 from app.core.contracts.directing.scene_objects import OrganizationResult, StoryGroup
 
 from app.services.llm.task_execution import ChapterModelChanged
-from app.services.directing.task_budget import CORRECTION_LIMIT, BudgetedModel, BudgetExceeded
+from app.services.directing.task_budget import CORRECTION_LIMIT, LIMITS, BudgetedModel, BudgetExceeded
 
 
 def _size(value):
-    return len(dumps(value, ensure_ascii=False)) + 2
+    # JSON 材料嵌套在消息字符串中，包含转义和 UTF-8 多字节开销。
+    return len(dumps(dumps(value, ensure_ascii=False), ensure_ascii=False).encode())
+
+
+def _capacity(llm, inputs):
+    """扣除实际指令和输出结构，预留预算进展及提供方封装。最终外发仍按实包核准。"""
+    from app.services.directing.ai import directing_messages
+
+    messages, _ = directing_messages('directing_object_organize', {})
+    if not isinstance(llm, BudgetedModel):
+        return (inputs['max_tokens'] or 65536) - _size(messages[0].content) - 512
+    budget = llm.budget
+    cap = min(budget.input_cap, budget.task_limits['input'] - budget.usage['input'])
+    if budget.context_window:
+        cap = min(cap, budget.context_window - min(budget.output_cap, budget.task_limits['output'] - budget.usage['output']))
+    return cap - len(dumps(budget.model_system_message(messages[0]).content, ensure_ascii=False).encode()) - 512
 
 
 def _blocks(items, contexts, budget):
@@ -38,11 +53,10 @@ def _blocks(items, contexts, budget):
         yield block
 
 
-def requests(items, context, max_tokens, omitted):
-    """常规情况一次判断。按每 token 两个字符估算，给指令和结构保留 2048 token。"""
+def requests(items, context, budget, omitted, remaining=LIMITS['directing_object_organize'][0]):
+    """优先同批核对，完整保留成员和所需场次。"""
     if not items:
         return
-    budget = ((max_tokens or 65536) - 2048) * 2
     entire = dict(scenes=[scene['scene'] for scene in context], organization_members=items, scene_context=context)
     if _size(entire) <= budget:
         yield entire
@@ -53,21 +67,28 @@ def requests(items, context, max_tokens, omitted):
         if _size(item) + sizes[item['scene']] + 100 > budget:
             omitted.add(item['id'])
         else:
-            kinds[item['kind']].append(item)
+            kinds['person' if item['kind'] == 'character' else 'setting'].append(item)
     for members in kinds.values():
         blocks = list(_blocks(members, sizes, (budget - 100) // 2))
-        # 每两块同框一次，远隔场次仍可比较，不依赖同名筛选。
-        for pair in combinations(blocks, 2) if len(blocks) > 1 else [blocks]:
-            rows = [row for block in pair for row in block]
+        # 可写块排前，避免遍历只含只读成员的组合。超过请求上限时只记录余下范围。
+        blocks.sort(key=lambda block: not any(row['fresh'] or row['requested'] for row in block))
+        for pair in combinations(range(len(blocks)), 2) if len(blocks) > 1 else [(0,)]:
+            if not remaining:
+                omitted.update(row['id'] for block in blocks[pair[0]:] for row in block)
+                break
+            rows = [row for index in pair for row in blocks[index]]
             if not any(row['fresh'] or row['requested'] for row in rows):
-                continue
+                break
             keys = {row['scene'] for row in rows}
             scenes = [scene for scene in context if scene['scene'] in keys]
             data = dict(scenes=[scene['scene'] for scene in scenes], organization_members=rows, scene_context=scenes)
             if _size(data) > budget:
                 omitted.update(row['id'] for row in rows)
             elif len(rows) > 1:
+                remaining -= 1
                 yield data
+            else:
+                omitted.add(rows[0]['id'])
 
 
 def combine(groups):
@@ -82,7 +103,8 @@ def combine(groups):
                     continue
                 if not keys.intersection(other.members):
                     continue
-                if any(link.basis in ('related', 'detail') for link in group.links + other.links):
+                if any(link.basis in ('related', 'detail', 'duplicate') or link.left not in part.members
+                       or link.right not in part.members for part in (group, other) for link in part.links):
                     continue
                 if group.formal_name and other.formal_name and group.formal_name != other.formal_name:
                     continue
@@ -104,7 +126,7 @@ def combine(groups):
 def _pending(inputs, omitted):
     items = inputs['candidates']
     if not inputs['retry']:
-        yield from requests(items, inputs['context'], inputs['max_tokens'], omitted)
+        yield from requests(items, inputs['context'], inputs['material_capacity'], omitted, inputs['batch_limit'])
         return
     # 只重新发送失败组合中当前仍有效的成员，不把成功范围加入新的分批。
     current = {item['id']: item for item in items}
@@ -114,16 +136,39 @@ def _pending(inputs, omitted):
             continue
         scenes = {row['scene'] for row in rows}
         context = [scene for scene in inputs['context'] if scene['scene'] in scenes]
-        yield from requests(rows, context, inputs['max_tokens'], omitted)
+        yield from requests(rows, context, inputs['material_capacity'], omitted, inputs['batch_limit'])
 
 
-def _summary(finished, omitted, failed):
+def _receipt_basis(inputs, keys):
+    """核对本批完整原始材料、成员来源、人工归属和参考，不能仅凭成员 ID 重用。"""
+    members = [item for item in inputs['candidates'] if item['id'] in keys]
+    scenes = {item['scene'] for item in members}
+    context = [item for item in inputs['context'] if item['scene'] in scenes]
+    guards = {key: inputs['guards'].get(key) for key in keys}
+    return sha256(dumps([members, context, guards], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _summary(inputs, finished, omitted, failed):
     """正常结束和耗时截止时采用相同的成员、证据与歧义核对。"""
     groups = []
     decisions = {}
     participants = set()
     checked = set()
+    receipts = []
+    expired = set()
+    for record in inputs.get('receipts', []):
+        keys = set(record['members'])
+        if record['basis'] == _receipt_basis(inputs, keys):
+            receipts.append(record.copy())
+        else:
+            expired.update(keys)
     for allowed, clues, response in finished.values():
+        receipts.append(dict(members=sorted(allowed), basis=_receipt_basis(inputs, allowed), clues=clues,
+                             response=response.model_dump(mode='json')))
+    for record in receipts:
+        allowed = set(record['members'])
+        clues = record['clues']
+        response = OrganizationResult.model_validate(record['response'])
         participants.update(allowed)
         checked.update(clues)
         for decision in response.decisions:
@@ -132,13 +177,30 @@ def _summary(finished, omitted, failed):
                 if decisions.get(decision.member, value)['outcome'] != value['outcome']:
                     value = dict(outcome='ambiguity', evidence=decision.evidence)
                 decisions[decision.member] = value
-        groups.extend(group for group in response.groups if allowed.issuperset(group.members))
+        proposals = [group for group in response.groups if allowed.issuperset(group.members)
+                     and all(link.left in group.members and link.right in group.members for link in group.links)]
+        groups.extend(proposals)
+        covered = {key for group in proposals for key in group.members}
+        covered.update(item.member for item in response.decisions)
+        record['missing'] = sorted(allowed - covered)
+    # 其他批次的独立判断不覆盖本批遗漏，交给既有定向修正循环。
+    for record in receipts:
+        for key in record['missing']:
+            if decisions.get(key, {}).get('outcome') == 'independent':
+                decisions.pop(key)
     result = dict(assignments={}, omitted=sorted(omitted), participants=sorted(participants),
                   decisions=decisions, checked_clues=sorted(checked))
+    if expired:
+        result['expired_batches'] = sorted(expired)
+    if len(receipts) > 1 or failed:
+        result['organization_batches'] = receipts
     if failed:
         result['failed_batches'] = failed
+        causes = inputs.get('failure_reasons', {})
+        result['batch_failures'] = [dict(members=sorted(keys), reason=causes.get(tuple(keys), 'not_completed'))
+                                    for keys in failed]
         result['completed_batches'] = len(finished)
-    return (combine(groups) if len(finished) > 1 else groups), result
+    return (combine(groups) if len(receipts) > 1 else groups), result
 
 
 def timeout_result(inputs, budget):
@@ -151,7 +213,7 @@ def timeout_result(inputs, budget):
         groups, previous, keys = repair
         result = {**previous, 'failed_batches': [keys]}
     else:
-        groups, result = _summary(finished, omitted, failed)
+        groups, result = _summary(inputs, finished, omitted, failed)
     if result.get('failed_batches'):
         result.update(stop_reason=budget.time_error, pending_request=True,
                       completed_batches=len(finished), request_limit=budget.requests, seconds_limit=budget.limit_seconds)
@@ -170,11 +232,15 @@ def organize(llm, inputs):
     omitted = set()
     failed = []
     failure = None
+    causes = inputs['failure_reasons'] = {}
+    prior_state = inputs.get('saved') or {}
+    inputs['material_capacity'] = prior_state.get('material_capacity', _capacity(llm, inputs))
+    inputs['batch_limit'] = llm.budget.requests if isinstance(llm, BudgetedModel) else LIMITS['directing_object_organize'][0]
     pending = _pending(inputs, omitted)
     finished = inputs['finished'] = {}
-    basis = sha256(dumps([inputs['candidates'], inputs['context'], inputs.get('guards'), inputs['max_tokens']],
+    basis = sha256(dumps([inputs['candidates'], inputs['context'], inputs.get('guards'), inputs['max_tokens'], inputs['material_capacity'], inputs['retry']],
                          sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    saved = inputs.get('saved') or {'basis': basis, 'batches': {}}
+    saved = inputs.get('saved') or {'basis': basis, 'batches': {}, 'material_capacity': inputs['material_capacity']}
     if saved['basis'] != basis:
         raise ValueError('整理依据已变化，请核对后重新整理')
     for index, batch in enumerate(pending):
@@ -188,6 +254,8 @@ def organize(llm, inputs):
             response = OrganizationResult.model_validate(prior) if prior else inputs['invoke'](llm, batch)
         except (HTTPError, APIError, TimeoutError, RuntimeError, ValueError, ChapterModelChanged) as error:
             failed.append(keys)
+            status = getattr(getattr(error, 'response', None), 'status_code', None)
+            causes[tuple(keys)] = f'http_{status}' if status else type(error).__name__
             failure = error
             if isinstance(error, (BudgetExceeded, ChapterModelChanged)) or _unresolved(error):
                 failed.extend([item['id'] for item in rest['organization_members']] for rest in pending)
@@ -199,9 +267,9 @@ def organize(llm, inputs):
         if not prior and inputs.get('checkpoint'):
             saved['batches'][str(index)] = response.model_dump(mode='json')
             inputs['checkpoint'](saved)
-    if failure and not finished and not isinstance(failure, BudgetExceeded):
+    if failure and not finished and not inputs.get('receipts') and not isinstance(failure, BudgetExceeded):
         raise failure
-    groups, result = _summary(finished, omitted, failed)
+    groups, result = _summary(inputs, finished, omitted, failed)
     if _unresolved(failure):
         result['pending_request'] = True
     if isinstance(failure, ChapterModelChanged):
