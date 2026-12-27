@@ -240,7 +240,8 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
     <div className="generation-check-settings">
       {selecting ? <p>{uiText("逐份验收")}</p> : tab === 'history' ? <p>{report && <span>{uiText("验收目标")} · {report.basis.target_card_id}</span>}</p>
         : state.targets.length > 1 ? <label>{uiText(contentTarget ? "验收目标" : "生成目标")}
-        <Select aria-label={uiText(contentTarget ? "验收目标" : "生成目标")} value={state.targetId} disabled={running}
+        <Select aria-label={uiText(contentTarget ? "验收目标" : "生成目标")} value={state.targetId || undefined}
+          placeholder={uiText('请选择本次验收目标')} disabled={running}
           onChange={id => {
             if (tab === 'pre' && !state.generationTargets.includes(id)) setTab('post')
             state.setTargetId(id)
@@ -270,10 +271,15 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
               <AcceptanceRequirementsEditor inspect={state.reportTarget} sessionOpen={visible} candidates={candidates} footer={tab === 'requirements' && visible ? footer : null}
                 onUndoDesign={state.onUndoDesign} card={card} document={state.document} disabled={disabled} onChange={onChange} />
             </section> },
-          ...contentTarget && !state.generationTargets.length ? [] : [{ key: 'pre', label: uiText("生成前检查"), forceRender: true, children: multi.pre ? <BatchCheck stage="pre" onClose={() => toggle('pre', false)} /> : pre }],
+          ...state.targets.length && !state.generationTargets.length ? [] : [{ key: 'pre', label: uiText("生成前检查"), forceRender: true, children: multi.pre ? <BatchCheck stage="pre" onClose={() => toggle('pre', false)} /> : pre }],
           ...multi.post ? [{ key: 'post', label: uiText("产物验收"), forceRender: true, children:
             <BatchCheck stage="post" onClose={() => toggle('post', false)} /> }]
           : state.joint ? [{ key: 'post', label: uiText("产物验收"), children: <JointCheckPanel onBack={() => state.setJoint(false)} /> }]
+          : !state.targetId && state.targets.length ? [{ key: 'post', label: uiText("产物验收"), children:
+            <section className="canvas-editor-tab-page generation-check-page">
+              <QualityChoices modalities={[]} running={running} onJoint={() => state.setJoint(true)}
+                chooseMode={quality => state.updateSelection({ quality })} />
+            </section> }]
           : contentTarget ? [{ key: 'post', label: uiText("产物验收"), children:
             <section className="canvas-editor-tab-page generation-check-page">
               <strong>{targetName} · {contentTarget.id}</strong>
@@ -287,7 +293,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
               {(state.preview?.observation_method === 'video_sequence' || state.preview?.observation_method === 'video_mixed')
                 && <p>{uiText("视频序列按采样画面核对可见过程，证据时间为模型估计。音轨和声画同步未核验。")}</p>}
               {items.map(item => <div className="generation-check-item" key={item.id}>
-                <span>{itemName(item)}</span>
+                <span>{state.postSelection.quality ? item.requirement : itemName(item)}</span>
                 {item.reason && <p>{item.reason}</p>}
                 <Button size="small" disabled={blocked || !!pending || item.availability !== 'ready'}
                   onClick={() => void run(item.id)}>{uiText("检查此项")}</Button>
