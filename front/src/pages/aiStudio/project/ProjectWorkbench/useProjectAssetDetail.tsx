@@ -34,7 +34,7 @@ export function useProjectAssetDetail(kind: keyof typeof assetAdapters, refresh:
       const { panel, top, id } = origin.current
       if (panel?.isConnected) panel.scrollTop = top
       const trigger = id ? panel?.querySelector<HTMLElement>(`[data-project-asset-id="${CSS.escape(id)}"]`) : null
-      const search = document.querySelector<HTMLElement>('[data-project-resource-search]')
+      const search = document.querySelector<HTMLInputElement>('[data-project-resource-search] input')
       const target = trigger ?? search
       target?.focus({ preventScroll: !!trigger })
       setReturning(false)
