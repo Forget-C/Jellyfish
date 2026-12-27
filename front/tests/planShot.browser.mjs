@@ -826,6 +826,14 @@ try {
     assert.equal(evidence.suggestion, '突出青年')
     const original = result.position_prompts.find(p => p.position_id === evidence.storyboard.writing.position.position.position_id)
     assert.equal(evidence.storyboard.writing.text, original.text)
+    const comparison = page.getByRole('group', { name: '正文全文核对' })
+    await comparison.waitFor({ timeout: 3000 })
+    const review = await comparison.innerText()
+    for (const label of ['智能编写', '适用设计', '当前选择', original.text, original.position_id]) assert.ok(review.includes(label), review)
+    await click('保留原稿')
+    assert.equal(await page.getByRole('button', { name: '采用编写候选' }).count(), 0)
+    assert.deepEqual(await send(detail), result)
+    await click('重新核对候选')
     await draft.fill('桌左青年，侧光')
     const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
     await click('采用编写候选')
@@ -834,7 +842,7 @@ try {
     assert.deepEqual(changed.position_prompts.at(-1), { ...original, text: '桌左青年，侧光' })
     assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
     assert.deepEqual((await send(controls)).media_calls, before.media_calls)
-    const second = page.getByLabel('视频提示词正文').nth(1).locator('..')
+    const second = page.getByLabel('视频提示词正文').nth(1).locator('xpath=ancestor::div[1]')
     await second.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
     await second.getByLabel('本次编写建议').fill('突出转身')
     await second.getByRole('button', { name: '授权智能编写' }).click()
@@ -847,7 +855,34 @@ try {
     assert.ok(JSON.stringify(videoScope).includes('谁在那儿'))
     assert.doesNotMatch(JSON.stringify(videoScope), /每声之间停一秒|翻窗背影|突出青年/)
     assert.deepEqual(await send(detail), changed)
-    console.log(id, plan.id, original.position_id, changed.revision, '智能编写')
+    const firstVideo = page.getByLabel('视频提示词正文').first().locator('xpath=ancestor::div[1]')
+    await firstVideo.getByRole('button', { name: '按设计重新编写' }).click({ timeout: 3000 })
+    const rule = await page.getByLabel('视频提示词正文').first().inputValue()
+    assert.doesNotMatch(rule, /柔光/)
+    const manual = '细看青年侧脸'
+    await page.getByLabel('图片提示词正文').fill(manual)
+    const secondText = '向走廊转身'
+    const active = page.getByRole('button', { name: '采用编写候选' }).locator('xpath=ancestor::fieldset[1]')
+    await active.getByLabel('智能编写候选').fill(secondText)
+    const pick = scope => scope.getByRole('checkbox', { name: '选择整份采用' }).check({ timeout: 3000 })
+    for (const [scope, reason, text] of [[firstVideo, '按设计重新编写', rule], [imagePrompt, '手动编辑', manual]]) {
+      const updated = await scope.getByRole('group', { name: '正文全文核对' }).innerText()
+      assert.ok(updated.includes(reason) && updated.includes(text), updated)
+    }
+    await pick(firstVideo)
+    await pick(imagePrompt)
+    await pick(active)
+    assert.deepEqual(await send(detail), changed)
+    await click('确认采用所选 3 份')
+    await page.getByText('已采用 3 份', { exact: true }).waitFor({ timeout: 5000 })
+    const reread = await storyboardRequests(other, controls).send(detail)
+    assert.equal(reread.revision, changed.revision + 3)
+    for (const prompt of changed.position_prompts) {
+      const text = prompt.position_id === original.position_id ? manual :
+        prompt.basis.position.start_seconds === 0 ? rule : secondText
+      assert.deepEqual(reread.position_prompts.find(row => row.position_id === prompt.position_id), { ...prompt, text })
+    }
+    console.log(id, plan.id, original.position_id, changed.revision, reread.revision, '智能编写与混合采用')
   }
   if (follow) {
     await click('核对原件')
