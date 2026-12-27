@@ -6,6 +6,7 @@ import os
 from sqlalchemy import select, text
 
 from app.models import Character, CharacterImage, CharacterLook
+from app.models.task import Task, TaskInput
 from app.scripts.character_originals import verify
 
 
@@ -37,8 +38,28 @@ async def retained_digest(connection, member):
     return digest(rows)
 
 
+async def _retained_uses(connection, report, member):
+    """只接受已独立登记的项目。仅放行本项目已取消的候选输入，不放宽旧目标或其他任务。"""
+    file_id = member["file_id"]
+    record = report["files"][file_id]
+    projects = record["project_ids"]
+    if projects != record["ordinary_project_ids"] or report["project_id"] not in projects:
+        raise ValueError
+    history = []
+    query = select(Task.id, Task.target_type, Task.status, Task.tenant_id).where(
+        Task.project_id == report["project_id"]).order_by(Task.id)
+    for row in await connection.execute(query):
+        if (row.tenant_id != report["tenant_id"] or row.target_type != "appearance_candidate"
+                or row.status != "cancelled"):
+            raise ValueError
+        if await connection.scalar(select(TaskInput.task_id).where(
+                TaskInput.task_id == row.id, TaskInput.file_id == file_id).limit(1)):
+            history.append({"task_id": row.id, "role": "input", "state": "history"})
+    return {"project_ids": projects, "task_locations": history}
+
+
 async def recovery_plan(connection, args, report, request):
-    """只演练具备独立固定参考的单个非主图。最新清单与事前清单必须一致。"""
+    """只处理原件及项目归属已核实的单个非主图。最新清单与事前清单必须一致。"""
     if report != request["inventory"]:
         raise ValueError
     target = await scope(connection, args)
@@ -47,7 +68,7 @@ async def recovery_plan(connection, args, report, request):
     verify(report, request, args.api_port)
     member = next((row for row in report["members"] if row["member_id"] == args.member_id), None)
     if (not member or member["decision"] != "candidate" or member["is_primary"]
-            or not member["fixed_references"] or "error" in member["original"]):
+            or "error" in member["original"]):
         raise ValueError
     table = CharacterImage.__table__
     statement = select(table).where(table.c.id == args.member_id, table.c.character_id == member["character_id"],
@@ -64,6 +85,7 @@ async def recovery_plan(connection, args, report, request):
         "inventory_sha256": digest(report),
         "retained_sha256": await retained_digest(connection, member),
     }
+    plan["keep"].update(await _retained_uses(connection, report, member))
     plan["digest"] = digest(plan)
     return plan, row
 

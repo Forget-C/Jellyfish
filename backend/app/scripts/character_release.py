@@ -1,4 +1,4 @@
-"""只提交合成项目首个独立工装参考样本。数据库权限和执行批准由维护方单独提供。"""
+"""只提交合成项目核实过原件、归属和使用的单个非主图。数据库权限和执行批准由维护方单独提供。"""
 import json
 import os
 from datetime import datetime
@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 from sqlalchemy import select
 
-from app.models import Chapter, CharacterImage, Task
+from app.models import Chapter, CharacterImage
 from app.models.generation_canvas import GenerationCanvas
 from app.scripts.character_recovery import digest
 
@@ -24,19 +24,22 @@ def _check_access(plan, operator):
     except httpx.HTTPError as error:
         raise ValueError from error
     if (user["user_id"] != operator or user["tenant_id"] != scope["tenant_id"]
-            or detail["id"] != keep["file_id"] or list(detail["projects"]) != [project]
-            or detail["removal_project_ids"] != [project]):
+            or detail["id"] != keep["file_id"] or sorted(detail["projects"]) != keep["project_ids"]
+            or project not in detail["removal_project_ids"]):
         raise ValueError
-    if (detail["usage_count"] != 2
-            or detail["task_locations"] or len(detail["asset_locations"]) != 2):
-        raise ValueError
-    ref, = keep["fixed_references"]
     locations = detail["asset_locations"]
-    if (not ref["look_id"] or not any(item["look_id"] == ref["look_id"]
-                                      and item["source_image_id"] is None for item in locations)
-            or not any(item["asset_id"] == plan["remove"]["character_id"]
-                       and item["image_id"] == plan["remove"]["member_id"] for item in locations)):
+    expected = 1 + len(keep["fixed_references"])
+    if (detail["usage_count"] != expected or len(locations) != expected
+            or sorted(detail["task_locations"], key=lambda task: task["task_id"]) != keep["task_locations"]):
         raise ValueError
+    if not any(item["asset_id"] == plan["remove"]["character_id"]
+               and item["image_id"] == plan["remove"]["member_id"] for item in locations):
+        raise ValueError
+    if keep["fixed_references"]:
+        ref, = keep["fixed_references"]
+        if not ref["look_id"] or not any(item["look_id"] == ref["look_id"]
+                                         and item["source_image_id"] is None for item in locations):
+            raise ValueError
 
 
 def _backup(plan, row):
@@ -71,7 +74,7 @@ async def release(connection, plan, row, request):
             or os.environ["JELLYFISH_RELEASE_APPROVAL"] != f"release:{operator}:{plan['digest']}"):
         raise ValueError
     project = plan["scope"]["project_id"]
-    for model in (Chapter, GenerationCanvas, Task):
+    for model in (Chapter, GenerationCanvas):
         if await connection.scalar(select(model.id).where(model.project_id == project).limit(1)) is not None:
             raise ValueError
     _check_access(plan, operator)

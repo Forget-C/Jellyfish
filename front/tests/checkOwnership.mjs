@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { reviewedPhotos } from './actorPhotoReview.mjs'
 
-export async function checkOwnership({ send, page, studio, api, inventory, project_id, side, original, legacy, other }) {
+export async function checkOwnership({ send, page, studio, api, inventory, project_id, side, original, legacy, other, lastUse }) {
   const actors = studio + '/entities/actor'
   const files = studio + '/files/'
   const actor = await send(actors, { id: crypto.randomUUID(), project_id, name: '江涛' })
@@ -56,6 +56,16 @@ export async function checkOwnership({ send, page, studio, api, inventory, proje
   await login('reader', [project_id])
   await check(copy, {}, 1)
   await check(third, { [other]: '乙' }, 1)
+  if (lastUse) {
+    await login('admin', [])
+    const { checkLastUse } = await import('./checkLastUse.mjs')
+    await checkLastUse({ ...lastUse, project_id, send, api, studio, page, inventory, side, original, legacy })
+    await login('reader', [project_id])
+    await check(copy, {}, 1)
+    await check(third, { [other]: '乙' }, 1)
+    assert.deepEqual(await send(files + side.file_id), shared)
+    assert.deepEqual((await page.request.get(files + side.file_id + '/download')).status(), 200)
+  }
   await remove(path)
   await login('reader', [project_id])
   await check(third, { [other]: '乙' }, 1)
