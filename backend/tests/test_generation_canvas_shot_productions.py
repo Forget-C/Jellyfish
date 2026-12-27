@@ -121,3 +121,38 @@ async def test_attempt_requires_matching_position_in_same_shot(runtime, position
     response = await save(runtime, document, 1, 'invalid-position')
     assert response.status_code == 422
     assert (await runtime.client.get(runtime.url)).json()['data']['revision'] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent', 'mysql-first-run'], indirect=True)
+async def test_admission_keeps_original_shot_and_position_after_card_transfer(runtime):
+    from tests.test_generation_canvas_images import image_card, accept
+
+    await image_card(runtime, 1)
+    document = runtime.document
+    first, second = [
+        {'id': key, 'type': 'direction.shot', 'shot_id': 'shot-' + key,
+         'production_positions': [{'position_id': key + '-start', 'purpose': 'start_frame'}],
+         'productions': []}
+        for key in ('one', 'two')
+    ]
+    first['productions'].append({'model_card_id': 'image', 'role': 'start_frame', 'position_id': 'one-start'})
+    document['cards'].extend([first, second])
+    response = await save(runtime, document, 2, 'assign')
+    assert response.is_success, response.text
+    accepted, preview = await accept(runtime)
+    first['productions'].clear()
+    second['productions'].append({'model_card_id': 'image', 'role': 'start_frame', 'position_id': 'two-start'})
+    response = await save(runtime, document, 3, 'transfer')
+    assert response.is_success, response.text
+
+    command = {'request_id': 'run', 'preview_token': preview['preview_token']}
+    receipt = (await runtime.client.post(runtime.url + '/run-receipt', json=command)).json()['data']
+    assert accepted == receipt
+    assert receipt['card_id'] == 'image'
+    assert receipt['production'] == {
+        'shot_card_id': 'one', 'shot_id': 'shot-one', 'role': 'start_frame',
+        'position_id': 'one-start', 'purpose': 'start_frame'}
+    history = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs']
+    assert len(history) == 1 and history[0]['id'] == receipt['run_id']
+    assert history[0]['production'] == receipt['production']
