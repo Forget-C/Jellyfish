@@ -88,6 +88,7 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
     original_send = httpx.AsyncClient.send
     filter_args = {} if clarify else {'card_type': 'model.video', 'card_ids': ['s06', 's05']}
     read_pages = []
+    replayed_pages = []
 
     async def respond(client, request, **kwargs):
         if request.url.host != 'example.test':
@@ -100,7 +101,10 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
         elif clarify and 'scope-question' not in receipts:
             action = ('scope-question', 'ask_canvas_question', {'question': '其他模型卡包括图片模型卡吗？',
                 'candidates': [{'card_id': 's06', 'summary': '转身'}]})
+        elif clarify and messages[-1].get('tool_call_id') == 'scope-question':
+            action = ('scope-read', 'read_canvas', filter_args)
         elif clarify and 'chosen-read' not in receipts:
+            replayed_pages.append(receipts['scope-read'])
             assert 's06' in receipts['scope-question']
             action = ('chosen-read', 'read_canvas', {'card_ids': ['s06']})
         elif 'scope-preview' not in receipts:
@@ -147,6 +151,7 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
         })
         assert answer.status_code == 202, answer.text
         event = await wait_for_chat_event(canvas_client, session, 'range', 'turn.completed', after=answer.json()['data']['cursor'])
+        assert len(replayed_pages) == 1 and '调用编号' in replayed_pages[0]
         exchange = event['detail']
     else:
         assert read_ids == set(targets)
@@ -1683,3 +1688,72 @@ async def test_specialist_batches_validate_before_dispatch(canvas_client, monkey
         assert completed['detail'] == detail
         assert '建议专项a' in str(main[-2][-1])
     assert len(children) == len(expected) and len(main) == len(batches) + 1
+
+
+@pytest.mark.asyncio
+async def test_tool_replay_after_question_binds_call_to_original_input(canvas_client, monkeypatch):
+    async with canvas_client.canvas_sessions.begin() as db:
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.api_key = 'local-test-key'
+        model = await db.get(Model, 'canvas-text')
+        model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
+        db.add(ModelSettings(id=1, default_text_model_id=model.id))
+    canvas = (await canvas_client.post('/canvases', json={'name': '重放'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    draft = {**canvas['document'], 'cards': [{'id': key, 'type': 'model.video'} for key in ('one', 'two')]}
+    original = httpx.AsyncClient.send
+    received = []
+    arrived = [asyncio.Event(), asyncio.Event()]
+    release = [asyncio.Event(), asyncio.Event()]
+    read = ('lookup', 'read_canvas', {'card_ids': ['one']})
+    calls = [read, ('ask', 'ask_canvas_question', {'question': '需要再查吗？', 'options': ['继续']}),
+             read, ('lookup', 'read_canvas', {'card_ids': ['two']}),
+             ('new', 'read_canvas', {'card_ids': ['two']})]
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        received.append(json.loads(request.content)['messages'])
+        if len(received) <= 2:
+            index = len(received) - 1
+            arrived[index].set()
+            await asyncio.wait_for(release[index].wait(), 6)
+        message = {'role': 'assistant', 'content': '核对完毕'}
+        if len(received) <= len(calls):
+            key, name, args = calls[len(received) - 1]
+            message = {'role': 'assistant', 'tool_calls': [{'id': key, 'type': 'function',
+                'function': {'name': name, 'arguments': json.dumps(args)}}]}
+        return httpx.Response(200, request=request, json={'id': 'lookup', 'object': 'chat.completion', 'created': 1,
+            'model': 'canvas-text', 'choices': [{'index': 0, 'message': message,
+                'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop'}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    session = canvas_chat_url(url)
+    command = {'request_id': 'lookup', 'text': '核对两张卡',
+               'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'canvas'}}
+    accepted = await canvas_client.post(session + '/turns', json=command)
+    assert accepted.status_code == 202
+    for index, ready in enumerate(arrived):
+        await asyncio.wait_for(ready.wait(), 6)
+        try:
+            replay = await canvas_client.post(session + '/turns', json=command)
+            assert replay.status_code == 202 and replay.json() == accepted.json()
+            events = await read_canvas_events(canvas_client, url)
+            completed = [event['payload']['tool_call_id'] for event in events if event['type'] == 'tool.completed']
+            assert completed == (['lookup'] if index else [])
+        finally:
+            release[index].set()
+    asked = await wait_for_chat_event(canvas_client, session, 'lookup', 'question.asked')
+    answer = await canvas_client.post(session + '/turns/lookup/answer', json={
+        'question_id': asked['detail']['question']['id'], 'answer': '继续'})
+    assert answer.status_code == 202
+    await wait_for_chat_event(canvas_client, session, 'lookup', 'turn.completed', after=answer.json()['data']['cursor'])
+    assert len(received) == 6
+    assert received[1][-1]['content'] == received[3][-1]['content']
+    assert '调用编号' in received[4][-1]['content']
+    assert [card['id'] for card in json.loads(received[5][-1]['content'])['cards']] == ['two']
+    [turn] = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns']
+    assert turn['context']['observed_card_ids'] == ['one', 'two']
+    events = await read_canvas_events(canvas_client, url)
+    assert [event['payload']['tool_call_id'] for event in events if event['type'] == 'tool.completed'] == [
+        'lookup', 'ask', 'new']
