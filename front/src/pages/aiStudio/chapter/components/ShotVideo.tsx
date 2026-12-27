@@ -17,6 +17,45 @@ function options(cap: CanvasModelCapability, mode: VideoPosition['mode']) {
     resolution: Object.keys(rule?.duration_by_resolution ?? {})[0] ?? cap.video_default_outputs?.[mode]?.resolution ?? null }
 }
 
+// 固定已选的接点和模式，在声明范围内先找准确时长，否则只增加必要余量。
+function matchSeconds(row: VideoPosition, cap: CanvasModelCapability) {
+  const { duration, min, max, needsResolution } = videoOutputChoices(row, cap, row.mode)
+  if (needsResolution || (!duration && (min === undefined || max === undefined)) || row.end_seconds <= row.start_seconds) return null
+  const low = Math.max(1, min ?? 1, Math.ceil(row.end_seconds - row.start_seconds))
+  const high = Math.min(600, max ?? 600)
+  const seconds = Array.isArray(duration) ? Math.min(...duration.filter(n => n >= low)) : low
+  return seconds <= high ? { ...row, seconds } : null
+}
+
+function DurationReview({ rows, expected }: { rows: VideoPosition[]; expected: number }) {
+  const t = useUiText()
+  if (!rows.length) return null
+  const generated = rows.reduce((sum, row) => sum + row.seconds, 0)
+  const used = rows[rows.length - 1].end_seconds
+  const margin = Number((generated - used).toFixed(6))
+  // 规划只允许相邻使用区间共用端点，不把额外生成的尾部算作剪辑重叠。
+  if (rows.some((row, i) => row.start_seconds !== (rows[i - 1]?.end_seconds ?? 0)
+    || row.end_seconds <= row.start_seconds || row.end_seconds > row.start_seconds + row.seconds)) {
+    return <p role="alert">{t('请核对使用范围，生成时长须覆盖每段表演')}</p>
+  }
+  return <p>
+    {t('预计播放')} {expected} {t('秒')} · {t('计划使用')} {used} {t('秒')}
+    {' · '}{t('计划生成')} {generated} {t('秒')} · {t('制作余量')} {margin} {t('秒')}
+    {' · '}{t('使用范围重叠 0 秒')} · {t('素材实际时长未知')} · {t('费用未知')}
+    {margin > 0 && <strong style={{ display: 'block' }}>
+      {t('余量仅保持使用终点状态，不增加动作或提前演下一段。请核对额外费用、后期裁剪与节奏影响，尚未执行裁剪。')}
+    </strong>}
+  </p>
+}
+
+function SegmentDuration({ row }: { row: VideoPosition }) {
+  const t = useUiText()
+  const used = row.end_seconds - row.start_seconds
+  if (used <= 0 || row.seconds < used) return null
+  return <span>{t('使用')} {Number(used.toFixed(6))} {t('秒')} · {t('生成')} {row.seconds} {t('秒')}
+    {' · '}{t('余量')} {Number((row.seconds - used).toFixed(6))} {t('秒')}</span>
+}
+
 // 回执按字段严格核对，提前补齐服务端片段默认值并去掉首尾空白。
 function forSave(row: VideoPosition): VideoPosition {
   const s = row.segment
@@ -41,6 +80,7 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
   const detail = model ? details.get(model) : undefined
   const cap = detail?.option?.capability
   const modes = VIDEO_MODES.filter(([key]) => cap?.video_modes?.[key]?.supported)
+  const matched = cap ? rows.flatMap(row => matchSeconds(row, cap) ?? []) : []
   const open = async (id: string) => {
     toggle(true)
     setRows([])
@@ -53,9 +93,10 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
         position: { position_id: crypto.randomUUID(), purpose: 'video', start: '', end: '', handoff: '', intent: shot.intent } }])
   }
   return <>
-    {saved.map(row => <p key={row.position.position_id}>
+    <DurationReview rows={active ? rows : saved} expected={shot.duration} />
+    {!active && saved.map(row => <p key={row.position.position_id}>
       {t(row.position.purpose === 'video' ? '整镜视频' : '制作片段')} · {row.start_seconds}–{row.end_seconds} {t('秒')}
-      {' · '}{row.seconds} {t('秒')} · {row.ratio} · {row.resolution ?? t('分辨率未知')} · {t('费用未知')}
+      {' · '}<SegmentDuration row={row} /> · {row.ratio} · {row.resolution ?? t('分辨率未知')} · {t('费用未知')}
       {' · '}{row.model_id} · {t(VIDEO_MODES.find(([mode]) => mode === row.mode)?.[1] ?? '')}
       {' · '}{typeof row.audio !== 'boolean' ? t('声音未指定') : t(row.audio ? '有声' : '静音')}
       {row.segment && <span style={{ display: 'block', overflowWrap: 'anywhere' }}>
@@ -95,12 +136,16 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
               onChange={e => setRows(rows.map((part, n) => n === i ? { ...part, start_seconds: Number(e.target.value) }
                 : n === i - 1 ? { ...part, end_seconds: Number(e.target.value) } : part))} /></label>}
           </Space>
+          <p><SegmentDuration row={row} /></p>
           <SegmentEditor rows={rows} index={i} busy={busy} change={parts =>
             setRows(parts.map(part => part.segment ? part : { ...part, segment: {} }))} />
           {choices.secondsIssue && <p role="alert">{t(choices.secondsIssue)}</p>}
         </div>
       })}
       <Space wrap>
+        {!!rows.length && (matched.length === rows.length
+          ? <Button disabled={busy} onClick={() => setRows(matched)}>{t('按使用范围匹配生成时长')}</Button>
+          : <span>{t('当前时长无法匹配，请核对接点、分段或模型')}</span>)}
         <Button disabled={busy || !rows.length} onClick={async () => { if (await save({ plan_video: rows.map(forSave) })) toggle(false) }}>{t('保存视频安排')}</Button>
         <Button disabled={busy} onClick={() => toggle(false)}>{t('取消')}</Button>
       </Space>
