@@ -36,13 +36,28 @@ async def undelivered_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[s
     return dict((await db.execute(select(rows.c.chapter_id, func.count()).group_by(rows.c.chapter_id))).all())
 
 
+def _storyboard_scene_count(plan):
+    """遗漏问题的相邻镜头仅供定位，按实际问题目标判断受阻场次。"""
+    if not plan.shots:
+        return 0
+    saved = detail(plan)
+    pending = {issue.target for issue in saved.shot_issues}
+    if "" in pending:
+        return 0
+    return sum(1 for scene in saved.structured_script.scenes
+               if scene.id in saved.shooting_order and scene.items and scene.id not in pending
+               and all(item.id not in pending for item in scene.items)
+               and all(person.id not in pending for person in scene.participants))
+
+
 async def summaries(db: AsyncSession, chapter: Chapter) -> list[PlanSummary]:
     """按实际采用稿比较，原文或保存时间变化不单独构成剧本差异。"""
     current = AdoptedScript.model_validate(chapter.structured_script) if chapter.structured_script else None
-    rows = await db.execute(select(ShootingPlan.id, ShootingPlan.name, ShootingPlan.revision, ShootingPlan.updated_at, ShootingPlan.structured_script)
+    rows = await db.scalars(select(ShootingPlan)
                             .where(ShootingPlan.chapter_id == chapter.id)
                             .order_by(ShootingPlan.updated_at.desc(), ShootingPlan.id))
     return [PlanSummary(id=row.id, updated_at=row.updated_at, name=row.name, revision=row.revision,
+                        storyboard_scene_count=_storyboard_scene_count(row),
                         scene_count=len(row.structured_script["scenes"]),
                         current_script=AdoptedScript.model_validate(row.structured_script) == current)
             for row in rows]

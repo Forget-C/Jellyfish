@@ -8,5 +8,9 @@ export type PlanSummary = {
     revision: number;
     updated_at: string;
     scene_count: number;
+    /**
+     * 正式分镜覆盖全部条目且规则核对通过的场次数
+     */
+    storyboard_scene_count?: number;
     current_script: boolean;
 };
