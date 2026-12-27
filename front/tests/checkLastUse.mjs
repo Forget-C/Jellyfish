@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 
-export async function checkLastUse({ samples, hashes, role, project_id, send, api, studio, page, inventory, side, original, legacy }) {
+export async function checkLastUse({ samples, hashes, role, project_id, send, api, studio, page, inventory, side, original, legacy, sharedLooks, source, other }) {
   const controls = api + '/test/runtime-controls'
   const tasks = api + '/api/v1/film/tasks'
   const files = studio + '/files/'
@@ -32,7 +32,7 @@ export async function checkLastUse({ samples, hashes, role, project_id, send, ap
     assert.equal(after.usage_status, status)
     assert.deepEqual(after.projects, before.projects)
     assert.deepEqual(after.task_locations, before.task_locations)
-    assert.deepEqual(after.asset_locations, before.asset_locations.filter(item => item.image_id !== member.id))
+    assert.deepEqual(after.asset_locations, before.asset_locations.filter(item => item.kind !== 'character' || item.image_id !== member.id))
     assert.deepEqual((await send(role + '/images')).items, images.items.filter(item => item.id !== member.id))
     assert.deepEqual(await send(tasks + '?project_id=' + project_id), receipts)
     assert.deepEqual(await list(), ids)
@@ -43,6 +43,11 @@ export async function checkLastUse({ samples, hashes, role, project_id, send, ap
     assert.ok([403, 404].includes((await page.request.get(file + '/download')).status()))
     await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
     process.stdout.write(JSON.stringify({ file: member.file_id, status, bytes: bytes.length }) + '\n')
+  }
+  if (sharedLooks) {
+    const { checkSharedLooks } = await import('./checkSharedLooks.mjs')
+    return checkSharedLooks({ send, page, studio, controls, project_id, other, role, side, source,
+      release: () => check({ member: side, bytes: original }, 'in_use') })
   }
   await check(samples[0], 'unused')
   await check({ member: side, bytes: original }, 'in_use')

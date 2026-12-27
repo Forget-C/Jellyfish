@@ -6,6 +6,7 @@ import os
 from sqlalchemy import select, text
 
 from app.models import Character, CharacterImage, CharacterLook
+from app.models.character_looks import BorrowedLookImage
 from app.models.task import Task, TaskInput
 from app.scripts.character_originals import verify
 
@@ -38,6 +39,27 @@ async def retained_digest(connection, member):
     return digest(rows)
 
 
+async def _shared_locations(connection, report, file_id):
+    """只计入项目内实际成员与借图。来源快照、独立副本不占用原件。"""
+    people = report["people"]
+    actors = {row["id"] for row in people["actors"] if row["project_id"] == report["project_id"]}
+    locations = [{"kind": "actor", "asset_id": photo["actor_id"], "image_id": photo["id"]}
+                 for photo in people["photos"] if photo["file_id"] == file_id and photo["actor_id"] in actors]
+    owners = {row["id"]: row["character_id"] for row in people["looks"]}
+    images = {row["id"]: row["look_id"] for row in people["images"] if row["file_id"] == file_id}
+    for image, look in images.items():
+        locations.append({"kind": "character", "asset_id": owners[look], "look_id": look,
+                          "look_image_id": image, "borrowed": False})
+    borrow = BorrowedLookImage
+    query = select(borrow.character_id, borrow.image_id).join(Character).where(
+        Character.project_id == report["project_id"], borrow.file_id == file_id
+    ).order_by(borrow.character_id, borrow.image_id)
+    for role, image in await connection.execute(query):
+        locations.append({"kind": "character", "asset_id": role, "look_id": images[image],
+                          "look_image_id": image, "borrowed": True})
+    return locations
+
+
 async def _retained_uses(connection, report, member):
     """只接受已独立登记的项目。仅放行本项目已取消的候选输入，不放宽旧目标或其他任务。"""
     file_id = member["file_id"]
@@ -55,7 +77,8 @@ async def _retained_uses(connection, report, member):
         if await connection.scalar(select(TaskInput.task_id).where(
                 TaskInput.task_id == row.id, TaskInput.file_id == file_id).limit(1)):
             history.append({"task_id": row.id, "role": "input", "state": "history"})
-    return {"project_ids": projects, "task_locations": history}
+    return {"project_ids": projects, "task_locations": history,
+            "shared_locations": await _shared_locations(connection, report, file_id)}
 
 
 async def recovery_plan(connection, args, report, request):
