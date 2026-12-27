@@ -173,3 +173,15 @@ async def test_direct_position(tmp_path):
         assert split.status_code == 200, split.text[:250]
         assert (await client.get(path)).json()["data"]["video_positions"] == parts
         assert (await client.put(path, json=change)).json()["data"] == split.json()["data"]
+
+        for part, count in zip(parts, (2, 1)):
+            part["segment"] = dict(action="敲门", count=count, dialogue="谁", pause="半拍",
+                                   sound="敲击起至余响", sources=["dawn"])
+        parts[0]["position"].update(end="右手举起，第二声落", handoff="保持机位")
+        parts[1]["position"].update(start="右手举起，第二声落")
+        manual = dict(save, revision=4, plan_video=parts)
+        response = await client.put(path, json=manual)
+        assert response.status_code == 200, response.text[:300]
+        reopened = (await client.get(path)).json()["data"]
+        assert reopened["video_positions"] == parts
+        assert len(reopened["shots"]) == 1

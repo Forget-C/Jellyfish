@@ -336,11 +336,22 @@ class PlanVideoSelection(BaseModel, extra="forbid", str_strip_whitespace=True):
     model_id: str | None = Field(min_length=1, description="模型编号，null 明确仅做设计")
 
 
+class SegmentNotes(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """在镜内使用范围记录声画和实际发生次数。来源只追溯拆合，不绑定素材。"""
+    action: str = ""
+    count: int | None = Field(None, strict=True, ge=0)
+    dialogue: str = ""
+    pause: str = ""
+    sound: str = ""
+    sources: list[str] = Field(default_factory=list)
+
+
 class VideoPosition(BaseModel, extra="forbid", allow_inf_nan=False, str_strip_whitespace=True):
     """主拍法沿用镜头 UUID。起止为镜内秒，生成时长可包含余量。"""
     shot_id: UUID
     approach_id: UUID
     position: ShotProductionPosition
+    segment: SegmentNotes | None = Field(None, exclude_if=lambda value: value is None)
     start_seconds: float = Field(ge=0, strict=True)
     end_seconds: float = Field(gt=0, strict=True)
     model_id: str = Field(min_length=1)
