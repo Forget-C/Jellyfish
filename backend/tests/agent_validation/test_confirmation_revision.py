@@ -42,6 +42,9 @@ def test_revision_from_original_card(conflict):
                        action='opinion', opinion=opinion)
         data(client.post(path, json=dict(command, feedback_id=str(uuid4()), opinion='整场重做')))
         assert read()[0] == status and read()[1]['pending_question'] == card
+        # 同意修改或受理关联任务后关闭连接，不消费包含任务号和游标的响应体。
+        with client.stream('POST', path, json=command) as response:
+            assert response.is_success and not response.is_stream_consumed
         receipt = data(client.post(path, json=command))
         assert receipt['turn_id'] == task
         queued, answered = read()

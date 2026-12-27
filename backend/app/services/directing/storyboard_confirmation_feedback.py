@@ -16,8 +16,8 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.core.integrations.langchain_chat import build_langchain_chat
 from app.models.llm import ModelCategoryKey
 from app.services.chat.lab_access import chat_parameters
-from app.services.directing.storyboard_failure_execution import reserve_failure_feedback
-from app.services.directing.storyboard_pending_execution import reserve_pending_feedback
+from app.services.directing.storyboard_failure_execution import failure_basis, reserve_failure_feedback
+from app.services.directing.storyboard_pending_execution import pending_basis, reserve_pending_feedback
 from app.services.directing.storyboard_replan import StoryboardChangeProposal
 from app.services.llm.task_execution import resolve_task_model_execution, runtime_text_parameters
 
@@ -44,11 +44,29 @@ async def verify_feedback_model(db, model_basis):
         raise HTTPException(409, '原模型接入已变化，请重新核对') from error
 
 
-async def interpret_storyboard_feedback(db, model_basis, evidence, text, authorize, submitted, *, output):
+def received_feedback(task, submitted, card, *, failed):
+    """会话写入中断时，仅恢复同一提交已可靠收到的解释，后续仍按原流程核对。"""
+    progress = task.execution_progress or {}
+    group = 'failure_feedback' if failed else 'confirmation_feedback'
+    state = progress.get(group, {}).get(submitted['feedback_id'])
+    if state is None:
+        return None
+    basis = failure_basis(task, submitted, card) if failed else pending_basis(
+        progress.get('storyboard_basis'), submitted, card)
+    requests = list(state.get('requests', {}).values())
+    if len(requests) != 1 or requests[0]['basis'] != basis:
+        raise HTTPException(409, '该提交已用于其他卡片意见，请重新核对')
+    if 'response' not in state:
+        raise HTTPException(409, '该意见正在处理或回执待核实，请刷新查看，未重复提交')
+    return state['response']
+
+
+async def interpret_storyboard_feedback(db, model_basis, evidence, text, authorize, submitted, *, output, received=None):
     """Use only authoritative card evidence to distinguish a question from an edit."""
     pending = None
     default = StoryboardFeedback(intent='clarify', reply='请说明你想了解哪些细节，或希望这张卡内的方案怎么修改。')
-    try:
+
+    async def request():
         basis = ModelExecutionBasis.model_validate(model_basis)
         config = await verify_feedback_model(db, model_basis)
         params = runtime_text_parameters(basis.model_params, config)
@@ -92,7 +110,12 @@ async def interpret_storyboard_feedback(db, model_basis, evidence, text, authori
         async with asyncio.timeout(20):
             result = await model.ainvoke([SystemMessage(content=prompt), HumanMessage(content=json.dumps(
                 {'card': evidence, 'input': text}, ensure_ascii=False))])
-        raw = result.content if isinstance(result.content, str) else ''
+        return result.content if isinstance(result.content, str) else ''
+
+    try:
+        raw = received
+        if raw is None:
+            raw = await request()
         if raw.lstrip().startswith('```') and '\n' in raw:
             raw = raw.split('\n', 1)[1].rsplit('```', 1)[0]
         parsed = StoryboardFeedback.model_validate_json(raw)

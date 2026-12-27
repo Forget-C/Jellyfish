@@ -1,3 +1,5 @@
+import { StoryboardTaskDialogue } from './StoryboardTaskDialogue'
+import type { TaskListItemRead } from '../../../services/generated'
 import { LookRegeneration } from '../assets/components/LookRegeneration'
 import { LookTaskDetails } from '../assets/components/LookTaskDetails'
 import { PortraitDelivery } from '../assets/components/PortraitDelivery'
@@ -121,7 +123,8 @@ function UsageReceipt({ usage }: { usage: TaskUsage }) {
 }
 
 /** 查看任务的历史结果，按受理时冻结的声明读取用户可见字段。 */
-export function TaskResultDialog({ taskId, open = true, onClose, simplification }: {
+export function TaskResultDialog({ taskId, open = true, onClose, simplification, task }: {
+  task?: TaskListItemRead
   taskId: string
   open?: boolean
   onClose: () => void
@@ -159,6 +162,10 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
         {result.decision_user_id ? <Descriptions.Item label={uiText('决定人')}>{result.decision_user_id}</Descriptions.Item> : null}
         {result.operation_source ? <Descriptions.Item label={uiText('执行来源')}>{uiText(sourceLabels[result.operation_source] ?? result.operation_source)}</Descriptions.Item> : null}
       </Descriptions> : null}
+      {task?.task_id === result.task_id && task.task_kind === 'directing_storyboard' && task.source?.kind === 'sequence' &&
+        task.source.project_id && task.source.chapter_id &&
+        <StoryboardTaskDialogue taskId={taskId} projectId={task.source.project_id}
+          chapterId={task.source.chapter_id} sequenceId={task.source.id} stage={task.stage} workbench={false} />}
       {result.look_basis && <ImageCancellation result={result} />}
       {result.look_basis && <LookTaskDetails basis={result.look_basis} />}
       {result.look_basis && result.status === 'succeeded' && <LookRegeneration key={result.task_id} taskId={result.task_id} basis={result.look_basis} />}

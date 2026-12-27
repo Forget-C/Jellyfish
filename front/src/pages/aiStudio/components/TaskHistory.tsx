@@ -140,6 +140,6 @@ export function TaskHistory({ open, onClose }: { open: boolean; onClose: () => v
         </Space>
       </div>
     </Modal>
-    {open && resultTaskId ? <TaskResultDialog key={resultTaskId} taskId={resultTaskId} onClose={() => setResultTaskId(undefined)} /> : null}
+    {open && resultTaskId ? <TaskResultDialog key={resultTaskId} taskId={resultTaskId} task={byId.get(resultTaskId)} onClose={() => setResultTaskId(undefined)} /> : null}
   </>)
 }

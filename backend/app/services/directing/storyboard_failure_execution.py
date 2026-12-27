@@ -21,6 +21,13 @@ async def _save(db, task, key, state):
     await db.commit()
 
 
+def failure_basis(task, submitted, card):
+    """重连时沿用原任务、意见和所见卡片的请求依据。"""
+    identity = [task.tenant_id, task.initiator_user_id, task.project_id, task.target_id, task.id,
+                submitted, card, task.input_snapshot['model_execution_basis']]
+    return sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
 async def reserve_failure_feedback(db, task, submitted, card, basis, profile, body):
     """在原卡锁内核准最终报文。提交在途或已收未处理时均不允许重新发送。"""
     key = submitted['feedback_id']
@@ -31,9 +38,7 @@ async def reserve_failure_feedback(db, task, submitted, card, basis, profile, bo
     if (has_extra_context(body) or len(inputs) != 1 or body.get('n', 1) != 1
             or task.input_snapshot['model_execution_basis'] != basis.model_dump(mode='json')):
         raise HTTPException(409, '解释请求超出原卡范围')
-    identity = [task.tenant_id, task.initiator_user_id, task.project_id, task.target_id, task_id,
-                submitted, card, task.input_snapshot['model_execution_basis']]
-    digest = sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    digest = failure_basis(task, submitted, card)
     scope = frozenset({submitted['question_id']})
     operation = f'failure_feedback:{task_id}:{key}'
     context = ExecutionContext(db.access.principal, 'request', key, operation, 'failure_feedback', scope, digest, scope)
