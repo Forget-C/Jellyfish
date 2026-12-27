@@ -16,6 +16,12 @@ from .source_evidence import delivery_plan
 from .source_reviews import planned_requests, review_key
 
 
+def interactive_storyboard(task):
+    """工作台交互分镜按指定画布和修订受理。"""
+    return (task.kind == 'directing_storyboard' and task.target_type == 'directing_sequence'
+            and task.input_snapshot.get('storyboard_request', {}).get('interactive', False))
+
+
 def workbench_extraction(task):
     """独立工作台对象提取使用场次依据，章节提取另有草稿及批次归属。"""
     return task.kind == "directing_object_extract" and task.target_type == "directing_sequence"
@@ -95,6 +101,10 @@ def _basis(task):
              snapshot.get("first_basis_version"), snapshot.get("partial_basis_version")]
     if task.kind == "directing_divide":
         facts.extend([task.target_type, snapshot.get("division_limits"), snapshot.get("task_public_metadata")])
+    if interactive_storyboard(task):
+        facts.extend([task.kind, task.target_type, snapshot.get("storyboard_limits"), snapshot.get("chapter_id"),
+                      snapshot.get("canvas_id"), snapshot.get("interactive_initial_revision"), snapshot.get("run_args"),
+                      snapshot.get("storyboard_request"), snapshot.get("review_basis")])
     if workbench_extraction(task):
         facts.extend([task.kind, task.target_type, snapshot.get("extraction_limits"), snapshot.get("chapter_id")])
     elif object_entry(task):
@@ -114,32 +124,43 @@ def _basis(task):
     return sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
 
 
+def _preparation_key(task):
+    if interactive_storyboard(task):
+        return "storyboard"
+    if object_entry(task):
+        return "objects"
+    return "notes" if note_entry(task) else "division"
+
+
 def freeze_preparation(task, principal, prior):
     """同稿重试沿用原操作。划分使用独立依据，不能取得原文分析策略或创建其待核索引。"""
     task.tenant_id = principal.membership.tenant_id
     root = task.input_snapshot.get("operation_root") if object_entry(task) else None
     task.input_snapshot["operation_root"] = root or prior.get("operation_root", task.id)
-    key = "objects" if object_entry(task) else "notes" if note_entry(task) else "division"
+    key = _preparation_key(task)
     task.execution_progress = {"format_version": 1, key: {}, key + "_basis": _basis(task)}
 
 
 def preparation_admission(task, principal, budget):
-    """核实划分或拍摄说明的冻结稿件和领取身份，只有草稿划分需要补查工具。"""
+    """核实冻结稿件和领取身份，草稿划分及工作台交互分镜需要工具。"""
     state = task.execution_progress or {}
     snapshot = task.input_snapshot
-    notes = note_entry(task)
-    objects = object_entry(task)
-    key = "objects_basis" if objects else "notes_basis" if notes else "division_basis"
-    target_valid = objects or notes or task.target_type in ("storyboard_division", "directing_chapter")
+    kind = _preparation_key(task)
+    storyboard = kind == "storyboard"
+    key = kind + "_basis"
+    target_valid = kind != "division" or task.target_type in ("storyboard_division", "directing_chapter")
     if (state.get("format_version") != 1 or state.get(key) != _basis(task)
             or task.tenant_id != principal.membership.tenant_id or task.initiator_user_id != principal.user.user_id
             or not target_valid):
-        raise ProviderDataError("场次提取依据已失效" if objects else "拍摄说明依据已失效" if notes else "划分依据已失效")
+        name = {"storyboard": "分镜生成", "objects": "场次提取", "notes": "拍摄说明", "division": "划分"}[kind]
+        raise ProviderDataError(f"{name}依据已失效")
     model = snapshot["model_execution_basis"]
     features = describe_operation(model["provider_key"], model["model_name"],
                                   ModelCapabilityProfile.model_validate(model.get("capability_profile") or {}),
                                   operation="chat").features
-    if task.target_type == "storyboard_clues":
+    if storyboard:
+        scope = frozenset({f"{task.target_id}:{snapshot['canvas_id']}:{snapshot['interactive_initial_revision']}"})
+    elif task.target_type == "storyboard_clues":
         scope = frozenset(f"{task.target_id}:{item['scene_id']}" for item in snapshot["agent_input"]["chapter_scenes"])
     elif task.target_type == "storyboard_organization":
         scope = frozenset(f"{task.target_id}:{scene}" for scene in snapshot["agent_input"]["scenes"])
@@ -151,7 +172,7 @@ def preparation_admission(task, principal, budget):
                                state[key], scope, supports_tools=features.tool_results,
                                claim_id=task.worker_instance_id)
     policy = ExecutionPolicy(budget.requests, budget.task_limits["tools"], budget.task_limits["corrections"],
-                             requires_tools=task.target_type == "storyboard_division")
+                             requires_tools=storyboard or task.target_type == "storyboard_division")
     accepted = admit(context, policy)
     if accepted.action != "request":
         raise ProviderDataError(f"拍摄准备请求未获准：{accepted.reason}")
@@ -315,7 +336,7 @@ def _apply_work(row, admission, ledger, facts, work, *, model=None):
 
 def reserve_source(root, row, principal, budget, body, output):
     """宿主持有根任务和载体锁。临时估算只为组装输出参数，正式发送按实际 JSON 核准。"""
-    admission = (preparation_admission(row, principal, budget) if row.kind == "directing_divide" or note_entry(row) or object_entry(row)
+    admission = (preparation_admission(row, principal, budget) if row.kind == "directing_divide" or note_entry(row) or object_entry(row) or interactive_storyboard(row)
                  else source_admission(row, principal, budget=budget))
     context = admission.context
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()

@@ -60,8 +60,11 @@ class StoryboardHarness:
         """Load shared design methods and the task-specific skill with version receipts."""
         instructions = []
         for skill_id in ('script-planning', 'shot-staging', 'storyboard-creation', 'video-generation'):
-            skill = skill_catalog()[skill_id]
-            text = await load_skill(skill)
+            try:
+                skill = skill_catalog()[skill_id]
+                text = await load_skill(skill)
+            except (KeyError, OSError, ValueError) as exc:
+                raise DirectingOutputError(f'无法加载专业技能「{skill_id}」') from exc
             if not text:
                 raise DirectingOutputError(f'无法加载专业技能「{skill.name}」')
             if skill_id == 'video-generation':
