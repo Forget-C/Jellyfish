@@ -29,7 +29,7 @@ from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import Chapter, FileItem, Project
 from app.core.contracts.source_analysis import SourceDecision
 from app.schemas.task import TaskCreatedRead
-from app.models.task import Task, TaskInput, TaskOutput
+from app.models.task import Task, TaskEvent, TaskInput, TaskOutput
 from app.services.directing import task_budget
 from app.services.chapters.editor_usage import APPEARANCE_TEXT_TARGETS, EDITOR_OPERATIONS, METERED_OPERATIONS, active_editor_usage
 from app.services.directing.task_budget import ChapterBudget
@@ -52,7 +52,8 @@ from app.services.chat.tool_calls import close_unconfirmed_calls
 WAITING_EXTRACTIONS = 'waiting_extractions'
 WAITING_CLUES = 'waiting_chapter_clues'
 BATCH_PAUSED = 'batch_paused'
-WAITING_TASK_STAGES = (WAITING_EXTRACTIONS, WAITING_CLUES, BATCH_PAUSED)
+WAITING_PLAN_STORYBOARD = "waiting_plan_storyboard"
+WAITING_TASK_STAGES = (WAITING_PLAN_STORYBOARD, WAITING_EXTRACTIONS, WAITING_CLUES, BATCH_PAUSED)
 AWAITING_SOURCE = 'awaiting_source_answer'
 AWAITING_STORYBOARD_ANSWER = 'awaiting_storyboard_answer'
 CANVAS_MEDIA_PROCESSING = 'canvas_media_processing'
@@ -269,6 +270,8 @@ class TaskService:
         stage = WAITING_EXTRACTIONS if snapshot.get('await_extractions') else 'queued'
         if snapshot.get('await_clues'):
             stage = WAITING_CLUES
+        if kind == "shooting_direction" and snapshot.get("task_public_metadata", {}).get("wait_for_scene"):
+            stage = WAITING_PLAN_STORYBOARD
         row = Task(
             initiator_user_id=request_initiator(self.db), operation_source=OperationSource(operation_source).value,
             id=uuid4().hex, kind=kind, title=title[:255], target_type=target_type, target_id=target_id,
@@ -288,8 +291,7 @@ class TaskService:
             if key == 'direction_limits':
                 if target_type != 'shooting_direction':
                     raise HTTPException(422, '专业任务目标无效')
-                if frozen_snapshot['agent_input'].get('split'):
-                    requests *= len(frozen_snapshot['agent_input']['parts'])
+                requests = task_budget.direction_request_limit(frozen_snapshot['agent_input'])
             accepted = prior.get(key, {})
             if key == 'organization_limits':
                 if previous:
@@ -1177,7 +1179,7 @@ class TaskService:
             self._publish_status(row)
         await self.db.flush()
 
-    async def request_cancel(self, task_id: str, *, reason: str | None = None) -> Task | None:
+    async def request_cancel(self, task_id: str, *, reason: str | None = None, queued_only: bool = False) -> Task | None:
         """排队任务立即取消，执行任务只登记意图，由统一终结规则裁决。"""
         if not isinstance(self.db, TenantAsyncSession):
             raise PermissionUnavailable
@@ -1193,6 +1195,12 @@ class TaskService:
         await require_task_access(self.db, row.project_id, task_id=row.id, action="cancel")
         if row.status in TERMINAL_TASK_STATUSES:
             return row
+        # 接管或恢复可清空 started_at 重新排队。持任务行锁读取最新领取事件，避免误停已启动工作。
+        if queued_only and (row.status != TaskStatus.queued or row.started_at or await self.db.scalar(
+                select(TaskEvent.cursor).where(TaskEvent.task_id == row.id,
+                                               TaskEvent.payload['status'].as_string() == TaskStatus.running)
+                .limit(1).with_for_update())):
+            raise HTTPException(409, "任务已经启动，请核对进度后单独停止")
         if row.cancel_requested_at is None:
             row.cancel_requested_at = utcnow()
             row.cancel_reason = (reason or "")[:255] or None
@@ -1444,6 +1452,11 @@ class TaskService:
         state = root.execution_state or {}
         if row.target_type == "storyboard_draft":
             save_review(root, row.id, None)
+        if row.id in state.get('storyboard_holds', {}):
+            holds = dict(state['storyboard_holds'])
+            holds.pop(row.id)
+            state = dict(state, storyboard_holds=holds)
+            root.execution_state = state
         # 同批冻结同一提供方。仅服务级故障阻止后续预留，已发请求仍按原回执结算。
         if budget.provider_unavailable and row.input_snapshot.get('chapter_batch'):
             state = {**state, 'batch_outage': True}
@@ -1503,7 +1516,8 @@ class TaskService:
 
             if row.kind == "shooting_direction":
                 from app.services.chapters.plan_direction import verify_direction
-                await verify_direction(self.db, row.project_id, row.target_id, row.input_snapshot["task_public_metadata"])
+                await verify_direction(self.db, row.project_id, row.target_id, row.input_snapshot["task_public_metadata"],
+                                       task_id=row.id)
             elif row.target_type == "storyboard_organization":
                 from app.services.chapters.source_execution import verify_organization_read
                 await verify_organization_read(self.db, row, budget)
@@ -1743,7 +1757,23 @@ class TaskService:
             self._publish_status(row)
         if row.target_removed:
             return
-        if row.target_type == 'storyboard_clues' and row.status in TERMINAL_TASK_STATUSES:
+        if (row.kind == "shooting_direction" and row.status in (TaskStatus.failed, TaskStatus.cancelled)
+                and row.input_snapshot.get("agent_input", {}).get("storyboard")):
+            # 同一方案前场失败或停止时，后场授权失效。只终结仍在等待的任务。
+            metadata = row.input_snapshot["task_public_metadata"]
+            # 尚未取得前场镜头的等待不允许串接。避免并发撤回时再互锁扫描其他排队任务。
+            if metadata.get("wait_for_scene") and not row.input_snapshot["agent_input"]["storyboard"].get("predecessor"):
+                return
+            reference = Task.input_snapshot["task_public_metadata"]
+            waiting = await self.db.scalars(select(Task).where(
+                Task.project_id == row.project_id, Task.target_id == row.target_id, Task.kind == row.kind,
+                Task.status == TaskStatus.queued, Task.stage == WAITING_PLAN_STORYBOARD,
+                reference["chapter_id"].as_string() == metadata["chapter_id"],
+                reference["wait_for_scene"].as_string() == metadata["target"]).with_for_update())
+            for child in waiting:
+                await self.finish(child.id, error_code="previous_scene_stopped",
+                                  error="前场任务失败或停止，请手动补齐后重新授权")
+        elif row.target_type == 'storyboard_clues' and row.status in TERMINAL_TASK_STATUSES:
             # 分析失败也释放逐场提取，保留各自冻结的本场原文。
             waiting = await self.db.scalars(select(Task).where(
                 Task.project_id == row.project_id, Task.status == TaskStatus.queued, Task.stage == WAITING_CLUES,

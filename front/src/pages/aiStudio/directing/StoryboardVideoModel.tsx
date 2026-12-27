@@ -8,8 +8,8 @@ import { useUiText } from '../../../uiText'
 import { VIDEO_MODES } from '../models/MediaCapabilityFields'
 import { useCanvasModelDetails } from '../generationCanvas/useCanvasModelDetails'
 
-function VideoModelPicker({ model, onChange, single, saving }: {
-  model: string | null; onChange: (id: string | null) => void; single: boolean; saving: boolean
+export function VideoModelPicker({ model, onChange, single, saving, planningOnly, required }: {
+  model: string | null; onChange: (id: string | null) => void; single: boolean; saving: boolean; planningOnly?: boolean; required?: boolean
 }) {
   const uiText = useUiText()
   const [query, setQuery] = useState('')
@@ -38,9 +38,9 @@ function VideoModelPicker({ model, onChange, single, saving }: {
   if (single) return <>
     <Input allowClear aria-label={uiText("搜索视频模型")} placeholder={uiText("搜索视频模型")}
       value={query} onChange={event => setQuery(event.target.value)} />
-    <Button block type="text" aria-pressed={!model} disabled={saving}
+    {!required && <Button block type="text" aria-pressed={!model} disabled={saving}
       onFocus={() => setPreview(null)} onMouseEnter={() => setPreview(null)}
-      onClick={() => onChange(null)}>{uiText("仅生成分镜设计")}</Button>
+      onClick={() => onChange(null)}>{uiText("仅生成分镜设计")}</Button>}
     {failure}
     <div style={{ maxHeight: '30dvh', overflowY: 'auto' }}>
       {models.filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase())).map(item =>
@@ -56,7 +56,7 @@ function VideoModelPicker({ model, onChange, single, saving }: {
         </div>)}
     </div>
     <strong>{models.find(item => item.id === preview)?.name || (!preview && uiText("仅生成分镜设计"))}</strong>
-    <VideoModelInfo model={preview} />
+    <VideoModelInfo model={preview} planningOnly={planningOnly} />
   </>
   return <>
     <Space wrap>
@@ -70,7 +70,7 @@ function VideoModelPicker({ model, onChange, single, saving }: {
   </>
 }
 
-export function VideoModelInfo({ model, compact }: { model?: string | null; compact?: boolean }) {
+export function VideoModelInfo({ model, compact, planningOnly }: { model?: string | null; compact?: boolean; planningOnly?: boolean }) {
   const uiText = useUiText()
   const { details, read } = useCanvasModelDetails(true)
   useEffect(() => { if (model) void read(model) }, [model, read])
@@ -103,9 +103,12 @@ export function VideoModelInfo({ model, compact }: { model?: string | null; comp
     </details>
   </>
   return <>
-    <p>{uiText("按目标模型规划分镜并预设视频生成卡，本步不会生成视频。")}</p>
-    {detail && !capability && <Alert type="warning" message={detail.option?.category === 'video' && !detail.failed
-      ? uiText("缺少视频时长配置") : uiText("模型能力不可用，请重新选择")}
+    <p>{planningOnly ? (detail?.option?.name || model) + ' · ' + uiText("仅核对规划能力，不创建视频卡或调用视频服务。")
+      : uiText("按目标模型规划分镜并预设视频生成卡，本步不会生成视频。")}</p>
+    {detail && !capability && <Alert type="warning" message={detail.failed ? uiText("能力读取失败，已保留选择")
+      : detail.option?.unavailable_reason === 'model_not_found' ? uiText("目标模型已删除，请换模或仅做设计")
+      : detail.option?.category !== 'video' ? uiText("所选模型不是视频模型，请换模或仅做设计")
+      : uiText("缺少视频时长配置")}
       action={detail.failed && model && <Button onClick={() => void read(model)}>{uiText("重试")}</Button>} />}
     {capability && <>{parameters}{duration}{timings}</>}
   </>

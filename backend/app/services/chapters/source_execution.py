@@ -117,6 +117,8 @@ def _basis(task):
              snapshot.get("first_basis_version"), snapshot.get("partial_basis_version")]
     if task.kind == "shooting_direction":
         facts.extend([task.kind, task.target_type, snapshot.get("direction_limits"), snapshot.get("task_public_metadata")])
+        if "plan_storyboard_limits" in snapshot:
+            facts.append(snapshot["plan_storyboard_limits"])
     if task.kind == "directing_divide":
         facts.extend([task.target_type, snapshot.get("division_limits"), snapshot.get("task_public_metadata")])
     if storyboard_entry(task):
@@ -175,7 +177,10 @@ def preparation_limits(task):
 def freeze_preparation(task, principal, prior):
     """同稿重试沿用原操作。划分使用独立依据，不能取得原文分析策略或创建其待核索引。"""
     task.tenant_id = principal.membership.tenant_id
-    root = task.input_snapshot.get("operation_root") if object_entry(task) or task.target_type == "storyboard_draft" else None
+    root = task.input_snapshot.get("operation_root") if (
+        object_entry(task) or task.target_type == "storyboard_draft"
+        or task.kind == "shooting_direction" and "plan_storyboard_limits" in task.input_snapshot
+    ) else None
     task.input_snapshot["operation_root"] = root or prior.get("operation_root", task.id)
     key = preparation_key(task)
     task.execution_progress = {"format_version": 1, key: {}, key + "_basis": _basis(task)}

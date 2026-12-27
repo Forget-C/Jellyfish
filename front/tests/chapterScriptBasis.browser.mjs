@@ -28,6 +28,17 @@ try {
     await modal.waitFor({ timeout: 4000 })
     return modal
   }
+  // 与界面禁用状态分开核对，使用真实最新版本排除旧版冲突导致的误通过。
+  const rejectUnconfirmedPlan = async (modal, chapter) => {
+    assert.equal(await modal.getByRole('region', { name: '方案范围' }).count(), 0)
+    const plans = studio + '/chapters/' + chapter.id + '/shooting-plans'
+    const response = await page.request.put(plans + '/' + crypto.randomUUID(), { data: {
+      edit_token: crypto.randomUUID(), revision: 0, basis_version: chapter.basis_version, name: '待确认分镜',
+    } })
+    assert.equal(response.status(), 409)
+    assert.match(await response.text(), /请先采用正式剧本并确认身份/)
+    assert.deepEqual(await send(plans), [])
+  }
   const initial = await preview()
   await initial.getByText('尚未采用正式剧本').waitFor({ timeout: 3000 })
   await click('前往剧本')
@@ -52,6 +63,7 @@ try {
   assert.equal(await button('进入拍摄准备').count(), 0)
   const pending = await preview()
   await pending.getByText('剧本身份待确认', { exact: true }).waitFor()
+  await rejectUnconfirmedPlan(pending, first)
   await click('前往剧本')
   const revised = raw + '\n动作：两位林渡同时进门。'
   await click('编辑原文')
@@ -96,6 +108,7 @@ try {
   const outdated = await preview()
   await outdated.getByText('剧本身份待确认', { exact: true }).waitFor()
   await outdated.getByText('当前原文已变化，请按正式剧本留存的依据确认身份。').waitFor({ timeout: 3000 })
+  await rejectUnconfirmedPlan(outdated, b)
   await outdated.getByText('核对正式剧本与当前原文的身份依据').click()
   assert.deepEqual(await outdated.getByRole('blockquote').allTextContents(), [raw, revised])
   await click('前往剧本')
@@ -153,6 +166,7 @@ try {
   const incomplete = await preview(missing.id)
   await incomplete.getByText('请在故事理解中补齐全文身份，再主动更新剧本。').waitFor({ timeout: 3000 })
   assert.equal(await button('按剧本留存依据确认身份').count(), 0)
+  await rejectUnconfirmedPlan(incomplete, changed)
   await click('前往故事理解补齐身份')
   await button('故事身份').waitFor()
   assert.deepEqual(await send(studio + '/chapters/' + missing.id), changed)

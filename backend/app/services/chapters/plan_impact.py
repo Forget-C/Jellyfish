@@ -129,12 +129,9 @@ def adopted_basis(plan, previous, direction, requirements, *, reveal_target=None
         if direction[part][key] == (previous or {}).get(part, {}).get(key):
             inputs = old.get(part, {}).get(key, inputs)
         basis.setdefault(part, {})[key] = inputs
-    result = dict(direction, _basis=basis)
-    if plan.object_reviews:
-        result["_object_reviews"] = plan.object_reviews
-    if reviews := (plan.design_data or {}).get("_sync_reviews"):
-        result["_sync_reviews"] = reviews
-    return result
+    # 只替换专业设计与采用依据，保留同方案的分镜和其他独立记录。
+    private = {key: value for key, value in (plan.design_data or {}).items() if key.startswith("_")}
+    return {**private, **direction, "_basis": basis}
 
 
 def design_reviews(plan, production=None):

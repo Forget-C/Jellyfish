@@ -140,6 +140,10 @@ class FilePlanLocation(BaseModel):
     chapter_title: str
     plan_id: str
     plan_name: str
+    shot_id: str | None = Field(None, exclude_if=lambda v: v is None)
+    participant_id: str | None = Field(None, exclude_if=lambda v: v is None)
+    span_id: str | None = Field(None, exclude_if=lambda v: v is None)
+    position_id: str | None = Field(None, exclude_if=lambda v: v is None)
     scene_id: str
     object_id: str
     purpose: str

@@ -5,9 +5,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.core.contracts.model_capabilities import VideoOperationMode
+from app.schemas.studio.production_position import ShotProductionPosition
 from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
                                                   ParticipantArrangement, ProductionObject, SharedLook)
 from app.schemas.studio.projects import ProjectRequirements
+from app.schemas.studio.shot_content import FixedImage, ShotContent
 from app.schemas.structured_script import AdoptedScript, ScriptContinuity
 
 
@@ -141,10 +144,28 @@ class SharedCue(BaseModel):
     placements: list[CuePlacement] = Field(min_length=1, max_length=200)
 
 
+class PlanCarry(BaseModel):
+    """创作者为后场明确引用的剧本条目，独立于由改编任务生成的出处。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    source: str
+    target: str
+    participant: str
+    subject: str = Field(min_length=1, max_length=100)
+    need: Literal["script", "note", "look", "footage", "material", "board"]
+    explanation: str = Field(max_length=1000)
+
+    @model_validator(mode="after")
+    def check_explanation(self):
+        if (self.need == "note") != bool(self.explanation):
+            raise ValueError(f"请核对{self.subject}的承接说明")
+        return self
+
+
 class PlanDirection(BaseModel):
     """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、剪辑、按条目定位的声音与走位及按参与者定位的临场表演。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation")
     cues: dict[str, SharedCue] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    carry: list[PlanCarry] = Field(default_factory=list, exclude_if=lambda value: not value)
     continuity: list[ContinuityNote] = Field(default_factory=list, exclude_if=lambda value: not value)
     blocking: dict[str, BlockingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     editing: dict[str, EditingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
@@ -203,16 +224,264 @@ class ObjectProposal(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 
 class ObjectReview(BaseModel, extra="forbid"):
+    """选用与拒绝的下标互斥。未表态的建议保持暂缓。"""
+    rejected: list[Annotated[int, Field(strict=True, ge=0)]] = Field(default_factory=list, max_length=12)
     task_id: str = Field(min_length=1, max_length=64)
     selected: list[Annotated[int, Field(strict=True, ge=0)]] = Field(max_length=12)
 
 
 class ReviewedProposal(ObjectProposal):
+    rejected: bool = Field(False, exclude_if=lambda value: not value)
     item_id: str
     selected: bool
 
 
+class ShotBeat(BaseModel, extra="forbid"):
+    """本镜内的并行声画和局部停顿，起点和持续时长均以秒计。"""
+    kind: Literal["picture", "offscreen", "pause", "voiceover", "sound", "black"]
+    start: float = Field(ge=0, strict=True, allow_inf_nan=False)
+    seconds: float = Field(gt=0, strict=True, allow_inf_nan=False)
+
+
+class DialogueBeat(BaseModel, extra="forbid"):
+    """本镜起点起算。对白引用正式条目，从一开始计 Unicode 码点，含首尾。"""
+    kind: Literal["dialogue"]
+    start: float = Field(ge=0, strict=True, allow_inf_nan=False)
+    seconds: float = Field(gt=0, strict=True, allow_inf_nan=False)
+    item_id: str
+    first: int = Field(ge=1, strict=True)
+    last: int = Field(ge=1, strict=True)
+
+
+class ShotTiming(BaseModel):
+    estimated: float
+    lines: Annotated[list[str], Field(default_factory=list)]
+    issues: Annotated[list[str], Field(default_factory=list)]
+
+
+class ShotSourceRange(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """镜内各剧本条目承担的声画及转入下一段的位置，独立于剧本原文。"""
+    scope: str = Field(min_length=1)
+    handoff: str = ""
+
+
+class PlanShot(ShotContent):
+    """方案内稳定镜头编号与正式剧本条目，列表位置仅表示呈现顺序。"""
+    id: UUID
+    item_ids: list[str] = Field(min_length=1)
+    beats: list[ShotBeat | DialogueBeat] = Field(default_factory=list, exclude_if=lambda value: not value)
+    source_ranges: dict[str, ShotSourceRange] = Field(default_factory=dict, exclude_if=lambda v: not v)
+    redesigned: bool = Field(False, strict=True, exclude_if=lambda v: not v, description="本镜已确认局部重做")
+    original_number: str | None = Field(None, min_length=1, max_length=64, description="原稿指定镜号，创建后保留")
+    limit_seconds: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False, description="人工时长上限，独立于预计时长")
+
+
+class MergeShots(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """提交相邻镜头和人工确认的连续拍法，其余内容从所见修订恢复。"""
+    first: UUID
+    second: UUID
+    id: UUID
+    technique: str = Field(min_length=1)
+
+
+class ShotMergeRecord(BaseModel):
+    """按合镜时的顺序保存两阶段来源、拍法与局部时限。"""
+    originals: list[PlanShot]
+    child: UUID
+
+
+class ShotCut(BaseModel, extra="forbid", str_strip_whitespace=True):
+    kind: Literal["action", "dialogue", "sound", "time", "script"]
+    note: str = Field(min_length=1)
+
+
+class SplitShot(ShotCut):
+    """一次切点产生两镜，未定的声画落点留待拆分后指定，其余局部设计默认归前镜。"""
+    shot_id: UUID
+    parts: list[PlanShot] = Field(min_length=2, max_length=2)
+    second_designs: list[str] = Field(default_factory=list)
+
+
+class ShotSplitRecord(ShotCut):
+    """保留原画面和约束，供连续拆镜后回看。"""
+    original: PlanShot
+    children: list[UUID]
+    unassigned_cues: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v,
+                                             description="拆分当时归属不明的声画来源及原说明，当前状态见分镜核对")
+
+
+DesignStatus = Literal["here", "elsewhere", "production", "exception", "conflict"]
+
+
+class ApplyDesign(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """单镜落实一条共同要求。由他镜承担时须指定已落实的镜头。"""
+    shot_id: UUID
+    cue_start: float | None = Field(None, ge=0, strict=True, allow_inf_nan=False, description="本镜落实共用声画时机时相对镜头起点的秒数")
+    source: str = Field(min_length=1)
+    status: DesignStatus
+    note: str = Field(min_length=1)
+    other_id: UUID | None = None
+    technique: str | None = Field(None, min_length=1)
+
+    @model_validator(mode="after")
+    def validate_other(self):
+        if (self.status == "elsewhere") != bool(self.other_id) or self.other_id == self.shot_id:
+            raise ValueError("请核对实际承担要求的另一镜")
+        return self
+
+
+class PlanVideoSelection(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """创建时选择全方案起点，已有方案只改指定场次。"""
+    scene_id: str | None = Field(None, min_length=1)
+    model_id: str | None = Field(min_length=1, description="模型编号，null 明确仅做设计")
+
+
+class PendingBridge(BaseModel, extra="forbid"):
+    """只保留接点要求，等待人工选帧。"""
+    kind: Literal["manual"]
+
+
+class OutputBridge(BaseModel, extra="forbid"):
+    """动态取本段未来输出的文件末帧，不代表已选取。"""
+    kind: Literal["last_frame"]
+    position_id: str = Field(min_length=1)
+
+
+class AlternativeBridge(BaseModel, extra="forbid"):
+    """固定选用本镜图片计划中的项目原件，仅作视觉承接依据。"""
+    kind: Literal["alternative"]
+    file_id: str = Field(min_length=1, max_length=64)
+
+
+class FollowStillBridge(BaseModel, extra="forbid"):
+    """仅跟随本镜指定图片位置的当前原件，未绑定原件时等待。"""
+    kind: Literal["follow_still"]
+    still_id: str = Field(min_length=1)
+
+
+class SegmentNotes(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """在镜内使用范围记录声画和实际发生次数。来源只追溯拆合，不绑定素材。"""
+    action: str = ""
+    count: int | None = Field(None, strict=True, ge=0)
+    dialogue: str = ""
+    pause: str = ""
+    sound: str = ""
+    sources: list[str] = Field(default_factory=list)
+    bridge: PendingBridge | OutputBridge | AlternativeBridge | FollowStillBridge | None = Field(None, exclude_if=lambda value: value is None)
+
+
+class VideoImageSource(BaseModel, extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation"):
+    """目标准确到本镜的参与者或其动作片段。"""
+    participant_id: str = Field(min_length=1)
+    span_id: UUID | None = Field(None, exclude_if=lambda v: v is None)
+
+
+class VideoImageInput(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """一次图片输入可对应多个同用途的本镜原件指向。"""
+    file_id: str = Field(min_length=1, max_length=64)
+    role: Literal["start_frame", "end_frame", "key_frame", "subject", "reference"]
+    treatment: str = Field(min_length=1, max_length=500)
+    sources: list[VideoImageSource] = Field(min_length=1)
+
+
+class VideoPosition(BaseModel, json_schema_mode_override="validation", extra="forbid", allow_inf_nan=False, str_strip_whitespace=True):
+    """主拍法沿用镜头 UUID。起止为镜内秒，生成时长可包含余量。"""
+    shot_id: UUID
+    approach_id: UUID
+    position: ShotProductionPosition
+    segment: SegmentNotes | None = Field(None, exclude_if=lambda value: value is None)
+    start_seconds: float = Field(ge=0, strict=True)
+    end_seconds: float = Field(gt=0, strict=True)
+    model_id: str = Field(min_length=1)
+    mode: VideoOperationMode
+    resolution: str | None = Field(None, min_length=1)
+    ratio: str = Field(min_length=1)
+    seconds: int = Field(gt=0, strict=True)
+    audio: bool | None = Field(None, strict=True)
+    references: list[Literal["image", "video", "audio"]] = Field(default_factory=list)
+    image_inputs: list[VideoImageInput] = Field(default_factory=list, exclude_if=lambda v: not v)
+
+
+class VideoAlternative(BaseModel, extra="forbid"):
+    """按顺序替代连续主位置，备选位置共用独立拍法编号。"""
+    source_ids: list[str] = Field(min_length=1)
+    positions: list[VideoPosition] = Field(min_length=1)
+
+
+class VideoAlternativeRead(VideoAlternative):
+    selected: bool
+
+
+class AlternativeChoice(BaseModel, extra="forbid"):
+    """核对衔接后切换指定范围，取消选择则恢复主拍法。"""
+    approach_id: UUID
+    selected: bool = Field(strict=True)
+
+
+class StillPosition(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """主拍法下的单张图片或外部要求。项目图片仅作为计划来源。"""
+    shot_id: UUID
+    approach_id: UUID
+    position: ShotProductionPosition
+    source: str = Field("", max_length=512)
+    file_id: str | None = Field(None, min_length=1, max_length=64)
+
+
+class CorrectionChoice(BaseModel, extra="forbid"):
+    """按任务回执共同处理已展示的局部修正。"""
+    task_ids: list[str] = Field(min_length=1)
+    action: Literal["adopt", "reject", "defer"]
+    reason: Annotated[str, Field(max_length=500)] = ""
+
+    @model_validator(mode="after")
+    def check_choice(self):
+        if len(set(self.task_ids)) != len(self.task_ids) or any(not key.strip() for key in self.task_ids):
+            raise ValueError("请选择不同的任务")
+        if self.action != "adopt" and not self.reason.strip():
+            raise ValueError("请填写拒绝或暂缓原因")
+        return self
+
+
+class PositionPromptImage(FixedImage):
+    """本镜已选的成员或动作片段图片。位置内输入顺序取引用列表次序。"""
+    participant_id: str = Field(min_length=1)
+    span_id: UUID | None = Field(None, exclude_if=lambda value: value is None)
+
+
+class PositionPrompt(BaseModel, extra="forbid"):
+    """方案内图片或视频正文，按镜头和拍法内的稳定位置定位。"""
+    references: list[PositionPromptImage] = Field(default_factory=list, exclude_if=lambda value: not value)
+    shot_id: UUID
+    approach_id: UUID
+    position_id: str = Field(min_length=1)
+    purpose: Literal["image", "key_frame", "start_frame", "end_frame", "video", "segment"]
+    text: str = Field(pattern=r"\S")
+
+
+class PositionPromptRead(PositionPrompt):
+    """编写时的正式镜头、位置与适用设计，后续修改制作安排不会刷新原依据。"""
+    basis: dict
+
+
 class PlanSave(BaseModel):
+    write_prompt: PositionPrompt | None = None
+    corrections: CorrectionChoice | None = None
+    plan_still: StillPosition | None = Field(None, description="按位置新增或修改一项图片或外部安排")
+    plan_alternative: VideoAlternative | None = None
+    choose_alternative: AlternativeChoice | None = None
+    plan_video: list[VideoPosition] | None = Field(None, min_length=1, description="同镜主拍法的完整视频安排")
+    adopt_structure: str | None = Field(None, min_length=1, max_length=64, description="采用本修订明确授权的结构建议")
+    adopt_draft: str | None = Field(None, min_length=1, max_length=64, description="采用已审分镜任务中的合格镜头")
+    video_selection: PlanVideoSelection | None = Field(None, description="省略时新方案使用可规划默认模型，已有方案保持原值")
+    apply_design: ApplyDesign | None = None
+    add_shot: PlanShot | None = None
+    edit_shot: PlanShot | None = None
+    merge_shots: MergeShots | None = None
+    split_shot: SplitShot | None = None
+    move_shot: UUID | None = None
+    delete_shot: UUID | None = None
+    confirm_original: bool = Field(False, strict=True, description="本次已核对原稿保护要求，限所见方案修订")
+    shot_position: int | None = Field(None, ge=1, strict=True, description="插入或移动后的呈现镜号，从 1 起。新增省略则追加")
     edit_token: UUID
     exclude_story_change: bool = Field(False, strict=True, description="创作者明确排除候选中的剧情变化建议")
     direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用专业候选时传入原任务编号")
@@ -243,10 +512,55 @@ class PlanIdentity(BaseModel):
 class PlanSummary(PlanIdentity):
     updated_at: datetime
     scene_count: int
+    storyboard_scene_count: int = Field(0, description="正式分镜覆盖全部条目且规则核对通过的场次数")
     current_script: bool
 
 
+class ShotDesign(BaseModel):
+    """正式决定在一镜内的定位，来源键独立于镜头顺序。"""
+    source: str
+    cue_start: float | None = Field(None, exclude_if=lambda v: v is None)
+    part: str
+    target: str
+    content: dict
+    changed: bool = False
+    status: DesignStatus | None = None
+    note: str = ""
+    other_id: UUID | None = None
+
+
+class ShotIssue(BaseModel):
+    """规则核对的实际镜头。整镜遗漏时按剧本顺序给出相邻锚点。"""
+    target: str
+    shot_ids: list[UUID]
+    reason: str
+    impact: str
+    next_step: str
+    review: bool = False
+
+
+class ProductionHistory(BaseModel):
+    """拆合原镜的只读安排，不作为当前制作输入。"""
+    still_positions: list[StillPosition]
+    video_positions: list[VideoPosition]
+    alternatives: list[VideoAlternativeRead]
+    position_prompts: list[PositionPromptRead]
+
+
 class PlanRead(PlanIdentity):
+    production_history: ProductionHistory | None = Field(None, exclude_if=lambda value: value is None)
+    position_prompts: list[PositionPromptRead] = Field(default_factory=list, exclude_if=lambda value: not value)
+    shot_issues: list[ShotIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
+    shot_timing: dict[str, ShotTiming] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    shot_designs: dict[str, list[ShotDesign]] = Field(default_factory=dict)
+    shot_merges: list[ShotMergeRecord] = Field(default_factory=list)
+    shot_splits: list[ShotSplitRecord] = Field(default_factory=list)
+    shots: list[PlanShot] = Field(default_factory=list)
+    adopted_drafts: dict[str, list[UUID | None]] = Field(default_factory=dict, description="按任务内候选顺序记录正式镜头编号，未采用为 null")
+    still_positions: list[StillPosition] = Field(default_factory=list)
+    alternatives: list[VideoAlternativeRead] = Field(default_factory=list)
+    video_positions: list[VideoPosition] = Field(default_factory=list)
+    video_models: dict[str, str | None] = Field(default_factory=dict, description="按正式场次保存的目标模型编号，null 仅做设计")
     requirements: PlanRequirements | None
     chapter_id: str
     basis_version: str
@@ -291,3 +605,6 @@ class PlanCopy(BaseModel, extra="forbid", str_strip_whitespace=True):
     statement: bool
     designs: bool
     objects: bool
+    shot_ids: list[UUID] | None = Field(None, description="按原顺序复用指定正式镜头")
+    still_shot_ids: list[UUID] | None = Field(None, description="带入这些镜头的图片及外部位置")
+    approach_ids: list[UUID] | None = Field(None, description="视频主拍法及所选备选，备选须同时选主拍法")

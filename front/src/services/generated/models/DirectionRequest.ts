@@ -2,7 +2,35 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { PositionPrompt } from './PositionPrompt';
+import type { PromptCorrection } from './PromptCorrection';
+import type { PromptDraft } from './PromptDraft';
+import type { ShotReview } from './ShotReview';
+import type { StructureRequest } from './StructureRequest';
 export type DirectionRequest = {
+    /**
+     * 本人同一方案内同批分镜任务的共用操作编号。重试沿用原编号，省略表示单独授权。
+     */
+    storyboard_operation_id?: (string | null);
+    prompt_correction?: (PromptCorrection | null);
+    /**
+     * 只读核对单份正文或同镜同拍法按时序连续的片段正文
+     */
+    prompt_review?: (Array<PositionPrompt> | null);
+    /**
+     * 单独授权对该位置的现稿和已选引用智能编写
+     */
+    writing?: (PromptDraft | null);
+    shot_review?: (ShotReview | null);
+    structure?: (StructureRequest | null);
+    /**
+     * 单独授权等待指定前场正式分镜齐备后自动生成一次本场草案
+     */
+    wait_for_scene?: (string | null);
+    /**
+     * 生成待审文字分镜，指定 shot_review 时核对已保存分镜
+     */
+    storyboard?: boolean;
     object_question?: ('missing' | 'group' | 'independent' | 'appearance' | null);
     /**
      * 仅为指定剧本条目生成走位候选

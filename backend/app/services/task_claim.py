@@ -71,7 +71,7 @@ async def _verify_target_type(db, task):
     kind = task.target_type
     if kind == "shooting_direction":
         from app.services.chapters.plan_direction import verify_direction
-        await verify_direction(db, task.project_id, task.target_id, task.metadata)
+        await verify_direction(db, task.project_id, task.target_id, task.metadata, task_id=task.id)
         return True
     if kind in ASSET_TASK_TARGETS or kind in {
         "experiment_session", *APPEARANCE_IMAGE_TARGETS, "appearance_text", "library_appearance_text",

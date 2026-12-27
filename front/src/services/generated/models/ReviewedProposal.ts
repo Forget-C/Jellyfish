@@ -7,6 +7,7 @@ export type ReviewedProposal = {
     reason: string;
     object_id?: string;
     variation?: string;
+    rejected?: boolean;
     item_id: string;
     selected: boolean;
 };

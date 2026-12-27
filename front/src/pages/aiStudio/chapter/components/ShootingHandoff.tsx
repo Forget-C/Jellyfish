@@ -6,8 +6,9 @@ import { sceneDesigns } from './ShootingImpact'
 const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ')
 
 /** 仅使用重开后仍可读到的正式版本。选择只限定本次展开，不回写方案或启动分镜。 */
-export function ShootingHandoff({ plan, delivery, positions, waits, children }: {
-  children: React.ReactNode
+export function ShootingHandoff({ plan, delivery, positions, waits, preview, children }: {
+  preview?: boolean
+  children?: React.ReactNode
   plan: PlanRead
   delivery: string[]
   positions: Map<string, string>
@@ -24,9 +25,10 @@ export function ShootingHandoff({ plan, delivery, positions, waits, children }: 
     typeof timing?.exact === 'number' ? t('硬性秒数') + ' ' + timing.exact : undefined,
     typeof timing?.target === 'number' ? t('目标秒数') + ' ' + timing.target : undefined, timing?.pace)
   }
-  return <section aria-label={t('分镜交接')}>
-    <strong>{t('分镜交接')} · {plan.name} · {t('修订')} {plan.revision}</strong>
-    <p>{t('剧本身份已核对。仅列已保存的设计，未进入分镜、画布交付或制作。')}</p>
+  const title = preview ? t('工作范围内的设计依据') : t('分镜交接')
+  return <section aria-label={title}>
+    <strong>{title} · {plan.name} · {t('修订')} {plan.revision}</strong>
+    <p>{plan.shots?.length ? t('已保存文字分镜，尚未交付画布。') : t('剧本身份已核对。仅列已保存的设计，未进入分镜、画布交付或制作。')}</p>
     <p>{join(script.requirements, r?.creative_direction, r?.directing_requirements, r?.visual_style,
       r?.video_ratio, r?.art_requirements, r?.cinematography_requirements, r?.performance_requirements,
       r?.sound_requirements, r?.editing_requirements, d?.statement, intent(''))}</p>

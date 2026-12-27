@@ -1,3 +1,4 @@
+import { ProductionImpact } from '../../../chapter/components/ProductionImpact'
 import { Alert, Button, Checkbox, Input, Modal, Radio, Space } from 'antd'
 import { useEffect, useState, type ReactNode } from 'react'
 import { StudioChaptersService, type ChapterRead, type PlanDiscardPreview, type PlanRead, type PlanSummary } from '../../../../../services/generated'
@@ -29,13 +30,13 @@ export function ShootingPlanList({ chapterId, refresh, open, onDeleted, q, draft
       {error && <Alert type="error" message={error} />}
       {matches.map(plan => <ChapterCanvasRow key={plan.id} id={'plan-' + plan.id} name={plan.name}
         label={plan.name} onClick={() => open(plan.id)}
-        actions={<Space direction="vertical" size={0} key={plan.revision}>
-          <CopyPlan chapterId={chapterId} plan={plan} open={open} />
+        actions={<Space direction="vertical" size={0}>
+          <CopyPlan key={plan.revision} chapterId={chapterId} plan={plan} open={open} />
           <DiscardPlan chapterId={chapterId} plan={plan} onDeleted={onDeleted} />
         </Space>}
         detail={<><time dateTime={plan.updated_at}>{new Date(plan.updated_at).toLocaleString()}</time>
           <span className="chapter-canvas-progress">
-          {t('共 {{count}} 场 · 已完成分镜 0 场', { count: plan.scene_count })} · {plan.current_script ? t('当前剧本') : t('较早剧本')} · {plan.id.slice(0, 8)}
+          {t('共 {{count}} 场 · 已完成分镜 {{done}} 场', { count: plan.scene_count, done: plan.storyboard_scene_count ?? '—' })} · {plan.current_script ? t('当前剧本') : t('较早剧本')} · {t('已交付 0 场')} · {plan.id.slice(0, 8)}
         </span></>} />)}
       {children}
     </div>
@@ -62,6 +63,18 @@ function CopyPlan({ chapterId, plan, open }: {
   const scenes = current?.structured_script?.scenes ?? source?.structured_script.scenes ?? []
   const order = source?.shooting_order.filter(id => scenes.some(scene => scene.id === id)) ?? []
   const [selected, setSelected] = useState<string[]>([])
+  const [verified, setVerified] = useState('')
+  const shots = (source?.shots ?? []).filter(row => selected.includes(row.id))
+  const choice = shots.length ? {
+    shot_ids: shots.map(row => row.id),
+    still_shot_ids: shots.filter(row => selected.includes('still-' + row.id)).map(row => row.id),
+    approach_ids: shots.filter(row => selected.includes('video-' + row.id)).flatMap(row => [
+      row.id, ...(source?.alternatives ?? []).map(alt => alt.positions[0])
+        .filter(pos => pos.shot_id === row.id && selected.includes(pos.approach_id)).map(pos => pos.approach_id),
+    ]),
+  } : {}
+  const signature = JSON.stringify([target, script, selected, name])
+  const preview = shots.length > 0 && verified !== signature
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const scope = { chapterId, planId: plan.id }
@@ -90,12 +103,14 @@ function CopyPlan({ chapterId, plan, open }: {
     setBusy(true)
     setError('')
     try {
-      await StudioChaptersService.copyShootingPlan({ ...scope, requestBody: {
+      await StudioChaptersService.copyShootingPlan({ ...scope, preview: preview || undefined, requestBody: {
+        ...choice,
         chapter_version: current?.basis_version,
         target_id: target, revision: source.revision, basis_version: source.basis_version, name: name.trim(),
         requirements: selected.includes('requirements'), statement: selected.includes('statement'),
         designs: selected.includes('designs'), objects: selected.includes('objects'),
       } })
+      if (preview) { setVerified(signature); return }
       setTarget('')
       open(target)
     } catch (cause) { setError(apiErrorMessage(cause)) }
@@ -106,7 +121,7 @@ function CopyPlan({ chapterId, plan, open }: {
     if (target && event.key === 'Escape') { event.stopPropagation(); cancel() }
   }}>
     <Button type="text" aria-label={t('复制方案') + ' ' + plan.name} onClick={start}>{t('复制方案')}</Button>
-    <Modal open={!!target} title={t('复制拍摄方案')} okText={t('创建副本')} cancelText={t('取消')}
+    <Modal open={!!target} title={t('复制拍摄方案')} okText={preview ? t('核对镜头和素材') : t('创建副本')} cancelText={t('取消')}
       confirmLoading={busy} onOk={submit} onCancel={cancel}
       okButtonProps={{ disabled: !source || !script || !name.trim() }}>
       {error && <Alert type="error" message={error} />}
@@ -136,7 +151,33 @@ function CopyPlan({ chapterId, plan, open }: {
         <Checkbox.Group value={selected} onChange={setSelected}>
           <Space direction="vertical">{Object.entries(categories).map(([key, label]) =>
             <Checkbox key={key} value={key}>{t(label)}</Checkbox>)}</Space>
+          {!!source.shots?.length && <Space direction="vertical" style={{ maxHeight: 240, overflowY: 'auto' }}>
+            <strong>{t('正式分镜与制作规划')}</strong>
+            {source.shots.map((shot, index) => {
+              const id = shot.id
+              const included = selected.includes(id)
+              const videos = source.video_positions?.filter(row => row.shot_id === id) ?? []
+              const stills = source.still_positions?.filter(row => row.shot_id === id) ?? []
+              const items = scenes.flatMap(scene => scene.items.filter(item => shot.item_ids.includes(item.id)))
+              return <Space key={id} direction="vertical" size={2}>
+                <Checkbox value={id} aria-label={t('复用第 {{number}} 镜', { number: index + 1 })}>
+                  {index + 1} · {shot.intent} · {shot.technique}
+                </Checkbox>
+                {included && <>
+                  <span>{items.map(item => item.text).join(' / ') || t('请核对目标剧本条目')}</span>
+                  {!!stills.length && <Checkbox value={'still-' + id}>{t('图片及外部位置')} · {stills.length}</Checkbox>}
+                  {!!videos.length && <Checkbox value={'video-' + id}>{t('主拍法视频')} · {videos.length}</Checkbox>}
+                  {selected.includes('video-' + id) && source.alternatives?.map(({ positions }) =>
+                    positions[0].shot_id === id && <Checkbox key={positions[0].approach_id} value={positions[0].approach_id}>
+                      {t('备选拍法')} · {positions.map(row => row.position.intent).join(' / ')}
+                    </Checkbox>)}
+                </>}
+              </Space>
+            })}
+          </Space>}
         </Checkbox.Group>
+        {!!shots.length && <span>{t('不带入提示词正文、候选和授权。')}</span>}
+        {!!shots.length && !preview && <Alert type="success" message={t('剧本条目和已选素材核对通过')} />}
         <span>{t('只复制范围内已采用的内容。副本可独立修改，不带入任务和画布记录，不发起生成。')}</span>
       </Space>}
     </Modal>
@@ -147,7 +188,7 @@ function DiscardPlan({ chapterId, plan, onDeleted }: {
   chapterId: string; plan: PlanSummary; onDeleted: () => void
 }) {
   const t = useUiText()
-  const [preview, setPreview] = useState<PlanDiscardPreview>()
+  const [preview, setPreview] = useState<(PlanDiscardPreview & { detail: PlanRead })>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const scope = { chapterId, planId: plan.id }
@@ -156,8 +197,11 @@ function DiscardPlan({ chapterId, plan, onDeleted }: {
     setBusy(true)
     setError('')
     try {
-      const { data } = await StudioChaptersService.previewPlanDiscard(scope)
-      if (data) setPreview(data)
+      const [{ data }, { data: detail }] = await Promise.all([
+        StudioChaptersService.previewPlanDiscard(scope), StudioChaptersService.getShootingPlan(scope),
+      ])
+      if (!data || !detail || detail.revision !== data.plan.revision) throw new Error(t('方案或引用已变化，请重新预览'))
+      setPreview({ ...data, detail })
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
@@ -178,12 +222,14 @@ function DiscardPlan({ chapterId, plan, onDeleted }: {
   }}>
     <Button danger type="text" loading={busy && !preview} aria-label={t('放弃方案') + ' ' + plan.name}
       onClick={start}>{t('放弃方案')}</Button>
-    <Modal title={t('放弃拍摄方案')} open={!!preview || !!error} cancelText={t('取消')}
+    <Modal styles={{ body: { maxHeight: '55dvh', overflowY: 'auto' } }} title={t('放弃拍摄方案')} open={!!preview || !!error} cancelText={t('取消')}
       okText={t('确认放弃方案')} confirmLoading={busy} onOk={submit}
       okButtonProps={{ danger: true, disabled: !!error || !preview || planBusy(preview.plan) }}
       onCancel={cancel}>
       {preview && <>
-        <p>{t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')}</p>
+        {preview.detail.shots?.length ? <ProductionImpact plan={preview.detail} stages={preview.detail.shots}
+          exit={t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')} />
+          : <p>{t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')}</p>}
         <PlanLossDetails plan={preview.plan} />
       </>}
       {error && <Alert type="error" message={error} />}

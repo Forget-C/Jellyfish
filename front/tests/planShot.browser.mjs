@@ -1,0 +1,1673 @@
+import { replay, verifyReplay } from './planReplay.mjs'
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
+
+const narrow = process.argv.includes('--narrow-layouts')
+const layouts = narrow || process.argv.includes('--layouts')
+const sync = process.argv.includes('--script-sync')
+const migration = sync || process.argv.includes('--migration')
+const stale = process.argv.includes('--stale-writing')
+const compare = process.argv.includes('--compare-writing')
+const batch = compare || migration || stale || process.argv.includes('--batch-writing')
+const dynamic = process.argv.includes('--dynamic')
+const night = process.argv.includes('--night-journey')
+const correction = night || process.argv.includes('--prompt-correction')
+const review = layouts || correction || process.argv.includes('--prompt-review')
+const writing = batch || review || process.argv.includes('--writing')
+const resume = process.argv.includes('--continue')
+const editPrompt = resume || process.argv.includes('--edit-prompt')
+const references = writing || editPrompt || process.argv.includes('--references')
+const still = process.argv.includes('--still')
+const local = process.argv.includes('--local-handoff')
+const handoff = local || process.argv.includes('--handoff')
+const exiting = process.argv.includes('--exit-plan')
+const follow = exiting || process.argv.includes('--follow')
+const bridge = follow || process.argv.includes('--bridge')
+const videoPrompt = dynamic || references || process.argv.includes('--video-prompt')
+const margin = bridge || videoPrompt || handoff || process.argv.includes('--margin')
+const copying = process.argv.includes('--copy-shot')
+const alternative = copying || process.argv.includes('--alternative')
+const mixed = process.argv.includes('--mixed')
+const segments = mixed || alternative || process.argv.includes('--segments')
+const uses = process.argv.includes('--uses')
+const video = uses || margin || segments || process.argv.includes('--video')
+const spans = references || process.argv.includes('--spans')
+const images = uses || spans || process.argv.includes('--images')
+const staging = images || process.argv.includes('--staging')
+const design = process.argv.includes('--design')
+const raw = '清晨，工厂空无一人，远处一声汽笛。'
+const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
+  prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  ...(layouts ? { port: narrow ? 37778 : 37777, apiPort: narrow ? 38778 : 38777 } : {}),
+  ...(copying ? { port: 37164, apiPort: 38164 } : {}),
+  ...(exiting ? { port: 37169, apiPort: 38169 } : {}),
+  ...(resume ? { port: 37165, apiPort: 38165 } : {}),
+  ...(replay ? { port: 37372, apiPort: 38372 } : {}),
+  env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+    CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
+})
+journey: try {
+  console.log(output)
+  const page = await device()
+  const operations = new Map()
+  if (bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const url = origin + '/projects/canvas-project?tab=chapters'
+  const click = name => page.getByRole('button', { name, exact: true }).click()
+  const { id } = await enterUnderstanding({ page, url, index: 2, title: '清晨', raw })
+  const path = studio + '/chapters/' + id
+  await click('剧本')
+  await click('生成剧本')
+  await analyzeChapter(page, { id, api, send }, '授权补查全文身份')
+  const saved = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')
+  await click('保存')
+  assert.ok((await saved).ok())
+  const scenes = [{ id: 'mill', location: '工厂', items: [{ id: 'dawn', kind: 'action', text: raw }] }]
+  const script = { scenes }
+  if (margin) scenes[0].items[0].text = '连续跟拍十二秒，第七秒第三声敲门落下，然后转身。'
+  if (staging) {
+    script.objects = [{ id: 'lin', name: '林渡', origin: 'manual' }]
+    scenes[0].participants = ['桌左', '桌右'].map((position, i) =>
+      ({ id: 'player' + i, object_id: 'lin', name: '林渡', position }))
+    scenes[0].items[0] = { id: 'dawn', kind: 'action', text: '林渡递表，另一位林渡接住。', participant_ids: ['player0', 'player1'] }
+  }
+  if (images) {
+    script.objects.push({ id: 'jiang', name: '江涛', origin: 'manual' })
+    scenes[0].participants.push({ id: 'mentioned', name: '江涛', object_id: 'jiang' })
+    scenes[0].items[0] = {
+      id: 'dawn', kind: 'dialogue', text: '把表交给江涛。',
+      participant_ids: ['player0', 'player1', 'mentioned'],
+      participation: { player0: { roles: ['speaker'] }, player1: { roles: ['listener'] }, mentioned: { modes: ['mentioned'] } },
+    }
+  }
+  if (layouts) scenes[0].items[0].text += '远处汽笛第三声落下，再看向走廊。'.repeat(22) + '对白末尾'
+  if (night) scenes[0].items[0].text = '夜入工厂，林渡递表后敲门三声，第三声在第七秒结束，随后转身问“谁在那儿”，门框遮挡走廊尽头的人。'
+  await send(path, { structured_script: script }, 'PATCH')
+  const list = url + '&canvases=' + id
+  if (video) {
+    const settings = api + '/api/v1/llm/model-settings'
+    const { default_text_model_id } = await send(settings)
+    if (mixed) await send(api + '/api/v1/llm/models', {
+      id: 'other-video', name: '第二模型', category: 'video', provider_id: 'story-video-provider',
+      capability_profile: { video_modes: { text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } } } },
+    })
+    if (uses || margin || mixed) {
+      const input = (ratio, max_references) => ({
+        supported: true, ratios: [ratio], reference_kinds: ['image'], max_references, duration_by_resolution: { '720p': [5] },
+      })
+      const video_modes = { text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5, 8] } } }
+      if (uses) Object.assign(video_modes, {
+        first_last_frames: input('auto', 2), reference_images: input('16:9', 7), subject_reference: input('16:9', 21),
+      })
+      await send(api + '/api/v1/llm/models/story-video-model', {
+        ...(uses ? { name: 'viduq3-turbo' } : {}), capability_profile: { video_modes },
+      }, 'PATCH')
+    }
+    await send(settings, { default_text_model_id, default_video_model_id: 'story-video-model' }, 'PUT')
+  }
+  await page.goto(list)
+  await click('新建拍摄方案')
+  await click('编辑摄影方向')
+  await page.getByLabel('摄影场次').selectOption('mill')
+  const direction = margin ? '摄影机全程跟拍' : '固定全景'
+  await page.getByLabel('本场摄影方向').fill(direction)
+  const camera = page.waitForResponse(r => r.url().includes('/shooting-plans/') && r.request().method() === 'PUT')
+  await click('采用摄影方向')
+  assert.equal((await (await camera).json()).data.direction.camera.mill.text, direction)
+  await page.getByText(direction, { exact: false }).first().waitFor()
+  const [plan] = await send(path + '/shooting-plans')
+  const detail = path + '/shooting-plans/' + plan.id
+  const initial = await send(detail)
+  assert.equal(plan.storyboard_scene_count, 0)
+  const before = await send(controls)
+  // S08 试拍入口只用于准备独立对照。方案操作开始前固定归属和整个文档。
+  const query = '?project_id=canvas-project'
+  const trial = exiting && await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
+  const trialUrl = trial && studio + '/generation-canvases/' + trial.id + query
+  const originalTrial = trialUrl && await send(trialUrl)
+  const canvases = await send(studio + '/generation-canvases')
+  const tasks = await send(api + '/api/v1/film/tasks')
+  await click('手写一镜')
+  await page.getByLabel('镜头剧本位置').selectOption('dawn')
+  const fields = { 创作意图: '以远声衬出寂静', 画面: '清晨空厂', 声音: '远处一声汽笛', 拍法: '固定机位留白', 预计秒数: '4.5' }
+  if (margin) Object.assign(fields, { 创作意图: '完整呈现敲门与转身', 画面: '门前背影', 声音: '第七秒第三声落下', 拍法: '连续跟拍', 预计秒数: '12' })
+  if (staging) Object.assign(fields, { 画面: '递接特写', 创作意图: '交代流向', 动作阶段: '接表', 承接要求: '保持桌边站位' })
+  if (images) Object.assign(fields, { 画面: '递接特写，青年不露脸', 声音: '把表交给江涛。' })
+  if (night) Object.assign(fields, { 画面: '夜入工厂，门框遮挡走廊尽头的人', 声音: '三声敲击，第七秒第三声落下', 创作意图: '第三声结束再转身，暂不揭示身份' })
+  for (const [label, value] of Object.entries(fields)) await page.getByLabel(label, { exact: true }).fill(value)
+  if (staging) {
+    await click('安排林渡 · 桌左')
+    await click('安排林渡 · 桌右')
+    for (const [label, values] of Object.entries({ 局部称呼: ['青年', '老年'], 持物: ['右手松开', '左手持表'], 动作: ['松手', '接住'] })) {
+      for (const [i, value] of values.entries()) await page.getByLabel(label, { exact: true }).nth(i).fill(value)
+    }
+    await click('记录交接')
+    await page.getByLabel('交接物品').fill('怀表')
+    await page.getByLabel('交接时点').fill('第二秒')
+    await page.getByLabel('递出者').selectOption('player0')
+    await page.getByLabel('接收者').selectOption('player1')
+    await page.getByLabel('递出用手').fill('右手')
+    await page.getByLabel('接收用手').fill('左手')
+  }
+  let image
+  if (images) {
+    const response = await page.request.post(studio + '/files/upload', { multipart: {
+      file: { name: 'lin.png', mimeType: 'image/png', buffer: await page.screenshot() }, project_id: 'canvas-project',
+    } })
+    const uploaded = (await response.json()).data
+    image = uploaded.id
+    await page.getByRole('button', { name: '指定本镜图片' }).first().click({ timeout: 5000 })
+    await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
+    await page.getByLabel('图片用途').fill('正面体态参考')
+    await page.getByLabel('图片输入顺序').fill('2', { timeout: 4000 })
+    if (uses) {
+      await page.getByRole('button', { name: '指定本镜图片' }).last().click()
+      await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click()
+      await page.getByLabel('图片用途').last().fill('正面体态参考')
+    }
+    if (spans) {
+      await page.getByRole('button', { name: '新增动作片段' }).first().click({ timeout: 5000 })
+      await page.getByLabel('片段动作').fill('翻窗')
+      await page.getByLabel('起始秒').fill('2')
+      await page.getByLabel('结束秒').fill('4')
+      await page.getByText('沿用本镜图片', { exact: false }).waitFor()
+      await page.getByLabel('片段替身').fill('替身甲')
+      assert.equal(await page.getByText('沿用本镜图片', { exact: false }).count(), 0)
+      await click('指定片段图片')
+      await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
+      await page.getByLabel('图片用途').last().fill('翻窗背影')
+      await page.getByLabel('图片输入顺序').last().fill('1')
+    }
+    assert.deepEqual((await send(studio + '/files/' + image)).plan_locations, [])
+  }
+  assert.deepEqual(await send(detail), initial)
+  const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+  receipt.catch(() => {})
+  const continueEditing = async (button, field, next, beforeReceipt) => {
+    const received = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    await page.route('**/' + plan.id, async route => {
+      const response = await route.fetch()
+      received.resolve()
+      await release.promise
+      await route.fulfill({ response })
+    }, { times: 1 })
+    await button.click()
+    await received.promise
+    try {
+      assert.ok(await field.isEditable(), next)
+      await field.fill(next, { timeout: 1500 })
+      await beforeReceipt?.()
+    } finally {
+      release.resolve()
+    }
+  }
+  const intent = page.getByLabel('创作意图', { exact: true })
+  if (resume) await continueEditing(page.getByRole('button', { name: '保存镜头', exact: true }), intent, '续编镜头')
+  else await click('保存镜头')
+  let result = (await (await receipt).json()).data
+  assert.deepEqual(result, await send(detail))
+  if (resume) {
+    assert.equal(result.shots[0].intent, fields.创作意图)
+    assert.equal(await intent.inputValue({ timeout: 3000 }), '续编镜头')
+    await click('返回画布列表')
+    await click('放弃修改')
+    await click(plan.name)
+    await page.getByRole('button', { name: '恢复镜头输入' }).click({ timeout: 4000 })
+    assert.equal(await intent.inputValue(), '续编镜头')
+    await page.getByRole('group', { name: '编辑镜头' }).getByRole('button', { name: '取消', exact: true }).click()
+  }
+  assert.deepEqual(result.direction, initial.direction)
+  assert.equal((await send(path + '/shooting-plans'))[0].storyboard_scene_count, images ? 0 : 1)
+  if (images) {
+    if (spans) {
+      const [a, b] = result.shots[0].staging.players
+      assert.equal(b.spans, undefined)
+      assert.equal(a.spans[0].reference.file_id, image)
+      assert.equal(a.spans[0].reference.input_order, 1)
+      assert.equal((await send(studio + '/files/' + image)).plan_locations[1].span_id, a.spans[0].id)
+    }
+    assert.deepEqual(result.shots[0].staging.players.map(p => p.participant_id), ['player0', 'player1'])
+    if (uses) assert.equal(result.shots[0].staging.players[1].reference.file_id, image)
+    else assert.ok(!result.shots[0].staging.players[1].reference)
+    assert.equal(result.shots[0].staging.players[0].reference.file_id, image)
+    assert.equal(result.shots[0].staging.players[0].reference.input_order, 2)
+    assert.equal((await send(studio + '/files/' + image)).plan_locations[0].participant_id, 'player0')
+  }
+  assert.equal(result.shots.length, 1)
+  assert.deepEqual(result.shots[0].item_ids, ['dawn'])
+  await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
+  if (still || bridge) {
+    const buffer = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1])
+    const upload = await page.request.post(studio + '/files/upload', { multipart: {
+      project_id: 'canvas-project', file: { name: 'mill.png', mimeType: 'image/png', buffer: Buffer.from(buffer, 'base64') },
+    } })
+    assert.ok(upload.ok(), await upload.text())
+    const file = (await upload.json()).data.id
+    const expected = result.shots
+    const purposes = bridge ? ['start_frame', 'end_frame', 'image'] : ['start_frame', 'end_frame', 'key_frame', 'image', 'external']
+    for (const purpose of purposes) {
+      await page.getByRole('button', { name: '图片与外部制作', exact: true }).click({ timeout: 5000 })
+      await page.getByLabel('制作用途').selectOption(purpose)
+      await page.getByLabel('制作要求').fill('清晨空厂 · ' + purpose)
+      await page.getByLabel('范围起点').fill('汽笛前')
+      await page.getByLabel('范围终点').fill('汽笛后转身')
+      if (purpose === 'external') await page.getByLabel('制作来源').fill('外拍组')
+      if (purpose === 'image') {
+        await click('复用项目图片')
+        await page.getByTitle('mill', { exact: true }).click()
+      }
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('保存制作位置')
+      const response = await saved
+      assert.ok(response.ok(), await response.text())
+      result = (await response.json()).data
+      assert.deepEqual(await send(detail), result)
+      await page.getByRole('button', { name: '保存制作位置' }).waitFor({ state: 'hidden' })
+    }
+    assert.deepEqual(result.shots, expected)
+    assert.deepEqual(result.video_positions, [])
+    assert.deepEqual(result.still_positions.map(row => row.position.purpose), purposes)
+    assert.equal(new Set(result.still_positions.map(row => row.position.position_id)).size, purposes.length)
+    if (still) assert.equal(result.still_positions[4].source, '外拍组')
+    assert.equal(result.still_positions.find(row => row.position.purpose === 'image').file_id, file)
+  }
+  const progress = async session => {
+    const toggle = session.getByText('查看未交付成果', { exact: true })
+    await toggle.click({ timeout: 5000 })
+    const region = session.getByRole('region', { name: '未交付成果' })
+    const text = await region.innerText({ timeout: 5000 })
+    assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
+    await toggle.click()
+    return text
+  }
+  if (still) {
+    await click('返回画布列表')
+    await click(plan.name)
+    const planned = await progress(page)
+    assert.match(planned, /第 1 镜.*已规划/)
+    assert.match(planned, /起始图.*缺正文.*待素材/)
+    assert.match(planned, /独立图片.*缺正文.*已指定素材/)
+    assert.match(planned, /外部制作.*外拍组/)
+    const purposes = result.still_positions.map(row => row.position.purpose)
+    for (const [i, purpose] of purposes.slice(0, 4).entries()) {
+      const field = page.getByLabel('图片提示词正文').nth(i)
+      await field.waitFor({ timeout: 4000 })
+      const text = await field.inputValue()
+      assert.ok(text.includes('清晨空厂 · ' + purpose) && text.includes('固定全景'), text)
+      assert.equal(text.includes('转身'), purpose === 'end_frame')
+      await field.fill(text + '，晨光')
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await page.getByRole('button', { name: '保存图片正文' }).nth(i).click()
+      result = (await (await saved).json()).data
+      assert.deepEqual(await send(detail), result)
+      assert.equal(result.position_prompts[i].basis.position.position.purpose, purpose)
+    }
+    const first = page.getByLabel('图片提示词正文').first()
+    await first.fill('本地草稿')
+    await click('图片与外部制作')
+    await page.getByLabel('制作用途').waitFor()
+    assert.equal(await first.inputValue({ timeout: 1500 }), '本地草稿')
+    await page.getByRole('button', { name: /^取\s*消$/ }).click()
+    assert.equal(await first.inputValue(), '本地草稿')
+  }
+  if (video) {
+    assert.equal(result.video_models.mill, 'story-video-model')
+    await page.getByRole('button', { name: '直配视频' }).click({ timeout: 5000 })
+    if (margin) {
+      await click('拆分本段')
+      await page.getByLabel('接点秒数').fill('7')
+      await page.getByLabel('共享动作接点').fill('第三声已落，尚未转身')
+      await page.getByLabel('承接方式').fill('保持姿态，不多敲或提前转身')
+      if (bridge) await page.getByLabel('承接画面来源').selectOption('last_frame', { timeout: 3000 })
+      await page.getByLabel('声音起止').first().fill('第七秒结束第三声')
+      await page.getByLabel('声音起止').last().fill('不重放第三声')
+      if (follow) {
+        await page.getByLabel('本镜结束状态').fill('背对门')
+        await page.getByLabel('动作与运镜').last().fill('转身，带出走廊')
+      }
+      if (videoPrompt) {
+        await page.getByLabel('本镜起始状态').fill('门前举手', { timeout: 4000 })
+        await page.getByLabel('本镜结束状态').fill('背对门')
+        await page.getByLabel('动作与运镜').first().fill('缓推，敲门三声')
+        await page.getByLabel('停顿').first().fill('每声之间停一秒')
+      }
+      await page.getByLabel('承担次数').first().fill('3')
+      await page.getByLabel('承担次数').last().fill('0')
+      assert.match(await page.getByRole('group', { name: /主拍法/ }).innerText(), /5 \/ 8\s+秒/)
+      await page.getByRole('button', { name: '按使用范围匹配生成时长' }).click({ timeout: 3000 })
+      assert.deepEqual(await page.getByLabel('生成秒数').evaluateAll(inputs => inputs.map(i => i.value)), ['8', '5'])
+    } else {
+      await page.getByLabel('生成秒数').fill('5')
+      if (!segments && !uses) {
+        await page.getByLabel('本镜起始状态').fill('空厂静默', { timeout: 3000 })
+        await page.getByLabel('本镜结束状态').fill('汽笛渐远')
+      }
+    }
+    assert.match(await page.getByRole('group', { name: /主拍法/ }).innerText(), /提示词限制未知/)
+    const updated = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('保存视频安排')
+    const response = await updated
+    assert.ok(response.ok(), await response.text())
+    result = (await response.json()).data
+    if (uses) {
+      const shared = { file_id: image, role: 'reference', treatment: '原图',
+        sources: [{ participant_id: 'player0' }, { participant_id: 'player1' }] }
+      const row = { ...result.video_positions[0], mode: 'reference_images', references: ['image'], image_inputs: [shared] }
+      const body = { ...response.request().postDataJSON(), revision: result.revision, plan_video: [row] }
+      const saved = await send(detail, body, 'PUT')
+      assert.deepEqual(saved.video_positions[0].image_inputs, [shared])
+      const usesByMember = (await send(studio + '/files/' + image)).plan_locations.filter(r => r.position_id === row.position.position_id)
+      assert.deepEqual(usesByMember.map(r => r.participant_id), ['player0', 'player1'])
+      assert.deepEqual(await send(detail), saved)
+      const invalid = async (image_inputs, message) => {
+        const invalidRow = { ...row, references: image_inputs.map(() => 'image'), image_inputs }
+        await assert.rejects(send(detail, { ...body, revision: saved.revision, plan_video: [invalidRow] }, 'PUT'), message)
+        assert.deepEqual(await send(detail), saved)
+      }
+      await invalid([{ ...shared, role: 'subject' }, { ...shared, role: 'start_frame' }], /422.*互斥/)
+      await invalid([{ ...shared, file_id: 'wrong' }], /422.*原件/)
+      await invalid(Array(8).fill(shared), /422.*超出/)
+      result = saved
+    }
+    if (bridge) {
+      const [first] = result.video_positions
+      assert.deepEqual(first.segment.bridge, { kind: 'last_frame', position_id: first.position.position_id })
+      assert.deepEqual(await send(detail), result)
+      if (follow) await page.locator('p').filter({ hasText: /7–12 秒.*可编写.*等待前段输出的文件末帧/ }).waitFor({ timeout: 3000 })
+      for (const value of ['manual', 'image:' + result.still_positions[2].file_id]) {
+        await click('直配视频')
+        assert.ok(await page.getByRole('button', { name: '拆分本段' }).first().isDisabled())
+        assert.ok(await page.getByRole('button', { name: '合并下一段' }).first().isDisabled())
+        await page.getByLabel('承接画面来源').selectOption(value)
+        const updated = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click('保存视频安排')
+        result = (await (await updated).json()).data
+        assert.deepEqual(result.video_positions[0].segment.bridge, value === 'manual' ? { kind: 'manual' } :
+          { kind: 'alternative', file_id: result.still_positions[2].file_id })
+        if (follow && value === 'manual') {
+          const body = page.getByLabel('视频提示词正文').last()
+          const draft = await body.inputValue({ timeout: 4000 })
+          assert.match(draft, /第三声已落，尚未转身.*转身，带出走廊.*不重放第三声/s)
+          assert.doesNotMatch(draft, /图\d|第七秒结束第三声/)
+          await body.fill(draft + '，停稳')
+          const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+          await page.getByRole('button', { name: '保存视频正文' }).last().click()
+          result = (await (await receipt).json()).data
+          assert.deepEqual(result.position_prompts[0].references ?? [], [])
+          await click('返回画布列表')
+          await click(plan.name)
+          assert.equal(await body.inputValue(), draft + '，停稳')
+          await page.locator('p').filter({ hasText: /7–12 秒.*可编写.*保持姿态，不多敲或提前转身.*等待人工选帧.*暂不可提交/ }).waitFor({ timeout: 3000 })
+        }
+        assert.deepEqual(result.video_positions[1].references, [])
+        assert.deepEqual(await send(detail), result)
+      }
+    }
+    if (follow) {
+      const file = result.still_positions[2].file_id
+      const locations = async () => (await send(studio + '/files/' + file)).plan_locations
+      assert.equal((await locations()).length, 2)
+      assert.equal((await send(detail + '/discard-preview')).plan.references.length, 2)
+      const changeStill = async attach => {
+        await page.getByRole('button', { name: '修改制作位置' }).nth(2).click()
+        if (attach) {
+          await click('复用项目图片')
+          await page.getByTitle('mill', { exact: true }).click()
+        } else await page.getByRole('button', { name: /解除图片/ }).click()
+        const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click('保存制作位置')
+        const next = (await (await saved).json()).data
+        assert.deepEqual(next.video_positions, result.video_positions)
+        assert.deepEqual(next.shots, result.shots)
+        assert.deepEqual(next.position_prompts, result.position_prompts)
+        result = next
+        assert.deepEqual(await send(detail), result)
+      }
+      await changeStill(false)
+      assert.deepEqual((await locations()).map(row => row.purpose), ['固定承接'])
+      assert.equal((await page.request.delete(studio + '/files/' + file)).status(), 409)
+      const stillId = result.still_positions[2].position.position_id
+      await click('直配视频')
+      await page.getByLabel('承接画面来源').selectOption('still:' + stillId, { timeout: 3000 })
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('保存视频安排')
+      result = (await (await saved).json()).data
+      assert.deepEqual(result.video_positions[0].segment.bridge, { kind: 'follow_still', still_id: stillId })
+      assert.deepEqual(await locations(), [])
+      await page.getByText(/动态跟随替代画面.*等待图片/).first().waitFor({ timeout: 4000 })
+      const pending = page.locator('p').filter({ hasText: /7–12 秒.*动态承接等待图片/ })
+      await pending.waitFor({ timeout: 3000 })
+      const progressBefore = await progress(page)
+      assert.match(progressBefore, /0–7 秒.*缺正文/)
+      assert.match(progressBefore, /7–12 秒.*已有正文.*待素材/)
+      await changeStill(true)
+      const progressAfter = await progress(page)
+      assert.match(progressAfter, /7–12 秒.*已有正文.*已指定素材.*核对首帧/)
+      assert.equal(progressAfter.match(/0–7 秒.*/)[0], progressBefore.match(/0–7 秒.*/)[0])
+      await page.locator('p').filter({ hasText: /7–12 秒.*动态承接图片已绑定/ }).waitFor({ timeout: 3000 })
+      await changeStill(false)
+      await pending.waitFor({ timeout: 3000 })
+      assert.deepEqual(await locations(), [])
+      await changeStill(true)
+      assert.deepEqual((await locations()).map(row => row.purpose), ['图片安排', '动态承接'])
+      assert.deepEqual(result.video_positions[1].references, [])
+      await page.getByText(/动态跟随替代画面.*核对原件/).first().waitFor({ timeout: 4000 })
+    }
+    if (videoPrompt) {
+      const texts = page.getByLabel('视频提示词正文')
+      await texts.first().waitFor({ timeout: 4000 })
+      assert.match(await texts.first().inputValue(), /门前举手.*连续跟拍.*缓推，敲门三声.*每声之间停一秒.*第七秒结束第三声.*尚未转身.*余量 1 秒.*保持/s)
+      assert.doesNotMatch(await texts.first().inputValue(), /完整呈现敲门与转身/)
+      assert.equal(await texts.count(), 1)
+      await page.locator('p').filter({ hasText: /7–12 秒.*请补充本段动作与运镜/ }).waitFor({ timeout: 4000 })
+      const commitVideo = async (button, continuation) => {
+        const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        if (continuation) {
+          receipt.catch(() => {})
+          await continueEditing(button, texts.first(), continuation)
+        } else await button.click()
+        const response = await receipt
+        assert.ok(response.ok(), await response.text())
+        result = (await response.json()).data
+        assert.deepEqual(await send(detail), result)
+      }
+      const savePrompt = page.getByRole('button', { name: '保存视频正文' })
+      if (references) {
+        await page.getByRole('checkbox', { name: /翻窗背影/ }).check({ timeout: 4000 })
+        await page.getByRole('checkbox', { name: /正面体态参考/ }).check()
+      }
+      if (dynamic) {
+        await page.getByText('展开预览', { exact: true }).first().click({ timeout: 3000 })
+        await texts.first().fill('开头，结尾')
+        await texts.first().evaluate(el => el.setSelectionRange(2, 2))
+        await page.getByRole('button', { name: /插入动态文字.*摄影机全程跟拍/ }).first().click()
+        assert.equal(await page.getByLabel('当前展开全文').first().textContent(), '开头摄影机全程跟拍，结尾')
+      }
+      await commitVideo(savePrompt.first(), resume && '续编正文')
+      if (resume) {
+        assert.equal(await texts.first().inputValue(), '续编正文')
+        await click('返回画布列表')
+        await click(plan.name)
+        assert.equal(await texts.first().inputValue(), result.position_prompts[0].text)
+        await page.getByRole('button', { name: '恢复视频正文输入' }).click({ timeout: 4000 })
+        assert.equal(await texts.first().inputValue(), '续编正文')
+        await click('取消编辑')
+      }
+      const first = result.position_prompts[0]
+      assert.equal(first.basis.position.segment.count, 3)
+      await click('直配视频')
+      await page.getByLabel('动作与运镜').last().fill('第三声后转身，带出走廊')
+      await page.getByLabel('对白', { exact: true }).last().fill('谁在那儿')
+      await commitVideo(page.getByRole('button', { name: '保存视频安排' }))
+      await texts.nth(1).waitFor()
+      const tail = await texts.nth(1).inputValue()
+      assert.match(tail, /第三声已落，尚未转身.*第三声后转身，带出走廊.*谁在那儿.*不重放第三声.*背对门/s)
+      assert.doesNotMatch(tail, /敲门三声|第七秒结束第三声|每声之间/)
+      await texts.nth(1).fill(tail.replace('不重放第三声', ''))
+      await page.getByText(/请核对覆盖和先后顺序.*不重放第三声/).waitFor()
+      await texts.nth(1).fill(tail + '，停稳')
+      if (references) {
+        assert.equal(await page.getByRole('checkbox', { name: /翻窗背影/ }).count(), 1)
+        await page.getByRole('checkbox', { name: /正面体态参考/ }).last().check()
+      }
+      await commitVideo(savePrompt.nth(1))
+      assert.deepEqual(result.position_prompts[0], first)
+      assert.equal(result.position_prompts[1].basis.position.segment.count, 0)
+      assert.equal(result.position_prompts[1].text, tail + '，停稳')
+      if (references) {
+        await click('图片与外部制作')
+        await page.getByLabel('制作用途').selectOption('image')
+        await page.getByLabel('制作要求').fill('姿态特写')
+        await commitVideo(page.getByRole('button', { name: '保存制作位置' }))
+        await page.getByLabel('图片提示词正文').fill('青年背影')
+        await page.getByRole('group', { name: /独立图片 · 按设计编写/ }).getByRole('checkbox', { name: /翻窗背影/ }).check()
+        await commitVideo(page.getByRole('button', { name: '保存图片正文' }))
+        assert.deepEqual(result.position_prompts.map(p => p.references.map(r => r.purpose)),
+          [['翻窗背影', '正面体态参考'], ['正面体态参考'], ['翻窗背影']])
+        assert.ok(result.position_prompts.every(p => p.references.every(r => r.file_id === image)))
+      }
+    }
+    if (handoff) {
+      await click('直配视频')
+      await page.getByRole('button', { name: '拆分本段' }).first().click()
+      await page.getByLabel('接点秒数').first().fill('5')
+      await page.getByLabel('共享动作接点').first().fill('第二声后，手向门移动')
+      await page.getByLabel('承担次数').first().fill('2')
+      await page.getByLabel('承担次数').nth(1).fill('1')
+      await click('按使用范围匹配生成时长')
+      if (local) {
+        await page.getByRole('button', { name: '拆分本段' }).first().click()
+        await page.getByLabel('接点秒数').first().fill('2')
+        await page.getByLabel('共享动作接点').first().fill('右手持伞')
+        await page.getByLabel('承担次数').first().fill('0')
+        await page.getByLabel('承担次数').nth(1).fill('2')
+      }
+      const commit = async name => {
+        const saving = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click(name)
+        result = (await (await saving).json()).data
+        assert.deepEqual(result, await send(detail))
+      }
+      await commit('保存视频安排')
+      await page.getByText('请求结构建议', { exact: true }).click()
+      await page.getByLabel('建议类型').selectOption('handoff', { timeout: 3000 })
+      await page.getByLabel('建议起镜').selectOption(result.shots[0].id)
+      await page.getByLabel('本次接点建议').fill('不要重放第三声')
+      if (local) await page.getByLabel('允许调整 5 秒接点').check({ timeout: 3000 })
+      await click('授权一次接点判断')
+      await page.getByText(local ? /2–7 秒.*生成 5 秒/ : /0–7 秒.*生成 8 秒/).first().waitFor({ timeout: 15000 })
+      assert.deepEqual(result, await send(detail))
+      if (local) {
+        await page.getByText(/制作余量 8 → 3 秒/).waitFor({ timeout: 3000 })
+        await click('暂不采用')
+        assert.deepEqual(result, await send(detail))
+        await click('重新查看建议')
+      }
+      await commit('采用这条接点建议')
+    }
+    if (margin) {
+      assert.equal(result.shots.length, 1)
+      assert.equal(result.shots[0].duration, 12)
+      assert.deepEqual(result.video_positions.map(v => [v.start_seconds, v.end_seconds, v.seconds, v.segment.count]),
+        local ? [[0, 2, 5, 0], [2, 7, 5, 3], [7, 12, 5, 0]] : [[0, 7, 8, 3], [7, 12, 5, 0]])
+      assert.equal(result.video_positions.at(-2).position.end, '第三声已落，尚未转身')
+      assert.equal(result.video_positions.at(-1).position.start, '第三声已落，尚未转身')
+    } else {
+      assert.equal(result.video_positions[0].seconds, 5)
+      if (!segments && !uses) {
+        assert.match(await page.getByLabel('视频提示词正文').inputValue(), /起始状态：空厂静默.*结束状态：汽笛渐远/s)
+      }
+    }
+    assert.deepEqual(result, await send(detail))
+  }
+  if (segments) {
+    const original = result.video_positions[0].position.position_id
+    const saveVideo = async () => {
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('保存视频安排')
+      const response = await saved
+      assert.ok(response.ok(), await response.text())
+      result = (await response.json()).data
+      assert.deepEqual(result, await send(detail))
+      assert.equal(result.shots.length, 1)
+      await page.getByRole('button', { name: '保存视频安排' }).waitFor({ state: 'hidden' })
+      assert.ok(result.video_positions.every(v => v.approach_id === result.shots[0].id))
+    }
+    await click('直配视频')
+    await click('拆分本段')
+    await page.getByLabel('接点秒数').fill('3')
+    await page.getByLabel('共享动作接点').fill('汽笛已响，机位不动', { timeout: 4000 })
+    await page.getByLabel('承接方式').fill('声音延续')
+    await page.getByLabel('承担次数').first().fill('1')
+    await page.getByLabel('承担次数').last().fill('0')
+    if (mixed) {
+      await page.getByRole('button', { name: '更换本段模型' }).last().click({ timeout: 4000 })
+      await click('第二模型')
+      await page.getByText(/混用模型/).first().waitFor()
+    }
+    await saveVideo()
+    const [a, b] = result.video_positions
+    assert.equal(a.position.position_id, original)
+    assert.equal(a.end_seconds, 3)
+    assert.equal(b.position.start, '汽笛已响，机位不动')
+    assert.deepEqual(b.segment.sources, [original])
+    await click('返回画布列表')
+    await click(plan.name)
+    if (mixed) {
+      const route = '**/models/other-video/capability*'
+      await page.route(route, request => request.abort())
+      await click('直配视频')
+      await page.getByText('能力读取失败，已保留选择', { exact: true }).waitFor({ timeout: 4000 })
+      assert.ok(await page.getByRole('button', { name: '保存视频安排' }).isDisabled())
+      assert.deepEqual(await send(detail), result)
+      await page.getByRole('group', { name: /主拍法/ }).getByRole('button', { name: /取\s*消/ }).click()
+      await page.unroute(route)
+    }
+    await click('直配视频')
+    assert.equal(await page.getByLabel('承接方式').inputValue(), '声音延续')
+    if (mixed) {
+      assert.deepEqual([a.model_id, b.model_id], ['story-video-model', 'other-video'])
+      await page.getByText(/混用模型/).first().waitFor({ timeout: 4000 })
+      await saveVideo()
+      assert.deepEqual(result.video_positions, [a, b])
+      await click('直配视频')
+      await click('统一为场次模型')
+      await saveVideo()
+      assert.deepEqual(result.video_positions, [a, { ...b, model_id: a.model_id }])
+      await click('直配视频')
+    }
+    await click('合并下一段')
+    await saveVideo()
+    assert.equal(result.video_positions.length, 1)
+    assert.equal(result.video_positions[0].segment.count, 1)
+    assert.ok(result.video_positions[0].segment.sources.includes(b.position.position_id))
+  }
+  if (alternative) {
+    const primary = result.video_positions
+    const apply = async name => {
+      const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click(name)
+      const response = await receipt
+      assert.ok(response.ok(), await response.text())
+      result = (await response.json()).data
+      assert.deepEqual(result, await send(detail))
+      assert.deepEqual(result.video_positions, primary)
+      assert.deepEqual(result.shots.map(row => row.duration), [4.5])
+    }
+    await page.getByRole('button', { name: '新增备选拍法' }).click({ timeout: 4000 })
+    await click('拆分本段')
+    await page.getByLabel('共享动作接点').fill('汽笛将响，镜头上摇')
+    await apply('保存备选拍法')
+    assert.equal(result.alternatives[0].selected, false)
+    assert.equal(result.alternatives[0].positions.length, 2)
+    await click('查看备选')
+    await page.getByText(/前接.*后接/).waitFor()
+    await page.getByText(/汽笛将响，镜头上摇/).first().waitFor()
+    await click('取消切换')
+    assert.deepEqual(await send(detail), result)
+    await click('查看备选')
+    await apply('确认采用备选')
+    assert.equal(result.alternatives[0].selected, true)
+    await click('返回画布列表')
+    await click(plan.name)
+    await click('查看备选')
+    await page.getByText(/正式安排.*2 段/).waitFor()
+    await apply('确认恢复主拍法')
+    assert.equal(result.alternatives[0].selected, false)
+    await click('查看备选')
+    await apply('确认采用备选')
+  }
+  await click('返回画布列表')
+  if (copying) {
+    await page.goto(list)
+    await click('复制方案 ' + plan.name)
+    await page.getByLabel('沿用原方案剧本和拍摄范围').check()
+    await page.getByLabel('复用第 1 镜').check({ timeout: 5000 })
+    await page.getByLabel('主拍法视频').check()
+    await click('核对镜头和素材')
+    await page.getByText('剧本条目和已选素材核对通过').waitFor()
+    const savedCopy = page.waitForResponse(r => r.url().endsWith('/copies'))
+    await click('创建副本')
+    const copy = (await (await savedCopy).json()).data
+    assert.deepEqual(copy.video_positions, result.video_positions)
+    assert.deepEqual(copy.alternatives, [])
+    await click('返回画布列表')
+    await click(copy.name)
+    assert.match(await page.getByRole('region', { name: '文字分镜' }).innerText(), /清晨空厂/)
+    assert.deepEqual(await send(path + '/shooting-plans/' + copy.id), copy)
+    assert.deepEqual(await send(detail), result)
+    assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+    assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
+    const after = await send(controls)
+    for (const key of ['direction_calls', 'analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
+    console.log('copy', plan.id, copy.id, copy.revision)
+    break journey
+  }
+  if (exiting) {
+    const remove = page.getByRole('dialog', { name: '移出第 1 场' })
+    const selected = page.getByRole('checkbox', { name: '纳入第 1 场', exact: true })
+    await click(plan.name)
+    await selected.click()
+    const impact = remove.getByRole('region', { name: '受影响的未交付成果' })
+    const affected = await impact.innerText({ timeout: 3000 })
+    assert.ok(affected.includes(result.still_positions[2].file_id))
+    assert.ok(affected.includes(result.position_prompts[0].text))
+    assert.match(affected, /0–7.*缺正文/)
+    await remove.getByRole('button', { name: /取\s*消/ }).click()
+    assert.deepEqual(await send(detail), result)
+    const removeScene = async () => {
+      await selected.click()
+      await remove.getByRole('button', { name: '移出并保留成果' }).click()
+    }
+    const saveScope = async (order, change) => {
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT' &&
+        r.request().postDataJSON().shooting_order?.length === order.length, { timeout: 10000 })
+      await change()
+      assert.ok((await saved).ok())
+      await page.getByText('方案已保存', { exact: true }).waitFor({ timeout: 3000 })
+      const read = await send(detail)
+      assert.deepEqual(read.shooting_order, order)
+      for (const key of ['shots', 'still_positions', 'video_positions', 'position_prompts']) assert.deepEqual(read[key], result[key])
+      result = read
+    }
+    await saveScope([], removeScene)
+    await saveScope(['mill'], () => selected.click())
+    // 服务已移出，暂扣回执，原窗立即勾回。晚到的回执不能覆盖新选择。
+    const held = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const pattern = '**/' + plan.id
+    const delayRemoval = async route => {
+      if (route.request().method() !== 'PUT' || route.request().postDataJSON().shooting_order.length) return route.continue()
+      const response = await route.fetch()
+      held.resolve(response.ok())
+      await release.promise
+      await route.fulfill({ response })
+    }
+    await page.route(pattern, delayRemoval)
+    await saveScope(['mill'], async () => {
+      await removeScene()
+      await page.getByText('保存中…', { exact: true }).first().waitFor({ timeout: 5000 })
+      try {
+        assert.ok(await held.promise)
+        assert.deepEqual((await send(detail)).shooting_order, [])
+        await selected.click({ timeout: 3000 })
+      } finally { release.resolve() }
+    })
+    await page.unroute(pattern, delayRemoval)
+    await saveScope([], removeScene)
+    await click('返回画布列表')
+    await click(plan.name)
+    await saveScope(['mill'], () => selected.click())
+    await click('返回画布列表')
+    await click('放弃方案 ' + plan.name)
+    const discard = page.getByRole('dialog', { name: '放弃拍摄方案' })
+    const loss = discard.getByRole('region', { name: '受影响的未交付成果' })
+    assert.match(await loss.innerText({ timeout: 3000 }), /第七秒第三声落下/)
+    assert.ok((await loss.innerText()).includes(result.still_positions[2].file_id))
+    await discard.getByRole('button', { name: /取\s*消/ }).click()
+    await discard.waitFor({ state: 'hidden' })
+    assert.deepEqual(await send(detail), result)
+  }
+  await click(plan.name)
+  if (still) {
+    for (const [i, item] of result.position_prompts.entries()) {
+      assert.equal(await page.getByLabel('图片提示词正文').nth(i).inputValue(), item.text)
+      assert.ok(item.text.endsWith('晨光'))
+    }
+    for (const row of result.still_positions) {
+      const text = await page.getByRole('region', { name: '文字分镜' }).locator('span').filter({ hasText: '汽笛前' }).filter({ hasText: row.position.intent }).first().innerText()
+      assert.ok(text.includes('汽笛前') && text.includes(row.source || row.file_id || '待补素材'), text)
+    }
+  }
+  if (uses) {
+    await click('直配视频')
+    const role = page.getByLabel('输入用途')
+    await role.first().selectOption('subject', { timeout: 4000 })
+    await page.getByRole('button', { name: '添加图片输入' }).first().click()
+    await role.last().selectOption('start_frame')
+    await page.getByText(/主体与首尾帧互斥/).first().waitFor({ timeout: 3000 })
+    assert.ok(await page.getByRole('button', { name: '保存视频安排' }).isDisabled())
+    await page.getByRole('group', { name: /主拍法/ }).getByRole('button', { name: /取[ ]*消/ }).click()
+    assert.deepEqual(await send(detail), result)
+    await click('直配视频')
+    assert.equal(await role.first().inputValue(), 'reference')
+    await page.getByLabel('视频模式').selectOption('subject_reference')
+    await role.first().selectOption('subject')
+    const subject = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('保存视频安排')
+    const saved = (await (await subject).json()).data
+    assert.equal(saved.video_positions[0].image_inputs[0].role, 'subject')
+    assert.deepEqual(await send(detail), saved)
+    await click('直配视频')
+    await page.getByLabel('视频模式').selectOption('first_last_frames')
+    await role.first().selectOption('start_frame')
+    await page.getByRole('button', { name: '添加图片输入' }).first().click()
+    await role.last().selectOption('end_frame')
+    await page.getByLabel('图片处理').last().fill('裁切右手')
+    const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('保存视频安排')
+    const response = await receipt
+    assert.ok(response.ok(), await response.text())
+    result = (await response.json()).data
+    assert.deepEqual(result.video_positions[0].image_inputs.map(r => [r.file_id, r.role, r.treatment]),
+      [[image, 'start_frame', '原图'], [image, 'end_frame', '裁切右手']])
+    assert.deepEqual(await send(detail), result)
+  }
+  if (uses) {
+    await click('直配视频')
+    await click('拆分本段')
+    await page.getByLabel('图片处理').last().fill('保留全景')
+    assert.ok(await page.getByRole('button', { name: '合并下一段' }).isDisabled())
+    await page.getByRole('group', { name: /主拍法/ }).getByRole('button', { name: /取[ ]*消/ }).click()
+    assert.deepEqual(await send(detail), result)
+  }
+  if (design) {
+    await click('核对共同设计')
+    assert.equal(await page.getByLabel('摄影场次').inputValue(), 'mill')
+    assert.equal(await page.getByLabel('本场摄影方向').inputValue(), '固定全景')
+    await click('调整本镜落实')
+    await page.getByLabel('落实方式').selectOption('exception')
+    await page.getByLabel('本镜说明').fill('门框遮挡')
+    await page.getByLabel('本镜实际拍法').fill('平视跟拍')
+    const change = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('保存本镜决定')
+    const updated = (await (await change).json()).data
+    assert.deepEqual(updated, await send(detail))
+    assert.deepEqual(updated.direction, result.direction)
+    assert.equal(updated.shots[0].technique, '平视跟拍')
+    Object.assign(result, updated)
+    fields.拍法 = '平视跟拍'
+    await click('返回画布列表')
+    await click(plan.name)
+  }
+  const other = await device({ viewport: { width: 375, height: 768 } })
+  await other.goto(list)
+  if (!video && !staging && !design) {
+    await other.getByText(/已完成分镜 1 场.*已交付 0 场/).waitFor({ timeout: 6000 })
+  }
+  await other.getByRole('button', { name: plan.name, exact: true }).click()
+  if (!video && !staging && !design) {
+    const saved = await progress(other)
+    if (still) {
+      assert.equal(saved.match(/已有正文/g)?.length, 4)
+      assert.equal(saved.match(/待素材/g)?.length, 3)
+      assert.doesNotMatch(saved, /缺正文/)
+    } else assert.match(saved, /第 1 镜.*仅设计/)
+  }
+  for (const session of [page, other]) {
+    const region = session.getByRole('region', { name: '文字分镜' })
+    const text = await region.innerText()
+    for (const word of [...Object.values(fields), ...(spans ? ['替身甲', '翻窗背影', '图1.1', '输入顺序 1'] : []), ...(images ? ['正面体态参考', '输入顺序 2', image] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
+    if (videoPrompt) {
+      if (dynamic) {
+        await region.getByText('展开预览', { exact: true }).first().click()
+        assert.equal(await region.getByLabel('当前展开全文').first().textContent(), '开头摄影机全程跟拍，结尾')
+      }
+      if (references) {
+        assert.equal(await region.getByLabel('图片提示词正文').inputValue(), '青年背影')
+        assert.equal(await region.getByRole('checkbox', { checked: true, name: /翻窗背影|正面体态参考/ }).count(), 4)
+      }
+      for (const [index, prompt] of result.position_prompts.filter(p => p.purpose === 'segment').entries()) {
+        assert.equal(await region.getByLabel('视频提示词正文').nth(index).inputValue(), prompt.text)
+        assert.equal(prompt.position_id, result.video_positions[index].position.position_id)
+      }
+    }
+    if (margin) {
+      for (const word of ['计划使用 12 秒', local ? '计划生成 15 秒' : '计划生成 13 秒', local ? '制作余量 3 秒' : '制作余量 1 秒', '重叠 0 秒', '费用未知',
+        '素材实际时长未知', '后期', '保持姿态，不多敲或提前转身', '不重放第三声']) assert.ok(text.includes(word), word)
+    } else if (video) assert.match(text, /整镜视频.*0.*4.5.*5.*费用未知/)
+    if (bridge) for (const word of ['计划使用终点 7 秒', '第三声已落，尚未转身', '文件末帧', '替代画面', '起始图', '结束图', '未批准后段首帧输入']) assert.ok(text.includes(word), word)
+    if (alternative) assert.ok(text.includes('正式采用备选'), text)
+    if (design) assert.ok(text.includes('已确认例外') && text.includes('门框遮挡'))
+    assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
+  }
+  assert.deepEqual(await storyboardRequests(other, controls).send(detail), result)
+  if (dynamic) {
+    const field = page.getByLabel('视频提示词正文').first()
+    const marker = '{{设计:["camera","mill"]}}'
+    assert.equal(await field.inputValue(), '开头' + marker + '，结尾')
+    await field.fill([direction, marker, '强调', marker, '对白：别动！'].join('\n'))
+    await page.getByText(/固定文字与动态引用重复/).first().waitFor({ timeout: 3000 })
+    const full = page.getByLabel('当前展开全文').first()
+    assert.equal(await full.textContent(), '摄影机全程跟拍\n摄影机全程跟拍\n强调\n摄影机全程跟拍\n对白：别动！')
+    const limit = page.getByLabel('手填字符上限').first()
+    await limit.fill('0', { timeout: 3000 })
+    await page.getByText('字符上限应为正整数').waitFor({ timeout: 3000 })
+    await limit.fill('10')
+    await click('移除这行固定文字')
+    await page.getByText(/仍超限.*手动/).waitFor({ timeout: 3000 })
+    assert.equal(await full.textContent(), '摄影机全程跟拍\n强调\n摄影机全程跟拍\n对白：别动！')
+    await field.fill('{{设计:["camera","旧场"]}}')
+    await page.getByText(/技术问题.*待解析/).waitFor({ timeout: 3000 })
+    assert.doesNotMatch(await full.textContent(), /摄影机全程跟拍/)
+    await page.getByRole('button', { name: '取消编辑', exact: true }).click()
+    assert.equal(await full.textContent(), '开头摄影机全程跟拍，结尾')
+    assert.deepEqual(await send(detail), result)
+    await click('编辑摄影方向')
+    await page.getByLabel('摄影场次').selectOption('mill')
+    await page.getByLabel('本场摄影方向').fill('从侧面跟拍')
+    const change = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('采用摄影方向')
+    const updated = (await (await change).json()).data
+    assert.deepEqual(updated.position_prompts, result.position_prompts)
+    assert.deepEqual(await send(detail), updated)
+    await page.getByText('开头从侧面跟拍，结尾', { exact: true }).first().waitFor({ timeout: 4000 })
+    const impact = page.getByRole('region', { name: '提示词更新范围' })
+    await impact.waitFor({ timeout: 3000 })
+    assert.match(await impact.innerText(), /第 1 场.*第 1 镜.*连续跟拍.*0–7 秒.*视频片段/)
+    assert.match(await impact.innerText(), /开头摄影机全程跟拍，结尾.*开头从侧面跟拍，结尾/s)
+    assert.doesNotMatch(await impact.innerText(), /7–12 秒/)
+    const commit = async name => {
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click(name)
+      result = (await (await saved).json()).data
+      assert.deepEqual(await storyboardRequests(other, controls).send(detail), result)
+    }
+    await click('编辑摄影方向')
+    await page.getByLabel('摄影场次').selectOption('mill')
+    await page.getByLabel('本场摄影方向').fill(direction)
+    await commit('采用摄影方向')
+    await impact.waitFor({ state: 'hidden', timeout: 3000 })
+    await click('图片与外部制作')
+    await page.getByLabel('制作要求').fill('门前背影')
+    await page.getByLabel('范围起点').fill('敲门前')
+    await commit('保存制作位置')
+    await page.getByLabel('图片提示词正文').fill('起始图人工正文')
+    await commit('保存图片正文')
+    const original = result
+    await click('直配视频')
+    await page.getByLabel('声音起止').last().fill('第三声后只留风声')
+    await commit('保存视频安排')
+    assert.deepEqual(result.position_prompts, original.position_prompts)
+    await impact.waitFor({ timeout: 3000 })
+    assert.match(await impact.innerText(), /第 1 场.*第 1 镜.*连续跟拍.*7–12 秒.*视频片段.*第三声后只留风声/s)
+    assert.doesNotMatch(await impact.innerText(), /0–7 秒|起始图/)
+    await page.getByRole('button', { name: '按设计重新编写', exact: true }).last().click()
+    await click('取消编辑')
+    assert.deepEqual(await send(detail), result)
+  }
+  if (references) {
+    for (const kind of ['图片', '视频']) {
+      const field = page.getByLabel(kind + '提示词正文').first()
+      const originalText = await field.inputValue()
+      if (editPrompt) {
+        await field.fill('先放弃这份调整')
+        if (kind === '视频') {
+          await page.getByText(/直接编辑可能偏离设计/).waitFor()
+          await page.getByRole('link', { name: '返回本镜设计' }).click({ timeout: 3000 })
+          assert.match(page.url(), /#plan-shot-/)
+        }
+        await page.getByRole('button', { name: '取消编辑' }).click({ timeout: 3000 })
+        assert.equal(await field.inputValue(), originalText)
+        assert.deepEqual(await send(detail), result)
+      }
+      const text = originalText + '，柔光'
+      await field.fill(text)
+      const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await page.getByRole('button', { name: '保存' + kind + '正文' }).first().click()
+      const response = await receipt
+      assert.ok(response.ok(), await response.text())
+      const changed = (await response.json()).data
+      const target = changed.position_prompts.find(p => p.text === text)
+      for (const original of result.position_prompts) {
+        const current = changed.position_prompts.find(p => p.position_id === original.position_id)
+        assert.deepEqual(current, target === current ? { ...original, text } : original)
+      }
+      assert.ok(target)
+      assert.deepEqual(await send(detail), changed)
+      if (editPrompt) {
+        const undo = page.getByRole('button', { name: '撤销' + kind + '正文修改' })
+        await undo.waitFor({ timeout: 3000 })
+        const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await undo.click()
+        const restored = (await (await receipt).json()).data
+        assert.deepEqual(await storyboardRequests(other, controls).send(detail), restored)
+        for (const key of ['shots', 'shot_designs', 'video_positions', 'still_positions']) {
+          assert.deepEqual(changed[key], result[key])
+          assert.deepEqual(restored[key], result[key])
+        }
+        assert.equal(restored.position_prompts.length, result.position_prompts.length)
+        for (const prompt of result.position_prompts) {
+          assert.deepEqual(restored.position_prompts.find(p => p.position_id === prompt.position_id), prompt)
+        }
+        assert.equal(await field.inputValue(), originalText)
+        result = restored
+      } else result = changed
+    }
+  }
+  const panel = page.getByRole('group', { name: '选择编写位置' })
+  if (compare) {
+    await page.getByText('批量编写', { exact: true }).click()
+    const methods = panel.getByLabel('编写方式')
+    const read = storyboardRequests(other, controls).send
+    const all = []
+    for (const modes of [['design', 'design', 'design'], ['smart', 'smart', 'smart'], ['smart', 'design', 'smart']]) {
+      const start = performance.now()
+      const offset = (await send(controls)).direction_calls?.length ?? 0
+      for (const [i, mode] of modes.entries()) await methods.nth(i).selectOption(mode)
+      const admissions = []
+      const collect = response => {
+        if (response.url().endsWith('/direction-tasks') && response.request().method() === 'POST') admissions.push(response)
+      }
+      page.on('response', collect)
+      await send(controls, { pause_worker: true })
+      await panel.getByRole('button', { name: '确认批量编写' }).click()
+      const count = modes.filter(m => m === 'smart').length
+      for (let i = 0; i < 100 && admissions.length < count; i++) await page.waitForTimeout(100)
+      page.off('response', collect)
+      assert.deepEqual(admissions.map(response => response.status()), Array(count).fill(200))
+      if (count) {
+        const request = admissions[0].request()
+        const duplicate = await page.request.post(request.url(), {
+          headers: { 'X-Storyboard-Window': request.headers()['x-storyboard-window'] },
+          data: { ...request.postDataJSON(), request_id: crypto.randomUUID() },
+        })
+        assert.equal(duplicate.status(), 409)
+        assert.match(await duplicate.text(), /task_target_busy/)
+      }
+      await send(controls, { pause_worker: false })
+      const drafts = panel.getByLabel('批量编写候选')
+      await panel.getByRole('button', { name: '清空本批候选并重新选择', disabled: false }).waitFor({ timeout: 30000 })
+      assert.equal(await drafts.count(), 3, await panel.innerText())
+      const texts = await drafts.evaluateAll(nodes => nodes.map(n => n.value))
+      const calls = ((await send(controls)).direction_calls ?? []).slice(offset)
+      console.log(modes, texts, texts.map(t => t.length), calls.length, performance.now() - start)
+      const rows = [...result.still_positions, ...result.video_positions]
+      const scopes = calls.filter(row => row.at(-1).includes('"storyboard"')).map(row => JSON.parse(row.at(-1)).storyboard.writing)
+      assert.deepEqual(scopes.map(s => s.position.position.position_id).sort(),
+        rows.filter((_, i) => modes[i] === 'smart').map(row => row.position.position_id).sort())
+      for (const scope of scopes) {
+        const saved = result.position_prompts.find(p => p.position_id === scope.position.position.position_id)
+        assert.equal(scope.references.length, saved?.references?.length ?? 0)
+      }
+      assert.equal(calls.length, modes.filter(m => m === 'smart').length * 2)
+      assert.deepEqual(await read(detail), result)
+      all.push(texts)
+      await panel.getByRole('button', { name: '清空本批候选并重新选择' }).click()
+    }
+    const [rule, smart, mixedTexts] = all
+    assert.match(rule[0], /姿态特写.*摄影机全程跟拍/s)
+    assert.doesNotMatch(rule[0], /敲门|转身/)
+    assert.deepEqual(smart, ['桌左青年，柔光', '桌左青年，柔光', '桌左青年，柔光'])
+    assert.match(rule[1], /缓推，敲门三声.*第七秒结束第三声.*余量 1 秒/s)
+    assert.match(rule[2], /第三声已落，尚未转身.*第三声后转身.*谁在那儿.*不重放第三声/s)
+    assert.deepEqual(mixedTexts, [smart[0], rule[1], smart[2]])
+  } else if (batch) {
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().endsWith('/direction-tasks')) {
+        const body = request.postDataJSON()
+        if (body.writing) operations.set(body.request_id, body.storyboard_operation_id)
+      }
+    })
+    await verifyReplay(page, '**/direction-tasks', 'POST', body =>
+      body.writing && { ...body, writing: { ...body.writing, text: '替换正文' } })
+    await verifyReplay(page, '**/' + plan.id, 'PUT', body =>
+      body.write_prompt && { ...body, write_prompt: { ...body.write_prompt, text: '替换正文' } })
+    await page.getByText('批量编写', { exact: true }).click({ timeout: 4000 })
+    const methods = panel.getByLabel('编写方式')
+    assert.equal(await methods.count(), 3)
+    for (const [i, mode] of ['smart', 'design', 'smart'].entries()) await methods.nth(i).selectOption(mode)
+    if (stale) await send(controls, { report_mode: 'hold-writing' })
+    await send(controls, { writing_faults: stale ? [{ codes: ['outside'] }] : [{ codes: ['outside'] }, { text: ' ' }, { extra: [] }] })
+    await panel.getByRole('button', { name: '确认批量编写' }).click()
+    const waitForCalls = async count => {
+      // 领取和查阅前仍有修订保护。等两份授权均已外发，再保存人工修改。
+      for (let i = 0; i < 150; i++) {
+        if ((await send(controls)).direction_calls?.length === (before.direction_calls?.length ?? 0) + count) return
+        await page.waitForTimeout(100)
+      }
+      assert.fail('未收到预期的文本请求 ' + count)
+    }
+    if (stale) {
+      await waitForCalls(4)
+      await page.getByLabel('图片提示词正文').fill('人工例外：保留逆光')
+      const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('保存图片正文')
+      assert.ok((await receipt).ok())
+      await send(controls, { report_mode: 'normal' })
+    }
+    await panel.getByText('候选待确认', { exact: true }).nth(1).waitFor({ timeout: 20000 })
+    await panel.getByRole('alert').filter({ hasText: /素材代号/ }).waitFor({ timeout: 12000 })
+    const calls = (await send(controls)).direction_calls.slice(before.direction_calls?.length ?? 0)
+    assert.equal(calls.length, 4)
+    const sent = calls.filter(row => row.at(-1).includes('"storyboard"')).map(row => JSON.parse(row.at(-1)).storyboard.writing)
+    assert.deepEqual(sent.map(item => item.position.position.position_id).sort(),
+      [result.still_positions[0], result.video_positions[1]].map(r => r.position.position_id).sort())
+    assert.doesNotMatch(JSON.stringify(calls), /每声之间停一秒/)
+    if (stale) {
+      const imageRow = methods.first().locator('xpath=../..')
+      const save = panel.getByRole('button', { name: '保存本份正文' })
+      await imageRow.getByText('依据已变，请重新决定').waitFor({ timeout: 3000 })
+      for (const label of ['发起依据', '青年背影', '当前正文', '人工例外：保留逆光']) assert.ok((await imageRow.innerText()).includes(label))
+      assert.equal(await imageRow.getByLabel('批量编写候选').inputValue(), '桌左青年，柔光')
+      assert.ok(await save.first().isDisabled())
+      assert.ok(await save.last().isEnabled())
+      const changed = await send(detail)
+      const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await save.last().click()
+      assert.ok((await receipt).ok())
+      await imageRow.getByRole('button', { name: '拒绝本份候选' }).click()
+      await imageRow.getByText('已拒绝').waitFor()
+      await other.reload()
+      await other.getByRole('button', { name: plan.name, exact: true }).click()
+      assert.equal(await other.getByLabel('图片提示词正文').inputValue(), '人工例外：保留逆光')
+      const finished = await storyboardRequests(other, controls).send(detail)
+      assert.equal(finished.revision, result.revision + 2)
+      for (const prompt of changed.position_prompts) {
+        const actual = finished.position_prompts.find(p => p.position_id === prompt.position_id)
+        if (prompt.basis.position.start_seconds === 0) assert.match(actual.text, /每声之间停一秒/)
+        else assert.deepEqual(actual, prompt)
+      }
+      result = finished
+      // 分别修改一项输入，保持原稿不变。只读回执不得恢复已撤下的引用。
+      const checkChange = async (count, index, change, button, expected) => {
+        await panel.getByRole('button', { name: '清空本批候选并重新选择' }).click()
+        await methods.nth(index).selectOption('smart')
+        await send(controls, { report_mode: 'hold-writing' })
+        await panel.getByRole('button', { name: '确认批量编写' }).click()
+        await waitForCalls(count)
+        await change()
+        const put = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click(button)
+        const saved = await put
+        assert.ok(saved.ok(), await saved.text())
+        result = (await saved.json()).data
+        await send(controls, { report_mode: 'normal' })
+        await panel.getByText('依据已变，请重新决定').waitFor({ timeout: 12000 })
+        assert.match(await panel.innerText(), expected)
+        assert.ok(await save.isDisabled())
+        await panel.getByRole('button', { name: '拒绝本份候选' }).click()
+        if (await page.getByRole('button', { name: '查看设计进度' }).count()) await click('查看设计进度')
+        await click('刷新设计进度')
+        assert.deepEqual(await storyboardRequests(other, controls).send(detail), result)
+      }
+      await checkChange(6, 0, () => page.getByRole('group', { name: /独立图片 · 按设计编写/ })
+        .getByRole('checkbox', { name: /翻窗背影/ }).uncheck(), '保存图片正文', /翻窗背影/)
+      assert.deepEqual(result.position_prompts.find(p => p.purpose === 'image').references ?? [], [])
+      await checkChange(8, 0, async () => {
+        await click('编辑摄影方向')
+        await page.getByLabel('摄影场次').selectOption('mill')
+        await page.getByLabel('本场摄影方向').fill('从侧面跟拍')
+      }, '采用摄影方向', /摄影机全程跟拍.*从侧面跟拍/s)
+      await checkChange(10, 2, async () => {
+        await click('直配视频')
+        await page.getByLabel('生成秒数').last().fill('8')
+      }, '保存视频安排', /5s.*8s/s)
+      assert.equal(result.video_positions[1].seconds, 8)
+      assert.deepEqual(result.position_prompts.find(p => p.purpose === 'image').references ?? [], [])
+      assert.equal(result.position_prompts.find(p => p.purpose === 'image').text, '人工例外：保留逆光')
+    }
+  }
+  if (batch && !stale && !compare) {
+    assert.deepEqual(await send(detail), result)
+    await panel.getByRole('button', { name: '保存本份正文' }).first().waitFor({ timeout: 3000 })
+    const adopt = panel.getByRole('button', { name: '保存本份正文' })
+    const saveBatch = async () => {
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await adopt.first().click({ timeout: 4000 })
+      assert.ok((await saved).ok())
+      return storyboardRequests(other, controls).send(detail)
+    }
+    const partial = await saveBatch()
+    const imageId = result.still_positions[0].position.position_id
+    for (const prompt of result.position_prompts) {
+      assert.deepEqual(partial.position_prompts.find(p => p.position_id === prompt.position_id),
+        prompt.position_id === imageId ? { ...prompt, text: '桌左青年，柔光' } : prompt)
+    }
+    if (!migration) {
+      await other.reload()
+      await other.getByRole('button', { name: plan.name, exact: true }).click()
+      const kept = await progress(other)
+      assert.match(kept, /未安排正式对白/)
+      assert.match(kept, /7–12 秒.*已有正文/)
+      assert.equal(kept.match(/已有正文/g)?.length, 3)
+      assert.equal(await other.getByLabel('图片提示词正文').inputValue(), '桌左青年，柔光')
+      assert.deepEqual(await storyboardRequests(other, controls).send(detail), partial)
+      assert.equal((await send(controls)).direction_calls.length, (before.direction_calls?.length ?? 0) + 4)
+    }
+    const retry = panel.getByRole('button', { name: '仅重试此位置' })
+    for (const issue of [/正文不能为空/, /核对说明和代号列表/]) {
+      await retry.click({ timeout: 4000 })
+      await panel.getByRole('alert').filter({ hasText: issue }).waitFor({ timeout: 15000 })
+    }
+    await retry.click()
+    await panel.getByText('候选待确认', { exact: true }).nth(1).waitFor({ timeout: 15000 })
+    assert.equal(operations.size, 5)
+    assert.ok([...operations.values()].every(Boolean))
+    assert.equal(new Set(operations.values()).size, 1)
+    await panel.getByText('本批文本请求 · 8', { exact: true }).waitFor({ timeout: 3000 })
+    assert.deepEqual(await send(detail), partial)
+    await saveBatch()
+    const finished = await saveBatch()
+    assert.equal(finished.revision, result.revision + 3)
+    for (const key of ['video_positions', 'still_positions', 'shots']) assert.deepEqual(finished[key], result[key])
+    assert.deepEqual(finished.position_prompts.find(p => p.position_id === imageId), partial.position_prompts.find(p => p.position_id === imageId))
+    await other.reload()
+    await other.getByRole('button', { name: plan.name, exact: true }).click()
+    assert.equal(await other.getByLabel('图片提示词正文').inputValue(), '桌左青年，柔光')
+    result = finished
+    const attempts = (await send(controls)).direction_calls.slice(-6)
+    assert.deepEqual(attempts.filter(row => row.at(-1).includes('"storyboard"')).map(row =>
+      JSON.parse(row.at(-1)).storyboard.writing.position.start_seconds), [7, 7, 7])
+    if (migration) {
+      const savePosition = async button => {
+        const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await button.click()
+        const response = await saved
+        assert.ok(response.ok(), await response.text())
+        return storyboardRequests(other, controls).send(detail)
+      }
+      const manual = page.getByLabel('视频提示词正文').first()
+      await manual.fill((await manual.inputValue()) + '，手写保持三声')
+      await savePosition(page.getByRole('button', { name: '保存视频正文' }).first())
+      await page.getByLabel('替代末段').selectOption('0')
+      await click('新增备选拍法')
+      const source = await savePosition(page.getByRole('button', { name: '保存备选拍法' }))
+      assert.equal(source.alternatives.length, 1)
+      const usage = async () => (await send(studio + '/files/' + image)).plan_locations
+      const originalUsage = await usage()
+      await send(controls, { pause_worker: true })
+      const first = page.getByLabel('视频提示词正文').first().locator('xpath=ancestor::div[1]')
+      await first.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
+      await first.getByLabel('本次编写建议').fill('等候核对')
+      const admission = page.waitForResponse(r => r.url().endsWith('/direction-tasks') && r.request().method() === 'POST')
+      await first.getByRole('button', { name: '授权智能编写' }).click()
+      const taskId = (await (await admission).json()).data.task_id
+      const taskPath = api + '/api/v1/film/tasks/' + taskId + '/result'
+      const task = await send(taskPath)
+      assert.equal(task.status, 'queued')
+      assert.equal(task.metadata.target, source.shots[0].id)
+      if (sync) {
+        const revised = await send(path, { structured_script: { ...script, scenes: [...scenes,
+          { id: 'night', items: [{ id: 'late', kind: 'action', text: '夜幕降临。' }] }] } }, 'PATCH')
+        await page.reload()
+        await click(plan.name)
+        assert.deepEqual(await send(detail), source)
+        await page.getByText('核对剧本差异', { exact: true }).click()
+        const opening = page.waitForRequest(r => r.url().endsWith('/sync'))
+        await click('预览同步')
+        const dialog = page.getByRole('dialog', { name: '同步正式剧本' })
+        const preview = await dialog.innerText({ timeout: 5000 })
+        assert.ok(preview.includes(taskId.slice(0, 8)), preview)
+        assert.ok(preview.includes('手写保持三声') && preview.includes('视频制作位置') && preview.includes('智能编写 · 第 1 镜'), preview)
+        const request = (await opening).postDataJSON()
+        const outdated = { ...request, confirm: true, revision: source.revision - 1 }
+        assert.equal((await page.request.post(detail + '/sync', { data: outdated })).status(), 409)
+        await click('取消同步')
+        assert.deepEqual(await usage(), originalUsage)
+        assert.deepEqual(await send(detail), source)
+        await click('预览同步')
+        const commit = page.waitForResponse(r => r.url().endsWith('/sync') && r.request().postDataJSON().confirm)
+        await click('确认整套同步')
+        assert.ok((await commit).ok())
+        const updated = await storyboardRequests(other, controls).send(detail)
+        assert.equal(updated.basis_version, revised.basis_version)
+        assert.deepEqual(updated.structured_script, revised.structured_script)
+        for (const key of ['shots', 'still_positions', 'video_positions', 'alternatives', 'position_prompts'])
+          assert.deepEqual(updated[key], source[key])
+        assert.deepEqual(await usage(), originalUsage)
+        assert.deepEqual((await send(taskPath)).metadata, task.metadata)
+        await dialog.waitFor({ state: 'hidden' })
+        const line = { ...scenes[0].items[0], text: '表先留在这里。',
+          participation: { player1: { roles: ['speaker'] }, player0: { roles: ['listener'] } } }
+        const merged = { ...scenes[0], items: [line, revised.structured_script.scenes[1].items[0]] }
+        const latest = await send(path, { structured_script: { ...script, scenes: [merged] } }, 'PATCH')
+        await page.reload()
+        await click(plan.name)
+        await page.getByText('核对剧本差异', { exact: true }).click()
+        await click('预览同步')
+        const changed = await dialog.innerText({ timeout: 5000 })
+        for (const text of ['表先留在这里。', '林渡（player1）', '原镜已移除', image, '手写保持三声'])
+          assert.ok(changed.includes(text), text)
+        assert.deepEqual(await usage(), originalUsage)
+        await click('确认整套同步')
+        await dialog.waitFor({ state: 'hidden' })
+        const final = await storyboardRequests(other, controls).send(detail)
+        assert.equal(final.basis_version, latest.basis_version)
+        assert.deepEqual(final.shots, [])
+        assert.deepEqual(await usage(), [])
+        assert.ok(final.sync_reviews.some(row => row.includes('手写保持三声')))
+        assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+        const after = await send(controls)
+        assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + 10)
+        assert.deepEqual(after.media_calls, before.media_calls)
+        console.log(id, source.id, updated.revision, originalUsage.length, 'script sync')
+        break journey
+      }
+      await click('拆镜')
+      await page.getByLabel('切点说明').fill('第三声落下')
+      await page.getByLabel('切点秒数').fill('7')
+      await page.getByText('制作成果对应', { exact: true }).waitFor({ timeout: 3000 })
+      await page.getByLabel('制作成果对应').getByText(taskId, { exact: false }).waitFor({ timeout: 3000 })
+      assert.equal(await page.getByLabel('片段动作', { exact: true }).count(), 1)
+      await page.getByLabel('交接物品').fill('另一件道具')
+      const rejected = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('确认拆镜')
+      assert.equal((await rejected).status(), 422)
+      assert.deepEqual(await send(detail), source)
+      assert.deepEqual(await usage(), originalUsage)
+      await click('取消拆镜')
+      assert.deepEqual(await send(detail), source)
+      assert.deepEqual(await usage(), originalUsage)
+      await click('拆镜')
+      await page.getByLabel('切点说明').fill('第三声落下')
+      await page.getByLabel('切点秒数').fill('7')
+      const change = async name => {
+        const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click(name)
+        const response = await saved
+        assert.ok(response.ok(), await response.text())
+        return storyboardRequests(other, controls).send(detail)
+      }
+      const split = await change('确认拆镜')
+      assert.deepEqual(split.video_positions.map(v => [v.shot_id, v.start_seconds, v.end_seconds]), [
+        [split.shots[0].id, 0, 7], [split.shots[1].id, 0, 5]])
+      assert.deepEqual(split.production_history.position_prompts, source.position_prompts)
+      assert.equal(split.alternatives[0].positions[0].shot_id, split.shots[0].id)
+      assert.ok(split.position_prompts.some(p => p.text.includes('手写保持三声')))
+      assert.ok((await usage()).every(row => row.shot_id !== source.shots[0].id))
+      assert.equal(split.shots[1].staging.players[0].spans, undefined)
+      const texts = source.position_prompts.filter(p => p.purpose === 'segment')
+      assert.equal(texts.length, 2)
+      for (const row of texts) assert.deepEqual(split.position_prompts.find(p => p.position_id === row.position_id).text, row.text)
+      await click('与下一镜合并')
+      await page.getByLabel('制作成果对应').waitFor()
+      await click('取消合镜')
+      assert.deepEqual(await send(detail), split)
+      await click('与下一镜合并')
+      const joined = await change('确认合镜')
+      assert.deepEqual(joined.video_positions, source.video_positions.map(v => ({
+        ...v, approach_id: joined.shots[0].id, shot_id: joined.shots[0].id,
+      })))
+      assert.deepEqual(joined.shots[0].staging, source.shots[0].staging)
+      assert.equal(joined.shots[0].duration, 12)
+      assert.equal(joined.alternatives[0].positions[0].shot_id, joined.shots[0].id)
+      assert.ok(joined.position_prompts.some(p => p.text.includes('手写保持三声')))
+      assert.deepEqual((await send(taskPath)).metadata, task.metadata)
+      assert.equal((await send(taskPath)).status, 'queued')
+      await click('拆镜')
+      await page.getByLabel('切点说明').fill('跨段')
+      const cross = await change('确认拆镜')
+      assert.deepEqual(cross.video_positions, [])
+      assert.equal(cross.position_prompts, undefined)
+      assert.deepEqual(cross.production_history.position_prompts.filter(p => p.shot_id === joined.shots[0].id), joined.position_prompts)
+      result = cross
+    }
+  } else if (writing && !stale && !compare) {
+    const imagePrompt = page.getByLabel('图片提示词正文').locator('xpath=ancestor::fieldset[1]')
+    await imagePrompt.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
+    await imagePrompt.getByLabel('本次编写建议').fill('突出青年')
+    await imagePrompt.getByRole('button', { name: '授权智能编写' }).click()
+    const draft = page.getByLabel('智能编写候选')
+    await draft.waitFor({ timeout: 15000 })
+    assert.equal(await draft.inputValue(), '桌左青年，柔光')
+    assert.deepEqual(await send(detail), result)
+    const actual = await send(controls)
+    assert.equal(actual.direction_calls.length, (before.direction_calls?.length ?? 0) + 2)
+    const evidence = JSON.parse(actual.direction_calls.at(-1).at(-1))
+    assert.equal(evidence.suggestion, '突出青年')
+    const original = result.position_prompts.find(p => p.position_id === evidence.storyboard.writing.position.position.position_id)
+    assert.equal(evidence.storyboard.writing.text, original.text)
+    const comparison = page.getByRole('group', { name: '正文全文核对' })
+    await comparison.waitFor({ timeout: 3000 })
+    const comparisonText = await comparison.innerText()
+    for (const label of ['智能编写', '适用设计', '当前选择', original.text, original.position_id]) assert.ok(comparisonText.includes(label), comparisonText)
+    await click('保留原稿')
+    assert.equal(await page.getByRole('button', { name: '采用编写候选' }).count(), 0)
+    assert.deepEqual(await send(detail), result)
+    await click('重新核对候选')
+    await draft.fill('桌左青年，侧光')
+    const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('采用编写候选')
+    assert.ok((await receipt).ok())
+    const changed = await send(detail)
+    assert.deepEqual(changed.position_prompts.at(-1), { ...original, text: '桌左青年，侧光' })
+    assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+    assert.deepEqual((await send(controls)).media_calls, before.media_calls)
+    const second = page.getByLabel('视频提示词正文').nth(1).locator('xpath=ancestor::div[1]')
+    await second.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
+    await second.getByLabel('本次编写建议').fill('突出转身')
+    await second.getByRole('button', { name: '授权智能编写' }).click()
+    await draft.nth(1).waitFor({ timeout: 15000 })
+    await draft.first().locator('xpath=ancestor::fieldset[1]').getByRole('alert').filter({ hasText: /请核对覆盖和先后顺序/ }).first().waitFor({ timeout: 3000 })
+    const final = await send(controls)
+    const videoScope = JSON.parse(final.direction_calls.at(-1).at(-1))
+    assert.equal(videoScope.suggestion, '突出转身')
+    assert.equal(videoScope.storyboard.writing.position.start_seconds, 7)
+    assert.ok(JSON.stringify(videoScope).includes('谁在那儿'))
+    assert.doesNotMatch(JSON.stringify(videoScope), /每声之间停一秒|翻窗背影|突出青年/)
+    assert.deepEqual(await send(detail), changed)
+    if (review) {
+      await imagePrompt.getByText('独立审查正文', { exact: true }).click({ timeout: 3000 })
+      await imagePrompt.getByRole('button', { name: '授权审查单份' }).click()
+      await page.getByText(/背影来源与正面特写不符/).waitFor({ timeout: 15000 })
+      assert.ok((await page.getByText(/背影来源与正面特写不符/).innerText()).includes(original.references[0].file_id))
+      const one = await send(controls)
+      const single = JSON.parse(one.direction_calls.at(-1).at(-1)).storyboard.prompt_review
+      assert.deepEqual(single.map(item => item.text), ['桌左青年，侧光'])
+      if (layouts) {
+        await click('手写一镜')
+        await page.getByLabel('镜头剧本位置').selectOption('dawn')
+        for (const [label, value] of Object.entries({ 创作意图: '留白', 画面: '门外空景', 拍法: '固定', 预计秒数: '3' })) {
+          await page.getByLabel(label, { exact: true }).fill(value)
+        }
+        const written = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click('保存镜头')
+        assert.ok((await written).ok())
+        await click('返回画布列表')
+        await page.getByRole('button', { name: plan.name, exact: true }).waitFor()
+        const { checkLayouts } = await import('./planLayouts.mjs')
+        await checkLayouts({ device, send, list, plan, detail, output, narrow })
+        assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+        assert.deepEqual((await send(controls)).media_calls, before.media_calls)
+        break journey
+      }
+      const field = page.getByLabel('视频提示词正文').first()
+      const injected = '敲两声就转身，第八秒再敲一声，已在走廊，声音中断'
+      await field.fill(injected)
+      const panel = field.locator('xpath=ancestor::div[1]')
+      await panel.getByText('独立审查正文', { exact: true }).click({ timeout: 3000 })
+      await panel.getByRole('button', { name: /授权审查连续/ }).click()
+      for (const issue of ['漏击', '提前转身', '越界', '跨段重复', '承接跳变', '声音断裂']) {
+        await page.getByText(issue, { exact: true }).waitFor({ timeout: 15000 })
+      }
+      const calls = (await send(controls)).direction_calls
+      const batch = JSON.parse(calls.at(-1).at(-1)).storyboard.prompt_review
+      assert.deepEqual(batch.map(item => item.text), [injected, changed.position_prompts.find(p => p.basis.position.start_seconds === 7).text])
+      assert.ok(batch.every(item => item.capability && item.neighbors.length === 1))
+      assert.doesNotMatch(JSON.stringify(calls.at(-1)), /突出青年|突出转身|桌左青年/)
+      assert.deepEqual(await send(detail), changed)
+      assert.equal(await field.inputValue(), injected)
+      await page.getByRole('button', { name: '取消编辑' }).first().click()
+      if (correction) {
+        await page.getByRole('button', { name: '授权修正一次' }).first().click({ timeout: 3000 })
+        const receipt = page.getByText(/发现 6 · 解决 1 · 仍存 5 · 新增 0/)
+        await receipt.waitFor({ timeout: 15000 })
+        const candidate = receipt.locator('xpath=ancestor::fieldset[1]')
+        assert.ok((await candidate.innerText()).includes('敲三声'))
+        assert.deepEqual(await send(detail), changed)
+        await candidate.getByRole('button', { name: '保留原稿' }).click()
+        assert.deepEqual(await send(detail), changed)
+      }
+    }
+    const firstVideo = page.getByLabel('视频提示词正文').first().locator('xpath=ancestor::div[1]')
+    await firstVideo.getByRole('button', { name: '按设计重新编写' }).click({ timeout: 3000 })
+    const rule = await page.getByLabel('视频提示词正文').first().inputValue()
+    assert.doesNotMatch(rule, /柔光/)
+    const manual = '细看青年侧脸'
+    await page.getByLabel('图片提示词正文').fill(manual)
+    const secondText = '向走廊转身'
+    const active = page.getByRole('button', { name: '采用编写候选' }).locator('xpath=ancestor::fieldset[1]')
+    await active.getByLabel('智能编写候选').fill(secondText)
+    await active.getByRole('button', { name: '定位制作位置' }).click({ timeout: 4000 })
+    assert.ok(await page.getByLabel('视频提示词正文').nth(1).evaluate(input => input === document.activeElement))
+    await click('返回定位处')
+    assert.equal(await active.getByLabel('智能编写候选').inputValue(), secondText)
+    assert.equal(await page.getByLabel('图片提示词正文').inputValue(), manual)
+    const pick = scope => scope.getByRole('checkbox', { name: '选择整份采用' }).check({ timeout: 3000 })
+    for (const [scope, reason, text] of [[firstVideo, '按设计重新编写', rule], [imagePrompt, '手动编辑', manual]]) {
+      const updated = await scope.getByRole('group', { name: '正文全文核对' }).innerText()
+      assert.ok(updated.includes(reason) && updated.includes(text), updated)
+    }
+    await pick(firstVideo)
+    await pick(imagePrompt)
+    await pick(active)
+    assert.deepEqual(await send(detail), changed)
+    await click('确认采用所选 3 份')
+    await page.getByText('已采用 3 份', { exact: true }).waitFor({ timeout: 5000 })
+    const reread = await storyboardRequests(other, controls).send(detail)
+    assert.equal(reread.revision, changed.revision + 3)
+    for (const prompt of changed.position_prompts) {
+      const text = prompt.position_id === original.position_id ? manual :
+        prompt.basis.position.start_seconds === 0 ? rule : secondText
+      assert.deepEqual(reread.position_prompts.find(row => row.position_id === prompt.position_id), { ...prompt, text })
+    }
+    if (night) {
+      await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+      const preview = page.getByRole('region', { name: '交付准备预览' })
+      assert.match(await preview.innerText(), /已规划.*已有正文/s)
+      await click('取消拟交付')
+      assert.deepEqual(await send(detail), reread)
+      assert.equal(reread.shots[0].intent, fields.创作意图)
+    }
+    console.log(id, plan.id, original.position_id, changed.revision, reread.revision, '智能编写与混合采用')
+  }
+  if (follow) {
+    await click('核对原件')
+    const preview = page.getByRole('img', { name: '承接原件' })
+    await preview.waitFor({ timeout: 5000 })
+    await preview.evaluate(image => image.decode())
+    const file = result.still_positions[2].file_id
+    assert.ok((await preview.getAttribute('src')).includes(file))
+    await click('删除镜头')
+    if (exiting) {
+      const loss = page.getByRole('region', { name: '受影响的未交付成果' })
+      assert.match(await loss.innerText({ timeout: 3000 }), /第七秒第三声落下/)
+      assert.ok((await loss.innerText()).includes(file))
+      await page.getByRole('button', { name: '取消', exact: true }).click()
+      assert.deepEqual(await send(detail), result)
+      await click('删除镜头')
+      await loss.waitFor()
+    }
+    const removed = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('确认删除镜头')
+    assert.ok((await removed).ok())
+    assert.deepEqual((await send(detail)).shots, [])
+    assert.deepEqual((await send(studio + '/files/' + file)).plan_locations, [])
+    assert.deepEqual((await send(detail + '/discard-preview')).plan.references, [])
+  }
+  if (resume) {
+    const field = page.getByLabel('视频提示词正文').first()
+    const save = page.getByRole('button', { name: '保存视频正文' }).first()
+    await field.fill('未提交正文')
+    await page.route('**/' + plan.id, route => route.abort('internetdisconnected'), { times: 1 })
+    await save.click()
+    await page.getByRole('alert').filter({ hasText: /网络|请求|Failed to fetch|连接|Network/ }).first().waitFor({ timeout: 4000 })
+    assert.equal(await field.inputValue(), '未提交正文')
+    assert.equal(await page.getByText('方案已保存', { exact: true }).count(), 0)
+    assert.deepEqual(await send(detail), result)
+    await page.evaluate(() => {
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        if (this === localStorage) {
+          Storage.prototype.setItem = write
+          throw new DOMException('full', 'QuotaExceededError')
+        }
+        write.call(this, key, value)
+      }
+    })
+    await field.fill('空间不足时输入')
+    await page.getByText(/视频正文暂存失败/).waitFor({ timeout: 4000 })
+    assert.equal(await field.inputValue(), '空间不足时输入')
+    await click('取消编辑')
+    const isSave = r => r.url().endsWith(plan.id) && r.request().method() === 'PUT'
+    for (const shot of [false, true]) {
+      const label = shot ? '保存镜头' : '保存视频正文'
+      const editor = shot ? intent : field
+      const button = name => other.getByRole('button', { name, exact: true })
+      if (shot) await click('编辑镜头')
+      await editor.fill('第一次正式提交')
+      const [late] = await Promise.all([
+        page.waitForResponse(isSave),
+        continueEditing(page.getByRole('button', { name: label, exact: true }).first(), editor, '原窗口续编', async () => {
+          await other.goto(list)
+          await button(plan.name).click()
+          assert.equal(await other.getByText('原窗口续编').count(), 0)
+          await button('接管方案').click({ timeout: 5000 })
+          if (shot) await button('编辑镜头').click()
+          const second = shot ? other.getByLabel('创作意图', { exact: true }) : other.getByLabel('视频提示词正文').first()
+          assert.equal(await second.inputValue(), '第一次正式提交')
+          await second.fill('接管后正式提交')
+          const [response] = await Promise.all([other.waitForResponse(isSave), button(label).first().click()])
+          assert.ok(response.ok(), await response.text())
+          result = (await response.json()).data
+          assert.deepEqual(await send(detail), result)
+          await button('返回画布列表').click()
+          await button(plan.name).waitFor()
+        }),
+      ])
+      assert.equal((await late.json()).data.revision + 1, result.revision)
+      assert.equal(await editor.inputValue(), '原窗口续编')
+      assert.deepEqual(await send(detail), result)
+      await click('返回画布列表')
+      if (shot) await click('放弃修改')
+      await click(plan.name)
+      if (shot) assert.equal(result.shots[0].intent, '接管后正式提交')
+      else assert.equal(await editor.inputValue(), '接管后正式提交')
+      await click(shot ? '恢复镜头输入' : '恢复视频正文输入')
+      assert.equal(await editor.inputValue(), '原窗口续编')
+      if (shot) await page.getByRole('group', { name: '编辑镜头' }).getByRole('button', { name: '取消', exact: true }).click()
+      else {
+        await click('取消编辑')
+        assert.equal(await editor.inputValue(), '接管后正式提交')
+      }
+      assert.deepEqual(await send(detail), result)
+    }
+  }
+  // 公开接口也允许只建文字方案，不能把本机预填的项目要求写回空要求。
+  await click('返回画布列表')
+  const empty = path + '/shooting-plans/' + crypto.randomUUID()
+  const edit_token = crypto.randomUUID()
+  const created = await send(empty, { edit_token, name: '无要求', revision: 0, basis_version: result.basis_version }, 'PUT')
+  assert.equal(created.requirements, null)
+  await send(empty + '/editor', { edit_token, action: 'release' })
+  await page.reload()
+  await click('无要求')
+  await click('手写一镜')
+  await page.getByLabel('镜头剧本位置').selectOption('dawn')
+  for (const [label, value] of Object.entries(fields)) {
+    if (label !== '画面') await page.getByLabel(label, { exact: true }).fill(value)
+  }
+  const audio = page.waitForResponse(r => r.url().endsWith(created.id) && r.request().method() === 'PUT')
+  await click('保存镜头')
+  const response = await audio
+  assert.ok(response.ok(), await response.text())
+  const reread = await send(empty)
+  assert.equal(reread.shots[0].picture, '')
+  assert.equal(reread.shots[0].sound, fields.声音)
+  assert.equal(reread.requirements, null)
+  await page.getByRole('button', { name: '手写一镜' }).waitFor()
+  const region = page.getByRole('region', { name: '文字分镜' })
+  const rows = region.getByRole('article')
+  const action = (row, name) => rows.nth(row).getByRole('button', { name, exact: true }).click({ timeout: 5000 })
+  const write = async callback => {
+    const [receipt] = await Promise.all([page.waitForResponse(r => r.url().endsWith(created.id) && r.request().method() === 'PUT'), callback()])
+    assert.ok(receipt.ok(), await receipt.text())
+    assert.deepEqual((await receipt.json()).data, await send(empty))
+  }
+  await action(0, '在此前插入')
+  await page.getByLabel('镜头剧本位置').selectOption('dawn')
+  for (const [label, value] of Object.entries({ ...fields, 原稿镜号: 'A-7', 时限秒数: '4' })) {
+    await page.getByLabel(label, { exact: true }).fill(value)
+  }
+  await write(() => click('保存镜头'))
+  const inserted = (await send(empty)).shots[0]
+  assert.equal(inserted.original_number, 'A-7')
+  await write(() => action(0, '下移'))
+  await write(() => action(1, '上移'))
+  await action(0, '编辑镜头')
+  await page.getByLabel('预计秒数').fill('6')
+  await page.getByLabel('创作意图', { exact: true }).fill('留白')
+  await write(() => click('保存镜头'))
+  await rows.first().getByText('超出时限').waitFor()
+  await action(1, '删除镜头')
+  await region.getByText('此后 0 镜将重新编号').waitFor()
+  await region.getByRole('button', { name: '取消', exact: true }).click()
+  assert.equal((await send(empty)).shots.length, 2)
+  await write(() => action(0, '下移'))
+  await action(0, '删除镜头')
+  await region.getByText('此后 1 镜将重新编号').waitFor()
+  await write(() => click('确认删除镜头'))
+  await click('返回画布列表')
+  await click('无要求')
+  await rows.first().getByText('超出时限').waitFor()
+  assert.match(await rows.first().innerText(), /第 1 镜.*6.*秒/)
+  assert.deepEqual((await send(empty)).shots, [{ ...inserted, duration: 6, intent: '留白' }])
+  await action(0, '编辑镜头')
+  await page.getByLabel('时限秒数', { exact: true }).fill('7')
+  await write(() => click('保存镜头'))
+  await region.getByText('超出时限').waitFor({ state: 'hidden' })
+  assert.deepEqual((await send(empty)).shots, [{ ...inserted, duration: 6, intent: '留白', limit_seconds: 7 }])
+  if (exiting) {
+    const independent = await send(empty)
+    await click('返回画布列表')
+    await click('放弃方案 ' + plan.name)
+    await click('确认放弃方案')
+    await page.getByRole('button', { name: '放弃方案 ' + plan.name }).waitFor({ state: 'hidden' })
+    assert.equal((await page.request.get(detail)).status(), 404)
+    assert.deepEqual(await send(empty), independent)
+    assert.deepEqual(await send(trialUrl), originalTrial)
+  }
+  console.log(created.id, inserted.id, 'renumber, edit, delete, reread, adjust limit')
+  assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+  if (!handoff && !writing) assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
+  const after = await send(controls)
+  if (night) assert.deepEqual(after.video_posts, [])
+  if (handoff || writing) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + (batch ? 10 : correction ? 11 : review ? 8 : writing ? 4 : 2))
+  else assert.deepEqual(after.direction_calls, before.direction_calls)
+  for (const key of ['analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
+  console.log(id, plan.id, result.shots[0].id, result.revision, batch ? 'batch writing' : writing ? 'writing' : handoff ? 'handoff' : 'manual save and two reads, no extra calls')
+} finally { await cleanup() }

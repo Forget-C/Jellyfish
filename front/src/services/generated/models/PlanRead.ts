@@ -6,13 +6,43 @@ import type { AdoptedScript } from './AdoptedScript';
 import type { ObjectDesignRead } from './ObjectDesignRead';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
+import type { PlanShot } from './PlanShot';
+import type { PositionPromptRead } from './PositionPromptRead';
+import type { ProductionHistory } from './ProductionHistory';
 import type { ProductionObject } from './ProductionObject';
 import type { ReviewedProposal } from './ReviewedProposal';
 import type { SharedLook } from './SharedLook';
+import type { ShotDesign } from './ShotDesign';
+import type { ShotIssue } from './ShotIssue';
+import type { ShotMergeRecord } from './ShotMergeRecord';
+import type { ShotSplitRecord } from './ShotSplitRecord';
+import type { ShotTiming } from './ShotTiming';
+import type { StillPosition } from './StillPosition';
+import type { VideoAlternativeRead } from './VideoAlternativeRead';
+import type { VideoPosition } from './VideoPosition';
 export type PlanRead = {
     id: string;
     name: string;
     revision: number;
+    production_history?: (ProductionHistory | null);
+    position_prompts?: Array<PositionPromptRead>;
+    shot_issues?: Array<ShotIssue>;
+    shot_timing?: Record<string, ShotTiming>;
+    shot_designs?: Record<string, Array<ShotDesign>>;
+    shot_merges?: Array<ShotMergeRecord>;
+    shot_splits?: Array<ShotSplitRecord>;
+    shots?: Array<PlanShot>;
+    /**
+     * 按任务内候选顺序记录正式镜头编号，未采用为 null
+     */
+    adopted_drafts?: Record<string, Array<(string | null)>>;
+    still_positions?: Array<StillPosition>;
+    alternatives?: Array<VideoAlternativeRead>;
+    video_positions?: Array<VideoPosition>;
+    /**
+     * 按正式场次保存的目标模型编号，null 仅做设计
+     */
+    video_models?: Record<string, (string | null)>;
     requirements: (PlanRequirements | null);
     chapter_id: string;
     basis_version: string;

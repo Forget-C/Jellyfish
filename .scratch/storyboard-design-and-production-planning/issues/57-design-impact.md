@@ -14,3 +14,25 @@
 - [ ] 同一动态文字被两场使用时，显示修改前后实际展开差异、未选处潜在影响和已确认局部例外。
 - [ ] 共同要求变化不直接改写人工正文，取消或改回原值后保留有效成果，依据未变的例外不重复提醒。
 - [ ] 主动更新只作用于获准位置，不判断自然语言逐句归属，不为识别改动范围另调模型。未选位置和参数保持。
+
+## Comments
+
+基于 63bb2c309 的 52 与 56，实施 afa4a09e9。按故事 32、39、113、116、118 和 G-02、G-04、H-02 复用已确认边界。浏览器观察范围、筛选和选择，不能证明实际外发。公开 PUT、GET 重读观察落盘和误写，不能判断人工正文语义。S02a 无模型 V1 使用实际方案契约与规则，核对本地受控调用计数。
+
+1. 样本通过。仅改第三声后声音时首败在动态引用未变导致清单未出现。复用视频和图片各自规则比较编写依据后，方案 facbaeaf 修订 11 只列第 1 场第 1 镜连续跟拍主拍法 7–12 秒视频片段及位置，0–7 秒与起始图不列，三份保存稿不变。
+2. 样本通过。首次更改摄影方向看不到范围，补充双快照展开后通过。跨场首次只显示局部文字，缺已确认例外标识。修后方案 7668845c 重新打开并筛选第二场，第一、二场显示保留晨雾与去掉晨雾，第三场显示已确认例外昨日仍有雾。清单保留未选影响。
+3. 摄影方向改回原值后清单消失，取消重写未改变重读结果。已确认例外仅展示该次展开差异，不请求再次确认。未单独验证多次重开同一例外。
+4. 第二场单份采用后修订 13，另外两份正文和依据、全部图片位置重读不变。未分析自然语言归属。手动阶段受控分析、方向和媒体请求计数无增量，动态样本还比对任务及画布列表。未验证真实语义、费用及实际模型，未观测用量未知，阶段视频正对照另计。
+
+无项目 .env。Node 24.22.1、pnpm 10.34.10、Python 3.12.7。在 backend 执行 uv sync --offline --frozen，根目录 pnpm --dir front install --offline --frozen-lockfile。确认端口 37252、38252 和 37108、38108 空闲后在根目录执行以下命令。浏览器脚本自建合成章节和隔离 SQLite，分别保存两段视频加起始图、三场独立图片共用导演阐述，完成公开接口重读。
+
+```sh
+CANVAS_TEST_PYTHON=$PWD/backend/.venv/bin/python node front/tests/planShot.browser.mjs --dynamic
+CANVAS_TEST_PYTHON=$PWD/backend/.venv/bin/python node front/tests/planCrossScene.browser.mjs --impact
+pnpm --dir front run typecheck
+pnpm --dir front exec eslint src/pages/aiStudio/chapter/components/{PlanShots,PromptComparison,PromptImpact}.tsx src/pages/aiStudio/chapter/components/stillDraft.ts
+```
+
+以上退出 0，保留既有 Vite 和 Node 警告。限方案前端与测试，复用原有选用上下文，未改变公开契约、数据库或执行基础设施。回环服务已退出，七个合成目录和本票日志已清理。
+
+同步本会话集成 dd148f5d0 后，d53b602fb 重跑上述两项浏览器与类型检查均退出 0。动态方案 5f0a14ac 修订 11，跨场方案 4a556ecb 修订 13。追加两份合成目录及日志已清理。

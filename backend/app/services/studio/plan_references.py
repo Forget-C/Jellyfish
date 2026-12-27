@@ -48,7 +48,75 @@ async def plan_references(db, ids: set[str], project_id: str | None = None) -> l
                     plan_id=plan, plan_name=name, scene_id=row["scene_id"], object_id=row["object_id"],
                     purpose=row.get("reference_note", ""),
                 ))
+    # 只认当前镜头。拆合的历史快照及未采用的提案均不登记。
+    shots = select(Chapter.project_id, Chapter.id, Chapter.title, ShootingPlan.id, ShootingPlan.name,
+                   ShootingPlan.structured_script, ShootingPlan.design_data["_shots"],
+                   ShootingPlan.design_data["_still_positions"], ShootingPlan.design_data["_video_positions"],
+                   ShootingPlan.design_data["_alternatives"], ShootingPlan.design_data["_position_prompts"]).select_from(ShootingPlan).join(
+        Chapter, Chapter.id == ShootingPlan.chapter_id,
+    ).where(ShootingPlan.design_data["_shots"].as_string().is_not(None))
+    if project_id is not None:
+        shots = shots.where(Chapter.project_id == project_id)
+    for project, chapter, title, plan, name, script, rows, stills, videos, alternatives, prompts in await db.execute(shots):
+        scenes = {p["id"]: scene["id"] for scene in script["scenes"] for p in scene.get("participants", [])}
+        for shot, participant, span_id, ref in player_images(rows or []):
+            if ref["file_id"] in ids:
+                result.append(FilePlanLocation(
+                    file_id=ref["file_id"], project_id=project, chapter_id=chapter, chapter_title=title,
+                    plan_id=plan, plan_name=name, scene_id=scenes[participant], object_id=ref["object_id"],
+                    shot_id=shot["id"], participant_id=participant, span_id=span_id, purpose=ref["purpose"],
+                ))
+        item_scenes = {item["id"]: scene["id"] for scene in script["scenes"] for item in scene["items"]}
+        shot_scenes = {shot["id"]: item_scenes.get(shot["item_ids"][0], "") for shot in rows or []}
+        for row, file_id, purpose, member in production_images(shot_scenes, stills, videos, alternatives, prompts):
+            if file_id in ids:
+                result.append(FilePlanLocation(
+                    file_id=file_id, project_id=project, chapter_id=chapter, chapter_title=title,
+                    plan_id=plan, plan_name=name, scene_id=shot_scenes[row["shot_id"]],
+                    shot_id=row["shot_id"], position_id=row.get("position_id") or row["position"]["position_id"],
+                    participant_id=member.get("participant_id"), span_id=member.get("span_id"),
+                    object_id=member.get("object_id", ""), purpose=purpose,
+                ))
     return result
+
+
+def production_images(current, stills, videos, alternatives, prompts):
+    """仅追踪实际图片。按镜和位置解析动态承接，未到的输出不登记。"""
+    sources = {}
+    for row in stills or []:
+        if row["shot_id"] in current and (file_id := row.get("file_id")):
+            sources[row["shot_id"], row["position"]["position_id"]] = file_id
+            yield row, file_id, "图片安排", {}
+    for group in [videos or [], *(take["positions"] for take in alternatives or [])]:
+        for row in group:
+            if row["shot_id"] not in current:
+                continue
+            for image in row.get("image_inputs", []):
+                for member in image["sources"]:
+                    yield row, image["file_id"], "视频输入：" + image["role"], member
+            bridge = (row.get("segment") or {}).get("bridge") or {}
+            if bridge.get("kind") == "alternative":
+                yield row, bridge["file_id"], "固定承接", {}
+            elif bridge.get("kind") == "follow_still":
+                if file_id := sources.get((row["shot_id"], bridge["still_id"])):
+                    yield row, file_id, "动态承接", {}
+    for prompt in prompts or []:
+        if prompt["shot_id"] in current:
+            for ref in prompt.get("references", []):
+                yield prompt, ref["file_id"], "正文：" + ref["purpose"], ref
+
+
+def player_images(shots):
+    """按实际参与位置列出固定原件。明确不用及待核对都不占用文件。"""
+    for shot in shots:
+        for player in (shot.get("staging") or {}).get("players", []):
+            ref = player.get("reference")
+            if isinstance(ref, dict):
+                yield shot, player["participant_id"], None, ref
+            for span in player.get("spans", []):
+                ref = span.get("reference")
+                if isinstance(ref, dict):
+                    yield shot, player["participant_id"], span["id"], ref
 
 
 async def visible_plan_references(db, ids: set[str], projects) -> tuple[list[FilePlanLocation], set[str]]:

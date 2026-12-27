@@ -50,6 +50,19 @@ LIMITS = {
 LIMITS['directing_storyboard_check'] = LIMITS['directing_shooting_check']
 
 
+def direction_request_limit(inputs):
+    """受理时按专业协作或分镜授权固定单任务请求上限，接管时不再叠加。"""
+    requests = LIMITS['shooting_direction'][0]
+    storyboard = inputs.get('storyboard') or {}
+    if storyboard.get('arrange'):
+        return LIMITS['directing_storyboard'][0]
+    if storyboard.get('review'):
+        # 独立复查一次，明确的单镜补漏重试另含查阅、补漏和复查。
+        retry = (storyboard.get('inspection') or {}).get('retry')
+        return requests + 1 + (3 if retry else 0)
+    return requests * len(inputs['parts']) if inputs.get('split') else requests
+
+
 def source_limits(raw='{}', *, facts_only=False):
     """只受理能收紧现行硬上限的服务端约束，固定在任务快照中。"""
     requests = FACT_REQUEST_LIMIT if facts_only else LIMITS['chapter_analysis'][0]
@@ -135,6 +148,14 @@ def account_operation(root, row, budget, pending):
     if used['tools'] > budget.operation_limits['tools']:
         raise BudgetExceeded('操作总预算：工具次数已达上限', 'operation', 'tools')
     if pending:
+        if 'plan_storyboard_limits' in row.input_snapshot:
+            # 在操作根锁内替换本任务的预留。复查到达时释放本份，其他场不能借用。
+            holds = dict(state.get('storyboard_holds', {}))
+            holds[row.id] = budget.storyboard_followups
+            if (used['requests'] + sum(holds.values()) > budget.operation_limits['requests']
+                    or budget.usage['requests'] + budget.storyboard_followups > budget.requests):
+                raise BudgetExceeded('分镜预算不足，须保留提交和必要复查额度', 'operation', 'requests')
+            state = dict(state, storyboard_holds=holds)
         if used['requests'] > budget.operation_limits['requests']:
             raise BudgetExceeded('操作总预算：模型请求次数已达上限', 'operation', 'requests')
         if used['corrections'] > budget.operation_limits['corrections']:
@@ -267,6 +288,8 @@ class ChapterBudget(ExecutionBudget):
             budget.limit_seconds = min(worker_seconds, budget.task_limits['seconds'])
             budget.operation_limits = policy['operation'].copy()
         budget.operation_root = snapshot.get('operation_root')
+        if 'plan_storyboard_limits' in snapshot:
+            budget.operation_limits = snapshot['plan_storyboard_limits'].copy()
         budget.is_chapter_batch = 'chapter_batch' in snapshot
         budget.plan_id = (snapshot.get('task_public_metadata') or {}).get('draft_id') or task.target_id
         # 同稿可独立重提。对象回执按原操作归并，不能将历史线索和新提取再次加总。
@@ -304,6 +327,7 @@ class ChapterBudget(ExecutionBudget):
         self.operation_used = {}
         self.context_window = None
         self.operation_root = None
+        self.storyboard_followups = 0
         self.is_chapter_batch = False
         self.provider_unavailable = False
         self.operation_limits = OPERATION_LIMITS.copy()

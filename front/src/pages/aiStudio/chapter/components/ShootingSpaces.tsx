@@ -1,3 +1,4 @@
+import { useDesignFocus } from './designFocus'
 import { Button, Checkbox, Input, Space } from 'antd'
 import { useState } from 'react'
 import type { PlanDirection, PlanRead, ShootingSpace } from '../../../../services/generated'
@@ -25,10 +26,10 @@ export function ShootingSpaces({ plan, order, busy, adopt, reportRisk }: {
   const scenes = plan.structured_script.scenes.flatMap(({ id, location }, i) => direction?.art?.[id]
     ? [{ id, label: [t('第 {{count}} 场', { count: i + 1 }), location].filter(Boolean).join(' · ') }] : [])
   const available = scenes.filter(({ id }) => order.includes(id) && !rows.some(row => row.targets.includes(id)))
-  const start = (i: number) => {
+  const start = (i: number, target = available[0]?.id) => {
     setIndex(i)
     setRevision(plan.revision)
-    setDraft(rows[i] ?? { targets: [available[0].id], layout: '', passage: '', visibility: '', audibility: '', unverified: '', conflict: false })
+    setDraft(rows[i] ?? { targets: [target], layout: '', passage: '', visibility: '', audibility: '', unverified: '', conflict: false })
   }
   const change = (patch: Partial<ShootingSpace>) => {
     if (draft) setDraft({ ...draft, ...patch })
@@ -45,7 +46,11 @@ export function ShootingSpaces({ plan, order, busy, adopt, reportRisk }: {
     else spaces[index] = row
     if (await adopt({ ...direction, spaces })) close()
   }
-  return <section aria-label={t('共享拍摄空间')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
+  const focus = useDesignFocus('spaces', id => {
+    const i = rows.findIndex(row => row.targets.includes(id))
+    if (!draft && (i >= 0 || available.some(row => row.id === id))) start(i, id)
+  }, busy, '')
+  return <section ref={focus} tabIndex={-1} aria-label={t('共享拍摄空间')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>
       <strong>{t('共享拍摄空间')}</strong>
       {!draft && !!available.length && <Button disabled={busy} onClick={() => start(-1)}>{t('整理拍摄空间')}</Button>}

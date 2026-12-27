@@ -75,7 +75,7 @@ if os.getenv('CANVAS_TEST_SCALE'):
             seen_queries.add(query)
 
 if storyboard_video_fixture or portrait_fixture:
-    control.update(media_calls=[], media_fail_next=False, media_hold=bool(cutover))
+    control.update(video_posts=[], media_calls=[], media_fail_next=False, media_hold=bool(cutover))
     if cutover == 'resume':
         control.update(pause_worker=True, restart_worker=True)
 object_candidate_fixture = os.environ.get('CANVAS_BROWSER_OBJECT_CANDIDATE') == '1'
@@ -136,9 +136,38 @@ class ControlledModel:
 
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
-        if 'read_direction_scope' in control.get('classification_tools', []):
+        if messages[-1].type == 'human' and messages[-1].content.startswith('{"candidate":') and '"prompts":' in messages[-1].content:
+            control.setdefault('direction_calls', []).append([message.content for message in messages])
+            payload = json.loads(messages[-1].content)
+            resolved = '敲三声' in payload['candidate'] and len(payload['prompts']) == 2
+            return AIMessage(content=json.dumps(dict(resolved=resolved, findings=[])))
+        if messages[-1].type == 'human' and messages[-1].content.startswith('{"checks":'):
+            control.setdefault('direction_calls', []).append([message.content for message in messages])
+            if json.loads(messages[-1].content)['checks'].get('correction'):
+                deadline = monotonic() + 40
+                while control.get('report_mode') == 'hold-review' and monotonic() < deadline:
+                    sleep(.03)
+                if json.loads(messages[-1].content)['shots'][0]['sound'].endswith('汽笛尾声'):
+                    return AIMessage(content=json.dumps(dict(findings=[], resolved=False, progress='汽笛尾声')))
+                return AIMessage(content=json.dumps(dict(findings=[], resolved=True)))
+            finding = dict(target='dawn', position=1, severity='risk', basis='清晨空厂', reason='未明确无人',
+                           impact='可能出现人物', next_step='注明空镜')
+            return AIMessage(content=json.dumps(dict(findings=[finding])))
+        detailing = messages[-1].type == 'human' and messages[-1].content.startswith('{"basis":') and '"positions":' in messages[-1].content
+        if detailing or 'read_direction_scope' in control.get('classification_tools', []):
             usage = control.get('budget_usage')
             control.setdefault('direction_calls', []).append([message.content for message in messages])
+            if detailing:
+                batch = json.loads(messages[-1].content)
+                if batch['positions'] == [2, 3]:
+                    deadline = monotonic() + 40
+                    while control.get('report_mode') == 'hold-draft' and monotonic() < deadline:
+                        sleep(.03)
+                    return AIMessage(content='{"shots":[', response_metadata={'finish_reason': 'length'})
+                item = batch['basis']['scenes'][0]['items'][batch['positions'][0]-1]
+                shot = dict(item_ids=[item['id']], picture='晨光下空厂' + item['text'], sound='远处一声汽笛',
+                            intent='以声衬静', technique='固定全景留白', duration=4)
+                return AIMessage(content=json.dumps(dict(shots=[shot])), response_metadata={'finish_reason': 'stop'})
             if messages[-1].type != 'tool':
                 # 让公开场所修改或项目撤权先于 Worker 的工具查询落地。
                 deadline = monotonic() + 40
@@ -147,6 +176,55 @@ class ControlledModel:
                 return AIMessage(content='', usage_metadata=usage, tool_calls=[dict(id='scope', name='read_direction_scope', args={})],
                                  response_metadata={'finish_reason': 'tool_calls'})
             scope = json.loads(messages[-1].content)
+            if 'storyboard' in scope:
+                if prompts := scope['storyboard'].get('prompt_review'):
+                    first = prompts[0]['position']['position']['position_id']
+                    if scope['storyboard'].get('inspection'):
+                        return AIMessage(content=json.dumps(dict(text=prompts[0]['text'].replace('敲两声', '敲三声'),
+                            codes=[r['code'] for r in prompts[0]['references']], check='补足次数')))
+                    if len(prompts) == 1:
+                        findings = [dict(position=first, layer='引用', location='图1', reference=1,
+                                         category='设计冲突', evidence='背影来源与正面特写不符', impact='主体姿态错误')]
+                    else:
+                        cases = [('漏击', '敲两声', '规定三声', '节拍缺失'), ('提前转身', '两声就转身', '第三声后', '悬念提前揭开'),
+                                 ('越界', '第八秒', '七秒结束', '动作被截断'), ('跨段重复', '转身', '下一段再转身', '动作重复'),
+                                 ('承接跳变', '已在走廊', '下段尚未转身', '位置突变'), ('声音断裂', '声音中断', '第三声须落完', '声音被剪断')]
+                        findings = [dict(position=first, layer='正文', location=name, evidence=word + ' · ' + basis,
+                                         impact=impact, category='技术错误' if name == '越界' else '设计冲突')
+                                    for name, word, basis, impact in cases if word in prompts[0]['text']]
+                    return AIMessage(content=json.dumps(dict(findings=findings)))
+                if writing := scope['storyboard'].get('writing'):
+                    deadline = monotonic() + 40
+                    while control.get('report_mode') == 'hold-writing' and monotonic() < deadline:
+                        sleep(.03)
+                    reply = dict(text='桌左青年，柔光', check='双人站位不变', codes=[r['code'] for r in writing['references']])
+                    if writing['position'].get('start_seconds') == 7 and control.get('writing_faults'):
+                        reply.update(control['writing_faults'].pop(0))
+                    return AIMessage(content=json.dumps(reply))
+                if scope['storyboard'].get('structure'):
+                    if scope['storyboard']['structure']['action'] == 'handoff':
+                        key = scope['storyboard']['shots'][0]['id']
+                        if scope['storyboard']['structure'].get('cut_ids'):
+                            return AIMessage(content=json.dumps(dict(shot_id=key, ends=[7], reason='第三声后接续',
+                                start_state='右手持伞', end_state='第三声已落，尚未转身')))
+                        return AIMessage(content=json.dumps(dict(shot_id=key, ends=[7, 12], reason='第三声后接续')))
+                    key = scope['storyboard']['shots'][1]['id']
+                    source = next(iter(scope['storyboard']['cues'][key]))
+                    return AIMessage(content=json.dumps(dict(shot_id=key, source=source, seconds=0.5, reason='切到窗边')))
+                if scope['storyboard'].get('inspection', {}).get('correction'):
+                    if scope['storyboard']['inspection'].get('retry') and '仅剩一次' not in messages[1].content:
+                        return AIMessage(content=json.dumps(dict(append='汽笛尾声')))
+                    return AIMessage(content=json.dumps(dict(append='汽笛渐弱')))
+                if scope['storyboard'].get('inspection'):
+                    return AIMessage(content=json.dumps(dict(findings=[])))
+                if scope['storyboard'].get('arrange'):
+                    order = [dict(item_ids=[item['id']], beat='鸣笛' if i == 0 else '灯',
+                                  before=str(i), after=str(i + 1)) for i, item in enumerate(scope['scenes'][0]['items'])]
+                    return AIMessage(content=json.dumps(dict(order=order)))
+                item = scope['scenes'][0]['items'][0]
+                shot = dict(item_ids=[item['id']], picture='晨光下空厂', sound='远处一声汽笛', intent='以声衬静',
+                            technique=scope['storyboard']['design'].get('camera', {}).get('text', '静态空镜') + '留白', duration=4)
+                return AIMessage(content=json.dumps(dict(shots=[shot]), ensure_ascii=False))
             if 'objects' in scope:
                 proposals = [dict(name='木椅', reason='需要特写'), dict(name='花瓶', reason='易碎道具')]
                 if scope['objects']['question'] == 'independent':
@@ -1525,6 +1603,8 @@ async def set_control(body: dict = Body(...)):
         # 仅在本地媒体适配器启用时推进一轮真实删除，区分删除登记与字节清理。
         from app.services.file_cleanup import FileCleaner
         await FileCleaner(sessions).run_once()
+    if portrait_fixture and 'writing_faults' in body:
+        control['writing_faults'] = body['writing_faults']
     if 'pause_worker' in body:
         # 暂停应答前等待当前领取轮次结束，避免随后提交的任务被这轮取走。不等待已启动的执行任务。
         async with worker_tick:
@@ -1754,6 +1834,8 @@ async def lifespan(_app):
         import httpx
 
         async def media_provider(request):
+            if request.method == "POST" and request.url.host == "video.test":
+                control["video_posts"].append(request.url.path)
             if portrait_fixture:
                 from base64 import b64encode
                 from io import BytesIO

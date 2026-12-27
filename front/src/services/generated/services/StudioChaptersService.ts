@@ -2878,7 +2878,7 @@ export class StudioChaptersService {
     }
     /**
      * Copy Shooting Plan
-     * 按选定类别另建独立方案。
+     * 按选定类别另建独立方案，预览只核对不保存。
      * @returns ApiResponse_PlanRead_ Successful Response
      * @throws ApiError
      */
@@ -2886,10 +2886,12 @@ export class StudioChaptersService {
         chapterId,
         planId,
         requestBody,
+        preview,
     }: {
         chapterId: string,
         planId: string,
         requestBody: PlanCopy,
+        preview?: (boolean | null),
     }): CancelablePromise<ApiResponse_PlanRead_> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -2897,6 +2899,9 @@ export class StudioChaptersService {
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,
+            },
+            query: {
+                'preview': preview,
             },
             body: requestBody,
             mediaType: 'application/json',

@@ -8,7 +8,7 @@ from app.models.studio_projects import ShootingPlan
 from app.models.task import Task
 from app.schemas.studio.chapter_sources import PlanLoss, PlanTaskLoss
 from app.services.chapters.confirmation_review import digest
-from app.services.studio.plan_references import visible_plan_references
+from app.services.studio.plan_references import player_images, production_images, visible_plan_references
 from app.services.task_service import TaskService
 
 
@@ -22,8 +22,16 @@ async def losses(db, chapter, plan_id=None, *, lock=False):
         if plan_id:
             raise HTTPException(404, '找不到该拍摄方案')
         return []
-    ids = {row['reference_file_id'] for plan in plans for row in plan.object_designs or []
-           if row.get('reference_file_id')}
+    def production_ids(plan):
+        design = plan.design_data or {}
+        return [file_id for _, file_id, _, _ in production_images(
+            {shot["id"] for shot in plan.shots},
+            design.get("_still_positions"), design.get("_video_positions"), design.get("_alternatives"),
+            design.get("_position_prompts"))]
+
+    uses = {plan.id: [row['reference_file_id'] for row in plan.object_designs or [] if row.get('reference_file_id')]
+            + [ref['file_id'] for _, _, _, ref in player_images(plan.shots)] + production_ids(plan) for plan in plans}
+    ids = {file_id for rows in uses.values() for file_id in rows}
     references, hidden = await visible_plan_references(db, ids, {chapter.project_id}) if ids else ([], set())
     jobs = select(Task.id, Task.target_id, Task.title, Task.status).where(
         Task.project_id == chapter.project_id, Task.target_type == 'shooting_direction',
@@ -33,11 +41,11 @@ async def losses(db, chapter, plan_id=None, *, lock=False):
     tasks = (await db.execute(jobs.with_for_update() if lock else jobs)).all()
     result = []
     for plan in plans:
-        files = {row['reference_file_id'] for row in plan.object_designs or [] if row.get('reference_file_id')}
+        files = set(uses[plan.id])
         locations = sorted((row for row in references if row.file_id in files),
                            key=lambda row: (row.file_id, row.chapter_id, row.plan_id, row.scene_id, row.object_id))
         own = [row for row in locations if row.chapter_id == chapter.id and row.plan_id == plan.id]
-        if len(own) != sum(bool(row.get('reference_file_id')) for row in plan.object_designs or []):
+        if len(own) != len(uses[plan.id]):
             raise HTTPException(409, '无法核实方案引用，请重新核对')
         result.append(PlanLoss(
             id=plan.id, chapter_id=chapter.id, name=plan.name, revision=plan.revision, scenes=len(plan.shooting_order),

@@ -10,6 +10,7 @@ from app.schemas.studio.shooting_plans import PlanSync, PlanSyncResult
 from app.services.chapters.plan_editor import require_editor
 from app.services.chapters.direction_agent import DirectionScope, LABELS
 from app.services.chapters.plan_direction import matching_inputs
+from app.services.task_service import WAITING_PLAN_STORYBOARD
 from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.services.chapters.production_objects import enumerate_objects, validate_designs, validate_looks
 
@@ -29,7 +30,10 @@ def _positions(script):
                 scene.id, person, identities.get(person.identity_id), objects.get(person.object_id))
         positions[scene.id] = (scene, members)
         for i, item in enumerate(scene.items, 1):
-            labels[item.id] = f"{label} · {i} {item.text}"
+            speakers = [members[key][1].name + "（" + key + "）" for key, detail in item.participation.items()
+                        if "speaker" in detail.roles]
+            voice = "对白 · " + "、".join(speakers) + " " if item.kind == "dialogue" else ""
+            labels[item.id] = f"{label} · {i} {voice}{item.text}"
             positions[item.id] = (scene.id, item, [members[key] for key in item.participant_ids])
     return positions, labels
 
@@ -110,6 +114,9 @@ def _direction(plan, mapping, looks):
     if not direction:
         return {}
     result = {"statement": direction["statement"], "decisions": {}}
+    for row in direction.get("carry", []):
+        if mapping.keep(row["target"], "承接说明", row, {row["source"], row["target"]} <= mapping.safe):
+            result.setdefault("carry", []).append(row)
     for note in direction.get("continuity", []):
         if mapping.keep_note(note, looks):
             result.setdefault("continuity", []).append(note)
@@ -190,7 +197,7 @@ def _objects(plan, before, after, mapping):
 async def _task_impacts(db, project_id, proposed, mapping):
     """只向可查原任务的人展示输入影响。预览不保存、不转移授权。"""
     report = mapping.report
-    rows = (await db.execute(select(*TARGET_COLUMNS, Task.title, Task.status, Task.result,
+    rows = (await db.execute(select(*TARGET_COLUMNS, Task.title, Task.status, Task.stage, Task.result,
         Task.input_snapshot['agent_input'].label('scope'),
         Task.input_snapshot['task_public_metadata'].label('meta'),
         Task.storyboard_interaction['receipt'].label('usage')).where(
@@ -199,6 +206,7 @@ async def _task_impacts(db, project_id, proposed, mapping):
             Task.input_snapshot['task_public_metadata']['chapter_id'].as_string() == proposed.chapter_id
         ).order_by(Task.created_at.desc()))).all()
     reads = await task_reads(db, rows) if rows else {}
+    shots = {row["id"]: f"第 {index} 镜" for index, row in enumerate(proposed.shots, 1)}
     for task in rows:
         active = task.status in ('queued', 'running')
         if active:
@@ -215,10 +223,15 @@ async def _task_impacts(db, project_id, proposed, mapping):
             state = '部分完成，缺项续办待授权'
         elif result.get('status') == 'blocked':
             state = '等待决定或追加授权'
+        if task.status == 'queued' and task.stage == WAITING_PLAN_STORYBOARD:
+            source = task.meta['wait_for_scene']
+            state = f"等待{mapping.old_labels.get(source, source)}分镜，确认同步后授权失效"
         impacts = []
         for key, part in (scope.parts or {'single': scope}).items():
             outcome = '仍可核对' if key in matched else '输入变化或已有决定，仅可比较'
             position = mapping.labels.get(part.target, '位置已移除') if part.target else '整套'
+            if task.meta.get('writing'):
+                position = shots.get(part.target, '原镜已移除') + ' · 制作位置 ' + str(task.meta['writing'])
             if task.status == 'queued':
                 outcome = '换稿后须重新授权' if key in matched else '输入变化，须重新选择'
             impacts.append(f"{LABELS.get(key, task.title)} · {position} · {outcome}")
@@ -228,6 +241,27 @@ async def _task_impacts(db, project_id, proposed, mapping):
         basis = task.meta.get('basis_version', '')[:8] or '版本未记录'
         report.task_impacts.append(f"{task.title} · {task.id[:8]} · 原稿 {basis} · {state} · {usage}，费用未知。"
                                    + '；'.join(impacts))
+
+
+def _production(plan, mapping, data):
+    """沿用完整镜头上的制作安排，历史行只供原有拆合记录回看。"""
+    saved = plan.design_data or {}
+    shots = {row["id"]: row for row in plan.shots}
+    kept = {row["id"] for row in data.get("_shots", [])}
+    for name in ("_shot_splits", "_shot_merges"):
+        if name in saved:
+            data[name] = saved[name]
+    for name, label in (("_still_positions", "图片与外部制作位置"), ("_video_positions", "视频制作位置"),
+                        ("_alternatives", "备选拍法"), ("_position_prompts", "提示词正文与引用")):
+        for row in saved.get(name, []):
+            key = row["positions"][0]["shot_id"] if name == "_alternatives" else row["shot_id"]
+            if key in shots:
+                items = shots[key]["item_ids"]
+                target = next((item for item in items if item not in mapping.safe), items[0])
+                content = {k: v for k, v in row.items() if k != "basis"}
+                if not mapping.keep(target, label, content, key in kept):
+                    continue
+            data.setdefault(name, []).append(row)
 
 
 def map_script(plan, current: ChapterRead, report: PlanSyncResult):
@@ -242,6 +276,25 @@ def map_script(plan, current: ChapterRead, report: PlanSyncResult):
     order = [key for key in plan.shooting_order if mapping.keep(key, "拍摄范围", "", key in mapping.scenes)]
     objects = _objects(plan, before, after, mapping)
     data = _direction(plan, mapping, {look["id"] for look in objects["shared_looks"]})
+    retired = list((plan.design_data or {}).get("_retired_shots", []))
+    if models := (plan.design_data or {}).get("_video_models"):
+        data["_video_models"] = {key: value for key, value in models.items()
+                                 if mapping.keep(key, "目标模型", value or "仅做设计", key in mapping.scenes)}
+    for shot in plan.shots:
+        # 一镜可关联多处，任一处失去依据就留整镜供核对，避免冒充完整成果。
+        keys = shot["item_ids"]
+        missing = next((key for key in keys if key not in mapping.safe), None)
+        choices = (plan.design_data or {}).get("_shot_designs", {}).get(shot["id"])
+        review = dict(shot, choices=choices) if choices else shot
+        if mapping.keep(missing or keys[0], "文字分镜", review, missing is None):
+            if choices:
+                data.setdefault("_shot_designs", {})[shot["id"]] = choices
+            data.setdefault("_shots", []).append(shot)
+        else:
+            retired.append(shot["id"])
+    _production(plan, mapping, data)
+    if retired:
+        data["_retired_shots"] = retired
     if plan.object_reviews:
         data["_object_reviews"] = [row for row in plan.object_reviews if row["item_id"] in mapping.safe]
     requirements = dict(plan.requirements or {})
@@ -275,4 +328,6 @@ async def sync(db, chapter, plan_id: str, body: PlanSync) -> PlanSyncResult:
             setattr(plan, field, value)
         plan.revision += 1
         await db.flush()
+        from app.services.chapters.plan_wait import refresh_waits
+        await refresh_waits(db, chapter.project_id, plan)
     return report

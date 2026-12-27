@@ -157,6 +157,8 @@ class TaskResultRead(TaskStatusRead):
 class TaskCancelRequest(BaseModel):
     """用户发起取消时可附带简短原因。"""
 
+    queued_only: bool = Field(False, strict=True, description="只撤回尚未启动的排队任务，已启动返回 409，终态沿用原回执")
+
     reason: str | None = Field(None, max_length=255)
 
 

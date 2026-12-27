@@ -2,15 +2,65 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AlternativeChoice } from './AlternativeChoice';
+import type { ApplyDesign } from './ApplyDesign';
+import type { CorrectionChoice } from './CorrectionChoice';
 import type { ManualObject } from './ManualObject';
+import type { MergeShots } from './MergeShots';
 import type { ObjectDecision } from './ObjectDecision';
 import type { ObjectDesign } from './ObjectDesign';
 import type { ObjectReview } from './ObjectReview';
 import type { ParticipantArrangement } from './ParticipantArrangement';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
+import type { PlanShot } from './PlanShot';
+import type { PlanVideoSelection } from './PlanVideoSelection';
+import type { PositionPrompt } from './PositionPrompt';
 import type { SharedLook } from './SharedLook';
+import type { SplitShot } from './SplitShot';
+import type { StillPosition } from './StillPosition';
+import type { VideoAlternative } from './VideoAlternative';
+import type { VideoPosition } from './VideoPosition';
 export type PlanSave = {
+    write_prompt?: (PositionPrompt | null);
+    corrections?: (CorrectionChoice | null);
+    /**
+     * 按位置新增或修改一项图片或外部安排
+     */
+    plan_still?: (StillPosition | null);
+    plan_alternative?: (VideoAlternative | null);
+    choose_alternative?: (AlternativeChoice | null);
+    /**
+     * 同镜主拍法的完整视频安排
+     */
+    plan_video?: (Array<VideoPosition> | null);
+    /**
+     * 采用本修订明确授权的结构建议
+     */
+    adopt_structure?: (string | null);
+    /**
+     * 采用已审分镜任务中的合格镜头
+     */
+    adopt_draft?: (string | null);
+    /**
+     * 省略时新方案使用可规划默认模型，已有方案保持原值
+     */
+    video_selection?: (PlanVideoSelection | null);
+    apply_design?: (ApplyDesign | null);
+    add_shot?: (PlanShot | null);
+    edit_shot?: (PlanShot | null);
+    merge_shots?: (MergeShots | null);
+    split_shot?: (SplitShot | null);
+    move_shot?: (string | null);
+    delete_shot?: (string | null);
+    /**
+     * 本次已核对原稿保护要求，限所见方案修订
+     */
+    confirm_original?: boolean;
+    /**
+     * 插入或移动后的呈现镜号，从 1 起。新增省略则追加
+     */
+    shot_position?: (number | null);
     edit_token: string;
     /**
      * 创作者明确排除候选中的剧情变化建议

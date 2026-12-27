@@ -26,15 +26,17 @@ const recovery = process.argv.includes('--recovery')
 const guidance = process.argv.includes('--guidance')
 const directing = guidance || process.argv.includes('--direction')
 const multi = process.argv.includes('--multi')
-const timing = process.argv.includes('--timing')
+const videoSelection = process.argv.includes('--video-selection')
+const timing = videoSelection || process.argv.includes('--timing')
 for (const failure of preview || reveal || beats || shared || takeover || directing || recovery || timing ? [false] : [true, false]) {
   const env = failure
     ? { CANVAS_BROWSER_ANALYSIS_TIMEOUT: '1', CANVAS_BROWSER_ANALYSIS: '{}' }
     : { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
+  if (videoSelection) env.CANVAS_TEST_CONTEXT = '0'
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 's08-preparation-', port: mysqlReplay ? 17866 : newScript ? 16855 : mysqlEdit ? 16864 : copy ? 16854 : sync ? 16852 : preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: mysqlReplay ? 18866 : newScript ? 17855 : mysqlEdit ? 17864 : copy ? 17854 : sync ? 17852 : preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
+    prefix: 's08-preparation-', port: videoSelection ? 37103 : mysqlReplay ? 17866 : newScript ? 16855 : mysqlEdit ? 16864 : copy ? 16854 : sync ? 16852 : preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: videoSelection ? 38103 : mysqlReplay ? 18866 : newScript ? 17855 : mysqlEdit ? 17864 : copy ? 17854 : sync ? 17852 : preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
     const page = await device()
@@ -163,6 +165,12 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
       视觉风格: style, 画幅比例: '9:16' })) {
       assert.equal(await value(tab, name).inputValue({ timeout: 4000 }), expected)
     }
+  }
+  if (videoSelection) {
+    const { verifyPlanVideo } = await import('./planVideo.mjs')
+    await verifyPlanVideo({ page, listUrl, api, plans, send, before, button })
+    assert.deepEqual(await tasks(), originalTasks)
+    return
   }
   await page.goto(listUrl)
   await button(page, '新建拍摄方案').click()
