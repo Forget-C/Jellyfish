@@ -4,8 +4,8 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  env: { CANVAS_TEST_ACTOR_HISTORY: '1', CANVAS_TEST_CONTEXT: '1', PORTRAIT_BROWSER_FIXTURE: '1' },
-  prefix: 's05a4_t14-', port: 25144, apiPort: 25145,
+  env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_ACTOR_HISTORY: '1', CANVAS_TEST_CONTEXT: '1', PORTRAIT_BROWSER_FIXTURE: '1' },
+  prefix: 's05a5_t05-', port: 25144, apiPort: 25145,
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -16,7 +16,9 @@ try {
   const actor = await send(entities + 'actor', { id: crypto.randomUUID(), project_id, name: '江涛' })
   const photos = entities + 'actor/' + actor.id + '/images'
   const file_id = 'object-browser-image'
+  const alternate = await send(photos, { file_id: 'costume-image', view_angle: 'LEFT' })
   const original = await send(photos, { file_id, view_angle: 'FRONT' })
+  assert.equal(original.is_primary, false)
   const role = await send(entities + 'character', { id: crypto.randomUUID(), project_id, name: '林渡', default_actor_id: actor.id })
   const url = entities + 'character/' + role.id
   const fixed = { role: 'identity', source_kind: 'actor', source_id: actor.id,
@@ -37,8 +39,8 @@ try {
     ], edges: [{ id: 'link', source_card: 'ref', source_port: 'image', target_card: 'consumer', target_port: 'image' }],
     input_order: { consumer: { image: ['link'] } } }) }, 'PUT')
   const compile = () => send(endpoint('/cards/consumer/compile'))
-  const check = async file => {
-    assert.deepEqual((await send(url)).references, [fixed])
+  const check = async (file, references = [fixed]) => {
+    assert.deepEqual((await send(url)).references, references)
     const result = await compile()
     process.stdout.write(JSON.stringify(result) + '\n')
     assert.equal(result.can_run, !!file)
@@ -46,12 +48,28 @@ try {
     else assert.ok(result.diagnostics.some(item => item.message.includes('重新选择') && item.target.source_card_id === 'ref'))
   }
   await check(file_id)
+  const mismatched = await page.request.patch(url, { data: {
+    expected_references: [fixed], references: [{ ...fixed, source_image_id: alternate.id }],
+  } })
+  assert.equal(mismatched.status(), 400, await mismatched.text())
+  assert.match((await mismatched.json()).message, /第 1 张参考图.*重新选择/)
+  const other = await send(studio + '/projects', { id: crypto.randomUUID(), name: '乙', style: '真人都市' })
+  await assert.rejects(send(entities + 'character', {
+    id: crypto.randomUUID(), project_id: other.id, name: '林渡', references: [fixed],
+  }), /400.*其他项目/)
+  await assert.rejects(send(url, {
+    expected_references: [fixed], references: [{ ...fixed, role: 'prop' }],
+  }, 'PATCH'), /400.*相应类别/)
+  await send(controls, { subject: ['default', 'reader'], denied_projects: [project_id] })
+  await assert.rejects(send(url, { expected_references: [fixed], references: [] }, 'PATCH'), /403|404/)
+  await send(controls, { subject: ['default', 'admin'] })
+  await send(photos + '/' + original.id, {
+    is_primary: true, expected_choice: { file_id, view_angle: 'FRONT', primary: alternate.id },
+  }, 'PATCH')
+  await check(file_id)
   await select(2, 'costume-character')
   await check('costume-image')
-  await select(3, null)
-  await check(null)
   // 长期参考另含一张侧面，未明确选用时不能随主图一起送出。
-  const alternate = await send(photos, { file_id: 'costume-image', view_angle: 'LEFT' })
   const side = { ...fixed, file_id: alternate.file_id, source_image_id: alternate.id, view_angle: 'LEFT' }
   await send(url, { expected_references: [fixed], references: [fixed, side] }, 'PATCH')
   const button = name => page.getByRole('button', { name, exact: true })
@@ -75,6 +93,12 @@ try {
   }, 'PATCH')
   assert.equal((await send(photos)).items.find(row => row.is_primary).id, alternate.id)
   assert.deepEqual((await send(url)).references, [fixed, side])
+  const replacement = await send(entities + 'actor', { id: crypto.randomUUID(), project_id, name: '方海' })
+  await send(url + '/default-actor', { actor_id: replacement.id, expected_actor_id: actor.id }, 'PUT')
+  assert.equal((await send(url)).default_actor_id, replacement.id)
+  await check('costume-image', [fixed, side])
+  await select(3, null)
+  await check(null, [fixed, side])
   await page.reload()
   await button(role.name).click()
   await button('定妆照').click()

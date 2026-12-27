@@ -43,6 +43,7 @@ export function AppearanceCandidateDrawer({ projectId, initialLookFile, initialT
   const t = useUiText()
   const { defaultVisualStyle, getDefaultStyle } = useProjectStyleOptions()
   const [projectStyle, setProjectStyle] = useState('')
+  const [templatePending, setTemplatePending] = useState(false)
   const [overrides, setOverrides] = useState<Direction>()
   const [project, setProject] = useState('')
   // 仅预填显式标注的外貌片段，其他设定由用户逐段选择。
@@ -163,7 +164,7 @@ export function AppearanceCandidateDrawer({ projectId, initialLookFile, initialT
   }
   const request = useAppearanceRequest()
   const submit = async (change?: AppearanceCandidateRequest) => {
-    if (locked.current || (change ? !portrait && !creationId : !plan.valid)) return
+    if (locked.current || (change ? !portrait && !creationId : templatePending || !plan.valid)) return
     locked.current = true
     setBusy(true)
     setError('')
@@ -284,7 +285,7 @@ export function AppearanceCandidateDrawer({ projectId, initialLookFile, initialT
   <ResourceEditorFrame id={id} className="resource-upload-drawer" open drawer drawerWidth={720}
     title={portrait ? t('演员补图') : t('智能创建')} backLabel={t('返回')} onClose={leave}
     actions={confirming ? adoption.action : editing ?
-      <Button aria-label={submitLabel} type="primary" loading={busy} disabled={!!projectId && !project || !appearance.trim() || !plan.valid} onClick={() => submit()}>{submitLabel}</Button> :
+      <Button aria-label={submitLabel} type="primary" loading={busy} disabled={!!projectId && !project || !appearance.trim() || templatePending || !plan.valid} onClick={() => submit()}>{submitLabel}</Button> :
       <Button aria-label={t('关闭')} onClick={leave}>{t('关闭')}</Button>}>
     <DrawerDiscardDialog open={discardOpen} drawerId={id} onContinue={() => setDiscardOpen(false)} onKeep={local.saved ? onClose : undefined}
       onDiscard={() => { local.clear(); onClose() }} />
@@ -325,8 +326,8 @@ export function AppearanceCandidateDrawer({ projectId, initialLookFile, initialT
           onChange={event => setDraft(event.target.value)} /></label>}
       {editing && <CandidateAssistance review={review} onReview={setReview} projectId={projectId} appearance={appearance}
         disabled={busy || !!projectId && !project} onApply={setDraft} />}
-      {editing && actor && <ActorTemplate actor={actor} disabled={busy}
-        onUse={text => setOverrides({ ...direction, portrait_template: text })} />}
+      {editing && actor && <ActorTemplate actor={actor} disabled={busy} onPending={setTemplatePending}
+        onUse={text => setOverrides(current => ({ ...(current ?? defaults), portrait_template: text }))} />}
       {editing && <CandidateDirection trialActor={actor} character={character} projectStyle={projectStyle} value={direction}
         disabled={busy || !!projectId && !project} onChange={setOverrides} />}
       {!confirming && <CandidateReferences key={step} projectId={projectId}
