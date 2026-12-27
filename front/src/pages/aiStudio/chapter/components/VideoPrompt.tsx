@@ -1,3 +1,4 @@
+import { videoImageLabels } from './VideoImages'
 import { usePromptImages } from './PromptImages'
 import { Button, Input, Space } from 'antd'
 import { useState } from 'react'
@@ -53,6 +54,10 @@ export function VideoPrompt({ row, shot, plan, busy, save, model }: {
   return <div style={{ overflowWrap: 'anywhere' }}>
     <p>{row.start_seconds}–{row.end_seconds} {t('秒')} · {t('视频提示词')} · {t(edit !== undefined || images.changed ? '尚未保存' : saved ? '已保存' : '按设计编写')}
       {' · '}{t('提示词限制未知')}{problem && <strong> · {t(problem)}</strong>}</p>
+    {row.image_inputs?.map((input, i) => <div key={i}>
+      {t('视频图片输入')} {i + 1} · {t(videoImageLabels[input.role])} · {input.treatment} · {input.file_id}
+      {' · '}{input.sources.map(source => [source.participant_id, source.span_id].filter(Boolean).join('/')).join('、')}
+    </div>)}
     {(!problem || saved) && <>
       <Input.TextArea aria-label={t('视频提示词正文')} autoSize value={text} disabled={busy || !!problem}
         onChange={event => setEdit(event.target.value)} />

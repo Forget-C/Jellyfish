@@ -2,7 +2,7 @@ import { Button, Space } from 'antd'
 import type { CanvasModelCapability, PlanShot, VideoImageInput, VideoImageSource, VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
-const labels = { reference: '普通参考', subject: '主体', start_frame: '首帧', end_frame: '尾帧', key_frame: '关键帧' }
+export const videoImageLabels = { reference: '普通参考', subject: '主体', start_frame: '首帧', end_frame: '尾帧', key_frame: '关键帧' }
 
 function candidates(shot: PlanShot) {
   return (shot.staging?.players ?? []).flatMap(player => [player, ...(player.spans ?? [])].flatMap(item => {
@@ -64,7 +64,7 @@ export function VideoImages({ shot, row, cap, change }: {
         {index + 1} · {input.file_id} · {input.sources.map(s => [s.participant_id, s.span_id].filter(Boolean).join('/')).join('、')}
         <Space wrap>
           <label>{t('输入用途')}<select value={input.role} onChange={e => edit({ role: e.target.value as VideoImageInput['role'] })}>
-            {Object.entries(labels).map(([key, value]) => <option key={key} value={key}>{t(value)}</option>)}
+            {Object.entries(videoImageLabels).map(([key, value]) => <option key={key} value={key}>{t(value)}</option>)}
           </select></label>
           <label>{t('图片处理')}<input maxLength={500} value={input.treatment} onChange={e => edit({ treatment: e.target.value })} /></label>
           {options.filter(o => o.image.file_id === input.file_id && o.image.purpose === purpose).map(({ source, label }, i) => {
@@ -80,7 +80,7 @@ export function VideoImages({ shot, row, cap, change }: {
             change(reordered)
           }}>{t('上移')}</Button>}
           <Button onClick={() => change(inputs.filter(i => i !== input))}>{t('移除输入')}</Button>
-          {input.role !== expected(row.mode, index) && <strong>{t('当前模式需要')} · {t(labels[expected(row.mode, index)])}</strong>}
+          {input.role !== expected(row.mode, index) && <strong>{t('当前模式需要')} · {t(videoImageLabels[expected(row.mode, index)])}</strong>}
         </Space>
       </div>
     })}
