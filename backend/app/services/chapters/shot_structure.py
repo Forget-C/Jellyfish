@@ -12,6 +12,7 @@ class StructureRequest(BaseModel, extra="forbid"):
     action: Literal["cue", "merge", "move", "split", "add", "delete", "handoff"]
     ids: list[UUID] = Field(min_length=1)
     guidance: str | None = Field(None, min_length=1, max_length=500, exclude_if=lambda v: v is None)
+    cut_ids: list[str] | None = Field(None, min_length=1, exclude_if=lambda v: v is None)
 
 
 class Suggestion(BaseModel, extra="forbid", str_strip_whitespace=True):
