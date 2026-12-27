@@ -75,7 +75,9 @@ def test_wait_for_adopted_scene():
         sync = dict(edit_token=save['edit_token'], basis_version=chapter['basis_version'], revision=saved['revision'],
                     chapter_version=changed['basis_version'])
         status = tasks + sync_wait['task_id'] + '/status'
-        data(client.post(path + '/sync', json=dict(sync, confirm=False)))
+        preview = data(client.post(path + '/sync', json=dict(sync, confirm=False)))
+        assert any(sync_wait['task_id'][:8] in row and '等待第 2 场' in row and '授权失效' in row
+                   for row in preview['task_impacts'])
         assert data(client.get(status))['stage'] == 'waiting_plan_storyboard'
         data(client.post(path + '/sync', json=dict(sync, confirm=True)))
         assert data(client.get(status))['status'] == 'failed'

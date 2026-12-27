@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const migration = process.argv.includes('--migration')
+const sync = process.argv.includes('--script-sync')
+const migration = sync || process.argv.includes('--migration')
 const stale = process.argv.includes('--stale-writing')
 const compare = process.argv.includes('--compare-writing')
 const batch = compare || migration || stale || process.argv.includes('--batch-writing')
@@ -30,11 +31,11 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: compare ? 37161 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
-try {
+journey: try {
   console.log(output)
   const page = await device()
   if (bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
@@ -808,7 +809,8 @@ try {
       for (const [i, mode] of modes.entries()) await methods.nth(i).selectOption(mode)
       await panel.getByRole('button', { name: '确认批量编写' }).click()
       const drafts = panel.getByLabel('批量编写候选')
-      await drafts.nth(2).waitFor({ timeout: 20000 })
+      await panel.getByRole('button', { name: '清空本批候选并重新选择', disabled: false }).waitFor({ timeout: 30000 })
+      assert.equal(await drafts.count(), 3, await panel.innerText())
       const texts = await drafts.evaluateAll(nodes => nodes.map(n => n.value))
       const calls = ((await send(controls)).direction_calls ?? []).slice(offset)
       console.log(modes, texts, texts.map(t => t.length), calls.length, performance.now() - start)
@@ -993,6 +995,63 @@ try {
       const task = await send(taskPath)
       assert.equal(task.status, 'queued')
       assert.equal(task.metadata.target, source.shots[0].id)
+      if (sync) {
+        const revised = await send(path, { structured_script: { ...script, scenes: [...scenes,
+          { id: 'night', items: [{ id: 'late', kind: 'action', text: '夜幕降临。' }] }] } }, 'PATCH')
+        await page.reload()
+        await click(plan.name)
+        assert.deepEqual(await send(detail), source)
+        await page.getByText('核对剧本差异', { exact: true }).click()
+        const opening = page.waitForRequest(r => r.url().endsWith('/sync'))
+        await click('预览同步')
+        const dialog = page.getByRole('dialog', { name: '同步正式剧本' })
+        const preview = await dialog.innerText({ timeout: 5000 })
+        assert.ok(preview.includes(taskId.slice(0, 8)), preview)
+        assert.ok(preview.includes('手写保持三声') && preview.includes('视频制作位置') && preview.includes('智能编写 · 第 1 镜'), preview)
+        const request = (await opening).postDataJSON()
+        const outdated = { ...request, confirm: true, revision: source.revision - 1 }
+        assert.equal((await page.request.post(detail + '/sync', { data: outdated })).status(), 409)
+        await click('取消同步')
+        assert.deepEqual(await usage(), originalUsage)
+        assert.deepEqual(await send(detail), source)
+        await click('预览同步')
+        const commit = page.waitForResponse(r => r.url().endsWith('/sync') && r.request().postDataJSON().confirm)
+        await click('确认整套同步')
+        assert.ok((await commit).ok())
+        const updated = await storyboardRequests(other, controls).send(detail)
+        assert.equal(updated.basis_version, revised.basis_version)
+        assert.deepEqual(updated.structured_script, revised.structured_script)
+        for (const key of ['shots', 'still_positions', 'video_positions', 'alternatives', 'position_prompts'])
+          assert.deepEqual(updated[key], source[key])
+        assert.deepEqual(await usage(), originalUsage)
+        assert.deepEqual((await send(taskPath)).metadata, task.metadata)
+        await dialog.waitFor({ state: 'hidden' })
+        const line = { ...scenes[0].items[0], text: '表先留在这里。',
+          participation: { player1: { roles: ['speaker'] }, player0: { roles: ['listener'] } } }
+        const merged = { ...scenes[0], items: [line, revised.structured_script.scenes[1].items[0]] }
+        const latest = await send(path, { structured_script: { ...script, scenes: [merged] } }, 'PATCH')
+        await page.reload()
+        await click(plan.name)
+        await page.getByText('核对剧本差异', { exact: true }).click()
+        await click('预览同步')
+        const changed = await dialog.innerText({ timeout: 5000 })
+        for (const text of ['表先留在这里。', '林渡（player1）', '原镜已移除', image, '手写保持三声'])
+          assert.ok(changed.includes(text), text)
+        assert.deepEqual(await usage(), originalUsage)
+        await click('确认整套同步')
+        await dialog.waitFor({ state: 'hidden' })
+        const final = await storyboardRequests(other, controls).send(detail)
+        assert.equal(final.basis_version, latest.basis_version)
+        assert.deepEqual(final.shots, [])
+        assert.deepEqual(await usage(), [])
+        assert.ok(final.sync_reviews.some(row => row.includes('手写保持三声')))
+        assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+        const after = await send(controls)
+        assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + 10)
+        assert.deepEqual(after.media_calls, before.media_calls)
+        console.log(id, source.id, updated.revision, originalUsage.length, 'script sync')
+        break journey
+      }
       await click('拆镜')
       await page.getByLabel('切点说明').fill('第三声落下')
       await page.getByLabel('切点秒数').fill('7')
