@@ -20,8 +20,8 @@ VISUAL_PRODUCT_LABEL = '产物静态画面检查'
 _OBJECT = 'R02'
 _LABELS = {_OBJECT: '对象与外观落实'}
 _AUDIO_UNVERIFIED = '音轨未核验，声画同步未核验'
-_AUDIO_REQUIRED = re.compile(
-    rf'{AUDIO_TERMS}|音轨|声画|发音|人声|语音|口型同步|听见|听到|静音|配乐|无声|响起'
+AUDIO_REQUIRED = re.compile(
+    rf'{AUDIO_TERMS}|音轨|声画|发音|人声|语音|口型同步|听见|听到|静音|配乐|无声|响起|第[一二三四五六七八九十百零两0-9]+声'
     r'|\b(audio|sound|speech|dialogue|voice|music|lip.sync)\b', re.I,
 )
 VISUAL_PRODUCT_INSTRUCTIONS = VISIBLE_EVIDENCE_RULE + (
@@ -84,7 +84,7 @@ def visual_product_items(compiled, modality, unavailable, *, sequence_unavailabl
         requirement = requirements[item.id]
         edge = 'start' if modality == 'video' else None
         scope = item.standard.scope.strip() if item.standard else ''
-        reason = _AUDIO_UNVERIFIED if _AUDIO_REQUIRED.search(f'{scope} {item.requirement}') else None
+        reason = _AUDIO_UNVERIFIED if AUDIO_REQUIRED.search(f'{scope} {item.requirement}') else None
         if modality == 'video' and (item.standard or item.field_id.startswith('prompt:')):
             edge = {'首帧': 'start', '起幅': 'start', '尾帧': 'end', '落幅': 'end'}.get(scope, VIDEO_SEQUENCE)
             if edge != VIDEO_SEQUENCE:

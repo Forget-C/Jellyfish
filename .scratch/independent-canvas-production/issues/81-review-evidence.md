@@ -21,3 +21,10 @@
 - 首败为选中第二张旧图后找不到「产出时输入」。复用已有依据详情分别展示原输入和可比的现稿。次败为报告限制缺少物权、内心边界，已补图片、视频观察说明和提供方指令，要求可能原因定位且不认定根因。
 - 按 78 的环境运行 node front/tests/checkDirect.browser.mjs，隔离 MySQL 8.0.39 临时库 jellyfish_check_s10a81_随机后缀，Chromium 画布 b0c0b7b3b6515b5abfe64b700a4401ff。晴空三张后改雨夜一张。旧图验收实收仅第二张 RGB 0,128,128，未混入雨夜，报告保留晴空和三张参数，留有背景证据、建议及音轨未核验的遗漏原因。生成前检查另收雨夜。变更后重读原报告依据相同。front 下 tsc --noEmit 与 backend 下 pytest -q tests/test_generation_canvas_post_{visual,video,continuity}_checks.py 共 13 项后端测试通过。
 - J-05 的生成卡部分已观察。J-06 部分覆盖，当前视频观察仅支持采样画面，未接入声画联合观察。未实测眼镜交接、声画提前转身和可能原因定位，未在浏览器重开定位该证据。无迁移和公开契约变动，保留原验收状态。
+
+## J-06 多材料补验
+
+- 沿用 79 的真实验收卡及 94 的重读边界。原始带声不代表实收带声，受控提供方对附件分别探测音轨并读取首帧镜框像素。首败为「第三声敲击后才转身」实收无声仍写入 risk。改为按明确声音要求降为 indeterminate，另保留可观察的画面位置，禁止由交接推断物权、内心。多材料容量估算包含新增观察指令。
+- 复用 79 的环境与命令 node front/tests/checkGroups.browser.mjs，临时库 jellyfish_check_s10a81j_随机后缀。首次修后画布 075b10af0b2a526dadf3be10369f40dd，最终画布 b50e48bb2a165e12926768d881709edd。两段原件均含 AAC 脉冲，实收两段均无音轨。红蓝片首帧分别观察到左、右侧人物前的眼镜。重载后从检查记录选回多材料报告，音轨不可判断说明、两份原文件 ID 和 0–1000 毫秒证据区间可定位。再次换料后原结果一致，无自动再验。
+- 后端 pytest -q tests/test_canvas_{material_checks,material_rechecks,joint_checks}.py tests/test_generation_canvas_post_{visual,video}_checks.py 共 21 项通过，调整容量估算后重跑其中材料与复核 8 项通过。脚本 ESLint 零错误，既有三处 console 警告。没有迁移和 API 结构变化。
+- 仅验证图示交接前后位置和无声限制。未证明完整动作、真实语义或具备声画能力时的提前转身。验收通路固定剥离音轨，助手读取带声附件的权限不适用于验收。保留正例缺口，声音词匹配无法覆盖所有自然语言表述。

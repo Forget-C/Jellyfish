@@ -68,14 +68,21 @@ def group_check_reply(payload, blocks):
     from io import BytesIO
     from PIL import Image
 
-    pixels = []
+    pixels, audio, glasses = [], [], []
     for part in blocks:
         data = b64decode(part[part['type']]['url'].split(',')[1])
         if part['type'] == 'video_url':
+            audio.append(bool(subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'a',
+                '-show_entries', 'stream=index', '-of', 'csv=p=0', 'pipe:0'], input=data)))
             data = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', 'pipe:0', '-frames:v', '1',
                                             '-f', 'image2pipe', '-vcodec', 'png', '-'], input=data)
-        pixels.append(Image.open(BytesIO(data)).convert('RGB').getpixel((0, 0)))
-    control['check_calls'].append({**payload, 'pixels': pixels})
+        frame = Image.open(BytesIO(data)).convert('RGB')
+        pixels.append(frame.getpixel((0, 0)))
+        if part['type'] == 'video_url':
+            for x, side in ((24, '左'), (104, '右')):
+                if all(min(frame.getpixel((x + offset, 41))) > 180 for offset in (4, 24)):
+                    glasses.append(side + '侧人物前有眼镜')
+    control['check_calls'].append({**payload, 'pixels': pixels, 'audio': audio})
     if 'left' in payload:
         reply = {'outcome': 'risk', 'message': '接缝待核对', 'suggestion': '人工复核音轨',
                  'left': {'description': '红色片尾', 'start_ms': 2000, 'end_ms': 3000},
@@ -84,6 +91,9 @@ def group_check_reply(payload, blocks):
         evidence = [{'token': row['token'], 'description': row.get('text') or '画面可见',
                      **({'start_ms': 0, 'end_ms': 1000} if row['modality'] == 'video' else {})}
                     for row in payload['materials']]
+        if len(glasses) == len(evidence):
+            for entry, description in zip(evidence, glasses, strict=True):
+                entry['description'] = description
         reply = {'results': [{'item_id': row['item_id'], 'message': '组合已核对', 'outcome': 'risk',
                               'evidence': evidence} for row in payload['requirements']]}
     return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {

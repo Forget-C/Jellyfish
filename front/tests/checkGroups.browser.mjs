@@ -23,6 +23,7 @@ try {
   const reference = (card_id, port_id, position = 0) => ({ kind: 'reference', id: card_id, source: { canvas_id: id, card_id, port_id, position } })
   const text = text => ({ kind: 'text', id: 'words', text })
   const compare = '对照伞面颜色'
+  const transfer = '眼镜从左侧递给右侧人物'
   const action = '第三声敲击后才转身'
   document.cards.push(
     { id: 'shot', type: 'direction.shot', production_positions: order.map(position),
@@ -38,6 +39,7 @@ try {
       { id: 'compare', content: compare, stage: 'post', document: { segments: [reference('sun', 'image', 1), reference('note', 'text'), text(compare)] } },
       { id: 'pattern', content: '核对格纹', stage: 'post', document: { segments: [reference('sun', 'image', 1), reference('note', 'text'), text('核对格纹')] } },
       { id: 'action', content: action, stage: 'post', document: { segments: [reference('knock', 'video'), reference('turn', 'video'), text(action)] } },
+      { id: 'transfer', content: transfer, stage: 'post', document: { segments: [reference('knock', 'video'), reference('turn', 'video'), text(transfer)] } },
     ] })
   document.edges = ['sun', 'note', ...videos].map(source_card => ({ id: 'edge-' + source_card, source_card, source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }))
   document.input_order = { check: { check_basis: document.edges.map(row => row.id) } }
@@ -53,7 +55,19 @@ try {
   }
   const versions = {}
   for (const [card_id, color] of [['sun'], ['knock', 'red'], ['turn', 'blue'], ['alt', 'green']]) {
-    if (color) execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=' + color + ':s=160x90:r=10:d=3', '-c:v', 'libx264', fixture])
+    if (color) {
+      const x = card_id === 'turn' ? 104 : 24
+      const actors = [40, 120].flatMap(center => [
+        'drawbox=x=' + (center - 8) + ':y=12:w=16:h=16:c=black:t=fill',
+        'drawbox=x=' + (center - 12) + ':y=28:w=24:h=56:c=black:t=fill',
+      ])
+      const glasses = [x, x + 20].map(left => 'drawbox=x=' + left + ':y=40:w=12:h=10:c=white:t=3')
+      glasses.push('drawbox=x=' + (x + 12) + ':y=44:w=8:h=2:c=white:t=fill')
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=' + color + ':s=160x90:r=10:d=3',
+        '-f', 'lavfi', '-i', 'sine=frequency=600:duration=3', '-af', "volume='if(lt(mod(t,1),0.1),1,0)':eval=frame",
+        '-vf', [...actors, ...glasses].join(','), '-c:v', 'libx264', '-c:a', 'aac', fixture])
+      assert.match(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', fixture], { encoding: 'utf8' }), /audio/)
+    }
     const { preview_token, diagnostics } = await send(endpoint('/precheck'), { card_id })
     assert.ok(preview_token, JSON.stringify(diagnostics))
     const { run_id } = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token })
@@ -81,6 +95,7 @@ try {
   await plan.getByText('已选 2 份 · 预计调用 3 次').waitFor()
   await check(action).check()
   await plan.getByRole('button', { name: '补齐所需材料' }).click()
+  assert.ok(await check(transfer).isChecked())
   await plan.getByText('已选 4 份 · 预计调用 4 次').waitFor()
   assert.deepEqual((await send(controls)).check_calls, [])
   const accepted = page.waitForResponse(r => r.url().includes('/batch/runs') && r.request().method() === 'POST')
@@ -100,7 +115,14 @@ try {
   const grouped = batch.filter(row => row.materials?.length)
   assert.equal(grouped.length, 2)
   for (const row of grouped) {
-    assert.equal(row.results[0].outcome, 'risk')
+    if (row.materials[0].modality === 'video') {
+      const sound = row.results.find(result => result.item_id === row.items.find(item => item.standard.content === action).id)
+      assert.equal(sound.outcome, 'indeterminate')
+      assert.match(sound.message, /音轨/)
+      const visible = row.results.find(result => result !== sound)
+      assert.match(visible.boundary, /所有权.*内心/)
+      assert.deepEqual(visible.observed_media.map(item => item.description), ['左侧人物前有眼镜', '右侧人物前有眼镜'])
+    } else assert.equal(row.results[0].outcome, 'risk')
     assert.equal(row.results[0].observed_media.length + (row.results[0].text_evidence?.length || 0), 2)
   }
   await page.reload()
@@ -134,7 +156,8 @@ try {
   assert.equal(pair.materials[1].text, '青色伞面')
   assert.deepEqual(pair.requirements.map(item => item.original_text), [compare, '核对格纹'])
   const sequence = calls.find(row => row.materials?.[0].modality === 'video')
-  assert.equal(sequence.requirements[0].original_text, action)
+  assert.deepEqual(sequence.requirements.map(row => row.original_text), [action, transfer])
+  assert.deepEqual(sequence.audio, [false, false])
   for (const row of [sequence, calls[4]]) {
     assert.equal(row.pixels.length, 2)
     assert.ok(row.pixels[0][0] > 240 && row.pixels[1][2] > 240)
@@ -143,6 +166,14 @@ try {
   await openCanvasCard(page, 'check')
   await page.getByRole('tab', { name: '检查记录' }).click()
   await page.getByText('接缝待核对', { exact: true }).waitFor()
+  await page.getByRole('combobox', { name: '选择检查报告' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText(/多材料验收.*@视频/).click()
+  const history = page.getByRole('region', { name: '检查报告', exact: true })
+  await history.getByText(/未提交音轨，无法判断/).first().waitFor()
+  const observation = history.getByRole('list', { name: '本轮观察素材' }).filter({ hasText: '左侧人物前有眼镜' }).first()
+  const preserved = grouped.find(row => row.materials[0].modality === 'video')
+  for (const material of preserved.materials) assert.ok((await observation.innerText()).includes(material.file_id))
+  assert.match(await observation.innerText(), /0–1000 毫秒/)
   const reopened = await reports()
   for (const row of all) assert.deepEqual(reopened.find(report => report.id === row.id).results, row.results)
   await page.goto('about:blank')
@@ -168,7 +199,7 @@ try {
   await post.click()
   await page.getByRole('switch', { name: '多选材料' }).click()
   await check(compare).check()
-  await plan.getByRole('combobox', { name: '选择验收要求' }).click()
+  await plan.locator('section').filter({ has: page.getByRole('checkbox', { name: compare }) }).last().getByRole('combobox', { name: '选择验收要求' }).click()
   await page.locator('.ant-select-dropdown:visible').getByText(/核对格纹/).click()
   await plan.getByRole('button', { name: '补齐所需材料' }).click()
   await plan.getByText('已选 2 份 · 预计调用 1 次').waitFor()

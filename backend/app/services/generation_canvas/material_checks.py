@@ -16,6 +16,8 @@ from app.services.generation_canvas.check_group_reply import parse_group_reply
 from app.services.generation_canvas.check_media import load_private_image, load_private_video_sequence, owned_check_files
 from app.services.generation_canvas.check_models import fits_check_context, supports_check_image, supports_check_video
 from app.services.generation_canvas.check_product_text import PRODUCT_TEXT_CATEGORY
+from app.services.generation_canvas.check_product_video import VISIBLE_EVIDENCE_LIMIT, VISIBLE_EVIDENCE_RULE
+from app.services.generation_canvas.check_product_visual import AUDIO_REQUIRED
 from app.services.generation_canvas.check_rechecks import recheck_prompt
 from app.services.generation_canvas.check_requirements import standard_rows
 from app.services.generation_canvas.checks import CHECK_REPORT_TARGET, check_configuration, persist_check_report
@@ -57,8 +59,9 @@ def _payload(materials, items):
 
 def fits_capacity(model, materials, items):
     """沿用画布的媒体附件数量和会话输入估算；超过模型声明时不拆分问题。"""
-    return fits_check_context(model, _INSTRUCTIONS, _payload(materials, items),
-                              sum(row.modality != 'text' for row in materials))
+    attachments = sum(row.modality != 'text' for row in materials)
+    instructions = _INSTRUCTIONS + (VISIBLE_EVIDENCE_RULE if attachments else '')
+    return fits_check_context(model, instructions, _payload(materials, items), attachments)
 
 
 async def _readable(checks, context, material, model, lock):
@@ -179,7 +182,8 @@ async def observe_materials(sessions, task, model):
     snapshot = task.input_snapshot
     observation = snapshot['observation']
     rows = observation['materials']
-    ids = [item['item_id'] for item in observation['requirements']]
+    requirements = {item['item_id']: item for item in observation['requirements']}
+    ids = list(requirements)
     blocks, media = [], {}
     for row in rows:
         if row['modality'] == 'text':
@@ -192,7 +196,7 @@ async def observe_materials(sessions, task, model):
         media[row['token']] = seen
     payload = {'requirements': observation['requirements'], 'materials': [
         {key: row[key] for key in ('token', 'modality', 'duration_ms', 'text') if row.get(key) is not None} for row in rows]}
-    instructions, payload = recheck_prompt(_INSTRUCTIONS, payload, snapshot)
+    instructions, payload = recheck_prompt(_INSTRUCTIONS + (VISIBLE_EVIDENCE_RULE if blocks else ''), payload, snapshot)
     text = json.dumps(payload, ensure_ascii=False)
     content = [{'type': 'text', 'text': text}, *blocks] if blocks else text
     reply = await model.ainvoke([SystemMessage(content=instructions), HumanMessage(content=content)])
@@ -205,5 +209,14 @@ async def observe_materials(sessions, task, model):
             for row, entry in zip(rows, answer.evidence, strict=True)
         ):
             result.outcome, result.message, result.suggestion = answer.outcome, answer.message, answer.suggestion
+        if blocks:
+            result.boundary += VISIBLE_EVIDENCE_LIMIT
+        # The sequence reader strips audio. Visual timestamps cannot establish an audible cue.
+        requirement = requirements[answer.item_id]
+        if any(row['modality'] == 'video' for row in rows) and AUDIO_REQUIRED.search(
+                f"{requirement.get('scope', '')} {requirement['text']}"):
+            result.outcome = 'indeterminate'
+            result.message = '未提交音轨，无法判断声音要求或声画先后。'
+            result.suggestion = None
         results[result.item_id] = result
     return results
