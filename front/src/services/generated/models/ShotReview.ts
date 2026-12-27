@@ -3,11 +3,15 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * 只读核对方案内已保存的镜头，不产生可采用的候选。
+ * 默认只读核对已保存镜头。单镜补漏需明确授权，并独立复查。
  */
 export type ShotReview = {
     focus: 'all' | 'coverage' | 'direction' | 'camera' | 'art' | 'performance' | 'blocking' | 'editing' | 'sound';
     shot_id?: (string | null);
+    /**
+     * 本镜遗漏问题与已有尝试。仅 sound 补声音或 blocking 补动作收尾，采用后才改稿。
+     */
+    correction?: (string | null);
     /**
      * 除 target 外同时审查的场次
      */

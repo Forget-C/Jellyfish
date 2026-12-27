@@ -333,6 +333,9 @@ function AuthorizeReview({ plan, start, submitted, disabled, work }: Omit<DraftA
   const { reason, retry } = useToolAdmission()
   const [focus, setFocus] = useState<ShotReview['focus']>('all')
   const [shot, setShot] = useState('')
+  const [issue, setIssue] = useState('')
+  const canCorrect = !!shot && work.length === 1 && (focus === 'sound' || focus === 'blocking')
+  const correction = canCorrect ? issue.trim() || undefined : undefined
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [request, setRequest] = useState(() => crypto.randomUUID())
@@ -359,7 +362,7 @@ function AuthorizeReview({ plan, start, submitted, disabled, work }: Omit<DraftA
     setError('')
     try {
       const result = await start(work[0], request, false, {
-        storyboard: true, shotReview: { focus, shot_id: shot || null, scenes: work.slice(1) },
+        storyboard: true, shotReview: { focus, correction, shot_id: shot || null, scenes: work.slice(1) },
       })
       if (result) {
         setReceipt(result.taskId)
@@ -373,19 +376,24 @@ function AuthorizeReview({ plan, start, submitted, disabled, work }: Omit<DraftA
   return <fieldset disabled={disabled || pending}>
     <legend>{t('已保存分镜审查')}</legend>
     <Space wrap>
-      <label>{t('审查专业')} <select value={focus} onChange={e => { changed(); setFocus(e.target.value as ShotReview['focus']) }}>
+      <label>{t('审查专业')} <select value={focus} onChange={e => { changed(); setIssue(''); setFocus(e.target.value as ShotReview['focus']) }}>
         {Object.entries(labels).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label>
-      {work.length === 1 && <label>{t('审查镜头')} <select value={shot} onChange={e => { changed(); setShot(e.target.value) }}>
+      {work.length === 1 && <label>{t('审查镜头')} <select value={shot} onChange={e => { changed(); setIssue(''); setShot(e.target.value) }}>
         <option value="">{t('整场')}</option>
         {targets.map(({ row, index }) => <option value={row.id} key={row.id}>{t('第 {{count}} 镜', { count: index + 1 })}</option>)}
       </select></label>}
     </Space>
     <p>{t('审查镜头')} · {numbers(selected)} · {t('仅查阅邻镜')} · {numbers(neighbors)}</p>
-    <p>{t('只读本次工作场次的剧本、设计与要求及上述镜头，不改稿。默认文本模型请求两次，费用未知。')}</p>
+    {canCorrect && <label>{t('遗漏问题与已有尝试')} <input value={issue} maxLength={500}
+      onChange={e => { changed(); setIssue(e.target.value) }} /></label>}
+    <p>{correction ? t('仅补本镜遗漏，复查候选和邻镜。默认文本模型最多请求三次，费用未知。采用前不改稿。')
+      : t('只读本次工作场次的剧本、设计与要求及上述镜头，不改稿。默认文本模型请求两次，费用未知。')}</p>
     {reason && <p>{t(reason)} <Button onClick={retry}>{t('重试')}</Button></p>}
     {receipt ? <p role="status">{t('已提交，请在设计进度查看')} · {receipt.slice(0, 8)}</p>
-      : <Button disabled={disabled || !!reason || !selected.length} loading={pending} onClick={() => void submit()}>{t('授权只读审查')}</Button>}
+      : <Button disabled={disabled || !!reason || !selected.length} loading={pending} onClick={() => void submit()}>{correction
+        ? focus === 'sound' ? t('授权补声音并复查') : t('授权补动作收尾并复查')
+        : t('授权只读审查')}</Button>}
     {error && <p role="alert">{error}</p>}
   </fieldset>
 }

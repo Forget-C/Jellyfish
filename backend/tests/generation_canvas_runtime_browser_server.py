@@ -138,6 +138,8 @@ class ControlledModel:
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
         if messages[-1].type == 'human' and messages[-1].content.startswith('{"checks":'):
             control.setdefault('direction_calls', []).append([message.content for message in messages])
+            if json.loads(messages[-1].content)['checks'].get('correction'):
+                return AIMessage(content=json.dumps(dict(findings=[], resolved=True)))
             finding = dict(target='dawn', position=1, severity='risk', basis='清晨空厂', reason='未明确无人',
                            impact='可能出现人物', next_step='注明空镜')
             return AIMessage(content=json.dumps(dict(findings=[finding])))
@@ -166,6 +168,8 @@ class ControlledModel:
                     key = scope['storyboard']['shots'][1]['id']
                     source = next(iter(scope['storyboard']['cues'][key]))
                     return AIMessage(content=json.dumps(dict(shot_id=key, source=source, seconds=0.5, reason='切到窗边')))
+                if scope['storyboard'].get('inspection', {}).get('correction'):
+                    return AIMessage(content=json.dumps(dict(append='汽笛渐弱')))
                 if scope['storyboard'].get('inspection'):
                     return AIMessage(content=json.dumps(dict(findings=[])))
                 if scope['storyboard'].get('arrange'):
