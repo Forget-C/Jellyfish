@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, Callable
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from typing import Any
 
 import httpx
-from httpx_sse import SSEError, aconnect_sse
+from httpx_sse import EventSource, SSEError
 
 from app.core.contracts.model_provider import (
     ModelProviderConfig,
@@ -181,10 +181,15 @@ class OpenAICompatibleChat(OpenAIConnection):
         failure = "unknown"
         status = None
         try:
-            async with self._client_factory() as client, aconnect_sse(
-                client, "POST", self._url, headers=self._headers, params=self._query,
-                json=body,
-            ) as source:
+            async with self._client_factory() as client, AsyncExitStack() as stack:
+                # 只有本地构建失败可确证未发。进入 send 后即使没有响应也保留预占。
+                headers = {**self._headers, "Accept": "text/event-stream", "Cache-Control": "no-store"}
+                failure = "unsent"
+                request = client.build_request("POST", self._url, headers=headers, params=self._query, json=body)
+                failure = "unknown"
+                response = await client.send(request, stream=True)
+                stack.push_async_callback(response.aclose)
+                source = EventSource(response)
                 failure = "failed" if source.response.is_error else "sent"
                 if source.response.status_code == 429:
                     failure = "rate_limited"
@@ -234,7 +239,7 @@ class OpenAICompatibleChat(OpenAIConnection):
             if receipt and failure in ("sent", "partial"):
                 await settle_cancelled(settle_interruption, failure, cancelled)
             raise
-        except (httpx.HTTPError, SSEError, ValueError, TypeError, AttributeError):
+        except (httpx.HTTPError, httpx.InvalidURL, SSEError, ValueError, TypeError, AttributeError):
             if receipt:
                 await settle_interruption(failure)
             yield ProviderChatEvent(kind="error", error="Provider stream could not be read", http_status=status)

@@ -21,7 +21,7 @@ core/integrations/media_provider.py _send self.client.request
 core/integrations/media_provider.py cancel self.client.post
 core/integrations/openai/chat.py _receive client.send
 core/integrations/openai/chat.py _submit client.post
-core/integrations/openai/chat.py stream aconnect_sse
+core/integrations/openai/chat.py stream client.send
 core/integrations/openai/responses.py _request client.send
 dependencies.py ainvoke client.post
 dependencies.py invoke client.post
