@@ -316,6 +316,8 @@ function OwnedCanvasWorkspace({
           applyReview: editor.applyReviewedCandidate, reloadReview: editor.reload,
           editable: management.editable && !editor.recovery && !editor.conflict && !editor.initialApplying })}
         {document && !uncreated && <CanvasFiles key={'files:' + document.id} canvas={document} catalog={catalog.current} nodes={runtime.latestNodes} runs={runtime.snapshot.runs}
+          checkCards={ownership.editable && !editor.recovery && !editor.conflict && !runtime.storageBlocked && !runtime.pending && !runtime.submitting && !promptEditors.size ? runtime.checkCards : undefined}
+          checking={!!runtime.checking}
           outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} projectId={projectId}
           chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
           onInspect={cardId => setInspectTarget({ cardId, serial: Date.now() })}

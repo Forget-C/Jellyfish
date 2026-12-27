@@ -173,5 +173,37 @@ try {
   await drawer.getByText('已选 2 张，筛选外 0 张').waitFor()
   assert.deepEqual(writes, [])
   assert.equal((await send(controls)).media_calls.length, 1)
+  await page.goto('about:blank')
+  const batch = await send(path)
+  batch.document.cards.find(card => card.id === 'sun').config.count = 3
+  const video = { type: 'model.video', model_id: 'story-video-model', prompt: sun.prompt }
+  Object.assign(batch.document.cards.find(card => card.id === 'night'), video, { config: { seconds: 5, resolution: '720p' } })
+  batch.document.cards.find(card => card.id === 'night').input_bindings[0].source = { canvas_id: id, card_id: 'moon', port_id: 'image', position: 1 }
+  batch.document.cards.push({ ...video, id: 'daytime', config: { seconds: 8, resolution: '720p', ratio: '16:9' } })
+  Object.assign(batch.document.display_titles, { 'card:night': '后段', 'card:daytime': '前段' })
+  await send(path, { request_id: crypto.randomUUID(), expected_revision: batch.revision, document: batch.document }, 'PUT')
+  await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  await button('生成控制').click()
+  await drawer.getByText('开门', { exact: true }).click()
+  for (const name of ['日光', '前段', '后段']) await check('选择' + name).check()
+  const targets = []
+  page.on('request', request => {
+    if (request.url().includes('/precheck?')) targets.push(request.postDataJSON().card_id)
+  })
+  await button('核对本次生成').click({ timeout: 3000 })
+  await drawer.getByText('费用未知', { exact: true }).waitFor({ timeout: 5000 })
+  assert.deepEqual(targets.sort(), ['daytime', 'night', 'sun'])
+  assert.match(await drawer.innerText(), /全部安排.*3 张图片.*2 个视频.*13 秒/)
+  assert.match(await drawer.innerText(), /可提交.*2 次.*3 张图片.*1 个视频.*8 秒/)
+  await drawer.locator('summary').filter({ hasText: '前段' }).click()
+  await drawer.getByLabel('实际提交文本').filter({ visible: true }).getByText('晴空').first().waitFor({ timeout: 3000 })
+  await drawer.locator('summary').filter({ hasText: '后段 · 未就绪' }).click({ timeout: 3000 })
+  await drawer.getByLabel('预检问题').filter({ visible: true }).first().waitFor({ timeout: 3000 })
+  await button('取消核对').click()
+  // 编辑器可以先保存默认画幅。浏览器使用前端代理端口，按公开路径核对。
+  const savedPath = new URL(path).pathname
+  assert.deepEqual(writes.filter(url => ![savedPath, savedPath + '/precheck'].includes(new URL(url).pathname)), [])
+  assert.equal((await send(endpoint('/runtime'))).runs.length, 1)
+  assert.equal((await send(controls)).media_calls.length, 1)
   console.log('Production drawer passed', id)
 } finally { await cleanup() }

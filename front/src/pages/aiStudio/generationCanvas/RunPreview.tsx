@@ -162,7 +162,8 @@ function PreviewIssues({ issues, preview, canvas, catalog, onLocate }: {
     </section> : null
 }
 
-export function RunPreview({ preview, canvas, catalog, onLocate }: {
+export function RunPreview({ preview, canvas, catalog, onLocate, includeImpacts }: {
+  includeImpacts?: boolean
   preview: CanvasPrecheck; canvas?: CanvasDocument; catalog?: CanvasCatalog; onLocate: (target: Record<string, unknown>) => void
 }) {
   const uiText = useUiText()
@@ -196,7 +197,7 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
     </header>
     {preview.input.prompt_basis_status?.filter(item => item.changed).map(item =>
       <p key={item.card_id}>{uiText(item.missing ? '创作依据缺失' : '创作依据已变化')} · {cardName(item.card_id) || item.card_id}</p>)}
-    <PreviewIssues issues={allowed ? issues.filter(issue => !impactsSubmission(issue)) : issues} preview={preview} canvas={canvas} catalog={catalog} onLocate={onLocate} />
+    <PreviewIssues issues={allowed && !includeImpacts ? issues.filter(issue => !impactsSubmission(issue)) : issues} preview={preview} canvas={canvas} catalog={catalog} onLocate={onLocate} />
     <RunInputReferences input={preview.input} labels={labels} />
     {(preview.input.text || preview.input.mapping?.length) ? <section aria-label={uiText("提交明细")} className="generation-run-preview-input">
       <h3>{uiText("提交明细")}</h3>

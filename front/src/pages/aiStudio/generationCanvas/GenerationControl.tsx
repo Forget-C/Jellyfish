@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Checkbox, Empty, Flex } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
-import type { CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, CanvasSnapshot, ImageModelCard, ShotDesignCard, TextModelCard, VideoModelCard } from '../../../services/generated'
+import type { CanvasPrecheck, CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, CanvasSnapshot, ImageModelCard, ShotDesignCard, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { sourceKey } from './promptRules'
+import { RunPreview } from './RunPreview'
 import { productionLabels } from './ShotProductions'
 import { arrangedPositions, externalSourceTitle, positionText } from './ShotPositions'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
@@ -12,6 +13,8 @@ import { activeNode, canvasNodeStatusLabels, resultOnlyInHistory } from './useGe
 
 type Model = ImageModelCard | TextModelCard | VideoModelCard
 export type ProductionContext = {
+  checkCards?: (ids: string[]) => Promise<CanvasPrecheck[] | undefined>
+  checking: boolean
   canvas: CanvasDocument
   catalog?: CanvasCatalog
   runs: CanvasSnapshot['runs']
@@ -20,8 +23,8 @@ export type ProductionContext = {
   onLocate: (id: string, reveal?: boolean) => void
 }
 
-/** 只读当前制作关系和最近运行快照。条件预检与提交仍由原卡发起。 */
-export function GenerationControl({ canvas, catalog, nodes, runs, outputs, onLocate, onPrerequisite, onResults, expanded, toggle, selected, scroll, checked, setChecked, filter, setFilter }: ProductionContext & {
+/** 按选中范围核对当前制作关系和已保存的实际输入。 */
+export function GenerationControl({ checkCards, checking, canvas, catalog, nodes, runs, outputs, onLocate, onPrerequisite, onResults, expanded, toggle, selected, scroll, checked, setChecked, filter, setFilter }: ProductionContext & {
   checked: string[]
   setChecked: (ids: string[]) => void
   filter: string
@@ -34,6 +37,9 @@ export function GenerationControl({ canvas, catalog, nodes, runs, outputs, onLoc
   scroll: { current: number }
 }) {
   const t = useUiText()
+  const [review, setReview] = useState<CanvasPrecheck[]>()
+  const canCheck = !!checkCards
+  useEffect(() => setReview(undefined), [canvas, checked, canCheck])
   const list = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const area = list.current
@@ -41,7 +47,7 @@ export function GenerationControl({ canvas, catalog, nodes, runs, outputs, onLoc
     area.scrollTop = scroll.current
     area.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
     return () => { scroll.current = area.scrollTop }
-  }, [scroll, selected])
+  }, [scroll, selected, review])
   const cards = canvas.cards ?? []
   const models = cards.filter((card): card is Model => !!card.type?.startsWith('model.'))
   const byId = new Map(models.map(card => [card.id, card]))
@@ -124,7 +130,7 @@ export function GenerationControl({ canvas, catalog, nodes, runs, outputs, onLoc
     const count = targets.filter(id => selectedIds.has(id)).length
     const mixed = count > 0 && count < targets.length
     return <Checkbox aria-label={label} aria-checked={mixed ? 'mixed' : count > 0}
-      checked={count === targets.length} indeterminate={mixed}
+      disabled={checking} checked={count === targets.length} indeterminate={mixed}
       onChange={event => change(targets, event.target.checked)}>{caption}</Checkbox>
   }
 
@@ -157,7 +163,7 @@ export function GenerationControl({ canvas, catalog, nodes, runs, outputs, onLoc
             {image && <img width={44} height={36} loading="lazy" src={buildFileDownloadUrl(image)} alt="" />}
             <span>{port ? t(port.label) : binding.input_port} · {binding.subject_name || canvas.display_titles?.['card:' + card_id] || (source && 'name' in source && source.name) || card_id}</span>
             {waiting && <small>{t('等待素材')}</small>}
-            {waiting && states.get(card_id)?.ready && <Button size="small" disabled={selectedIds.has(card_id)}
+            {waiting && states.get(card_id)?.ready && <Button size="small" disabled={checking || selectedIds.has(card_id)}
               onClick={() => change([card_id], true)}>{t(selectedIds.has(card_id) ? '已加入前置卡' : '加入前置卡')}</Button>}
             {waiting && source && <Button size="small" onClick={() => onPrerequisite(card_id)}>{t('定位前置')}</Button>}
           </Flex>
@@ -178,10 +184,62 @@ export function GenerationControl({ canvas, catalog, nodes, runs, outputs, onLoc
     </article>
   }
 
+  if (review && checkCards && review.length === checked.length &&
+      review.every(({ card_id }, index) => card_id === checked[index] && byId.has(card_id))) {
+    const entries = review.map(preview => {
+      const card = byId.get(preview.card_id)!
+      const shot = shots.find(item => item.productions?.some(link => link.model_card_id === card.id))
+      const link = shot?.productions?.find(item => item.model_card_id === card.id)
+      const position = shot && arrangedPositions(shot).find(item => item.position_id === link?.position_id)
+      const state = states.get(card.id)
+      const allowed = preview.can_run && !!preview.preview_token && !state?.pending
+      const risk = state?.produced || state?.reason || !allowed || preview.diagnostics?.length || preview.input.prompt_basis_status?.some(item => item.changed)
+      return { preview, card, shot, position, state, allowed, risk }
+    })
+    const summary = (items: typeof entries) => {
+      const videos = items.filter(item => item.card.type === 'model.video')
+      const durations = videos.map(({ preview, card }) => preview.model?.params?.seconds ?? (card as VideoModelCard).config?.seconds)
+      const seconds = durations.every(value => typeof value === 'number') ? durations.reduce((a, b) => a + b, 0) : t('未知')
+      const images = items.filter(item => item.card.type === 'model.image').reduce((total, { preview, card }) =>
+        total + (preview.model?.params?.count ?? (card as ImageModelCard).config?.count ?? 1), 0)
+      return t('{{shots}} 镜头 · {{positions}} 位置 · {{cards}} 张卡 · {{models}} 个模型 · {{cards}} 次 · {{images}} 张图片 · {{videos}} 个视频 · {{seconds}} 秒 · 重做 {{redo}} · 风险卡 {{risks}}', {
+        shots: new Set(items.map(item => item.shot?.id).filter(Boolean)).size,
+        positions: new Set(items.flatMap(item => item.position ? [JSON.stringify([item.shot?.id, item.position.position_id])] : [])).size,
+        models: new Set(items.map(item => item.card.model_id).filter(Boolean)).size,
+        cards: items.length, images, videos: videos.length, seconds,
+        redo: items.filter(item => item.state?.produced).length, risks: items.filter(item => item.risk).length,
+      })
+    }
+    return <Flex key="review" vertical gap="small" className="generation-control">
+      <strong>{t('全部安排')} · {summary(entries)}</strong>
+      <strong>{t('可提交')} · {summary(entries.filter(item => item.allowed))}</strong>
+      <span>{t('费用未知')}</span>
+      <Button onClick={() => setReview(undefined)}>{t('取消核对')}</Button>
+      {entries.map(({ preview, card, shot, position, state, allowed }) => <details key={card.id}>
+        <summary>{canvas.display_titles?.['card:' + card.id] || card.id} · {t(allowed ? '可提交' : '未就绪')}</summary>
+        {shot && <p>{canvas.display_titles?.['card:' + shot.id] || shot.name} · {position && positionText(t, position)}</p>}
+        {position && <p>{[position.start, position.end, position.handoff, position.intent].filter(Boolean).join(' · ')}</p>}
+        {state?.pending && <p>{t('待核实')}</p>}
+        {state?.reason && <p>{t(state.reason)}</p>}
+        {state?.produced && <p>{t('已产出，勾选将重做，可能再次计费')}</p>}
+        <RunPreview preview={preview} canvas={canvas} catalog={catalog} includeImpacts
+          onLocate={target => onLocate(String(target.card_id || card.id))} />
+        {preview.input.prompt_basis_status?.map(item => <p key={item.card_id}>
+          {t('创作依据')} · {canvas.display_titles?.['card:' + item.card_id] || item.card_id}
+        </p>)}
+        {preview.input.used?.map(output => <p key={sourceKey(output.source)}>
+          {canvas.display_titles?.['card:' + output.source.card_id] || output.source.card_id} · {output.source.port_id} · {t('结果位置 {{position}}', { position: output.source.position + 1 })} · {output.file_id}
+        </p>)}
+        <Button size="small" onClick={() => onLocate(card.id)}>{t('定位原卡')}</Button>
+      </details>)}
+    </Flex>
+  }
+
   return <Flex ref={list} vertical gap="small" className="generation-control">
     <small>{t('在原卡编辑和生成，在任务中心查看技术详情。')}</small>
     <small>{t('批量勾选仅含明确就绪的当前目标。勾选不代表授权或正式选用。')}</small>
     <Flex gap="small" wrap align="center">
+      <Button disabled={!checkCards || !checked.length || checking} onClick={async () => setReview(await checkCards?.(checked))}>{t('核对本次生成')}</Button>
       <select aria-label={t('筛选生成卡')} value={filter} onChange={event => setFilter(event.target.value)}>
         {['全部', '图片', '视频', '未生成', '可以生成', '等待素材', '需要处理', '上次失败', '输入变化', '有成果未选片'].map(name =>
           <option key={name} value={name}>{t(name)}</option>)}

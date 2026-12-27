@@ -113,22 +113,29 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
       code: 'PREVIEW_STALE', message: uiText("画布内容已变化，请重新预检"), target: { card_id: preview.card_id }, blocks: ['run'],
     } : undefined)
   }
-  const precheck = async (cardId: string) => {
+  const checkCards = async (ids: string[], single = false) => {
     const s = state.current, generation = s.generation
     if (!canvasId || s.scope !== scope || s.checking || s.submitting || s.pending || storageBlocked || !canEdit()) return
-    s.checking = true; setChecking(cardId); setPreview(undefined); setError(''); setStaleIssue(undefined); setStaleRunCardId(undefined)
+    s.checking = true; setChecking(ids[0]); setPreview(undefined); setError(''); setStaleIssue(undefined); setStaleRunCardId(undefined)
     try {
       const saved = await prepareCommittedEdit()
       if (!saved || s !== state.current || generation !== s.generation || !canEdit()) return
-      const response = await Canvases.canvasPrecheck({ projectId, canvasId, requestBody: { card_id: cardId, kind: 'single' } })
-      if (s !== state.current || generation !== s.generation || !canEdit()) return
-      // Another window may have saved between our save receipt and the server precheck.
-      if (response.data?.revision !== saved.revision) {
-        setError(uiText("画布已在其他窗口更新，请重新打开后预检"))
-        return
+      const previews: CanvasPrecheck[] = []
+      // 同一次核对只接受同一保存回执下的单卡输入，不展开上游或发起生成。
+      for (const cardId of ids) {
+        const response = await Canvases.canvasPrecheck({ projectId, canvasId, requestBody: { card_id: cardId, kind: 'single' } })
+        if (s !== state.current || generation !== s.generation || !canEdit()) return
+        if (response.data?.revision !== saved.revision || response.data.card_id !== cardId) {
+          setError(uiText("画布已在其他窗口更新，请重新打开后预检"))
+          return
+        }
+        previews.push(response.data)
       }
-      s.previewGeneration = generation
-      setPreview(response.data)
+      if (single) {
+        s.previewGeneration = generation
+        setPreview(previews[0])
+      }
+      return previews
     } catch (reason) { if (s === state.current && generation === s.generation) setError(describe(reason)) }
     finally { if (s === state.current) { s.checking = false; setChecking(undefined) } }
   }
@@ -195,5 +202,5 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
   const nodes = snapshot.runs.flatMap(run => run.nodes)
   const latestNodes = Object.fromEntries(nodes.map(node => [node.card_id, node])) as Record<string, CanvasNodeRead>
   const busyCards = new Set(nodes.filter(activeNode).map(node => node.card_id))
-  return { snapshot, outputsVerified: snapshot.outputScope === scope, latestNodes, busyCards, connection, preview, checking, submitting, pending, checkedReceipt, unconfirmed, error, staleIssue, staleRunCardId, storageBlocked, invalidate, precheck, submit, cancelling, cancel }
+  return { snapshot, outputsVerified: snapshot.outputScope === scope, latestNodes, busyCards, connection, preview, checking, submitting, pending, checkedReceipt, unconfirmed, error, staleIssue, staleRunCardId, storageBlocked, invalidate, checkCards, precheck: (id: string) => checkCards([id], true), submit, cancelling, cancel }
 }
