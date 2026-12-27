@@ -24,6 +24,10 @@ export type PlanSave = {
     move_shot?: (string | null);
     delete_shot?: (string | null);
     /**
+     * 本次已核对原稿保护要求，限所见方案修订
+     */
+    confirm_original?: boolean;
+    /**
      * 插入或移动后的呈现镜号，从 1 起。新增省略则追加
      */
     shot_position?: (number | null);

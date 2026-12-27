@@ -1,3 +1,4 @@
+import { originalItems } from './OriginalShots'
 import { Button, Input, Space } from 'antd'
 import { useState } from 'react'
 import type { ApplyDesign, PlanRead, PlanShot, ShotDesign } from '../../../../services/generated'
@@ -77,7 +78,7 @@ export function ShotDesigns({ shot, plan, apply, locate, navigatingDisabled, bus
         </select></label>}
         <label>{t('本镜说明')}<Input.TextArea rows={2} value={draft.note}
           onChange={e => setDraft({ ...draft, note: e.target.value })} /></label>
-        <label>{t('本镜实际拍法')}<Input.TextArea rows={2} value={draft.technique ?? ''}
+        <label>{t('本镜实际拍法')}<Input.TextArea readOnly={!!originalItems(plan, shot).length} rows={2} value={draft.technique ?? ''}
           onChange={e => setDraft({ ...draft, technique: e.target.value })} /></label>
         {revision !== plan.revision && t('待核对')}
         <Space wrap>

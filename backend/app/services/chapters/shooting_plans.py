@@ -12,6 +12,7 @@ from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSa
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
+from app.services.chapters.shot_timing import check_beats, shot_timing
 from app.services.chapters.shot_designs import apply_design, shot_designs
 from app.services.chapters.plan_editor import new_editor, require_editor
 from app.services.chapters.production_objects import arranged, check_batch, enumerate_objects, update_designs, validate_designs, validate_looks
@@ -204,6 +205,42 @@ async def _validate_spaces(db, chapter, plan, direction, order):
                     await project_place(db, chapter.project_id, art["place_id"])
 
 
+def _protect_original(plan, body, shots, shot, index):
+    """只用正式条目判定保护范围。旧手写镜号不能据此推定为原稿。"""
+    items = {item["id"]: item for scene in plan.structured_script["scenes"] for item in scene["items"]
+             if item.get("attributes", {}).get("shot_number")}
+    if not items:
+        return
+    order = {key: i for i, key in enumerate(items)}
+    linked = [key for key in shot["item_ids"] if key in items]
+    if body.add_shot and linked and shot.get("original_number") != items[linked[0]]["attributes"]["shot_number"]:
+        raise HTTPException(422, "请核对正式剧本的原稿镜号")
+    if body.confirm_original:
+        return
+    protected = bool(linked)
+    if body.add_shot:
+        # 多个编号条目可能跨镜，不能用镜号相同推定可合并。
+        protected = len(linked) > 1 or bool(shot.get("redesigned"))
+        for key in linked:
+            attrs = items[key]["attributes"]
+            seconds = str(float(shot["duration"])).removesuffix(".0")
+            if (attrs.get("duration") and attrs["duration"].replace(" ", "") not in (seconds+"秒", seconds+"s")
+                    or any(attrs[k] not in shot["technique"] for k in ("camera", "movement", "requirement") if attrs.get(k))
+                    or items[key]["text"] not in shot["picture"] + shot["sound"]):
+                protected = True
+            for position, other in enumerate(shots):
+                for source in other["item_ids"]:
+                    if source in items and (source == key or (position < index) != (order[source] < order[key])):
+                        protected = True
+    elif body.move_shot:
+        protected = any(items.keys() & set(row["item_ids"]) for row in shots + [shot])
+    elif body.edit_shot:
+        previous = plan.shots[index]
+        protected = protected or bool(items.keys() & set(previous["item_ids"]))
+    if protected:
+        raise HTTPException(409, "请先核对原稿镜头的安排和拍摄要求")
+
+
 def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
     """只按稳定编号定位，呈现镜号仅用于决定写入位置。已删除的编号不能重新指向别镜。"""
     shots = list(plan.shots)
@@ -239,10 +276,15 @@ def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
         changed = keys != shot.get("item_ids") or shot.get("source_ranges")
         if (ranges or (len(keys) > 1 and changed)) and set(ranges) != set(keys):
             raise HTTPException(422, "请逐项填写所选剧本条目的声画范围")
-        if body.edit_shot and "staging" not in incoming.model_fields_set and shot.get("staging"):
-            incoming = type(incoming).model_validate(dict(incoming.model_dump(), staging=shot["staging"]))
+        if body.edit_shot:
+            kept = {field: shot[field] for field in ("staging", "beats")
+                    if field not in incoming.model_fields_set and shot.get(field)}
+            if kept:
+                incoming = type(incoming).model_validate({**incoming.model_dump(), **kept})
+        check_beats(plan, incoming)
         shot = incoming.model_dump(mode="json")
         check_shot_staging(plan, shot)
+    _protect_original(plan, body, shots, shot, body.shot_position - 1 if body.shot_position else index)
     if body.delete_shot:
         saved["_retired_shots"] = [*retired, key]
         if key in saved.get("_shot_designs", {}):
@@ -353,6 +395,10 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
         if body.apply_design:
+            for index, row in enumerate(plan.shots):
+                if (row["id"] == str(body.apply_design.shot_id) and body.apply_design.technique
+                        and body.apply_design.technique != row["technique"]):
+                    _protect_original(plan, body, plan.shots, row, index)
             apply_design(plan, detail(plan), body.apply_design)
         elif any(shot_actions):
             _change_shot(plan, body)
@@ -474,5 +520,6 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
     result.design_reviews = design_reviews(plan, result.production_objects)
+    result.shot_timing = shot_timing(result)
     result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
     return result

@@ -213,6 +213,29 @@ class ReviewedProposal(ObjectProposal):
     selected: bool
 
 
+class ShotBeat(BaseModel, extra="forbid"):
+    """本镜内的并行声画和局部停顿，起点和持续时长均以秒计。"""
+    kind: Literal["picture", "offscreen", "pause", "voiceover", "sound", "black"]
+    start: float = Field(ge=0, strict=True, allow_inf_nan=False)
+    seconds: float = Field(gt=0, strict=True, allow_inf_nan=False)
+
+
+class DialogueBeat(BaseModel, extra="forbid"):
+    """本镜起点起算。对白引用正式条目，从一开始计 Unicode 码点，含首尾。"""
+    kind: Literal["dialogue"]
+    start: float = Field(ge=0, strict=True, allow_inf_nan=False)
+    seconds: float = Field(gt=0, strict=True, allow_inf_nan=False)
+    item_id: str
+    first: int = Field(ge=1, strict=True)
+    last: int = Field(ge=1, strict=True)
+
+
+class ShotTiming(BaseModel):
+    estimated: float
+    lines: Annotated[list[str], Field(default_factory=list)]
+    issues: Annotated[list[str], Field(default_factory=list)]
+
+
 class ShotSourceRange(BaseModel, extra="forbid", str_strip_whitespace=True):
     """镜内各剧本条目承担的声画及转入下一段的位置，独立于剧本原文。"""
     scope: str = Field(min_length=1)
@@ -223,7 +246,9 @@ class PlanShot(ShotContent):
     """方案内稳定镜头编号与正式剧本条目，列表位置仅表示呈现顺序。"""
     id: UUID
     item_ids: list[str] = Field(min_length=1)
+    beats: list[ShotBeat | DialogueBeat] = Field(default_factory=list, exclude_if=lambda value: not value)
     source_ranges: dict[str, ShotSourceRange] = Field(default_factory=dict, exclude_if=lambda v: not v)
+    redesigned: bool = Field(False, strict=True, exclude_if=lambda v: not v, description="本镜已确认局部重做")
     original_number: str | None = Field(None, min_length=1, max_length=64, description="原稿指定镜号，创建后保留")
     limit_seconds: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False, description="人工时长上限，独立于预计时长")
 
@@ -260,6 +285,7 @@ class PlanSave(BaseModel):
     edit_shot: PlanShot | None = None
     move_shot: UUID | None = None
     delete_shot: UUID | None = None
+    confirm_original: bool = Field(False, strict=True, description="本次已核对原稿保护要求，限所见方案修订")
     shot_position: int | None = Field(None, ge=1, strict=True, description="插入或移动后的呈现镜号，从 1 起。新增省略则追加")
     edit_token: UUID
     exclude_story_change: bool = Field(False, strict=True, description="创作者明确排除候选中的剧情变化建议")
@@ -307,6 +333,7 @@ class ShotDesign(BaseModel):
 
 
 class PlanRead(PlanIdentity):
+    shot_timing: dict[str, ShotTiming] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shot_designs: dict[str, list[ShotDesign]] = Field(default_factory=dict)
     shots: list[PlanShot] = Field(default_factory=list)
     video_models: dict[str, str | None] = Field(default_factory=dict, description="按正式场次保存的目标模型编号，null 仅做设计")

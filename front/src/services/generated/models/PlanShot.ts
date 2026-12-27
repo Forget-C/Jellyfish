@@ -2,6 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { DialogueBeat } from './DialogueBeat';
+import type { ShotBeat } from './ShotBeat';
 import type { ShotSourceRange } from './ShotSourceRange';
 import type { ShotStaging } from './ShotStaging';
 /**
@@ -16,7 +18,12 @@ export type PlanShot = {
     duration: number;
     id: string;
     item_ids: Array<string>;
+    beats?: Array<(ShotBeat | DialogueBeat)>;
     source_ranges?: Record<string, ShotSourceRange>;
+    /**
+     * 本镜已确认局部重做
+     */
+    redesigned?: boolean;
     /**
      * 原稿指定镜号，创建后保留
      */
