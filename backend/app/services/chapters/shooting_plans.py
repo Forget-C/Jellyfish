@@ -631,11 +631,10 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             raise HTTPException(409, "这份草案已采用，请核对正式镜头")
         # 拆合会撤下原镜。仅紧邻修订、同一决定可核实原操作，不再查找或重建原镜。
         structure = None
+        replay = False
         if body.split_shot or body.merge_shots or body.adopt_structure:
             structure = fingerprint(body.model_dump(mode="json", exclude={"edit_token"}))
-            if body.revision + 1 == plan.revision and structure == (plan.design_data or {}).get("_last_structure"):
-                return plan
-        replay = False
+            replay = body.revision + 1 == plan.revision and structure == (plan.design_data or {}).get("_last_structure")
         if body.write_prompt and body.revision + 1 == plan.revision:
             replay = (plan.design_data or {}).get("_last_prompt") == dict(
                 revision=body.revision, prompt=body.write_prompt.model_dump(mode="json"))
