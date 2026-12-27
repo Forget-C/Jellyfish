@@ -40,20 +40,26 @@ export function ShotSplit({ projectId, plan, shot, busy, save, close }: {
   const [cut, setCut] = useState(seconds(shot.duration / 2))
   const [last, setLast] = useState<Record<number, number>>({})
   const [second, setSecond] = useState<string[]>([])
-  const [drafts, setDrafts] = useState<PlanShot[]>(() => [0, 1].map(i => ({
-    ...shot, id: crypto.randomUUID(), staging: i && shot.staging ? { ...shot.staging, transfer: undefined } : shot.staging,
+  const [drafts, setDrafts] = useState<PlanShot[]>(() => [0, 1].map(() => ({
+    ...shot, id: crypto.randomUUID(), staging: undefined,
   })))
   const update = (i: number, patch: Partial<PlanShot>) =>
     setDrafts(drafts.map((row, n) => i === n ? { ...row, ...patch } : row))
-  const parts = drafts.map((row, i) => ({
-    ...row, intent: row.intent.trim(), picture: row.picture?.trim(), sound: row.sound?.trim(),
-    technique: row.technique.trim(), duration: i ? seconds(shot.duration - cut) : cut,
-    staging: row.staging ? stagingForSave({
-      ...row.staging, players: row.staging.players?.map(p => ({
+  // 未编辑时按切点换算局部时段。用户改过的调度按新镜内坐标保留，保存时再校验范围。
+  const preview = drafts.map((row, i) => ({
+    ...row, duration: i ? seconds(shot.duration - cut) : cut,
+    staging: row.staging ?? (shot.staging && {
+      ...shot.staging, transfer: i ? undefined : shot.staging.transfer,
+      players: shot.staging.players?.map(p => ({
         ...p, spans: p.spans?.filter(s => i ? s.start_seconds >= cut : s.end_seconds <= cut)
           .map(s => i ? { ...s, start_seconds: seconds(s.start_seconds - cut), end_seconds: seconds(s.end_seconds - cut) } : s),
       })),
-    }) : undefined, beats: partition(shot, cut, last, !!i),
+    }),
+  }))
+  const parts = preview.map((row, i) => ({
+    ...row, intent: row.intent.trim(), picture: row.picture?.trim(), sound: row.sound?.trim(),
+    technique: row.technique.trim(), staging: row.staging ? stagingForSave(row.staging) : undefined,
+    beats: partition(shot, cut, last, !!i),
   }))
   const original = originalItems(plan, shot)
   const complete = parts.every(row => row.duration > 0 && row.intent && row.technique && (row.picture || row.sound)
@@ -91,7 +97,7 @@ export function ShotSplit({ projectId, plan, shot, busy, save, close }: {
         {t(labels[key])}<Input.TextArea aria-label={t(i ? '后镜' : '前镜') + t(labels[key])}
           value={row[key]} onChange={e => update(i, { [key]: e.target.value })} />
       </label>)}
-      <ShotStagingFields projectId={projectId} plan={plan} shot={row} change={staging => update(i, { staging })} />
+      <ShotStagingFields projectId={projectId} plan={plan} shot={preview[i]} change={staging => update(i, { staging })} />
     </fieldset>)}
     {!!original.length && <p>{t('核对原稿要求后保存本镜')} · {original.map(row => row.text).join(' / ')}</p>}
     <Space wrap>

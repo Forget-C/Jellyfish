@@ -17,6 +17,8 @@ export function ProductionImpact({ plan, stages, cut }: { plan: PlanRead; stages
     const main = data.video_positions?.filter(v => v.shot_id === id) ?? []
     const takes = data.alternatives?.filter(a => a.positions[0].shot_id === id) ?? []
     const aligned = !cut || main.some(v => v.end_seconds === cut && !v.segment?.bridge)
+    const unresolved = takes.filter(a => cut && a.positions[0].start_seconds < cut && a.positions[a.positions.length - 1].end_seconds > cut)
+      .flatMap(a => a.positions)
     return <section key={id} style={{ overflowWrap: 'anywhere' }}>
       <strong>{id} · {shot?.picture}</strong>
       {shot?.staging?.players?.map(p => <p key={p.participant_id}>{p.alias || p.participant_id} · {p.action}
@@ -26,9 +28,12 @@ export function ProductionImpact({ plan, stages, cut }: { plan: PlanRead; stages
       </p>)}
       {[...main, ...takes.flatMap(a => a.positions)].map(v => <p key={v.approach_id + v.position.position_id}>
         {v.approach_id === id ? t('主拍法') : t('备选拍法')} · {v.position.position_id} · {v.start_seconds}–{v.end_seconds}
-        {' → '}{!stages || !aligned || (cut && v.start_seconds < cut && v.end_seconds > cut)
+        {' → '}{!stages || !aligned || unresolved.includes(v) || (cut && v.start_seconds < cut && v.end_seconds > cut)
           ? t('留原镜核对') : cut ? t(v.end_seconds <= cut ? '前镜' : '后镜') : t('合镜')}
-        {' · '}{v.segment?.action} · {v.model_id} · {v.mode} · {v.resolution} · {v.ratio} · {v.seconds} {t('秒')}
+        {' · '}{v.segment?.action} · {v.segment?.count} · {v.position.start} → {v.position.end} · {v.model_id} · {v.mode} · {v.resolution} · {v.ratio} · {v.seconds} {t('秒')}
+        {v.segment?.bridge && <> · {t('承接画面来源')} · {v.segment.bridge.kind} · {
+          'file_id' in v.segment.bridge ? v.segment.bridge.file_id : 'still_id' in v.segment.bridge ? v.segment.bridge.still_id
+            : 'position_id' in v.segment.bridge ? v.segment.bridge.position_id : t('等待人工选帧')}</>}
         {v.image_inputs?.map(img => ' · ' + img.role + ' ' + img.file_id)}
       </p>)}
       {data.still_positions?.filter(v => v.shot_id === id).map(v => <p key={v.position.position_id}>
