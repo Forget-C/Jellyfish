@@ -11,4 +11,5 @@ export type CanvasRunProduction = {
     role: string;
     position_id?: (string | null);
     purpose?: (string | null);
+    alternative_id?: (string | null);
 };

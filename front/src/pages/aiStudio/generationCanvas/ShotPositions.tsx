@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import { ConfigProvider, Dropdown, Flex, Input } from 'antd'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
-import type { ShotProductionPosition } from '../../../services/generated'
+import type { ShotDesignCard, ShotProductionPosition } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 
 type Position = ShotProductionPosition
@@ -62,4 +62,99 @@ export function ShotPositions({ items = [], productions, disabled, onChange }: {
       </>}
     </Flex>
   </section>
+}
+
+/** 位置编号只在拍法内展示，所有关联仍使用镜头内唯一的位置身份。 */
+export function arrangedPositions(shot: ShotDesignCard) {
+  return [shot, ...(shot.alternatives ?? [])].flatMap((plan, alternative) =>
+    (plan.production_positions ?? []).map((position, index) => ({ ...position, alternative, index })))
+}
+
+const segments = (items: Position[]) => items.filter(item => item.purpose === 'segment').map(item => item.position_id)
+const continuous = (ids: string[], range: string[]) => {
+  const start = ids.indexOf(range[0])
+  return start >= 0 && range.every((id, offset) => ids[start + offset] === id)
+}
+
+/** 查看某种拍法仅切换编辑上下文，始终以当前安排的连续片段界定范围。 */
+export function ShotArrangements({ shot, disabled, onChange, planning }: {
+  planning: (shot: ShotDesignCard, edit: (positions: Position[]) => void) => ReactNode
+  shot: ShotDesignCard; disabled?: boolean; onChange: (shot: ShotDesignCard) => void
+}) {
+  const t = useUiText()
+  const [active, select] = useState('')
+  const [draft, setDraft] = useState<string[]>()
+  const [warning, warn] = useState(false)
+  const { production_positions: items = [], alternatives = [], productions } = shot
+  const current = alternatives.find(item => item.alternative_id === active)
+  const ids = segments(items)
+  const show = (id: string) => { select(id); warn(false); setDraft(undefined) }
+  const scope = (value: string | string[]) => {
+    if (typeof value === 'string') return t('整镜')
+    return t('片段') + ' ' + (ids.indexOf(value[0]) + 1) + (value.length > 1 ? '–' + (ids.indexOf(value[value.length - 1]) + 1) : '')
+  }
+  const confirm = () => {
+    if (!draft) return
+    const range = ids.filter(key => draft.includes(key))
+    const conflict = alternatives.some(({ replaces }) => typeof replaces === 'string'
+      ? range.length > 0 : !range.length || (range.some(id => replaces.includes(id)) &&
+        (range.length !== replaces.length || !range.every(id => replaces.includes(id)))))
+    if (draft.length !== range.length || (range.length && !continuous(ids, range)) || conflict) {
+      warn(true)
+      return
+    }
+    const alternative_id = crypto.randomUUID()
+    onChange({ ...shot, alternatives: [...alternatives, { alternative_id, replaces: range.length ? range : 'whole' }] })
+    show(alternative_id)
+  }
+  const edit = (production_positions: Position[]) => {
+    if (!current && alternatives.some(({ replaces }) => Array.isArray(replaces) && !continuous(segments(production_positions), replaces))) {
+      warn(true)
+      return
+    }
+    warn(false)
+    onChange(current ? { ...shot, alternatives: alternatives.map(plan => plan === current ? { ...plan, production_positions } : plan) }
+      : { ...shot, production_positions })
+  }
+  if (disabled && !items.length && !alternatives.length) return null
+  return <Flex vertical gap="small">
+    <Flex wrap gap="small">
+      <ConfigProvider componentDisabled={false}>
+        {!!alternatives.length && <WorkbenchButton variant={!current ? 'secondary' : 'quiet'} aria-pressed={!current} onClick={() => show('')}>{t('当前拍法')}</WorkbenchButton>}
+        {alternatives.map((plan, index) => <WorkbenchButton key={plan.alternative_id} variant={current === plan ? 'secondary' : 'quiet'}
+          aria-pressed={current === plan} onClick={() => show(plan.alternative_id)}>
+          {t('备选')} {index + 1} · {scope(plan.replaces)}
+        </WorkbenchButton>)}
+      </ConfigProvider>
+      {!disabled && !draft && <WorkbenchButton variant="quiet" onClick={() => { warn(false); setDraft([]) }}>{t('添加备选拍法')}</WorkbenchButton>}
+      {!disabled && current && !current.production_positions?.length && !draft && <WorkbenchButton variant="quiet" onClick={() => {
+        onChange({ ...shot, alternatives: alternatives.filter(plan => plan !== current) })
+        show('')
+      }}>{t('移除空拍法')}</WorkbenchButton>}
+    </Flex>
+    {draft && !disabled && <Flex vertical gap="small">
+      <span>{t('默认替代整镜，也可选择当前拍法中的连续视频片段。')}</span>
+      <Flex wrap gap="small">
+        {ids.map((id, index) => <WorkbenchButton key={id} aria-pressed={draft.includes(id)}
+          variant={draft.includes(id) ? 'secondary' : 'quiet'} onClick={() => {
+            warn(false)
+            setDraft(draft.includes(id) ? draft.filter(key => key !== id) : [...draft, id])
+          }}>{t('替代片段')} {index + 1}</WorkbenchButton>)}
+      </Flex>
+      <Flex gap="small">
+        <WorkbenchButton onClick={() => show(active)}>{t('放弃添加')}</WorkbenchButton>
+        <WorkbenchButton onClick={confirm}>{t('确认范围')}</WorkbenchButton>
+      </Flex>
+    </Flex>}
+    {warning && <span role="alert">{t('替代范围重叠或片段不连续，请先整理拍法。')}</span>}
+    {!draft && !disabled && planning(current ? { ...shot, production_positions: current.production_positions,
+      estimated_duration: current.replaces === 'whole' ? shot.estimated_duration : undefined } : shot, edit)}
+    {!draft && <ShotPositions key={current?.alternative_id ?? ''} productions={productions}
+      items={current ? current.production_positions : items} disabled={disabled} onChange={edit} />}
+  </Flex>
+}
+
+export function positionText(t: ReturnType<typeof useUiText>, item: Position & { alternative: number; index: number }) {
+  const prefix = item.alternative ? t('备选') + ' ' + item.alternative + ' · ' : ''
+  return prefix + t(positionLabels[item.purpose]) + ' ' + (item.index + 1)
 }

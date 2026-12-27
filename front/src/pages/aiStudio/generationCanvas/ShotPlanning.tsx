@@ -5,6 +5,7 @@ import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/work
 import { StudioGenerationCanvasesService as Canvases, type CanvasCompiledInput, type CanvasModelOption, type ShotDesignCard, type ShotProductionPosition, type VideoModelCard, type VideoModelConfig } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
+import { VIDEO_MODES } from '../models/MediaCapabilityFields'
 import { positionLabels } from './ShotPositions'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
 import { compiledVideoReferences, videoAudioCapabilities, videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
@@ -77,9 +78,10 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     const rule = capability?.video_modes?.[mode]
     const ratios = videoRatios(capability, mode)
     const audio = videoAudioCapabilities(capability, mode)
-    const estimated = position.purpose === 'video' && shot.estimated_duration?.text?.trim().match(/^(\d+)\s*(?:秒|s)?$/i)
+    const estimated = position.purpose === 'video' && shot.estimated_duration?.text?.trim().match(/^(\d+(?:\.\d+)?)\s*(?:秒|s)?$/i)
     const config = { ...card?.config, ...position.video_plan?.config, ...draft?.config }
-    config.seconds ??= estimated ? Number(estimated[1]) : undefined
+    config.seconds ??= estimated ? Math.ceil(Number(estimated[1])) : undefined
+    config.ratio ??= ratios[0]
     const choices = videoOutputChoices(config, capability, mode)
     const resolution = config.resolution || (choices.needsResolution ? choices.resolutions[0] : choices.resolution)
     const effective = videoOutputChoices({ ...config, resolution }, capability, mode)
@@ -117,6 +119,10 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
           options={[{ value: 1, label: t('有声') }, { value: 0, label: t('无声') }]}
           onChange={value => change({ config: { ...config, audio: typeof value !== 'number' ? undefined : !!value } })} />
       </Flex>}
+      {model && capability && <small>
+        {t(VIDEO_MODES.find(([key]) => key === mode)?.[1] || mode)} · {Array.isArray(effective.duration) ? effective.duration.join(' / ') : [effective.min, effective.max].join('–')} {t('秒')}
+        {!audio.audioSwitch && ' · ' + t(capability.audio_switch?.declaration === 'unknown' ? '声音开关未知' : '声音开关不可用')}
+      </small>}
       {model && !loading && <span role="status">{issue ? t(issue) + ' · ' + t('换模、调整参数或暂留原安排') : t('单段可拍')}</span>}
     </Flex>
   })
@@ -126,6 +132,7 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
   </WorkbenchDialogActions>}>
     <Flex vertical gap="middle">
       {t('仅核对能力，不调用智能规划、不建卡、不制作。')}
+      <small>{t('费用未知')} · {t('提示词限制未知')}</small>
       {failed && t('模型读取失败，可保留手工安排')}
       {content}
     </Flex>

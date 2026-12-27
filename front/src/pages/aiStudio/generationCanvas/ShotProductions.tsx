@@ -5,7 +5,7 @@ import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbe
 import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { useUiText } from '../../../uiText'
 import type { CanvasDocument, ShotDesignCard, ShotProduction } from '../../../services/generated'
-import { positionLabels } from './ShotPositions'
+import { arrangedPositions, positionLabels, positionText } from './ShotPositions'
 import { useGraphRules } from './CanvasCatalogContext'
 
 type Role = ShotProduction['role']
@@ -29,16 +29,20 @@ const roleByPurpose: Partial<Record<keyof typeof positionLabels, Role>> = {
 }
 
 function matchingPositions(shot: ShotDesignCard, roles: Role[]) {
-  return (shot.production_positions || []).flatMap((position, index) => {
+  return arrangedPositions(shot).flatMap(position => {
     const role = roleByPurpose[position.purpose]
-    return role && roles.includes(role) ? [{ ...position, role, index }] : []
+    return role && roles.includes(role) ? [{ ...position, role }] : []
   })
 }
 
-export function positionTitle(shot: ShotDesignCard, id?: string | null) {
-  const index = shot.production_positions?.findIndex(item => item.position_id === id) ?? -1
-  const position = shot.production_positions?.[index]
-  return position && { label: positionLabels[position.purpose], number: index + 1 }
+export function positionTitle(t: ReturnType<typeof useUiText>, shot: ShotDesignCard, id?: string | null) {
+  const position = arrangedPositions(shot).find(item => item.position_id === id)
+  return position && positionText(t, position)
+}
+
+function RetainedInputs() {
+  const t = useUiText()
+  return <small>{t('转移或解除只改变制作归属。保留提示词、实际参考、模型、运行历史、下游使用和验收关联。')}</small>
 }
 
 export function ModelProduction({ document, target, disabled, onSelect }: {
@@ -50,8 +54,8 @@ export function ModelProduction({ document, target, disabled, onSelect }: {
   const item = owner?.productions?.find(row => row.model_card_id === target)
   const title = (shot: ShotDesignCard) => document.display_titles?.['card:' + shot.id] || shot.name || t('镜头卡')
   if (owner && item) {
-    const position = positionTitle(owner, item.position_id)
-    const text = title(owner) + ' · ' + (position ? t(position.label) + ' ' + position.number : t(productionLabels[item.role]))
+    const position = positionTitle(t, owner, item.position_id)
+    const text = title(owner) + ' · ' + (position || t(productionLabels[item.role]))
     return disabled ? <span>{text}</span> : <WorkbenchButton variant="quiet" onClick={() => onSelect(owner.id)}>{text}</WorkbenchButton>
   }
   if (disabled || !shots.length) return null
@@ -101,11 +105,14 @@ export function ProductionDialog({ shot, model, modelName, shotName, previous, d
       {previous ? <>
         <strong>{previous.name} → {shotName}</strong>
         <span>{modelName} · {t(productionLabels[previous.role])}</span>
-        <span>{t('保留验收关联 {{count}} 项', { count: checks.length })}{checks.length > 0 && ' · ' + checks.join('、')}</span>
       </> : <strong>{shotName} → {modelName}</strong>}
+      {(previous || existing) && <>
+        <RetainedInputs />
+        <span>{t('保留验收关联 {{count}} 项', { count: checks.length })}{checks.length > 0 && ' · ' + checks.join('、')}</span>
+      </>}
       {positions.length ? <Select virtual={false} aria-label={t('选择制作位置')} placeholder={t('选择制作位置')}
         value={selected} onChange={select} options={positions.map(item => ({
-          value: item.position_id, label: t(positionLabels[item.purpose]) + ' ' + (item.index + 1) + (item.intent ? ' · ' + item.intent : ''),
+          value: item.position_id, label: positionText(t, item) + (item.intent ? ' · ' + item.intent : ''),
         }))} /> : <RoleSelector choices={choices} label={t('制作用途')} role={role} onChange={setRole} />}
     </Flex>
   </WorkbenchModal>
@@ -178,13 +185,14 @@ export function ShotProductions({ shot, document, disabled, onTransfer, onChange
         {draft && <WorkbenchButton variant="primary" disabled={disabled || !draft.role || !options.some(option => option.value === draft.model_card_id)}
           onClick={confirm}>{t('确认关联')}</WorkbenchButton>}
       </Flex>}
+    {!disabled && items.length > 0 && <RetainedInputs />}
     {items.map(({ model_card_id: id }, index) => {
       const name = names.get(id) || id
       const position = segments.indexOf(index)
-      const linked = positionTitle(shot, items[index].position_id)
+      const linked = positionTitle(t, shot, items[index].position_id)
       return <div className="shot-production-row" key={id}>
         {linked ? <WorkbenchButton variant="quiet" disabled={disabled} onClick={() => onTransfer?.(id)}>
-          {t(linked.label)} {linked.number}
+          {linked}
         </WorkbenchButton> : usage(items[index], t('{{name}}的制作用途', { name }), nextRole => onChange(items.map((item, i) => i === index ? { ...item, role: nextRole } : item)))}
         <span title={name}>{position < 0 ? name : (position + 1) + '. ' + name}</span>
         {position >= 0 && <>
