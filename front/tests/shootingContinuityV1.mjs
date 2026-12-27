@@ -15,7 +15,7 @@ const vite = await createServer({
 try {
   const { ShootingContinuity } = await vite.ssrLoadModule('/src/pages/aiStudio/chapter/components/ShootingContinuity.tsx')
   const outputs = cases.map(plan => renderToStaticMarkup(createElement(ShootingContinuity, {
-    handoff: true, script, plan, proof: script.conversion, order: plan.shooting_order,
+    handoff: true, script, plan: { ...plan, structured_script: script }, proof: script.conversion, order: plan.shooting_order,
     positions: new Map(script.scenes.flatMap(scene => scene.items.map(item => [item.id, item.text]))), busy: false,
   })))
   process.stdout.write(JSON.stringify(outputs))
