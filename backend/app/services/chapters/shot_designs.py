@@ -7,6 +7,15 @@ from fastapi import HTTPException
 from app.schemas.studio.shooting_plans import ShotDesign
 
 
+def changes_original(item, shot):
+    """手写和智能细化沿用同一原稿时长、内容与拍摄要求。"""
+    attrs = item["attributes"]
+    seconds = str(float(shot["duration"])).removesuffix(".0")
+    return (bool(attrs.get("duration")) and attrs["duration"].replace(" ", "") not in (seconds+"秒", seconds+"s")
+            or any(attrs[k] not in shot["technique"] for k in ("camera", "movement", "requirement") if attrs.get(k))
+            or item["text"] not in shot["picture"] + shot["sound"])
+
+
 def _source(part, target, content, *location):
     key = json.dumps([part, target, *location], ensure_ascii=False, separators=(",", ":"))
     return ShotDesign(source=key, part=part, target=target, content=content)

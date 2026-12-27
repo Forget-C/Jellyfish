@@ -217,6 +217,11 @@ async def requested_scope(db, project_id, plan, target, redo, art_place, suggest
                 and any(move['needs_passage'] for row in design['blocking'].values() for move in row['moves'])):
             raise HTTPException(409, '本场走位依赖通道，请先补齐共享拍摄空间的人物通行')
         scope.storyboard = dict(design=design, **visual_materials(plan, target, production_for_plan(plan), False))
+        # 只发送允许重做的条目标识，手写镜头正文不在授权范围内。
+        redo_ids = sorted({key for shot in plan.shots if shot.get('redesigned')
+                           for key in shot['item_ids'] if key in items})
+        if len(items) >= 3 or any(row['attributes'].get('shot_number') for row in scene['items']):
+            scope.storyboard.update(arrange=True, redo_ids=redo_ids)
         scope.requirements = {k: v for k, v in scope.requirements.items() if v and k != 'target_video_model'}
     if scope.editing:
         scope.requirements = {key: value for key, value in scope.requirements.items()
