@@ -217,10 +217,16 @@ class PlanShot(ShotContent):
     """方案内稳定镜头编号与正式剧本条目，列表位置仅表示呈现顺序。"""
     id: UUID
     item_ids: list[str] = Field(min_length=1)
+    original_number: str | None = Field(None, min_length=1, max_length=64, description="原稿指定镜号，创建后保留")
+    limit_seconds: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False, description="人工时长上限，独立于预计时长")
 
 
 class PlanSave(BaseModel):
     add_shot: PlanShot | None = None
+    edit_shot: PlanShot | None = None
+    move_shot: UUID | None = None
+    delete_shot: UUID | None = None
+    shot_position: int | None = Field(None, ge=1, strict=True, description="插入或移动后的呈现镜号，从 1 起。新增省略则追加")
     edit_token: UUID
     exclude_story_change: bool = Field(False, strict=True, description="创作者明确排除候选中的剧情变化建议")
     direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用专业候选时传入原任务编号")

@@ -242,12 +242,17 @@ def map_script(plan, current: ChapterRead, report: PlanSyncResult):
     order = [key for key in plan.shooting_order if mapping.keep(key, "拍摄范围", "", key in mapping.scenes)]
     objects = _objects(plan, before, after, mapping)
     data = _direction(plan, mapping, {look["id"] for look in objects["shared_looks"]})
+    retired = list((plan.design_data or {}).get("_retired_shots", []))
     for shot in plan.shots:
         # 一镜可关联多处，任一处失去依据就留整镜供核对，避免冒充完整成果。
         keys = shot["item_ids"]
         missing = next((key for key in keys if key not in mapping.safe), None)
         if mapping.keep(missing or keys[0], "文字分镜", shot, missing is None):
             data.setdefault("_shots", []).append(shot)
+        else:
+            retired.append(shot["id"])
+    if retired:
+        data["_retired_shots"] = retired
     if plan.object_reviews:
         data["_object_reviews"] = [row for row in plan.object_reviews if row["item_id"] in mapping.safe]
     requirements = dict(plan.requirements or {})
