@@ -111,12 +111,13 @@ async def plan_usage(db, task_id):
     """按当前可见的各任务回执汇总方案用量，不作为后续申请的余额。"""
     plan_id = func.coalesce(Task.execution_progress['usage_plan'].as_string(),
                             Task.storyboard_interaction['usage_plan'].as_string()).label('plan')
-    scope = select(Task.project_id, plan_id).where(Task.id == task_id).subquery()
+    scope = select(Task.tenant_id, Task.project_id, plan_id).where(Task.id == task_id).subquery()
     # 原任务的阶段回执冻结。对象任务迟到的可信分项只参与方案累计，每个调用号最多一份。
     calls = case((Task.execution_progress['objects_basis'].as_string().is_not(None),
                   Task.execution_progress['calls']))
     receipts = await db.execute(select(usage_projection(), calls).where(
-        Task.project_id == scope.c.project_id, plan_id == scope.c.plan))
+        Task.tenant_id == scope.c.tenant_id, Task.project_id.is_not_distinct_from(scope.c.project_id),
+        plan_id == scope.c.plan))
     totals = {}
     for receipt, records in receipts:
         totals['elapsed_ms'] = totals.get('elapsed_ms', 0) + receipt['elapsed_ms']

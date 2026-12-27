@@ -337,7 +337,7 @@ def consistent_source_usage(root, row):
     if len(state.get("unvalidated_responses", [])) > len(settled):
         return False
     for resource in ("requests", "input", "output"):
-        minimum = sum(receipt[resource] for receipt in settled)
+        minimum = sum(receipt[resource] for receipt in settled if resource != "output" or resource in receipt)
         for usage in (state.get("budget_usage", {}), (root.execution_state or {}).get("operation_usage", {})):
             if usage.get(resource, 0) < minimum:
                 return False
@@ -446,7 +446,7 @@ def reserve_source(root, row, principal, budget, body, output):
     delta = record.reserved["input"] - budget.estimate
     for usage in (budget.usage, operation):
         usage["input"] += delta
-        if budget.supports_late_usage:
+        if budget.tracks_pending:
             usage["pending_input"] += delta
     budget.operation_used.update(operation)
     budget.estimate = record.reserved["input"]
@@ -479,6 +479,8 @@ def settle_source(root, row, budget):
     previous = row.execution_state["budget_usage"]
     settled = dict(requests=1, input=budget.usage["input"] - previous["input"] + call["input"],
                    output=budget.usage["output"] - previous["output"])
+    if budget.output_unreported:
+        del settled["output"]
     if budget.current_response:
         for index, digest in call.get("delivery", ()):
             budget.usage["delivery"][index].update(material=digest, received=budget.usage["requests"])

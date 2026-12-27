@@ -119,7 +119,7 @@ def check_reservation(usage, key, shortage):
 def account_operation(root, row, budget, pending):
     """共享行锁下先占用输入估算和最大输出，已返回的请求再按回执差额结算。"""
     state = root.execution_state or {}
-    track_pending = budget.supports_late_usage or row.input_snapshot.get("storyboard_limits")
+    track_pending = budget.tracks_pending
     if pending and state.get('batch_outage'):
         raise BudgetExceeded('批次服务异常，已停止新增请求')
     used = dict(state.get('operation_usage', {}))
@@ -157,8 +157,10 @@ def account_operation(root, row, budget, pending):
             # 仅结算本次请求，先前仍未核实的预留随累计用量继续保留。
             if (row.execution_state or {}).get('request_state') != 'pending':
                 raise BudgetExceeded('原请求已结算')
-            budget.usage['pending_output'] = previous['pending_output'] - reserved
-        used['output'] -= reserved
+            if not budget.output_unreported:
+                budget.usage['pending_output'] = previous['pending_output'] - reserved
+        if not budget.output_unreported:
+            used['output'] -= reserved
     if track_pending and (pending or pending is False and previous.get('pending_requests')):
         # requests 已含在途，单列其中未结算部分供必要计划试算。
         change = 1 if pending else -1
@@ -171,7 +173,7 @@ def account_operation(root, row, budget, pending):
             if side == 'input':
                 budget.usage[key] = previous.get(key, 0) + (budget.estimate if pending else -budget.estimate)
             used[key] = used.get(key, previous.get(key, 0)) + budget.usage[key] - previous.get(key, 0)
-            if not pending:
+            if not pending and not (side == 'output' and budget.output_unreported):
                 release = 'released_' + side
                 hold = budget.estimate if side == 'input' else reserved
                 consumed = budget.usage[side] - previous[side] + (budget.estimate if side == 'input' else 0)
@@ -227,6 +229,8 @@ class ChapterBudget(ExecutionBudget):
                 raise DirectingOutputError('专业任务执行依据不完整，请重新核对')
             budget.requests = limits['requests']
             budget.limit_seconds = min(budget.limit_seconds, limits['seconds'])
+        budget.shooting_limits = bool(snapshot.get('storyboard_limits') or snapshot.get('division_limits')
+                                      or snapshot.get('direction_limits') or snapshot.get('note_limits'))
         budget.source_basis = (task.execution_progress or {}).get('source_basis')
         budget.objects_basis = (task.execution_progress or {}).get("objects_basis")
         # 草稿首次分析可带入同文上游，需要按短编号核对已有提及与反证。
@@ -318,10 +322,12 @@ class ChapterBudget(ExecutionBudget):
         self.tool_value = None
         self.source_basis = None
         self.objects_basis = None
+        self.shooting_limits = False
         self.first_reading = False
         self.source_ref = None
         self.source_call = None
         self.source_usage = {}
+        self.output_unreported = False
         self.estimate = 0
         self.options = {}
         self.output_key = 'max_tokens'
@@ -341,6 +347,11 @@ class ChapterBudget(ExecutionBudget):
     def supports_late_usage(self) -> bool:
         """这些入口同时保留逐次调用和两层预占，可在原领取失效后核对迟报。"""
         return bool(self.source_basis or self.division_input or self.objects_basis)
+
+    @property
+    def tracks_pending(self) -> bool:
+        """任务和操作共用预占。是否可在接管后补记迟报另按原入口判断。"""
+        return self.supports_late_usage or self.shooting_limits
 
     def begin_script_batches(self, remaining, verified):
         """原任务接管直接复用回包。关联重试仅沿用同一冻结输入下的检查点，不复制旧阶段计量。"""
@@ -550,6 +561,7 @@ class ChapterBudget(ExecutionBudget):
     def start_request(self, messages, tools=()):
         """每次调用前扣减，包括格式纠错。"""
         self.check()
+        self.output_unreported = False
         self.review_message = None
         if self.fact_plan:
             self.review_message = (getattr(messages[-1], 'tool_call_id', None), messages[-1].content)
@@ -626,7 +638,9 @@ class ChapterBudget(ExecutionBudget):
         usage = getattr(response, 'usage_metadata', None) or {}
         # LangChain 将缺失分项填为零，结算与公开回执均优先使用原始分项。
         raw = getattr(response, 'response_metadata', {}).get('token_usage')
+        output_details = None
         if isinstance(raw, dict):
+            output_details = raw.get('completion_tokens_details') or raw.get('output_tokens_details')
             counts = dict(input=raw.get('prompt_tokens'), output=raw.get('completion_tokens'))
             details = raw.get('prompt_tokens_details', raw.get('input_tokens_details'))
             cached = details.get('cached_tokens') if isinstance(details, dict) else None
@@ -644,6 +658,12 @@ class ChapterBudget(ExecutionBudget):
                 count = None
                 counts[side] = None
             if count is None:
+                # 已知有额外推理等输出时，可见正文无法估算总量。保留原输出预占，仍核验已收答复。
+                if (side == 'output' and output_details and (self.shooting_limits or self.objects_basis)
+                        and self.usage.get('pending_output')):
+                    self.output_unreported = True
+                    self.stage['unavailable'] += 1
+                    continue
                 key = 'estimated_' + side
                 count = estimate if side == 'input' else len(str(response.content).encode()) + len(str(getattr(response, 'tool_calls', '')).encode())
             elif self.source_basis:
