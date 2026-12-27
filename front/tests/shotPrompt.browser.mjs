@@ -3,9 +3,16 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
 const requests = []
+const late = process.argv.includes('--late')
+const started = Promise.withResolvers()
+const release = Promise.withResolvers()
 const assistant = await startAssistant(async (messages, turn) => {
   requests.push(JSON.stringify(messages))
   const tools = turn.filter(m => m.role === 'tool')
+  if (late && tools.length >= 2) {
+    started.resolve()
+    await release.promise
+  }
   if (tools.length >= 2) return { role: 'assistant', content: '已准备雨夜初稿' }
   const name = tools.length ? 'preview_canvas_changes' : 'read_canvas'
   const args = tools.length ? { groups: [{ title: '雨夜改稿', changes: [{
@@ -16,7 +23,7 @@ const assistant = await startAssistant(async (messages, turn) => {
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10a-draft-prompt-', port: 19328, apiPort: 18328, env: { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url, CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
 }).catch(error => { assistant.close(); throw error })
-try {
+async function exercise() {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
@@ -43,8 +50,44 @@ try {
   await button('开始编写').click()
   const panel = page.getByRole('complementary', { name: '画布助手' })
   const approve = panel.getByRole('button', { name: '同意', exact: true })
-  await approve.waitFor()
   const editor = page.getByRole('textbox', { name: '模型正文', exact: true })
+  if (late) {
+    await started.promise
+    await button('编辑提示词').click()
+    await button('继续编辑').click()
+    await page.getByRole('dialog', { name: '编辑提示词' }).waitFor({ state: 'hidden' })
+    await editor.fill('等待时手写街道')
+    assert.equal(await editor.textContent(), '等待时手写街道')
+    await button('保存修改').click()
+    assert.equal(await editor.textContent(), '等待时手写街道')
+    await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+    release.resolve()
+    await panel.getByText('已准备雨夜初稿', { exact: true }).waitFor()
+    assert.equal(await editor.textContent(), '等待时手写街道')
+    await panel.getByText('发起时正文', { exact: true }).waitFor({ timeout: 5000 })
+    for (const text of ['手写雨夜', '等待时手写街道', '雨夜的街道']) assert.ok((await panel.textContent()).includes(text))
+    assert.equal(await button('编辑候选').count(), 0)
+    assert.equal((await send(path)).document.cards.find(card => card.id === 'draft').prompt.segments[0].text, '等待时手写街道')
+    assert.equal(await approve.count(), 0)
+    await page.reload()
+    await button('打开画布助手').click()
+    await panel.getByText('发起时正文', { exact: true }).waitFor()
+    assert.equal(await approve.count(), 0)
+    const session = studio + '/chat/sessions/canvas/' + id
+    const turn = (await send(session + '/snapshot')).history.turns.find(item => item.proposal)
+    assert.equal(turn.proposal.state, 'superseded')
+    const latest = await send(path)
+    const refused = await page.request.post(session + '/proposals/' + turn.request_id + query, {
+      data: { action: 'approve', expected_revision: latest.revision, decision_id: crypto.randomUUID(),
+        group_ids: [turn.proposal.groups[0].id] },
+    })
+    assert.equal(refused.status(), 409, await refused.text())
+    assert.equal((await send(path)).revision, latest.revision)
+    assert.equal(requests.length, 3)
+    console.log('Late prompt protected', id)
+    return
+  }
+  await approve.waitFor()
   assert.equal(await editor.textContent(), '手写雨夜')
   assert.equal(requests.length, 3)
   const received = requests.join('')
@@ -56,14 +99,42 @@ try {
   assert.match(await comparison.textContent(), /手写雨夜/)
   assert.match(await comparison.textContent(), /雨夜的街道/)
   await comparison.getByRole('button', { name: '下一处' }).click()
-  const manual = process.argv.includes('--edit')
+  const revoke = process.argv.includes('--revoke')
+  const manual = revoke || process.argv.includes('--edit')
   const accepted = manual ? '雨夜的街道，灯光亮起' : '雨夜的街道'
   if (manual) {
     await button('编辑候选').click({ timeout: 5000 })
     await panel.getByRole('textbox', { name: '编辑候选正文' }).fill(accepted)
     assert.ok((await comparison.textContent()).includes(accepted))
     assert.equal(await editor.textContent(), '手写雨夜')
+    // Switch identity only when the second write reaches the public save boundary.
+    const target = '**/generation-canvases/' + id + '?*'
+    if (revoke) await page.route(target, async route => {
+      if (route.request().method() === 'PUT') await send(controls, { subject: ['default', 'reader'] })
+      await route.continue()
+    })
+    const write = page.waitForResponse(response =>
+      response.request().method() === 'PUT' && response.url().includes('/generation-canvases/' + id))
     await button('拒绝原建议并采用编辑稿').click()
+    if (revoke) {
+      assert.equal((await write).status(), 403)
+      assert.equal(await editor.textContent(), '手写雨夜')
+      assert.equal((await send(path)).document.cards.find(card => card.id === 'draft').prompt.segments[0].text, '手写雨夜')
+      await page.unroute(target)
+      await send(controls, { subject: ['default', 'admin'] })
+      await page.reload()
+      await page.locator('article[data-card-id="draft"]').click()
+      await editor.filter({ hasText: '手写雨夜' }).waitFor()
+      assert.equal((await send(path)).document.cards.find(card => card.id === 'draft').prompt.segments[0].text, '手写雨夜')
+      assert.equal(requests.length, 3)
+      console.log('Revoked manual prompt protected', id)
+      return
+    }
+    const saved = await write
+    assert.ok(saved.ok())
+    const replay = await send(path, saved.request().postDataJSON(), 'PUT')
+    assert.equal(replay.revision, (await saved.json()).data.revision)
+    assert.equal((await send(path)).revision, replay.revision)
   } else await approve.click()
   await editor.filter({ hasText: accepted }).waitFor()
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
@@ -91,4 +162,5 @@ try {
   const receipts = await send(controls)
   assert.deepEqual([receipts.check_calls, receipts.media_calls], [[], []])
   console.log('Shot prompt passed', id)
-} finally { assistant.close(); await cleanup() }
+}
+try { await exercise() } finally { release.resolve(); assistant.close(); await cleanup() }

@@ -317,7 +317,8 @@ function OwnedCanvasWorkspace({
           editable: management.editable && !editor.recovery && !editor.conflict && !editor.initialApplying })}
         {document && !uncreated && <CanvasFiles key={'files:' + document.id} canvas={document} catalog={catalog.current} nodes={runtime.latestNodes} runs={runtime.snapshot.runs}
           checkCards={ownership.editable && !editor.recovery && !editor.conflict && !runtime.storageBlocked && !runtime.pending && !runtime.submitting && !promptEditors.size ? runtime.checkCards : undefined}
-          checking={!!runtime.checking}
+          selection={runtime.selection} submitSelection={runtime.submitSelection}
+          checking={!!runtime.checking || runtime.submitting}
           outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} projectId={projectId}
           chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
           onInspect={cardId => setInspectTarget({ cardId, serial: Date.now() })}
@@ -450,10 +451,10 @@ function OwnedCanvasWorkspace({
             return saved
           }}
           selectedCards={selectedCards.filter(id => document.cards?.some(card => card.id === id))}
-          applyManual={(cardId, text) => {
+          applyManual={async (cardId, text) => {
             // Refuse late writes after an intervening edit, including an open prompt editor.
             let applied = false
-            change(previous => {
+            const saved = await editor.commitManualPrompt(current.revision, previous => {
               if (previous !== document || activePromptDrafts.current.size) return previous
               return { ...previous, cards: previous.cards?.map(card => {
                 if (card.id !== cardId || !('prompt' in card)) return card
@@ -465,7 +466,8 @@ function OwnedCanvasWorkspace({
                   ? { ...next, generated_prompt: { ...card.generated_prompt, edit_confirmed: true } } : next
               }) }
             })
-            return applied
+            if (saved && applied) runtime.invalidate(previewOpen)
+            return saved && applied
           }}
           readDraft={() => {
             const active = new Map([...activePromptDrafts.current.values()].map(read => {

@@ -1261,3 +1261,16 @@ class CanvasRename(CanvasCreate):
     """以已确认修订重命名，避免覆盖编辑器保存。"""
     name: str = Field(min_length=1, max_length=255)
     expected_revision: int = Field(ge=0)
+
+
+class CanvasSelectionItem(CanvasRunSubmit):
+    """逐项绑定用户已核对的卡与单卡预检。"""
+    card_id: str = Field(min_length=1)
+
+
+class CanvasSelectionResult(BaseModel):
+    """只有已持久化的受理带运行回执。"""
+    card_id: str
+    status: Literal['accepted', 'busy', 'stale', 'blocked', 'unknown']
+    receipt: CanvasRunAccepted | None = None
+    message: str | None = None

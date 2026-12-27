@@ -1120,8 +1120,11 @@ class CanvasAssistant:
                 session.pending_token = session.pending_until = None
                 session.pending_request = session.pending_checkpoint = None
                 proposal = edit_draft.proposal if edit_draft else None
+                expired_prompt = None
                 if proposal and model_adapter and (model_adapter.latest_preview.plan is None
                                                   or model_adapter.latest_preview.plan.revision != locked_canvas.revision):
+                    if model_adapter.latest_preview.plan is not None:
+                        expired_prompt = _expired_prompt(proposal)
                     proposal = None
                     edit_draft.proposal_issues.append(CanvasAssistantProposalIssue(message='画布已变化，请重新读取后预演。'))
                 if proposal and conflict:
@@ -1257,9 +1260,12 @@ class CanvasAssistant:
                         await self.db.flush()
                         if authorization.state == 'queued':
                             await freeze_generation_basis(self.db, self.store.project_id, authorization)
+                if expired_prompt:
+                    # Retain history only after all authorization paths have finished.
+                    turn.proposal = expired_prompt
                 exchange = await self._exchange(turn, session.approval_mode)
                 publish_events(self.db, session, exchange, 'turn.completed')
-                if exchange.proposal:
+                if exchange.proposal and not expired_prompt:
                     publish_events(self.db, session, exchange, 'proposal.created')
                 await complete_queued_turn(self.db, session, turn.request_id)
                 return exchange
@@ -2135,6 +2141,21 @@ class CanvasAssistant:
         check_new_question(state, earlier_canvas_prose(state.get('messages', ())))
         _restore_tool_receipts(state['messages'], skills, layout, tool_results)
         return state
+
+
+def _expired_prompt(proposal: CanvasAssistantProposal) -> dict | None:
+    """Keep a completed text draft for comparison, without a stale execution preview or approval."""
+    if not proposal.groups or len(proposal.groups) != 1 or len(proposal.groups[0].edits) != 1:
+        return None
+    target = proposal.groups[0].edits[0].target
+    if target.kind != 'model_prompt_segment' or target.basis_ids is None:
+        return None
+    if target.match_text or target.text_source_id or target.requirement_id or target.exclude:
+        return None
+    history = proposal.model_dump(mode='json')
+    history['state'] = history['groups'][0]['state'] = 'superseded'
+    history['prompt_preview'] = history['groups'][0]['edits'][0]['prompt_preview'] = None
+    return history
 
 
 def _revision_scope(turn, group_id=None):
