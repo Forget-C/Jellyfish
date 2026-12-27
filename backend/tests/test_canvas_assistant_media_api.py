@@ -197,6 +197,9 @@ async def test_review_reports_only_the_interval_and_tracks_sent_to_the_provider(
     file_id = uploaded.json()['data']['id']
     canvas = (await canvas_client.post('/canvases', json={'name': '样片审看'})).json()['data']
     url = f"/canvases/{canvas['id']}"
+    from tests.test_generation_canvas_checks import save_canvas
+    canvas['document']['cards'].append({'id': 'check', 'type': 'review.check', 'check_model_id': 'canvas-text'})
+    await save_canvas(canvas_client, url, canvas['document'], canvas['revision'])
     for video, audio, evidence in [(False, False, 'video_frame'), (True, False, 'video_sequence'),
                                    (True, True, 'video_with_audio')]:
         async with canvas_client.canvas_sessions.begin() as db:
@@ -209,6 +212,8 @@ async def test_review_reports_only_the_interval_and_tracks_sent_to_the_provider(
         })
         assert response.receipt.status_code == 202, response.receipt.text
         turn = response.detail
+        reports = await canvas_client.get(url + '/checks/check/reports')
+        assert reports.raise_for_status().json()['data'] == []
         observation = turn['attachments'][0]
         assert observation['observation'] == evidence
         assert turn['skills'] == [{'id': 'footage-review', 'name': '成片审看', 'version': '1.0.0'}]

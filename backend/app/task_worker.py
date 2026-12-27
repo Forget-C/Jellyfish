@@ -1883,9 +1883,9 @@ class TaskWorker:
                 params['extra_body'] = {**params.get('extra_body', {}), 'enable_thinking': False}
         params = runtime_text_parameters(params, config)
         reserve = None
-        if task.kind == 'text_chat' and task.target_type == 'canvas_node':
+        if task.kind == 'canvas_check' or (task.kind == 'text_chat' and task.target_type == 'canvas_node'):
             from app.services.generation_canvas.text_execution import configure_text, reserve_text
-            configure_text(params, frozen)
+            configure_text(params, frozen, check=task.kind == 'canvas_check')
             reserve = reserve_text
         if streaming is not None:
             params.update(streaming=streaming, disable_streaming=not streaming)
