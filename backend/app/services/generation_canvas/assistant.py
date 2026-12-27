@@ -2329,8 +2329,8 @@ class CanvasAssistant:
                 written = None
             if checkpoint:
                 await checkpoint.access.verify()
-            preview = await model_adapter.preview_planned_videos(
-                written['messages'][-1].text if written else '', target_count=target_count)
+            completion = written['messages'][-1].text.strip() if written else ''
+            preview = await model_adapter.preview_planned_videos(completion, target_count=target_count)
             if preview:
                 _use_validated_preview(edit_draft, preview)
                 if checkpoint:
@@ -2338,10 +2338,14 @@ class CanvasAssistant:
                 if preview.video_creations() and not preview.issues:
                     reply += '\n\n已补充视频卡及逐卡秒数，等待审批。素材和连线以确认卡列出的改动为准。'
             available = model_adapter.latest_preview.video_creations()
+            if not preview:
+                reply += '\n\n' + ('补全参数与分段要求不符。' if completion else '补全未返回内容。')
             if target_count and len(available) < target_count:
                 reply += f'\n\n尚缺 {target_count - len(available)} 张视频卡建议，请核对分段和秒数。'
-            elif not preview:
+            elif not preview or preview.issues:
                 reply += '\n\n未能补齐视频卡建议，请核对分段和秒数。'
+            if not preview or preview.issues or target_count and len(available) < target_count:
+                reply += '可缩小范围后重试，或在此停止。尚未写入画布。'
         if prefix and not reply.startswith(prefix):
             reply = '\n\n'.join(filter(None, [prefix, reply]))
         if edit_draft and edit_draft.proposal_issues:
