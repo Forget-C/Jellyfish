@@ -416,6 +416,7 @@ export type { CanvasResolvedOutput } from './models/CanvasResolvedOutput';
 export type { CanvasResultOrderAnchor } from './models/CanvasResultOrderAnchor';
 export type { CanvasResultScope } from './models/CanvasResultScope';
 export type { CanvasRunAccepted } from './models/CanvasRunAccepted';
+export type { CanvasRunProduction } from './models/CanvasRunProduction';
 export type { CanvasRunRead } from './models/CanvasRunRead';
 export type { CanvasRunSubmit } from './models/CanvasRunSubmit';
 export type { CanvasRuntimeEvent } from './models/CanvasRuntimeEvent';

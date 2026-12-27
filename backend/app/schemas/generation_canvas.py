@@ -1039,12 +1039,23 @@ class CanvasRunSubmit(BaseModel):
     preview_token: str = Field(min_length=1, max_length=64)
 
 
+class CanvasRunProduction(BaseModel):
+    """受理时的制作归属。旧关系没有稳定位置时不推断位置。"""
+    shot_card_id: str
+    shot_id: str | None = None
+    role: str
+    position_id: str | None = None
+    purpose: str | None = None
+
+
 class CanvasRunAccepted(BaseModel):
     """与运行及 Task 原子持久化的受理回执。"""
     request_id: str
     canvas_id: str
     run_id: str
     task_ids: list[str]
+    card_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    production: CanvasRunProduction | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasNodeRead(BaseModel):
@@ -1074,6 +1085,7 @@ class CanvasRunRead(BaseModel):
     lifecycle: Literal['active', 'finished']
     accepted_at: datetime | None = None
     nodes: list[CanvasNodeRead]
+    production: CanvasRunProduction | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasSnapshot(BaseModel):

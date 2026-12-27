@@ -17,7 +17,7 @@ from app.models.generation_canvas import (
 )
 from app.schemas.generation_canvas import (
     CanvasNodeRead, CanvasPrecheck, CanvasPrecheckRequest,
-    CanvasRunRead, CanvasRunAccepted, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
+    CanvasRunProduction, CanvasRunRead, CanvasRunAccepted, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
 )
 from app.services.generation_canvas.execution_basis import CanvasBasis, digest
 from app.services.generation_canvas.errors import diagnostic
@@ -33,8 +33,26 @@ def _accepted_at(run: CanvasRun) -> datetime:
     return created_at.replace(tzinfo=UTC) if created_at.tzinfo is None else created_at.astimezone(UTC)
 
 
+def _production(node: CanvasRunNode) -> CanvasRunProduction | None:
+    """只投影受理快照中的直接制作关系，不从当前画布或上下游连线推导。"""
+    document = (node.execution_snapshot or {}).get('document', {})
+    for shot in document.get('cards', []):
+        if shot.get('type') != 'direction.shot':
+            continue
+        for item in shot.get('productions', []):
+            if item['model_card_id'] != node.card_id:
+                continue
+            position_id = item.get('position_id')
+            purpose = next((position['purpose'] for position in shot.get('production_positions', [])
+                            if position['position_id'] == position_id), None)
+            return CanvasRunProduction(shot_card_id=shot['id'], shot_id=shot.get('shot_id'),
+                                       role=item['role'], position_id=position_id, purpose=purpose)
+    return None
+
+
 def _run_read(run: CanvasRun, nodes: Sequence[CanvasRunNode]) -> CanvasRunRead:
     return CanvasRunRead(id=run.id, canvas_id=run.canvas_id, lifecycle=run.lifecycle,
+                         production=_production(nodes[0]) if len(nodes) == 1 else None,
                          accepted_at=_accepted_at(run),
                          nodes=[CanvasNodeRead.model_validate(node) for node in nodes])
 
@@ -154,7 +172,10 @@ class CanvasRuntime:
             'accepted_at': _accepted_at(run).isoformat().replace('+00:00', 'Z'),
         })
         response = {'request_id': command.request_id, 'canvas_id': canvas_id, 'run_id': run.id,
-                    'task_ids': [node.task_id]}
+                    'card_id': card_id, 'task_ids': [node.task_id]}
+        production = _production(node)
+        if production:
+            response['production'] = production.model_dump()
         self.db.add(CanvasRunReceipt(canvas_id=canvas_id, request_id=command.request_id, request_hash=request_hash, response=response))
         await self.db.flush()
         return response
