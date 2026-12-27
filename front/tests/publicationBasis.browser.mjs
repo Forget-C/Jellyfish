@@ -30,11 +30,11 @@ try {
   document.cards.push(video, image)
   const save = revision => send(endpoint(''), { request_id: crypto.randomUUID(), expected_revision: revision, document }, 'PUT')
   await save(0)
-  const finish = async runId => {
+  const finish = async (runId, terminal = 'succeeded') => {
     for (let i = 0; i < 120; i++) {
       const state = await send(endpoint('/runtime'))
       const node = state.runs.find(run => run.id === runId).nodes[0]
-      if (node.status === 'succeeded') return { node, state }
+      if (node.status === terminal) return { node, state }
       assert.ok(['queued', 'running', 'waiting'].includes(node.status), node.error_message || node.status)
       await delay(150)
     }
@@ -117,5 +117,43 @@ try {
     await card.getByText('已完成', { exact: true }).waitFor()
     assert.equal(await card.getByText('本次结果仅入历史', { exact: true }).count(), round === 2 ? 1 : 0)
   }
+  const last = (await send(endpoint('/runtime'))).current_outputs.image
+  await send(controls, { truncate_second_image: true })
+  const preview = await send(endpoint('/precheck'), { card_id: 'image' })
+  const { run_id } = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token: preview.preview_token })
+  const { node, state } = await finish(run_id, 'failed')
+  assert.deepEqual(state.current_outputs.image, last)
+  assert.deepEqual(node.outputs.map(o => o.source.position), [0])
+  assert.equal(node.result_set_id, null)
+  const output = pos => endpoint('/runs/' + run_id + '/nodes/' + node.id + '/outputs/' + pos + '/content')
+  for (const pos of [1, 2]) assert.equal((await page.request.get(output(pos))).status(), 422)
+  const copy = await send(output(0))
+  assert.deepEqual(copy.origin, { canvas_id: id, run_id, node_id: node.id, position: 0, incomplete: true })
+  assert.equal(node.current_output_updated, false)
+  const savedImage = await page.request.get(studio + '/files/' + copy.file_id + '/download')
+  assert.ok(savedImage.ok())
+  const dimensions = await page.evaluate(async data => {
+    const image = new Image()
+    image.src = 'data:image/png;base64,' + data
+    await image.decode()
+    return [image.naturalWidth, image.naturalHeight]
+  }, (await savedImage.body()).toString('base64'))
+  assert.deepEqual(dimensions, [640, 360])
+  assert.equal(copy.file_id, node.outputs[0].file_id)
+  document.cards.push(copy)
+  await save(7)
+  await page.reload()
+  await page.locator('article[data-card-id="image"]').getByText('未完整完成，沿用上次完整输出').waitFor()
+  const reopened = await send(endpoint('/runtime'))
+  assert.deepEqual(reopened.current_outputs.image, last)
+  const retained = reopened.runs.find(run => run.id === run_id).nodes[0]
+  assert.equal(retained.status, 'failed')
+  assert.deepEqual(retained.outputs, node.outputs)
+  const content = (await send(endpoint(''))).document.cards.find(card => card.id === copy.id)
+  assert.deepEqual(content.origin, copy.origin)
+  assert.equal(content.file_id, copy.file_id)
+  const { media_calls } = await send(controls)
+  assert.equal(media_calls.length, 7)
+  assert.equal(media_calls.at(-1).body.prompt, preview.input.text)
   console.log('Video and image publication verified', id)
 } finally { await cleanup() }

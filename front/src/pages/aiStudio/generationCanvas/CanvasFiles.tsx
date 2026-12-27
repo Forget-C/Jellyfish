@@ -202,6 +202,11 @@ export function CanvasFiles({ canvas, onChange, projectId, chapterId, savedRevis
               <small>{label}</small>
               <Button size="small" onClick={() => { close(); onRun(runId) }}>{uiText('查看运行')}</Button>
             </div>)}
+            {preview.sources.filter(source => !source.deleted && canvas.cards?.some(card =>
+              card.id === source.card_id && card.type?.startsWith('model.'))).map(source =>
+              <Button key={source.card_id} size="small" onClick={() => { close(); onInspect(source.card_id) }}>
+                {uiText('到生成卡准备验收')} · {source.name}
+              </Button>)}
             <strong>{uiText('当前画布')}</strong>
             <CanvasFileUsages usage={preview.used_by} onLocate={locate} />
             <strong>{uiText('可见文件用途')}</strong>

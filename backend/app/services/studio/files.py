@@ -39,8 +39,8 @@ from app.services.task_service import utcnow
 logger = logging.getLogger(__name__)
 
 
-async def read_appearance_output(storage_backend: StorageBackend, key: str, size: int | None, digest: str | None) -> bytes:
-    """按登记依据校验外貌原件。存储访问故障须与已确认损坏分开处理。"""
+async def read_generated_image(storage_backend: StorageBackend, key: str, size: int | None, digest: str | None) -> bytes:
+    """按登记依据校验生成图片原件。存储访问故障须与已确认损坏分开处理。"""
     from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
 
     data = await storage_backend.download_file(key=key, max_bytes=MAX_IMAGE_BYTES + 1)
@@ -118,7 +118,7 @@ class StudioFileService:
     async def store_generated_output(
         self, task_id: str, ordinal: int, kind: str,
         open_source: Callable[[], AbstractAsyncContextManager[GeneratedOutputSource]],
-        *, authorize: Callable[[], Awaitable[None]],
+        *, authorize: Callable[[], Awaitable[None]], verify_image: bool = False,
     ) -> None:
         """收取产物的存储 I/O 与登记分为独立阶段，重试优先复用已有对象。"""
         async with self._transaction():
@@ -159,9 +159,9 @@ class StudioFileService:
                     key=key, data=source.data, content_type=content_type, sha256=content_hash,
                 )
 
-        if target_type in APPEARANCE_IMAGE_TARGETS:
+        if target_type in APPEARANCE_IMAGE_TARGETS or verify_image:
             await authorize()
-            await read_appearance_output(self._storage, key, size, content_hash)
+            await read_generated_image(self._storage, key, size, content_hash)
 
         # 上传或复用存储对象都可能跨越取消、接管或撤权。未登记字节由原租户清理。
         await authorize()

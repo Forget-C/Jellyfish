@@ -1,3 +1,4 @@
+import { CheckPreparation } from './CheckPreparation'
 import { rememberDetached } from './productionRebuild'
 import { CardDesign } from './CanvasDesign'
 import { canvasDraftKey } from './canvasDraft'
@@ -1616,6 +1617,18 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
         {!sourceStack && !desktop && !isReferenceDesign(detailCard) && !isDescriptionCard(detailCard) && !detailCard.type?.startsWith('model.') && !detailCard.type?.startsWith('reference.') && !focusCardTypes.includes(detailCard.type || '') && detailCard.type !== 'review.check' && <Space wrap><Button onClick={() => setActiveCategory('基础卡')}>{uiText("卡片")}</Button><Button disabled={readonly} onClick={event => startAccessibleConnection(detailCard.id, 'right', event.currentTarget)}>{uiText("连接到…")}</Button></Space>}
         {control?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的正文片段已不可用。")}</div>}
         {designDestination?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的设计字段或引用已不可用。")}</div>}
+        {!sourceStack && !detailReadonly && detailId === detailCard.id && (detailCard.type === 'direction.shot' || detailCard.type?.startsWith('model.')) &&
+          <CheckPreparation canvas={document} source={detailCard.id} label={stackMemberTitle} locate={id => navigateInspection.current(id)}
+            create={(card, targets) => {
+              if (currentReadonly.current || latest.current !== document) return
+              const edges = targets.map(source_card => ({ id: crypto.randomUUID(), source_card, source_port: 'check_basis',
+                target_card: card.id, target_port: 'check_basis' }))
+              creationView.current = { cardId: card.id, autoPlace: true, transform }
+              edit({ ...document, cards: [...cards, card], edges: [...(document.edges || []), ...edges],
+                input_order: { ...document.input_order, [card.id]: { check_basis: edges.map(edge => edge.id) } } })
+              setSelected([card.id])
+              setDetailId(card.id)
+            }} />}
         {detailId === detailCard.id && <CardDesign doc={document} id={detailCard.id} />}
         {/* 只读文本仍可聚焦选取；写入由正文readOnly和导入禁用保护。 */}
         {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}>

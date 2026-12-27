@@ -248,7 +248,7 @@ class FileService(Protocol):
     async def store_generated_output(
         self, task_id: str, ordinal: int, kind: str,
         open_source: Callable[[], AbstractAsyncContextManager[GeneratedOutputSource]],
-        *, authorize: Callable[[], Awaitable[None]],
+        *, authorize: Callable[[], Awaitable[None]], verify_image: bool = False,
     ) -> None:
         """恢复或保存产物，只有字节缺失时才打开来源。"""
 

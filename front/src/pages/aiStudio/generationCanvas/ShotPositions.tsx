@@ -111,6 +111,21 @@ export function arrangedPositions(shot: ShotDesignCard) {
     (plan.production_positions ?? []).map((position, index) => ({ ...position, alternative, index })))
 }
 
+/** 局部替代在第一个原片段处插入一次，范围外的位置不随替代丢失。 */
+export function officialPositions(shot: ShotDesignCard) {
+  const positions = arrangedPositions(shot)
+  const plans = shot.alternatives ?? []
+  const byPlan = (index: number) => positions.filter(item => item.alternative === index)
+  const whole = plans.findIndex(plan => plan.is_official && plan.replaces === 'whole')
+  if (whole >= 0) return byPlan(whole + 1)
+  return byPlan(0).flatMap(item => {
+    const index = plans.findIndex(plan => plan.is_official && Array.isArray(plan.replaces)
+      && plan.replaces.includes(item.position_id))
+    if (index < 0) return [item]
+    return plans[index].replaces[0] === item.position_id ? byPlan(index + 1) : []
+  })
+}
+
 const segments = (items: Position[]) => items.filter(item => item.purpose === 'segment').map(item => item.position_id)
 const continuous = (ids: string[], range: string[]) => {
   const start = ids.indexOf(range[0])
@@ -153,6 +168,10 @@ export function ShotArrangements({ document, shot, disabled, onChange, onCreate,
     show(alternative_id)
   }
   const edit: ApplyArrangement = (production_positions, additions) => {
+    if (current?.is_official && !production_positions.length) {
+      warn(true)
+      return
+    }
     if (!current && alternatives.some(({ replaces }) => Array.isArray(replaces) && !continuous(segments(production_positions), replaces))) {
       warn(true)
       return
@@ -167,10 +186,10 @@ export function ShotArrangements({ document, shot, disabled, onChange, onCreate,
   return <Flex vertical gap="small">
     <Flex wrap gap="small">
       <ConfigProvider componentDisabled={false}>
-        {!!alternatives.length && <WorkbenchButton variant={!current ? 'secondary' : 'quiet'} aria-pressed={!current} onClick={() => show('')}>{t('当前拍法')}</WorkbenchButton>}
+        {!!alternatives.length && <WorkbenchButton variant={!current ? 'secondary' : 'quiet'} aria-pressed={!current} onClick={() => show('')}>{t(alternatives.some(plan => plan.is_official) ? '原拍法' : '当前拍法')}</WorkbenchButton>}
         {alternatives.map((plan, index) => <WorkbenchButton key={plan.alternative_id} variant={current === plan ? 'secondary' : 'quiet'}
           aria-pressed={current === plan} onClick={() => show(plan.alternative_id)}>
-          {t('备选')} {index + 1} · {scope(plan.replaces)}
+          {t('备选')} {index + 1} · {scope(plan.replaces)}{plan.is_official && ' · ' + t('正式')}
         </WorkbenchButton>)}
       </ConfigProvider>
       {!disabled && !draft && <WorkbenchButton variant="quiet" onClick={() => { warn(false); setDraft([]) }}>{t('添加备选拍法')}</WorkbenchButton>}
@@ -193,7 +212,7 @@ export function ShotArrangements({ document, shot, disabled, onChange, onCreate,
         <WorkbenchButton onClick={confirm}>{t('确认范围')}</WorkbenchButton>
       </Flex>
     </Flex>}
-    {warning && <span role="alert">{t('替代范围重叠或片段不连续，请先整理拍法。')}</span>}
+    {warning && <span role="alert">{t(current?.is_official ? '请先切回原拍法，再清空制作位置。' : '替代范围重叠或片段不连续，请先整理拍法。')}</span>}
     {!draft && !disabled && planning(current ? { ...shot, production_positions: current.production_positions,
       estimated_duration: current.replaces === 'whole' ? shot.estimated_duration : undefined } : shot, edit, !!current)}
     {!draft && <ShotPositions document={document} key={current?.alternative_id ?? ''} productions={productions}

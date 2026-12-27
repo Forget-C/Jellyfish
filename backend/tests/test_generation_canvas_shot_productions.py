@@ -186,3 +186,22 @@ async def test_ambiguous_substitution_preserves_original_order(runtime, other):
     assert (await save(runtime, document, 2, 'ambiguous')).status_code == 422
     after = (await runtime.client.get(runtime.url)).json()['data']
     assert after['revision'] == before['revision'] and after['document'] == before['document']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('scope', ['whole', ['a', 'b']])
+async def test_one_official_alternative_per_range(runtime, scope):
+    document = runtime.document
+    plans = [{'alternative_id': key, 'replaces': scope,
+              'production_positions': [{'position_id': key, 'purpose': 'video'}]}
+             for key in ('day', 'night')]
+    document['cards'].append({'id': 'door', 'type': 'direction.shot',
+        'production_positions': [{'position_id': key, 'purpose': 'segment'} for key in 'abc'],
+        'alternatives': plans})
+    plans[0]['is_official'] = True
+    assert (await save(runtime, document, 1, 'day')).is_success
+    plans[1]['is_official'] = True
+    assert (await save(runtime, document, 2, 'both')).status_code == 422
+    reopened = (await runtime.client.get(runtime.url)).json()['data']
+    assert reopened['revision'] == 2
+    assert [p.get('is_official', False) for p in reopened['document']['cards'][-1]['alternatives']] == [True, False]

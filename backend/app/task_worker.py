@@ -761,7 +761,9 @@ class TaskWorker:
                     return
                 access = await verify_execution(self, task)
                 await store_media_output(access.sessions(), self.client, task_id=task.id, ordinal=ordinal,
-                                         kind=task.kind, output=output, authorize=authorize)
+                                         kind=task.kind, output=output, authorize=authorize,
+                                         verify_image=task.target_type == 'canvas_node' and
+                                         task.kind == 'image_generation' and expected > 1)
             deliver = deliver_media
             if task.target_type in {"character_look_image_slot", "actor_portrait"}:
                 access = await verify_execution(self, task, current_inputs)

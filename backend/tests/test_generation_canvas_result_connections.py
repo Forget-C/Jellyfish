@@ -5,7 +5,7 @@ from copy import deepcopy
 import json
 import httpx
 import pytest
-from tests.test_generation_canvas_images import accept, image_card, image_storage  # noqa: F401
+from tests.test_generation_canvas_images import result_png, accept, image_card, image_storage  # noqa: F401
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
@@ -17,7 +17,7 @@ async def test_generated_result_scopes_keep_other_paths_and_protect_actual_refer
     def provider(request):
         count = json.loads(request.content)['n']
         return httpx.Response(200, json={'data': [
-            {'b64_json': base64.b64encode(str(position).encode()).decode()} for position in range(count)
+            {'b64_json': base64.b64encode(result_png(str(position).encode())).decode()} for position in range(count)
         ]})
 
     async def save(request_id, revision, document):
@@ -138,7 +138,7 @@ async def test_fixing_middle_image_preserves_video_media_order_and_subject_alias
 
     def provider(_request):
         return httpx.Response(200, json={'data': [
-            {'b64_json': base64.b64encode(value).decode()} for value in (b'first', b'middle', b'last')
+            {'b64_json': base64.b64encode(result_png(value)).decode()} for value in (b'first', b'middle', b'last')
         ]})
 
     async def read():
@@ -251,7 +251,7 @@ async def test_expanding_retained_result_scope_rechecks_model_capability(runtime
 
     def provider(_request):
         return httpx.Response(200, json={'data': [
-            {'b64_json': base64.b64encode(str(index).encode()).decode()} for index in range(3)
+            {'b64_json': base64.b64encode(result_png(str(index).encode())).decode()} for index in range(3)
         ]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:

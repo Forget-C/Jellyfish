@@ -38,7 +38,7 @@ from app.services.generation.task_snapshot import restore_snapshot
 from app.services.generation.publishers import AssetImagePublisher
 from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
 from app.services.studio.file_access import file_condition
-from app.services.studio.files import build_file_service, read_appearance_output
+from app.services.studio.files import build_file_service, read_generated_image
 from app.services.studio.file_scope import project_private_file_ids, requires_private_file_filter
 
 
@@ -262,7 +262,7 @@ async def retained_appearance(storage_backend: StorageBackend, task_id: str) -> 
     key = f"generated/{task_id}/0"
     try:
         info = await storage_backend.get_file_info(key=key)
-        data = await read_appearance_output(storage_backend, key, info.size, info.sha256)
+        data = await read_generated_image(storage_backend, key, info.size, info.sha256)
     except (StoredFileMissing, InvalidGeneratedOutput):
         # 仅跳过已确认缺失或损坏的留存，权限和存储故障仍向上传递。
         return None
@@ -317,12 +317,14 @@ async def _open_media_output(
 async def store_media_output(
     sessions: async_sessionmaker[AsyncSession], client: httpx.AsyncClient, *,
     task_id: str, ordinal: int, kind: str, output: MediaResult, authorize: Callable[[], Awaitable[None]],
+    verify_image: bool = False,
 ) -> None:
     """将供应商内容来源交给文件服务，保持现有任务错误语义。"""
     try:
         async with sessions() as db:
             await build_file_service(db).store_generated_output(
                 task_id, ordinal, kind, lambda: _open_media_output(client, kind, output, authorize), authorize=authorize,
+                verify_image=verify_image,
             )
     except InvalidGeneratedOutput as error:
         raise ProviderDataError(str(error)) from error

@@ -8,7 +8,7 @@ import { buildFileDownloadUrl } from '../assets/utils'
 import { sourceKey } from './promptRules'
 import { RunPreview } from './RunPreview'
 import { productionLabels } from './ShotProductions'
-import { arrangedPositions, externalSourceTitle, positionText } from './ShotPositions'
+import { arrangedPositions, officialPositions, externalSourceTitle, positionText } from './ShotPositions'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
 import { type SelectionResult, activeNode, canvasNodeLabel, resultOnlyInHistory } from './useGenerationCanvasRuntime'
 
@@ -70,12 +70,13 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
   const exceptions = new Map<string, string>()
   for (const shot of shots) {
     const positions = arrangedPositions(shot)
+    const official = new Set(officialPositions(shot).map(item => item.position_id))
     for (const link of shot.productions ?? []) {
       const position = positions.find(item => item.position_id === link.position_id)
       if (position?.selection) selectedPositions.add(link.model_card_id)
       const reason = !position ? '制作目标待核实'
         : position.external_sources?.length ? '外部成果仍保留，另行尝试'
-          : position.alternative ? '备选尝试，不切换拍法'
+          : !official.has(position.position_id) ? '备选尝试，不切换拍法'
             : (shot.productions ?? []).filter(item => item.position_id === link.position_id).length > 1
               ? '多张尝试卡，请单独指定' : undefined
       if (reason) exceptions.set(link.model_card_id, reason)
