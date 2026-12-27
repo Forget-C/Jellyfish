@@ -51,6 +51,13 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
   const [targets, setTargets] = useState<string[]>([])
   const cancellable = Object.values(nodes).filter(node => node.task_id && activeNode(node) && node.stage !== 'cancelling')
   const picked = cancellable.filter(node => targets.includes(node.id))
+  useEffect(() => {
+    setTargets(previous => {
+      const active = new Set(Object.values(nodes).filter(node => activeNode(node) && node.stage !== 'cancelling').map(node => node.id))
+      const remaining = previous.filter(id => active.has(id))
+      return remaining.length === previous.length ? previous : remaining
+    })
+  }, [nodes])
   const canCheck = !!checkCards
   useEffect(() => setReview(undefined), [canvas, checked, canCheck])
   const list = useRef<HTMLDivElement>(null)
@@ -301,7 +308,6 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
       <small>{t('已发出的请求可能产生费用。')}</small>
       {picked.some(node => node.stage === 'submission_unknown') && <small>{t('停止跟踪无法保证远端取消。')}</small>}
       <Button disabled={!picked.length || picked.some(node => cancelling.has(node.id))} onClick={() => {
-        setTargets([])
         for (const node of picked) void cancelNode(node.run_id, node.id)
       }}>{t('取消所选任务（{{count}}）', { count: picked.length })}</Button>
     </Flex>}
