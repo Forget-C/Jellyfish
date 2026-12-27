@@ -970,6 +970,7 @@ async def test_registered_specialists_keep_independent_work_when_review_fails(ca
         provider = await db.get(Provider, 'canvas-provider')
         provider.api_key = 'local-test-key'
         model = await db.get(Model, 'canvas-text')
+        model.name = 'canvas-text' if native_tools else 'gpt-4o'
         model.capability_profile = {'tool_calling': {'declaration': 'supported' if native_tools else 'unsupported'}}
         db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
     canvas = (await canvas_client.post('/canvases', json={'name': '专项任务'})).json()['data']
@@ -980,7 +981,7 @@ async def test_registered_specialists_keep_independent_work_when_review_fails(ca
     both_started = asyncio.Event()
     requests = []
     snapshots = []
-    answers = {'规划独立的节拍': '可保留一个独立反应镜头', '设计结尾': '以远景收尾'}
+    answers = {'规划独立的节拍': '为突出表情建议近景收尾', '设计结尾': '为展示环境建议远景收尾'}
     tasks = [
         {'id': 'ending', 'role': 'storyboard-design', 'task': '设计结尾'},
         {'id': 'footage', 'role': 'footage-continuity-review', 'task': '审看素材'},
@@ -996,6 +997,10 @@ async def test_registered_specialists_keep_independent_work_when_review_fails(ca
         system = next(item['content'] for item in body['messages'] if item['role'] == 'system')
         observed = {item['tool_call_id'] for item in body['messages'] if item['role'] == 'tool'}
         answer = {'role': 'assistant', 'content': '汇总已交付的专项结果'}
+        if len(requests) == (5 if native_tools else 4):
+            assert all(text in str(body['messages']) for text in answers.values())
+            assert '意见相反' in str(body['messages'])
+            answer['content'] = '主助手复核：近景突出表情，远景展示环境，请选择。素材未审看，依赖项受阻。'
         if '不得写入画布、审批、提交生成或继续委派' in system:
             assert not body.get('tools')
             task = json.loads(body['messages'][-1]['content'])['任务']
@@ -1017,8 +1022,7 @@ async def test_registered_specialists_keep_independent_work_when_review_fails(ca
         elif not native_tools:
             if '请复核并综合' in body['messages'][-1]['content']:
                 facts = body['messages'][-1]['content']
-                assert '可保留一个独立反应镜头' in facts and '"status": "blocked"' in facts
-                answer['content'] = '主助手复核：可保留独立镜头，素材审看未完成。'
+                assert '为突出表情建议近景收尾' in facts and '"status": "blocked"' in facts
             else:
                 answer['content'] = json.dumps({'delegations': tasks}, ensure_ascii=False)
         elif 'delegate' not in observed:
@@ -1045,8 +1049,8 @@ async def test_registered_specialists_keep_independent_work_when_review_fails(ca
     assert {entry['id']: entry['status'] for entry in result['subtasks']} == {
         'ending': 'completed', 'footage': 'failed', 'independent': 'completed', 'dependent': 'blocked',
     }
-    if not native_tools:
-        assert result['reply'].startswith('主助手复核')
+    assert '近景突出表情，远景展示环境' in result['reply'] and '素材未审看' in result['reply']
+    assert {body['model'] for body in requests} == {'canvas-text' if native_tools else 'gpt-4o'}
     assert len(requests) == (5 if native_tools else 4)
     partial, = snapshots
     assert partial['active_tasks'] == {item['id']: item['task'] for item in tasks if item['task'] == finished[1]}
@@ -1055,8 +1059,8 @@ async def test_registered_specialists_keep_independent_work_when_review_fails(ca
     assert sorted(consulted) == sorted(answers)
     assert finished == [first, *[task for task in answers if task != first]]
     by_id = {entry['id']: entry['result'] for entry in result['subtasks']}
-    assert by_id['ending'] == '以远景收尾'
-    assert by_id['independent'] == '可保留一个独立反应镜头'
+    assert by_id['ending'] == '为展示环境建议远景收尾'
+    assert by_id['independent'] == '为突出表情建议近景收尾'
     specialist_skills = {skill['id'] for task in result['subtasks'] for skill in task['skills']}
     assert specialist_skills == {'script-planning', 'shot-staging'}
     assert specialist_skills <= {load['id'] for load in result['skill_loads']
@@ -1611,8 +1615,11 @@ async def test_program_and_native_reads_share_canvas_and_tool_capacity(canvas_cl
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('overreach', [False, True])
-async def test_single_specialist_receives_only_assigned_card_and_returns_advice(canvas_client, monkeypatch, overreach):
+@pytest.mark.parametrize(('scenario', 'failure'), [
+    ('valid', None), ('overreach', '未返回'), ('oversize', '截断'), ('length', '截断'),
+    ('empty', '空'), ('timeout', '超时'), ('missing', '证据不足'),
+])
+async def test_single_specialist_receives_only_assigned_card_and_returns_advice(canvas_client, monkeypatch, scenario, failure):
     async with canvas_client.canvas_sessions.begin() as db:
         provider = await db.get(Provider, 'canvas-provider')
         provider.api_key = 'local-test-key'
@@ -1642,12 +1649,21 @@ async def test_single_specialist_receives_only_assigned_card_and_returns_advice(
             answer = {'role': 'assistant', 'tool_calls': [invoke('delegate_canvas_tasks', {'tasks': [task]})]}
         if len(calls) == 3:
             answer['content'] = '依据蓝色风筝建议停两拍，光线待核'
-            if overreach:
+            if scenario == 'timeout':
+                raise httpx.ReadTimeout('specialist timeout', request=request)
+            if scenario == 'empty':
+                answer['content'] = ''
+            if scenario == 'oversize':
+                answer['content'] += '甲' * 6000
+            if scenario == 'missing':
+                answer['content'] = '证据不足：未观察到风筝落地'
+            if scenario == 'overreach':
                 answer = {'role': 'assistant', 'tool_calls': [invoke(name, {}) for name in (
                     'write_file', 'delegate_canvas_tasks', 'submit_canvas_approval', 'request_canvas_generation')]}
         return httpx.Response(200, request=request, json={
             'id': 'scope', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
-            'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop',
+            'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else (
+                'length' if len(calls) == 3 and scenario == 'length' else 'stop'),
                          'message': answer}],
         })
 
@@ -1659,6 +1675,14 @@ async def test_single_specialist_receives_only_assigned_card_and_returns_advice(
     request = {'request_id': 'one', 'text': '请分镜师建议风筝节拍', 'context': context}
     sent = await observe_canvas_turn(canvas_client, url, json=request)
     assert sent.receipt.status_code == 202
+    if scenario == 'timeout':
+        assert sent.event['type'] == 'turn.interrupted'
+        assert (await canvas_client.post(canvas_chat_url(url) + '/turns', json=request)).status_code == 202
+        history = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']
+        failed, = history['pending_progress']['subtasks']
+        assert failed['status'] == 'failed' and failure in failed['result']
+        assert len(calls) == 3
+        return
     assert len(calls) == 4
     child = calls[2]
     assert not child.get('tools')
@@ -1669,8 +1693,13 @@ async def test_single_specialist_receives_only_assigned_card_and_returns_advice(
     assert payload['角色'] == 'storyboard-design'
     assert '待核' in str(child) and '不得写入画布、审批、提交生成或继续委派' in str(child)
     result, = sent.detail['subtasks']
-    assert result['status'] == ('failed' if overreach else 'completed')
-    assert ('停两拍' in str(calls[3])) is not overreach
+    assert result['status'] == ('failed' if failure else 'completed')
+    assert result['model_id'] == 'canvas-text'
+    assert len({body['model'] for body in calls}) == 1
+    if failure:
+        assert failure in result['result'] and failure in str(calls[3])
+    else:
+        assert '停两拍' in str(calls[3])
     assert sent.detail['proposal'] is None
     turns = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns']
     assert [turn['subtasks'] for turn in turns if turn['subtasks']] == [[result]]
