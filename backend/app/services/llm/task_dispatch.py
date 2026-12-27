@@ -16,6 +16,7 @@ from app.models.llm import ModelCategoryKey
 from app.models.task import Task
 from app.services.chapters.source_execution import chapter_entry
 from app.services.directing.errors import AnalysisBasisChanged
+from app.services.directing.task_budget import workbench_division
 from app.services.llm.execution_ledger import output_limit
 from app.services.llm.task_execution import resolve_task_model_execution, without_model_credentials
 from app.services.task_service import TaskService, require_task_access, utcnow
@@ -123,7 +124,7 @@ async def _verify_current(worker, task, recording_result):
                     if exc.status_code == 409:
                         raise DispatchDenied('task_basis_changed', exc.detail) from exc
                     raise
-            elif task.target_type == "script_simplification" or chapter_entry(task):
+            elif task.target_type == "script_simplification" or chapter_entry(task) or workbench_division(task):
                 from app.services.studio.project_access import require_chapter
                 chapter = await require_chapter(db, task.target_id, "execute")
                 if chapter.project_id != task.project_id:
