@@ -354,7 +354,26 @@ if __name__ == '__main__':
     elif sys.argv[1].startswith('storyboard-last-'):
         from app.services.execution_limits import OPERATION_LIMITS
         resource = sys.argv[1].split('-')[-1]
-        cap = {'requests': 3, 'review': 8}.get(resource, 1)
+        cap = {'requests': 3, 'review': 8, 'input': 54000, 'output': 65636}.get(resource, 1)
+        if resource in ('input', 'output'):
+            from pathlib import Path
+            from time import monotonic, sleep
+
+            # 两场首答都已结算后才争下一份，后场等到前场的实收信号再申请。
+            from app.services.directing.storyboard_harness import StoryboardHarness
+            invoke = StoryboardHarness.invoke
+
+            def overlap(self, messages, **options):
+                if self.budget.usage['requests'] == 1:
+                    contenders.wait()
+                    if self.budget.task_id == sys.argv[1].split('-')[-2]:
+                        deadline = monotonic() + 15
+                        while not (Path.home() / 'received').exists():
+                            assert monotonic() < deadline
+                            sleep(.01)
+                return invoke(self, messages, **options)
+
+            StoryboardHarness.invoke = overlap
         if resource == 'review':
             resource = 'requests'
         OPERATION_LIMITS[resource] = min(OPERATION_LIMITS[resource], cap)

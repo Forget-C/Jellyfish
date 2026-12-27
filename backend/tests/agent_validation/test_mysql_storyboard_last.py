@@ -1,4 +1,5 @@
 """真实双场分镜在同一画布争用最后一轮局部修正。"""
+from functools import partial
 from hashlib import sha256
 import json
 import os
@@ -15,7 +16,7 @@ from .test_shooting_batch import data
 
 
 @pytest.mark.skipif(not os.getenv(TARGET_ENV), reason='requires fresh isolated MySQL')
-@pytest.mark.parametrize('resource', ['requests', 'tools', 'corrections', 'review'])
+@pytest.mark.parametrize('resource', ['requests', 'tools', 'corrections', 'review', 'input', 'output'])
 @pytest.mark.parametrize('winner', ['a', 'b'])
 def test_last_repair(resource, winner):
     lines = {k: (f'镜1：右手举{v}伞。', '镜2：特写伞柄。') for k, v in zip('ab', '红蓝')}
@@ -26,7 +27,9 @@ def test_last_repair(resource, winner):
     release = Event()
     target = dict(shot_id='close', field_id='beat')
     repairs = []
-    direct = resource == 'requests'
+    rechecks = []
+    tokens = resource in ('input', 'output')
+    direct = resource in ('requests', 'input', 'output')
 
     def reply(request):
         inputs = json.loads(next(m['content'] for m in reversed(request['messages']) if m['role'] == 'user'))
@@ -49,8 +52,13 @@ def test_last_repair(resource, winner):
             assert release.wait(30)
             return json.dumps(dict(edits=[dict(**target, text='右手握伞')]))
         if 'recheck_shot_ids' in inputs:
+            rechecks.append(key)
+            converted, remaining = locked_usage()
+            assert not remaining and converted['requests'] == 8 and converted['pending_requests'] == 1
             return json.dumps(dict(issues=[]))
         if direct and 'storyboard_draft' in inputs:
+            if tokens:
+                (launch.root / 'received').touch()
             repairs.append(key)
             editing.set()
             assert release.wait(30)
@@ -58,7 +66,7 @@ def test_last_repair(resource, winner):
         if 'storyboard_draft' in inputs:
             return json.dumps(dict(issues=[dict(kind='conflict', shot_ids=['hold', 'close'],
                 requirements='右手举伞与左手握伞间没有换手动作', suggestion='保持右手握伞', repair_targets=[target])]))
-        if direct:
+        if direct and not tokens:
             decisions[key].set()
             assert all(event.wait(25) for event in decisions.values())
             if key != winner:
@@ -68,7 +76,10 @@ def test_last_repair(resource, winner):
             dict(id='hold', excerpt=first, object_ids=[], beat=dict(state='proposal', text='右手举伞')),
             dict(id='close', excerpt=second, object_ids=[], beat=dict(state='proposal', text='左手握伞'))]))
 
-    with workload(reply, provider_handler=stream_provider, mysql=True) as (client, _, receipts, launch):
+    measured = dict(prompt_tokens=200, completion_tokens=100, total_tokens=300)
+    draft_usage = dict(prompt_tokens=17000, completion_tokens=100, total_tokens=17100)
+    handler = partial(stream_provider, usage=[draft_usage] * 2 + [measured] * 2) if tokens else stream_provider
+    with workload(reply, provider_handler=handler, mysql=True) as (client, _, receipts, launch):
         data(client.patch(CHAPTER, json=dict(raw_text=raw,
             expected_basis_version=data(client.get(CHAPTER))['basis_version'])))
         path = CHAPTER + '/storyboard-drafts/' + str(uuid4())
@@ -93,13 +104,17 @@ def test_last_repair(resource, winner):
             root, = [state for state in states if 'operation_usage' in state['storyboard']]
             return root['storyboard']['operation_usage'], root.get('reviews', {})
 
-        worker = launch(interrupt='storyboard-last-' + resource)
         loser = 'b' if winner == 'a' else 'a'
+        order = runs()[loser]['task_id'] + '-' if tokens else ''
+        worker = launch(interrupt='storyboard-last-' + order + resource)
         try:
             wait_for(worker, lambda: editing.is_set() or any(r['status'] == 'failed' for r in runs().values()))
             wait_for(worker, lambda: len(repairs) > 1 or runs()[loser]['status'] in ('failed', 'succeeded'))
             # 赢家仍在等待外部答复，失败方已终结，双方行锁都应可用。
             pending, protected = locked_usage()
+            print('pending', pending, runs()[loser]['error'], flush=True)
+            if tokens:
+                assert pending['input'] - pending['pending_input'] == 34000
             assert pending['pending_requests'] == 1
             assert pending['requests'] == (3 if direct else 7)
             assert set(protected) == (set() if direct else {runs()[winner]['task_id']})
@@ -112,9 +127,10 @@ def test_last_repair(resource, winner):
         print(resource, winner, repairs, len(receipts), rows[loser]['error'],
               {k: (r['task_id'], results[k]['usage']['plan']) for k, r in rows.items()})
         assert repairs == [winner]
+        assert rechecks == ([] if direct else [winner])
         assert rows[winner]['review_status'] == 'passed'
         assert rows[loser]['status'] == 'failed' and not rows[loser]['candidate_revision']
-        reason = dict(requests='模型请求', review='预留必要复核', tools='工具', corrections='修正')
+        reason = dict(input='在途', output='在途', requests='模型请求', review='预留必要复核', tools='工具', corrections='修正')
         assert reason[resource] in rows[loser]['error']
         if not direct:
             draft = results[loser]['result']['review_draft']
@@ -123,6 +139,11 @@ def test_last_repair(resource, winner):
         settled, protected = locked_usage()
         assert not protected and not settled['pending_requests']
         assert settled['requests'] == expected
+        assert not settled['pending_input'] and not settled['pending_output']
+        if tokens:
+            assert (settled['input'], settled['output']) == (34200, 300)
+            for side, used in [('input', 200), ('output', 100)]:
+                assert settled['released_' + side] - pending['released_' + side] == pending['pending_' + side] - used
         assert settled['tools'] == settled['corrections'] == int(not direct)
         for key, result in results.items():
             usage = result['usage']
@@ -130,5 +151,9 @@ def test_last_repair(resource, winner):
             assert plan['requests'] == len(receipts) == expected
             assert plan['corrections'] == plan['tools'] == int(not direct)
             assert not plan['unavailable']
+            if tokens:
+                assert (plan['input_tokens'], plan['output_tokens']) == (34200, 300)
+            else:
+                assert plan['estimated_input'] == settled['input']
             count = (2 if direct else 5) if key == winner else (1 if direct else 3)
             assert sum(stage['requests'] for stage in usage['stages'].values()) == count
