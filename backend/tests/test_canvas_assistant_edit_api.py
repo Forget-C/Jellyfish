@@ -1203,12 +1203,30 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('case', ['unavailable', 'truncated', 'reject', 'withdraw', 'regrant', 'new-revision'])
+@pytest.mark.parametrize('case', [
+    'ambiguous', 'unavailable', 'truncated', 'reject', 'withdraw', 'regrant', 'new-revision',
+    'revoked', 'manual', 'quota', 'offline', 'tool',
+])
 async def test_independent_review_does_not_override_user_or_canvas_changes(canvas_client, monkeypatch, case):
     from asyncio import Event, create_task, wait_for
 
-    canvas = (await canvas_client.post('/canvases', json={'name': '独立复核'})).json()['data']
-    url = f"/canvases/{canvas['id']}"
+    if case == 'revoked':
+        from app.api.permissions import get_permission_policy
+        from app.core.permissions import ProjectAccess, ProjectPermissionPolicy
+
+        class ProjectRole(ProjectPermissionPolicy):
+            access = ProjectAccess.OPERATE
+
+            async def access_for(self, principal, project_id):
+                return self.access
+
+        role = ProjectRole()
+        monkeypatch.setitem(canvas_client._transport.app.dependency_overrides, get_permission_policy, lambda: role)
+        canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '项目复核'})).json()['data']
+        url = canvas_url(f"/canvases/p/{canvas['id']}")
+    else:
+        canvas = (await canvas_client.post('/canvases', json={'name': '独立复核'})).json()['data']
+        url = f"/canvases/{canvas['id']}"
     assistant = url + '/assistant'
     proposal_url = canvas_chat_action_url(assistant, '/proposals/reviewable')
     document = {**canvas['document'], 'cards': [{
@@ -1222,6 +1240,7 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
     revision = saved.json()['data']['revision']
     await canvas_client.patch(assistant + '/approval', json={'approval_mode': 'automatic'})
     real_send = httpx.AsyncClient.send
+    reviews = []
     reviewer_entered, release_reviewer = Event(), Event()
 
     async def respond(client, request, **kwargs):
@@ -1234,9 +1253,20 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
         reviewing_request = any('独立的画布审批复核员' in item['content'] for item in messages if item['role'] == 'system')
         if reviewing_request:
             assert not body.get('tools')
+            reviews.append(json.loads(messages[-1]['content'])['group_id'])
             reviewer_entered.set()
             await release_reviewer.wait()
             answer['content'] = '无效复核结果' if case == 'unavailable' else '{"decision":"approve","reason":"命中指定字段"}'
+            if case in ('quota', 'offline'):
+                return httpx.Response(429 if case == 'quota' else 503, request=request,
+                                      json={'error': {'message': case, 'type': 'insufficient_quota' if case == 'quota' else 'unavailable'}})
+            if case == 'manual':
+                answer['content'] = '{"decision":"manual","reason":"拒绝自动通过，需确认幅度"}'
+            if case == 'tool':
+                answer['tool_calls'] = [{'id': 'unexpected', 'type': 'function',
+                                         'function': {'name': 'read_canvas', 'arguments': '{}'}}]
+            if case == 'ambiguous':
+                answer['content'] = '{"decision":"manual","decision":"approve","reason":"需要核对"}'
         elif 'edit' not in tools:
             name = 'preview_canvas_changes' if tools else 'read_canvas'
             args = _batch_field({'card_id': 'target', 'target': {'kind': 'video_prompt_segment', 'segment_id': 'first'},
@@ -1263,7 +1293,9 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
     reviewing = create_task(canvas_client.post(proposal_url, json=choice))
     try:
         await wait_for(reviewer_entered.wait(), timeout=4)
-        if case == 'reject':
+        if case == 'revoked':
+            role.access = ProjectAccess.READ
+        elif case == 'reject':
             assert (await canvas_client.post(proposal_url, json={
                 **choice, 'action': 'reject', 'approval_mode': 'manual', 'decision_id': 'manual-rejection',
             })).status_code == 200
@@ -1281,9 +1313,20 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
         result = await reviewing
     current = (await canvas_client.get(url)).json()['data']
     assert current['document']['cards'][0]['prompt']['segments'][0]['text'] == '快速推近'
-    if case in ('unavailable', 'truncated'):
+    if case == 'revoked':
+        assert result.status_code == 403, result.text
+        assert (await canvas_client.post(proposal_url, json={
+            **choice, 'approval_mode': 'manual', 'decision_id': 'manual-approval',
+        })).status_code == 403
+        turn = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][0]
+        assert turn['approval_audit'] is None
+        assert turn['proposal'] == preview.detail['proposal']
+    elif case in ('ambiguous', 'unavailable', 'truncated', 'manual', 'quota', 'offline', 'tool'):
         assert result.status_code == 200, result.text
-        assert result.json()['data']['automatic_review']['status'] == 'unavailable'
+        review = result.json()['data']['automatic_review']
+        assert review['status'] == ('manual_required' if case == 'manual' else 'unavailable')
+        if case == 'manual':
+            assert review['reason'] == '拒绝自动通过，需确认幅度'
         assert (await canvas_client.post(proposal_url, json=choice)).json() == result.json()
         assert (await canvas_client.post(proposal_url, json={
             **choice, 'approval_mode': 'manual', 'decision_id': 'manual-approval',
@@ -1292,6 +1335,7 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
         assert result.status_code == 409, result.text
         proposal = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][0]['proposal']
         assert proposal['state'] == ('rejected' if case == 'reject' else 'pending')
+    assert reviews == ['1']
 
 
 @pytest.mark.asyncio

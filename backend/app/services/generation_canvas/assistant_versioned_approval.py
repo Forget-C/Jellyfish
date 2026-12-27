@@ -690,6 +690,23 @@ async def decide_proposal_version(
         if automatic:
             if body.action != 'approve' or body.approve_layout:
                 raise HTTPException(422, '自动审批仅能批准已明确授权的改动')
+            # 已转人工的组保留原复核意见，重送不能再付费或覆盖人工决定。
+            for entry in turn.approval_audit or ():
+                if entry['mode'] != 'automatic' or entry['outcome'] != 'manual_required':
+                    continue
+                if body.decision_id and body.decision_id == entry.get('decision_id') and list(groups) != entry['group_ids']:
+                    raise HTTPException(409, '原复核对应的改动组已变化')
+                if set(groups).intersection(entry['group_ids']):
+                    if list(groups) != entry['group_ids'] or any(request.group_states[g] != 'pending' for g in groups):
+                        raise HTTPException(409, '请核对原组的人工审批状态')
+                    review = CanvasAssistantIndependentReview.model_validate(entry['review'])
+                    break
+            if review:
+                return CanvasAssistantProposalResult(
+                    proposal=CanvasAssistantProposal.model_validate(turn.proposal),
+                    canvas=await CanvasStore(db, project_id).read(canvas_id), automatic_review=review,
+                    generation=await read_generation(db, canvas_id, source_id),
+                )
             choices, review = await _automatic_decisions(db, sessions, project_id, turn, request, groups)
             _, session, turn = await _locked_turn(db, project_id, canvas_id, source_id)
             require_conversation_generation(session.conversation_generation, conversation_generation)

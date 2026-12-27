@@ -53,6 +53,8 @@ const intentOnly = process.env.CANVAS_ASSISTANT_INTENT_ONLY
 const namedEdit = '把窗边特写的推近放慢，先给我看改动'
 const readCoverageOnly = process.env.CANVAS_ASSISTANT_READ_ONLY
 const singleCard = process.env.CANVAS_ASSISTANT_SINGLE_ONLY
+const reviewFailure = singleCard === 'automatic' && process.env.CANVAS_ASSISTANT_REVIEW_FAILURE === '1'
+let reviewResult
 const unchangedRequest = '核对这张卡是否为缓慢推近，一致则不用改'
 const batchOnly = ['mixed', 'failed', 'approval'].includes(singleCard)
 const batchRequest = '按这张卡设计镜头，预演修改和新增卡片连线'
@@ -186,7 +188,7 @@ const provider = createHttpServer(async (request, response) => {
     response.end(JSON.stringify({
       id: 'approval-review', object: 'chat.completion', created: 1, model,
       choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant',
-        content: singleCard === 'automatic' ? '{"decision":"approve","reason":"当前卡推近减速"}'
+        content: reviewFailure ? reviewResult : singleCard === 'automatic' ? '{"decision":"approve","reason":"当前卡推近减速"}'
           : '{"decision":"approve","reason":"删除请求明确指向当前卡片"}' } }],
     }))
     return
@@ -2828,6 +2830,9 @@ try {
       }
       if (singleCard === 'automatic') {
         approvalReviews.length = 0
+        if (reviewFailure) reviewResult = canvas.project_id
+          ? '{"decision":"manual","reason":"拒绝自动通过，需确认幅度"}'
+          : '{"decision":"manual","decision":"approve","reason":"需要核对"}'
         await panel.getByRole('combobox', { name: '审批模式' }).click()
         await page.locator('.ant-select-item-option').getByText('自动审批明确请求', { exact: true }).click()
         await panel.locator('.ant-select-content').filter({ hasText: '自动审批' }).waitFor()
@@ -2841,7 +2846,8 @@ try {
         const response = await admission
         assert.equal(response.status(), 202)
         const { turn_id } = (await response.json()).data
-        await panel.getByRole('status', { name: '画布执行结果' }).last().getByText(/已写入 1/).waitFor()
+        const outcome = panel.getByRole('status', { name: '画布执行结果' }).last()
+        await outcome.getByText(reviewFailure ? /^等待人工审批$/ : /已写入 1/).waitFor()
         assert.equal(approvalReviews.length, 1)
         const [review] = approvalReviews
         assert.equal(review.evidence.authority, 'canvas_edit')
@@ -2856,11 +2862,28 @@ try {
         }])
         const reader = await page.context().browser().newContext()
         try {
-          const history = (await (await reader.request.get(canvasChatApi + '/' + canvas.id + '/snapshot')).json()).data.history
+          const snapshot = canvasChatApi + '/' + canvas.id + '/snapshot'
+          if (reviewFailure) {
+            const pending = (await (await reader.request.get(snapshot)).json()).data.history.turns.find(turn => turn.request_id === turn_id)
+            assert.equal(pending.proposal.groups[0].state, 'pending')
+            assert.equal(pending.approval_audit.length, 1)
+            const [audit] = pending.approval_audit
+            assert.equal(audit.outcome, 'manual_required')
+            assert.equal(audit.review.status, canvas.project_id ? 'manual_required' : 'unavailable')
+            assert.equal(audit.review.reason, canvas.project_id ? '拒绝自动通过，需确认幅度' : '独立复核不可用，需人工审批')
+            assert.deepEqual((await (await reader.request.get(url)).json()).data.document, before.document)
+            const card = activeDecision(approvalTitle)
+            await card.locator('summary').filter({ hasText: '查看差异' }).click()
+            for (const text of ['快速推近', '缓慢推近']) assert.ok((await card.innerText()).includes(text))
+            await card.getByRole('button', { name: '同意', exact: true }).click()
+            await outcome.getByText('已写入 1 张', { exact: true }).waitFor()
+          }
+          const history = (await (await reader.request.get(snapshot)).json()).data.history
           const saved = history.turns.find(turn => turn.request_id === turn_id)
           assert.equal(saved.proposal.groups[0].state, 'applied')
           assert.deepEqual(saved.approval_audit.map(item => [item.mode, item.outcome, item.group_ids]),
-            [['automatic', 'applied', ['1']]])
+            reviewFailure ? [['automatic', 'manual_required', ['1']], ['manual', 'applied', ['1']]]
+              : [['automatic', 'applied', ['1']]])
           const current = (await (await reader.request.get(url)).json()).data
           assert.equal(current.document.cards.find(card => card.id === 'target').prompt.segments[0].text, '缓慢推近')
           assert.deepEqual(current.document.cards.filter(card => card.id !== 'target'),

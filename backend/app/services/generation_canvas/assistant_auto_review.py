@@ -33,10 +33,18 @@ async def review_without_tools(request, handler):
     return response
 
 
+def _unique_fields(pairs):
+    """拒绝重复字段，防止后一个批准值覆盖前一个人工复核要求。"""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('审批复核包含重复字段')
+    return fields
+
+
 async def _review_with_agent(client, evidence: dict) -> AutomaticReviewVerdict:
     agent = create_deep_agent(model=client, tools=[], system_prompt=REVIEW_PROMPT, middleware=[review_without_tools])
     answer = await agent.ainvoke({'messages': [HumanMessage(content=json.dumps(evidence, ensure_ascii=False))]})
-    return AutomaticReviewVerdict.model_validate_json(answer['messages'][-1].text)
+    return AutomaticReviewVerdict.model_validate(json.loads(answer['messages'][-1].text, object_pairs_hook=_unique_fields))
 
 
 def canvas_approval_reviewer(sessions: async_sessionmaker[AsyncSession], model_id: str,
