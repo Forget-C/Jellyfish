@@ -77,6 +77,11 @@ try {
   const rows = (await send(tasks + '?project_id=' + project.id)).items
   assert.equal(rows.length, 3)
   for (const row of rows) assert.deepEqual([row.target_type, row.target_id], ['appearance_candidate', project.id])
+  if (process.env.S05A3_LAYOUTS === 'candidateRecovery') {
+    await page.context().close()
+    const { candidateRecoveryLayouts } = await import('./candidateRecoveryLayouts.mjs')
+    await candidateRecoveryLayouts({ device, origin, controls, tasks, project, first, second, spare, track, send, list })
+  }
   const recover = async () => {
     await page.context().close()
     page = await device({ viewport: { width: 1440, height: 900 } })
