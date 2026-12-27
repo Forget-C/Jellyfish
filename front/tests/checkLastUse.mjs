@@ -49,7 +49,11 @@ export async function checkLastUse({ samples, hashes, role, project_id, send, ap
     return checkSharedLooks({ send, page, studio, controls, project_id, other, role, side, source,
       release: () => check({ member: side, bytes: original }, 'in_use') })
   }
-  await check(samples[0], 'unused')
+  if (process.env.CHECK_INTERRUPT) {
+    const { checkInterrupt } = await import('./checkInterrupt.mjs')
+    await checkInterrupt({ samples, api, send, project_id, role, baseline, page, files, controls, studio,
+      release: () => check(samples[0], 'unused') })
+  } else await check(samples[0], 'unused')
   await check({ member: side, bytes: original }, 'in_use')
   await send(controls, { pause_worker: true })
   const { member } = samples[1]

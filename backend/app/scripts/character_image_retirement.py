@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.scripts.character_originals import original_records, verify
 from app.scripts.character_recovery import recovery_plan, rehearse
-from app.scripts.character_release import release
+from app.scripts.character_release import prepare_restore, release, restore
 from app.scripts.character_people import people_inventory
 from app.config import settings
 from app.models.task import Task
@@ -170,6 +170,13 @@ async def inventory(connection, tenant_id, project_id):
 
 async def run(connection, args):
     """提交解除使用串行化事务，读锁保持到提交。未确认计划时拒绝执行。"""
+    if args.action == "restore":
+        await connection.execute(text("START TRANSACTION"))
+        request = json.load(sys.stdin)
+        await prepare_restore(connection, args, request)
+        report = await inventory(connection, args.tenant_id, args.project_id)
+        plan, _ = await recovery_plan(connection, args, report, request)
+        return await restore(connection, plan, request)
     if args.action == "release":
         if not os.environ.get("JELLYFISH_RELEASE_APPROVAL") or not os.environ.get("JELLYFISH_RELEASE_BACKUP"):
             raise ValueError
@@ -193,16 +200,16 @@ async def run(connection, args):
 
 
 async def main():
-    """仅独立批准的解除可以提交，错误不回显连接或业务载荷。"""
+    """仅独立批准的解除或恢复可以提交，错误不回显连接或业务载荷。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["inventory", "verify", "plan", "rehearse", "release"])
+    parser.add_argument("action", choices=["inventory", "verify", "plan", "rehearse", "release", "restore"])
     parser.add_argument("--tenant-id", required=True)
     parser.add_argument("--project-id", required=True)
     parser.add_argument("--api-port", type=int)
     parser.add_argument("--member-id", type=int)
     args = parser.parse_args()
     try:
-        level = "SERIALIZABLE" if args.action == "release" else "REPEATABLE READ"
+        level = "SERIALIZABLE" if args.action in ("release", "restore") else "REPEATABLE READ"
         engine = create_async_engine(inventory_url(), isolation_level=level)
         try:
             async with engine.connect() as connection:
