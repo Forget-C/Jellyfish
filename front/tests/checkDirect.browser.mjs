@@ -29,7 +29,8 @@ try {
       config: { count: 3, target_ratio: '16:9', resolution_profile: 'standard' } },
     { id: 'note', type: 'content.text', text: '左手持伞' },
     { id: 'other', type: 'content.text', text: '严禁发送' },
-    { id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'], acceptance_requirements: [{ id: 'light', content: '确认光线' }] }],
+    { id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'], acceptance_requirements: [{ id: 'light', content: '确认光线' },
+      { id: 'sound', content: '听到雨声', stage: 'post' }] }],
     display_titles: { 'card:sun': '日光', 'card:note': '手写' } } }, 'PUT')
   const endpoint = suffix => studio + '/generation-canvases/' + id + suffix + query
   const { preview_token, diagnostics } = await send(endpoint('/precheck'), { card_id: 'sun' })
@@ -42,6 +43,11 @@ try {
     await page.waitForTimeout(150)
   }
   assert.equal(result?.status, 'succeeded', result?.error_message)
+  const draft = await send(path)
+  const edited = draft.document.cards.find(card => card.id === 'sun')
+  edited.prompt.segments[0].text = '雨夜'
+  edited.config.count = 1
+  await send(path, { request_id: crypto.randomUUID(), expected_revision: draft.revision, document: draft.document }, 'PUT')
   await page.goto(origin + '/canvases')
   await page.getByRole('button', { name: /新建画布/ }).waitFor()
   const url = origin + '/projects/canvas-project/chapters/retained/canvases/' + id
@@ -94,17 +100,30 @@ try {
   await page.getByRole('combobox', { name: '当前输出' }).click()
   await page.locator('.ant-select-dropdown:visible').getByText(/当前输出.*位置 2$/).click()
   await page.getByText(/产物 1 份.*预计调用 1 次/).waitFor({ timeout: 4000 })
+  const comparison = page.getByRole('region', { name: '产出依据与现稿' })
+  await comparison.getByText('产出时输入').click({ timeout: 3500 })
+  await comparison.getByText('晴空', { exact: true }).first().waitFor()
+  await comparison.getByText('现稿输入').click()
+  await comparison.getByText('雨夜', { exact: true }).first().waitFor()
   const image = await run('检查所选产物')
+  assert.equal(image.basis.input.text, '晴空')
+  assert.equal(image.basis.parameters.count, 3)
   assert.equal(image.product.position, 1)
+  assert.equal(image.results.length, 1)
   assert.equal(image.results[0].outcome, 'risk')
+  assert.match(image.results[0].boundary, /所有权.*内心/)
+  assert.equal(image.results[0].observed_media[0].description, '背景颜色可见')
+  assert.equal(image.results[0].suggestion, '保留原件')
+  assert.ok(image.omitted.some(item => item.reason.includes('音轨未核验')))
   await page.getByRole('tab', { name: '生成前检查' }).click()
   const input = await run('检查')
-  assert.equal(input.results[0].submitted_excerpt, '晴空')
+  assert.equal(input.results[0].submitted_excerpt, '雨夜')
   const received = (await send(controls)).check_calls
   assert.equal(received.length, 4)
   assert.equal(received[0].output_text, '左手持伞')
   assert.deepEqual(received[2].pixels, [[0, 128, 128]])
-  assert.equal(received[3].text, '晴空')
+  assert.equal(received[3].text, '雨夜')
+  assert.ok(!JSON.stringify(received[2]).includes('雨夜'))
   assert.equal(received[1].requirements[0].quality_review, true)
   assert.ok(!JSON.stringify(received).includes('严禁发送'))
   await page.goto('about:blank')
@@ -120,6 +139,7 @@ try {
   assert.equal(stale.status(), 409)
   assert.equal((await send(controls)).check_calls.length, 4)
   const history = await send(endpoint('/checks/check/reports'))
+  assert.deepEqual(history.find(row => row.id === image.id).basis, image.basis)
   assert.deepEqual(history.map(row => row.id).sort(), [report.id, quality.id, image.id, input.id].sort())
   assert.equal(history.find(row => row.id === report.id).content.text, '左手持伞')
   console.log('PASS direct content, quality reset, published image 2, current input, revoked and stale rejection', id)
