@@ -81,8 +81,18 @@ async def _retained_uses(connection, report, member):
             "shared_locations": await _shared_locations(connection, report, file_id)}
 
 
+def _permission_file(report, request):
+    """空槽没有原件。另选同项目已核实的文件，仅读取当前项目删除权限，不建立关联。"""
+    key = request["permission_file_id"]
+    record = report["files"][key]
+    if (report["project_id"] not in record["ordinary_project_ids"]
+            or record["original"].get("sha256") != request["hashes"][key] or "error" in record["original"]):
+        raise ValueError
+    return {"permission_file_id": key, "project_ids": record["project_ids"]}
+
+
 async def recovery_plan(connection, args, report, request):
-    """只处理原件及项目归属已核实的单个非主图。最新清单与事前清单必须一致。"""
+    """只处理单个无依赖空槽或已核实的非主图。最新清单与事前清单必须一致。"""
     if report != request["inventory"]:
         raise ValueError
     target = await scope(connection, args)
@@ -91,7 +101,7 @@ async def recovery_plan(connection, args, report, request):
     verify(report, request, args.api_port)
     member = next((row for row in report["members"] if row["member_id"] == args.member_id), None)
     if (not member or member["decision"] != "candidate" or member["is_primary"]
-            or "error" in member["original"]):
+            or (not member["empty"] and "error" in member["original"])):
         raise ValueError
     table = CharacterImage.__table__
     statement = select(table).where(table.c.id == args.member_id, table.c.character_id == member["character_id"],
@@ -102,13 +112,18 @@ async def recovery_plan(connection, args, report, request):
     plan = {
         "scope": target,
         "remove": {key: member[key] for key in ("character_id", "member_id", "view_angle", "is_view_default")},
-        "keep": {key: member[key] for key in ("file_id", "original", "fixed_references")},
+        "keep": {key: member[key] for key in ("file_id", "fixed_references")},
         "loss": "仅在事务内移除这一旧成员及其角度默认关系，原件与固定参考不变",
         "recovery": {"row_sha256": digest(row), "method": "原位按完整行恢复并比对，随后回滚整个事务"},
         "inventory_sha256": digest(report),
         "retained_sha256": await retained_digest(connection, member),
     }
-    plan["keep"].update(await _retained_uses(connection, report, member))
+    if member["empty"]:
+        plan["loss"] = "仅移除这个无图空槽，不改动文件和其他成员"
+        plan["keep"].update(_permission_file(report, request))
+    else:
+        plan["keep"]["original"] = member["original"]
+        plan["keep"].update(await _retained_uses(connection, report, member))
     plan["digest"] = digest(plan)
     return plan, row
 

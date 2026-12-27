@@ -109,6 +109,8 @@ def verify(report, baseline, port):
     for item in report["members"]:
         old = previous.get(item["member_id"], {})
         item["expected_file_id"] = old.get("file_id")
+        if item["empty"] and old.get("empty"):
+            continue
         key = item["file_id"]
         item["original"] = files.get(key, {}).get("original", {"error": "record"})
         if key in affected or key != item["expected_file_id"] or item["original"].get("error"):
