@@ -1287,6 +1287,10 @@ async def test_run_selection_preserves_accepted_items_and_rechecks_material_chan
     for key in ('card_id', 'request_id'):
         invalid = [items[0], {**items[1], key: items[0][key]}]
         assert (await client.post(endpoint, json=invalid)).status_code == 422
+    assert (await client.post(endpoint, json=[])).status_code == 422
+    mismatch = (await client.post(endpoint, json=[{**items[0], 'card_id': 'other'}])).json()['data']
+    assert mismatch[0]['status'] == 'stale'
+    document['display_titles'] = {'card:m': 'Renamed'}
     other['prompt']['segments'][0]['text'] = 'Changed'
     assert (await client.put(url, json={'request_id': 'edit', 'expected_revision': 2, 'document': document})).status_code == 200
     result = (await client.post(endpoint, json=items)).json()['data']

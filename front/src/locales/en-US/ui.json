@@ -1,4 +1,8 @@
 {
+  "已受理": "Accepted",
+  "占用中": "Busy",
+  "输入过期": "Inputs outdated",
+  "确认生成就绪项": "Generate ready items",
   "统一所选片段模型": "Set model for selected segments",
   "纳入统一换模": "Include in model change",
   "异模衔接，请核对下一段的首帧、画幅和声音": "Different models. Check the next segment’s first frame, aspect ratio and audio",

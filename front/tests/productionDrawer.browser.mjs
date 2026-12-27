@@ -1,9 +1,15 @@
 import { closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
-import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { browserOutput, chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const fixture = join(await browserOutput('s10a-ready-clip-'), 'clip.mp4')
+execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=1280x720:d=8',
+  '-c:v', 'libx264', '-y', fixture])
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's10a-production-drawer-', port: 19341, apiPort: 18341, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
+  prefix: 's10a-production-drawer-', port: 19341, apiPort: 18341, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
 })
 try {
   const page = await device()
@@ -205,5 +211,42 @@ try {
   assert.deepEqual(writes.filter(url => ![savedPath, savedPath + '/precheck'].includes(new URL(url).pathname)), [])
   assert.equal((await send(endpoint('/runtime'))).runs.length, 1)
   assert.equal((await send(controls)).media_calls.length, 1)
+  await button('核对本次生成').click()
+  const selection = page.waitForResponse(response => response.url().includes('/run-selection?'))
+  await button('确认生成就绪项').click({ timeout: 5000 })
+  const response = await selection
+  const items = response.request().postDataJSON()
+  assert.deepEqual(items.map(item => item.card_id).sort(), ['daytime', 'sun'])
+  const accepted = (await response.json()).data
+  assert.deepEqual(accepted.map(item => item.status), ['accepted', 'accepted'])
+  await drawer.getByText('已受理', { exact: true }).first().waitFor({ timeout: 5000 })
+  await page.reload()
+  await button('生成控制').click()
+  let nodes
+  for (let i = 0; i < 120; i++) {
+    const { runs } = await send(endpoint('/runtime'))
+    assert.equal(runs.length, 3)
+    nodes = accepted.map(item => runs.find(run => run.id === item.receipt.run_id).nodes[0])
+    if (nodes.every(node => node.status === 'succeeded')) break
+    await new Promise(resolve => setTimeout(resolve, 150))
+  }
+  const calls = (await send(controls)).media_calls.slice(1)
+  console.log('Selection', calls.map(call => call.body), nodes.map(node => [node.card_id, node.status, node.outputs.length]))
+  assert.equal(calls.length, 2)
+  assert.ok(calls.every(call => call.body.prompt === '晴空'))
+  assert.equal(calls.find(call => call.body.model === 'gpt-image-1').body.n, 3)
+  assert.equal(calls.find(call => call.body.model === 'viduq2').body.duration, 8)
+  assert.equal(nodes.find(node => node.card_id === 'sun').outputs.length, 3)
+  assert.equal(nodes.find(node => node.card_id === 'daytime').outputs.length, 1)
+  assert.ok(nodes.every(node => node.status === 'succeeded' && node.outputs.every(output => output.file_id)))
+  for (const node of nodes) {
+    for (const output of node.outputs) {
+      const download = await page.request.get(studio + '/files/' + output.file_id + '/download')
+      assert.equal(download.status(), 200)
+      const bytes = await download.body()
+      if (node.card_id === 'daytime') assert.deepEqual(bytes, await readFile(fixture))
+      else assert.equal(bytes.subarray(1, 4).toString(), 'PNG')
+    }
+  }
   console.log('Production drawer passed', id)
 } finally { await cleanup() }

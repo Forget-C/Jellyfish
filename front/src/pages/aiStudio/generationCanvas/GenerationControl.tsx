@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Checkbox, Empty, Flex } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
-import type { CanvasPrecheck, CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, CanvasSnapshot, ImageModelCard, ShotDesignCard, TextModelCard, VideoModelCard } from '../../../services/generated'
+import type { CanvasSelectionResult, CanvasPrecheck, CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, CanvasSnapshot, ImageModelCard, ShotDesignCard, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { sourceKey } from './promptRules'
@@ -13,6 +13,8 @@ import { activeNode, canvasNodeStatusLabels, resultOnlyInHistory } from './useGe
 
 type Model = ImageModelCard | TextModelCard | VideoModelCard
 export type ProductionContext = {
+  selection?: CanvasSelectionResult[]
+  submitSelection: (items?: CanvasPrecheck[]) => Promise<void>
   checkCards?: (ids: string[]) => Promise<CanvasPrecheck[] | undefined>
   checking: boolean
   canvas: CanvasDocument
@@ -24,7 +26,7 @@ export type ProductionContext = {
 }
 
 /** 按选中范围核对当前制作关系和已保存的实际输入。 */
-export function GenerationControl({ checkCards, checking, canvas, catalog, nodes, runs, outputs, onLocate, onPrerequisite, onResults, expanded, toggle, selected, scroll, checked, setChecked, filter, setFilter }: ProductionContext & {
+export function GenerationControl({ selection, submitSelection, checkCards, checking, canvas, catalog, nodes, runs, outputs, onLocate, onPrerequisite, onResults, expanded, toggle, selected, scroll, checked, setChecked, filter, setFilter }: ProductionContext & {
   checked: string[]
   setChecked: (ids: string[]) => void
   filter: string
@@ -184,6 +186,8 @@ export function GenerationControl({ checkCards, checking, canvas, catalog, nodes
     </article>
   }
 
+  const unresolved = selection?.some(item => item.status === 'unknown')
+  const statusLabels = { accepted: '已受理', busy: '占用中', stale: '输入过期', blocked: '受阻', unknown: '待核实' }
   if (review && checkCards && review.length === checked.length &&
       review.every(({ card_id }, index) => card_id === checked[index] && byId.has(card_id))) {
     const entries = review.map(preview => {
@@ -214,6 +218,10 @@ export function GenerationControl({ checkCards, checking, canvas, catalog, nodes
       <strong>{t('全部安排')} · {summary(entries)}</strong>
       <strong>{t('可提交')} · {summary(entries.filter(item => item.allowed))}</strong>
       <span>{t('费用未知')}</span>
+      <Button disabled={checking || unresolved || !entries.some(item => item.allowed)} onClick={() => {
+        setReview(undefined)
+        void submitSelection(entries.filter(item => item.allowed).map(item => item.preview))
+      }}>{t('确认生成就绪项')}</Button>
       <Button onClick={() => setReview(undefined)}>{t('取消核对')}</Button>
       {entries.map(({ preview, card, shot, position, state, allowed }) => <details key={card.id}>
         <summary>{canvas.display_titles?.['card:' + card.id] || card.id} · {t(allowed ? '可提交' : '未就绪')}</summary>
@@ -236,10 +244,15 @@ export function GenerationControl({ checkCards, checking, canvas, catalog, nodes
   }
 
   return <Flex ref={list} vertical gap="small" className="generation-control">
+    {selection?.map(item => <div key={item.card_id}>
+      {canvas.display_titles?.['card:' + item.card_id] || item.card_id} · <strong>{t(statusLabels[item.status])}</strong>
+      {item.message && <p>{item.message}</p>}
+    </div>)}
+    {unresolved && <Button disabled={checking} onClick={() => void submitSelection()}>{t('核实运行请求')}</Button>}
     <small>{t('在原卡编辑和生成，在任务中心查看技术详情。')}</small>
     <small>{t('批量勾选仅含明确就绪的当前目标。勾选不代表授权或正式选用。')}</small>
     <Flex gap="small" wrap align="center">
-      <Button disabled={!checkCards || !checked.length || checking} onClick={async () => setReview(await checkCards?.(checked))}>{t('核对本次生成')}</Button>
+      <Button disabled={!checkCards || !checked.length || checking || unresolved} onClick={async () => setReview(await checkCards?.(checked))}>{t('核对本次生成')}</Button>
       <select aria-label={t('筛选生成卡')} value={filter} onChange={event => setFilter(event.target.value)}>
         {['全部', '图片', '视频', '未生成', '可以生成', '等待素材', '需要处理', '上次失败', '输入变化', '有成果未选片'].map(name =>
           <option key={name} value={name}>{t(name)}</option>)}
