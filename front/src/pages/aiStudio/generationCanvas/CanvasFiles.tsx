@@ -14,6 +14,7 @@ import { CanvasFileUsages } from './CanvasFileUsages'
 import { ImageCardPreview } from './ImageContentCardSummary'
 import { PlaybackContent } from './MediaContentEditor'
 import { arrangedPositions, positionLabels, positionText } from './ShotPositions'
+import { ShotSelections } from './ShotSelections'
 import { GenerationControl, type ProductionContext } from './GenerationControl'
 
 type UsageStatus = 'in_use' | 'unused'
@@ -21,7 +22,8 @@ type UsageStatus = 'in_use' | 'unused'
 const mediaLabels = { image: '图片', video: '视频', audio: '音频' } as const
 const mediaIcons = { image: FileImageOutlined, video: PlayCircleOutlined, audio: SoundOutlined }
 
-export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publication, onLocate, onInspect, onRun, ...context }: ProductionContext & {
+export function CanvasFiles({ canvas, onChange, projectId, chapterId, savedRevision, publication, onLocate, onInspect, onRun, ...context }: ProductionContext & {
+  onChange?: (doc: ProductionContext['canvas']) => void
   projectId: string
   chapterId?: string
   savedRevision: number | undefined
@@ -46,6 +48,7 @@ export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publi
   const fileList = useRef<HTMLUListElement>(null)
   const open = view === 'files'
   const control = view === 'control'
+  const [picking, setPicking] = useState(false)
   const [grouped, setGrouped] = useState(false)
   const shots = (canvas.cards ?? []).filter((card): card is ShotDesignCard => card.type === 'direction.shot')
   const shotTitle = (shot: ShotDesignCard) => canvas.display_titles?.['card:' + shot.id] || shot.name || shot.id
@@ -206,6 +209,8 @@ export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publi
           </div>
         </section>}
         <section ref={listArea} tabIndex={-1} className="generation-files" hidden={!!preview} aria-label={uiText('画布文件列表')}>
+          {!!shots.length && <Button size="small" aria-pressed={picking} onClick={() => setPicking(!picking)}>{uiText('镜头选片')}</Button>}
+          {picking && shots.length ? <ShotSelections canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
           <div className="generation-files-filters">
             <Select aria-label={uiText('媒体类型')} value={mediaType ?? ''} options={[
               { value: '', label: uiText('全部类型') },
@@ -269,6 +274,7 @@ export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publi
               if (!data) throw new Error('Missing canvas file selection')
               return data.file_ids
             })} />
+          </>}
         </section>
       </>}
     </WorkbenchDetails>

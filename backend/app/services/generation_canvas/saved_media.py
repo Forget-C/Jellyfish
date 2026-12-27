@@ -42,6 +42,14 @@ def collect_media_references(document: CanvasDocument) -> dict[str, list[SavedMe
             refs.append(SavedMediaReference(card.file_id, card.type.split('.')[1], source_ref,
                 {'card_id': card.id, 'path': ['file_id']}, '文件不属于当前项目'))
         result[card.id] = refs
+    # source_ref 限长 128，位置身份包含镜头、拍法和位置，不能用展示序号。
+    from app.services.generation_canvas.shot_selections import selected_positions
+    from app.services.generation_canvas.execution_basis import digest
+    for key, item in selected_positions(document):
+        result[key[0]].append(SavedMediaReference(
+            item.selection.file_id, item.selection.modality, f'{document.id}:pick:{digest(key)}',
+            {'card_id': key[0], 'path': ['production_positions', item.position_id, 'selection']},
+            '选片文件不属于当前项目'))
     if document.cover_file_id:
         result[''] = [SavedMediaReference(document.cover_file_id, 'image', f'{document.id}:cover',
             {'path': ['cover_file_id']}, '封面文件不属于当前项目')]

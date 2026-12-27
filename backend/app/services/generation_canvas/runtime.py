@@ -33,7 +33,7 @@ def _accepted_at(run: CanvasRun) -> datetime:
     return created_at.replace(tzinfo=UTC) if created_at.tzinfo is None else created_at.astimezone(UTC)
 
 
-def _production(node: CanvasRunNode) -> CanvasRunProduction | None:
+def accepted_production(node: CanvasRunNode) -> CanvasRunProduction | None:
     """只投影受理快照中的直接制作关系，不从当前画布或上下游连线推导。"""
     document = (node.execution_snapshot or {}).get('document', {})
     for shot in document.get('cards', []):
@@ -55,7 +55,7 @@ def _production(node: CanvasRunNode) -> CanvasRunProduction | None:
 
 def _run_read(run: CanvasRun, nodes: Sequence[CanvasRunNode]) -> CanvasRunRead:
     return CanvasRunRead(id=run.id, canvas_id=run.canvas_id, lifecycle=run.lifecycle,
-                         production=_production(nodes[0]) if len(nodes) == 1 else None,
+                         production=accepted_production(nodes[0]) if len(nodes) == 1 else None,
                          accepted_at=_accepted_at(run),
                          nodes=[CanvasNodeRead.model_validate(node) for node in nodes])
 
@@ -201,7 +201,7 @@ class CanvasRuntime:
         })
         response = {'request_id': command.request_id, 'canvas_id': canvas_id, 'run_id': run.id,
                     'card_id': card_id, 'task_ids': [node.task_id]}
-        production = _production(node)
+        production = accepted_production(node)
         if production:
             response['production'] = production.model_dump()
         self.db.add(CanvasRunReceipt(canvas_id=canvas_id, request_id=command.request_id, request_hash=request_hash, response=response))

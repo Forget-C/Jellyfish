@@ -91,7 +91,7 @@ export function ShotPositions({ document, items = [], productions, disabled, onC
           {!disabled && <>
             <WorkbenchIconButton label={t('上移制作位置')} icon={<ArrowUpOutlined />} disabled={!index} onClick={() => move(-1)} />
             <WorkbenchIconButton label={t('下移制作位置')} icon={<ArrowDownOutlined />} disabled={index === items.length - 1} onClick={() => move(1)} />
-            <WorkbenchIconButton label={t('移除制作位置')} icon={<DeleteOutlined />} disabled={!!current.external_sources?.length || productions?.some(item => item.position_id === current.position_id)} onClick={() => onChange(items.filter(item => item !== current))} />
+            <WorkbenchIconButton label={t('移除制作位置')} icon={<DeleteOutlined />} disabled={!!current.selection || !!current.external_sources?.length || productions?.some(item => item.position_id === current.position_id)} onClick={() => onChange(items.filter(item => item !== current))} />
           </>}
         </Flex>
         <ExternalSources document={document} position={current} disabled={disabled}
