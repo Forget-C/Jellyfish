@@ -7,7 +7,7 @@ from contextlib import nullcontext
 from typing import Annotated
 from uuid import uuid4
 
-from langchain.agents.middleware import wrap_model_call
+from langchain.agents.middleware import before_model, wrap_model_call
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import StructuredTool, ToolException
 from langgraph.checkpoint.memory import InMemorySaver
@@ -203,6 +203,7 @@ class StoryboardDecision:
         self.attempted = set(harness.budget.usage['scopes']) if isinstance(harness.budget, ChapterBudget) else set()
         self.tool_lock = asyncio.Lock()
         self.parked = False
+        self.repair_blocked = False
         self.deferred_questions = set()
         self.repeated_rejections = set()
 
@@ -229,12 +230,19 @@ class StoryboardDecision:
                  for operation in (self.read_storyboard_issue, self.repair_storyboard_issue, self.ask_storyboard_question)]
         names = {tool.name for tool in tools}
 
+        @before_model(can_jump_to=['end'])
+        def finish_review(_state, _runtime):
+            # 章节草案通过即结束。工作台交互仍可补读被摘要的修正回执。
+            if self.repair_blocked or (self.task.target_type == 'storyboard_draft' and self.review.state == 'passed'):
+                return {'jump_to': 'end'}
+            return None
+
         @wrap_model_call
         async def decision_tools(request, handler):
             return await handler(request.override(tools=[tool for tool in request.tools if getattr(tool, 'name', None) in names]))
 
         agent = build_chat_agent(self.harness.model, tools=tools,
-            middleware=[decision_tools], on_tool=self.observe, budget=self.harness.budget, checkpointer=InMemorySaver(),
+            middleware=[finish_review, decision_tools], on_tool=self.observe, budget=self.harness.budget, checkpointer=InMemorySaver(),
             system_prompt=(
                 '你负责处理当前分镜的审查问题。先利用所给的审查、原文和草案；需要定位时可查看指定问题。'
                 '可以根据已有证据可靠解决的事项，直接局部修正并复查。'
@@ -346,13 +354,21 @@ class StoryboardDecision:
         if scope in self.attempted:
             self.reason = '同一问题复查后仍未解决，已保留草案。'
             raise ToolException(self.reason)
+        budget = self.harness.budget
+        if isinstance(budget, ChapterBudget) and 'document' in self.checkpoint:
+            # 正文修正和邻镜复查各至少一笔，结构决定另走原有流程。
+            capacity = budget.report()
+            for layer, label in (('task', '任务'), ('operation', '操作')):
+                if capacity[layer]['remaining']['requests'] < 2:
+                    self.reason = f'{label}请求余额不足以完成修正与复查，已保留草案。'
+                    self.repair_blocked = True
+                    raise ToolException(self.reason)
         self.attempted.add(scope)
         opinion = next((item['answer']['opinion'] for item in reversed(self.state.get('answers', {}).values())
                         if scope in item.get('scopes', [item['scope']]) and item['answer'].get('opinion')), None)
         rejected = [entry['question']['suggestion'] for entry in self.state.get('answers', {}).values()
                     if scope in entry.get('scopes', [entry['scope']]) and entry['answer']['action'] == 'reject']
         selected = StoryboardReviewReport(issues=[finding])
-        budget = self.harness.budget
         async with budget.repair(scope) if isinstance(budget, ChapterBudget) else nullcontext():
             checkpoint, review = await self.repair(self.checkpoint, self.review, selected, approach, opinion, rejected, scope)
         if checkpoint is not None:
