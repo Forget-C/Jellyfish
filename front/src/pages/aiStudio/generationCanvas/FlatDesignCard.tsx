@@ -27,16 +27,38 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
     return [{ id, label, text: field.state === 'empty' ? '未填写（保留内容）' : [states[field.state || ''], text || field.source_locator].filter(Boolean).join('：') }]
   })
   const kind = card.type!.split('.')[1]
-  const emptyHint = uiText("填写叙事作用和可见结果")
   const relations = ('input_bindings' in card && card.input_bindings || []).map(binding => ({ id: binding.input_port, label: portLabels[binding.input_port] || uiText("关联关系"), text: sourceName(binding.source) }))
   rows.push(...relations)
   if (card.source_locator?.trim()) rows.push({ id: 'source', label: uiText('卡片原始来源'), text: card.source_locator.trim() })
-  const priorities = ['visible_result', 'narrative_role', 'estimated_duration']
+  const board = document.storyboard
+  const shots = board?.shots || []
+  const shot = shots.find(item => item.card_id === card.id)
+  // 交付顺序优先。手动新增镜头按文档中的相对顺序接续，坐标与层级不参与编号。
+  const ordered = new Set(shots.map(item => item.card_id))
+  for (const item of document.cards || []) if (item.type === 'direction.shot') ordered.add(item.id)
+  const number = [...ordered].indexOf(card.id) + 1
+  const scenes = board?.scenes?.filter(scene => shot && scene.shot_ids.includes(shot.shot_id)) || []
+  const participants = (shot?.object_ids || []).map(id => {
+    const object = board?.objects.find(item => item.object_id === id)
+    const description = document.cards?.find(item => item.id === object?.description_card_id)
+    return object?.appearance_name || object?.story_name || (description && 'name' in description && description.name) || uiText('待核对')
+  })
+  participants.push(...relations.filter(item => item.id === 'participant').map(item => item.text))
+  const models = new Set([...(shot?.model_card_ids || []), ...(card.productions || []).map(item => item.model_card_id)])
+  const production = [...models].some(id => !document.cards?.some(item => item.id === id))
+    ? uiText('待核对') : models.size ? uiText('已关联') + ' ' + models.size : uiText('未安排')
+  const metadata = [
+    { label: uiText('镜号'), text: String(number) },
+    { label: uiText('镜头制作'), text: production },
+    ...(scenes.length ? [{ label: uiText('场次'), text: scenes.map(scene => scene.title).join('、') }] : []),
+  ]
+  const priorities = ['visible_result', 'sound', 'estimated_duration', 'narrative_role']
   const summary = priorities.flatMap(id => {
     const row = rows.find(candidate => candidate.id === id && candidate.text)
-    return row ? [{ ...row, lines: 2 }] : []
+    return row ? [{ ...row, lines: rows.length <= 2 ? 2 : 1 }] : []
   })
+  if (participants.length) summary.unshift({ id: 'participant', label: uiText('参与对象'), text: participants.join('、'), lines: 1 })
   const auxiliary = rows.find(row => row.text)
-  if (!summary.length && auxiliary) summary.push({ ...auxiliary, lines: 2 })
-  return <DesignCardBody kind={kind} title={title} rows={summary.slice(0, 3)} summaryOnly emptyHint={emptyHint} sizing={sizing} />
+  if (!summary.length && auxiliary) summary.push({ ...auxiliary, lines: 1 })
+  return <DesignCardBody kind={kind} title={title} metadata={metadata} rows={summary} summaryOnly sizing={sizing} />
 }

@@ -22,6 +22,8 @@ export function DesignCardEditor({ card: raw, document, onChange, disabled, edit
   const { cardDefinitions } = useGraphRules()
   const card = raw as ShotDesignCard
   const fields = Object.fromEntries(designFieldEntries(card))
+  const sources = document.storyboard?.origins[card.id]?.sources || []
+  const excerpts = [...new Set(sources.map(source => source.excerpt?.trim()).filter(Boolean))]
   const definitions = cardDefinitions['direction.shot'].fields
   const { token } = theme.useToken()
   const references = useContext(DesignReferenceContext)
@@ -58,6 +60,7 @@ export function DesignCardEditor({ card: raw, document, onChange, disabled, edit
       value={card.name} disabled={disabled}
       onChange={name => onChange({ ...card, name })} />
     {card.source_locator?.trim() && <DesignMetadataLine items={[{ label: uiText('卡片原始来源'), text: card.source_locator }]} />}
+    {excerpts.length > 0 && <DesignMetadataLine items={[{ label: uiText('来源'), text: excerpts.join(' … ') }]} />}
     <section className="design-preset-advanced">
         <div className="design-preset-fields design-preset-fields-compact">
           {shotFields.flatMap(id => definitions.filter(field => field.id === id)).map(({ id, label }) => <ReferencedDesignFieldEditor compact key={id} label={uiText(label)}
