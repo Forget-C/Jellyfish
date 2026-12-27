@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readdirSync } from 'node:fs'
-import { once } from 'node:events'
-import { execFileSync, spawn } from 'node:child_process'
+import { queuedWrites } from './personLockRace.mjs'
+import { execFileSync } from 'node:child_process'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
@@ -29,54 +29,21 @@ try {
     ({ id, file_id, view_angle, is_primary, is_view_default })
 
   // 依次观察两个独立事务排队，禁止用定时延迟推断先后。
-  async function compete(label, actor, target, url, data, deleteFirst) {
+  const compete = async (label, actor, target, url, data, deleteFirst) => {
     const review = (await send(target + '/removal')).review
-    const gate = spawn(process.env.CANVAS_TEST_PYTHON, ['-u', '-c', `
-import os, pymysql, sys, time
-from urllib.parse import urlsplit, unquote
-url = urlsplit(os.environ['CANVAS_BROWSER_DATABASE_URL'])
-with pymysql.connect(host=url.hostname, port=url.port, user=url.username,
-                     password=unquote(url.password or ''), database=url.path[1:]) as db:
-    with db.cursor() as cur:
-        cur.execute("SELECT id FROM actors WHERE id=%s FOR UPDATE", (sys.argv[1],))
-        assert cur.fetchone()
-        print("locked")
-        for count in (1, 2):
-            for _ in range(200):
-                cur.execute("""SELECT COUNT(DISTINCT requesting_thread_id)
-                               FROM performance_schema.data_lock_waits w
-                               JOIN performance_schema.data_locks l ON w.requesting_engine_lock_id=l.engine_lock_id
-                               WHERE l.object_schema=DATABASE() AND l.object_name='actors'""")
-                if cur.fetchone()[0] == count:
-                    print(count)
-                    break
-                time.sleep(.05)
-            else:
-                raise RuntimeError(f"missing waiter {count}")
-`, actor.id], { stdio: ['ignore', 'pipe', 'inherit'] })
-    const released = once(gate, 'exit')
-    const wait = async expected => {
-      const [line] = await Promise.race([once(gate.stdout, 'data'), released])
-      assert.equal(String(line).trim(), expected)
-    }
     const write = () => page.request.post(url, { data })
     const remove = () => peer.request.delete(target + '?review=' + review)
-    await wait('locked')
-    const first = deleteFirst ? remove() : write()
-    await wait('1')
-    const second = deleteFirst ? write() : remove()
-    await wait('2')
-    assert.equal((await released)[0], 0)
-    const [added, removed] = await Promise.all(deleteFirst ? [second, first] : [first, second])
-    console.log(label, deleteFirst ? 'delete first' : 'write first', 'waiters 1→2', added.status(), removed.status(),
-      added.ok() ? '' : await added.text(), removed.ok() ? '' : await removed.text())
+    const results = await queuedWrites('actor', actor.id, deleteFirst ? remove : write, deleteFirst ? write : remove)
+    const [added, removed] = deleteFirst ? results.reverse() : results
+    process.stdout.write(JSON.stringify([label, deleteFirst ? 'delete first' : 'write first', 'waiters 1→2', added.status(), removed.status(),
+      added.ok() ? '' : await added.text(), removed.ok() ? '' : await removed.text()]) + '\n')
     assert.equal(removed.status(), deleteFirst || ['copy', 'update'].includes(label) ? 200 : 409)
     const rejected = { copy: 404, borrow: 400, share: 404, update: 409, target: 409 }
     assert.equal(added.status(), deleteFirst ? rejected[label] : ['update', 'target'].includes(label) ? 200 : 201)
     return (await added.json()).data
   }
 
-  async function check(photo, owners, count = owners.length) {
+  const check = async (photo, owners, count = owners.length) => {
     const detail = await send(file(photo))
     assert.equal(detail.usage_count, count)
     assert.deepEqual(Object.keys(detail.projects), owners[0]?.[0].project_id ? [project.id] : [])
