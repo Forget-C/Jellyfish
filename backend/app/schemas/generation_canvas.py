@@ -567,6 +567,10 @@ class ShotProductionPosition(BaseModel):
         description='预计使用秒数，不含生成余量，不作为成片实长或裁剪指令。',
     )
     external_sources: list[ShotExternalSource] = Field(default_factory=list, exclude_if=lambda value: not value)
+    manual_rebuild: bool = Field(
+        default=False, strict=True, exclude_if=lambda value: not value,
+        description="主动解除最后来源后，仅在用户明确选择重建时补卡。",
+    )
     video_plan: ShotVideoPlan | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode='after')

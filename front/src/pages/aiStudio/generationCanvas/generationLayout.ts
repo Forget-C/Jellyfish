@@ -110,3 +110,24 @@ export function placeStoryboardCards(positions: Record<string, CanvasPoint>, ret
   }
   return next
 }
+
+/** 镜头右侧按制作顺序纵排。只为本次新增的卡寻找空位，保留已有布局。 */
+export function placeProductions(anchor: CanvasPoint & GraphSize, ids: string[], sizes: Record<string, GraphSize>,
+  occupied: (CanvasPoint & GraphSize)[]) {
+  const gap = 48
+  const x = anchor.x + anchor.width + gap
+  let y = anchor.y
+  const blockers = occupied.slice().sort((a, b) => a.y - b.y)
+  const positions: Record<string, CanvasPoint> = {}
+  for (const id of ids) {
+    const { width, height } = sizes[id]
+    for (const box of blockers) {
+      if (x + width + gap <= box.x || x >= box.x + box.width + gap) continue
+      if (y + height + gap <= box.y) break
+      y = Math.max(y, box.y + box.height + gap)
+    }
+    positions[id] = { x, y }
+    y += height + gap
+  }
+  return positions
+}
