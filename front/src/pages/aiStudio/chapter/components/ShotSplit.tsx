@@ -67,11 +67,11 @@ export function ShotSplit({ plan, shot, busy, save, close }: {
       </label>)}
     {plan.shot_designs?.[shot.id]?.map(row => {
       if (row.part === 'cues' && row.status === 'here' &&
-        (row.cue_start == null || seconds(row.cue_start - cut) === 0)) {
+        (typeof row.cue_start !== 'number' || seconds(row.cue_start - cut) === 0)) {
         return <p key={row.source}>{t('拆镜后落点待定')} · {row.note} · {t('指定实际承担镜头')}</p>
       }
-      return row.status && row.cue_start == null && <label key={row.source}>
-      <input type="checkbox" checked={second.includes(row.source)}
+      return row.status && typeof row.cue_start !== 'number' && <label key={row.source}>
+        <input type="checkbox" checked={second.includes(row.source)}
           onChange={e => setSecond(e.target.checked ? [...second, row.source] : second.filter(key => key !== row.source))} />
         {t('由后镜承担，未选归前镜')} · {row.note}
       </label>
