@@ -412,6 +412,13 @@ class CanvasAssistant:
             exchange.skill_loads = await self._turn_skill_loads(turn.canvas_id, turn.request_id)
         else:
             apply_archived_turn_events(exchange, events)
+        if terminal := (turn.execution_progress or {}).get('terminal_budget'):
+            # 保留预演的超时轮次也会正常归档，刷新时仍需显示原停止原因。
+            exchange.error_code = terminal.get('error_code') or exchange.error_code
+            exchange.progress = CanvasAssistantProgress(
+                request_id=turn.request_id, model_id=turn.model_id, streaming=False,
+                execution_budget=terminal['budget'], error_code=exchange.error_code,
+            )
         exchange.tool_calls = close_unconfirmed_calls(exchange.tool_calls)
         exchange.generation = await read_generation(self.db, turn.canvas_id, turn.request_id)
         if approval_mode == 'automatic' and not (turn.context or {}).get('check_issue') and not (exchange.instructions or exchange.canvas_references or exchange.revises_card_id or exchange.conflict_retry) and exchange.proposal and exchange.proposal.state == 'pending':
@@ -1032,7 +1039,7 @@ class CanvasAssistant:
             checkpoint = None
             model_adapter = None
             attachments = []
-            recovering_failure = False
+            recovery_error = None
             feedback_intent = None
             try:
                 async with assistant_lease_heartbeat(self.db, canvas_id, token, TURN_LEASE_SECONDS), budget.timeout():
@@ -1120,7 +1127,7 @@ class CanvasAssistant:
                     error = HTTPException(504, MODEL_TIMEOUT)
                 has_preview = (edit_draft and edit_draft.proposal) or (layout_draft and layout_draft.proposal)
                 if has_preview and isinstance(error.detail, str) and error.detail in MODEL_FAILURE_REPLIES:
-                    recovering_failure = True
+                    recovery_error = error.detail
                     await self.db.rollback()
                     session = await self.db.get(CanvasAssistantSession, canvas_id, populate_existing=True)
                     progress = (session.pending_request or {}).get('progress') or {}
@@ -1282,6 +1289,9 @@ class CanvasAssistant:
                         await self.db.flush()
                         if authorization.state == 'queued':
                             await freeze_generation_basis(self.db, self.store.project_id, authorization)
+                turn.execution_progress = {**execution_progress, 'terminal_budget': {
+                    'budget': budget.view(running=False), 'error_code': recovery_error,
+                }}
                 exchange = await self._exchange(turn, session.approval_mode)
                 publish_events(self.db, session, exchange, 'turn.completed')
                 if exchange.proposal:
@@ -1289,7 +1299,7 @@ class CanvasAssistant:
                 await complete_queued_turn(self.db, session, turn.request_id)
                 return exchange
 
-            if recovering_failure:
+            if recovery_error:
                 return await finalize(allow_generation=False)
             try:
                 async with assistant_lease_heartbeat(self.db, canvas_id, token, TURN_LEASE_SECONDS), budget.timeout():
@@ -1298,6 +1308,7 @@ class CanvasAssistant:
                     return exchange
             except TimeoutError:
                 await self.db.rollback()
+                recovery_error = MODEL_TIMEOUT
                 if feedback_intent is not None:
                     feedback_intent = None
                     reply = MODEL_FAILURE_REPLIES[MODEL_TIMEOUT]
