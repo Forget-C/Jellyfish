@@ -27,6 +27,8 @@ const conflictRequest = '请修改四张测试构图卡的正文'
 const linkRevisionNote = '将冲突连线改用关联参考'
 const parameterRequest = '确认 2.5 秒设计时长并更新构图说明'
 const parameterDesign = '用 2.5 秒留出半拍，再切到近景。'
+let continuationRequests = 0
+let elapsed = 0
 let parameterRequests = 0
 const parameterQuestion = '镜头时长组只支持整秒。延长半拍到 3 秒，还是保留 2.5 秒设计、暂缓修改？'
 const parameterChoices = ['将镜头时长参数改为 3 秒，并在视频卡的设计正文中保留原先 2.5 秒的节奏说明，方便后续剪辑时对照', '暂缓这一项', '保留并结束']
@@ -219,6 +221,7 @@ const provider = createHttpServer(async (request, response) => {
   const combined = turns.at(-1) === journey
   const reading = typeof turns.at(-1) === 'string' ? turns.at(-1).split('\n\n用户请求：\n').at(-1) : undefined
   if (reading === '准备预算续接' || reading === '继续上一轮未完成的设计（只做预演）') {
+    continuationRequests++
     const successor = reading !== '准备预算续接'
     const readId = successor ? 'continuation-read' : 'budget-source-read'
     const needsRead = tools?.some(tool => tool.function.name === 'read_canvas') &&
@@ -242,6 +245,10 @@ const provider = createHttpServer(async (request, response) => {
           } }] },
         ] }) } }] }
     } else {
+      if (process.env.CANVAS_ASSISTANT_CONTINUATION_ONLY) {
+        elapsed += 80
+        await writeFile(join(output, 'elapsed'), String(elapsed))
+      }
       message = { role: 'assistant', content: '已有的缓慢推镜设计。', tool_calls: [{
         index: 0, id: 'budget-consent', type: 'function', function: { name: 'ask_canvas_question',
           arguments: JSON.stringify({ question: '要继续完成这份设计吗？', continue_for: 300 }) },
@@ -1599,9 +1606,23 @@ try {
       const question = panel.getByRole('form', { name: '创作问题' })
       await question.getByText('要继续完成这份设计吗？').waitFor()
       await panel.getByText('已有的缓慢推镜设计。', { exact: true }).waitFor()
+      const query = canvas.project_id ? '?project_id=' + canvas.project_id : ''
+      const inspect = () => readCanvasChat(canvas.id, query)
+      const document = async () => (await (await fetch(canvasApi + '/' + canvas.id + query)).json()).data.document
+      const before = await document()
+      const paused = await inspect()
+      assert.deepEqual(paused.pending_progress.execution_budget,
+        { limit_seconds: 300, used_seconds: 80, remaining_seconds: 220, running: false })
+      const sent = continuationRequests
+      elapsed += 600
+      await writeFile(join(output, 'elapsed'), String(elapsed))
       await page.reload()
       await open()
       await panel.getByRole('region', { name: '修改预演' }).getByText('续接可保留的改动', { exact: true }).waitFor()
+      const restored = await inspect()
+      assert.deepEqual(restored.pending_progress.execution_budget, paused.pending_progress.execution_budget)
+      assert.deepEqual(restored.pending_question, paused.pending_question)
+      assert.equal(continuationRequests, sent)
       const button = question.getByRole('button', { name: continueWork ? '开启新轮次继续' : '暂缓', exact: true })
       const receipt = page.waitForResponse(response => response.url().endsWith('/answer') && response.status() === 202)
       await button.click()
@@ -1616,6 +1637,17 @@ try {
         await finished.getByText('待修正的画布操作', { exact: true }).waitFor()
       } else assert.equal(await panel.getByText('继续上一轮未完成的设计（只做预演）', { exact: true }).count(), 0)
       await finished.getByRole('region', { name: '修改预演' }).getByText('续接可保留的改动', { exact: true }).waitFor()
+      const source = (await inspect()).turns.find(turn => turn.request_id === oldId)
+      assert.equal(source.question_answers.at(-1).question_id, paused.pending_question.id)
+      assert.equal(source.question_answers.at(-1).continuation, continueWork ? 'continue' : 'defer')
+      assert.equal(continuationRequests, sent + (continueWork ? 2 : 0))
+      const stream = await fetch(canvasChatApi + '/' + canvas.id + '/events?follow=false&after=0' + query.replace('?', '&'))
+      const events = (await stream.text()).split('\n').filter(line => line.startsWith('data: '))
+        .map(line => JSON.parse(line.slice(6)))
+      assert.deepEqual(events.filter(event => event.type === 'question.asked').map(event => event.detail.question.id),
+        [paused.pending_question.id])
+      assert.deepEqual(await document(), before)
+      console.log(canvas.id, oldId, admitted.turn_id, sent, continuationRequests)
       assert.equal(await decisionEntry(approvalTitle).count(), 0)
     }
     console.log('Verified explicit budget continuation and deferral across both canvas kinds.')
