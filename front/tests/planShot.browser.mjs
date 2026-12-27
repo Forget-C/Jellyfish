@@ -3,20 +3,22 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const still = process.argv.includes('--still')
-const margin = process.argv.includes('--margin')
+const handoff = process.argv.includes('--handoff')
+const margin = handoff || process.argv.includes('--margin')
 const segments = process.argv.includes('--segments')
 const video = margin || segments || process.argv.includes('--video')
 const staging = process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: still ? 37152 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: still ? 38152 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: handoff ? 37135 : still ? 37152 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: handoff ? 38135 : still ? 38152 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
 try {
   console.log(output)
   const page = await device()
+  if (handoff) page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -149,6 +151,30 @@ try {
     const response = await updated
     assert.ok(response.ok(), await response.text())
     result = (await response.json()).data
+    if (handoff) {
+      await click('直配视频')
+      await page.getByRole('button', { name: '拆分本段' }).first().click()
+      await page.getByLabel('接点秒数').first().fill('5')
+      await page.getByLabel('共享动作接点').first().fill('第二声后，手向门移动')
+      await page.getByLabel('承担次数').first().fill('2')
+      await page.getByLabel('承担次数').nth(1).fill('1')
+      await click('按使用范围匹配生成时长')
+      const commit = async name => {
+        const saving = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click(name)
+        result = (await (await saving).json()).data
+        assert.deepEqual(result, await send(detail))
+      }
+      await commit('保存视频安排')
+      await page.getByText('请求结构建议', { exact: true }).click()
+      await page.getByLabel('建议类型').selectOption('handoff', { timeout: 3000 })
+      await page.getByLabel('建议起镜').selectOption(result.shots[0].id)
+      await page.getByLabel('本次接点建议').fill('不要重放第三声')
+      await click('授权一次接点判断')
+      await page.getByText(/0–7 秒.*生成 8 秒/).first().waitFor({ timeout: 15000 })
+      assert.deepEqual(result, await send(detail))
+      await commit('采用这条接点建议')
+    }
     if (margin) {
       assert.equal(result.shots.length, 1)
       assert.equal(result.shots[0].duration, 12)
@@ -303,8 +329,10 @@ try {
   assert.deepEqual((await send(empty)).shots, [{ ...inserted, duration: 6, intent: '留白', limit_seconds: 7 }])
   console.log(created.id, inserted.id, 'renumber, edit, delete, reread, adjust limit')
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
-  assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
+  if (!handoff) assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   const after = await send(controls)
-  for (const key of ['analysis_calls', 'direction_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
-  console.log(id, plan.id, result.shots[0].id, result.revision, 'manual save and two reads, no extra calls')
+  if (handoff) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + 2)
+  else assert.deepEqual(after.direction_calls, before.direction_calls)
+  for (const key of ['analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
+  console.log(id, plan.id, result.shots[0].id, result.revision, handoff ? 'handoff' : 'manual save and two reads, no extra calls')
 } finally { await cleanup() }

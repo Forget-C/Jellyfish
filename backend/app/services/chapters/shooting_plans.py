@@ -351,7 +351,12 @@ async def _adopt_structure(db, chapter, plan, body):
     body = body.model_copy(update=dict(adopt_structure=None, confirm_original=False))
     ids = [row["id"] for row in plan.shots]
     shot = plan.shots[ids.index(key)]
-    if action == "cue":
+    if action == "handoff":
+        from app.services.chapters.plan_video import save_video, selected_positions
+        from app.schemas.studio.shooting_plans import VideoPosition
+        rows = selected_positions(scope.storyboard, proposal["ends"])
+        await save_video(db, plan, [VideoPosition.model_validate(row) for row in rows])
+    elif action == "cue":
         source = proposal["source"]
         apply_design(plan, detail(plan), ApplyDesign(shot_id=key, source=source, status="here",
                      note=scope.storyboard["cues"][key][source], cue_start=proposal["seconds"]))

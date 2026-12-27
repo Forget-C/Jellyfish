@@ -1,12 +1,12 @@
 import { Button, Space } from 'antd'
 import { useState } from 'react'
-import type { PlanRead, StructureRequest, TaskResultRead } from '../../../../services/generated'
+import type { PlanRead, StructureRequest, TaskResultRead, VideoPosition } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { useToolAdmission } from '../../directing/StoryboardToolAdmission'
 import type { usePlanName } from './ShootingPlanName'
 
-const actions = { cue: '分配待定声画时机', split: '拆镜', merge: '合并相邻镜头', move: '调序', add: '补镜', delete: '删除未改动的补镜' }
+const actions = { cue: '分配待定声画时机', split: '拆镜', merge: '合并相邻镜头', move: '调序', add: '补镜', delete: '删除未改动的补镜', handoff: '规划自然接点' }
 
 export function ShotStructure({ plan, disabled, start, submitted }: {
   plan: PlanRead
@@ -17,6 +17,8 @@ export function ShotStructure({ plan, disabled, start, submitted }: {
   const t = useUiText()
   const { reason, retry } = useToolAdmission()
   const [action, setAction] = useState<StructureRequest['action']>('cue')
+  const [guidance, setGuidance] = useState('')
+  const handoff = action === 'handoff'
   const [first, setFirst] = useState('')
   const [last, setLast] = useState('')
   const [busy, setBusy] = useState(false)
@@ -24,7 +26,7 @@ export function ShotStructure({ plan, disabled, start, submitted }: {
   const [error, setError] = useState('')
   const shots = plan.shots ?? []
   const left = shots.findIndex(row => row.id === first)
-  const right = shots.findIndex(row => row.id === last)
+  const right = handoff ? left : shots.findIndex(row => row.id === last)
   const selected = left >= 0 && right >= left ? shots.slice(left, right + 1) : []
   const scene = selected.length && plan.structured_script.scenes.find(row =>
     selected.every(shot => shot.item_ids.every(key => row.items.some(item => item.id === key))))
@@ -35,7 +37,7 @@ export function ShotStructure({ plan, disabled, start, submitted }: {
     setBusy(true)
     setError('')
     try {
-      const result = await start(scene.id, request, false, { storyboard: true, structure: { action, ids: selected.map(row => row.id) } })
+      const result = await start(scene.id, request, false, { storyboard: true, structure: { action, guidance: handoff ? guidance.trim() || undefined : undefined, ids: selected.map(row => row.id) } })
       if (result) submitted(result.taskId)
     } catch (cause) {
       setError(apiErrorMessage(cause))
@@ -52,9 +54,12 @@ export function ShotStructure({ plan, disabled, start, submitted }: {
           {Object.entries(actions).map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}
         </select></label>
         <label>{t('建议起镜')}<select value={first} onChange={e => setFirst(e.target.value)}><option value="" />{options}</select></label>
-        <label>{t('建议止镜')}<select value={last} onChange={e => setLast(e.target.value)}><option value="" />{options}</select></label>
-        {first && last && !scene && t('请选择本场按现有顺序相邻的镜头')}
-        <Button disabled={!scene || !!reason || disabled} loading={busy} onClick={() => void submit()}>{t('授权一次结构建议')}</Button>
+        {handoff ? <>
+          <label>{t('本次接点建议')}<input maxLength={500} value={guidance} onChange={e => setGuidance(e.target.value)} /></label>
+          {t('请在直配视频中先标注至少两个候选接点。发送本镜的声画安排、本次建议和可行组合，由模型判断保留哪些接点。')}
+        </> : <label>{t('建议止镜')}<select value={last} onChange={e => setLast(e.target.value)}><option value="" />{options}</select></label>}
+        {first && (handoff || last) && !scene && t('请选择本场按现有顺序相邻的镜头')}
+        <Button disabled={!scene || !!reason || disabled} loading={busy} onClick={() => void submit()}>{t(handoff ? '授权一次接点判断' : '授权一次结构建议')}</Button>
         {reason && <span>{t(reason)} <Button onClick={retry}>{t('重试')}</Button></span>}
       </Space>
     </fieldset>
@@ -91,12 +96,21 @@ export function StructureReview({ plan, task, disabled, adopt }: {
     <b>{t(actions[action])}</b> · {task.task_id.slice(0, 8)}
     {task.error && <p role="alert">{task.error}</p>}
     {row && current && shot ? <>
-      {action !== 'cue' && <p>{t('原顺序')} · {range.map(label).join(' / ')}<br />
+      {action === 'handoff' && <>
+        {(row.positions as VideoPosition[]).map(part => <p key={part.position.position_id}>
+          {part.start_seconds}–{part.end_seconds} {t('秒')} · {t('生成')} {part.seconds} {t('秒')}
+          {' · '}{part.position.start} → {part.position.end} · {part.position.handoff}
+          {' · '}{t('承担次数')} {part.segment?.count ?? t('未知')}
+          {' · '}{[part.segment?.action, part.segment?.dialogue, part.segment?.pause, part.segment?.sound].filter(Boolean).join(' · ')}
+        </p>)}
+        {t('余量仅保持状态，请核对额外费用与后期裁剪，素材实际时长和费用未知。')}
+      </>}
+      {action !== 'cue' && action !== 'handoff' && <p>{t('原顺序')} · {range.map(label).join(' / ')}<br />
         {t('采用后')} · {next.map(key => range.includes(key) ? label(key) : key).join(' / ') || t('移除所选补镜')}</p>}
       <p>{[label(row.shot_id), shot.picture || shot.sound, shot.technique, cue?.content.position,
         row.destination && t('移动到') + label(row.destination), row.second && label(row.second), row.picture,
         typeof row.seconds === 'number' && t('{{count}} 秒', { count: row.seconds }), row.reason].filter(Boolean).join(' · ')}</p>
-      <Button disabled={disabled} onClick={adopt}>{t('采用这条结构建议')}</Button>
+      <Button disabled={disabled} onClick={adopt}>{t(action === 'handoff' ? '采用这条接点建议' : '采用这条结构建议')}</Button>
       <Button onClick={() => setHidden(true)}>{t('暂不采用')}</Button>
     </> : row ? <p>{t('依据已变化')} · {row.reason}</p> : !task.error && t('正在执行')}
   </article>
