@@ -671,6 +671,16 @@ const provider = createHttpServer(async (request, response) => {
         { title: '局部改稿', changes: [editChange({ card_id: 'target',
           target: { kind: 'model_prompt_segment', segment_id: 'text', match_text: '快速推近' }, text: '缓慢推近' })] },
       ]) }] }
+    } else if (singleCard === 'attempts' && draft) {
+      const index = messages.filter(message => message.role === 'tool' && message.name === 'preview_canvas_changes').length
+      const text = ['2.5', '3.5', '4.5', '5'][index]
+      if (text) {
+        const groups = [{ title: '另试节奏 ' + index, changes: [editChange({
+          card_id: draft.cards[0].id, target: { kind: 'video_duration' }, text,
+        })] }]
+        if (!index) groups.unshift(...slowPush(draft))
+        answer = { role: 'assistant', tool_calls: [{ id: 'attempt-' + index, type: 'function', function: preview(groups) }] }
+      }
     } else if (requestEdit && !proposed) {
       if (readCoverageOnly) await new Promise(resolve => replyGates.set('draft-read', resolve))
       const card = draft.cards.find(item => item.id === (proposalOnly ? 'target' : draft.target_card_ids[0]))
@@ -2675,7 +2685,7 @@ try {
     if (singleCard) {
       const before = (await (await fetch(url)).json()).data
       await open()
-      if (singleCard === 'native' || singleCard === 'duration') {
+      if (['native', 'duration', 'attempts'].includes(singleCard)) {
         await panel.getByRole('combobox', { name: '助手模型' }).click()
         await page.locator('.ant-select-item-option').getByText('browser-tool-model · 可读画布与提出修改', { exact: true }).click()
         await panel.getByText('browser-tool-model', { exact: true }).waitFor()

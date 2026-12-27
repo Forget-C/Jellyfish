@@ -1344,6 +1344,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize('repeated,used,pause,malformed_target', [
     (False, 3, False, False), (True, 2, False, False), (True, 2, True, False), (False, 3, False, True),
+    (False, 3, True, False),
 ])
 async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
     canvas_client, monkeypatch, repeated, used, pause, malformed_target,
@@ -1367,13 +1368,17 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
         index = len(responses)
         if not receipts:
             call = ('read', 'read_canvas', {})
-        elif pause and 'preview-choice' not in receipts:
+        elif pause and index == 1 and 'preview-choice' not in receipts:
             call = ('preview-choice', 'ask_canvas_question', {'question': '要继续尝试预演吗？', 'options': ['继续']})
         elif index <= used:
             bad = {'title': f'问题重试 {index}', 'changes': [{'kind': 'edit_field', 'change': {
                 'card_id': 'missing', 'target': {'kind': 'card_text'},
                 'text': '尝试' if repeated else f'尝试 {index}',
             }}]}
+            if repeated and not pause:
+                bad['changes'].insert(index % 2, {
+                    'kind': 'add_card', 'reference': 'second', 'card': {'kind': 'add_text_card', 'text': '结尾'},
+                })
             if malformed_target:
                 bad['changes'][0]['change']['target']['unexpected'] = index
             groups = [bad]
@@ -1413,6 +1418,10 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
     assert {key: value for key, value in first_attempt.items() if key != 'scope'} == {
         'group': 2, 'limit': 3, 'used': 1, 'remaining': 2, 'reason': None,
     }
+    last = responses[f'attempt-{used - 1}']['issues'][0]['message']
+    assert f'已预演 {used} 次' in last
+    assert f'自动修正 {used - 1} 次' in last
+    assert exchange['proposal_issues'][0]['message'] == last
     stopped = responses[f'attempt-{used}']['preview_attempts'][0]
     assert stopped['scope'] == first_attempt['scope']
     assert {key: value for key, value in stopped.items() if key != 'scope'} == {'group': 1, 'limit': 3, 'used': used, 'remaining': 0,
