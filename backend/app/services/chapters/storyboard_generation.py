@@ -803,6 +803,8 @@ async def stop(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUI
         if len(remaining) == len(waiting):
             raise HTTPException(409, '当前等待授权不属于该用户')
         row.waiting_authorizations = remaining
+        # 同一前场重新授权后，撤回前的承接确认仍须失效。
+        row.revision += 1
     row.record_action()
     await db.flush()
     return await progress(db, row, project_id)

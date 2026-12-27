@@ -10,7 +10,7 @@ from .shooting_baseline import stream_provider
 from .test_shooting_batch import data
 
 
-@pytest.mark.parametrize('case', ['exhausted', 'all_waiting', 'proposal'])
+@pytest.mark.parametrize('case', ['exhausted', 'all_waiting', 'proposal', 'cancel', 'withdraw'])
 def test_waiting_storyboard(case):
     assert not (BACKEND / '.env').exists()
     raw = '起身。挥手。'
@@ -55,6 +55,15 @@ def test_waiting_storyboard(case):
             accepted = submit(command)
         assert accepted['waiting_scene_ids'] == ['b']
         assert [run['scene_id'] for run in accepted['runs']] == ['a']
+        if case in ('withdraw', 'cancel'):
+            stopped = data(client.post(path + '/stop', params=query, json=dict(
+                revision=accepted['revision'], task_id=accepted['runs'][0]['task_id'] if case == 'cancel' else None)))
+            if case == 'cancel':
+                assert stopped['runs'][0]['status'] == 'cancelled'
+                assert read()['waiting_scene_ids'] == ['b'] and not receipts
+                return
+            assert not stopped['waiting_scene_ids']
+            assert stopped['runs'] == accepted['runs']
         worker = launch(interrupt='storyboard-operation-two' if case == 'exhausted' else None)
         if case == 'all_waiting':
             wait_for(worker, lambda: len(read()['runs']) == 2 and all(
@@ -74,3 +83,30 @@ def test_waiting_storyboard(case):
         assert [run['scene_id'] for run in result['runs']] == ['a']
         if case == 'proposal':
             assert result['waiting_scene_ids'] == ['b']
+            old_confirmation = dict(
+                revision=result['revision'], request_id=str(uuid4()), scene_id='b', confirm_continuity=True,
+                continuity=dict(scene_id='a', task_id=result['runs'][0]['task_id'], text='起身。'),
+            )
+            withdrawn = data(client.post(path + '/stop', params=query,
+                                         json=dict(revision=result['revision'], task_id=None)))
+            assert not withdrawn['waiting_scene_ids'] and withdrawn['runs'] == result['runs']
+            assert not submit(command)['waiting_scene_ids']
+            renewed = submit(dict(revision=withdrawn['revision'], request_id=str(uuid4()), scene_ids=['b']))
+            assert renewed['waiting_scene_ids'] == ['b']
+            assert client.post(path + '/generate', params=query, json=old_confirmation).status_code == 409
+            assert read()['runs'] == result['runs'] and len(receipts) == 2
+            submit({**old_confirmation, 'revision': renewed['revision'], 'request_id': str(uuid4())})
+            wait_for(worker, lambda: len(read()['runs']) == 2 and read()['runs'][1]['review_status'] == 'passed')
+            assert len(receipts) == 4
+            downstream = read()['runs'][1]
+            for description in ('起身。', '转身。'):
+                current = read()
+                updated = data(client.post(path + '/revise', params=query, json=dict(
+                    revision=current['revision'], task_id=current['runs'][0]['task_id'],
+                    action='describe', description=description)))
+                assert updated['runs'][0]['task_id'] != current['runs'][0]['task_id']
+                wait_for(worker, lambda: read()['runs'][0]['status'] in ('succeeded', 'failed'))
+                repaired = read()
+                assert repaired['runs'][0]['review_status'] == 'passed'
+                assert repaired['runs'][1:] == ([downstream] if description == '起身。' else [])
+            assert len(sent) == 2 and len(receipts) == 6
