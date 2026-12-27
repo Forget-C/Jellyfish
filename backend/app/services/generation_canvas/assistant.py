@@ -68,6 +68,7 @@ from app.services.generation_canvas.assistant_edits import (
 from app.services.generation_canvas.check_repairs import issue_context, record_repair
 from app.services.generation_canvas.assistant_approval import automatic_approval_allowed
 from app.services.generation_canvas.assistant_questions import (
+    changed_question_basis, question_models,
     CreativeQuestionPending, ask_canvas_question, candidate_options, check_new_question, repeated_choice, resume_question, text_candidate_question,
 )
 from app.services.generation_canvas.assistant_events import (
@@ -672,6 +673,21 @@ class CanvasAssistant:
         elif question.get('id') == answer.question_id and answer.answer in ('保留并结束', '保留有效成果并结束'):
             await self._finish_question(session, pending, command, answer, on_accepted)
             return
+        if question.get('id') == answer.question_id and pending.get('question_targets'):
+            targets = pending['question_targets']
+            canvas = await self.store.get(canvas_id, lock=True)
+            draft = command.context
+            reason = None
+            if canvas.revision > draft.revision:
+                reason = changed_question_basis(draft.draft, canvas.document, targets)
+            if not reason and live_canvas and live_canvas.revision >= max(canvas.revision, draft.revision):
+                resolve_assistant_context(canvas, live_canvas)
+                reason = changed_question_basis(draft.draft, live_canvas.draft, targets)
+            if not reason and pending['question_models'] != await question_models(self.db, pending['context'], targets):
+                reason = '目标模型的可用能力已变化'
+            if reason:
+                await self._finish_question(session, pending, command, answer, on_accepted, stale=reason)
+                return
         if question.get('id') == answer.question_id and 'card_choices' in pending:
             canvas = await self.store.get(canvas_id)
             draft = command.context
@@ -707,7 +723,7 @@ class CanvasAssistant:
                 'validated_preview': None}
         await self.send(canvas_id, command, answer=answer, on_accepted=on_accepted, conversation_generation=conversation_generation)
 
-    async def _finish_question(self, session, pending, command, answer, on_accepted):
+    async def _finish_question(self, session, pending, command, answer, on_accepted, *, stale=None):
         """Close the source and atomically admit at most one explicitly authorized successor."""
         canvas_id = session.canvas_id
         continued_turn_id = uuid4().hex if answer.continuation == 'continue' else None
@@ -726,22 +742,39 @@ class CanvasAssistant:
             proposal_issues=[item.model_dump(mode='json') for item in saved.issues] or None,
             attachments=progress.get('attachments'),
         )
+        if stale:
+            turn.reply = f'{turn.reply}\n\n{stale}，原答复未采用。'.strip()
+            if saved.plan:
+                current = CanvasRead.model_validate(await self.store.get(canvas_id), from_attributes=True)
+                scoped = CanvasAssistantReadContext.model_validate(pending['context'])
+                planner = CanvasAssistantEditDraft(scoped, current.document, CanvasDocument.model_validate(command.context.draft))
+                tools = CanvasPlanningTools(self.db.access.sessions(), self.store.project_id, canvas_id, scoped, planner)
+                tools.latest = saved
+                await tools.revalidate_preview(self.db, current)
+                saved = tools.latest
+                turn.proposal_issues = [item.model_dump(mode='json') for item in saved.issues] or None
+                if saved.plan and can_submit_canvas_edit(command.text) and not planning_request(command.text) and not command.revises:
+                    turn.proposal = saved.proposal.model_dump(mode='json')
+            issue = CanvasAssistantProposalIssue(message=stale)
+            turn.proposal_issues = [*(turn.proposal_issues or []), issue.model_dump(mode='json')]
         if continued_turn_id:
             turn.proposal_receipt = {'_continued_turn_id': continued_turn_id}
-        if saved.plan and saved.proposal and saved.preview_id and command.context:
+        if not turn.proposal and saved.plan and saved.proposal and saved.preview_id and command.context:
             canvas = await self.store.get(canvas_id)
             if saved.plan.revision == canvas.revision:
                 if continued_turn_id:
                     public = CanvasAssistantReadOnlyPreview(id=saved.preview_id, revision=saved.plan.revision,
                                                             proposal=saved.proposal)
                 else:
-                    public = retain_preview(self.db, saved, CanvasDocument.model_validate(command.context.draft),
+                    public = retain_preview(self.db, saved, CanvasDocument.model_validate(canvas.document if stale else command.context.draft),
                                             source_id=command.request_id, model_id=pending['model_id'], draft=False)
                 turn.proposal_receipt = {**(turn.proposal_receipt or {}), '_preview': public.model_dump(mode='json')}
         self.db.add(turn)
         session.pending_token = session.pending_until = None
         session.pending_request = session.pending_checkpoint = None
         await self.db.flush()
+        if turn.proposal:
+            await issue_canvas_edit_approval(self.db, self.store.project_id, turn, saved, revises=None)
         exchange = await self._exchange(turn)
         publish_events(self.db, session, exchange, 'turn.completed')
         await complete_queued_turn(self.db, session, command.request_id)
@@ -1593,6 +1626,10 @@ class CanvasAssistant:
         progress = pending.get('progress') or {}
         if reply:
             progress = {**progress, 'request_id': command.request_id, 'model_id': pending['model_id'], 'reply': reply}
+        if command.context and candidates is None and continue_for is None and pending.get('context'):
+            context = pending['context']
+            targets = sorted({issue.target_card for issue in preview.issues if issue.target_card}) or context['target_card_ids']
+            pending = {**pending, 'question_targets': targets, 'question_models': await question_models(self.db, context, targets)}
         session.pending_request = {**pending, 'progress': progress, 'question': question.model_dump(mode='json'),
                                    'execution_budget': {'used_seconds': budget.used_seconds}}
         exchange = self._question_exchange(command, session, session.pending_request, question)

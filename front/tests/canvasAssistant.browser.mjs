@@ -2145,12 +2145,14 @@ try {
     console.log('Verified per-card suggestions, typography, destructive scope and atomic multi-group choices on both canvases.')
   } else if (process.env.CANVAS_ASSISTANT_PARAMETER_ONLY) {
     const cases = [[free, parameterChoices[0]], [scene, '先暂缓时长，仅保留构图说明']]
-    for (const answer of ['保留并结束', '无法确认', '拒答', '否', '放弃可选项']) {
+    const stale = process.env.CANVAS_ASSISTANT_STALE_ONLY
+    if (stale) cases.length = 0
+    for (const answer of stale ? ['时长', '模型', '引用', '其他卡'] : ['保留并结束', '无法确认', '拒答', '否', '放弃可选项']) {
       const created = await fetch(canvasApi, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: answer }),
       })
       assert.ok(created.ok)
-      cases.push([(await created.json()).data, answer])
+      cases.push([{ ...(await created.json()).data, name: answer }, stale ? parameterChoices[0] : answer])
     }
     for (const [canvas, choice] of cases) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)
@@ -2165,6 +2167,12 @@ try {
         { id: 'parameter-shot', type: 'model.video', config: { seconds: 8 } },
         { id: 'parameter-notes', type: 'content.text', text: '构图初稿' },
       ] }
+      if (stale) {
+        draft.cards.push({ id: 'other', type: 'content.text', text: '无关' })
+        draft.input_order = { 'parameter-shot': { text: ['reference'] } }
+        draft.edges.push({ id: 'reference', source_card: 'parameter-notes', source_port: 'text',
+          target_card: 'parameter-shot', target_port: 'text' })
+      }
       const saved = await fetch(canvasUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ request_id: 'parameter-seed', expected_revision: canvas.revision, document: draft }) })
       assert.ok(saved.ok, await saved.clone().text())
@@ -2199,6 +2207,47 @@ try {
       assert.deepEqual((await readCanvasChat(canvas.id)).pending_question, waiting.pending_question)
       assert.equal(parameterRequests, sent)
       assert.equal((await (await fetch(canvasUrl)).json()).data.revision, revision)
+      if (stale) {
+        const shot = draft.cards.find(card => card.id === 'parameter-shot')
+        if (canvas.name === '时长') shot.config.seconds = 6
+        if (canvas.name === '模型') shot.model_id = 'original-video-generator'
+        if (canvas.name === '引用') Object.assign(draft, { edges: [], input_order: {} })
+        if (canvas.name === '其他卡') draft.cards.at(-1).text = '另存'
+        const update = await fetch(canvasUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ request_id: 'other-window', expected_revision: revision, document: draft }) })
+        assert.ok(update.ok, await update.clone().text())
+        const updated = (await (await fetch(canvasUrl)).json()).data
+        await question.getByRole('button', { name: choice }).click()
+        await question.waitFor({ state: 'hidden' })
+        await activeDecision(approvalTitle).waitFor()
+        const history = await readCanvasChat(canvas.id)
+        const turn = history.turns.at(-1)
+        console.log(canvas.name, waiting.pending_question.id, sent, parameterRequests, turn?.reply)
+        assert.equal(parameterRequests, canvas.name === '其他卡' ? sent + 3 : sent)
+        assert.ok(!history.pending_request)
+        if (canvas.name === '其他卡') assert.ok(turn.proposal)
+        else {
+          assert.deepEqual(turn.proposal.groups.map(group => group.title), ['构图说明'])
+          assert.match(turn.reply, /原答复未采用/)
+        }
+        const answer = value => fetch(api + session + '/turns/parameter-choice/answer', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question_id: waiting.pending_question.id, answer: value }),
+        })
+        assert.equal((await answer(choice)).status, 202)
+        assert.equal((await answer('暂缓')).status, 409)
+        const stream = await fetch(api + session + '/events?follow=false&after=0')
+        const events = (await stream.text()).split('\n').filter(line => line.startsWith('data: '))
+          .map(line => JSON.parse(line.slice(6)))
+        assert.deepEqual(events.filter(event => event.type === 'question.asked').map(event => event.detail.question.id),
+          [waiting.pending_question.id])
+        assert.equal(events.filter(event => event.type === 'turn.completed').length, 1)
+        assert.deepEqual((await readCanvasChat(canvas.id)).turns.at(-1).question_answers,
+          [{ question_id: waiting.pending_question.id, answer: choice }])
+        assert.deepEqual((await (await fetch(canvasUrl)).json()).data.document, updated.document)
+        assert.equal(parameterRequests, canvas.name === '其他卡' ? sent + 3 : sent)
+        continue
+      }
       const storyboard = Boolean(canvas.project_id)
       await page.getByRole('button', { name: '画布配色', exact: true }).click()
       await page.getByRole('menuitemradio', { name: storyboard ? '经典深色' : '雾蓝纯色', exact: true }).click()
@@ -2292,7 +2341,8 @@ try {
       await result.getByText('查看详情', { exact: true }).click()
       await result.getByText(/构图说明 · 已写入/).waitFor()
     }
-    console.log('Verified parameter choice and deferral across both canvas kinds.')
+    console.log(stale ? 'Verified stale parameter answers and independent canvas changes.'
+      : 'Verified parameter choice and deferral across both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_DESIGN_ONLY) {
     for (const [canvas, outcome] of [[free, '全部'], [scene, '部分']]) {
       await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))

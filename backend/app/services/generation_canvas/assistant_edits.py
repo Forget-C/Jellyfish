@@ -443,7 +443,8 @@ class CanvasAssistantEditDraft:
         return CanvasAssistantProposalIssue(
             group=group, operation=position, field=field, message=message, candidate_ids=candidates,
             source_card=operation.source_card if isinstance(operation, ProposedBatchConnection) else None,
-            target_card=operation.target_card if isinstance(operation, ProposedBatchConnection) else None,
+            target_card=(operation.change.card_id if isinstance(operation, ProposedBatchField) else
+                         operation.target_card if isinstance(operation, ProposedBatchConnection) else None),
         )
 
     def _batch_operation(self, local, operation, references):

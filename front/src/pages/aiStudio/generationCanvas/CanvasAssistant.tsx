@@ -803,7 +803,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
         turnId,
         questionId,
         send: () => bound.answer({turnId, requestBody: {question_id: questionId, answer, continuation,
-          ...(pendingQuestion.card_selection && { current_canvas: { ...readDraft(), scope: 'canvas' as const } })}},
+          ...(!pendingQuestion.continuation && { current_canvas: { ...readDraft(), scope: 'canvas' as const } })}},
           continuation === 'continue' && pendingQuestion.continuation === 'new_turn'),
       })
       if (!result || !panelOpen.current || !isCurrentConversation()) return

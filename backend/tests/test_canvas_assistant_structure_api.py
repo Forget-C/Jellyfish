@@ -1232,13 +1232,13 @@ async def test_approved_video_inputs_compile_once(canvas_client, monkeypatch, su
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('answer', 'change_target'), [
     ('保留并结束', False), ('否', False), ('无法确认', False), ('拒答', False), ('放弃可选项', False),
-    ('改为 3 秒', False), ('暂缓这一项', False), ('改为 3 秒', True), ('暂缓这一项', 'capability'), ('暂缓这一项', 'deleted'),
+    ('改为 3 秒', False), ('暂缓这一项', False), ('改为 3 秒', True), ('改为 3 秒', 'target_model'), ('暂缓这一项', 'capability'), ('暂缓这一项', 'deleted'),
 ])
 async def test_parameter_question_preserves_design_and_independent_preview(canvas_client, monkeypatch, answer, change_target):
     from app.models.llm import Provider
     from tests.chat_events import canvas_chat_url, wait_for_chat_event
 
-    if change_target in ('capability', 'deleted'):
+    if change_target in ('capability', 'deleted', 'target_model'):
         async with canvas_client.canvas_sessions.begin() as db:
             db.add(Provider(id='choice-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
             await db.flush()
@@ -1249,6 +1249,8 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
         {'id': 'shot', 'type': 'model.video', 'config': {'seconds': 8}},
         {'id': 'notes', 'type': 'content.text', 'text': '初稿'},
     ]}
+    if change_target == 'target_model':
+        document['cards'][0]['model_id'] = 'choice-video'
     if change_target in ('capability', 'deleted'):
         document['cards'].append(
             {'id': 'other', 'type': 'model.video', 'model_id': 'choice-video', 'config': {'ratio': '16:9', 'seconds': 5}})
@@ -1316,7 +1318,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
     expected_groups = ['说明', '另一镜'] if change_target in ('capability', 'deleted') else ['说明']
     assert [group['title'] for group in question['preview']['proposal']['groups']] == expected_groups
     current_document = canvas['document']
-    if change_target in ('capability', 'deleted'):
+    if change_target in ('capability', 'deleted', 'target_model'):
         async with canvas_client.canvas_sessions.begin() as db:
             model = await db.get(Model, 'choice-video')
             if change_target == 'deleted':
@@ -1350,6 +1352,9 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
         assert not result.get('proposal')
         assert (await canvas_client.get(path)).json()['data']['document'] == current_document
         return
+    if change_target is True or change_target == 'target_model':
+        assert len(sends) == count
+        assert '原答复未采用' in result['reply']
     if not change_target:
         assert answer in result['reply']
     assert design in result['reply']
