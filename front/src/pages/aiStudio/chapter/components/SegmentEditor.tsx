@@ -46,9 +46,10 @@ export function SegmentEditor({ rows, index, change, busy }: {
   }
   return <>
     <Space wrap>
-      <Button disabled={busy} onClick={split}>{t('拆分本段')}</Button>
+      {(notes?.bridge || next?.segment?.bridge) && <span>{t('拆合涉及承接画面的片段前，请先将相应来源改为未指定')}</span>}
+      <Button disabled={busy || !!notes?.bridge} onClick={split}>{t('拆分本段')}</Button>
       {next && <>
-        <Button disabled={busy} onClick={() => replace(2, combine(row, next, rows.length === 2))}>{t('合并下一段')}</Button>
+        <Button disabled={busy || !!notes?.bridge || !!next.segment?.bridge} onClick={() => replace(2, combine(row, next, rows.length === 2))}>{t('合并下一段')}</Button>
         {t('合并沿用前段生成配置，请核对时长与次数')}
       </>}
     </Space>

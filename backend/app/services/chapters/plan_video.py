@@ -1,6 +1,8 @@
 """方案内直配视频位置，不创建运行资源。"""
 from fastapi import HTTPException
 
+from app.models.studio import Chapter
+from app.services.studio.plan_references import require_plan_image
 from app.services.generation_canvas.capabilities import (
     canvas_video_ratios, video_mode_reference_issues, video_planning_seconds,
 )
@@ -45,7 +47,12 @@ def _check_handoffs(positions):
         return
     if not all(row.segment for row in positions):
         raise HTTPException(422, "请逐段核对声画安排")
+    if positions[-1].segment.bridge:
+        raise HTTPException(422, "末段没有后续接点")
     for left, right in zip(positions, positions[1:]):
+        bridge = left.segment.bridge
+        if bridge and bridge.kind == "last_frame" and bridge.position_id != left.position.position_id:
+            raise HTTPException(422, "动态末帧须指定接点前段的输出")
         if not left.position.end.strip() or left.position.end != right.position.start:
             raise HTTPException(422, f"{left.end_seconds} 秒的动作接点为空或前后状态不一致")
 
@@ -100,6 +107,13 @@ async def validate_video(db, plan, positions, source_ids=None):
     if len({row.position.position_id for row in positions}) != len(positions):
         raise HTTPException(422, "同镜制作位置不能重复")
     _check_handoffs(positions)
+    for row in positions:
+        bridge = row.segment and row.segment.bridge
+        if bridge and bridge.kind == "alternative":
+            if not any(item["shot_id"] == key and item.get("file_id") == bridge.file_id
+                       for item in saved.get("_still_positions", [])):
+                raise HTTPException(409, "请核对本镜替代图片来源")
+            await require_plan_image(db, await db.get(Chapter, plan.chapter_id), bridge.file_id)
     start, end = 0, shot["duration"]
     alternatives = saved.get("_alternatives", [])
     if source_ids:
@@ -189,6 +203,8 @@ async def handoff_ranges(db, plan, positions, cut_ids=None):
         if offset < 0 or ids[offset:offset + len(cut_ids)] != cut_ids:
             raise HTTPException(422, "请按顺序选择连续的可调整接点，保留末段终点")
         rows = rows[offset:offset + len(cut_ids) + 1]
+    if any(row.segment.bridge for row in rows):
+        raise HTTPException(409, "请先核对并解除所选范围内的承接画面，再调整接点")
     configs = [row.model_dump(exclude={"position", "segment", "start_seconds", "end_seconds", "seconds"})
                for row in rows]
     ranges = []
