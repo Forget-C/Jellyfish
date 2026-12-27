@@ -18,7 +18,7 @@ from .source_reviews import planned_requests, review_key
 
 def storyboard_entry(task):
     """章节候选与工作台分镜共用控制，交付沿用各自授权。"""
-    if task.kind == 'directing_storyboard' and task.target_type == 'directing_sequence':
+    if task.kind in ('directing_storyboard', 'directing_storyboard_check') and task.target_type == 'directing_sequence':
         return 'storyboard_request' in task.input_snapshot
     return (task.kind == 'directing_storyboard' and task.target_type == 'storyboard_draft'
             and task.input_snapshot.get('storyboard_request', {}).get('interactive', False))
@@ -107,7 +107,9 @@ def _basis(task):
         facts.extend([task.kind, task.target_type, snapshot.get("storyboard_limits"), snapshot.get("chapter_id"),
                       snapshot.get("canvas_id"), snapshot.get("interactive_initial_revision"), snapshot.get("run_args"),
                       snapshot.get("storyboard_request"), snapshot.get("review_basis")])
-        if not snapshot["storyboard_request"].get("interactive"):
+        if task.kind == "directing_storyboard_check":
+            facts.extend([snapshot.get("review_retry_from"), snapshot.get("review_targeted_repair")])
+        elif not snapshot["storyboard_request"].get("interactive"):
             facts.extend([snapshot["baseline"]["revision"], snapshot.get("reextract_canvas_id")])
     if storyboard_entry(task) and task.target_type == "storyboard_draft":
         facts.extend([snapshot["scene_id"], snapshot["scene_context"]])
@@ -166,7 +168,10 @@ def preparation_admission(task, principal, budget):
                                   operation="chat").features
     interactive = storyboard and snapshot["storyboard_request"].get("interactive", False)
     if storyboard:
-        revision = snapshot["interactive_initial_revision"] if interactive else snapshot["baseline"]["revision"]
+        if task.kind == "directing_storyboard_check":
+            revision = snapshot["agent_input"]["revision"]
+        else:
+            revision = snapshot["interactive_initial_revision"] if interactive else snapshot["baseline"]["revision"]
         target = f"{task.target_id}:{snapshot['canvas_id']}:{revision}"
         scope = frozenset({target + ":" + snapshot["scene_id"] if task.target_type == "storyboard_draft" else target})
     elif task.target_type == "storyboard_clues":
