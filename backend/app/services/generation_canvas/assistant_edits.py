@@ -74,6 +74,15 @@ def _expand_model_creation(operation):
     return creation, duration
 
 
+def whole_prompt_key(change):
+    """Only independent plain-text drafts can compete for the same prompt."""
+    target = change.target
+    if (isinstance(target, ModelPromptSegmentEdit) and target.basis_ids is not None
+            and not (target.match_text or target.text_source_id or target.requirement_id or target.exclude)):
+        return change.card_id, target.segment_id
+    return None
+
+
 class CanvasAssistantEditDraft:
     """Build one in-memory preview from the chosen saved cards."""
 
@@ -233,7 +242,8 @@ class CanvasAssistantEditDraft:
         allowed = f" 当前模型允许{'、'.join(constraints)}。" if constraints else ''
         return f'{message} 收到 {value}。{allowed}'
 
-    def preview_batch(self, groups: list, *, blocked: list[CanvasAssistantProposalIssue] | None = None) -> CanvasAssistantProposal | None:
+    def preview_batch(self, groups: list, *, alternatives: bool = False,
+                      blocked: list[CanvasAssistantProposalIssue] | None = None) -> CanvasAssistantProposal | None:
         """Preview independent groups atomically and report failures against original positions."""
         if self.proposal:
             raise ToolException('A preview has already been prepared for this turn')
@@ -299,6 +309,7 @@ class CanvasAssistantEditDraft:
                         components[member] = merged
         preview = []
         targets: set[tuple[str, str]] = set()
+        drafts = set()
         for first, members in components.items():
             if first != min(members):
                 continue
@@ -320,6 +331,7 @@ class CanvasAssistantEditDraft:
             local.visible_document = self.visible_document.model_copy(deep=True)
             references: dict[str, str] = {}
             edits = []
+            candidate = None
             group_targets = set()
             title = ' / '.join(parsed[member].title for member in sorted(members))
             try:
@@ -330,7 +342,8 @@ class CanvasAssistantEditDraft:
                     key = change.card_id, change.target.model_dump_json(exclude={'connection_id'})
                     if self._repair_identity(change) in self.repair_exclusions:
                         raise ToolException('此操作已在原提案通过预演，修正请求只处理未完成项。')
-                    if key in targets or key in group_targets:
+                    candidate = whole_prompt_key(change) if alternatives and len(operations) == 1 else None
+                    if key in group_targets or (key in targets and (not candidate or candidate not in drafts)):
                         raise ToolException('Each proposed change must appear once')
                     group_targets.add(key)
                     edits.append(change)
@@ -355,6 +368,11 @@ class CanvasAssistantEditDraft:
                 self.reused_cards.update(local.reused_cards)
                 if not edits:
                     continue
+                if candidate:
+                    prompt = getattr(self.saved_cards.get(candidate[0]), 'prompt', None)
+                    parts = prompt.segments if prompt else []
+                    if not parts or (len(parts) == 1 and parts[0].kind == 'text' and parts[0].id == candidate[1]):
+                        drafts.add(candidate)
                 targets.update(group_targets)
                 if local.reused_cards:
                     title = f'沿用 {len(local.reused_cards)} 张已有卡 · {title}'

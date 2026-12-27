@@ -260,7 +260,8 @@ class CanvasPlanningTools:
                 draft.default_video_model_id = default.id
                 draft.video_inputs[1][default.id] = default.capability
             exhausted = attempts.exhausted_issues(blocked)
-            proposed = draft.preview_batch(groups, blocked=exhausted) if 0 not in blocked else None
+            proposed = (draft.preview_batch(groups, alternatives=not self.draft, blocked=exhausted)
+                        if 0 not in blocked else None)
             issues = exhausted if 0 in blocked else draft.proposal_issues
             if _changed_cards(draft.visible_document, current.document, draft.reused_cards):
                 issues.append(CanvasAssistantProposalIssue(message='沿用的卡片已变化，请重新读取后核对'))

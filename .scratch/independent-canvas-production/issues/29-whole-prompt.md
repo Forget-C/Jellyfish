@@ -24,3 +24,13 @@ S10a 部分联验。复用 22、28 的正文单入口、真实浏览器、公开
 复跑采用 28 的隔离 MySQL 8.0.39 空库、临时文件和指定 CANVAS_BROWSER_DATABASE_URL、CANVAS_TEST_PYTHON 环境，依次从根目录运行 node front/tests/shotPrompt.browser.mjs 和 node front/tests/shotPrompt.browser.mjs --edit（19328 / 18328）。原样采用合成画布 f3898756d65c58b1add389a0a8d5bb17，编辑稿合成画布 c52ea96e2ffd59d29a3627e42994fa3b。从“手写雨夜”比较“雨夜的街道”，编辑为“雨夜的街道，灯光亮起”再采用。公开回读、撤销恢复手写、重做、刷新和 reader 390×844 重开均通过，另一张未选卡未改，三次受控文本调用均发生在比较前，验收和媒体调用为零。front 下 tsc --noEmit 通过，目标 ESLint 仅测试日志警告。
 
 未签收全部 D-06。空稿自动填入、互斥多候选、已有规则稿、复合引用及多卡候选批选、编辑等待期间并发与迟到、执行实收去除旧要求仍未联验。未验证真实语义和费用。
+
+## 同卡互斥和多卡审批补验
+
+沿用 27、29、33 的公开浏览器、助手、受控实收及 API 边界。仅观察最终稿会遗漏同卡先后多次写入和未选卡越权。实施前同目标两组被 Each proposed change must appear once 过滤成一份。f1172aaee 仅为已保存画布的独立整稿预演放开重复目标，旧客户端同时同意两组或绕开逐组选择将得到 422，无新增字段、端点或迁移。2dc5d337e 沿用单入口和逐卡审批，同卡单选后其他候选一并拒绝。
+
+沿用上文隔离环境运行 node front/tests/shotPrompt.browser.mjs --alternatives。a98552fffd9f52d7811801b3b6284524 两份全文先选第二份，直接只批一份、自动全批、同时同意两份均返回 422，修订不变。正式采用后撤销、重做、另一获准会话重读通过。改用 --multi，da7a1814f5b85a15bb01f952bdf8ab43 由画布助手明确请求三卡四稿，最后一张决定前修订保持 1，前两卡采用指定稿，第三卡拒绝，刷新后公开重读通过。各三次受控文本调用，验收和媒体零调用。
+
+backend 下 python -m pytest -q tests/test_canvas_assistant_edit_api.py tests/test_canvas_assistant_versioned_api.py -k 'not mysql' 临时 SQLite 50 通过，2 未选，MySQL 另由浏览器路径验证。前端 tsc --noEmit 通过，目标 ESLint 无错误，仅测试日志警告。未覆盖跨轮互斥、复合引用、同卡多稿编辑后采用，未验证 33 智能批次重试、真实模型语义和费用。
+
+--late 首次因 18328 已占用而失败，临时副本仅调整端口为 19729 / 18729 后，10e00f61aea15585a954692165f77bab 手写稿未被迟到结果覆盖，重开仍不可批准，旧审批提交返回 409。临时副本已移除。

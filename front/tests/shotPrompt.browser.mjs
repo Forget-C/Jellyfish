@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
+const multi = process.argv.includes('--multi')
+const alternatives = multi || process.argv.includes('--alternatives')
 const stalled = process.argv.includes('--stalled')
 const once = process.argv.includes('--once')
 const reference = process.argv.includes('--reference')
@@ -50,6 +52,20 @@ const assistant = await startAssistant(async (messages, turn) => {
   const args = tools.length ? { groups: [{ title: '雨夜改稿', changes: [{
     kind: 'edit_field', change: { card_id: 'draft', target: { kind: 'model_prompt_segment', segment_id: 'body', basis_ids: [] }, text: '雨夜的街道' },
   }] }] } : {}
+  if (alternatives && tools.length) {
+    const second = structuredClone(args.groups[0])
+    second.title = '街灯改稿'
+    second.changes[0].change.text = '街灯下的雨夜'
+    args.groups.push(second)
+    if (multi) {
+      for (const [card_id, text] of [['next', '门铃雨声'], ['clip', '雨夜回家']]) {
+        const group = structuredClone(second)
+        group.title = text
+        Object.assign(group.changes[0].change, { card_id, text })
+        args.groups.push(group)
+      }
+    }
+  }
   return { role: 'assistant', tool_calls: [{ id: name, type: 'function', index: 0, function: { name, arguments: JSON.stringify(args) } }] }
 })
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
@@ -80,12 +96,38 @@ async function exercise() {
     draft.prompt.segments.push({ id: 'sound', kind: 'reference', binding_id: 'foley' })
     draft.input_bindings = [{ id: 'foley', input_port: 'text', source: { canvas_id: id, card_id: 'noise', port_id: 'text', position: 0 } }]
   }
-  if (review) {
+  if (review || multi) {
     shot.alternatives[0].production_positions.push({ purpose: 'segment', position_id: 'p3', intent: '追到街边' })
     shot.productions.push({ model_card_id: 'next', role: 'segment', position_id: 'p3' })
   }
-  await send(path, { request_id: crypto.randomUUID(), expected_revision: 0, document: { ...document, cards: [...document.cards, shot, clip, draft, ...(review ? [next] : [])] } }, 'PUT')
+  await send(path, { request_id: crypto.randomUUID(), expected_revision: 0, document: { ...document, cards: [...document.cards, shot, clip, draft, ...(review || multi ? [next] : [])] } }, 'PUT')
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  if (multi) {
+    await page.getByRole('button', { name: '打开画布助手', exact: true }).click()
+    const assistantPanel = page.getByRole('complementary', { name: '画布助手' })
+    await assistantPanel.getByRole('textbox', { name: '给画布助手发消息' }).fill('给整张画布的三张视频卡分别改写雨夜提示词，手写雨夜提供两份候选')
+    await assistantPanel.getByRole('button', { name: '发送消息' }).click()
+    await assistantPanel.getByRole('radio', { name: '街灯改稿' }).check({ timeout: 15000 })
+    const choose = name => assistantPanel.getByRole('button', { name, exact: true }).click()
+    await choose('同意')
+    const compare = assistantPanel.getByRole('region', { name: '正文差异' })
+    await compare.filter({ hasText: '门铃雨声' }).waitFor()
+    await choose('同意')
+    await compare.filter({ hasText: '雨夜回家' }).waitFor()
+    assert.equal((await send(path)).revision, 1)
+    await choose('拒绝')
+    await assistantPanel.getByRole('status', { name: '画布执行结果' }).last().waitFor()
+    const result = await send(path)
+    const texts = cards => ['draft', 'next', 'clip'].map(key => cards.find(card => card.id === key).prompt.segments[0].text)
+    assert.deepEqual(texts(result.document.cards), ['街灯下的雨夜', '门铃雨声', '未选卡私有正文'])
+    await page.reload()
+    assert.deepEqual(texts((await send(path)).document.cards), texts(result.document.cards))
+    assert.equal(requests.length, 3)
+    const receipts = await send(controls)
+    assert.deepEqual([receipts.check_calls, receipts.media_calls], [[], []])
+    console.log('Multi prompt passed', id)
+    return
+  }
   await page.locator('article[data-card-id="draft"]').click()
   const button = name => page.getByRole('button', { name, exact: true })
   await button('提示词操作').click()
@@ -214,17 +256,35 @@ async function exercise() {
     assert.ok(received.includes(value), value)
   assert.doesNotMatch(received, /原版敲一次|月下雨停|未选卡私有正文/)
   const comparison = panel.getByRole('region', { name: '正文差异' })
-  await comparison.waitFor({ timeout: 5000 })
-  assert.match(await comparison.textContent(), /手写雨夜/)
-  assert.match(await comparison.textContent(), /雨夜的街道/)
-  await comparison.getByRole('button', { name: '下一处' }).click()
+  if (alternatives) {
+    assert.equal(await comparison.count(), 2, await panel.innerText())
+    assert.ok(await approve.isDisabled())
+    const session = studio + '/chat/sessions/canvas/' + id
+    const turn = (await send(session + '/snapshot')).history.turns.find(item => item.proposal)
+    const ids = turn.proposal.groups.map(group => group.id)
+    const revision = (await send(path)).revision
+    for (const extra of [{ group_ids: ids.slice(0, 1) }, { group_ids: ids, approval_mode: 'automatic' },
+      { group_ids: ids, confirmation_text: '全部采用', confirmation_choices: ids.map(group_id => ({ group_id, action: 'approve' })) }]) {
+      const rejected = await page.request.post(session + '/proposals/' + turn.request_id + query, {
+        data: { action: 'approve', expected_revision: revision, decision_id: crypto.randomUUID(), ...extra },
+      })
+      assert.equal(rejected.status(), 422, await rejected.text())
+      assert.match(await rejected.text(), /候选只能选择一份/)
+    }
+    assert.equal((await send(path)).revision, revision)
+    await panel.getByRole('radio', { name: '街灯改稿' }).check()
+  }
+  await comparison.first().waitFor({ timeout: 5000 })
+  assert.match(await comparison.first().textContent(), /手写雨夜/)
+  assert.match(await comparison.first().textContent(), /雨夜的街道/)
+  await comparison.first().getByRole('button', { name: '下一处' }).click()
   const revoke = process.argv.includes('--revoke')
   const manual = revoke || process.argv.includes('--edit')
-  const accepted = manual ? '雨夜的街道，灯光亮起' : '雨夜的街道'
+  const accepted = alternatives ? '街灯下的雨夜' : manual ? '雨夜的街道，灯光亮起' : '雨夜的街道'
   if (manual) {
     await button('编辑候选').click({ timeout: 5000 })
     await panel.getByRole('textbox', { name: '编辑候选正文' }).fill(accepted)
-    assert.ok((await comparison.textContent()).includes(accepted))
+    assert.ok((await comparison.first().textContent()).includes(accepted))
     assert.equal(await editor.textContent(), '手写雨夜')
     // Switch identity only when the second write reaches the public save boundary.
     const target = '**/generation-canvases/' + id + '?*'

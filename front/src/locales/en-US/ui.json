@@ -235,6 +235,7 @@
   "无法确认当前稿已完整检查，请重新检查": "The current draft may not have been checked in full. Run the check again.",
   "放弃修改并清除暂存": "Discard changes and clear local drafts",
   "仅生成候选，稍后核对": "Generate proposals for later review only",
+  "请选择一份正文，采用时将拒绝其余候选。": "Select one prompt. Applying it rejects the other candidates.",
   "正文差异": "Prompt differences",
   "当前正文": "Current prompt",
   "候选正文": "Proposed prompt",
