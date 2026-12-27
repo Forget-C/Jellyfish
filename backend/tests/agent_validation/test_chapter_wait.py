@@ -10,7 +10,7 @@ from .shooting_baseline import stream_provider
 from .test_shooting_batch import data
 
 
-@pytest.mark.parametrize('case', ['exhausted', 'all_waiting', 'proposal', 'cancel', 'withdraw'])
+@pytest.mark.parametrize('case', ['exhausted', 'all_waiting', 'proposal', 'cancel', 'withdraw', 'edit'])
 def test_waiting_storyboard(case):
     assert not (BACKEND / '.env').exists()
     raw = '起身。挥手。'
@@ -45,15 +45,21 @@ def test_waiting_storyboard(case):
         def submit(body):
             return data(client.post(path + '/generate', params=query, json=body))
 
-        if case == 'all_waiting':
+        if case in ('all_waiting', 'edit'):
             command['scene_ids'] = ['b']
             waiting = submit(command)
             assert not waiting['runs'] and waiting['waiting_scene_ids'] == ['b']
             assert read()['waiting_scene_ids'] == ['b'] and not receipts
-            accepted = submit(dict(revision=waiting['revision'], request_id=str(uuid4()), scene_ids=['a']))
+            if case == 'edit':
+                edit = dict(revision=waiting['revision'], scene_id='b', scope='note', note='低机位',
+                            expected_impact={'b': None})
+                changed = data(client.put(path + '/context', params=query, json=edit))
+                assert not changed['waiting_scene_ids']
+                assert read()['contexts']['b']['note'] == '低机位' and not receipts
+            accepted = submit(dict(revision=read()['revision'], request_id=str(uuid4()), scene_ids=['a']))
         else:
             accepted = submit(command)
-        assert accepted['waiting_scene_ids'] == ['b']
+        assert accepted['waiting_scene_ids'] == ([] if case == 'edit' else ['b'])
         assert [run['scene_id'] for run in accepted['runs']] == ['a']
         if case in ('withdraw', 'cancel'):
             stopped = data(client.post(path + '/stop', params=query, json=dict(
@@ -81,6 +87,9 @@ def test_waiting_storyboard(case):
         assert result['runs'][0]['review_status'] == 'passed'
         assert len(receipts) == 2
         assert [run['scene_id'] for run in result['runs']] == ['a']
+        if case == 'edit':
+            assert not result['waiting_scene_ids'] and not read()['waiting_scene_ids']
+            return
         if case == 'proposal':
             assert result['waiting_scene_ids'] == ['b']
             old_confirmation = dict(
