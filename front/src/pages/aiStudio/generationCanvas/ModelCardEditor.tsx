@@ -520,7 +520,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       <WorkbenchModal title={uiText("完整执行提示词")} open={previewOpen} onCancel={() => setPreviewOpen(false)} footer={null}>
         <CanvasTextPreview text={preview?.text ?? uiText("保存并读取后查看完整提示词")} label={uiText("完整执行提示词")} />
         {preview && <>
-          <p>{modelName || card.model_id} · {uiText('参数')} {Object.entries(card.config ?? {}).filter(([, value]) => value != null)
+          <p>{modelName || card.model_id} · {uiText('参数')} {Object.entries(card.config ?? {}).filter(([, value]) => value !== null && value !== undefined)
             .map(([key, value]) => `${key} = ${value}`).join(' · ') || uiText('默认')}</p>
           {card.prompt?.segments?.map((segment, index) => {
             if (segment.kind !== 'instruction' || segment.command !== '画布共同要求') return null
