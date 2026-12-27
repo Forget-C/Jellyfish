@@ -962,7 +962,8 @@ async def test_running_turn_refuses_new_messages_queue_and_steering(canvas_clien
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('native_tools', [True, False])
-async def test_registered_specialists_keep_independent_work_when_review_fails(canvas_client, monkeypatch, native_tools):
+@pytest.mark.parametrize('first', ['设计结尾', '规划独立的节拍'])
+async def test_registered_specialists_keep_independent_work_when_review_fails(canvas_client, monkeypatch, native_tools, first):
     from app.models.llm import Model
 
     async with canvas_client.canvas_sessions.begin() as db:
@@ -975,7 +976,13 @@ async def test_registered_specialists_keep_independent_work_when_review_fails(ca
     url = f"/canvases/{canvas['id']}"
     original = httpx.AsyncClient.send
     consulted = []
+    finished = []
+    both_started = asyncio.Event()
+    requests = []
+    snapshots = []
+    answers = {'规划独立的节拍': '可保留一个独立反应镜头', '设计结尾': '以远景收尾'}
     tasks = [
+        {'id': 'ending', 'role': 'storyboard-design', 'task': '设计结尾'},
         {'id': 'footage', 'role': 'footage-continuity-review', 'task': '审看素材'},
         {'id': 'independent', 'role': 'storyboard-design', 'task': '规划独立的节拍'},
         {'id': 'dependent', 'role': 'storyboard-design', 'task': '使用审看片段调整镜头', 'depends_on': ['footage']},
@@ -985,6 +992,7 @@ async def test_registered_specialists_keep_independent_work_when_review_fails(ca
         if request.url.host != 'example.test':
             return await original(client, request, **kwargs)
         body = json.loads(request.content)
+        requests.append(body)
         system = next(item['content'] for item in body['messages'] if item['role'] == 'system')
         observed = {item['tool_call_id'] for item in body['messages'] if item['role'] == 'tool'}
         answer = {'role': 'assistant', 'content': '汇总已交付的专项结果'}
@@ -992,7 +1000,20 @@ async def test_registered_specialists_keep_independent_work_when_review_fails(ca
             assert not body.get('tools')
             task = json.loads(body['messages'][-1]['content'])['任务']
             consulted.append(task)
-            answer['content'] = '可保留一个独立反应镜头' if task.startswith('规划') else ''
+            if len(consulted) == 2:
+                both_started.set()
+            await asyncio.wait_for(both_started.wait(), 3)
+            if task != first:
+                async with asyncio.timeout(3):
+                    while True:
+                        history = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']
+                        progress = history['pending_progress']
+                        if any(item['task'] == first for item in progress['subtasks']):
+                            snapshots.append(progress)
+                            break
+                        await asyncio.sleep(.02)
+            finished.append(task)
+            answer['content'] = answers[task]
         elif not native_tools:
             if '请复核并综合' in body['messages'][-1]['content']:
                 facts = body['messages'][-1]['content']
@@ -1022,11 +1043,20 @@ async def test_registered_specialists_keep_independent_work_when_review_fails(ca
     result = sent.detail
     assert result['proposal'] is None
     assert {entry['id']: entry['status'] for entry in result['subtasks']} == {
-        'footage': 'failed', 'independent': 'completed', 'dependent': 'blocked',
+        'ending': 'completed', 'footage': 'failed', 'independent': 'completed', 'dependent': 'blocked',
     }
     if not native_tools:
         assert result['reply'].startswith('主助手复核')
-    assert consulted == ['规划独立的节拍']
+    assert len(requests) == (5 if native_tools else 4)
+    partial, = snapshots
+    assert partial['active_tasks'] == {item['id']: item['task'] for item in tasks if item['task'] == finished[1]}
+    budget = partial['execution_budget']
+    assert budget['running'] and budget['used_seconds'] + budget['remaining_seconds'] == budget['limit_seconds'] == 300
+    assert sorted(consulted) == sorted(answers)
+    assert finished == [first, *[task for task in answers if task != first]]
+    by_id = {entry['id']: entry['result'] for entry in result['subtasks']}
+    assert by_id['ending'] == '以远景收尾'
+    assert by_id['independent'] == '可保留一个独立反应镜头'
     specialist_skills = {skill['id'] for task in result['subtasks'] for skill in task['skills']}
     assert specialist_skills == {'script-planning', 'shot-staging'}
     assert specialist_skills <= {load['id'] for load in result['skill_loads']
