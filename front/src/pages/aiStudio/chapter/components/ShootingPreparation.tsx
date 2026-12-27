@@ -1,4 +1,5 @@
 import { BatchWriting } from './BatchWriting'
+import { PromptBatch } from './PromptComparison'
 import { WritingContext } from './PromptWriting'
 import { ShotStructure } from './ShotStructure'
 import { boardReady } from './planBoards'
@@ -110,7 +111,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   const t = useUiText()
   const writingAdmission = useToolAdmission()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, changeShot, applyDesign, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
+  const { latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, savePrompt, changeShot, applyDesign, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const { state } = useLocation()
@@ -246,6 +247,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       restored={direction.restored} recoverable={!!plan && !direction.failed}
       remember={input => { setDirectionInput(input); direction.persist(input) }}
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
+    <PromptBatch save={savePrompt} disabled={busy || reviewing || changed || !ownership.writable}>
     {ready && script && <ShootingTeam choose={changeShot} adoptDraft={(id, structure) => changeShot(structure ? { adopt_structure: id } : { adopt_draft: id })} editing={risk || editingDirection || !!directionInput} projectId={chapter.project_id} latestTask={latestTask} locate={setFocus} directionTask={draftTask ?? directionTask} waits={waits} scenes={script.scenes} work={work} draftKey={key && key + 'team-request'} plan={plan} order={shootingOrder} start={startDirection}
       busy={busy || reviewing || changed || !ownership.writable} adopt={adopt} />}
     {ready && script && <ShootingArt draftKey={key && key + 'art-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
@@ -275,6 +277,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
     {ready && plan && <PlanShots projectId={chapter.project_id} plan={plan} save={changeShot} apply={applyDesign} locate={setFocus} navigatingDisabled={risk || editingDirection} reportRisk={setShotRisk}
       busy={busy || reviewing || changed || !ownership.writable} />}
     </WritingContext.Provider>
+    </PromptBatch>
     {ready && plan && <ShootingObjectCheck locate={setFocus} plan={plan} start={startDirection} save={reviewObjects}
       busy={busy || reviewing || changed || !ownership.writable} />}
     {ready && script && <ShootingObjects projectId={chapter.project_id} draftKey={key && key + 'objects'} reportRisk={setObjectRisk}

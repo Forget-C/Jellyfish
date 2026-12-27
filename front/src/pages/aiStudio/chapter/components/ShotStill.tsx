@@ -90,7 +90,7 @@ function StillPrompt({ shot, plan, row, busy, save }: {
     <PromptPreview row={row} designs={plan.shot_designs?.[shot_id] ?? []} text={text} setEdit={setEdit}
       busy={busy} draft={'text' in result ? result.text : undefined} label="图片提示词正文" />
     {images.picker}
-    <PromptActions revision={plan.revision} saved={saved} draft={'text' in result ? result.text : undefined}
+    <PromptActions plan={plan} edit={setEdit} saved={saved} draft={'text' in result ? result.text : undefined}
       prompt={{ shot_id, approach_id, position_id, purpose, text, references: images.references }}
       editing={edit !== undefined} busy={busy} images={images} save={save} reset={() => setEdit(undefined)} />
     {saved && <details>

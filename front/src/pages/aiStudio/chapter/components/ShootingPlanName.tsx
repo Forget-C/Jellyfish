@@ -93,13 +93,13 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
   }, [outdated, plan, changed, name, shootingOrder, requirements, persist, ownership.paused, writable])
   const save = async ({ application, video, shot, check, addition, direction, taskId, excludeStoryChange, arrangement, design, look, decision, review }: {
     application?: ApplyDesign; video?: PlanVideoSelection; shot?: ShotChange; check?: ObjectReview; look?: SharedLook; decision?: ObjectDecision; design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; excludeStoryChange?: boolean; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
-  } = {}) => {
+  } = {}, revision = plan?.revision ?? 0) => {
     if (!writable || busy || !name.trim() || (reviewing && (application || shot || check || addition || direction || arrangement || design || look || decision))) return false
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
     const videoSelection = plan ? video : initialVideo
-    const requestBody = { video_selection: videoSelection, edit_token: editToken, name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
+    const requestBody = { video_selection: videoSelection, edit_token: editToken, name: name.trim(), revision, basis_version: version, shooting_order: shootingOrder,
       // 旧方案可能没有要求。单独选模、核对对象或保存镜头不能顺带采用项目预填值。
       requirements: application || shot || video || check ? plan?.requirements : review?.value ?? requirements, expected_project_requirements: review?.latest, ...shot, apply_design: application, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, arrangement }
     try {
@@ -122,8 +122,9 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
       }
       if (shot?.write_prompt) {
         const target = shot.write_prompt
-        if (!data.position_prompts?.some(row => row.shot_id === target.shot_id && row.approach_id === target.approach_id &&
-          row.position_id === target.position_id && row.purpose === target.purpose && row.text === target.text))
+        if (data.revision !== revision + 1 || !data.position_prompts?.some(row => row.shot_id === target.shot_id && row.approach_id === target.approach_id &&
+          row.position_id === target.position_id && row.purpose === target.purpose && row.text === target.text &&
+          decisionText(row.references ?? []) === decisionText(target.references ?? [])))
           throw new Error(t('保存失败'))
       } else if (shot?.plan_still) {
         const target = shot.plan_still
@@ -273,6 +274,8 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
   })
   return {
     applyDesign: (application: ApplyDesign) => save({ application }),
+    savePrompt: (write_prompt: NonNullable<ShotChange['write_prompt']>, offset: number) =>
+      save({ shot: { write_prompt } }, (plan?.revision ?? 0) + offset),
     changeShot: (shot: ShotChange) => save({ shot }),
     reviewObjects: (check: ObjectReview) => save({ check }),
     decide: (decision: ObjectDecision) => save({ decision }),

@@ -47,7 +47,7 @@ export function VideoPrompt({ row, previous, shot, plan, busy, save, model }: {
       <fieldset disabled={busy || !!problem} style={{ border: 0, padding: 0, minWidth: 0 }}>{images.picker}</fieldset>
       {edit !== undefined && <p>{t('直接编辑可能偏离设计。若要改变拍法，请先调整设计。')}
         <a href={'#plan-shot-' + shot_id}>{t('返回本镜设计')}</a></p>}
-      <PromptActions revision={plan.revision} saved={saved} draft={draft.text} blocked={!!problem}
+      <PromptActions plan={plan} edit={setEdit} saved={saved} draft={draft.text} blocked={!!problem}
         prompt={{ shot_id, approach_id, position_id, purpose, text, references: images.references }}
         editing={edit !== undefined} busy={busy} images={images} save={save} reset={() => setEdit(undefined)} />
       {saved && <details><summary>{t('视频编写依据')}</summary>
