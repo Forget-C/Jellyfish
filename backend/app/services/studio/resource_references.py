@@ -34,7 +34,7 @@ async def validate_resource_references(db, kind, project_id, references, *, savi
                 raise HTTPException(400, "参考来源对象不存在")
             canonical_sources[source_kind, source_id] = source.id
     for index, reference in sorted(enumerate(references, 1), key=lambda item: item[1]["file_id"]):
-        position = f"第 {index} 张参考图" if for_look else ""
+        position = f"第 {index} 张参考图" if for_look or person else ""
         if reference["role"] not in allowed_roles[kind]:
             raise HTTPException(400, position + "的用途不适用于定妆照" if for_look else "参考用途不适用于当前对象类别")
         try:
@@ -94,7 +94,7 @@ async def validate_resource_references(db, kind, project_id, references, *, savi
             query = query.where(spec.image_model.view_angle == reference["view_angle"])
         image = await db.scalar(query.limit(1))
         if image is None:
-            raise HTTPException(400, position + "已变化，请重新选择" if for_look else missing_image)
+            raise HTTPException(400, position + "已变化，请重新选择" if position else missing_image)
     # 只有定妆照制作可组合不同演员的临时外貌参考，档案和套别保存仍限制单主体。
     if len(costumes) > 1 or (len(subjects) > 1 and not (for_look and kind == "character")):
         raise HTTPException(400, "最多选择一个参考主体和一项参考服装")
