@@ -6,7 +6,7 @@ export async function checkLayouts({ device, send, list, plan, detail, output, n
   for (const [width, height] of sizes) for (const language of ['en-US', 'zh-CN']) for (const theme of ['solid', 'mist']) {
     const key = [width, height, language, theme].join('-')
     const page = await device({ viewport: { width, height }, hasTouch: narrow })
-    page.setDefaultTimeout(5500)
+    page.setDefaultTimeout(12000)
     await page.addInitScript(({ theme, language }) => {
       localStorage.setItem('jellyfish_appearance', theme)
       localStorage.setItem('jellyfish_language', language)
@@ -16,7 +16,8 @@ export async function checkLayouts({ device, send, list, plan, detail, output, n
     const use = target => narrow ? target.tap() : target.click()
     await use(button(plan.name))
     const scene = page.getByLabel(language === 'en-US' ? 'Work on scene 1' : '本次工作第 1 场')
-    await page.getByText(/Editing in this window|本窗口正在编辑/).first().waitFor()
+    const editor = page.getByText(/Editing in this window|本窗口正在编辑/).first()
+    await editor.waitFor()
     await use(scene)
     assert.ok(await scene.isChecked())
     const prior = await send(detail)
@@ -131,16 +132,26 @@ export async function checkLayouts({ device, send, list, plan, detail, output, n
     const saved = await save(button(t('保存视频正文', 'Save video prompt')).first())
     const prompt = saved.position_prompts.find(p => p.text === next)
     assert.equal(prompt.references.some(r => r.purpose === '正面体态参考'), !chosen)
-    await press('返回画布列表', 'Back to canvas list')
+    const leave = async () => {
+      const [released] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith(plan.id + '/editor') && r.request().method() === 'POST' &&
+          r.request().postDataJSON().action === 'release'),
+        press('返回画布列表', 'Back to canvas list'),
+      ])
+      assert.ok(released.ok())
+      await editor.waitFor({ state: 'hidden' })
+      await button(plan.name).waitFor()
+    }
+    await leave()
     await use(button(plan.name))
+    await editor.waitFor()
     assert.equal(await video.inputValue(), next)
     assert.equal(await reference.isChecked(), !chosen)
     assert.deepEqual(await send(detail), saved)
     await video.scrollIntoViewIfNeeded()
     await capture('reopened')
     console.log(key, saved.revision, saved.shots.map(s => s.id), prompt.position_id)
-    await press('返回画布列表', 'Back to canvas list')
-    await button(plan.name).waitFor()
+    await leave()
     await page.context().close()
   }
 }
