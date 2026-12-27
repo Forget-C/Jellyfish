@@ -173,11 +173,20 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
         for (const [index, item] of results.entries()) {
           if (item.status !== 'unknown' || s !== state.current) continue
           const { request_id, preview_token } = commands[index]
-          const { data } = await Canvases.canvasRunReceipt({ projectId, canvasId, requestBody: { request_id, preview_token } })
-          if (data && data.card_id === item.card_id) {
+          try {
+            const { data } = await Canvases.canvasRunReceipt({ projectId, canvasId, requestBody: { request_id, preview_token } })
+            if (!data || data.card_id !== item.card_id) continue
             results[index] = { ...item, status: 'accepted', receipt: data }
-            remember([...results])
+          } catch (reason) {
+            const issue = reason instanceof ApiError && reason.status === 409 ? reason.body?.data : undefined
+            if (!issue || issue.target?.rejected_card !== item.card_id) {
+              if (s === state.current) setError(describe(reason))
+              continue
+            }
+            const status = issue.code === 'PREVIEW_STALE' ? 'stale' : issue.code === 'RUN_SCOPE_BUSY' ? 'busy' : 'blocked'
+            results[index] = { ...item, status, message: issue.message }
           }
+          remember(results)
         }
       }
     } catch (reason) {

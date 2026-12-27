@@ -20,7 +20,7 @@ from app.schemas.generation_canvas import (
     CanvasRunProduction, CanvasRunRead, CanvasRunAccepted, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
 )
 from app.services.generation_canvas.execution_basis import CanvasBasis, digest
-from app.services.generation_canvas.errors import diagnostic
+from app.services.generation_canvas.errors import CanvasDomainError, diagnostic
 from app.services.generation_canvas.store import CanvasStore
 from app.services.generation_canvas.current_state import CanvasCurrentState
 from app.services.task_service import TaskService, utcnow
@@ -197,6 +197,12 @@ class CanvasRuntime:
         receipt = await self.db.get(CanvasRunReceipt, (canvas_id, request_id))
         if not receipt:
             return None
+        if 'rejection' in receipt.response:
+            if (receipt.request_id == request_id and receipt.request_hash == request_hash
+                    and receipt.response['initiator'] == request_initiator(self.db)):
+                raise CanvasDomainError(409, detail=receipt.response['rejection'])
+            raise diagnostic('IDEMPOTENCY_CONFLICT', '请求身份已用于其他执行',
+                             {'canvas_id': canvas_id}, status=409, blocks=['run'])
         task_ids = receipt.response['task_ids']
         tasks = (await self.db.scalars(select(Task).where(Task.id.in_(task_ids)))).all()
         if (receipt.request_id != request_id or not tasks or {task.id for task in tasks} != set(task_ids)

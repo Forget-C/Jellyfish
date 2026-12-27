@@ -230,6 +230,11 @@ try {
   assert.deepEqual(accepted.map(item => item.status), ['accepted', 'accepted'])
   await page.reload()
   await button('生成控制').click()
+  // 第一张查询断线时第二张仍应独立恢复。
+  await page.route('**/run-receipt?*', route => route.abort(), { times: 1 })
+  await button('核实运行请求').click({ timeout: 5000 })
+  await drawer.getByText('已受理', { exact: true }).first().waitFor({ timeout: 5000 })
+  await drawer.getByText('待核实', { exact: true }).waitFor({ timeout: 3000 })
   await button('核实运行请求').click({ timeout: 5000 })
   await drawer.getByText('已受理', { exact: true }).nth(1).waitFor({ timeout: 5000 })
   await drawer.getByText('未提交', { exact: true }).waitFor({ timeout: 3000 })
@@ -260,5 +265,66 @@ try {
       else assert.equal(bytes.subarray(1, 4).toString(), 'PNG')
     }
   }
+  assert.deepEqual(await send(endpoint('/run-selection'), items), accepted)
+  assert.equal((await send(endpoint('/runtime'))).runs.length, 3)
+  assert.equal(await drawer.getByRole('checkbox', { checked: true }).count(), 0)
+  await page.goto('about:blank')
+  const shared = await send(path)
+  const cards = ['left', 'right', 'changed']
+  for (const card of cards) {
+    shared.document.cards.push({ ...video, id: card, input_bindings: [frame], config: { seconds: 5, resolution: '720p', ratio: '16:9' } })
+    shared.document.edges.push({ id: card + '-edge', source_card: 'other', source_port: 'image',
+      target_card: card, target_port: 'first_frame' })
+    shared.document.input_order[card] = { first_frame: [card + '-edge'] }
+  }
+  const save = revision => send(path, { expected_revision: revision, request_id: crypto.randomUUID(), document: shared.document }, 'PUT')
+  await save(shared.revision)
+  const commands = []
+  for (const card_id of cards) {
+    const preview = await send(endpoint('/precheck'), { card_id })
+    assert.ok(preview.can_run, JSON.stringify(preview.diagnostics))
+    commands.push({ card_id, request_id: crypto.randomUUID(), preview_token: preview.preview_token })
+  }
+  shared.document.cards.at(-1).prompt = { segments: [{ kind: 'text', id: 'day', text: '阴天' }] }
+  await save(shared.revision + 1)
+  await send(controls, { media_hold: true })
+  await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  await button('生成控制').waitFor()
+  let partial
+  await page.route('**/run-selection?*', async route => {
+    partial = (await (await route.fetch()).json()).data
+    await route.abort()
+  }, { times: 1 })
+  const disconnected = await page.evaluate(async ({ url, commands }) => {
+    try {
+      await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(commands) })
+      return false
+    } catch { return true }
+  }, { url: new URL(endpoint('/run-selection')).pathname + query, commands })
+  assert.ok(disconnected)
+  await page.reload()
+  assert.deepEqual(partial.map(item => item.status), ['accepted', 'accepted', 'stale'])
+  const queryReceipt = ({ request_id, preview_token }) => page.request.post(endpoint('/run-receipt'), { data: { request_id, preview_token } })
+  const rejection = await queryReceipt(commands[2])
+  assert.equal(rejection.status(), 409)
+  assert.equal((await rejection.json()).data.target.rejected_card, 'changed')
+  for (const [index, command] of commands.slice(0, 2).entries()) {
+    assert.deepEqual((await (await queryReceipt(command)).json()).data, partial[index].receipt)
+  }
+  assert.deepEqual(await send(endpoint('/run-selection'), commands), partial)
+  const states = async () => (await send(endpoint('/runtime'))).runs.flatMap(run => run.nodes)
+    .filter(node => cards.includes(node.card_id)).map(node => node.status).sort()
+  for (let i = 0; i < 80 && (await send(controls)).media_calls.length < 4; i++) await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal((await send(controls)).media_calls.length, 4)
+  assert.deepEqual(await states(), ['queued', 'running'])
+  await send(controls, { media_hold: false })
+  for (let i = 0; i < 120 && !(await states()).every(status => status === 'succeeded'); i++) await new Promise(resolve => setTimeout(resolve, 150))
+  assert.deepEqual(await states(), ['succeeded', 'succeeded'])
+  const final = await send(controls)
+  assert.equal(final.media_calls.length, 5)
+  assert.equal(final.video_queries.length, 3)
+  assert.equal(final.video_downloads.length, 3)
+  assert.deepEqual(final.media_calls[3].body.images, final.media_calls[4].body.images)
+  assert.ok(final.media_calls[3].body.images[0].startsWith('data:image/png;base64,'))
   console.log('Production drawer passed', id)
 } finally { await cleanup() }
