@@ -4,15 +4,18 @@ from app.models.generation_canvas import CanvasRunNode
 from app.services.generation_canvas.errors import diagnostic
 
 
-def selected_positions(document):
+def production_positions(document):
     """位置顺序仅用于展示，主拍法与备选分别记录。"""
     for shot in document.cards:
         if shot.type == 'direction.shot':
             for plan in [shot, *shot.alternatives]:
                 for item in plan.production_positions:
-                    if item.selection:
-                        yield (shot.id, shot.shot_id, getattr(plan, 'alternative_id', None),
-                               item.position_id, item.purpose), item
+                    yield (shot.id, shot.shot_id, getattr(plan, 'alternative_id', None),
+                           item.position_id, item.purpose), item
+
+
+def selected_positions(document):
+    return ((key, item) for key, item in production_positions(document) if item.selection)
 
 
 def _matches(node, key, pick):

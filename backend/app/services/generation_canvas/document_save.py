@@ -212,14 +212,28 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         validate_narrative_relations(document, published, canvas.document, context=context)
         from app.services.generation_canvas.shot_selections import validate_selections
         await validate_selections(db, document, previous_document)
-    # Validate all replacements before releasing existing protection in this transaction.
+    # 自由画布沿用原位置时仅保留保护。换来源、改用途、新增使用仍须重新授权。
+    from app.services.generation_canvas.shot_selections import production_positions
+    prior = dict(production_positions(previous_document)) if project_id is None else {}
+    reused = set()
+    new_sources = {edge.source_card for edge in document.edges if edge != previous_edges.get(endpoint(edge))}
+    for key, position in production_positions(document):
+        old = prior.get(key)
+        if old and position.selection and position.selection == old.selection:
+            reused.add((key[0], position.position_id))
+        new_sources.update(source.card_id for source in position.external_sources
+                           if not old or source not in old.external_sources)
     for card in document.cards:
         if card.type == 'direction.shot':
             for reference in media_references[card.id]:
-                await validate_media_file(db, project_id, reference)
+                if (card.id, reference.target['path'][1]) not in reused:
+                    await validate_media_file(db, project_id, reference)
         if isinstance(card, MediaContentCard) and card.file_id:
-            await validate_media_file(db, project_id, media_references[card.id][0])
-    if document.cover_file_id:
+            previous = previous_cards.get(card.id, {})
+            if (project_id is not None or card.id in new_sources or previous.get('type') != card.type
+                    or previous.get('file_id') != card.file_id):
+                await validate_media_file(db, project_id, media_references[card.id][0])
+    if document.cover_file_id and (project_id is not None or document.cover_file_id != previous_document.cover_file_id):
         await validate_media_file(db, project_id, media_references[''][0])
     if document.storyboard and document.storyboard.visual_continuity:
         from app.services.directing.storyboard_visual_continuity import validate_visual_continuity
