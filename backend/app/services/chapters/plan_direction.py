@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.core.contracts.task import TaskStatus
 from app.core.tenant_access import request_initiator
 from app.models.task import Task
-from app.schemas.studio.shooting_plans import ObjectQuestion
+from app.schemas.studio.shooting_plans import ObjectQuestion, PositionPrompt
 
 from app.services.chapters.shot_structure import StructureRequest, attach_structure
 from app.services.chapters.direction_agent import DirectionScope
@@ -42,7 +42,13 @@ class ShotReview(BaseModel, extra='forbid'):
     scenes: list[str] = Field(default_factory=list, description="除 target 外同时审查的场次")
 
 
+class PromptDraft(PositionPrompt):
+    """首次编写可没有现稿。"""
+    text: str = ''
+
+
 class DirectionRequest(BaseModel):
+    writing: PromptDraft | None = Field(None, description='单独授权对该位置的现稿和已选引用智能编写')
     shot_review: ShotReview | None = None
     model_config = ConfigDict(extra='forbid')
     structure: StructureRequest | None = None
@@ -543,11 +549,14 @@ async def submit_direction(db, chapter, plan_id, body):
         raise HTTPException(422, '只读审查不能同时授权其他专业或等待生成')
     if body.wait_for_scene and not body.storyboard:
         raise HTTPException(422, '仅分镜可授权等待直接前场')
-    if body.storyboard and (body.coordinate_from or body.suggestion):
+    if body.storyboard and not body.writing and (body.coordinate_from or body.suggestion):
         raise HTTPException(422, '分镜草案仅使用本场已采用的设计')
     if body.reveal_check and (not body.camera or body.coordinate_from):
         raise HTTPException(422, '揭示核对只适用于单项摄影')
-    if body.object_question:
+    if body.writing:
+        from app.services.chapters.plan_writing import writing_scope
+        scope = await writing_scope(db, chapter, plan, body)
+    elif body.object_question:
         if any((body.redo, body.suggestion, body.coordinate_from, body.collaboration)):
             raise HTTPException(422, '制作补查仅授权一个疑点')
         from app.services.chapters.plan_object_review import review_scope
@@ -571,7 +580,7 @@ async def submit_direction(db, chapter, plan_id, body):
     await _require_independent(db, chapter, plan.id, scope)
     metadata = dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision, basis_version=plan.basis_version)
     if scope.storyboard:
-        if not body.shot_review and not body.structure:
+        if not body.shot_review and not body.structure and not body.writing:
             from app.services.chapters.plan_wait import require_boards
             require_boards(plan, scope, body.wait_for_scene)
         from app.models.llm import ModelSettings
@@ -592,7 +601,9 @@ async def submit_direction(db, chapter, plan_id, body):
             from app.services.chapters.plan_wait import authorize_wait
             await authorize_wait(db, chapter.project_id, plan, body.wait_for_scene, scope)
             metadata['wait_for_scene'] = body.wait_for_scene
-        if scope.storyboard['design']['space']:
+        if body.writing:
+            metadata['writing'] = body.writing.position_id
+        elif scope.storyboard['design']['space']:
             metadata.update(uses_space=True, space_scene=body.target)
     if scope.parts:
         # 发起人可经只读任务回执核对丢失的受理响应，不必再次提交。
@@ -607,7 +618,7 @@ async def submit_direction(db, chapter, plan_id, body):
         metadata.update(place_id=art['place']['id'], place_version=place_version(art['place']))
     return await create_one_shot_task(
         db, **request, inputs=scope, project_id=chapter.project_id, reject_active=False,
-        title='分镜结构建议' if body.structure else '审查已保存分镜' if body.shot_review else '生成分镜草案' if scope.storyboard else '制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
+        title='智能编写' if body.writing else '分镜结构建议' if body.structure else '审查已保存分镜' if body.shot_review else '生成分镜草案' if scope.storyboard else '制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
 
 
 async def verify_direction(db, project_id, plan_id, metadata, *, task_id, recording_result=False):
@@ -648,7 +659,7 @@ async def verify_direction(db, project_id, plan_id, metadata, *, task_id, record
 
 
 async def _current_scope(db, project_id, plan, scope):
-    if scope.objects:
+    if scope.objects or (scope.storyboard or {}).get('writing'):
         raise HTTPException(409, '制作建议须单独核对')
     target = scope.target
     art_place = (scope.art['place'] or {}).get('id', '') if scope.art else None

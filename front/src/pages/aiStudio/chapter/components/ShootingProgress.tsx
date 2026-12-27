@@ -1,3 +1,4 @@
+import { WritingCandidate } from './PromptWriting'
 import type { ShotChange } from './ShootingPlanName'
 import { StructureReview } from './ShotStructure'
 import { Button, Space } from 'antd'
@@ -246,7 +247,9 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
     <Space wrap><Button type="link" onClick={() => setRefresh(value => value + 1)}>{t('刷新设计进度')}</Button>
       {work.length ? t('本次工作') : t('整个方案')}</Space>
     {error ? <p role="alert">{t('读取任务失败')}</p> : !tasks ? <span role="status">{t('加载中…')}</span> : <>
-      {directionTask && <p ref={source}>{selected ? [plan.name, directionTask.slice(0, 8),
+      {tasks.filter(task => task.metadata?.writing).map(task =>
+        <WritingCandidate key={task.task_id} task={task} plan={plan} disabled={disabled} choose={choose} />)}
+      {directionTask && !selected?.metadata?.writing && <p ref={source}>{selected ? [plan.name, directionTask.slice(0, 8),
         !selectedTarget ? t('整个方案') : selectedScene ? t('第 {{count}} 场', { count: script.scenes.indexOf(selectedScene) + 1 }) : t('原设计位置已变化，请在当前方案中重新选择。'),
         ...Object.keys(selected.metadata?.design_targets ?? {}).map(key => labels[key]), selected.result?.excerpt || selected.error].filter(Boolean).join(' · ')
         : t('读取任务失败')}

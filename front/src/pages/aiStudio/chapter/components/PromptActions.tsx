@@ -1,3 +1,4 @@
+import { PromptWriting } from './PromptWriting'
 import { Button, Space } from 'antd'
 import { useState } from 'react'
 import type { PositionPrompt } from '../../../../services/generated'
@@ -29,6 +30,7 @@ export function PromptActions({ revision, prompt, saved, draft, editing, busy, b
     cancel()
   }
   return <>
+    <PromptWriting disabled={busy || images.invalid || !!blocked} draft={prompt} />
     {editing && before && <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
       <strong>{t('修改前全文')}</strong>{'\n'}{before}
     </div>}

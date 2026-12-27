@@ -172,6 +172,9 @@ class ControlledModel:
                                  response_metadata={'finish_reason': 'tool_calls'})
             scope = json.loads(messages[-1].content)
             if 'storyboard' in scope:
+                if writing := scope['storyboard'].get('writing'):
+                    return AIMessage(content=json.dumps(dict(text='桌左青年，柔光', check='双人站位不变',
+                                                            codes=[r['code'] for r in writing['references']])))
                 if scope['storyboard'].get('structure'):
                     if scope['storyboard']['structure']['action'] == 'handoff':
                         key = scope['storyboard']['shots'][0]['id']

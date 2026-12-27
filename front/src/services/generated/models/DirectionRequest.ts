@@ -2,9 +2,14 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { PromptDraft } from './PromptDraft';
 import type { ShotReview } from './ShotReview';
 import type { StructureRequest } from './StructureRequest';
 export type DirectionRequest = {
+    /**
+     * 单独授权对该位置的现稿和已选引用智能编写
+     */
+    writing?: (PromptDraft | null);
     shot_review?: (ShotReview | null);
     structure?: (StructureRequest | null);
     /**

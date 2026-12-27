@@ -1,4 +1,5 @@
 """B-07。正式剧本人物、镜头持物与剧情事实分开核对。"""
+import json
 import os
 from io import BytesIO
 from uuid import uuid4
@@ -8,15 +9,17 @@ from PIL import Image
 from tests.isolated_mysql import TARGET_ENV
 from tests.simplification_baseline import BACKEND, workload
 from .controlled import CHAPTER
+from .test_admission import execute, MODEL
 from .test_script_batches import setup_script
-from .test_shooting_factory import TEXT, Replies, data, observe
+from .test_shooting_factory import TEXT, Replies, data, observe, lookup
 
 
 def test_plan_staging():
     assert not (BACKEND / '.env').exists()
     replies = Replies()
     with workload(replies, provider_handler=observe, isolated_images=True, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
-        read, _ = setup_script(client, launch(), TEXT)
+        worker = launch()
+        read, _ = setup_script(client, worker, TEXT)
         people = [('left', '林渡', 'lin'), ('right', '林渡', 'lin'), ('old', '阿旧', 'jiu'), ('owner', '工程师', 'eng')]
         scene = dict(id='room', participants=[dict(id=k, name=n, object_id=o) for k, n, o in people], items=[
             dict(id='watch', kind='action', text='林渡递表，另一位林渡接住观看。', participant_ids=['left', 'right']),
@@ -207,6 +210,41 @@ def test_plan_staging():
         assert updated == data(client.get(path))
         assert updated['position_prompts'][0]['references'] == refs
         assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']
+
+        def propose(request):
+            evidence = json.loads(request['messages'][-1]['content'])
+            codes = [row['code'] for row in evidence['storyboard']['writing']['references']]
+            return json.dumps(dict(text='双人合照，桌左青年', codes=codes, check='静态近景，人物位置不变'))
+
+        replies.queue.extend([(lookup, 'tool_calls'), (propose, 'stop')])
+        body = dict(edit_token=base['edit_token'], request_id=str(uuid4()), revision=updated['revision'],
+                    storyboard=True, target=key, writing=rewritten, suggestion='突出青年')
+        url = path + '/direction-tasks'
+        task = execute(client, worker, client.post(url, json=body))
+        assert task['status'] == 'succeeded', task
+        assert task['result']['writing'] == dict(rewritten, text='双人合照，桌左青年')
+        assert data(client.get(path)) == updated
+        assert len(receipts) == 3 and task['usage']['plan']['tools'] == 1
+        actual = json.dumps(receipts[-1]['request'], ensure_ascii=False)
+        assert all(text in actual for text in ['突出青年', rewritten['text'], '双人合照', '桌左', '桌右'])
+        assert all(text not in actual for text in ['眼镜转交', '工程师', *[r['file_id'] for r in refs]])
+
+        previous = [r['code'] for r in json.loads(receipts[-1]['request']['messages'][-1]['content'])['storyboard']['writing']['references']]
+        for transform in (lambda codes: previous, lambda codes: codes[::-1], lambda codes: [codes[0]] * 2,
+                          lambda codes: [codes[0], 'unknown'], lambda codes: codes + ['outside']):
+            def invalid(request):
+                reply = json.loads(propose(request))
+                return json.dumps(dict(reply, codes=transform(reply['codes'])))
+
+            replies.queue.extend([(lookup, 'tool_calls'), (invalid, 'stop')])
+            denied = execute(client, worker, client.post(url, json=dict(body, request_id=str(uuid4()))))
+            assert denied['status'] == 'failed' and not denied.get('result') and '代号' in denied['error'], denied
+            assert data(client.get(path)) == updated
+        assert replies.paths == ['/v1/chat/completions'] * 13
+        client.patch(MODEL, json=dict(capability_profile=dict(tool_results=False))).raise_for_status()
+        unavailable = client.post(url, json=dict(body, request_id=str(uuid4())))
+        assert unavailable.status_code == 400 and '工具结果' in unavailable.text
+        assert len(receipts) == 13 and data(client.get(path)) == updated
         locations = data(client.get(files + file_id))['plan_locations']
         assert [(r['participant_id'], r['purpose']) for r in locations if r.get('position_id') == 'portrait'] == [
             ('right', '正文：体态'), ('left', '正文：主体')]

@@ -84,13 +84,15 @@ def _control(llm, scope, kind, covered=frozenset()):
 
 def _read_and_propose(llm, scope, skill_name, instruction):
     """Deep Agent 限定一次只读查阅和一次提交，共用方案 Worker 的外发及恢复控制。"""
+    feedback = scope.model_dump_json(exclude={'storyboard': {'original'}} if scope.storyboard.get('writing') else None)
+
     @tool
     def read_direction_scope() -> str:
         """读取本场正式剧本和已采用的专业设计。"""
         if not llm.budget.recovering:
             _control(llm, scope, 'tool')
             llm.tool()
-        return scope.model_dump_json()
+        return feedback
 
     skill = skill_catalog(Path(__file__).with_name('skills'))[skill_name]
     prompt = SystemMessage(content=skill.instructions())
@@ -100,7 +102,7 @@ def _read_and_propose(llm, scope, skill_name, instruction):
     def decide(request, _handler):
         reading = len(request.messages) == 1
         if not reading and (len(request.messages) != 3 or not isinstance(request.messages[-1], ToolMessage)
-                            or request.messages[-1].content != scope.model_dump_json()):
+                            or request.messages[-1].content != feedback):
             raise DirectingOutputError('未读到本场分镜依据')
         if not llm.budget.recovering:
             _control(llm, scope, 'model')

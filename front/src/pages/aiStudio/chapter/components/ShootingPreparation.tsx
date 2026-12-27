@@ -1,3 +1,4 @@
+import { WritingContext } from './PromptWriting'
 import { ShotStructure } from './ShotStructure'
 import { boardReady } from './planBoards'
 import { PlanCarryEditor } from './PlanCarryEditor'
@@ -106,6 +107,7 @@ export function ShootingPreparation(props: PreparationProps) {
 
 function PreparationEditor({ directionTask, chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
+  const writingAdmission = useToolAdmission()
   const script = initial?.structured_script ?? chapter.structured_script
   const { latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, changeShot, applyDesign, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
@@ -266,8 +268,10 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setActingRisk} />}
     {ready && plan && !!plan.shots?.length && <ShotStructure key={plan.revision} plan={plan} start={startDirection}
       submitted={setDraftTask} disabled={risk || editingDirection || busy || reviewing || changed || !ownership.writable} />}
+    <WritingContext.Provider value={{ start: startDirection, submitted: setDraftTask, ...writingAdmission }}>
     {ready && plan && <PlanShots projectId={chapter.project_id} plan={plan} save={changeShot} apply={applyDesign} locate={setFocus} navigatingDisabled={risk || editingDirection} reportRisk={setShotRisk}
       busy={busy || reviewing || changed || !ownership.writable} />}
+    </WritingContext.Provider>
     {ready && plan && <ShootingObjectCheck locate={setFocus} plan={plan} start={startDirection} save={reviewObjects}
       busy={busy || reviewing || changed || !ownership.writable} />}
     {ready && script && <ShootingObjects projectId={chapter.project_id} draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
