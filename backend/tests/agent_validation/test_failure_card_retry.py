@@ -51,6 +51,11 @@ def test_failure_card_retry(redo):
                 response = client.post(detail + '/retry', json=retry)
                 assert response.status_code == 409 and '重复' in response.text, response.text
             assert len(receipts) == 1
+            assert data(client.post(tasks, json=command))["task_id"] == task
+            fresh = dict(command, request_id=str(uuid4()), basis_token=get(tasks + "/basis")["token"])
+            response = client.post(tasks, json=fresh)
+            assert response.status_code == 409 and "重复" in response.text, response.text
+            assert len(receipts) == 1
             return
         assert failure['draft_retained'], failure
         basis = get(detail + '/retry/basis')
