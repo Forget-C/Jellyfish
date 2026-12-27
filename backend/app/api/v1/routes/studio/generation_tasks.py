@@ -44,6 +44,7 @@ async def _submit_asset_slot(
     response_model=ApiResponse[TaskCreatedRead],
     status_code=status.HTTP_201_CREATED,
     summary="查回旧演员档案照任务",
+    include_in_schema=False,
 )
 async def submit_actor_image_generation_task(
     actor_id: str,
@@ -65,6 +66,7 @@ async def submit_actor_image_generation_task(
     response_model=ApiResponse[TaskCreatedRead],
     status_code=status.HTTP_201_CREATED,
     summary="查回旧角色档案照任务",
+    include_in_schema=False,
 )
 async def submit_character_image_generation_task(
     character_id: str,
