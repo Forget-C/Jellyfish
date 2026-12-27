@@ -9311,5 +9311,16 @@
   "返回第 {{count}} 镜": "Return to shot {{count}}",
   "本场参与者": "Scene participants",
   "本场制作对象": "Scene production objects",
-  "缺图不阻断文字分镜。请只补查缺少的必要对象，选用不绑图或自动续修。": "Missing images do not block storyboarding. Check only for missing essential objects. Accepting an object neither assigns images nor resumes revisions."
+  "缺图不阻断文字分镜。请只补查缺少的必要对象，选用不绑图或自动续修。": "Missing images do not block storyboarding. Check only for missing essential objects. Accepting an object neither assigns images nor resumes revisions.",
+  "全面审查": "Full review",
+  "覆盖": "Coverage",
+  "审查专业": "Review focus",
+  "已保存分镜审查": "Saved storyboard review",
+  "整场": "Entire scene",
+  "审查镜头": "Shots under review",
+  "仅查阅邻镜": "Read-only adjacent shots",
+  "只读本次工作场次的剧本、设计与要求及上述镜头，不改稿。默认文本模型请求两次，费用未知。": "Read the selected scenes, designs, requirements and shots above without changing them. Two requests to the default text model. Cost unknown.",
+  "授权只读审查": "Authorize read-only review",
+  "资料受限": "Limited evidence",
+  "已查": "Reviewed"
 }

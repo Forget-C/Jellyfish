@@ -3,6 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 
+const inspect = process.argv.includes('--inspect')
 const adopt = process.argv.includes('--adopt')
 const carry = process.argv.includes('--carry')
 const review = process.argv.includes('--review')
@@ -11,7 +12,7 @@ const direct = process.argv.includes('--direct')
 const space = process.argv.includes('--space')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-draft-', port: adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
+  prefix: 's09a-draft-', port: inspect ? 37121 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: inspect ? 38121 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -157,7 +158,7 @@ try {
   await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
   await page.getByRole('dialog', { name: '任务历史' }).getByRole('row').filter({ hasText: '生成分镜草案' }).first().getByText('查看', { exact: true }).click()
   await verify()
-  await send(api + '/api/v1/llm/models/canvas-runtime-text', { capability_profile: { tool_results: false } }, 'PATCH')
+  if (!inspect) await send(api + '/api/v1/llm/models/canvas-runtime-text', { capability_profile: { tool_results: false } }, 'PATCH')
   await page.reload()
   await verify()
   if (adopt) {
@@ -173,17 +174,31 @@ try {
     assert.deepEqual(await send(detail), saved)
   }
   await preview()
-  await page.getByText(/默认文本模型需支持文本输入输出/).waitFor({ timeout: 4000 })
-  assert.ok(await page.getByRole('button', { name: '授权生成本场分镜草案' }).isDisabled())
-  await click('手写一镜')
-  await page.getByLabel('创作意图', { exact: true }).fill('手写仍可用')
-  const after = await send(controls)
-  assert.equal(after.direction_calls.length, mixed ? 7 : 3)
-  assert.ok(!JSON.stringify(after.direction_calls).includes('车门打开'))
-  if (carry) {
-    for (const term of ['右手受伤', '左手持钥匙']) assert.ok(JSON.stringify(after.direction_calls).includes(term))
+  if (inspect) {
+    const original = await send(detail)
+    await page.getByLabel('审查专业').selectOption('sound', { timeout: 4000 })
+    await page.getByLabel('审查镜头').selectOption(original.shots[0].id)
+    await click('授权只读审查')
+    await progress.getByText('已保存分镜审查 · 已查').waitFor({ timeout: 8000 })
+    assert.deepEqual(original, await send(detail))
+    const checked = await send(controls)
+    assert.equal(checked.direction_calls.length, 5)
+    assert.ok(JSON.stringify(checked.direction_calls.at(-1)).includes(original.shots[0].id))
+    assert.deepEqual(checked.media_calls, before.media_calls)
+    console.log('reviewed', original.shots[0].id)
+  } else {
+    await page.getByText(/默认文本模型需支持文本输入输出/).waitFor({ timeout: 4000 })
+    assert.ok(await page.getByRole('button', { name: '授权生成本场分镜草案' }).isDisabled())
+    await click('手写一镜')
+    await page.getByLabel('创作意图', { exact: true }).fill('手写仍可用')
+    const after = await send(controls)
+    assert.equal(after.direction_calls.length, mixed ? 7 : 3)
+    assert.ok(!JSON.stringify(after.direction_calls).includes('车门打开'))
+    if (carry) {
+      for (const term of ['右手受伤', '左手持钥匙']) assert.ok(JSON.stringify(after.direction_calls).includes(term))
+    }
+    assert.deepEqual(after.media_calls, before.media_calls)
+    assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+    console.log(id, plan.id, task, adopt ? 'adopted' : 'draft remains pending, tools unavailable, manual enabled')
   }
-  assert.deepEqual(after.media_calls, before.media_calls)
-  assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
-  console.log(id, plan.id, task, adopt ? 'adopted' : 'draft remains pending, tools unavailable, manual enabled')
 } finally { await cleanup() }

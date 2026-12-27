@@ -22,7 +22,7 @@ import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
 import { Alert, Button, Checkbox, Modal, Space } from 'antd'
 import { useEffect, useRef, useState } from 'react'
-import { FilmService, StudioChaptersService, StudioProjectsService, type ProjectRead, type PlanCarry, type PlanRead, type ChapterRead } from '../../../../services/generated'
+import { FilmService, StudioChaptersService, StudioProjectsService, type ProjectRead, type ShotReview, type PlanCarry, type PlanRead, type ChapterRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { headerFields, itemFields, modes, pendingScriptTargets, roles, scriptKinds, scriptRows } from './scriptItems'
@@ -322,6 +322,70 @@ type DraftApproval = {
   disabled: boolean
 }
 
+function AuthorizeReview({ plan, start, submitted, disabled, work }: Omit<DraftApproval, 'adopt' | 'plan'> & {
+  plan: PlanRead; work: string[]
+}) {
+  const t = useUiText()
+  const { reason, retry } = useToolAdmission()
+  const [focus, setFocus] = useState<ShotReview['focus']>('all')
+  const [shot, setShot] = useState('')
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [request, setRequest] = useState(() => crypto.randomUUID())
+  const [receipt, setReceipt] = useState('')
+  const scenes = plan.structured_script.scenes.filter(scene => work.includes(scene.id))
+  const items = new Set(scenes.flatMap(scene => scene.items.map(item => item.id)))
+  const choices = (plan.shots ?? []).map((row, index) => ({ row, index }))
+  const targets = choices.filter(({ row }) => row.item_ids.some(id => items.has(id)))
+  const selected = targets.filter(({ row }) => !shot || row.id === shot)
+  const indices = new Set(selected.map(({ index }) => index))
+  const neighbors = choices.filter(({ index }) => !indices.has(index) && (indices.has(index - 1) || indices.has(index + 1)))
+  const numbers = (rows: typeof choices) => rows.map(({ index }) => index + 1).join('、') || t('无')
+  const labels: Record<ShotReview['focus'], string> = {
+    all: t('全面审查'), coverage: t('覆盖'), camera: t('摄影'), editing: t('剪辑'), sound: t('声音'),
+    direction: t('导演'), performance: t('表演'), art: t('美术'), blocking: t('走位'),
+  }
+  function changed() {
+    setRequest(crypto.randomUUID())
+    setReceipt('')
+    setError('')
+  }
+  async function submit() {
+    setPending(true)
+    setError('')
+    try {
+      const result = await start(work[0], request, false, {
+        storyboard: true, shotReview: { focus, shot_id: shot || null, scenes: work.slice(1) },
+      })
+      if (result) {
+        setReceipt(result.taskId)
+        submitted(result.taskId)
+      }
+    } catch (cause) {
+      setError(apiErrorMessage(cause))
+    } finally { setPending(false) }
+  }
+  if (!targets.length) return null
+  return <fieldset disabled={disabled || pending}>
+    <legend>{t('已保存分镜审查')}</legend>
+    <Space wrap>
+      <label>{t('审查专业')} <select value={focus} onChange={e => { changed(); setFocus(e.target.value as ShotReview['focus']) }}>
+        {Object.entries(labels).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+      </select></label>
+      {work.length === 1 && <label>{t('审查镜头')} <select value={shot} onChange={e => { changed(); setShot(e.target.value) }}>
+        <option value="">{t('整场')}</option>
+        {targets.map(({ row, index }) => <option value={row.id} key={row.id}>{t('第 {{count}} 镜', { count: index + 1 })}</option>)}
+      </select></label>}
+    </Space>
+    <p>{t('审查镜头')} · {numbers(selected)} · {t('仅查阅邻镜')} · {numbers(neighbors)}</p>
+    <p>{t('只读本次工作场次的剧本、设计与要求及上述镜头，不改稿。默认文本模型请求两次，费用未知。')}</p>
+    {reason && <p>{t(reason)} <Button onClick={retry}>{t('重试')}</Button></p>}
+    {receipt ? <p role="status">{t('已提交，请在设计进度查看')} · {receipt.slice(0, 8)}</p>
+      : <Button disabled={disabled || !!reason || !selected.length} loading={pending} onClick={() => void submit()}>{t('授权只读审查')}</Button>}
+    {error && <p role="alert">{error}</p>}
+  </fieldset>
+}
+
 function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocked }: DraftApproval & { scene: string; blocked: boolean }) {
   const t = useUiText()
   const { reason, retry } = useToolAdmission()
@@ -453,6 +517,8 @@ function ShootingScope({ adopt, locate, start, submitted, disabled, positions, w
           {scene.items.map(item => <p key={item.id}>{item.text}</p>)}
         </details>)}
         {plan && !!work.length && <ShootingHandoff preview plan={plan} delivery={work} positions={positions} waits={waits} />}
+        {plan && !!work.length && <AuthorizeReview key={JSON.stringify([plan.revision, work])}
+          plan={plan} work={work} start={start} submitted={submitted} disabled={disabled} />}
         {generate.length === 1 && work.includes(target) && order.includes(target) && <>
           {gap ? <p>{gap} <Button disabled={disabled} onClick={() => locate({
             part: direction?.art?.[target] ? 'spaces' : 'art', target,

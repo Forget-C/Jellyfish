@@ -443,9 +443,22 @@ async def _inspection(db, project_id, plan, scope, review):
     shots = [plan.shots[i] for i in selected]
     if review.shot_id:
         items.intersection_update(shots[0]['item_ids'])
+        scene = scope.scenes[0]
+        scene['items'] = [item for item in scene['items'] if item['id'] in items]
+        people = {person['id'] for item in scene['items'] for person in item['participants']}
+        scope.decisions = {k: v for k, v in scope.decisions.items() if k in items or k == scope.target}
+        if 'timings' in scope.requirements:
+            scope.requirements['timings'] = {k: v for k, v in scope.requirements['timings'].items() if k in items}
+        design = scope.storyboard['design']
+        for key in ('sound', 'cues', 'blocking', 'performance'):
+            allowed = people if key == 'performance' else items
+            design[key] = {k: v for k, v in design[key].items() if k in allowed}
+        if 'continuity' in design:
+            design['continuity'] = [row for row in design['continuity'] if row['target'] in items]
     neighbors = sorted({n for i in selected for n in (i-1, i+1) if 0 <= n < len(plan.shots)} - set(selected))
     coverage = {key: [i for i, shot in enumerate(shots, 1) if key in shot['item_ids']] for key in sorted(items)}
     scope.storyboard.pop('arrange', None)
+    scope.storyboard.pop('redo_ids', None)
     scope.storyboard['inspection'] = dict(focus=review.focus, shots=shots, coverage=coverage,
                                           neighbors=[plan.shots[i] for i in neighbors])
 

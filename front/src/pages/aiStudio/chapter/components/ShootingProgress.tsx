@@ -143,6 +143,15 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
             text: proposals.map(row => row.name).join('、'), todo: false, done: checked })
           continue
         }
+        if (meta.inspection && !failed && !active && current) {
+          const report = outcome?.draft_review
+          const limited = report?.findings.some((finding: DraftFinding) => finding.severity === 'uncertain')
+          const state = !report?.complete ? t('独立审查未完成') : limited ? t('资料受限') : t('已查')
+          const todo = !report?.complete || report.findings.some((finding: DraftFinding) =>
+            finding.severity !== 'risk' && finding.severity !== 'suggestion')
+          rows.set(key, { part, target, task, state, text: '', todo, done: !todo })
+          continue
+        }
         const adopted = plan.adopted_drafts?.[task.task_id]
         if (part === 'storyboard' && adopted) {
           const count = adopted.filter(id => id && plan.shots?.some(shot => shot.id === id)).length
@@ -170,15 +179,19 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
       {waits.map(item => <p key={item.id}>{t('待补资料')} · {item.text}</p>)}
       {items.map(({ part, target, state, text, task }, i) => part === 'storyboard' && task ?
         <article key={task.task_id}>
-          <b>{labels[part]} · {state}</b> · {task.task_id.slice(0, 8)}
+          <b>{task.metadata?.inspection ? t('已保存分镜审查') : labels[part]} · {state}</b> · {task.task_id.slice(0, 8)}
           {!plan.adopted_drafts?.[task.task_id] && task.metadata?.review_revision === plan.revision &&
             !!task.metadata.eligible_shots?.length &&
             <Button size="small" disabled={disabled} onClick={() => adoptDraft(task.task_id)}>{t('采用合格分镜')}</Button>}
+          {task.metadata?.inspected_shots && <p>{t('审查镜头')} · {task.metadata.inspected_shots.map((id: string) => {
+            const index = plan.shots?.findIndex(row => row.id === id) ?? -1
+            return index < 0 ? id : index + 1
+          }).join('、')}</p>}
           {task.error && <p>{task.error}</p>}
           {task.result?.shots && <p>{task.result.draft_review?.complete ? t('独立审查完成') : t('独立审查未完成')}</p>}
           {task.result?.draft_review?.findings.map((issue: DraftFinding, index: number) =>
             <p key={index}><b>{severity[issue.severity]}</b> · {positions.get(issue.target) || issue.target} · {
-              issue.target === scene.id ? t('第 {{count}} 场', { count: number }) : issue.position ? t('第 {{count}} 镜', { count: issue.position }) : t('缺少承担镜头')
+              issue.target === scene.id ? t('第 {{count}} 场', { count: number }) : issue.position ? task.metadata?.inspected_shots?.[issue.position - 1] || t('第 {{count}} 镜', { count: issue.position }) : t('缺少承担镜头')
             }<br />{[issue.basis, issue.reason, issue.impact, issue.next_step].join(' · ')}</p>)}
           {task.result?.shots?.map((shot: Omit<PlanShot, 'id'>, index: number) =>
             <p key={index}>{plan.adopted_drafts?.[task.task_id] &&

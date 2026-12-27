@@ -284,7 +284,8 @@ def test_selected_review():
     with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)
-        scenes = [dict(id='mill', items=[dict(id='a', kind='action', text=TEXT)]),
+        scenes = [dict(id='mill', items=[dict(id='a', kind='action', text=TEXT),
+                                             dict(id='c', kind='action', text='散场秘密')]),
                   dict(id='later', items=[dict(id='b', kind='action', text='灯亮。')])]
         chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
                                                        structured_script=dict(scenes=scenes))))
@@ -315,6 +316,7 @@ def test_selected_review():
         assert [row['id'] for row in evidence['shots']] == ids[:1]
         assert [row['id'] for row in evidence['neighbors']] == ids[1:2]
         assert len(receipts) == 3 and ids[2] not in str(receipts)
+        assert '散场秘密' not in str(receipts[-1])
         assert client.put(path, json=dict(save, revision=5, adopt_draft=task['task_id'])).status_code == 409
         assert data(client.get(path)) == initial
         for option in [dict(focus='all', shot_id=ids[-1]), dict(focus='coverage', scenes=['mill'])]:
@@ -329,6 +331,6 @@ def test_selected_review():
         assert task['result']['draft_review'] == dict(complete=False, findings=[
             dict(finding, target='b', position=3, severity='uncertain')])
         evidence = json.loads(receipts[-1]['request']['messages'][-1]['content'])
-        assert evidence['storyboard']['inspection']['coverage'] == {'a': [1], 'b': [2, 3, 4]}
+        assert evidence['storyboard']['inspection']['coverage'] == {'a': [1], 'b': [2, 3, 4], 'c': []}
         assert [scene['id'] for scene in evidence['scenes']] == ['mill', 'later']
         assert data(client.get(path)) == initial
