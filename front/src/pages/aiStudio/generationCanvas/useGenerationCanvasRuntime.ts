@@ -24,7 +24,7 @@ type Pending = { cardId: string; command: CanvasRunSubmit }
 
 /** Runtime is an observation projection, never an editable CanvasDocument. Unknown
  * submission outcomes keep the exact durable command until its receipt is known. */
-export function useGenerationCanvasRuntime(projectId: string, canvasId: string | null, save: () => Promise<boolean>, canEdit: () => boolean, savedRevision?: number, takeover = 0) {
+export function useGenerationCanvasRuntime(projectId: string, canvasId: string | null, prepareCommittedEdit: () => Promise<{ revision: number } | undefined>, canEdit: () => boolean, savedRevision?: number, takeover = 0) {
   const uiText = useUiText()
   const scope = `${projectId}:${canvasId}`, key = canvasDraftKey(projectId, canvasId ?? '', 'run')
   const [snapshot, setSnapshot] = useState<RuntimeSnapshot>(empty)
@@ -118,9 +118,17 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
     if (!canvasId || s.scope !== scope || s.checking || s.submitting || s.pending || storageBlocked || !canEdit()) return
     s.checking = true; setChecking(cardId); setPreview(undefined); setError(''); setStaleIssue(undefined); setStaleRunCardId(undefined)
     try {
-      if (!await save() || s !== state.current || generation !== s.generation) return
+      const saved = await prepareCommittedEdit()
+      if (!saved || s !== state.current || generation !== s.generation || !canEdit()) return
       const response = await Canvases.canvasPrecheck({ projectId, canvasId, requestBody: { card_id: cardId, kind: 'single' } })
-      if (s === state.current && generation === s.generation) { s.previewGeneration = generation; setPreview(response.data || undefined) }
+      if (s !== state.current || generation !== s.generation || !canEdit()) return
+      // Another window may have saved between our save receipt and the server precheck.
+      if (response.data?.revision !== saved.revision) {
+        setError(uiText("画布已在其他窗口更新，请重新打开后预检"))
+        return
+      }
+      s.previewGeneration = generation
+      setPreview(response.data)
     } catch (reason) { if (s === state.current && generation === s.generation) setError(describe(reason)) }
     finally { if (s === state.current) { s.checking = false; setChecking(undefined) } }
   }

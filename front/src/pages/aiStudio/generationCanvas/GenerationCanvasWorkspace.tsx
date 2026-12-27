@@ -182,7 +182,7 @@ function OwnedCanvasWorkspace({
     }
   }, [canvasId, current?.id, checkCardId, checkReportId, liveCheck])
   const uncreated = current?.revision === -1
-  const runtime = useGenerationCanvasRuntime(projectId, (!current || uncreated) ? null : canvasId, save, ownership.canEdit, current?.revision, editor.takeover)
+  const runtime = useGenerationCanvasRuntime(projectId, (!current || uncreated) ? null : canvasId, editor.prepareCommittedEdit, ownership.canEdit, current?.revision, editor.takeover)
   const publication = useMemo(() => JSON.stringify([
     Object.entries(runtime.snapshot.current_outputs).flatMap(([cardId, outputs]) =>
       outputs.filter(output => output.file_id).map(output => [cardId, output.file_id, output.available])),
