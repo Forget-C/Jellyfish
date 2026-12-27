@@ -10,6 +10,7 @@ from PIL import Image
 from tests.isolated_mysql import TARGET_ENV
 from tests.simplification_baseline import BACKEND, stop, workload
 from .controlled import CHAPTER
+from .storyboard_receipts import storyboard_workload
 from .test_admission import execute, MODEL
 from .test_script_batches import setup_script
 from .test_shooting_factory import TEXT, Replies, observe, lookup, data
@@ -20,7 +21,7 @@ def test_plan_draft(route):
     assert not (BACKEND / '.env').exists()
     replies = Replies()
     mysql = route == 'unknown' and bool(os.getenv(TARGET_ENV))
-    with workload(replies, provider_handler=observe, mysql=mysql) as (client, _, receipts, launch):
+    with storyboard_workload(replies, provider_handler=observe, mysql=mysql) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)
         scenes = [dict(id='mill', location='工厂', items=[dict(id='dawn', kind='action', text=TEXT)]),
