@@ -113,6 +113,11 @@ try {
 
 if (upgrade) {
   assert.equal(migrate(backend, 'current'), '3ea8191c814b')
+  if (process.env.CHECK_RECOVERY === '1') {
+    // Stop after editor is committed, before shared_looks. Resume in a separate Alembic process.
+    migrate(backend, 'upgrade', 'c08013000001')
+    assert.equal(migrate(backend, 'current'), 'c08013000001')
+  }
   migrate(backend, 'upgrade', 'head')
   assert.match(migrate(backend, 'current'), /^c08023000001 /)
 } else migratePortraitFixture()
@@ -235,7 +240,7 @@ try {
     assert.equal(final.looks[0].description, '雪天工装')
     assert.deepEqual(final.images, before.images)
     assert.deepEqual(final.looks[0].references, before.looks[0].references)
-    recovery.refresh(inventory())
+    recovery = recovery.refresh(inventory())
     assert.deepEqual(await snapshot(), final)
   }
   if (race) {
@@ -264,6 +269,9 @@ try {
     const album = actors + '/' + actor.id + '/images'
     const photo = { file_id: side.file_id, view_angle: 'RIGHT' }
     await send(album, photo)
+    recovery?.rejectStale()
+    const records = async read => Promise.all(Object.keys(hashes).map(fileId => read(files + fileId)))
+    const saved = await records(send)
     const expected = await snapshot(next, 3)
     const afterAddition = inventory()
     const images = await send(album)
@@ -274,6 +282,8 @@ try {
       assert.deepEqual(await runtime.send(album), images)
       assert.deepEqual(await snapshot(runtime, 3), expected)
       assert.equal(inventory(), afterAddition)
+      assert.deepEqual(await records(runtime.send), saved)
+      recovery?.rejectStale()
       for (const [fileId, hash] of Object.entries(hashes)) {
         const response = await runtime.page.request.get(files + fileId + '/download')
         assert.equal(response.status(), 200)
