@@ -1,4 +1,12 @@
 {
+  "原件交接": "Originals delivery",
+  "核对原件": "Review originals",
+  "重复使用": "Reused",
+  "缺项": "Missing",
+  "返回选择": "Back to selection",
+  "全部正式原件": "All official originals",
+  "下载原件": "Download original",
+  "扩展名按下载时的原件格式确定。": "The extension is determined by the original format when downloaded.",
   "同时更新参考": "Also update a reference",
   "更新首帧": "Update first frame",
   "可编辑，取帧成功后一起应用。其他参考保持不变。": "Editing is available. Both changes apply after extraction. Other references stay unchanged.",

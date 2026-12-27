@@ -1,4 +1,5 @@
 import { useCanvasPreference } from './useCanvasPreference'
+import { ShotOriginals } from './ShotOriginals'
 import { useDrawerLocation } from './useDrawerLocation'
 import { ShotHandoff } from './ShotHandoff'
 import { ShotPreview } from './ShotPreview'
@@ -58,7 +59,8 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
   const fileList = useRef<HTMLUListElement>(null)
   const open = view === 'files'
   const control = view === 'control'
-  const [design, setDesign] = useState(false)
+  const [overlay, setOverlay] = useState<'design' | 'originals'>()
+  const design = overlay === 'design'
   const [picking, setPicking] = useState(false)
   const [grouped, setGrouped] = useCanvasPreference(canvas, 'grouped', false, value => typeof value === 'boolean')
   const shots = (canvas.cards ?? []).filter((card): card is ShotDesignCard => card.type === 'direction.shot')
@@ -87,7 +89,7 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
     if (!list || !open) return
     list.scrollTop = fileScroll.current.queryKey === queryKey ? fileScroll.current.top : 0
     return () => { fileScroll.current = { queryKey, top: list.scrollTop } }
-  }, [open, queryKey, hasResult, design, picking, handoff])
+  }, [open, queryKey, hasResult, overlay, picking, handoff])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -234,10 +236,12 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
         </section>}
         <section ref={listArea} tabIndex={-1} className="generation-files" hidden={!!preview} aria-label={uiText('画布文件列表')}>
           {!!shots.length && <div className="generation-files-filters">
-            <Button size="small" aria-pressed={design} onClick={() => setDesign(!design)}>{uiText('设计预览')}</Button>
-            <Button size="small" aria-pressed={!design && picking} onClick={() => { setDesign(false); setPicking(design || !picking) }}>{uiText('镜头选片')}</Button>
+            <Button size="small" aria-pressed={design} onClick={() => setOverlay(design ? undefined : 'design')}>{uiText('设计预览')}</Button>
+            <Button size="small" aria-pressed={!overlay && picking} onClick={() => { setOverlay(undefined); setPicking(!!overlay || !picking) }}>{uiText('镜头选片')}</Button>
+            <Button size="small" aria-pressed={overlay === 'originals'} onClick={() => setOverlay(overlay === 'originals' ? undefined : 'originals')}>{uiText('原件交接')}</Button>
           </div>}
-          {design && shots.length ? <ShotPreview
+          {overlay === 'originals' && shots.length ? <ShotOriginals canvas={canvas} projectId={projectId} />
+            : design && shots.length ? <ShotPreview
             thumbnails={new Map(currentResult?.items.map(file => [file.file_id, resolveAssetUrl(file.thumbnail)]))}
             runs={context.runs} canvas={canvas} selectedCards={selectedCards} catalog={context.catalog} outputs={context.outputs} />
             : picking && shots.length ? <ShotSelections catalog={context.catalog} outputs={context.outputs} onLocate={locate} canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
