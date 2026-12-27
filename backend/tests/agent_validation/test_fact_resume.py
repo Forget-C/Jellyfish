@@ -69,6 +69,7 @@ def check_resume_facts(interrupt, *, mysql=False, request_limit=3):
             assert task['status'] == 'succeeded'
             followup = dict(followup=dict(intent='reanalyze_with_new_budget', task_id=task['task_id']))
         stop(first)
+        identity_receipt = task
         before = read()
         body = dict(scope='story_facts', request_id=str(uuid4()), basis_version=before['basis_version'], **followup)
         accepted = submit(body)
@@ -130,6 +131,10 @@ def check_resume_facts(interrupt, *, mysql=False, request_limit=3):
                 before = read()
                 task = execute(client, launch(), accepted)
                 assert task['status'] == 'failed' and '依据' in task['error']
+            if interrupt in ('changed', 'withdrawn'):
+                prior = client.get('/api/v1/film/tasks/' + identity_receipt['task_id'] + '/result').raise_for_status().json()['data']
+                assert prior == identity_receipt
+                assert client.get(path + '/result').raise_for_status().json()['data'] == task
             assert len(receipts) == 4 and read() == before
             return
         if interrupt:
