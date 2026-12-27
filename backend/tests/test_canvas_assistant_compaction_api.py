@@ -369,8 +369,15 @@ async def test_compacted_canvas_history_keeps_read_references_without_replaying_
                 'id': 'read-before', 'type': 'function',
                 'function': {'name': 'read_canvas', 'arguments': '{}'},
             }]}
+        elif len(requests) == 2:
+            change = {'card_id': 'notes', 'target': {'kind': 'card_text'}, 'text': '新建议'}
+            args = {'groups': [{'title': '修改正文', 'changes': [{'kind': 'edit_field', 'change': change}]}]}
+            answer = {'role': 'assistant', 'tool_calls': [{
+                'id': 'preview-before', 'type': 'function',
+                'function': {'name': 'preview_canvas_changes', 'arguments': json.dumps(args)},
+            }]}
         else:
-            answer = {'role': 'assistant', 'content': '沿用旧决定' if len(requests) == 6 else '答复'}
+            answer = {'role': 'assistant', 'content': '沿用旧决定' if len(requests) == 7 else '答复'}
         return httpx.Response(200, request=request, json={
             'id': 'answer', 'object': 'chat.completion', 'created': 1, 'model': 'canvas-text',
             'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop', 'message': answer}],
@@ -384,17 +391,34 @@ async def test_compacted_canvas_history_keeps_read_references_without_replaying_
     canvas = (await canvas_client.post('/canvases', json={'name': '保留依据'})).json()['data']
     draft = dict(canvas['document'], cards=[{'id': 'notes', 'type': 'content.text', 'text': '旧卡片原文'}])
     url = f"/canvases/{canvas['id']}/assistant"
+    path = f"/canvases/{canvas['id']}"
+    saved = await canvas_client.put(path, json={'request_id': 'seed', 'expected_revision': canvas['revision'], 'document': draft})
+    revision = saved.json()['data']['revision']
     for index in range(4):
         result = await observe_canvas_turn(canvas_client, url, json={
-            'request_id': f'origin-{index}', 'text': '读卡后确认' if index == 0 else '继续讨论',
-            'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'canvas'} if not index else None,
+            'request_id': f'origin-{index}', 'text': '读卡后确认并修改正文' if index == 0 else '继续讨论',
+            'context': {'draft': draft, 'revision': revision, 'scope': 'canvas'} if not index else None,
         })
         assert result.detail['reply'] == '答复'
+        if not index:
+            approved = await canvas_client.post(canvas_chat_url(url) + '/proposals/origin-0', json={
+                'action': 'approve', 'decision_id': 'confirmed', 'expected_revision': revision,
+            })
+            assert approved.is_success, approved.text
+            applied = (await canvas_client.get(path)).json()['data']
+            assert applied['document']['cards'][0]['text'] == '新建议'
+            before = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']
+            [original] = before['history']['turns'][0]['approval_audit']
     assert requests[1][-1]['tool_call_id'] == 'read-before'
     assert (await canvas_client.post(canvas_chat_url(url) + '/compact')).json()['data'] is True
     await observe_canvas_turn(canvas_client, url, json={'request_id': 'new', 'text': '回顾决定'})
-    assert len(requests) == 7
+    assert len(requests) == 8
+    assert (await canvas_client.get(path)).json()['data']['revision'] == applied['revision']
+    snapshot = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']
+    [decision] = snapshot['history']['turns'][0]['approval_audit']
+    assert decision == original
     history = json.dumps(requests[-1], ensure_ascii=False)
+    assert 'edit_outcomes' in history and decision['outcome'] in history
     assert '沿用旧决定' in history and 'origin-0' in history and 'read-before' in history
     assert '旧卡片原文' not in history and '读卡后确认' not in history
     assert not any(message['role'] == 'tool' or message.get('tool_calls') for message in requests[-1])
