@@ -6,6 +6,12 @@ from app.core.contracts.directing.common import Contract, Identity, Text
 from app.services.chapters.storyboard_appearances import AppearanceChoice, choose_appearance, copy_appearance
 
 
+def check_new_reference(kind, asset_id):
+    """角色相册只供旧草稿核验，新增选择在画布固定到具体图片。"""
+    if kind == 'character' and asset_id:
+        raise HTTPException(409, '角色相册已停用，请清空参考，在画布选择固定图片')
+
+
 class CandidateEdit(AppearanceChoice):
     """缺省字段沿用提取结果，明确清空参考时只使用文字。"""
 
@@ -164,6 +170,8 @@ def save(row, draft, review, body: CandidateSave):
                     source = story
                 current['appearance_id'] = choose_appearance(draft, story, patch, item.appearance_id, source)
                 reassigned[key] = story
+            if patch.reference_changed:
+                check_new_reference(kind, patch.asset_id)
             if patch.reference_changed and patch.asset_id and (
                     not patch.image_file_id or images.get((kind, patch.asset_id)) != patch.image_file_id):
                 raise HTTPException(409, '项目参考已变化，请核对最新图片后重试')

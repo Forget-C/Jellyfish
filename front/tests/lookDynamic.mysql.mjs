@@ -3,9 +3,35 @@ import { storyboardCanvasApi, withFixedSource } from './storyboard-canvas-fixtur
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
-const { api, studio, origin, device, cleanup } = await storyRuntime({
+assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
+const old = await import(process.env.S05A5_DYNAMIC_TREE + '/front/tests/story-runtime.mjs')
+const options = {
   env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_ACTOR_HISTORY: '1', CANVAS_TEST_CONTEXT: '1', PORTRAIT_BROWSER_FIXTURE: '1' },
   prefix: 's05a5_t05-', port: 25144, apiPort: 25145,
+}
+const previous = await old.storyRuntime(options)
+let canvas
+try {
+  const { studio, api, device } = previous
+  const page = await device({})
+  const { send } = storyboardRequests(page, api + '/test/runtime-controls')
+  const scene = studio + '/projects/canvas-project/directing/chapters/history-chapter/sequences/history-scene'
+  await send(scene + '/objects/lin', { expected_revision: 1, asset_id: 'object-browser-character' }, 'PUT')
+  canvas = await send(scene + '/canvases', { name: '历史选图' })
+  const endpoint = suffix => storyboardCanvasApi(studio + '/generation-canvases', canvas.id, suffix)
+  const source = { canvas_id: canvas.id, card_id: 'ref', port_id: 'image', position: 0 }
+  await send(endpoint(), { request_id: crypto.randomUUID(), expected_revision: 0,
+    document: withFixedSource(canvas, { ...canvas.document, cards: [
+      { id: 'ref', type: 'reference.character', name: '林渡', scene_object_source: { sequence_id: 'history-scene', object_id: 'lin' } },
+      { id: 'consumer', type: 'model.image', model_id: 'story-image-model', config: { count: 1 },
+        input_bindings: [{ id: 'portrait', input_port: 'image', source }],
+        prompt: { segments: [{ id: 'p', kind: 'text', text: '林渡转身' }] } },
+    ], edges: [{ id: 'link', source_card: 'ref', source_port: 'image', target_card: 'consumer', target_port: 'image' }],
+    input_order: { consumer: { image: ['link'] } } }) }, 'PUT')
+} finally { await previous.cleanup() }
+
+const { api, studio, origin, device, cleanup } = await storyRuntime({
+  ...options, env: { ...options.env, CANVAS_RESUME_HISTORY: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -26,18 +52,7 @@ try {
   await send(url, { expected_references: [], references: [fixed] }, 'PATCH')
   const scene = studio + '/projects/canvas-project/directing/chapters/history-chapter/sequences/history-scene'
   const select = (expected_revision, asset_id) => send(scene + '/objects/lin', { expected_revision, asset_id }, 'PUT')
-  await select(1, 'object-browser-character')
-  const canvas = await send(scene + '/canvases', { name: '历史选图' })
   const endpoint = suffix => storyboardCanvasApi(studio + '/generation-canvases', canvas.id, suffix)
-  const source = { canvas_id: canvas.id, card_id: 'ref', port_id: 'image', position: 0 }
-  await send(endpoint(), { request_id: crypto.randomUUID(), expected_revision: 0,
-    document: withFixedSource(canvas, { ...canvas.document, cards: [
-      { id: 'ref', type: 'reference.character', name: '林渡', scene_object_source: { sequence_id: 'history-scene', object_id: 'lin' } },
-      { id: 'consumer', type: 'model.image', model_id: 'story-image-model', config: { count: 1 },
-        input_bindings: [{ id: 'portrait', input_port: 'image', source }],
-        prompt: { segments: [{ id: 'p', kind: 'text', text: '林渡转身' }] } },
-    ], edges: [{ id: 'link', source_card: 'ref', source_port: 'image', target_card: 'consumer', target_port: 'image' }],
-    input_order: { consumer: { image: ['link'] } } }) }, 'PUT')
   const compile = () => send(endpoint('/cards/consumer/compile'))
   const check = async (file, references = [fixed]) => {
     assert.deepEqual((await send(url)).references, references)

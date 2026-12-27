@@ -108,7 +108,13 @@ def _scene_conflict(row, changes, scene, task, review, images):
         patch = changes.get(field, {}).get(scene)
         if patch and (getattr(row, field) or {}).get(scene) != patch[1]:
             return 'modified'
-    before, _ = changes.get('contexts', {}).get(scene, (None, None))
+    before, after = changes.get('contexts', {}).get(scene, (None, None))
+    # 撤销不能把已清空或已移走的旧角色参考重新放回。
+    current = {(obj['id'], obj.get('asset_id'), obj.get('image_file_id')) for obj in (after or {}).get('objects', [])}
+    if any(obj['kind'] == 'character' and obj.get('asset_id')
+           and (obj['id'], obj['asset_id'], obj.get('image_file_id')) not in current
+           for obj in (before or {}).get('objects', [])):
+        return 'reference'
     if any(_invalid_reference(obj, images) for obj in (before or {}).get('objects', [])):
         return 'reference'
     return None

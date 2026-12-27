@@ -13,8 +13,8 @@ assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
 const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-runtime.mjs')
 async function start(phase) {
   const runtime = await (phase === 'before' ? old.storyRuntime : storyRuntime)({
-    prefix: 's05a5-t01-', port: process.env.CHECK_PEOPLE ? 25612 : process.env.VERIFY_ORIGINALS ? 25524 : 25402,
-    apiPort: process.env.CHECK_PEOPLE ? 25613 : process.env.VERIFY_ORIGINALS ? 25525 : 25403,
+    prefix: 's05a5-t01-', port: process.env.CHECK_RECOVERY ? 25431 : process.env.CHECK_PEOPLE ? 25612 : process.env.VERIFY_ORIGINALS ? 25524 : 25402,
+    apiPort: process.env.CHECK_RECOVERY ? 25432 : process.env.CHECK_PEOPLE ? 25613 : process.env.VERIFY_ORIGINALS ? 25525 : 25403,
     env: { PORTRAIT_CUTOVER: phase, CHAPTER_IDENTITY_TEST: '1' },
   })
   const page = await runtime.device({})
@@ -121,6 +121,12 @@ try {
   assert.equal(row.size_bytes, original.length)
   assert.deepEqual(row.fixed_references, [{ character_id: id, look_id: look.id, position: 1 }])
   assert.equal(row.decision, 'candidate')
+  if (process.env.CHECK_RECOVERY === '1') {
+    const { checkRecovery } = await import('./checkRecovery.mjs')
+    checkRecovery({ report, project_id, api, side, front, hashes })
+    assert.equal(inventory(), report)
+    assert.deepEqual(await snapshot(), before)
+  }
   if (process.env.VERIFY_ORIGINALS === '1') {
     const { verifyOriginals } = await import('./verifyOriginals.mjs')
     await verifyOriginals({ report, project_id, page, send, api, file, side, front, original, digest, hashes })

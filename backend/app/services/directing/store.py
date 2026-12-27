@@ -340,9 +340,9 @@ class DirectingStore:
         from app.models.studio import CharacterImage, SceneImage, PropImage
 
         same_design = previous is not None and previous.design_revision_id == plan.design_revision_id
-        inherited = {(unit.id, binding.id, binding.file_id, binding.media_kind, binding.asset_origin.model_dump_json(),
-                      binding.source.model_dump_json())
-                     for unit in previous.units for binding in unit.references if binding.asset_origin} if previous and same_design else set()
+        # 只调整展示顺序不算改选，换用途、主体或输入位置都必须重新核实来源。
+        inherited = {(unit.id, binding.model_dump_json(exclude={"ordinal"}))
+                     for unit in previous.units for binding in unit.references if binding.asset_origin} if same_design else set()
         models = {"character": (Character, CharacterImage, CharacterImage.character_id),
                   "scene": (Scene, SceneImage, SceneImage.scene_id), "prop": (Prop, PropImage, PropImage.prop_id)}
         for unit in plan.units:
@@ -351,9 +351,7 @@ class DirectingStore:
                 if origin is None:
                     continue
                 source_unit_id = (source_unit_ids or {}).get(unit.id, unit.id)
-                inherited_origin = (source_unit_id, binding.id, binding.file_id, binding.media_kind, origin.model_dump_json(),
-                                    binding.source.model_dump_json()) in inherited
-                if inherited_origin:
+                if (source_unit_id, binding.model_dump_json(exclude={"ordinal"})) in inherited:
                     continue
                 model, image_model, owner = models[origin.kind]
                 asset = await self.db.get(model, origin.id)
