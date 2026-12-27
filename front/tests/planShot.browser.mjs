@@ -1266,6 +1266,11 @@ journey: try {
     const secondText = '向走廊转身'
     const active = page.getByRole('button', { name: '采用编写候选' }).locator('xpath=ancestor::fieldset[1]')
     await active.getByLabel('智能编写候选').fill(secondText)
+    await active.getByRole('button', { name: '定位制作位置' }).click({ timeout: 4000 })
+    assert.ok(await page.getByLabel('视频提示词正文').nth(1).evaluate(input => input === document.activeElement))
+    await click('返回定位处')
+    assert.equal(await active.getByLabel('智能编写候选').inputValue(), secondText)
+    assert.equal(await page.getByLabel('图片提示词正文').inputValue(), manual)
     const pick = scope => scope.getByRole('checkbox', { name: '选择整份采用' }).check({ timeout: 3000 })
     for (const [scope, reason, text] of [[firstVideo, '按设计重新编写', rule], [imagePrompt, '手动编辑', manual]]) {
       const updated = await scope.getByRole('group', { name: '正文全文核对' }).innerText()

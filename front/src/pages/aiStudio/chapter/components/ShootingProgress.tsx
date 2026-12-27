@@ -82,13 +82,24 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
     return () => { stopped = true; window.clearTimeout(timer) }
   }, [plan, refresh, directionTask, latestTask])
   const selected = tasks?.find(row => row.task_id === directionTask)
-  const focused = useRef(false)
+  const receipt = useRef<HTMLElement>(null)
+  const focused = useRef<string>()
   useEffect(() => {
-    if (selected && !focused.current) {
-      source.current?.scrollIntoView({ block: 'center' })
-      focused.current = true
+    if (selected && focused.current !== selected.task_id) {
+      const target = receipt.current ?? source.current
+      target?.focus()
+      target?.scrollIntoView({ block: 'center' })
+      focused.current = selected.task_id
     }
   }, [selected])
+  const shotLink = (id: string) => {
+    const index = plan.shots?.findIndex(row => row.id === id) ?? -1
+    if (index < 0) return <span key={id}>{t('原镜头已变化，请重新核对')}</span>
+    return <Button key={id} size="small" onClick={event => {
+      event.currentTarget.focus()
+      locate({ part: 'shot', target: id })
+    }}>{t('定位第 {{count}} 镜', { count: index + 1 })}</Button>
+  }
   const script = plan.structured_script
   const pending = pendingScriptTargets(script)
   const direction = plan.direction
@@ -200,7 +211,7 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
       {waits.map(item => <p key={item.id}>{t('待补资料')} · {item.text}</p>)}
       {items.map(({ part, target, state, text, task }, i) => part === 'storyboard' && task ?
         task.metadata?.structure ? <StructureReview key={task.task_id} plan={plan} task={task} disabled={disabled}
-          adopt={() => void adoptDraft(task.task_id, true)} /> : <article key={task.task_id}>
+          adopt={() => void adoptDraft(task.task_id, true)} /> : <article key={task.task_id} tabIndex={-1} ref={task === selected ? receipt : undefined}>
           <b>{task.metadata?.correction ? t('局部修正') : task.metadata?.inspection ? t('已保存分镜审查') : labels[part]} · {state}</b> · {task.task_id.slice(0, 8)}
           {task.metadata?.correction && <p>{task.metadata.correction}</p>}
           {task.metadata?.choice?.reason && <p>{task.metadata.choice.reason}</p>}
@@ -208,10 +219,8 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
             !!task.metadata.eligible_shots?.length &&
             <Button size="small" disabled={disabled} onClick={() => adoptDraft(task.task_id)}>{task.metadata.correction ? t('采用局部修正') : t('采用合格分镜')}</Button>}
           {task.metadata?.inspected_shots && <p>{task.metadata.inspection === 'all' ? t('全面审查') :
-            task.metadata.inspection === 'coverage' ? t('覆盖') : labels[task.metadata.inspection]} · {t('审查镜头')} · {task.metadata.inspected_shots.map((id: string) => {
-            const index = plan.shots?.findIndex(row => row.id === id) ?? -1
-            return index < 0 ? id : index + 1
-          }).join('、')}</p>}
+            task.metadata.inspection === 'coverage' ? t('覆盖') : labels[task.metadata.inspection]} · {t('审查镜头')} · {task.metadata.inspected_shots.map(shotLink)}</p>}
+          {!task.metadata?.inspected_shots && plan.adopted_drafts?.[task.task_id]?.map(id => id && shotLink(id))}
           {task.metadata?.wait_for_scene && <p>{t('等待前场正式分镜')} · {t('第 {{count}} 场', {
             count: script.scenes.findIndex(row => row.id === task.metadata?.wait_for_scene) + 1,
           })} · {t('前场全部条目须有正式镜头并通过规则核对。停止后可手动补齐再授权。')}</p>}
@@ -248,8 +257,10 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
       {work.length ? t('本次工作') : t('整个方案')}</Space>
     {error ? <p role="alert">{t('读取任务失败')}</p> : !tasks ? <span role="status">{t('加载中…')}</span> : <>
       {tasks.filter(task => task.metadata?.writing || task.metadata?.prompt_review).map(task =>
-        <WritingCandidate key={task.task_id} task={task} plan={plan} disabled={disabled} choose={choose} />)}
-      {directionTask && !selected?.metadata?.writing && !selected?.metadata?.prompt_review && <p ref={source}>{selected ? [plan.name, directionTask.slice(0, 8),
+        <article key={task.task_id} tabIndex={-1} ref={task === selected ? receipt : undefined}>
+          <WritingCandidate locate={locate} task={task} plan={plan} disabled={disabled} choose={choose} />
+        </article>)}
+      {directionTask && !selected?.metadata?.writing && !selected?.metadata?.prompt_review && <p ref={source} tabIndex={-1}>{selected ? [plan.name, directionTask.slice(0, 8),
         !selectedTarget ? t('整个方案') : selectedScene ? t('第 {{count}} 场', { count: script.scenes.indexOf(selectedScene) + 1 }) : t('原设计位置已变化，请在当前方案中重新选择。'),
         ...Object.keys(selected.metadata?.design_targets ?? {}).map(key => labels[key]), selected.result?.excerpt || selected.error].filter(Boolean).join(' · ')
         : t('读取任务失败')}
@@ -261,14 +272,14 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
         {' · '}{direction?.statement || overall?.result?.text || overall?.error}{' '}
         <Button size="small" disabled={disabled} onClick={() => locate({ part: 'direction', target: '' })}>{t('定位导演阐述')}</Button>
       </p>}
-      {!!candidates.length && <CorrectionChoices key={plan.revision} plan={plan} tasks={candidates} choose={choose} disabled={disabled} />}
+      {!!candidates.length && <CorrectionChoices shotLink={shotLink} key={plan.revision} plan={plan} tasks={candidates} choose={choose} disabled={disabled} />}
       {scenes}
     </>}
   </>
 }
 
 // 配套位置按稳定编号匹配。同一位置的多份答复只选一份，批量操作只作用于本次勾选。
-function CorrectionChoices({ plan, choose, disabled, tasks }: Pick<Props, 'plan' | 'choose' | 'disabled'> & { tasks: TaskResultRead[] }) {
+function CorrectionChoices({ plan, choose, disabled, tasks, shotLink }: Pick<Props, 'plan' | 'choose' | 'disabled'> & { tasks: TaskResultRead[]; shotLink: (id: string) => React.ReactNode }) {
   const t = useUiText()
   const [selection, setSelection] = useState<string[]>([])
   const [reason, setReason] = useState('')
@@ -300,7 +311,7 @@ function CorrectionChoices({ plan, choose, disabled, tasks }: Pick<Props, 'plan'
           const field = part.focus === 'sound' ? 'sound' : 'picture'
           const options = rows.filter(task => task.metadata?.inspection === part.focus && task.metadata.inspected_shots[0] === part.shot_id)
           return <div key={position(part)}>
-            {t('第 {{count}} 镜', { count: index + 1 })} · {field === 'sound' ? t('声音') : t('动作收尾')} · {plan.shots?.[index]?.[field] || t('无')}
+            {shotLink(part.shot_id)} · {field === 'sound' ? t('声音') : t('动作收尾')} · {plan.shots?.[index]?.[field] || t('无')}
             {!options.length && <b> · {t('尚缺合格候选')}</b>}
             {options.map(task => <div key={task.task_id}>
               <label><input type="checkbox" checked={active.includes(task)} onChange={e => {

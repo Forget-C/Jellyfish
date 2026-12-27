@@ -1,10 +1,10 @@
 import { type MutableRefObject, createContext, useContext, useLayoutEffect, useRef } from 'react'
 
-export type DesignFocus = { part: string; target: string }
+export type DesignFocus = { part: string; target: string; promptId?: string }
 export const DesignLocation = createContext<{ location?: DesignFocus; last: MutableRefObject<DesignFocus | undefined> } | undefined>(undefined)
 
 /** 只响应一次明确的定位操作，切换仍走编辑器原来的草稿保护。 */
-export function useDesignFocus(part: string, choose: (target: string) => void, busy: boolean, target: string) {
+export function useDesignFocus(part: string, choose: (target: string, promptId?: string) => void, busy: boolean, target: string) {
   const context = useContext(DesignLocation)
   const location = context?.location
   const last = context?.last
@@ -16,9 +16,14 @@ export function useDesignFocus(part: string, choose: (target: string) => void, b
   useLayoutEffect(() => {
     if (location?.part !== part || location === handled.current || busy) return
     handled.current = location
-    choose(location.target)
+    choose(location.target, location.promptId)
     section.current?.focus()
     section.current?.scrollIntoView({ block: 'start' })
   }, [location, part, choose, busy])
   return section
+}
+
+// 同一镜头的不同拍法可有同名位置，定位须完整匹配当前正文。
+export function promptInputId(shot: string, approach: string, position: string, purpose: string) {
+  return ['plan-prompt', shot, approach, position, purpose].map(encodeURIComponent).join(':')
 }

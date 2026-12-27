@@ -48,14 +48,30 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
   const [deleting, setDeleting] = useState<string>()
   const [filter, setFilter] = useState('')
   const [destination, setDestination] = useState<string>()
-  useDesignFocus('shot', id => { setFilter(''); setDestination(id) }, busy || !!draft || !!operation || !!deleting || !!applying, '')
+  const [visit, setVisit] = useState<{ id: string; origin: HTMLElement; filter: string }>()
+  const [promptId, setPromptId] = useState<string>()
+  useDesignFocus('shot', (id, prompt) => {
+    setPromptId(prompt)
+    const origin = document.activeElement
+    if (origin instanceof HTMLElement) setVisit({ id, origin, filter })
+    setFilter('')
+    setDestination(id)
+  }, false, '')
   useLayoutEffect(() => {
     if (!destination) return
     const article = document.getElementById('plan-shot-' + destination)
-    article?.focus()
-    article?.scrollIntoView({ block: 'center' })
+    const prompt = promptId && document.getElementById(promptId)
+    const target = prompt && article?.contains(prompt) ? prompt : article
+    target?.focus()
+    target?.scrollIntoView({ block: 'center' })
     setDestination(undefined)
-  }, [destination])
+  }, [destination, promptId])
+  const neighbor = (id: string) => {
+    if (!visit) return
+    setPromptId(undefined)
+    setVisit({ ...visit, id })
+    setDestination(id)
+  }
   const shots = plan.shots ?? []
   const total = Number(shots.reduce((sum, shot) => sum + shot.duration, 0).toFixed(9))
   const exact = plan.requirements?.timings?.['']?.exact
@@ -163,7 +179,14 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
         {plan.shot_issues.map((item, i) => <p key={i} style={{ overflowWrap: 'anywhere' }}>
           <strong>{item.review ? t('待核对') : t('存在冲突')} · {t(item.reason)}</strong>
           {' · '}{positions.find(row => row.id === item.target)?.text ?? (item.target || t('明确总时长'))}
-          {item.shot_ids.map(id => <span key={id}> · {t('第 {{count}} 镜', { count: shots.findIndex(s => s.id === id) + 1 })}</span>)}
+          {item.shot_ids.map(id => {
+            const index = shots.findIndex(row => row.id === id)
+            return index < 0 ? <span key={id}>{t('原镜头已变化，请重新核对')}</span>
+              : <Button key={id} size="small" onClick={event => {
+                event.currentTarget.focus()
+                locate({ part: 'shot', target: id })
+              }}>{t('定位第 {{count}} 镜', { count: index + 1 })}</Button>
+          })}
           <br />{item.impact} · {t(item.next_step)}
         </p>)}
       </details>
@@ -182,6 +205,18 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
     </label>}
     {plan.shots?.map((shot, index) => (!filter || shot.item_ids.includes(filter)) && <article key={shot.id} id={'plan-shot-' + shot.id} tabIndex={-1}>
       <strong>{t('第 {{count}} 镜', { count: index + 1 })} · {shot.duration} {t('秒')}</strong>
+      {visit?.id === shot.id && <Space wrap>
+        {index > 0 && <Button size="small" onClick={() => neighbor(shots[index - 1].id)}>{t('查看上一镜')}</Button>}
+        {index + 1 < shots.length && <Button size="small" onClick={() => neighbor(shots[index + 1].id)}>{t('查看下一镜')}</Button>}
+        <Button size="small" onClick={() => {
+          setFilter(visit.filter)
+          setVisit(undefined)
+          if (visit.origin.isConnected) {
+            visit.origin.focus()
+            visit.origin.scrollIntoView({ block: 'center' })
+          }
+        }}>{t('返回定位处')}</Button>
+      </Space>}
       {shot.original_number && <> · {t('原稿镜号')} {shot.original_number}</>}
       {timing(shot)}
       {plan.shot_merges?.find(row => row.child === shot.id)?.originals.map(stage =>

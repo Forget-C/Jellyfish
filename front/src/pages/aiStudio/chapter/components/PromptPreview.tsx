@@ -1,3 +1,4 @@
+import { promptInputId } from './designFocus'
 import { Button, Input } from 'antd'
 import { useRef, useState, type ComponentRef } from 'react'
 import type { ShotDesign, StillPosition, VideoPosition } from '../../../../services/generated'
@@ -28,7 +29,7 @@ export function PromptPreview({ row, designs, text, setEdit, busy, label, draft 
     })
   }
   return <>
-    <label>{t(label)}<Input.TextArea ref={input} aria-label={t(label)} autoSize value={text} disabled={busy}
+    <label>{t(label)}<Input.TextArea ref={input} id={promptInputId(row.shot_id, row.approach_id, row.position.position_id, row.position.purpose)} aria-label={t(label)} autoSize value={text} disabled={busy}
       onChange={event => setEdit(event.target.value)} /></label>
     <details style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
       <summary>{t('展开预览')}</summary>
