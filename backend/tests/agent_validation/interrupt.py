@@ -19,6 +19,12 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if (sys.argv[1].startswith('segment-') and frame.f_code.co_name == 'invoke'
+            and frame.f_code.co_filename.endswith('/directing/storyboard_harness.py')):
+        if event == 'call':
+            calls += 1
+        if sys.argv[1] == f'segment-{event}-{calls}' and (event == 'call' or value is not None):
+            os._exit(81)
     if (sys.argv[1] == 'organization-merge' and event == 'call' and frame.f_code.co_name == '_summary'
             and frame.f_code.co_filename.endswith('/chapters/storyboard_batches.py')):
         os._exit(81)
@@ -230,7 +236,16 @@ if __name__ == '__main__':
         # Independent deployment identity for the overlapping Worker processes.
         os.environ.pop('JELLYFISH_DEV_RUNTIME_DIR')
         sys.setprofile(exit_after_job)
-    if sys.argv[1] == 'editor-received':
+    if sys.argv[1] == 'segment-unrecorded':
+        from app.services.directing.task_budget import ChapterBudget
+
+        def before_settlement(frame, event, _value):
+            if event == 'call' and frame.f_code is ChapterBudget.finish_request.__code__:
+                if frame.f_locals['self'].usage['requests'] == 3:
+                    os._exit(81)
+
+        sys.setprofile(before_settlement)
+    elif sys.argv[1] == 'editor-received':
         from app.services.llm.task_dispatch import settle_model
 
         def stop_after_settlement(frame, event, value):

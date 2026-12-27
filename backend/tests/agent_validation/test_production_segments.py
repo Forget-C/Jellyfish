@@ -33,7 +33,7 @@ async def seed_looks(database):
         await engine.dispose()
 
 
-@pytest.mark.parametrize('scenario', ['legal', 'conflict', 'later', 'edited', 'retry', 'looks', 'middle', 'rewrite'])
+@pytest.mark.parametrize('scenario', ['legal', 'segment-return-3', 'segment-call-4', 'segment-unrecorded', 'adopted', 'conflict', 'later', 'edited', 'retry', 'looks', 'middle', 'rewrite'])
 def test_production_segments(scenario):
     legal = scenario != 'conflict'
     later = scenario in ('later', 'edited', 'retry')
@@ -148,6 +148,12 @@ def test_production_segments(scenario):
         assert len(receipts) == offset
         task = accepted['task_id']
         detail = tasks + '/' + task
+        if scenario in ('segment-return-3', 'segment-call-4', 'segment-unrecorded', 'adopted'):
+            committed = scenario == 'adopted'
+            interrupted = launch(interrupt=scenario)
+            assert interrupted.wait(timeout=45) == (82 if committed else 81)
+            assert len(receipts) == (5 if committed else 3)
+            assert get(detail)['status'] == ('succeeded' if committed else 'running')
         if not looks:
             worker = launch()
         canvas_path = '/api/v1/studio/generation-canvases/' + accepted['canvas_id'] + '?project_id=project'
@@ -159,6 +165,13 @@ def test_production_segments(scenario):
 
         result = finish(detail)
         canvas = get(canvas_path)
+        if scenario == 'segment-unrecorded':
+            outcome = get('/api/v1/film/tasks/' + task + '/result')
+            print(task, result['status'], outcome['error'], len(receipts))
+            assert result['status'] == 'failed' and '重复计费' in str(outcome['error'])
+            assert len(receipts) == 3
+            assert outcome['result']['budget']['pending_output'] > 0
+            return
         if middle:
             print(task, result['status'], [r['size'] for r in receipts])
             assert result['status'] == 'failed', result

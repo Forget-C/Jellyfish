@@ -604,6 +604,20 @@ class SceneStoryboardService(SceneObjectService):
         if confirmed.object_task_active and (not body.use_saved_objects or not confirmed.preparation_revision):
             raise RevisionConflict('对象提取进行中，请等待或明确使用已保存对象继续')
 
+    async def _check_generation_risk(self, sequence_id, canvas_id, basis_token):
+        """相同生成依据的新画布或同画布再提，换请求号不能清除未核实外发。"""
+        if not canvas_id and not basis_token:
+            return
+        scope = (Task.input_snapshot['canvas_id'].as_string() == canvas_id if canvas_id else
+                 Task.input_snapshot['storyboard_request']['basis_token'].as_string() == basis_token)
+        prior = await self.db.scalars(self._storyboards(sequence_id).where(
+            scope, Task.status.in_((TaskStatus.failed, TaskStatus.cancelled)),
+            Task.input_snapshot['production_plan_source'].as_string().is_(None),
+            Task.input_snapshot['review_retry_from'].as_string().is_(None)))
+        if any(row.error_code == 'chapter_request_unknown'
+               or (row.execution_state or {}).get('request_state') == 'pending' for row in prior):
+            raise RevisionConflict('上次模型请求结果未核实，重试可能重复计费，请先核对回执')
+
     async def _submit(self, chapter_id: str, sequence_id: str, body: StoryboardRequest,
                       *, canvas_id: str | None = None, failed: Task | None = None, regenerate: bool = False,
                       structure_choice_id: str | None = None, correction_notes: str = "") -> StoryboardTaskRead:
@@ -631,11 +645,10 @@ class SceneStoryboardService(SceneObjectService):
             return await self._storyboard_read(existing)
         if not sequence.is_current:
             raise RevisionConflict('历史场次不能重新提取或重试分镜' if canvas_id else '历史场次不能新建分镜画布')
+        await self._check_generation_risk(sequence_id, canvas_id, body.basis_token)
         if failed:
             await self._ensure_not_retried(sequence_id, failed.id)
-            # 原卡的修复及整场重做都不代表用户已确认重复计费风险。
-            if body.interactive and (failed.error_code == "chapter_request_unknown"
-                                     or (failed.execution_state or {}).get("request_state") == "pending"):
+            if failed.error_code == "chapter_request_unknown" or (failed.execution_state or {}).get("request_state") == "pending":
                 raise RevisionConflict("上次模型请求结果未核实，重试可能重复计费，请先核对回执")
             if body.interactive and regenerate and not body.basis_token:
                 raise RevisionConflict("重新生成前请核对当前画布和全部镜头的影响范围")

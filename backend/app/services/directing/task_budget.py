@@ -119,7 +119,7 @@ def check_reservation(usage, key, shortage):
 def account_operation(root, row, budget, pending):
     """共享行锁下先占用输入估算和最大输出，已返回的请求再按回执差额结算。"""
     state = root.execution_state or {}
-    track_pending = budget.source_basis or budget.division_input
+    track_pending = budget.source_basis or budget.division_input or row.input_snapshot.get("storyboard_limits")
     if pending and state.get('batch_outage'):
         raise BudgetExceeded('批次服务异常，已停止新增请求')
     used = dict(state.get('operation_usage', {}))
