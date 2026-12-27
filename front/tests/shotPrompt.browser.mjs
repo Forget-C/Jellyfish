@@ -3,7 +3,8 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
 const multi = process.argv.includes('--multi')
-const alternatives = multi || process.argv.includes('--alternatives')
+const mixed = process.argv.includes('--mixed')
+const alternatives = mixed || multi || process.argv.includes('--alternatives')
 const stalled = process.argv.includes('--stalled')
 const once = process.argv.includes('--once')
 const reference = process.argv.includes('--reference')
@@ -61,6 +62,9 @@ const assistant = await startAssistant(async (messages, turn) => {
     second.title = '街灯改稿'
     second.changes[0].change.text = '街灯下的雨夜'
     args.groups.push(second)
+    if (mixed) args.groups.push({ title: '调整时长', changes: [{
+      kind: 'edit_field', change: { card_id: 'draft', target: { kind: 'video_duration' }, text: '5' },
+    }] })
     if (multi) {
       for (const [card_id, text] of [['next', '门铃雨声'], ['clip', '雨夜回家']]) {
         const group = structuredClone(second)
@@ -96,6 +100,7 @@ async function exercise() {
   const clip = { id: 'clip', type: 'model.video', model_id: 'story-video-model', prompt: { segments: [{ id: 'body', kind: 'text', text: '未选卡私有正文' }] } }
   const draft = { ...clip, id: 'draft', prompt: { segments: [{ id: 'body', kind: 'text', text: '手写雨夜' }] } }
   const next = { ...clip, id: 'next', prompt: { segments: [{ id: 'body', kind: 'text', text: '门铃骤响' }] } }
+  if (mixed) draft.config = { seconds: 8 }
   if (reference) {
     document.cards.push({ id: 'noise', type: 'content.text', text: '敲门声' })
     document.edges = [{ id: 'foley', source_card: 'noise', source_port: 'text', target_card: 'draft', target_port: 'text' }]
@@ -304,6 +309,7 @@ async function exercise() {
   const comparison = panel.getByRole('region', { name: '正文差异' })
   if (alternatives) {
     assert.equal(await comparison.count(), 2, await panel.innerText())
+    if (mixed) assert.equal(await panel.getByRole('radio').count(), 2, await panel.innerText())
     assert.ok(await approve.isDisabled())
     const session = studio + '/chat/sessions/canvas/' + id
     const turn = (await send(session + '/snapshot')).history.turns.find(item => item.proposal)
@@ -319,6 +325,11 @@ async function exercise() {
     }
     assert.equal((await send(path)).revision, revision)
     await panel.getByRole('radio', { name: '街灯改稿' }).check()
+    if (mixed) {
+      const duration = panel.getByRole('checkbox', { name: '采用调整时长' })
+      assert.equal(await duration.isChecked(), false)
+      if (process.argv.includes('--duration')) await duration.check()
+    }
   }
   await comparison.first().waitFor({ timeout: 5000 })
   assert.match(await comparison.first().textContent(), /手写雨夜/)
@@ -366,6 +377,7 @@ async function exercise() {
   const saved = await send(path)
   assert.equal(saved.document.cards.find(card => card.id === 'draft').prompt.segments[0].text, accepted)
   assert.equal(saved.document.cards.find(card => card.id === 'clip').prompt.segments[0].text, '未选卡私有正文')
+  if (mixed) assert.equal(saved.document.cards.find(card => card.id === 'draft').config.seconds, process.argv.includes('--duration') ? 5 : 8)
   await panel.getByRole('button', { name: '关闭画布助手' }).click()
   for (const [action, expected] of [['撤销操作', '手写雨夜'], ['重做操作', accepted]]) {
     await button(action).click()

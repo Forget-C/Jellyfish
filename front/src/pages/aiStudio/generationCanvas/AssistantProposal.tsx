@@ -224,10 +224,15 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
   const selectable = activeGroups.length > 1 && activeGroups.every(group =>
     group.edits.length === 1 && group.edits[0].target.kind === 'acceptance_requirement')
   const [excluded, setExcluded] = useState<string[]>([])
-  const alternatives = activeGroups.length > 1 && activeGroups.every(group => group.edits.length === 1
+  const prompts = activeGroups.filter(group => group.edits.length === 1
     && group.edits[0].card_id === activeCardId && wholePrompt(group.edits[0], document))
+  const alternatives = prompts.length > 1
+  const independent = alternatives ? activeGroups.filter(group => !prompts.includes(group)) : []
+  const [included, setIncluded] = useState<string[]>([])
   const [choice, setChoice] = useState<string>()
-  const selectedGroups = activeGroups.filter(group => alternatives ? choice === group.id : !selectable || !excluded.includes(group.id))
+  const selectedGroups = activeGroups.filter(group => alternatives
+    ? group.id === choice || (independent.includes(group) && included.includes(group.id))
+    : !selectable || !excluded.includes(group.id))
   const noneSelected = (alternatives || selectable) && !selectedGroups.length
   const [draft, setDraft] = useState<{ key: string; text: string }>()
   const [applying, setApplying] = useState(false)
@@ -431,14 +436,26 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
             <DraftPreview edit={group.edits[0]} document={document} />
           </div>)}
         </>}
-        {alternatives && <Radio.Group value={choice} disabled={editDisabled || !!activeFeedback}
+        {alternatives && <Radio.Group value={choice} disabled={editing || editDisabled || !!activeFeedback}
           onChange={event => setChoice(event.target.value)}>
           <p>{uiText('请选择一份正文，采用时将拒绝其余候选。')}</p>
-          {activeGroups.map(group => <div key={group.id}>
+          {prompts.map(group => <div key={group.id}>
             <Radio value={group.id}>{group.title}</Radio>
             <DraftPreview edit={group.edits[0]} document={document} />
           </div>)}
         </Radio.Group>}
+        {independent.length > 0 && <>
+          <small>{uiText('其他改动需单独勾选，未选的改动将被拒绝。')}</small>
+          {independent.map(group => <div key={group.id}>
+            <Checkbox disabled={editing || editDisabled || !!activeFeedback} checked={included.includes(group.id)}
+              onChange={event => setIncluded(event.target.checked ? [...included, group.id] : included.filter(id => id !== group.id))}>
+              {uiText('采用{{title}}', { title: group.title })}
+            </Checkbox>
+            {group.edits.map(item => <p key={JSON.stringify([item.card_id, item.target])}>
+              {fieldLabel(item.target, uiText)} · {item.before} → {item.after}
+            </p>)}
+          </div>)}
+        </>}
         {!selectable && !alternatives && activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && ['model_prompt_segment', 'acceptance_requirement'].includes(edit.target.kind))
           .map(edit => <DraftPreview key={JSON.stringify(edit.target)} candidate={editing ? draft.text : undefined} edit={edit} document={document} changes={activeGroups.flatMap(group => group.edits)} />)}
         {activeGroups.flatMap(group => group.edits).map(edit => 'affected_shots' in edit.target &&
