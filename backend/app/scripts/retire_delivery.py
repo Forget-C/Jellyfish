@@ -70,6 +70,11 @@ async def release(db, draft_id, canvas_id):
 
 
 async def reconcile(db, decision_id):
+    """仅核回建卡决定。已在执行的布局不推测交付，随 unknown 返回并继续停写核对。
+
+    外层事务正常退出时会提交已核回执并停止其扫描。仍能触发写入的等待布局或
+    其他提案必须先处理，抛错使整批回滚，避免部分解除。
+    """
     decision = await db.get(ApprovalDecision, decision_id)
     if not decision or decision.id != decision_id or decision.action != 'approve':
         raise ValueError('请核对批准决定')

@@ -1,6 +1,7 @@
 """S02e 一次性只读盘点。使用分镜演练专库地址，报告不含原文、配置和文件内容。"""
 import asyncio
 import json
+from hashlib import sha256
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -11,8 +12,8 @@ from app.models.canvas_assistant import CanvasAssistantQueuedMessage, CanvasAssi
 from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.models.directing import DirectingRevision, DivisionVersion, Sequence, StoryboardDraft
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
-from app.models.generation_canvas import CanvasRunNode, GenerationCanvas
-from app.scripts.storyboard_retirement import copy_url, has_submission, legacy_waits, records, task_summary
+from app.models.generation_canvas import CanvasPreview, CanvasRunNode, GenerationCanvas
+from app.scripts.storyboard_retirement import copy_url, has_submission, legacy_waits, records, standalone_step, task_summary
 
 
 def item(tenant, project):
@@ -32,6 +33,7 @@ def link(tasks, source, target, reason, source_id):
         task['block'].append('cross_scope:' + source_id)
 
 
+MIXED_CHECKPOINT = 'mixed_checkpoint'
 OBJECT_BATCH = {
     'storyboard_clues': 'directing_chapter_clues',
     'storyboard_objects': 'directing_object_extract',
@@ -74,7 +76,7 @@ def task_item(row, projects):
     if 'request_unknown' in task_summary(row)['blockers']:
         result['block'].append('request_unknown')
     if state.keys() - {'resume', 'pending', 'request_state', 'repair', 'budget_usage'}:
-        result['block'].append('mixed_checkpoint')
+        result['block'].append(MIXED_CHECKPOINT)
     return result
 
 
@@ -105,11 +107,17 @@ async def storyboard_links(db, tasks, projects):
     return drafts
 
 
-async def media_links(db, tasks):
+async def media_links(db, tasks, projects):
     files = {key: dict(tenant=tenant, uses=[], tasks=[], block=[], keep=['original'])
              for key, tenant in await db.execute(select(FileItem.id, FileItem.tenant_id))}
     for row in await db.scalars(select(FileUsage)):
-        files[row.file_id]['uses'].append(f'{row.project_id}:{row.usage_kind}:{row.source_ref}')
+        entry = files[row.file_id]
+        if row.project_id is not None:
+            if not projects.get(row.project_id):
+                entry['block'].append('ownership_unknown')
+            elif projects[row.project_id] != entry['tenant']:
+                entry['block'].append('cross_scope:' + row.project_id)
+        entry['uses'].append(f'{row.project_id}:{row.usage_kind}:{row.source_ref}')
     for model in (TaskInput, TaskOutput):
         for key, target in await db.execute(select(model.file_id, model.task_id)):
             entry = files[key]
@@ -127,12 +135,21 @@ async def canvas_links(db, tasks):
     for canvas, node, target in await db.execute(select(CanvasRunNode.canvas_id, CanvasRunNode.id, CanvasRunNode.task_id)):
         if target:
             link(tasks, canvases[canvas], target, 'node:' + node, node)
-    for canvas, pending in await db.execute(select(CanvasAssistantSession.canvas_id, CanvasAssistantSession.pending_token)):
-        if pending:
-            canvases[canvas]['block'].append('verify_pending_turn')
+    for session in await db.scalars(select(CanvasAssistantSession)):
+        if any(value is not None for value in (session.pending_token, session.pending_until,
+                                                session.pending_request, session.pending_checkpoint)):
+            entry = canvases[session.canvas_id]
+            entry['pending'] = records(records(session.pending_request).get('command')).get('request_id')
+            entry['block'].append('verify_pending_turn')
+    for row in await db.scalars(select(CanvasPreview).order_by(CanvasPreview.token)):
+        # 预检令牌可用于提交，只展示其摘要及绑定依据。
+        key = sha256(row.token.encode()).hexdigest()
+        previews = canvases[row.canvas_id].setdefault('previews', {})
+        previews[key] = dict(card=row.card_id, revision=row.revision, basis=row.basis_hash,
+                             expires=row.expires_at.isoformat())
     for row in await db.scalars(select(CanvasAssistantQueuedMessage)):
         canvases[row.canvas_id]['keep'].append(f'queue:{row.request_id}:{row.state}')
-        if not row.turn_id:
+        if row.state in ('queued', 'admitted') or (not row.turn_id and row.state != 'removed'):
             canvases[row.canvas_id]['block'].append('verify_queue:' + row.request_id)
     decisions = {}
     for row in await db.scalars(select(ApprovalDecision)):
@@ -169,9 +186,7 @@ def isolated_step(row, entry):
     state = records(row.storyboard_interaction)
     if row.status not in ('failed', 'cancelled') or state.keys() != {'resume'}:
         return False
-    resume = records(state['resume'])
-    step = resume.get('step')
-    return resume.keys() == {'step'} and isinstance(step, int) and not isinstance(step, bool)
+    return standalone_step(state['resume'])
 
 
 async def inventory(db):
@@ -208,7 +223,7 @@ async def inventory(db):
         if target:
             link(tasks, labs[session], target, 'message:' + key, key)
     drafts = await storyboard_links(db, tasks, projects)
-    files = await media_links(db, tasks)
+    files = await media_links(db, tasks, projects)
     canvases, approvals = await canvas_links(db, tasks)
     for row in rows:
         entry = tasks[row.id]

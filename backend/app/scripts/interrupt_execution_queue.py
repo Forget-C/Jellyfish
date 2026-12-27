@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models import Task
 from app.scripts.execution_inventory import OBJECT_BATCH, inventory
-from app.scripts.storyboard_retirement import copy_url, records
+from app.scripts.storyboard_retirement import copy_url, records, standalone_step
 from app.services.task_service import WAITING_CLUES, WAITING_EXTRACTIONS, utcnow
 
 
@@ -59,6 +59,24 @@ def verify_batches(rows, drafts):
         raise ValueError('保持停写，对象批次未核实')
 
 
+def pending_queue(rows, report):
+    """普通中断和同库解除等待共用同一资格与完整批次检查。"""
+    verify_batches(rows, report['drafts'])
+    pending = set()
+    for row in rows:
+        if row.status in ('queued', 'running'):
+            item = report['tasks'][row.id]
+            linked = item['batch'] or item['root'] or item['children'] or row.retry_of_task_id
+            state = records(row.storyboard_interaction)
+            legacy = state.keys() == {'resume'} and standalone_step(state['resume'])
+            chapter = (row.kind, row.target_type) == ('chapter_analysis', 'chapter_analysis')
+            if (not (chapter or row.target_type in OBJECT_BATCH)
+                    or row.status not in item['release'] or linked or not legacy):
+                raise ValueError('保持停写，存在未核实旧队列')
+            pending.add(row.id)
+    return pending
+
+
 async def interrupt(db, approved):
     """只在独占旧副本中断已核实范围。"""
     await require_exclusive(db)
@@ -66,21 +84,7 @@ async def interrupt(db, approved):
     report = await inventory(db)
     if report['blocked'] or report['approvals'] or report['canvases'] or report['labs']:
         raise ValueError('保持停写，存在未核实的依赖')
-    verify_batches(rows, report['drafts'])
-    pending = set()
-    for row in rows:
-        if row.status in ('queued', 'running'):
-            item = report['tasks'][row.id]
-            linked = item['batch'] or item['root'] or item['children'] or row.retry_of_task_id
-            resume = records(row.storyboard_interaction.get('resume'))
-            step = resume.get('step')
-            legacy = (set(row.storyboard_interaction) == {'resume'} and resume.keys() == {'step'}
-                      and isinstance(step, int) and not isinstance(step, bool))
-            chapter = (row.kind, row.target_type) == ('chapter_analysis', 'chapter_analysis')
-            if (not (chapter or row.target_type in OBJECT_BATCH)
-                    or row.status not in item['release'] or linked or not legacy):
-                raise ValueError('保持停写，存在未核实旧队列')
-            pending.add(row.id)
+    pending = pending_queue(rows, report)
     if not pending and approved == {row.id for row in rows if row.error_code == 'upgrade_interrupted'}:
         return
     if pending != approved:

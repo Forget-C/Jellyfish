@@ -8,8 +8,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.models import Task
-from app.scripts.execution_inventory import inventory
-from app.scripts.storyboard_retirement import copy_url, records
+from app.scripts.execution_inventory import MIXED_CHECKPOINT, inventory
+from app.scripts.storyboard_retirement import copy_url, records, standalone_step
 
 
 async def detach(db, tenant, project, task):
@@ -20,17 +20,15 @@ async def detach(db, tenant, project, task):
         return dict(report, block=['ownership_unknown'])
     entry = (await inventory(db))['tasks'][task]
     state = records(row.storyboard_interaction)
-    resume = records(state.get('resume'))
     # 盘点对混合列默认阻断。此处只允许已识别的同级业务字段，绝不拆解嵌套正文。
-    blockers = [reason for reason in entry['block'] if reason != 'mixed_checkpoint']
+    blockers = [reason for reason in entry['block'] if reason != MIXED_CHECKPOINT]
     completed = (row.kind == 'directing_divide' and row.status == 'succeeded' and row.result
                  and row.execution_progress is None)
     linked = entry['batch'] or entry['children'] or row.retry_of_task_id
-    step = resume.get('step')
-    independent = (resume.keys() == {'step'} and isinstance(step, int) and not isinstance(step, bool)
+    independent = (standalone_step(state.get('resume'))
                    and not state.keys() - {'resume', 'budget_usage', 'choice'})
     if not completed or linked or not independent:
-        blockers.append('mixed_checkpoint')
+        blockers.append(MIXED_CHECKPOINT)
     if blockers:
         return dict(report, block=blockers)
     row.storyboard_interaction = {key: value for key, value in state.items() if key != 'resume'}

@@ -123,3 +123,36 @@ async def test_reenter_upgrade(tmp_path, loopback):
             assert (await db.get(Task, 'empty')).execution_progress is None
         await replay(engine)
         assert photo.read_bytes() == b'synthetic' and not loopback[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.getenv('RUN_U08') != '1', reason='requires disposable Docker MySQL')
+async def test_protect_message_source(loopback):
+    from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
+    with rehearsal() as (sql, dump, url):
+        upgrade(url)
+        engine = create_async_engine(url, poolclass=NullPool)
+        sessions = async_sessionmaker(engine)
+        async with sessions.begin() as db:
+            await seed(db, loopback[0])
+            db.add(ExperimentSession(id='lab', tenant_id='one', lab_type='image'))
+            for key in ('discard', 'unlinked'):
+                db.add(Task(id=key, tenant_id='one', initiator_user_id='same', project_id='p',
+                            target_type='storyboard_draft', target_id='draft', kind='directing_storyboard',
+                            status='failed', stage='failed', storyboard_interaction={'resume': {'step': 3}}))
+        sql('SET GLOBAL read_only=ON')
+        assert inspect_copy(url)['candidates']['tasks'] == ['discard', 'unlinked']
+        async with sessions.begin() as db:
+            db.add(ExperimentMessage(id='history', session_id='lab', sequence=1, role='task',
+                                     content='历史', task_id='discard'))
+        before = dump(SOURCE)
+        assert 'message:history' in inventory(url)['tasks']['discard']['keep']
+        result = inspect_copy(url, '--retire-tasks', 'discard', 'unlinked')
+        assert result['blocked'] == {'discard': 'reference'} and not result['retired']
+        assert before == dump(SOURCE)
+        assert inspect_copy(url)['candidates']['tasks'] == ['unlinked']
+        assert inspect_copy(url, '--retire-tasks', 'unlinked')['retired'] == ['unlinked']
+        async with sessions() as db:
+            message = await db.get(ExperimentMessage, 'history')
+            assert message.content == '历史' and (await db.get(Task, message.task_id)).id == 'discard'
+        await engine.dispose()

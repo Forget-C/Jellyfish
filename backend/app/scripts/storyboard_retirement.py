@@ -16,7 +16,10 @@ from app.models.canvas_assistant import CanvasAssistantSession
 from app.models.canvas_edit_approval import CanvasEditApprovalSnapshot
 from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.models.generation_canvas import CanvasRun, CanvasRunNode, GenerationCanvas
-from app.models.directing import StoryboardAbandonment, StoryboardDraft
+from app.models.directing import (
+    DirectingAction, DirectingBatchItem, DirectingRevision, DivisionVersion, StoryboardAbandonment, StoryboardDraft, Take,
+)
+from app.models.experiment_sessions import ExperimentMessage
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.chapters.storyboards import DELIVERY_STAGES, read_draft
 from app.services.generation_canvas.store import CanvasStore
@@ -134,6 +137,13 @@ def has_submission(snapshot):
     return isinstance(snapshot, list) and any(has_submission(value) for value in snapshot)
 
 
+def standalone_step(value):
+    """步骤号必须是独立整数，拒绝布尔值和混入选择等业务内容的对象。"""
+    resume = records(value)
+    step = resume.get('step')
+    return resume.keys() == {'step'} and isinstance(step, int) and not isinstance(step, bool)
+
+
 def protected_checkpoint(state):
     """无法确认独立的步骤或夹有业务属性的记录均留待核实。"""
     if state is None:
@@ -142,9 +152,7 @@ def protected_checkpoint(state):
         return True
     if 'resume' not in state:
         return False
-    resume = records(state['resume'])
-    step = resume.get('step')
-    return resume.keys() != {'step'} or not isinstance(step, int) or isinstance(step, bool)
+    return not standalone_step(state['resume'])
 
 
 def task_summary(task):
@@ -227,7 +235,7 @@ async def canvas_inventory(db, drafts, files, tasks):
     return canvases
 
 
-async def preflight(db):
+async def preflight(db, *, locking=False):
     """只返回标识与范围，不输出原文、模型配置或文件内容。"""
     files = {key: dict(canvases=[], drafts=[], usages=[], tasks=[]) for key in await db.scalars(select(FileItem.id))}
     protected = {}
@@ -236,7 +244,13 @@ async def preflight(db):
     owners = dict((await db.execute(select(Chapter.id, Chapter.project_id))).all())
     rows = list(await db.scalars(select(Task).order_by(Task.id)))
     tasks = {row.id: task_summary(row) for row in rows if row.target_type in TARGETS}
-    shared = set(await db.scalars(select(TaskEvent.task_id).distinct()))
+    # 字符串来源也需保护。执行时用当前锁定读核对，包括首次盘点后新增的消息。
+    shared = set()
+    for column in (TaskEvent.task_id, ExperimentMessage.task_id, CanvasGenerationApproval.task_id,
+                   DivisionVersion.source_task_id, DirectingRevision.source_task_id, Take.task_id,
+                   DirectingAction.task_id, DirectingBatchItem.task_id):
+        query = select(column).where(column.is_not(None))
+        shared.update(await db.scalars(query.with_for_update() if locking else query))
     for row in rows:
         if (row.execution_progress is not None or row.result is not None or has_submission(row.input_snapshot)
                 or protected_checkpoint(row.storyboard_interaction)):
@@ -310,7 +324,7 @@ async def retire(db, task_ids, draft_ids):
     """仅退役列明的旧执行。锁住副本中的草稿与任务，避免领取、重试与交付穿过复核窗口。"""
     drafts = {row.id: row for row in await db.scalars(select(StoryboardDraft).with_for_update())}
     rows = {row.id: row for row in await db.scalars(select(Task).with_for_update())}
-    report = await preflight(db)
+    report = await preflight(db, locking=True)
     blocked, revoked = {}, {}
     for key in draft_ids:
         item = report['drafts'].get(key)
@@ -327,7 +341,7 @@ async def retire(db, task_ids, draft_ids):
             draft.task_ids = {k: v for k, v in draft.task_ids.items() if v not in task_ids}
     if draft_ids:
         await db.flush()
-        report = await preflight(db)
+        report = await preflight(db, locking=True)
     linked = {key for file in report['protected_files'].values() for key in file['tasks']}
     for document in await db.scalars(select(GenerationCanvas.document).with_for_update()):
         linked.update(task_ids.intersection(references(document)))
