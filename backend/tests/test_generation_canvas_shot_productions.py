@@ -156,3 +156,13 @@ async def test_admission_keeps_original_shot_and_position_after_card_transfer(ru
     history = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs']
     assert len(history) == 1 and history[0]['id'] == receipt['run_id']
     assert history[0]['production'] == receipt['production']
+
+    released = {**document, 'cards': [*document['cards'][:-1], {**second, 'productions': []}]}
+    response = await save(runtime, released, 4, 'release')
+    assert response.is_success, response.text
+    replay = await save(runtime, document, 3, 'transfer')
+    assert replay.is_success, replay.text
+    reopened = (await runtime.client.get(runtime.url)).json()['data']
+    assert reopened['revision'] == 5
+    assert all(not card.get('productions') for card in reopened['document']['cards'])
+    assert (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs'] == history

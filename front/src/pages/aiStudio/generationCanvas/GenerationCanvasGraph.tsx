@@ -262,7 +262,8 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   const productionShot = production && cards.find(card => card.id === production.source && card.type === 'direction.shot') as ShotDesignCard | undefined
   const productionModel = production && cards.find(card => card.id === production.target && productionRoles[card.type || ''])
   const previousShot = production && cards.find((card): card is ShotDesignCard => 'productions' in card && card.id !== production.source && !!card.productions?.some(item => item.model_card_id === production.target))
-  const previousRole = previousShot?.productions?.find(item => item.model_card_id === production?.target)?.role
+  const previousItem = previousShot?.productions?.find(item => item.model_card_id === production?.target)
+  const previousPosition = previousShot && positionTitle(previousShot, previousItem?.position_id)
   const [showAllProductions, setShowAllProductions] = useState(false)
   const [minimapOpen, setMinimapOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -1660,7 +1661,10 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
       setContextMenu(undefined)
     }} />}
     {!readonly && productionShot && productionModel && <ProductionDialog
-      document={document} previous={previousShot && previousRole ? { name: stackMemberTitle(previousShot.id), role: previousRole } : undefined}
+      document={document} previous={previousShot && previousItem ? {
+        name: stackMemberTitle(previousShot.id) + (previousPosition ? ' · ' + uiText(previousPosition.label) + ' ' + previousPosition.number : ''),
+        role: previousItem.role,
+      } : undefined}
       shot={productionShot} model={productionModel} shotName={stackMemberTitle(productionShot.id)} modelName={stackMemberTitle(productionModel.id)}
       onCancel={() => setProduction(undefined)} onChange={productions => {
         if (previousShot) {
