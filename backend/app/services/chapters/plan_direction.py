@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.core.contracts.task import TaskStatus
+from app.core.tenant_access import request_initiator
 from app.models.task import Task
 from app.schemas.studio.shooting_plans import ObjectQuestion
 
@@ -476,6 +477,29 @@ async def _inspection(db, project_id, plan, scope, review):
             scope.storyboard['design'].pop(key, None)
 
 
+async def _attempts(db, chapter, plan, review):
+    """仅沿用本人对本版同一遗漏的尝试，不转交其他创作者或其他问题的材料。"""
+    meta = Task.input_snapshot['task_public_metadata']
+    user = request_initiator(db)
+    prior = await db.scalars(select(Task).where(
+        Task.project_id == chapter.project_id, Task.target_type == 'shooting_direction',
+        Task.kind == PLAN_DIRECTION.key, Task.target_id == plan.id, Task.initiator_user_id == user,
+        Task.target_removed.is_(False), Task.status == TaskStatus.succeeded,
+        meta['chapter_id'].as_string() == chapter.id, meta['revision'].as_integer() == plan.revision,
+        meta['inspection'].as_string() == review.focus, meta['correction'].as_string() == review.correction,
+        Task.input_snapshot['agent_request']['shot_review']['shot_id'].as_string() == str(review.shot_id)
+    ).order_by(Task.created_at.desc(), Task.id.desc()))
+    attempts = []
+    field = 'sound' if review.focus == 'sound' else 'picture'
+    for task in prior:
+        if task.initiator_user_id != user or task.input_snapshot['agent_request']['shot_review']['correction'] != review.correction:
+            continue
+        result = task.result or {}
+        attempts.append(dict(candidate=next((row[field] for row in result.get('shots', [])), None),
+                             reasons=[row['reason'] for row in result.get('draft_review', {}).get('findings', [])]))
+    return attempts
+
+
 async def submit_direction(db, chapter, plan_id, body):
     """同一章锁与方案修订保护授权，任务成功仅生成候选。"""
     plan = await read(db, chapter.id, plan_id)
@@ -512,6 +536,8 @@ async def submit_direction(db, chapter, plan_id, body):
                                       body.suggestion, reveal_check=body.reveal_check, profession=profession)
     if body.shot_review:
         await _inspection(db, chapter.project_id, plan, scope, body.shot_review)
+        if body.shot_review.correction:
+            scope.storyboard['inspection']['attempts'] = await _attempts(db, chapter, plan, body.shot_review)
     if body.coordinate_from:
         await _coordinate(db, chapter, plan, scope, body.coordinate_from)
     await _require_independent(db, chapter, plan.id, scope)
@@ -585,6 +611,7 @@ async def _current_scope(db, project_id, plan, scope):
     if scope.storyboard and (inspection := scope.storyboard.get('inspection')):
         await _inspection(db, project_id, plan, actual, ShotReview(
             focus=inspection['focus'], shot_id=inspection['shots'][0]['id'], correction=inspection['correction']))
+        actual.storyboard['inspection']['attempts'] = inspection['attempts']
     if scope.storyboard and (previous := scope.storyboard.get('predecessor')):
         from app.services.chapters.plan_wait import predecessor
         actual.storyboard['predecessor'] = predecessor(plan, previous['scene'], target)

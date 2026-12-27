@@ -186,10 +186,11 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
       {waits.map(item => <p key={item.id}>{t('待补资料')} · {item.text}</p>)}
       {items.map(({ part, target, state, text, task }, i) => part === 'storyboard' && task ?
         <article key={task.task_id}>
-          <b>{task.metadata?.inspection ? t('已保存分镜审查') : labels[part]} · {state}</b> · {task.task_id.slice(0, 8)}
+          <b>{task.metadata?.correction ? t('局部修正') : task.metadata?.inspection ? t('已保存分镜审查') : labels[part]} · {state}</b> · {task.task_id.slice(0, 8)}
+          {task.metadata?.correction && <p>{task.metadata.correction}</p>}
           {!plan.adopted_drafts?.[task.task_id] && task.metadata?.review_revision === plan.revision &&
             !!task.metadata.eligible_shots?.length &&
-            <Button size="small" disabled={disabled} onClick={() => adoptDraft(task.task_id)}>{t('采用合格分镜')}</Button>}
+            <Button size="small" disabled={disabled} onClick={() => adoptDraft(task.task_id)}>{task.metadata.correction ? t('采用局部修正') : t('采用合格分镜')}</Button>}
           {task.metadata?.inspected_shots && <p>{task.metadata.inspection === 'all' ? t('全面审查') :
             task.metadata.inspection === 'coverage' ? t('覆盖') : labels[task.metadata.inspection]} · {t('审查镜头')} · {task.metadata.inspected_shots.map((id: string) => {
             const index = plan.shots?.findIndex(row => row.id === id) ?? -1

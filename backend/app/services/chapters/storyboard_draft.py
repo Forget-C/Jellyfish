@@ -158,10 +158,15 @@ def _correct(llm, scope, text, inspection):
                           basis=inspection['correction'], reason=reason.strip() if isinstance(reason, str)
                           and reason.strip() else '没有独立有效的补充', impact='原稿保持不变', next_step='请人工取舍')
         return [], DraftReview(findings=[finding], complete=False)
-    candidate = {key: value for key, value in original.items() if key in DraftShot.model_fields}
+    candidate = DraftShot.model_validate(original, extra='ignore').model_dump()
     candidate[field] = '；'.join(filter(None, (previous, addition.strip())))
     shots = [DraftShot.model_validate(candidate)]
-    return shots, review_draft(llm, scope, shots)
+    review = review_draft(llm, scope, shots)
+    if not review.complete and not review.findings:
+        review.findings.append(Finding(target=original['item_ids'][0], position=1, severity='uncertain',
+                                       basis=inspection['correction'], reason='未能确认问题已完全解决',
+                                       impact='原稿保持不变', next_step='请人工核对候选与邻镜'))
+    return shots, review
 
 
 def _validate(scope, text):

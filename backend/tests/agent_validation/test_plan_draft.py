@@ -385,3 +385,44 @@ def test_local_correction():
         data(client.put(path, json=dict(save, revision=4, adopt_draft=task['task_id'])))
         assert data(client.get(path))['shots'] == [dict(target, sound='远处汽笛'), neighbor, distant]
         assert len(receipts) == 4
+
+        action = dict(focus='blocking', shot_id=neighbor['id'], correction='上次停在门动，缺关门收尾')
+        saved = data(client.get(path))
+        for invalid in (dict(action, correction=' '), dict(action, shot_id=None), dict(action, focus='all')):
+            assert client.post(url, json=dict(body, revision=5, request_id=str(uuid4()), shot_review=invalid)).status_code == 422
+        finding = dict(target='b', position=1, severity='conflict', basis='门动', reason='提前转身',
+                       impact='前后不接', next_step='保留原方向')
+        for proposal, outcome in [
+            (dict(append='门动'), None),
+            (dict(append='转身关门'), dict(findings=[finding], resolved=True)),
+            (dict(append='门半掩'), dict(findings=[], resolved=False)),
+            (dict(append='合拢', shots=[]), None),
+            (dict(order=['b', 'a']), None),
+            (dict(delete='a'), None),
+            (dict(decision='需要更改重要决定'), None),
+            (dict(append='门合拢'), dict(findings=[], resolved=True)),
+        ]:
+            count = len(receipts)
+            replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(proposal), 'stop')])
+            if outcome:
+                replies.queue.append((json.dumps(outcome), 'stop'))
+            request = dict(body, revision=5, request_id=str(uuid4()), shot_review=action)
+            task = execute(client, worker, client.post(url, json=request))
+            assert task['status'] == 'succeeded'
+            assert len(receipts) == count + (3 if outcome else 2)
+            if proposal == dict(append='门半掩'):
+                evidence = json.loads(receipts[count+1]['request']['messages'][-1]['content'])
+                assert '提前转身' in str(evidence) and '转身关门' in str(evidence)
+                assert '遗漏汽笛' not in str(evidence)
+            assert data(client.get(path)) == saved
+            report = task['result']['draft_review']
+            adopted = client.put(path, json=dict(save, revision=5, adopt_draft=task['task_id']))
+            if proposal == dict(append='门合拢'):
+                data(adopted)
+                assert data(client.get(path))['shots'] == [saved['shots'][0], dict(neighbor, picture='门动；门合拢'), distant]
+            else:
+                assert adopted.status_code == 409 and data(client.get(path)) == saved
+                assert report['findings'], proposal
+                if outcome and outcome['findings']:
+                    assert report['findings'] == [finding]
+            assert len(receipts) == count + (3 if outcome else 2)

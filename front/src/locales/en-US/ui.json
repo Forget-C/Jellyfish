@@ -1,4 +1,10 @@
 {
+  "遗漏问题与已有尝试": "Omission and prior attempts",
+  "授权补声音并复查": "Authorize sound addition and review",
+  "授权补动作收尾并复查": "Authorize action ending and review",
+  "局部修正": "Local correction",
+  "采用局部修正": "Apply local correction",
+  "仅补本镜遗漏，复查候选和邻镜。默认文本模型最多请求三次，费用未知。采用前不改稿。": "Only fill the selected gap and review the candidate and adjacent shots. Up to three default text model requests, cost unknown. No changes until applied.",
   "等待前场正式分镜": "Wait for earlier storyboard",
   "不等待": "Do not wait",
   "授权等待并自动生成一次": "Authorize waiting and one automatic run",
