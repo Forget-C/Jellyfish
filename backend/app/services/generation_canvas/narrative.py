@@ -68,6 +68,8 @@ def _validate_external_sources(shot, cards):
                 allowed.add('content.image')
             if position.purpose in ('video', 'segment', 'external', 'live_action'):
                 allowed.add('content.video')
+            if position.purpose in ('audio', 'external'):
+                allowed.add('content.audio')
             files = set()
             for source in position.external_sources:
                 card = cards.get(source.card_id)
