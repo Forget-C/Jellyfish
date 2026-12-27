@@ -14,7 +14,8 @@ export function AssistantActionSummary({ turn, locate }: {
   const pending = edits.filter(group => groupIsPending(group, turn.approval_audit)).length
   if (Number(pending > 0) + Number(!!layout) + Number(!!generation) < 2) return null
   const layoutState = layout?.state === 'applied' ? uiText('布局已执行')
-    : layout?.state === 'waiting' || layout?.state === 'executing' ? uiText('等待画布执行布局')
+    : layout?.state === 'executing' ? uiText('布局已批准，执行结果待核实')
+    : layout?.state === 'waiting' ? uiText('布局已批准，等待画布执行')
       : layout?.state === 'proposed' ? uiText('待审批') :
         layout?.state === 'stale' ? uiText('布局未执行，请核对当前卡片和位置') : uiText('建议已拒绝')
   const generationState = generation?.state === 'reapproval_required' ? uiText('生成输入已变化，待重新批准')

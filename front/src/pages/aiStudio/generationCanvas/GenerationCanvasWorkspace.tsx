@@ -242,12 +242,12 @@ function OwnedCanvasWorkspace({
     settingsError: editor.error,
     saveSettings: changes => promptEditors.size ? Promise.resolve(false) : editor.commitSettings(changes),
   }
-  const applyAssistantLayout = async (sourceId: string, proposal: CanvasAssistantLayout, claim: () => Promise<void>): Promise<AssistantLayoutOutcome> => {
+  const applyAssistantLayout = async (sourceId: string, proposal: CanvasAssistantLayout, claim: () => Promise<boolean>): Promise<AssistantLayoutOutcome> => {
     if (!document || promptEditors.size || !ownership.canEdit()) return 'deferred'
     const prepared = await editor.prepareCommittedEdit()
     if (!prepared || scope !== latestScope.current || !ownership.canEdit() || !assistantLayout.current) return 'deferred'
     if (assistantLayout.current.plan(sourceId, proposal).outcome === 'deferred') return 'deferred'
-    await claim()
+    if (!await claim()) return 'deferred'
     if (scope !== latestScope.current || !ownership.canEdit() || !assistantLayout.current) return 'deferred'
     const { document: current } = prepared
     const group = proposal.group
@@ -387,6 +387,7 @@ function OwnedCanvasWorkspace({
           onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })}
           canvasId={canvasId} projectId={projectId} storyboard={Boolean(projectId)} cards={document.cards ?? []} localDraft={uncreated} saveForAssistant={editor.saveForAssistant} draftPromoting={uncreated && saving}
           cardTitles={Object.fromEntries((catalog.current?.cards ?? []).map(card => [card.type, card.title]))}
+          hasLayoutReceipt={id => !!assistantLayout.current?.hasReceipt(id)}
           applyLayout={applyAssistantLayout}
           openRun={runId => setAssistantHistoryTarget({ canvasId, runId })}
           approvalDisabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || editor.conflict}

@@ -185,8 +185,10 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     assert (await canvas_client.post(stopped_layout, json={'action': 'claim'})).status_code == 409
     claimed = await canvas_client.post(decision, json={'action': 'claim'})
     assert claimed.json()['data']['state'] == 'executing'
+    assert claimed.json()['meta'] == {'claimed': True}
+    replay = {**claimed.json(), 'meta': {'claimed': False}}
     await assert_layout_blocks_deletion()
-    assert (await canvas_client.post(decision, json={'action': 'claim'})).json() == claimed.json()
+    assert (await canvas_client.post(decision, json={'action': 'claim'})).json() == replay
     action = stop_outcome or 'applied'
     if stop_outcome:
         stopped = await canvas_client.post(canvas_chat_action_url(assistant, '/turns/layout/stop/snapshot'))
@@ -195,7 +197,7 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
         assert turn['stopped'] and turn['layout']['state'] == 'executing'
         await assert_layout_blocks_deletion()
         assert (await canvas_client.post(decision, json={'action': 'approve'})).status_code == 409
-        assert (await canvas_client.post(decision, json={'action': 'claim'})).json() == claimed.json()
+        assert (await canvas_client.post(decision, json={'action': 'claim'})).json() == replay
         wrong_conversation = await canvas_client.post(decision, json={'action': action}, headers={'X-Conversation-Generation': '1'})
         assert wrong_conversation.status_code == 409 and wrong_conversation.json()['detail'] == 'CHAT_CONVERSATION_CHANGED'
     end_revision = revision

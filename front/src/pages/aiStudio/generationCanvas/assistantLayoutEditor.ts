@@ -9,6 +9,7 @@ type LayoutPlan = { outcome: AssistantLayoutOutcome } | {
 }
 
 export type AssistantLayoutEditor = {
+  hasReceipt: (sourceId: string) => boolean
   positions: () => Record<string, CanvasAssistantPoint> | undefined
   plan: (sourceId: string, proposal: CanvasAssistantLayout) => LayoutPlan
 }

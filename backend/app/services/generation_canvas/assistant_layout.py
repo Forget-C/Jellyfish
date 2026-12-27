@@ -80,8 +80,8 @@ class CanvasAssistantLayoutDraft:
 
 
 async def decide_assistant_layout(db, project_id, canvas_id, source_id, action, *,
-                                  conversation_generation: int | None = None) -> CanvasAssistantLayout:
-    """Persist approval separately from a browser's idempotent layout acknowledgement."""
+                                  conversation_generation: int | None = None) -> tuple[CanvasAssistantLayout, bool]:
+    """Return the original layout and whether this request acquired the sole execution claim."""
     canvas = await CanvasStore(db, project_id).get(canvas_id, lock=True)
     if conversation_generation is not None:
         await require_canvas_conversation(db, canvas_id, conversation_generation)
@@ -111,7 +111,7 @@ async def decide_assistant_layout(db, project_id, canvas_id, source_id, action, 
         'applied': ('executing', 'applied'), 'stale': ('executing', 'stale'),
     }[action]
     if result.state == target or action == 'approve' and result.state in ('executing', 'applied', 'stale'):
-        return result
+        return result, False
     if result.state != expected:
         raise HTTPException(409, 'Canvas assistant layout has already been decided')
     if action in ('approve', 'reject'):
@@ -138,4 +138,4 @@ async def decide_assistant_layout(db, project_id, canvas_id, source_id, action, 
         kind = {'applied': 'execution.succeeded', 'stale': 'execution.blocked', 'waiting': 'approval.decided',
                 'rejected': 'approval.decided'}.get(target, 'layout.updated')
         publish_events(db, session, CanvasAssistantExchange.model_validate(turn), kind, subject='layout')
-    return result
+    return result, starts_execution
