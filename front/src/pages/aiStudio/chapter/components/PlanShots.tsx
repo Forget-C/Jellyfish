@@ -26,7 +26,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
   const start = (at?: number) => {
     setFilter('')
     setPosition(at)
-    setDraft({ id: crypto.randomUUID(), item_ids: [], source_ranges: {}, intent: '', technique: '', duration: 0,
+    setDraft({ id: crypto.randomUUID(), item_ids: [], intent: '', technique: '', duration: 0,
       original_number: null, limit_seconds: null })
   }
   const timing = (shot: PlanShot) => shot.limit_seconds != null && <>
@@ -68,6 +68,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       return range?.scope?.trim() ? [[id, { scope: range.scope.trim(), handoff: index < draft.item_ids.length - 1 ? range.handoff?.trim() ?? '' : '' }]] : []
     }))
     for (const field of fields) shot[field] = draft[field]?.trim() ?? ''
+    if (!Object.keys(shot.source_ranges).length) delete shot.source_ranges
     shot.original_number = shot.original_number?.trim() || null
     if (await save(editing ? { edit_shot: shot } : { add_shot: shot, shot_position: position })) {
       reportRisk(false)

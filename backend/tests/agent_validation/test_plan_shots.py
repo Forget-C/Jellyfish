@@ -25,7 +25,7 @@ def test_manual_factory_shot():
         data(client.put(path, json=dict(base, revision=0, direction=direction)))
         original = data(client.get(path))
         shot = dict(id=str(uuid4()), item_ids=['dawn'], intent='以远声衬出寂静', picture='清晨空厂',
-                    sound='远处一声汽笛', technique='固定机位留白', duration=4.5, source_ranges={}, original_number=None, limit_seconds=None)
+                    sound='远处一声汽笛', technique='固定机位留白', duration=4.5, original_number=None, limit_seconds=None)
         request = dict(base, revision=1, add_shot=shot)
         saved = data(client.put(path, json=request))
         assert saved == data(client.get(path)) == dict(original, revision=2, shots=[shot], shot_designs=saved["shot_designs"])
@@ -71,7 +71,7 @@ def test_insert_move_edit_and_delete_by_identity():
         base = dict(edit_token=str(uuid4()), name='倒拍', basis_version=chapter['basis_version'])
         data(client.put(path, json=dict(base, revision=0, shooting_order=['b', 'a'])))
         a = dict(id=str(uuid4()), item_ids=['a1'], intent='建立', picture='空厂', sound='', technique='固定',
-                 duration=4, source_ranges={}, original_number='A-7', limit_seconds=3)
+                 duration=4, original_number='A-7', limit_seconds=3)
         b = dict(a, id=str(uuid4()), item_ids=['b1'], original_number='B-3', sound='汽笛')
         data(client.put(path, json=dict(base, revision=1, add_shot=a)))
         data(client.put(path, json=dict(base, revision=2, add_shot=b, shot_position=1)))
@@ -105,7 +105,7 @@ async def test_manual_limit_without_model(tmp_path):
         path, base = await prepare(sessions, client)
         data(await client.put(path, json=base))
         shot = dict(id=str(uuid4()), item_ids=['gate-item'], intent='留白', picture='雨', sound='', technique='固定',
-                    duration=7, source_ranges={}, original_number=None, limit_seconds=5)
+                    duration=7, original_number=None, limit_seconds=5)
         data(await client.put(path, json=dict(base, revision=1, add_shot=shot)))
         for revision, limit in [(2, 8), (3, None)]:
             request = dict(base, revision=revision, edit_shot=dict(shot, limit_seconds=limit))
@@ -170,7 +170,7 @@ def test_night_factory_design():
         direction.update(spaces=[dict(targets=['mill'], layout='长廊', visibility='暗角遮挡')])
         put(1, direction=direction)
         shot = dict(id=str(uuid4()), item_ids=['knock'], intent='悬念', picture='黑衣', sound='敲击',
-                    technique='跟拍', duration=5, source_ranges={}, original_number=None, limit_seconds=None)
+                    technique='跟拍', duration=5, original_number=None, limit_seconds=None)
         first = put(2, add_shot=shot)
         rows = first['shot_designs'][shot['id']]
         assert {row['part'] for row in rows} == {
