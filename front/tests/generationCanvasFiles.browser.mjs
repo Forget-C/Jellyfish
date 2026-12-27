@@ -1,3 +1,4 @@
+import { toggleRunHistory } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -194,8 +195,7 @@ try {
   assert.ok((await firstRuntime).ok(), 'seeded runtime fixture is readable')
   const world = page.locator('.generation-world')
   await world.waitFor()
-  await page.getByRole('button', { name: '更多操作', exact: true }).click()
-  await page.getByRole('button', { name: '运行历史', exact: true }).click()
+  await toggleRunHistory(page)
   const history = page.getByRole('complementary', { name: '运行历史' })
   await history.waitFor()
   const drawerBounds = await history.boundingBox()

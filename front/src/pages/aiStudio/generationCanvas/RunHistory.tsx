@@ -2,7 +2,7 @@ import { useUiText } from '../../../uiText'
 import { currentLanguage } from '../../../i18n'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Empty, Segmented } from 'antd'
-import { ArrowLeftOutlined, HistoryOutlined, RightOutlined } from '@ant-design/icons'
+import { ArrowLeftOutlined, RightOutlined } from '@ant-design/icons'
 import { WorkbenchButton as Button, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import type { CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, CanvasRunRead } from '../../../services/generated'
 import { WorkbenchDetails } from '../../../components/workbench/WorkbenchDetails'
@@ -26,9 +26,8 @@ function cardHistory(runs: CanvasRunRead[]) {
 }
 
 /** 历史按原卡片身份分组，筛选与预览只改变阅读位置。 */
-export function RunHistory({ request, menuTrigger, runs, canvas, catalog, currentOutputs, targetRun, targetNode, disabled, onSave, onCancel, cancelling, onClose }: {
+export function RunHistory({ request, runs, canvas, catalog, currentOutputs, targetRun, targetNode, disabled, onSave, onCancel, cancelling, onClose }: {
   request?: HistoryPage
-  menuTrigger: HTMLButtonElement | null
   runs: CanvasRunRead[]; canvas: CanvasDocument; catalog?: CanvasCatalog; currentOutputs?: Record<string, CanvasResolvedOutput[]>
   targetRun?: string | null; targetNode?: string | null; disabled: boolean
   onSave: (node: CanvasNodeRead, position: number) => Promise<boolean>
@@ -138,10 +137,8 @@ export function RunHistory({ request, menuTrigger, runs, canvas, catalog, curren
   const targetFocus = record?.runId === targetRun && linkedNode
     ? { fieldId: `run-history-node-${linkedNode.id}`, serial: 0 } : undefined
   const feedback = <>{message && <p role="status" className="generation-history-feedback">{message}</p>}{error && <Alert type="error" message={error} />}</>
-  return <>
-    <Button variant="quiet" icon={<HistoryOutlined />} data-menu-close aria-expanded={open} onClick={open ? close : () => setOpen(true)}>{uiText("运行历史")}</Button>
-    <WorkbenchDetails drawer ariaLabel={uiText("运行历史")} title={title} open={open} onClose={close}
-      trigger={menuTrigger || undefined} focusTarget={targetFocus}
+  return <WorkbenchDetails drawer ariaLabel={uiText("运行历史")} title={title} open={open} onClose={close}
+      focusTarget={targetFocus}
       headerLeading={page.cardId && <WorkbenchIconButton variant="quiet" icon={<ArrowLeftOutlined />} onClick={back}
         label={page.runId ? uiText("返回运行列表") : uiText("返回卡片汇总")} />}>
       {open && <section ref={root} aria-label={uiText("画布运行历史")} className="generation-run-history">
@@ -192,5 +189,4 @@ export function RunHistory({ request, menuTrigger, runs, canvas, catalog, curren
         </>}
       </section>}
     </WorkbenchDetails>
-  </>
 }
