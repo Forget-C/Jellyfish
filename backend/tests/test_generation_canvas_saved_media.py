@@ -95,3 +95,33 @@ async def test_save_early_errors_precede_missing_media_and_leave_request_reusabl
     assert (after['revision'], after['document']) == (before['revision'], before['document'])
     assert await protections(client, files[0]) == old_protection
     assert (await save(client, url, before['document'], 1, 'retry')).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_shot_selection_protects_each_arrangement_after_external_card_removed(canvas_client):
+    client = canvas_client
+    url, doc, files = await media_document(client)
+    source = {'card_id': 'copy', 'file_id': files[0]}
+    first = {'position_id': 'start', 'purpose': 'start_frame', 'external_sources': [source],
+             'selection': {**source, 'modality': 'image'}}
+    other = {**first, 'position_id': 'key', 'purpose': 'key_frame'}
+    doc['cards'].append({'id': 'shot', 'type': 'direction.shot', 'production_positions': [first],
+                         'alternatives': [{'alternative_id': 'b', 'replaces': 'whole', 'production_positions': [other]}]})
+    assert (await save(client, url, doc, 1, 'choose')).status_code == 200
+    assert len(await protections(client, files[0])) == 5
+    doc['cards'].pop(2)
+    first.pop('external_sources')
+    other.pop('external_sources')
+    assert (await save(client, url, doc, 2, 'unlink')).status_code == 200
+    assert len(await protections(client, files[0])) == 4
+    other['purpose'] = 'video'
+    assert (await save(client, url, doc, 3, 'reclassify')).status_code == 422
+    other['purpose'] = 'key_frame'
+    first.pop('selection')
+    assert (await save(client, url, doc, 3, 'clear')).status_code == 200
+    remaining = await protections(client, files[0])
+    assert len(remaining) == 3
+    for index, change in enumerate([{'file_id': files[1]}, {'run_id': 'fake'}, {'run_id': 'fake', 'position': 1}]):
+        first['selection'] = {**other['selection'], **change}
+        assert (await save(client, url, doc, 4, f'invalid-{index}')).status_code in (400, 422)
+        assert await protections(client, files[0]) == remaining

@@ -70,6 +70,9 @@ def _validate_external_sources(shot, cards):
                 allowed.add('content.video')
             if position.purpose in ('audio', 'external'):
                 allowed.add('content.audio')
+            if position.selection and f'content.{position.selection.modality}' not in allowed:
+                raise diagnostic('INVALID_SHOT_SELECTION', '选片类型与制作用途不符',
+                                 {'card_id': shot.id, 'path': ['production_positions', position.position_id, 'selection']})
             files = set()
             for source in position.external_sources:
                 card = cards.get(source.card_id)

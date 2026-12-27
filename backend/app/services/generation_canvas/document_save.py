@@ -210,8 +210,13 @@ async def prepare_document(db, project_id: str | None, canvas, raw_document: dic
         published = {card_id: values for card_id, values in published.items() if card_id in models}
         from app.services.generation_canvas.narrative import validate_narrative_relations
         validate_narrative_relations(document, published, canvas.document, context=context)
+        from app.services.generation_canvas.shot_selections import validate_selections
+        await validate_selections(db, document, previous_document)
     # Validate all replacements before releasing existing protection in this transaction.
     for card in document.cards:
+        if card.type == 'direction.shot':
+            for reference in media_references[card.id]:
+                await validate_media_file(db, project_id, reference)
         if isinstance(card, MediaContentCard) and card.file_id:
             await validate_media_file(db, project_id, media_references[card.id][0])
     if document.cover_file_id:

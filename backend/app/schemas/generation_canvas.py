@@ -563,6 +563,19 @@ class ShotVideoPlan(BaseModel, extra='forbid'):
         return self
 
 
+class ShotSelection(ShotExternalSource):
+    """选片固定完整文件，生成成果还必须指定原运行和零基结果位置。"""
+    modality: Literal['image', 'video']
+    run_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
+    position: int | None = Field(default=None, strict=True, ge=0, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def complete_source(self):
+        if (self.run_id is None) != (self.position is None):
+            raise ValueError('生成选片须同时提供运行和结果位置')
+        return self
+
+
 class ShotProductionPosition(BaseModel):
     """镜头内按稳定身份记录用途和动作范围，顺序只决定展示与衔接。"""
     model_config = ConfigDict(extra='forbid')
@@ -577,6 +590,7 @@ class ShotProductionPosition(BaseModel):
         default=None, strict=True, gt=0, allow_inf_nan=False, exclude_if=lambda value: value is None,
         description='预计使用秒数，不含生成余量，不作为成片实长或裁剪指令。',
     )
+    selection: ShotSelection | None = Field(default=None, exclude_if=lambda value: value is None)
     external_sources: list[ShotExternalSource] = Field(default_factory=list, exclude_if=lambda value: not value)
     manual_rebuild: bool = Field(
         default=False, strict=True, exclude_if=lambda value: not value,

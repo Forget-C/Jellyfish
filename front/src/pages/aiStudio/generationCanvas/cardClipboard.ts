@@ -70,7 +70,10 @@ export function cloneCard(card: GenerationCard): GenerationCard {
   if ('productions' in copy) delete copy.productions
   if ('production_positions' in copy || 'alternatives' in copy) {
     for (const plan of [copy, ...(copy.alternatives ?? [])]) {
-      for (const position of plan.production_positions ?? []) delete position.external_sources
+      for (const position of plan.production_positions ?? []) {
+        delete position.external_sources
+        delete position.selection
+      }
     }
   }
   if ('origin' in copy) delete copy.origin

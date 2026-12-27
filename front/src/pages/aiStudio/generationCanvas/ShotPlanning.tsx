@@ -63,7 +63,7 @@ function PlanningDialog({ onWrite, savedRevision, documentPending, shot, documen
   const [whole] = useState<ShotProductionPosition>(() => ({ position_id: crypto.randomUUID(), purpose: 'video' }))
   const [positions, setPositions] = useState(() => shot.production_positions?.length ? shot.production_positions : [whole])
   const estimate = shot.estimated_duration?.text?.trim().match(/^(\d+(?:\.\d+)?)\s*(?:秒|s)?$/i)?.[1]
-  const protectedPosition = (id: string) => positions.some(item => item.position_id === id && item.external_sources?.length) ||
+  const protectedPosition = (id: string) => positions.some(item => item.position_id === id && (item.selection || item.external_sources?.length)) ||
     shot.productions?.some(item => item.position_id === id) ||
     shot.alternatives?.some(item => Array.isArray(item.replaces) && item.replaces.includes(id))
   const replace = (index: number, count: number, ...items: ShotProductionPosition[]) =>
