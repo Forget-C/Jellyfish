@@ -214,6 +214,9 @@ class TaskService:
             if original is None:
                 raise ValueError("retry source task not found")
             require_task_initiator(self.db, original)
+            # 首次补做是新目标。关联重试沿用补做任务的操作累计。
+            if retry_of_task_id and target_type == 'directing_sequence' and snapshot.get('production_plan_source'):
+                previous = original
             if original.project_id != project_id:
                 raise HTTPException(409, "task_request_conflict")
         if target_type in {'shooting_direction', 'chapter_analysis', 'chapter_draft_analysis', 'storyboard_division', 'storyboard_notes', 'storyboard_note_extraction', 'storyboard_clues', 'storyboard_objects',
