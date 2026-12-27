@@ -1,7 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { readConfirmationDraft, writeConfirmationDraft } from './assistantConfirmationDraft'
 import { buildFileDownloadUrl } from '../assets/utils'
-import { Alert } from 'antd'
+import { TextComparison } from '../../../components/TextComparison'
+import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
+import { Alert, Input } from 'antd'
 import { AuditOutlined } from '@ant-design/icons'
 import { WorkbenchChatDecision, WorkbenchChatDecisionEntry, type WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
 import type { CanvasAssistantApprovalAudit, CanvasAssistantChange, CanvasAssistantConfirmationChoice, CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasDocument } from '../../../services/generated'
@@ -25,7 +27,22 @@ const draftLabels: Record<string, string> = {
   subject_image: '主体图片', subject_video: '主体视频', reference_video: '参考视频', base_video: '原视频',
 }
 
-function DraftPreview({ edit, document, changes = [] }: {
+/** A partial change or dynamic reference must not be offered as a full editable draft. */
+function wholePrompt(edit: CanvasAssistantChange, document: CanvasDocument) {
+  const target = edit.target
+  if (target.kind !== 'model_prompt_segment' || !('basis_ids' in target) || !target.basis_ids ||
+      target.exclude || target.text_source_id || target.match_text || target.requirement_id) return undefined
+  const card = document.cards?.find(item => item.id === edit.card_id)
+  if (!card || !('prompt' in card)) return undefined
+  const parts = card.prompt?.segments || []
+  if (!parts.length && !edit.before) return { text: '', editable: false }
+  const part = parts[0]
+  if (parts.length !== 1 || part.kind !== 'text' || part.id !== target.segment_id) return undefined
+  return { text: part.text || '', editable: true }
+}
+
+function DraftPreview({ edit, document, changes = [], candidate }: {
+  candidate?: string
   edit: CanvasAssistantChange; document: CanvasDocument; changes?: CanvasAssistantChange[]
 }) {
   const uiText = useUiText()
@@ -48,13 +65,16 @@ function DraftPreview({ edit, document, changes = [] }: {
       : [uiText('适用于全部关联目标'), ...new Set(linked.map(edge => name(edge.source_card)))].join(' · ')}</p>
   }
   if (target.kind !== 'model_prompt_segment' || !('segment_id' in target)) return null
+  const whole = wholePrompt(edit, document)
   return <>
     {preview?.shot_card_id && <p>{sourceName(preview.shot_card_id)}{preview.segment_index && ' · ' + uiText('第 {{index}} / {{total}} 段', {
       index: preview.segment_index, total: preview.segment_count,
     })}</p>}
-    {edit.before && <p>{edit.before} → {'exclude' in target && target.exclude ? uiText('仅本段排除') : edit.after}
+    {whole ? <TextComparison navigate title={uiText('正文差异')} beforeLabel={uiText('当前正文')}
+      afterLabel={uiText('候选正文')} state={{ before: whole.text, after: candidate ?? edit.after }} />
+      : edit.before && <p>{edit.before} → {'exclude' in target && target.exclude ? uiText('仅本段排除') : edit.after}
       {'text_source_id' in target && target.text_source_id && ' · ' + uiText('动态引用 {{source}}', { source: sourceName(target.text_source_id) })}</p>}
-    {preview && <details>
+    {preview && candidate === undefined && <details>
       <summary>{uiText('实际提交预览')}</summary>
       <p>{preview.text}</p>
       <dl>
@@ -165,8 +185,9 @@ export type ApprovalBatchSelection = {
 }
 
 /** Select independent groups while preserving a single save and undo for the chosen set. */
-export function AssistantEditGroups({ groups, undone, current, editDisabled, placement,
+export function AssistantEditGroups({ onManual, groups, undone, current, editDisabled, placement,
   readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, onReviewScopeChange, onBatchReady, onFeedback, feedbackState }: {
+  onManual?: (groupId: string, cardId: string, text: string) => Promise<void>
   groups: CanvasAssistantEditGroup[]
   undone: string[]
   audit?: CanvasAssistantApprovalAudit[] | null
@@ -199,14 +220,22 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
   const activeCardId = activeReview?.[0]
   const activeGroups = activeReview?.[1] ?? []
   const activeFeedback = batch.feedback
+  const [draft, setDraft] = useState<{ key: string; text: string }>()
+  const [applying, setApplying] = useState(false)
+  const single = groups.length === 1 && activeGroups[0]?.edits.length === 1 ? activeGroups[0] : undefined
+  const edit = single?.edits[0]
+  const whole = edit && wholePrompt(edit, document)
+  const canEdit = !!onManual && !generationCount && !activeFeedback && whole?.editable && whole.text === edit?.before
+  const draftKey = JSON.stringify([single?.id, edit?.before, edit?.after])
+  const editing = draft?.key === draftKey
   useLayoutEffect(() => {
     if (visible && activeCardId && !activeFeedback) reviewHeading.current?.focus()
   }, [activeCardId, visible, activeFeedback])
   useLayoutEffect(() => {
     if (!activeReview || !visible) return
-    onReviewScopeChange?.({ disabled: editDisabled || !!activeFeedback,
+    onReviewScopeChange?.({ disabled: editDisabled || editing || !!activeFeedback,
       choose: (action, text) => {
-        if (editDisabled || activeFeedback) return false
+        if (editDisabled || editing || activeFeedback) return false
         chooseBatchCard(action, text)
         return true
       },
@@ -382,7 +411,7 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
           ? undefined : 'canvas-assistant-confirmation-summary'}>{activeGroups.find(group => group.suggestion)?.suggestion
           || proposalSuggestion(activeGroups.flatMap(group => group.edits), uiText)}</p>
         {activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && ['model_prompt_segment', 'acceptance_requirement'].includes(edit.target.kind))
-          .map(edit => <DraftPreview key={JSON.stringify(edit.target)} edit={edit} document={document} changes={activeGroups.flatMap(group => group.edits)} />)}
+          .map(edit => <DraftPreview key={JSON.stringify(edit.target)} candidate={editing ? draft.text : undefined} edit={edit} document={document} changes={activeGroups.flatMap(group => group.edits)} />)}
         {activeGroups.flatMap(group => group.edits).map(edit => 'affected_shots' in edit.target &&
           edit.target.affected_shots.length > 0 && <details key={edit.card_id}>
             <summary>{uiText('核对受影响的镜头')}</summary>
@@ -396,13 +425,28 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
         <p>{confirmationScopeSummary(activeGroups.map(group => ({ group })), activeReview[0], document, uiText, generationCount)}</p>
       </section>
       {batch.needsNewFinalChoice && <small>{uiText('待确认范围已变化，请重新核对最后一张卡。')}</small>}
-      <AssistantConfirmationOptions key={activeReview[0]} count={batch.count}
-        feedbackKey={JSON.stringify([activeReview[0], ...activeGroups.map(group => group.id)])}
-        last={batch.last}
-        disabled={editDisabled} note={activeFeedback?.text} submission={activeFeedback?.submission}
-        onNote={batch.setFeedback}
-        onChoose={chooseBatchCard} feedbackState={feedbackState}
-        onFeedback={onFeedback && ((text, requestId) => onFeedback(activeReview[0], activeGroups.map(group => group.id), text, requestId))} />
+      {editing && single && edit && onManual ? <>
+        <p>{uiText('修改主体提示词可能改变分镜表达。镜头卡内容保持不变。')}</p>
+        <Input.TextArea aria-label={uiText('编辑候选正文')} value={draft.text} disabled={applying}
+          onChange={event => setDraft({ key: draftKey, text: event.target.value })} />
+        <WorkbenchButton variant="quiet" disabled={applying} onClick={() => setDraft(undefined)}>{uiText('取消编辑')}</WorkbenchButton>
+        <WorkbenchButton variant="primary" loading={applying}
+          disabled={!canEdit || editDisabled || !draft.text.trim() || draft.text === edit.before || draft.text === edit.after}
+          onClick={async () => {
+            setApplying(true)
+            try { await onManual(single.id, edit.card_id, draft.text) } finally { setApplying(false) }
+          }}>{uiText('拒绝原建议并采用编辑稿')}</WorkbenchButton>
+      </> : <>
+        {canEdit && edit && <WorkbenchButton variant="quiet" disabled={editDisabled}
+          onClick={() => setDraft({ key: draftKey, text: edit.after })}>{uiText('编辑候选')}</WorkbenchButton>}
+        <AssistantConfirmationOptions key={activeReview[0]} count={batch.count}
+          feedbackKey={JSON.stringify([activeReview[0], ...activeGroups.map(group => group.id)])}
+          last={batch.last}
+          disabled={editDisabled} note={activeFeedback?.text} submission={activeFeedback?.submission}
+          onNote={batch.setFeedback}
+          onChoose={chooseBatchCard} feedbackState={feedbackState}
+          onFeedback={onFeedback && ((text, requestId) => onFeedback(activeReview[0], activeGroups.map(group => group.id), text, requestId))} />
+      </>}
       {editDisabled && <small>{uiText('请完成当前编辑并取得画布编辑权后再确认。')}</small>}
     </WorkbenchChatDecision>}
   </WorkbenchChatDecisionEntry>

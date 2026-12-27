@@ -33,6 +33,7 @@ import '../directing/canvasWorkbench.css'
 import { TaskCenter } from '../components/TaskCenter'
 import './generationCanvas.css'
 import type { CanvasSourceItem } from './CanvasSourcePopover'
+import { withEditorPrompt } from './inputBindings'
 import type { GenerationCard } from './graphRules'
 import type { CanvasInspectTarget } from './canvasDiagnosticNavigation'
 
@@ -315,6 +316,8 @@ function OwnedCanvasWorkspace({
           applyReview: editor.applyReviewedCandidate, reloadReview: editor.reload,
           editable: management.editable && !editor.recovery && !editor.conflict && !editor.initialApplying })}
         {document && !uncreated && <CanvasFiles key={'files:' + document.id} canvas={document} catalog={catalog.current} nodes={runtime.latestNodes} runs={runtime.snapshot.runs}
+          checkCards={ownership.editable && !editor.recovery && !editor.conflict && !runtime.storageBlocked && !runtime.pending && !runtime.submitting && !promptEditors.size ? runtime.checkCards : undefined}
+          checking={!!runtime.checking}
           outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} projectId={projectId}
           chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
           onInspect={cardId => setInspectTarget({ cardId, serial: Date.now() })}
@@ -447,6 +450,23 @@ function OwnedCanvasWorkspace({
             return saved
           }}
           selectedCards={selectedCards.filter(id => document.cards?.some(card => card.id === id))}
+          applyManual={(cardId, text) => {
+            // Refuse late writes after an intervening edit, including an open prompt editor.
+            let applied = false
+            change(previous => {
+              if (previous !== document || activePromptDrafts.current.size) return previous
+              return { ...previous, cards: previous.cards?.map(card => {
+                if (card.id !== cardId || !('prompt' in card)) return card
+                const part = card.prompt?.segments?.[0]
+                if (part?.kind !== 'text' || card.prompt?.segments?.length !== 1) return card
+                applied = true
+                const next = withEditorPrompt(card, { segments: [{ ...part, text }] })
+                return card.type === 'model.video' && 'generated_prompt' in card && card.generated_prompt
+                  ? { ...next, generated_prompt: { ...card.generated_prompt, edit_confirmed: true } } : next
+              }) }
+            })
+            return applied
+          }}
           readDraft={() => {
             const active = new Map([...activePromptDrafts.current.values()].map(read => {
               const card = read()

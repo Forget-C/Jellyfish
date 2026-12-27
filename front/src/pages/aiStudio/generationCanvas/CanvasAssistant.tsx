@@ -81,8 +81,9 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   canvasId: string
+  applyManual: (cardId: string, text: string) => boolean
   writePrompt?: Ref<WritePrompt>
   askRepair?: Ref<AskCheckRepair>
   basisAnalysis?: Ref<(cardId: string, sourceId: string) => void>
@@ -1187,6 +1188,16 @@ export function CanvasAssistant({ writePrompt, askRepair, basisAnalysis, canvasI
               groups: groupIds.map(group_id => ({ source_id: turn.request_id, group_id })) }, text, requestId)}
             undone={turn.proposal.groups.filter(group => assistantUndone.includes(turn.request_id + ':' + group.id)).map(group => group.id)}
             current={() => readDraft().draft}
+            onManual={localDraft || turn.generation ? undefined : async (groupId, cardId, text) => {
+              try {
+                if (!await rejectProposal(turn.request_id, [groupId])) throw new Error()
+                if (!isCurrentConversation()) return
+                if (!applyManual(cardId, text)) setConfirmationHint(uiText('已拒绝原建议，画布状态变化，未写入编辑稿。'))
+                await refreshDecision()
+              } catch {
+                setConfirmationHint(uiText('请重新读取审批结果并核对画布。'))
+              }
+            }}
             onBatchReady={selection => readyConfirmation({ ...selection, sourceId: turn.request_id })}
             editDisabled={approvalDisabled || sending && !activeRequestId} /> : turn.proposal && <AssistantProposal proposal={turn.proposal} undone={assistantUndone.includes(turn.request_id + ':')} current={() => readDraft().draft} editDisabled={approvalDisabled || sending && !activeRequestId}
             placement={turn.approval_audit?.some(entry => entry.outcome !== 'manual_required')
