@@ -81,7 +81,7 @@ export function VideoPlanUpdate({ document, shot, onChange, close }: {
     <WorkbenchButton variant="primary" disabled={!cards.length} onClick={() => {
       onChange(positions, { cards, productions, updateExisting: true })
       close()
-    }}>{t('确认更新')} {cards.length} {t('张')}</WorkbenchButton>
+    }}>{t('确认更新 {{total}} 张', { total: cards.length })}</WorkbenchButton>
   </WorkbenchDialogActions>}>
     <Flex vertical gap="small">
       {t('按已有规划更新视频卡，保留正文和额外尝试。制作前请重新预检。')}
