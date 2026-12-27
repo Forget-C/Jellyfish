@@ -68,7 +68,7 @@ from app.services.generation_canvas.assistant_edits import (
 from app.services.generation_canvas.check_repairs import issue_context, record_repair
 from app.services.generation_canvas.assistant_approval import automatic_approval_allowed
 from app.services.generation_canvas.assistant_questions import (
-    CreativeQuestionPending, ask_canvas_question, candidate_options, check_new_question, resume_question, text_candidate_question,
+    CreativeQuestionPending, ask_canvas_question, candidate_options, check_new_question, repeated_choice, resume_question, text_candidate_question,
 )
 from app.services.generation_canvas.assistant_events import (
     CARDS_READ, SKILL_HISTORY_EVENTS, TOOL_HISTORY_EVENTS, apply_archived_turn_events, archived_turn_events,
@@ -1857,7 +1857,7 @@ class CanvasAssistant:
                              '唯一符合就继续；用户要求全部时逐项预演。多个合理候选、仅有候选与描述冲突或要求超出明确选区时，'
                              '调用 ask_canvas_question，candidates 填真实 card_id 和区分同名卡的正文摘要。'
                              '无匹配时说明查找范围，请用户补充描述或选卡。收到选择后按该 ID 重新读 detail，再预演。'
-                             '参数有取舍时提供实际支持的选项和暂缓选项。答复后只重验受影响的改动组及依赖。'
+                             '参数有取舍时只问未决定的部分，指明组名、受限值、实际支持的选项、各自影响和暂缓选项。答复后只重验受影响的改动组及依赖。'
                              '创作问题的回答不代表用户批准画布写入或生成。')
             guidance += skill_guidance()
             guidance += ('审批分组以可独立执行的依赖为单位，最多 8 组，每组建议约 8 项。'
@@ -1938,7 +1938,10 @@ class CanvasAssistant:
                     if prior and name in ('request_canvas_check', 'submit_canvas_approval'):
                         raise HTTPException(409, 'Canvas tool write outcome is unknown')
                     try:
-                        response = await handler(request)
+                        answer = (repeated_choice(request.state['messages'], call['args'], question_answers)
+                                  if name == 'ask_canvas_question' else None)
+                        response = (ToolMessage(content=answer, name=name, tool_call_id=call_id)
+                                    if answer is not None else await handler(request))
                     except GraphInterrupt:
                         await checkpoint.bind_tool(call_id, digest, outcome={'paused': True})
                         raise

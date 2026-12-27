@@ -1281,14 +1281,14 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
                 *([edit_group('另一镜', 'other', 'video_duration', '6')] if change_target in ('capability', 'deleted') else []),
             ]})
             content = design
-        elif 'parameter' not in received:
-            call = ('parameter', 'ask_canvas_question', {'question': '保留设计值或改为 3 秒？', 'options': options})
+        elif 'parameter' not in received or (not change_target and 'repeat' not in received):
+            call = ('repeat' if 'parameter' in received else 'parameter', 'ask_canvas_question', {'question': '保留设计值或改为 3 秒？', 'options': options})
         elif received['parameter'] == options[0] and 'updated-preview' not in received:
             call = ('updated-preview', 'preview_canvas_changes', {
                 'groups': [edit_group('镜头时长', 'shot', 'video_duration', '3')],
             })
         else:
-            content = received['parameter']
+            content = received.get('repeat', received['parameter'])
         message = {'role': 'assistant', 'content': content}
         if call:
             message['tool_calls'] = [{'id': call[0], 'type': 'function',
@@ -1334,9 +1334,12 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
     accepted = await canvas_client.post(session + '/turns/choose-duration/answer',
                                        json={'question_id': question['id'], 'answer': answer})
     assert accepted.status_code == 202, accepted.text
-    completed = await wait_for_chat_event(canvas_client, session, 'choose-duration', 'turn.completed',
+    completed = await wait_for_chat_event(canvas_client, session, 'choose-duration', 'turn.completed', 'question.asked',
                                           after=accepted.json()['data']['cursor'])
+    assert completed['type'] == 'turn.completed'
     result = completed['detail']
+    if not change_target:
+        assert answer in result['reply']
     assert design in result['reply']
     group_titles = {group['title'] for group in result['proposal']['groups']}
     assert group_titles == ({'说明', '镜头时长'} if answer == options[0] and not change_target else {'说明'})

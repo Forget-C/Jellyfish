@@ -27,7 +27,8 @@ const conflictRequest = '请修改四张测试构图卡的正文'
 const linkRevisionNote = '将冲突连线改用关联参考'
 const parameterRequest = '确认 2.5 秒设计时长并更新构图说明'
 const parameterDesign = '用 2.5 秒留出半拍，再切到近景。'
-const parameterQuestion = '保留 2.5 秒的设计值，还是将参数改为 3 秒？'
+let parameterRequests = 0
+const parameterQuestion = '镜头时长组只支持整秒。延长半拍到 3 秒，还是保留 2.5 秒设计、暂缓修改？'
 const parameterChoices = ['将镜头时长参数改为 3 秒，并在视频卡的设计正文中保留原先 2.5 秒的节奏说明，方便后续剪辑时对照', '暂缓这一项']
 const consecutiveQuestions = '/plan 依次确认情绪和视角'
 const replayedQuestion = '这一段要用哪种视角？'
@@ -587,6 +588,7 @@ const provider = createHttpServer(async (request, response) => {
       answer = proposed ? { role: 'assistant', content: '审批总览验收提案已就绪' }
         : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
     } else if (draftText?.includes(parameterRequest)) {
+      parameterRequests++
       const received = new Map(messages.filter(message => message.role === 'tool')
         .map(message => [message.tool_call_id, message.content]))
       const duration = value => ({ title: '镜头时长', changes: [editChange({
@@ -601,8 +603,8 @@ const provider = createHttpServer(async (request, response) => {
           })],
         }])]
         content = parameterDesign
-      } else if (!received.has('parameter-answer')) {
-        call = ['parameter-answer', { name: 'ask_canvas_question', arguments: JSON.stringify({
+      } else if (!received.has('parameter-repeat')) {
+        call = [received.has('parameter-answer') ? 'parameter-repeat' : 'parameter-answer', { name: 'ask_canvas_question', arguments: JSON.stringify({
           question: parameterQuestion, options: parameterChoices,
         }) }]
       } else if (received.get('parameter-answer') === parameterChoices[0] && !received.has('parameter-update')) {
@@ -2174,11 +2176,21 @@ try {
       const independentPreview = panel.getByRole('region', { name: '修改预演' }).getByText('确认右侧构图', { exact: true })
       await design.waitFor()
       await independentPreview.waitFor()
+      const waiting = await readCanvasChat(canvas.id)
+      const sent = parameterRequests
+      assert.equal(waiting.pending_request.request_id, 'parameter-choice')
+      assert.equal(waiting.pending_progress.streaming, false)
+      assert.deepEqual(waiting.pending_question.options, parameterChoices)
+      assert.deepEqual(waiting.pending_progress.tool_calls.filter(call => call.state === 'paused').map(call => call.id), ['parameter-answer'])
+      assert.deepEqual(waiting.pending_question.preview.proposal.groups.map(group => group.title), ['构图说明'])
       assert.equal(await panel.getByRole('button', { name: '送审', exact: true }).count(), 0)
       await page.reload()
       await open()
       await design.waitFor()
       await independentPreview.waitFor()
+      assert.deepEqual((await readCanvasChat(canvas.id)).pending_question, waiting.pending_question)
+      assert.equal(parameterRequests, sent)
+      assert.equal((await (await fetch(canvasUrl)).json()).data.revision, revision)
       const storyboard = Boolean(canvas.project_id)
       await page.getByRole('button', { name: '画布配色', exact: true }).click()
       await page.getByRole('menuitemradio', { name: storyboard ? '经典深色' : '雾蓝纯色', exact: true }).click()
@@ -2216,6 +2228,11 @@ try {
       const proposal = activeDecision(approvalTitle)
       const written = choice === parameterChoices[0] ? 2 : 1
       await proposal.getByText(`第 1 / ${written} 张`, { exact: true }).waitFor()
+      const stream = await fetch(api + session + '/events?follow=false&after=0')
+      const asked = (await stream.text()).split('\n').filter(line => line.startsWith('data: '))
+        .map(line => JSON.parse(line.slice(6))).filter(event => event.type === 'question.asked')
+      assert.deepEqual(asked.map(event => event.detail.question.id), [waiting.pending_question.id])
+      console.log(canvas.id, waiting.pending_question.id, sent, parameterRequests)
       await design.waitFor()
       await proposal.getByText('当前问题', { exact: true }).waitFor()
       assert.ok(await proposal.evaluate(el => el.scrollWidth <= el.clientWidth))

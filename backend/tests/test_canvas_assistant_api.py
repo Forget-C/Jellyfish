@@ -1672,7 +1672,7 @@ async def test_program_and_native_reads_share_canvas_and_tool_capacity(canvas_cl
 @pytest.mark.asyncio
 @pytest.mark.parametrize(('scenario', 'failure'), [
     ('valid', None), ('overreach', '未返回'), ('oversize', '截断'), ('length', '截断'),
-    ('empty', '空'), ('timeout', '超时'), ('missing', '证据不足'),
+    ('empty', '空'), ('timeout', '超时'), ('deadline', '超时'), ('missing', '证据不足'),
 ])
 async def test_single_specialist_receives_only_assigned_card_and_returns_advice(canvas_client, monkeypatch, scenario, failure):
     async with canvas_client.canvas_sessions.begin() as db:
@@ -1690,6 +1690,7 @@ async def test_single_specialist_receives_only_assigned_card_and_returns_advice(
     task = {'id': 'design', 'role': 'storyboard-design', 'task': '保持色调，建议节拍', 'card_ids': ['target']}
     original = httpx.AsyncClient.send
     calls = []
+    cancelled = asyncio.Event()
 
     def invoke(name, args):
         return {'id': name, 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)}}
@@ -1706,6 +1707,11 @@ async def test_single_specialist_receives_only_assigned_card_and_returns_advice(
             answer['content'] = '依据蓝色风筝建议停两拍，光线待核'
             if scenario == 'timeout':
                 raise httpx.ReadTimeout('specialist timeout', request=request)
+            if scenario == 'deadline':
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
             if scenario == 'empty':
                 answer['content'] = ''
             if scenario == 'oversize':
@@ -1728,9 +1734,15 @@ async def test_single_specialist_receives_only_assigned_card_and_returns_advice(
         'request_id': 'simple', 'text': '/shot-staging 只讨论白色窗帘', 'context': context})
     assert not simple.detail['subtasks'] and len(calls) == 1 and '固定机位' in str(calls[0])
     request = {'request_id': 'one', 'text': '请分镜师建议风筝节拍', 'context': context}
+    if scenario == 'deadline':
+        start = asyncio.get_running_loop().time()
+        admitted = await canvas_client.post(canvas_chat_url(url) + '/turns', json=request)
+        assert admitted.status_code == 202
+        await asyncio.wait_for(cancelled.wait(), 30)
+        assert 20 <= asyncio.get_running_loop().time() - start < 30
     sent = await observe_canvas_turn(canvas_client, url, json=request)
     assert sent.receipt.status_code == 202
-    if scenario == 'timeout':
+    if scenario in ('timeout', 'deadline'):
         assert sent.event['type'] == 'turn.interrupted'
         assert (await canvas_client.post(canvas_chat_url(url) + '/turns', json=request)).status_code == 202
         history = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']
@@ -1982,3 +1994,54 @@ async def test_tool_takeover_resumes_original_step(canvas_client, monkeypatch, t
     assert [item['type'] for item in events].count('turn.accepted') == 1
     [turn] = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns']
     assert turn['request_id'] == 'takeover'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('extra', [0, 1])
+async def test_specialist_input_limit_includes_prerequisites(canvas_client, monkeypatch, extra):
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'local-test-key'
+        model = await db.get(Model, 'canvas-text')
+        model.capability_profile = {'tool_calling': {'declaration': 'unsupported'}}
+        db.add(ModelSettings(id=1, default_text_model_id=model.id))
+    canvas = (await canvas_client.post('/canvases', json={'name': '专项输入'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    # 三项前置共 15929 或 15930 字，汇总的角色、任务、空卡片和 JSON 标点占 71 字。
+    sizes = {'a': 5300, 'b': 5300, 'c': 5329 + extra}
+    tasks = [{'id': key, 'role': 'storyboard-design', 'task': key} for key in sizes]
+    tasks.append({'id': 'all', 'role': 'storyboard-design', 'task': '汇总', 'depends_on': list(sizes)})
+    original = httpx.AsyncClient.send
+    received = {}
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        body = json.loads(request.content)
+        last = body['messages'][-1]['content']
+        if '不得写入画布、审批、提交生成或继续委派' in str(body['messages'][0]):
+            task = json.loads(last)['任务']
+            received[task] = len(last)
+            text = '完成' if task == '汇总' else task * sizes[task]
+        elif '请复核并综合' in last:
+            text = '已核对'
+        else:
+            text = json.dumps({'delegations': tasks})
+        return httpx.Response(200, request=request, json={
+            'id': 'limit', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': text}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    turn = await observe_canvas_turn(canvas_client, url, json={
+        'request_id': 'limit', 'text': '请分镜师分别设计三个镜头再汇总',
+        'context': {'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas'},
+    })
+    assert turn.receipt.status_code == 202
+    results = {item['id']: item for item in turn.detail['subtasks']}
+    assert {key: len(results[key]['result']) for key in sizes} == sizes
+    if extra:
+        assert '汇总' not in received
+        assert results['all']['status'] == 'failed' and '读取上限' in results['all']['result']
+    else:
+        assert received['汇总'] == 16000
+        assert results['all']['status'] == 'completed'
