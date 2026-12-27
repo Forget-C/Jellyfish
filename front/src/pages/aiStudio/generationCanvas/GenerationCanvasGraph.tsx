@@ -32,7 +32,7 @@ import type { CSSProperties, PointerEvent, ReactNode, SetStateAction } from 'rea
 import { AimOutlined, MinusOutlined, PlusOutlined, CloseOutlined, ScissorOutlined, GroupOutlined, MoreOutlined } from '@ant-design/icons'
 import { WorkbenchModal, WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
-import { ProductionDialog, productionLabels, productionRoles } from './ShotProductions'
+import { ModelProduction, positionTitle, ProductionDialog, productionLabels, productionRoles } from './ShotProductions'
 import { CanvasToolbarMenu } from './CanvasToolbarMenu'
 import { ConfigProvider, Dropdown, Modal, Input, Select, Space, Tooltip, Image } from 'antd'
 import { StudioGenerationCanvasesService as Canvases, StudioFilesService, LlmService } from '../../../services/generated'
@@ -1492,7 +1492,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     if (!('productions' in shot) || !shot.productions?.length) return []
     const source = shot.id
     let segment = 0
-    return shot.productions.map(({ model_card_id: target, role }) => {
+    return shot.productions.map(({ model_card_id: target, role, position_id }) => {
       if (role === 'segment') segment++
       if (!showAllProductions && !selected.includes(source) && !selected.includes(target)) return null
       const sourceStack = stackFor(source), targetStack = stackFor(target)
@@ -1503,7 +1503,8 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
       // 与同端点的素材线分道，标签跟随三次曲线中点。
       const lane = -48
       const horizontal = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y)
-      const text = uiText(productionLabels[role]) + (role === 'segment' ? ' ' + segment : '')
+      const position = positionTitle(shot, position_id)
+      const text = position ? uiText(position.label) + ' ' + position.number : uiText(productionLabels[role]) + (role === 'segment' ? ' ' + segment : '')
       return <CanvasEdge key={JSON.stringify([source, target])} className="generation-production-edge"
         onInspect={readonly ? undefined : () => setProduction({ source, target })}
         d={connectionPath(from, to, sides.source, sides.target, lane)}
@@ -1599,7 +1600,10 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
         {control?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的正文片段已不可用。")}</div>}
         {designDestination?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的设计字段或引用已不可用。")}</div>}
         {/* 只读文本仍可聚焦选取；写入由正文readOnly和导入禁用保护。 */}
-        {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer onTransferProduction={target => setProduction({ source: detailCard.id, target })} suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
+        {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}>
+          {!sourceStack && productionRoles[detailCard.type || ''] && <ModelProduction key={detailCard.id} document={document}
+            target={detailCard.id} disabled={!!detailReadonly} onSelect={id => setProduction({ source: id, target: detailCard.id })} />}
+          <DetailRenderer onTransferProduction={target => setProduction({ source: detailCard.id, target })} suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
           onModelSelect={(id, source) => void selectModel(detailCard.id, id, source)} defaultModelId={defaultModelId}
           models={checkModels} onPendingVideoDuration={setPendingVideoDurationCard}
           defaultModelReason={defaultModelId ? modelIssue(detailCard, defaultModelId) : undefined}

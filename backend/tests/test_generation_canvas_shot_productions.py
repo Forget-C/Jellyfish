@@ -73,8 +73,11 @@ async def test_other_shot_reuses_result_after_original_shot_removed(runtime):
         try:
             for request_id in ('before', 'after'):
                 if request_id == 'after':
+                    history = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs']
+                    assert len(history) == 1
                     document['cards'].append(owner)
                     assert (await save(runtime, document, 1, 'owner')).is_success
+                    assert (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs'] == history
                 run, preview = await accept(runtime, request_id)
                 assert len(run['task_ids']) == 1
                 assert preview['input']['text'] == 'Frozen prompt' and not preview['input']['used']
