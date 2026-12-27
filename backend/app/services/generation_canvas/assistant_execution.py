@@ -163,6 +163,12 @@ _CALLS = TypeAdapter(dict[str, CallRecord])
 
 async def start_canvas_read(access, options, *, source, call_id=None, reference=None):
     """在进入实际查证时累计一次。拦截和回执复用均在此前完成，查证结果另由检查点保存。"""
+    arguments = {'options': options.model_dump(mode='json'), 'reference': reference}
+    await start_evidence_tool(access, 'read_canvas', arguments, source=source, call_id=call_id)
+
+
+async def start_evidence_tool(access, name, arguments, *, source, call_id):
+    """画布查证、专业技能及示例读取共用本轮工具额度。"""
     await access.verify()
     async with access.progress_lock, access.access.session() as db, db.begin():
         session = await db.get(CanvasAssistantSession, access.canvas_id, with_for_update=True)
@@ -185,8 +191,7 @@ async def start_canvas_read(access, options, *, source, call_id=None, reference=
         if result.decision.action != 'continue':
             raise HTTPException(409, 'Canvas assistant read not allowed')
         state = save_ledger(state, record_call(result.ledger, ref, 'executed').ledger)
-        arguments = {'options': options.model_dump(mode='json'), 'reference': reference}
-        receipt = dict(operation=context.operation_id, basis=context.basis, name='read_canvas', source=source,
+        receipt = dict(operation=context.operation_id, basis=context.basis, name=name, source=source,
                        tool_call_id=call_id, digest=CanvasStore.command_digest(arguments))
         state['tools'] = {**state.get('tools', {}), ref.call_id: receipt}
         session.pending_request = {**pending, 'execution_progress': state}

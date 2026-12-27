@@ -92,7 +92,7 @@ async def load_skill(skill: ProductSkill | None, report=None) -> str | None:
                                                   duration_ms=round((monotonic() - start) * 1000)))
 
 
-def skill_tools(used: dict[str, CanvasAssistantSkillUse], report=None) -> list:
+def skill_tools(used: dict[str, CanvasAssistantSkillUse], report=None, start_read=None) -> list:
     """Expose product guidance and track successfully loaded versions for this reply."""
     catalog = skill_catalog()
 
@@ -100,6 +100,9 @@ def skill_tools(used: dict[str, CanvasAssistantSkillUse], report=None) -> list:
     async def load_canvas_skill(skill_id: str, runtime: ToolRuntime) -> str | ToolMessage:
         """Load the instructions for a professional skill from the listed canvas skill catalog."""
         skill = catalog.get(skill_id)
+        if start_read and skill:
+            await start_read('load_canvas_skill', skill.receipt().model_dump(),
+                             source='native', call_id=runtime.tool_call_id)
         body = await load_skill(skill, report)
         if skill is None or body is None:
             return ToolMessage(content='Unknown or unavailable canvas skill. Choose an identifier from the supplied catalog.',
@@ -109,10 +112,16 @@ def skill_tools(used: dict[str, CanvasAssistantSkillUse], report=None) -> list:
         return json.dumps({**receipt.model_dump(), 'instructions': body}, ensure_ascii=False)
 
     @tool
-    def read_canvas_skill_example(skill_id: str) -> str:
+    async def read_canvas_skill_example(skill_id: str, runtime: ToolRuntime) -> str:
         """Read the example from a canvas skill already loaded in this turn."""
         if skill_id not in used:
             return 'Load that canvas skill first.'
-        return catalog[skill_id].path.with_name('example.md').read_text(encoding='utf-8')
+        skill = catalog.get(skill_id)
+        if not skill or skill.version != used[skill_id].version:
+            return 'Reload the current version of that canvas skill first.'
+        if start_read:
+            await start_read('read_canvas_skill_example', skill.receipt().model_dump(),
+                             source='native', call_id=runtime.tool_call_id)
+        return skill.path.with_name('example.md').read_text(encoding='utf-8')
 
     return [load_canvas_skill, read_canvas_skill_example]
