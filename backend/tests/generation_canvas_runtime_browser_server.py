@@ -1979,6 +1979,23 @@ async def lifespan(_app):
                 return httpx.Response(200, content=Path(storyboard_video_fixture).read_bytes(),
                                       headers={'Content-Type': 'video/mp4'})
             assert request.method == 'POST' and request.url.host == 'fixture.test'
+            if os.getenv('CANVAS_FREE_TRIAL_IMAGES') == '1':
+                from base64 import b64encode
+                from io import BytesIO
+                from PIL import Image, ImageDraw
+
+                payload = json.loads(request.content)
+                assert payload['size'] == '1024x1024' and payload['n'] in (1, 3)
+                images = []
+                for index in range(payload['n']):
+                    # 试做和重做使用不同底色，白条从左到右表示结果位置。
+                    image = Image.new('RGB', (1024, 1024), 'navy' if payload['n'] == 1 else 'teal')
+                    x = 128 + index * 320
+                    ImageDraw.Draw(image).rectangle((x, 256, x + 127, 767), fill='white')
+                    buffer = BytesIO()
+                    image.save(buffer, 'PNG')
+                    images.append({'b64_json': b64encode(buffer.getvalue()).decode()})
+                return httpx.Response(200, json={'data': images})
             if os.getenv('CANVAS_SINGLE_FRAME') == '1' or (storyboard_video_fixture and json.loads(request.content).get('n') == 3):
                 from base64 import b64encode
                 from io import BytesIO
