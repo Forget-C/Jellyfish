@@ -257,6 +257,9 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
         <CanvasEditorTabs activeKey={tab} onChange={setTab} items={[
           { key: 'requirements', label: uiText("验收要求"), children:
             <section className="canvas-editor-tab-page generation-check-page">
+              <small>{uiText('已关联 {{count}} 张卡，通用要求仅覆盖本次选择的材料。既有报告 {{reports}} 份。', {
+                count: state.targets.length, reports: reports.length,
+              })}</small>
               {legacy && (legacy.scope?.description || legacy.scope?.phase || legacy.scope?.condition || legacy.source_locator) && <details>
                 <summary>{uiText("旧卡限制与来源（仅供回看，不参与验收）")}</summary>
                 {legacy.scope?.description && <p>{uiText("适用范围：")}{legacy.scope.description}</p>}
