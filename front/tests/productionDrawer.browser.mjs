@@ -20,6 +20,8 @@ try {
   await send(path, { request_id: crypto.randomUUID(), expected_revision: 0,
     document: { ...document, cards: [...document.cards, shot, { id: 'sun', type: 'model.image' }],
       display_titles: { 'card:sun': '日光' } } }, 'PUT')
+  await page.goto(origin + '/canvases', { waitUntil: 'commit' })
+  await page.getByRole('button', { name: /新建画布/ }).waitFor()
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
   await page.locator('article[data-card-id="door"]').waitFor()
   const writes = []
