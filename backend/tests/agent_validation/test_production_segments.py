@@ -1,4 +1,5 @@
 """从交互工作台核对制作能力、分段与冲突保留。"""
+import asyncio
 import json
 
 import pytest
@@ -10,15 +11,41 @@ FIRST = '兄弟走到桌边站定。'
 SECOND = '两人面对面交谈。'
 
 
-@pytest.mark.parametrize('scenario', ['legal', 'conflict', 'later', 'edited', 'retry'])
+async def seed_looks(database):
+    from PIL import Image
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from app.models.studio import Character, CharacterImage, FileItem
+
+    engine = create_async_engine(f'sqlite+aiosqlite:///{database}')
+    try:
+        async with async_sessionmaker(engine).begin() as db:
+            for age, color in zip(('少年', '老年'), ('red', 'blue')):
+                image = database.parent / f'{color}.png'
+                Image.new('RGB', (8, 8), color).save(image)
+                db.add(Character(id=color, project_id='project', name='林渡' + age, style='真人都市'))
+                db.add(FileItem(tenant_id='default', owner_user_id='admin', id=color, type='image',
+                                name=image.name, storage_key=image.name, content_type='image/png',
+                                size_bytes=image.stat().st_size))
+                await db.flush()
+                db.add(CharacterImage(character_id=color, file_id=color, is_primary=True))
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize('scenario', ['legal', 'conflict', 'later', 'edited', 'retry', 'looks'])
 def test_production_segments(scenario):
     legal = scenario != 'conflict'
     later = scenario in ('later', 'edited', 'retry')
     unavailable = scenario == 'retry'
+    looks = scenario == 'looks'
     drafts = []
     assert not (BACKEND / '.env').exists()
     first, second = (FIRST, SECOND) if legal else ('从零到第六秒，' + FIRST, '随后两人连续交谈四秒。')
+    if looks:
+        first, second = '少年林渡走到桌边站定。', '镜中老年林渡抬头。'
     source = first + second
+    ids = []
+    modes_used = ['subject_reference'] * 2 if looks else ['text_to_video', 'first_frame']
 
     def reply(request):
         inputs = json.loads(next(m['content'] for m in reversed(request['messages']) if m['role'] == 'user'))
@@ -26,17 +53,25 @@ def test_production_segments(scenario):
             state = dict(position='桌边', facing='彼此', held_objects='无', motion='停在原处', sound='保留店内底噪')
             return json.dumps(dict(shots=[dict(id='conversation', segments=[
                 dict(id='arrival', excerpt=first, seconds=5 if legal else 6, ratio='16:9',
-                     resolution='720p', mode='text_to_video', end_state=state),
+                     resolution='720p', mode=modes_used[0], end_state=state),
                 dict(id='dialogue', excerpt=second, seconds=5 if legal else 4, ratio='16:9',
-                     resolution='720p', mode='first_frame', start_state=state, cut_reason='站定后开始交谈'),
+                     resolution='720p', mode=modes_used[1], start_state=state, cut_reason='站定后开始交谈'),
             ])]))
         if 'prompt_unit' in inputs:
             return json.dumps(dict(segments=[dict(kind='text', text=inputs['prompt_unit']['excerpt'])],
                                    designs=[dict(card_id=item['card']['id'], placement='before') for item in inputs['designs']]))
         if 'storyboard_draft' in inputs:
             return json.dumps(dict(issues=[]))
+        if looks and not ids:
+            return json.dumps(dict(objects=[dict(kind='character', name='林渡', excerpt=line, local_group='lin',
+                                                 appearance_kind='age', appearance_name=line[:2])
+                                            for line in (first, second)]))
         drafts.append(source)
-        return json.dumps(dict(shots=[dict(id='conversation', excerpt=source, estimated_seconds=10)]))
+        shot = dict(id='conversation', excerpt=source, estimated_seconds=10)
+        if looks:
+            shot.update(object_ids=ids, occurrences=[dict(id='arrival', excerpt=first, object_ids=ids[:1]),
+                                                      dict(id='dialogue', excerpt=second, object_ids=ids[1:])])
+        return json.dumps(dict(shots=[shot]))
 
     paths = []
 
@@ -58,30 +93,51 @@ def test_production_segments(scenario):
 
         return Listener
 
-    with workload(reply, provider_handler=observe) as (client, _, receipts, launch):
+    with workload(reply, provider_handler=observe, isolated_images=looks) as (client, database, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
         def post(path, **body):
-            return client.post(path, json=body).raise_for_status().json()['data']
+            response = client.post(path, json=body)
+            assert response.is_success, response.text
+            return response.json()['data']
 
         endpoint = get('/api/v1/llm/providers/provider')['base_url']
         provider = post('/api/v1/llm/providers', id='video', name='video', provider_key='vidu',
                         api_key='synthetic', base_url=endpoint + '/video')
         modes = {mode: dict(ratios=['16:9'], duration_by_resolution={'720p': [5]})
                  for mode in ('text_to_video', 'first_frame', 'first_last_frames')}
-        target = post('/api/v1/llm/models', id='target', name='viduq2-pro', category='video',
+        if looks:
+            modes['subject_reference'] = dict(modes['text_to_video'], max_references=1, reference_kinds=['image'])
+        target = post('/api/v1/llm/models', id='target', name='viduq2' if looks else 'viduq2-pro', category='video',
                       provider_id=provider['id'], capability_profile=dict(video_modes=modes))
         client.patch(CHAPTER, json=dict(raw_text=source, expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
         scene = post(DIRECTING + '/sequences', title='店内', position=0, source_version=get(DIRECTING)['source_version'],
                      span=dict(start=0, end=len(source)))
         tasks = DIRECTING + '/sequences/' + scene['id'] + '/storyboards'
+        if looks:
+            from .test_admission import execute
+            asyncio.run(seed_looks(database))
+            path = tasks.removesuffix('/storyboards') + '/objects'
+            worker = launch()
+            extraction = execute(client, worker, client.post(path + '/extractions/tasks', json=dict(request_id='looks', model_id='model')))
+            assert extraction['status'] == 'succeeded', extraction
+            prepared = get(path)
+            for i, color in enumerate(('red', 'blue')):
+                ids.append(prepared['objects'][i]['id'])
+                response = client.put(path + '/' + ids[-1], json=dict(expected_revision=prepared['revision'], asset_id=color))
+                assert response.is_success, response.text
+                prepared = response.json()['data']
+                assert prepared['objects'][i]['image_file_id'] == color
+            assert len(receipts) == len(paths) == 1
+        offset = len(receipts)
         accepted = post(tasks, request_id='plan', name='分镜', text_model_id='model', production_model_id=None if later else target['id'],
                         pending_modality='video', basis_token=get(tasks + '/basis')['token'], interactive=True)
-        assert not paths
+        assert len(paths) == offset
         task = accepted['task_id']
         detail = tasks + '/' + task
-        worker = launch()
+        if not looks:
+            worker = launch()
         canvas_path = '/api/v1/studio/generation-canvases/' + accepted['canvas_id'] + '?project_id=project'
 
         def finish(path):
@@ -91,7 +147,6 @@ def test_production_segments(scenario):
 
         result = finish(detail)
         canvas = get(canvas_path)
-        offset = 0
         if later:
             [design] = canvas['document']['storyboard']['shots']
             assert not design['model_card_ids'] and result['production_base_revision'] == canvas['revision']
@@ -129,13 +184,46 @@ def test_production_segments(scenario):
         assert receipts and all(r['request']['model'] == 'gpt-4o' for r in receipts)
         assert get('/api/v1/film/tasks/' + task + '/result')['usage']['plan']['requests'] == len(receipts) - offset
         if legal:
+            before_compile = len(receipts)
+            units = [json.loads(next(m['content'] for m in reversed(r['request']['messages']) if m['role'] == 'user'))
+                     for r in receipts]
+            writers = [u for u in units if 'prompt_unit' in u]
+            assert [u['script_text'] for u in writers] == [first, second], result
+            if looks:
+                [plan] = [u['organization_inputs'][0] for u in units if 'organization_inputs' in u]
+                assert [unit['reference_count'] for unit in plan['units']] == [1, 1]
+                assert [obj['image_file_id'] for obj in result['frozen_basis']['objects']] == [None, None]
             assert result['review_state'] == 'passed', result
             [shot] = canvas['document']['storyboard']['shots']
             assert shot['estimated_seconds'] == 10
+            first_unit, second_unit = [u['prompt_unit'] for u in writers]
+            assert 'previous_segment_text' not in first_unit
+            assert second_unit['previous_segment_text'] == first
+            assert first_unit['segment']['end_state'] == second_unit['segment']['start_state']
+            for index, writer in enumerate(writers):
+                unit = writer['prompt_unit']
+                model_id = shot['segments'][index]['model_card_id']
+                assert unit['card_id'] == model_id and unit['shot']['model_card_ids'] == [model_id]
+                assert unit['shot']['segments'] == [unit['segment']]
+                if looks:
+                    [reference] = writer['references']
+                    assert reference['card']['scene_object_source']['object_id'] == ids[index]
+                    assert unit['shot']['object_ids'] == [ids[index]]
+                    assert ids[1 - index] not in json.dumps(writer)
+                    check = post(f"/api/v1/studio/generation-canvases/{accepted['canvas_id']}/precheck?project_id=project",
+                                 card_id=model_id)
+                    assert [item['file_id'] for item in check['input']['media']] == [('red', 'blue')[index]], check
+                else:
+                    assert not writer['references']
+                get(f"/api/v1/studio/generation-canvases/{accepted['canvas_id']}/cards/{model_id}/compile?project_id=project")
+            assert not get(f"/api/v1/studio/generation-canvases/{accepted['canvas_id']}/runtime?project_id=project")['runs']
+            assert len(receipts) == before_compile
+            if not later:
+                assert before_compile == 5 + offset
             cards = {card['id']: card for card in canvas['document']['cards']}
             assert [cards[s['model_card_id']]['prompt']['segments'][0]['text']
-                    for s in shot['segments']] == [FIRST, SECOND]
-            assert [(s['seconds'], s['mode']) for s in shot['segments']] == [(5, 'text_to_video'), (5, 'first_frame')]
+                    for s in shot['segments']] == [first, second], result
+            assert [(s['seconds'], s['mode']) for s in shot['segments']] == [(5, mode) for mode in modes_used]
         else:
             assert not canvas['document'].get('storyboard')
             assert result['candidate']['document']['storyboard']['shots'][0]['estimated_seconds'] == 10
