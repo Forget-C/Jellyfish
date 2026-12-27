@@ -243,7 +243,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       restored={direction.restored} recoverable={!!plan && !direction.failed}
       remember={input => { setDirectionInput(input); direction.persist(input) }}
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
-    {ready && script && <ShootingTeam adoptDraft={(id, structure) => changeShot(structure ? { adopt_structure: id } : { adopt_draft: id })} editing={risk || editingDirection || !!directionInput} projectId={chapter.project_id} latestTask={latestTask} locate={setFocus} directionTask={draftTask ?? directionTask} waits={waits} scenes={script.scenes} work={work} draftKey={key && key + 'team-request'} plan={plan} order={shootingOrder} start={startDirection}
+    {ready && script && <ShootingTeam choose={changeShot} adoptDraft={(id, structure) => changeShot(structure ? { adopt_structure: id } : { adopt_draft: id })} editing={risk || editingDirection || !!directionInput} projectId={chapter.project_id} latestTask={latestTask} locate={setFocus} directionTask={draftTask ?? directionTask} waits={waits} scenes={script.scenes} work={work} draftKey={key && key + 'team-request'} plan={plan} order={shootingOrder} start={startDirection}
       busy={busy || reviewing || changed || !ownership.writable} adopt={adopt} />}
     {ready && script && <ShootingArt draftKey={key && key + 'art-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setArtRisk} />}
@@ -334,6 +334,7 @@ function AuthorizeReview({ plan, start, submitted, disabled, work }: Omit<DraftA
   const [focus, setFocus] = useState<ShotReview['focus']>('all')
   const [shot, setShot] = useState('')
   const [issue, setIssue] = useState('')
+  const [paired, setPaired] = useState<NonNullable<ShotReview['package']>>([])
   const canCorrect = !!shot && work.length === 1 && (focus === 'sound' || focus === 'blocking')
   const correction = canCorrect ? issue.trim() || undefined : undefined
   const [pending, setPending] = useState(false)
@@ -357,12 +358,13 @@ function AuthorizeReview({ plan, start, submitted, disabled, work }: Omit<DraftA
     setReceipt('')
     setError('')
   }
-  async function submit() {
+  async function submit(restart = false) {
     setPending(true)
     setError('')
     try {
-      const result = await start(work[0], request, false, {
-        storyboard: true, shotReview: { focus, correction, shot_id: shot || null, scenes: work.slice(1) },
+      const result = await start(work[0], restart ? crypto.randomUUID() : request, false, {
+        storyboard: true, shotReview: { focus, correction, restart, package: correction && paired.length
+          ? [{ shot_id: shot, focus: focus === 'sound' ? 'sound' : 'blocking' }, ...paired] : undefined, shot_id: shot || null, scenes: work.slice(1) },
       })
       if (result) {
         setReceipt(result.taskId)
@@ -376,10 +378,10 @@ function AuthorizeReview({ plan, start, submitted, disabled, work }: Omit<DraftA
   return <fieldset disabled={disabled || pending}>
     <legend>{t('已保存分镜审查')}</legend>
     <Space wrap>
-      <label>{t('审查专业')} <select value={focus} onChange={e => { changed(); setIssue(''); setFocus(e.target.value as ShotReview['focus']) }}>
+      <label>{t('审查专业')} <select value={focus} onChange={e => { changed(); setIssue(''); setPaired([]); setFocus(e.target.value as ShotReview['focus']) }}>
         {Object.entries(labels).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label>
-      {work.length === 1 && <label>{t('审查镜头')} <select value={shot} onChange={e => { changed(); setIssue(''); setShot(e.target.value) }}>
+      {work.length === 1 && <label>{t('审查镜头')} <select value={shot} onChange={e => { changed(); setIssue(''); setPaired([]); setShot(e.target.value) }}>
         <option value="">{t('整场')}</option>
         {targets.map(({ row, index }) => <option value={row.id} key={row.id}>{t('第 {{count}} 镜', { count: index + 1 })}</option>)}
       </select></label>}
@@ -387,9 +389,28 @@ function AuthorizeReview({ plan, start, submitted, disabled, work }: Omit<DraftA
     <p>{t('审查镜头')} · {numbers(selected)} · {t('仅查阅邻镜')} · {numbers(neighbors)}</p>
     {canCorrect && <label>{t('遗漏问题与已有尝试')} <input value={issue} maxLength={500}
       onChange={e => { changed(); setIssue(e.target.value) }} /></label>}
+    {correction && <details>
+      <summary>{t('配套修改')} · {paired.length}</summary>
+      <p>{t('各项分别授权，填写相同问题并勾选其余配套位置。全部通过后才能共同采用。')}</p>
+      {targets.map(({ row, index }) => <div key={row.id}>
+        {t('第 {{count}} 镜', { count: index + 1 })}
+        {(['sound', 'blocking'] as const).map(part => {
+          const entry = paired.find(item => item.shot_id === row.id && item.focus === part)
+          return <Checkbox key={part} disabled={row.id === shot && part === focus}
+            checked={!!entry || (row.id === shot && part === focus)} onChange={() => {
+              changed()
+              setPaired(entry ? paired.filter(item => item !== entry) : [...paired, { shot_id: row.id, focus: part }])
+            }}>{labels[part]}</Checkbox>
+        })}
+      </div>)}
+    </details>}
     <p>{correction ? t('仅补本镜遗漏，复查候选和邻镜。默认文本模型最多请求三次，费用未知。采用前不改稿。')
       : t('只读本次工作场次的剧本、设计与要求及上述镜头，不改稿。默认文本模型请求两次，费用未知。')}</p>
     {reason && <p>{t(reason)} <Button onClick={retry}>{t('重试')}</Button></p>}
+    {receipt && correction && <Space wrap>
+      <Button disabled={pending || !!reason} onClick={changed}>{t('继续修正，保留尝试')}</Button>
+      <Button disabled={pending || !!reason} onClick={() => void submit(true)}>{t('重新授权，不带已有尝试')}</Button>
+    </Space>}
     {receipt ? <p role="status">{t('已提交，请在设计进度查看')} · {receipt.slice(0, 8)}</p>
       : <Button disabled={disabled || !!reason || !selected.length} loading={pending} onClick={() => void submit()}>{correction
         ? focus === 'sound' ? t('授权补声音并复查') : t('授权补动作收尾并复查')

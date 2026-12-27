@@ -1,7 +1,8 @@
+import type { ShotChange } from './ShootingPlanName'
 import { StructureReview } from './ShotStructure'
 import { Button, Space } from 'antd'
 import { useEffect, useRef, useState } from 'react'
-import { FilmService, type PlanRead, type PlanShot, type TaskResultRead } from '../../../../services/generated'
+import { FilmService, type CorrectionPart, type CorrectionChoice, type PlanRead, type PlanShot, type TaskResultRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { sceneDesigns } from './ShootingImpact'
 import { pendingScriptTargets } from './scriptItems'
@@ -22,6 +23,7 @@ type Props = {
   work: string[]
   directionTask?: string
   disabled: boolean
+  choose: (change: ShotChange) => Promise<boolean>
   adoptDraft: (id: string, structure?: boolean) => Promise<boolean>
   latestTask?: string
   review?: (task: TaskResultRead) => void
@@ -39,7 +41,7 @@ export function ShootingProgress(props: Props) {
 }
 
 // 只在展开时读本人可见的执行回执。任务中心按新到旧分页，正式决定始终从方案读取。
-function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestTask, review, locate }: Props) {
+function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled, latestTask, review, locate }: Props) {
   const t = useUiText()
   const [refresh, setRefresh] = useState(0)
   const [tasks, setTasks] = useState<TaskResultRead[]>()
@@ -102,6 +104,9 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
   const selectedScene = script.scenes.find(scene => scene.id === selectedTarget ||
     scene.items.some(item => item.id === selectedTarget) || scene.participants?.some(person => person.id === selectedTarget))
   const overall = tasks?.find(task => task.metadata?.design_targets?.direction === '' && task.status !== 'cancelled')
+  const candidates = (tasks ?? []).filter(task => task.metadata?.correction &&
+    order.includes(task.metadata.target) && task.metadata.review_revision === plan.revision &&
+    task.metadata.eligible_shots?.length && !plan.adopted_drafts?.[task.task_id])
   const scenes = scope.map(scene => {
     const number = script.scenes.indexOf(scene) + 1
     const positions = new Map([[scene.id, ''], ...scene.items.map(item => [item.id, item.text] as const),
@@ -130,6 +135,12 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
     for (const task of tasks ?? []) {
       if (task.status === 'cancelled' && !task.metadata?.wait_for_scene) continue
       const meta = task.metadata!
+      if (candidates.includes(task)) continue
+      if (meta.choice?.action === 'reject' && positions.has(meta.target)) {
+        rows.set(task.task_id, { part: 'storyboard', target: meta.target, task, state: t('已拒绝'),
+          text: '', todo: false, done: true })
+        continue
+      }
       for (const [part, target] of Object.entries<string>(meta.design_targets ?? {})) {
         if (!positions.has(target)) continue
         const key = part === 'storyboard' ? task.task_id : part + ':' + target
@@ -190,6 +201,7 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
           adopt={() => void adoptDraft(task.task_id, true)} /> : <article key={task.task_id}>
           <b>{task.metadata?.correction ? t('局部修正') : task.metadata?.inspection ? t('已保存分镜审查') : labels[part]} · {state}</b> · {task.task_id.slice(0, 8)}
           {task.metadata?.correction && <p>{task.metadata.correction}</p>}
+          {task.metadata?.choice?.reason && <p>{task.metadata.choice.reason}</p>}
           {!plan.adopted_drafts?.[task.task_id] && task.metadata?.review_revision === plan.revision &&
             !!task.metadata.eligible_shots?.length &&
             <Button size="small" disabled={disabled} onClick={() => adoptDraft(task.task_id)}>{task.metadata.correction ? t('采用局部修正') : t('采用合格分镜')}</Button>}
@@ -211,7 +223,7 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
             <p key={index}><b>{severity[issue.severity]}</b> · {positions.get(issue.target) || issue.target} · {
               issue.target === scene.id ? t('第 {{count}} 场', { count: number }) : issue.position ? task.metadata?.inspected_shots?.[issue.position - 1] || t('第 {{count}} 镜', { count: issue.position }) : t('缺少承担镜头')
             }<br />{[issue.basis, issue.reason, issue.impact, issue.next_step].join(' · ')}</p>)}
-          {task.result?.shots?.map((shot: Omit<PlanShot, 'id'>, index: number) =>
+          {task.metadata?.choice?.action !== 'reject' && task.result?.shots?.map((shot: Omit<PlanShot, 'id'>, index: number) =>
             <p key={index}>{plan.adopted_drafts?.[task.task_id] &&
               (plan.shots?.some(row => row.id === plan.adopted_drafts?.[task.task_id]?.[index]) ? t('已采用') : t('待核对'))} {t('第 {{count}} 镜', { count: index + 1 })} · {shot.item_ids.map(id => positions.get(id) || id).join(' · ')}<br />
               {[shot.intent, shot.picture, shot.sound, shot.technique, shot.duration + 's'].filter(Boolean).join(' · ')}</p>)}
@@ -239,7 +251,65 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
         {' · '}{direction?.statement || overall?.result?.text || overall?.error}{' '}
         <Button size="small" disabled={disabled} onClick={() => locate({ part: 'direction', target: '' })}>{t('定位导演阐述')}</Button>
       </p>}
+      {!!candidates.length && <CorrectionChoices key={plan.revision} plan={plan} tasks={candidates} choose={choose} disabled={disabled} />}
       {scenes}
     </>}
   </>
+}
+
+// 配套位置按稳定编号匹配。同一位置的多份答复只选一份，批量操作只作用于本次勾选。
+function CorrectionChoices({ plan, choose, disabled, tasks }: Pick<Props, 'plan' | 'choose' | 'disabled'> & { tasks: TaskResultRead[] }) {
+  const t = useUiText()
+  const [selection, setSelection] = useState<string[]>([])
+  const [reason, setReason] = useState('')
+  const groups = new Map<string, TaskResultRead[]>()
+  const position = (part: CorrectionPart) => part.shot_id + ':' + part.focus
+  for (const task of tasks) {
+    const parts: CorrectionPart[] = task.metadata?.package ?? []
+    const key = parts.length ? JSON.stringify([task.metadata?.correction, parts.map(position).sort()]) : task.task_id
+    groups.set(key, [...(groups.get(key) ?? []), task])
+  }
+  const active = tasks.filter(task => selection.includes(task.task_id))
+  const incomplete = active.some(task => task.metadata?.package?.length)
+  const submit = (action: CorrectionChoice['action'], selected: TaskResultRead[]) =>
+    choose({ corrections: { action, task_ids: selected.map(task => task.task_id), reason: action === 'adopt' ? '' : reason.trim() } })
+  return <fieldset disabled={disabled}>
+    <legend>{t('集中核对局部修正')}</legend>
+    <label>{t('取舍原因')} <input maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
+    {Array.from(groups, ([key, rows]) => {
+      const first = rows[0].metadata!
+      const parts: CorrectionPart[] = first.package?.length ? first.package : [{ shot_id: first.inspected_shots[0], focus: first.inspection }]
+      const selected = rows.filter(task => active.includes(task))
+      const complete = parts.every(part => selected.some(task => task.metadata?.inspection === part.focus &&
+        task.metadata.inspected_shots[0] === part.shot_id))
+      const ready = complete ? selected : rows.length === 1 && parts.length === 1 ? rows : []
+      return <article key={key}>
+        <b>{parts.length > 1 ? t('配套修改') : t('独立修改')} · {first.correction}</b>
+        {parts.map(part => {
+          const index = plan.shots?.findIndex(row => row.id === part.shot_id) ?? -1
+          const field = part.focus === 'sound' ? 'sound' : 'picture'
+          const options = rows.filter(task => task.metadata?.inspection === part.focus && task.metadata.inspected_shots[0] === part.shot_id)
+          return <div key={position(part)}>
+            {t('第 {{count}} 镜', { count: index + 1 })} · {field === 'sound' ? t('声音') : t('动作收尾')} · {plan.shots?.[index]?.[field] || t('无')}
+            {!options.length && <b> · {t('尚缺合格候选')}</b>}
+            {options.map(task => <div key={task.task_id}>
+              <label><input type="checkbox" checked={active.includes(task)} onChange={e => {
+                const others = selection.filter(id => !options.some(option => option.task_id === id))
+                setSelection(e.target.checked ? [...others, task.task_id] : others)
+              }} /> → {task.result?.shots[0][field]} · {task.task_id.slice(0, 8)}</label>
+              {task.metadata?.choice?.action === 'defer' && <p>{t('已暂缓')} · {task.metadata.choice.reason}</p>}
+              {task.result?.draft_review.findings.map((issue: DraftFinding, i: number) =>
+                <p key={i}>{[issue.basis, issue.reason, issue.impact, issue.next_step].join(' · ')}</p>)}
+            </div>)}
+          </div>
+        })}
+        <Space wrap>
+          <Button disabled={disabled || !ready.length} onClick={() => void submit('adopt', ready)}>{t('采用局部修正')}</Button>
+          <Button disabled={disabled || !ready.length || !reason.trim()} onClick={() => void submit('reject', ready)}>{t('拒绝修正')}</Button>
+          <Button disabled={disabled || !ready.length || !reason.trim()} onClick={() => void submit('defer', ready)}>{t('暂缓修正')}</Button>
+        </Space>
+      </article>
+    })}
+    {active.length > 1 && !incomplete && <Button disabled={disabled} onClick={() => void submit('adopt', active)}>{t('采用所选修正')}</Button>}
+  </fieldset>
 }

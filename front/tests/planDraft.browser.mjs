@@ -3,6 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 
+const choices = process.argv.includes('--choices')
 const correct = process.argv.includes('--correct')
 const inspect = process.argv.includes('--inspect')
 const wait = process.argv.includes('--wait')
@@ -15,7 +16,7 @@ const direct = process.argv.includes('--direct')
 const space = process.argv.includes('--space')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-draft-', port: correct ? 37126 : inspect ? 37121 : multi ? 37119 : wait ? 37118 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: correct ? 38126 : inspect ? 38121 : multi ? 38119 : wait ? 38118 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
+  prefix: 's09a-draft-', port: choices ? 37128 : correct ? 37126 : inspect ? 37121 : multi ? 37119 : wait ? 37118 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: choices ? 38128 : correct ? 38126 : inspect ? 38121 : multi ? 38119 : wait ? 38118 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -253,6 +254,14 @@ try {
       await progress.getByText(/汽笛渐弱/).first().waitFor({ timeout: 10000 })
       assert.deepEqual(original, await send(detail))
       assert.equal((await send(controls)).direction_calls.length, 8)
+      if (choices) {
+        await progress.getByLabel('取舍原因').fill('等待声场核对', { timeout: 3000 })
+        await progress.getByRole('button', { name: '暂缓修正' }).click({ timeout: 3000 })
+        await progress.getByText('已暂缓 · 等待声场核对').waitFor({ timeout: 5000 })
+        await page.reload()
+        await progress.getByText('已暂缓 · 等待声场核对').waitFor({ timeout: 5000 })
+        assert.deepEqual((await send(detail)).shots, original.shots)
+      }
       await progress.getByRole('button', { name: '采用局部修正' }).click({ timeout: 4000 })
       await progress.getByText('已采用 1 镜，待核对 0 镜').nth(1).waitFor({ timeout: 5000 })
       assert.deepEqual((await send(detail)).shots, [{ ...original.shots[0], sound: '远处一声汽笛；汽笛渐弱' }])
