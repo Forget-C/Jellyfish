@@ -2388,7 +2388,7 @@
   "刷新当前输出和报告": "Refresh current outputs and reports",
   "读取当前输出失败": "Could not load current outputs",
   "读取所选当前输出失败": "Could not load the selected current output",
-  "仅验收当前输出。新生成未完成、失败或取消时，仍使用上次正式结果。": "Only current outputs are checked. While generation is incomplete, failed or canceled, the last published results remain in use.",
+  "仅验收当前输出。新生成未完成、失败或取消时，仍使用上次正式结果。要验收历史成果，请在运行历史中另存为内容卡，再连接到这张验收卡。": "Only current outputs are checked. While generation is incomplete, failed or canceled, the last published results remain in use. To review a previous result, save it as a content card in run history and connect it to this review card.",
   "当前没有可执行的验收项目": "No checks are available for the current selection",
   "取消全选": "Deselect all",
   "缺少材料": "Missing materials",
