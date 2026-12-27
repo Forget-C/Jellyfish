@@ -203,9 +203,9 @@ class SceneStoryboardService(SceneObjectService):
             raise RevisionConflict('处理建议已变化，请重新核对')
         other_intent = body.regenerate or body.targeted_repair or body.review_plan
         review_only = self._review_source(failed) or failed.kind == STORYBOARD_CHECK_KIND
-        if body.accept_duplicate_for_task_id and (
-                other_intent or review_only or body.use_saved_objects or not body.basis_token
-                or failed.input_snapshot.get('production_plan_source') or body.correction_notes or body.structure_choice_id):
+        if body.accept_duplicate_for_task_id and any((
+                other_intent, review_only, body.use_saved_objects, not body.basis_token,
+                failed.input_snapshot.get('production_plan_source'), body.correction_notes, body.structure_choice_id)):
             raise RevisionConflict('仅可接受原范围重试的重复计费风险')
         if body.correction_notes.strip() and (other_intent or review_only):
             raise ValueError("纠错意见仅用于分镜结构纠错")
