@@ -1,5 +1,6 @@
 """Replay a free canvas turn using S02a's isolated HTTP provider and API."""
 import json
+import sqlite3
 import subprocess
 from time import monotonic, sleep
 
@@ -45,4 +46,11 @@ def test_canvas_stream_replay():
         request, = requests
         assert request['stream'] and request['model'] == 'gpt-4o'
         rss = int(subprocess.check_output(['ps', '-o', 'rss=', '-p', str(launch.api_pid)]))
+        # Measure storage separately from public assertions. Older baselines lack the column.
+        with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as connection:
+            columns = connection.execute("PRAGMA table_info(canvas_assistant_turns)")
+            if any(row[1] == "execution_progress" for row in columns):
+                print("progress bytes", connection.execute(
+                    "SELECT length(CAST(execution_progress AS BLOB)) FROM canvas_assistant_turns"
+                ).fetchall())
         print('S02e6', first, elapsed, changes, len(events), len(snapshot.content), rss)
