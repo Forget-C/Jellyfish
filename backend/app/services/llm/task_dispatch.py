@@ -14,6 +14,7 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.core.permissions import PermissionUnavailable
 from app.models.llm import ModelCategoryKey
 from app.models.task import Task
+from app.services.chapters.editor_usage import APPEARANCE_TEXT_TARGETS
 from app.services.chapters.source_execution import chapter_entry, storyboard_entry, note_entry, object_entry, verify_note_revision, workbench_extraction
 from app.services.directing.errors import AnalysisBasisChanged
 from app.services.directing.task_budget import workbench_chapter_text
@@ -188,6 +189,7 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
             try:
                 current = await resolve_task_model_execution(
                     db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task) or preparation or task.kind == 'shooting_direction',
+                    tool_free=task.target_type in APPEARANCE_TEXT_TARGETS,
                 )
             except ProviderDataError as error:
                 raise DispatchDenied("task_model_unavailable", "原模型已停用或接入已变化") from error

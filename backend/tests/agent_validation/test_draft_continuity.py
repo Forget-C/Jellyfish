@@ -13,7 +13,7 @@ from .test_shooting_single import seed_reference
 
 
 @pytest.mark.parametrize('case', ['rule', 'conflict', 'insufficient_basis', 'suggestion', 'clean', 'limited',
-                                  'describe', 'neighbor', 'repair', 'repair_last', 'repair_limited', 'new_conflict', 'overshoot'])
+                                  'describe', 'neighbor', 'repair', 'repair_last', 'repair_limited', 'new_conflict', 'repeat_repair', 'overshoot'])
 def test_draft_continuity(case):
     assert not (BACKEND / '.env').exists()
     first, second = '镜1：固定机位，右手举伞。', '镜2：特写伞柄。'
@@ -21,7 +21,7 @@ def test_draft_continuity(case):
     sent = []
     limit = {'limited': 1, 'repair_limited': 4, 'repair_last': 5}.get(case)
     beat = '镜头推进' if case == 'rule' else '右手举伞'
-    repair = case in ('repair', 'repair_last', 'repair_limited', 'new_conflict', 'overshoot')
+    repair = case in ('repair', 'repair_last', 'repair_limited', 'new_conflict', 'repeat_repair', 'overshoot')
     close = '左手握伞' if repair or case == 'conflict' else '伞柄特写'
     findings = {
         'conflict': ('hold.beat 右手举伞与 close.beat 左手握伞之间没有换手动作', '保持右手握伞'),
@@ -42,6 +42,9 @@ def test_draft_continuity(case):
         inputs = json.loads(next(m['content'] for m in reversed(request['messages']) if m['role'] == 'user'))
         sent.append(inputs)
         if request.get('tools'):
+            if case == 'repeat_repair' and len(sent) == 6:
+                return [dict(id='retry', type='function', function=dict(name='repair_storyboard_issue',
+                             arguments=json.dumps(dict(issue=0, approach='仍然用右手持伞'))))]
             if repair and request['messages'][-1]['role'] != 'tool':
                 return [dict(id='hand', type='function', function=dict(name='repair_storyboard_issue',
                              arguments=json.dumps(dict(issue=0, approach='保持右手握伞'))))]
@@ -53,7 +56,7 @@ def test_draft_continuity(case):
             return json.dumps(dict(edits=edits))
         if 'recheck_shot_ids' in inputs:
             new = dict(kind='conflict', shot_ids=['close'], requirements='右手遮挡伞柄特写', suggestion='调整持握位置')
-            return json.dumps(dict(issues=[new] if case == 'new_conflict' else []))
+            return json.dumps(dict(issues=[new] if case in ('repeat_repair', 'new_conflict') else []))
         if 'storyboard_draft' in inputs:
             return json.dumps(dict(issues=issues))
         obj = inputs['objects'][0]['id']
@@ -116,7 +119,11 @@ def test_draft_continuity(case):
             check, = [req for req in sent if 'recheck_shot_ids' in req]
             assert check['recheck_shot_ids'] == ['hold', 'close']
             assert all(shot['object_ids'] == [manual['id']] for shot in check['storyboard_draft']['shots'])
-            if case == 'new_conflict':
+            if case == 'repeat_repair':
+                assert original['status'] == 'succeeded' and original['candidate_revision']
+                assert len(receipts) == 6
+                assert usage['plan']['tools'] == 2
+            if case in ('repeat_repair', 'new_conflict'):
                 assert original['issues'][0]['requirements'] == findings['conflict'][0]
                 feedback = receipts[-1]['request']['messages'][-1]
                 assert feedback['role'] == 'tool' and '右手遮挡伞柄特写' in feedback['content']

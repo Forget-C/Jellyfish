@@ -352,6 +352,10 @@ class StoryboardDecision:
             if answer['action'] == 'reject' and _normalized(approach) == _normalized(suggested):
                 raise ToolException('该建议已经被拒绝，请选择有依据的替代办法')
         if scope in self.attempted:
+            # 章节草案重复修正已退回的问题时，仅在没有其他未决范围时结束。
+            if self.task.target_type == 'storyboard_draft' and all(
+                    _issue_scope(item) == scope for item in self.review.issues if item.kind != 'suggestion'):
+                self.repair_blocked = True
             self.reason = '同一问题复查后仍未解决，已保留草案。'
             raise ToolException(self.reason)
         budget = self.harness.budget

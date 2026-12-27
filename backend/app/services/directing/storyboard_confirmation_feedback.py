@@ -39,7 +39,7 @@ async def verify_feedback_model(db, model_basis):
     """模型在外发后可能发生变化，生效事务内再锁定原路由与能力。"""
     try:
         basis = ModelExecutionBasis.model_validate(model_basis)
-        return await resolve_task_model_execution(db, basis, ModelCategoryKey.text, for_dispatch=True)
+        return await resolve_task_model_execution(db, basis, ModelCategoryKey.text, for_dispatch=True, tool_free=True)
     except ValueError as error:
         raise HTTPException(409, '原模型接入已变化，请重新核对') from error
 
