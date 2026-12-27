@@ -2461,6 +2461,7 @@ try {
           context: { draft, revision, scope: 'selection', card_ids: ['parameter-shot', 'parameter-notes'] } }),
       })
       assert.equal(response.status, 202, await response.clone().text())
+      const { turn_id: turnId } = (await response.json()).data
       await page.goto(path)
       await open()
       const question = panel.getByRole('form', { name: '创作问题' })
@@ -2481,7 +2482,12 @@ try {
       await open()
       await design.waitFor()
       await independentPreview.waitFor()
-      assert.deepEqual((await readCanvasChat(canvas.id)).pending_question, waiting.pending_question)
+      const restored = await readCanvasChat(canvas.id)
+      const budget = waiting.pending_progress.execution_budget
+      assert.equal(budget.running, false)
+      assert.equal(budget.remaining_seconds + budget.used_seconds, 300)
+      assert.deepEqual(restored.pending_progress.execution_budget, budget)
+      assert.deepEqual(restored.pending_question, waiting.pending_question)
       assert.equal(parameterRequests, sent)
       assert.equal((await (await fetch(canvasUrl)).json()).data.revision, revision)
       if (stale) {
@@ -2574,14 +2580,19 @@ try {
       }
       const history = await readCanvasChat(canvas.id)
       const turn = history.turns.at(-1)
+      assert.equal(turn.request_id, turnId)
       assert.equal(turn.question_answers.at(-1).answer, choice)
       assert.equal(turn.question_answers.at(-1).question_id, waiting.pending_question.id)
       assert.equal((await (await fetch(canvasUrl)).json()).data.revision, revision)
       const stream = await fetch(api + session + '/events?follow=false&after=0')
-      const asked = (await stream.text()).split('\n').filter(line => line.startsWith('data: '))
-        .map(line => JSON.parse(line.slice(6))).filter(event => event.type === 'question.asked')
+      const events = (await stream.text()).split('\n').filter(line => line.startsWith('data: '))
+        .map(line => JSON.parse(line.slice(6)))
+      const previews = events.filter(event => event.type === 'tool.completed' && event.payload.tool === 'preview_canvas_changes')
+      assert.deepEqual(previews.map(event => event.payload.tool_call_id),
+        written === 2 ? ['parameter-preview', 'parameter-update'] : ['parameter-preview'])
+      const asked = events.filter(event => event.type === 'question.asked')
       assert.deepEqual(asked.map(event => event.detail.question.id), [waiting.pending_question.id])
-      console.log(choice, canvas.id, waiting.pending_question.id, sent, parameterRequests)
+      console.log(choice, canvas.id, turnId, waiting.pending_question.id, budget.remaining_seconds, sent, parameterRequests)
       await design.waitFor()
       if (ending) {
         assert.deepEqual(turn.preview, waiting.pending_question.preview)
@@ -2589,6 +2600,10 @@ try {
         assert.ok(!history.pending_request && !turn.proposal)
         continue
       }
+      const beforeApproval = parameterRequests
+      const preserved = turn.proposal.groups.find(group => group.title === '构图说明')
+      assert.deepEqual(preserved.edits, waiting.pending_question.preview.proposal.groups[0].edits)
+      assert.equal(turn.proposal.groups.length, written)
       await proposal.getByText('当前问题', { exact: true }).waitFor()
       assert.ok(await proposal.evaluate(el => el.scrollWidth <= el.clientWidth))
       const write = proposal.getByRole('button', { name: '同意', exact: true })
@@ -2615,6 +2630,12 @@ try {
       await open()
       await receipt.waitFor()
       assert.equal(await result.count(), 1)
+      const reopened = (await readCanvasChat(canvas.id)).turns.find(item => item.request_id === turnId)
+      assert.ok(reopened)
+      assert.deepEqual(reopened.question_answers, turn.question_answers)
+      assert.deepEqual(reopened.proposal.groups.map(group => group.state), Array(written).fill('applied'))
+      assert.deepEqual((await (await fetch(canvasUrl)).json()).data.document, savedCanvas.document)
+      assert.equal(parameterRequests, beforeApproval)
       await result.getByText('查看详情', { exact: true }).click()
       await result.getByText(/构图说明 · 已写入/).waitFor()
     }
