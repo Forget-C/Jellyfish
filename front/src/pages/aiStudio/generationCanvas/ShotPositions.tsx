@@ -153,7 +153,8 @@ export function ShotArrangements({ document, shot, disabled, onChange, onCreate,
     if (typeof value === 'string') return t('整镜')
     return t('片段') + ' ' + (ids.indexOf(value[0]) + 1) + (value.length > 1 ? '–' + (ids.indexOf(value[value.length - 1]) + 1) : '')
   }
-  const confirm = () => {
+  const parts = items.filter(item => item.purpose === 'segment' && draft?.includes(item.position_id))
+  const confirm = (merge = false) => {
     if (!draft) return
     const range = ids.filter(key => draft.includes(key))
     const conflict = alternatives.some(({ replaces }) => typeof replaces === 'string'
@@ -164,7 +165,12 @@ export function ShotArrangements({ document, shot, disabled, onChange, onCreate,
       return
     }
     const alternative_id = crypto.randomUUID()
-    onChange({ ...shot, alternatives: [...alternatives, { alternative_id, replaces: range.length ? range : 'whole' }] })
+    // 新范围只继承边界。原位置的生成配置、卡片及选片仍由原拍法持有。
+    const last = parts[parts.length - 1]
+    const production_positions: Position[] | undefined = merge ? [{
+      position_id: crypto.randomUUID(), purpose: 'segment', start: parts[0].start, end: last.end, handoff: last.handoff,
+    }] : undefined
+    onChange({ ...shot, alternatives: [...alternatives, { alternative_id, replaces: range.length ? range : 'whole', production_positions }] })
     show(alternative_id)
   }
   const edit: ApplyArrangement = (production_positions, additions) => {
@@ -207,9 +213,21 @@ export function ShotArrangements({ document, shot, disabled, onChange, onCreate,
             setDraft(draft.includes(id) ? draft.filter(key => key !== id) : [...draft, id])
           }}>{t('替代片段')} {index + 1}</WorkbenchButton>)}
       </Flex>
+      {parts.length > 1 && continuous(ids, parts.map(item => item.position_id)) &&
+        <section aria-label={t('核对重新分段')}>
+          <strong>{t('原拍法')} · {scope(parts.map(item => item.position_id))}</strong>
+          {parts.map(part => <div key={part.position_id}>
+            {part.start || '…'} → {part.end || '…'} · {[
+              ...productions?.filter(p => p.position_id === part.position_id).map(p => p.model_card_id) ?? [],
+              ...part.external_sources?.map(source => source.card_id) ?? [],
+            ].join('、')} · {part.selection ? t('已选用') + ' ' + part.selection.card_id + ' · ' + part.selection.file_id.slice(0, 8) : t('未选片')}
+          </div>)}
+          <p>{t('备选')} · {parts[0].start || '…'} → {parts[parts.length - 1].end || '…'} · {t('新段不继承原卡、配置和选片。')}</p>
+          <WorkbenchButton onClick={() => confirm(true)}>{t('保留原拍法，合为新段')}</WorkbenchButton>
+        </section>}
       <Flex gap="small">
         <WorkbenchButton onClick={() => show(active)}>{t('放弃添加')}</WorkbenchButton>
-        <WorkbenchButton onClick={confirm}>{t('确认范围')}</WorkbenchButton>
+        <WorkbenchButton onClick={() => confirm()}>{t('确认范围')}</WorkbenchButton>
       </Flex>
     </Flex>}
     {warning && <span role="alert">{t(current?.is_official ? '请先切回原拍法，再清空制作位置。' : '替代范围重叠或片段不连续，请先整理拍法。')}</span>}
