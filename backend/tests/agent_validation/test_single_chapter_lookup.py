@@ -93,8 +93,9 @@ def test_formal_source_endpoint_repair(cap, short):
         assert (used['tools'], used['corrections']) == (3, 1)
         continued = not short and cap is None
         assert len(receipts) - 2 == used['requests'] == (6 if continued else min(cap or 8, 5))
-        for row, rounds in zip(receipts[2:], [0, 0, 1, 1, 1, 1]):
-            assert f'自主修正 {rounds}/' in row['request']['messages'][0]['content']
+        for row, (tools, rounds) in zip(receipts[2:], [(0, 0), (1, 0), (2, 1), (3, 1), (3, 1), (3, 1)]):
+            system = row['request']['messages'][0]['content']
+            assert f'工具 {tools}/' in system and f'自主修正 {rounds}/' in system
         assert result['budget']['task']['limits']['requests'] == (cap or 8)
         assert [(r['origin'], r['received']) for r in result['budget']['delivery']] == [
             ('agent', 2), ('agent', None if cap == 3 else 4)]
