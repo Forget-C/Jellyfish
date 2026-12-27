@@ -196,3 +196,11 @@ def test_plan_staging():
             assert rejected.status_code == 422 and '第2项' in rejected.json()['message'], rejected.text
             assert saved == data(client.get(path))
         assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']
+        reordered = dict(shots[-1], staging=dict(players=reversed_players))
+        updated = data(client.put(path, json=dict(base, revision=saved['revision'], edit_shot=reordered)))
+        assert updated['position_prompts'] == saved['position_prompts']
+        rewritten = dict(prompt, text='图1与图2，桌边双人合照')
+        updated = data(client.put(path, json=dict(base, revision=updated['revision'], write_prompt=rewritten)))
+        assert updated == data(client.get(path))
+        assert updated['position_prompts'][0]['references'] == refs
+        assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']
