@@ -5432,6 +5432,8 @@
   "查看堆叠 {{name}}": "View stack {{name}}",
   "查看多角度图片": "View images from other angles",
   "查看失败原因": "View failure reason",
+  "提示词操作": "Prompt actions",
+  "保存并读取后查看完整提示词": "Save and reload to view the full prompt",
   "查看完整执行提示词": "View full execution prompt",
   "查看完整详情": "View full details",
   "查看对应报告": "View corresponding report",
