@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
 from app.core.contracts.asset_prompts import AssetPromptReference
+from app.core.permissions import PermissionUnavailable
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.schemas.studio.cast import ActorCopyFields
 from app.schemas.studio.profile_images import ReviewedProfileImage
@@ -57,17 +58,28 @@ def _asset_read_payload(obj: Any, thumbnail: str) -> dict[str, Any]:
 async def _filter_project_sources(db, rows: list[dict[str, Any]]) -> None:
     """库副本可独立读取，来源编号仅对仍能查看原项目的成员返回。"""
     sources = [row for row in rows if row["origin"] == "project" and row["source_id"]]
-    if not sources or db.access.principal.membership.is_tenant_admin:
+    if not sources:
         return
     visible = set()
+    readable = {}
     for kind in {row["source_kind"] for row in sources} & {"actor", "character", "scene", "prop", "costume"}:
         model = entity_spec(kind).model
         ids = [row["source_id"] for row in sources if row["source_kind"] == kind]
-        for key, project_id in await db.execute(select(model.id, model.project_id).where(model.id.in_(ids))):
-            if project_id and await allows_project(db, project_id, "read"):
-                visible.add((kind, key))
+        query = select(model.id, model.project_id, model.library_copy_id).where(model.id.in_(ids))
+        for key, project_id, copy_id in await db.execute(query):
+            if not project_id:
+                continue
+            if project_id not in readable:
+                try:
+                    readable[project_id] = await allows_project(db, project_id, "read")
+                except PermissionUnavailable:
+                    readable[project_id] = False
+            if readable[project_id]:
+                # 旧角色编号可被重新使用，只认可当时确实转化出的库演员。
+                visible.add((kind, key, copy_id if kind == "character" else None))
     for row in sources:
-        if (row["source_kind"], row["source_id"]) not in visible:
+        target = row["id"] if row["source_kind"] == "character" else None
+        if (row["source_kind"], row["source_id"], target) not in visible:
             row["source_id"] = None
             if "source_character_id" in row:
                 row["source_character_id"] = None
