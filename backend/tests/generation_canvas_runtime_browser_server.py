@@ -1905,6 +1905,11 @@ async def lifespan(_app):
                 else:
                     Image.new('RGB', (72 if look else 64, 96), 'navy' if look else 'teal').save(result, 'PNG')
                 return httpx.Response(200, json={'data': [{'b64_json': b64encode(result.getvalue()).decode()}]})
+            if storyboard_video_fixture and request.url.host == 'video.test' and request.url.path.endswith('/cancel'):
+                remote = request.url.path.split('/')[-2]
+                assert request.method == 'POST' and json.loads(request.content) == {'id': remote}
+                control.setdefault('video_cancellations', []).append(remote)
+                return httpx.Response(202 if control.get('media_cancel_reply') == 'accepted' else 204)
             if storyboard_video_fixture and request.method == 'POST':
                 control['media_calls'].append({'path': request.url.path, 'body': json.loads(request.content)})
                 if control['media_fail_next']:
@@ -1912,10 +1917,16 @@ async def lifespan(_app):
                     return httpx.Response(400, json={'message': 'controlled media failure'})
             if storyboard_video_fixture and request.url.host == 'video.test':
                 if request.method == 'POST':
+                    remote = 'storyboard-video'
+                    if control.get('media_cancel_reply'):
+                        remote += '-' + str(len(control['media_calls']))
                     while control['media_hold']:
                         await asyncio.sleep(.02)
-                    return httpx.Response(200, json={'task_id': 'storyboard-video'})
+                    return httpx.Response(200, json={'task_id': remote})
                 control.setdefault('video_queries', []).append(request.url.path)
+                while (control.get('media_poll_reply') == 'hold_cancelled'
+                       and any(remote in request.url.path for remote in control.get('video_cancellations', []))):
+                    await asyncio.sleep(.02)
                 return httpx.Response(200, json={'status': 'succeeded', 'creations': [{'url': 'https://media.test/storyboard.mp4'}]})
             if storyboard_video_fixture and request.url.host == 'media.test':
                 control.setdefault('video_downloads', []).append(request.url.path)
