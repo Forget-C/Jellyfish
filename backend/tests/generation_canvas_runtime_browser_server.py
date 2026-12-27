@@ -173,8 +173,10 @@ class ControlledModel:
             scope = json.loads(messages[-1].content)
             if 'storyboard' in scope:
                 if writing := scope['storyboard'].get('writing'):
-                    return AIMessage(content=json.dumps(dict(text='桌左青年，柔光', check='双人站位不变',
-                                                            codes=[r['code'] for r in writing['references']])))
+                    reply = dict(text='桌左青年，柔光', check='双人站位不变', codes=[r['code'] for r in writing['references']])
+                    if writing['position'].get('start_seconds') == 7 and control.get('writing_faults'):
+                        reply.update(control['writing_faults'].pop(0))
+                    return AIMessage(content=json.dumps(reply))
                 if scope['storyboard'].get('structure'):
                     if scope['storyboard']['structure']['action'] == 'handoff':
                         key = scope['storyboard']['shots'][0]['id']
@@ -1577,6 +1579,8 @@ async def set_control(body: dict = Body(...)):
         # 仅在本地媒体适配器启用时推进一轮真实删除，区分删除登记与字节清理。
         from app.services.file_cleanup import FileCleaner
         await FileCleaner(sessions).run_once()
+    if portrait_fixture and 'writing_faults' in body:
+        control['writing_faults'] = body['writing_faults']
     if 'pause_worker' in body:
         # 暂停应答前等待当前领取轮次结束，避免随后提交的任务被这轮取走。不等待已启动的执行任务。
         async with worker_tick:

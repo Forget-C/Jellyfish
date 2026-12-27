@@ -1,3 +1,4 @@
+import { BatchWriting } from './BatchWriting'
 import { WritingContext } from './PromptWriting'
 import { ShotStructure } from './ShotStructure'
 import { boardReady } from './planBoards'
@@ -269,6 +270,8 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
     {ready && plan && !!plan.shots?.length && <ShotStructure key={plan.revision} plan={plan} start={startDirection}
       submitted={setDraftTask} disabled={risk || editingDirection || busy || reviewing || changed || !ownership.writable} />}
     <WritingContext.Provider value={{ start: startDirection, submitted: setDraftTask, ...writingAdmission }}>
+    {ready && plan && <BatchWriting key={plan.id} plan={plan} save={changeShot}
+      disabled={risk || editingDirection || busy || reviewing || changed || !ownership.writable} />}
     {ready && plan && <PlanShots projectId={chapter.project_id} plan={plan} save={changeShot} apply={applyDesign} locate={setFocus} navigatingDisabled={risk || editingDirection} reportRisk={setShotRisk}
       busy={busy || reviewing || changed || !ownership.writable} />}
     </WritingContext.Provider>

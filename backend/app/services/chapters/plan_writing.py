@@ -75,6 +75,9 @@ def write_candidate(llm, scope):
     try:
         value = Reply.model_validate_json(reply.text)
     except ValidationError as error:
+        first = error.errors()[0]
+        if first['loc'] == ('text',) and first['type'] in ('missing', 'string_pattern_mismatch'):
+            raise DirectingOutputError('本位置正文不能为空，请仅补写此位置') from error
         raise DirectingOutputError('请仅提交本位置正文、核对说明和代号列表') from error
     expected = [ref['code'] for ref in scope.storyboard['writing']['references']]
     if value.codes != expected or any(code in value.text for code in expected):

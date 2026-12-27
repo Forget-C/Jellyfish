@@ -1,6 +1,6 @@
 import { PromptActions } from './PromptActions'
 import { usePromptImages } from './PromptImages'
-import { draftDesignPrompt } from '../../designPrompt'
+import { stillDraft } from './stillDraft'
 import { Button, Input, Space } from 'antd'
 import { useState } from 'react'
 import type { PlanRead, PlanShot, StillPosition } from '../../../../services/generated'
@@ -81,18 +81,7 @@ function StillPrompt({ shot, plan, row, busy, save }: {
     item.position_id === position_id && item.purpose === purpose)
   const images = usePromptImages(shot, saved?.references)
   if (purpose !== 'start_frame' && purpose !== 'end_frame' && purpose !== 'key_frame' && purpose !== 'image') return null
-  const designs = (plan.shot_designs?.[shot_id] ?? []).filter(item =>
-    ['camera', 'art', 'objects'].includes(item.part) && item.status !== 'elsewhere' && item.status !== 'production')
-  const camera = designs.filter(item => item.part === 'camera')
-  const visual = designs.map(item => {
-    if (item.status === 'exception') return item.note
-    if (item.part === 'objects') return [item.content.name, item.content.look, item.content.variation].filter(Boolean).join('，')
-    return item.content.text
-  }).filter(Boolean).join('；')
-  const result = designs.some(item => item.changed || item.status === 'conflict') || camera.length > 1
-    ? { issue: '请核对本位置的摄影、美术或造型冲突' }
-    : !camera.length ? { issue: '请补充本位置的摄影方向' }
-      : draftDesignPrompt({ ...position, handoff: '' }, 'image', null, { camera: visual })
+  const result = stillDraft(plan, row)
   const text = edit ?? saved?.text ?? ('text' in result ? result.text : '')
   return <fieldset disabled={busy}>
     <legend>{t(purposes[purpose])} · {t('按设计编写')}</legend>

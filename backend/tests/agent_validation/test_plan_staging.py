@@ -240,11 +240,21 @@ def test_plan_staging():
             denied = execute(client, worker, client.post(url, json=dict(body, request_id=str(uuid4()))))
             assert denied['status'] == 'failed' and not denied.get('result') and '代号' in denied['error'], denied
             assert data(client.get(path)) == updated
-        assert replies.paths == ['/v1/chat/completions'] * 13
+        for change, issue in ((dict(text='  '), '正文不能为空'), (dict(extra=[]), '核对说明和代号列表')):
+            def malformed(request):
+                return json.dumps(dict(json.loads(propose(request)), **change))
+
+            replies.queue.extend([(lookup, 'tool_calls'), (malformed, 'stop')])
+            denied = execute(client, worker, client.post(url, json=dict(body, request_id=str(uuid4()))))
+            assert denied['status'] == 'failed' and not denied.get('result') and issue in denied['error'], denied
+            assert sum(stage['requests'] for stage in denied['usage']['stages'].values()) == 2
+            assert denied['usage']['plan']['requests'] == len(receipts) - 1
+            assert data(client.get(path)) == updated
+        assert replies.paths == ['/v1/chat/completions'] * 17
         client.patch(MODEL, json=dict(capability_profile=dict(tool_results=False))).raise_for_status()
         unavailable = client.post(url, json=dict(body, request_id=str(uuid4())))
         assert unavailable.status_code == 400 and '工具结果' in unavailable.text
-        assert len(receipts) == 13 and data(client.get(path)) == updated
+        assert len(receipts) == 17 and data(client.get(path)) == updated
         locations = data(client.get(files + file_id))['plan_locations']
         assert [(r['participant_id'], r['purpose']) for r in locations if r.get('position_id') == 'portrait'] == [
             ('right', '正文：体态'), ('left', '正文：主体')]
