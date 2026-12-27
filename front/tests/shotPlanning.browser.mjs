@@ -465,6 +465,11 @@ try {
   await reviewRow('edited').getByText(/本次提案/).waitFor({ timeout: 4000 })
   await reviewRow('edited').getByRole('button', { name: '保留手改' }).click()
   await reviewRow('gap-1').getByRole('button', { name: '采用整组' }).click()
+  for (const pos of ['edited', 'gap-1']) {
+    const selected = reviewRow(pos).getByRole('button', { pressed: true })
+    assert.equal(await selected.getAttribute('data-variant'), 'secondary')
+  }
+  assert.equal(await button('确认更新 1 张').getAttribute('data-variant'), 'primary')
   await button('确认更新 1 张').click()
   await closeCanvasDetails(page)
   await button('撤销操作').click()

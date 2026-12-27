@@ -118,9 +118,9 @@ export function VideoPlanUpdate({ document, shot, onChange, close }: {
       <div>{t('最新状态')} · {describe(current)}</div>
       <div>{t('本次提案')} · {describe(proposal)}</div>
       {conflict && <Flex gap="small" wrap>
-        <WorkbenchButton aria-pressed={choice === 'keep'} variant={choice === 'keep' ? 'primary' : 'secondary'}
+        <WorkbenchButton aria-pressed={choice === 'keep'} variant={choice === 'keep' ? 'secondary' : 'quiet'}
           onClick={() => choose({ ...choices, [key]: 'keep' })}>{t('保留手改')}</WorkbenchButton>
-        <WorkbenchButton aria-pressed={choice === 'apply'} variant={choice === 'apply' ? 'primary' : 'secondary'}
+        <WorkbenchButton aria-pressed={choice === 'apply'} variant={choice === 'apply' ? 'secondary' : 'quiet'}
           disabled={!candidate || typeof candidate === 'string'}
           onClick={() => choose({ ...choices, [key]: 'apply' })}>{t('采用整组')}</WorkbenchButton>
         {typeof candidate === 'string' && result !== candidate && t(candidate)}
