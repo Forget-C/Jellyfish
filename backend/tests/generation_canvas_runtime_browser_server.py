@@ -136,10 +136,11 @@ class ControlledModel:
 
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
-        if 'read_direction_scope' in control.get('classification_tools', []):
+        detailing = messages[-1].type == 'human' and messages[-1].content.startswith('{"basis":') and '"positions":' in messages[-1].content
+        if detailing or 'read_direction_scope' in control.get('classification_tools', []):
             usage = control.get('budget_usage')
             control.setdefault('direction_calls', []).append([message.content for message in messages])
-            if messages[-1].type == 'human' and messages[-1].content.startswith('{"basis":'):
+            if detailing:
                 batch = json.loads(messages[-1].content)
                 if batch['positions'] == [2, 3]:
                     return AIMessage(content='{"shots":[', response_metadata={'finish_reason': 'length'})
@@ -162,7 +163,7 @@ class ControlledModel:
                     return AIMessage(content=json.dumps(dict(order=order)))
                 item = scope['scenes'][0]['items'][0]
                 shot = dict(item_ids=[item['id']], picture='晨光下空厂', sound='远处一声汽笛', intent='以声衬静',
-                            technique=scope['storyboard']['design']['camera']['text'] + '留白', duration=4)
+                            technique=scope['storyboard']['design'].get('camera', {}).get('text', '静态空镜') + '留白', duration=4)
                 return AIMessage(content=json.dumps(dict(shots=[shot]), ensure_ascii=False))
             if 'objects' in scope:
                 proposals = [dict(name='木椅', reason='需要特写'), dict(name='花瓶', reason='易碎道具')]

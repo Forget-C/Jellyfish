@@ -1,4 +1,11 @@
 {
+  "请先核对共享拍摄空间，再授权分镜": "Review the shared space before authorizing the storyboard",
+  "本场走位依赖通道，请先补齐共享拍摄空间的人物通行": "Blocking requires a path. Specify passage through the shared space first.",
+  "补齐本场空间安排": "Complete the scene layout",
+  "先补本场美术决定": "Add the scene art decision first",
+  "可直接细化镜头，无需补图或重做专业设计。": "Ready to draft shots. No images or repeat design work required.",
+  "新增费用、扩大范围或调整导演方向、剧情及揭示需另行确认。": "Extra costs, wider scope and changes to direction, story or reveals require separate approval.",
+  "首次授权将保存方案，暂无可复用的专业设计。": "First authorization saves the plan. No existing designs to reuse.",
   "按正式剧本沿用，事实或分场问题请返回章节核对": "Use the adopted script. Review facts or scene boundaries in the chapter.",
   "核对原稿要求后保存本镜": "Check original requirements before saving this shot",
   "核对并保存镜头": "Review and save shot",
