@@ -40,7 +40,7 @@ from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAss
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
-from app.services.generation_canvas.assistant_execution import accept_turn, configure_output
+from app.services.generation_canvas.assistant_execution import accept_turn, configure_output, require_new_intent
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
 from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
 from app.services.generation_canvas.assistant_checkpoint import (
@@ -715,16 +715,18 @@ class CanvasAssistant:
         return (cursor or 1) - 1
 
     @staticmethod
-    def _check_original_send(event, command):
+    def _check_original_send(event, command, session):
         if event is not None and (digest := event.payload.get('_command_digest')) is not None:
-            if digest != command_digest(command):
+            # 只有携带画布编辑范围的消息受自动审批授权影响。历史事件沿用原摘要。
+            authority = event.payload.get('_approval_revision', session.approval_revision)
+            if digest != command_digest(command) or (command.context and authority != session.approval_revision):
                 raise HTTPException(409, 'Request already used for a different assistant message')
             return CanvasAssistantExchange.model_validate(event.payload)
         return None
 
     async def _replayed_send(self, session, command, pending):
         accepted = await self._original_send_event(session.canvas_id, command.request_id)
-        replay = self._check_original_send(accepted, command)
+        replay = self._check_original_send(accepted, command, session)
         if replay is not None or pending is None:
             return replay
         stored = CanvasAssistantMessage.model_validate(pending['command']).model_dump(mode='json')
@@ -890,7 +892,11 @@ class CanvasAssistant:
         readable_approvals = []
         # 已压缩的历史无法安全拆出被排除的卡片。收窄选择时只沿用原范围内的对话和回读凭据。
         selected = {card['id'] for card in scoped.cards} if context and scoped.scope == 'selection' else None
-        turns = await self._turns(canvas_id) if explanation is None else []
+        turns = await self._turns(canvas_id)
+        if not resuming:
+            require_new_intent(request, pending, turns)
+        if explanation is not None:
+            turns = []
         history, dependencies, history_media = await reusable_history(self.store, turns, selected)
         compaction = session.compaction if turns and len(turns) == len(history) and selected is None else None
         if compaction:
@@ -1306,7 +1312,7 @@ class CanvasAssistant:
         session = await self._lock_session(canvas_id)
         require_conversation_generation(session.conversation_generation, conversation_generation)
         accepted = await self._original_send_event(canvas_id, command.request_id)
-        replay = self._check_original_send(accepted, command)
+        replay = self._check_original_send(accepted, command, session)
         if replay is not None:
             return replay
         if accepted or await self.db.get(CanvasAssistantTurn, (canvas_id, command.request_id)):
@@ -1324,7 +1330,7 @@ class CanvasAssistant:
         session = await self._lock_session(canvas_id)
         require_conversation_generation(session.conversation_generation, conversation_generation)
         accepted = await self._original_send_event(canvas_id, command.request_id)
-        replay = self._check_original_send(accepted, command)
+        replay = self._check_original_send(accepted, command, session)
         if replay is not None:
             return replay
         if accepted is not None and accepted.kind == 'turn.accepted':

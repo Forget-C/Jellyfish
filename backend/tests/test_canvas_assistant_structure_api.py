@@ -768,7 +768,7 @@ async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client,
                 yield ('data: ' + json.dumps(chunk) + '\n\n').encode()
                 started.set()
                 await released.wait()
-            if finished:
+            if finished or self.valid:
                 final = {'id': 'proposal', 'model': 'canvas-text', 'choices': [{
                     'index': 0, 'delta': {}, 'finish_reason': 'stop'}]}
                 yield ('data: ' + json.dumps(final) + '\n\n').encode()
@@ -806,6 +806,16 @@ async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client,
         assert (await observe_canvas_turn(canvas_client, url, json=command)).detail == failed.detail
         assert len(calls) == 1
         assert not failed.detail.get('proposal')
+        duplicate = dict(command, request_id='same-work', text='  按此方案继续  ')
+        assert (await observe_canvas_turn(canvas_client, url, json=duplicate)).receipt.status_code == 409
+        assert len(calls) == 1
+        another = dict(command, request_id='another', text='请另做一版逐镜方案')
+        assert (await observe_canvas_turn(canvas_client, url, json=another)).event['type'] == 'turn.completed'
+        history = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']
+        assert [(turn['request_id'], turn['text']) for turn in history['turns']] == [
+            ('large', '按此方案继续'), ('another', '请另做一版逐镜方案')]
+        assert (await observe_canvas_turn(canvas_client, url, json=duplicate)).receipt.status_code == 409
+        assert len(calls) == 2
         return
     assert len(calls) == 2 and '上一份提案未通过校验' in str(calls[-1]['messages'][-1]['content'])
     turn = failed.detail
@@ -825,6 +835,12 @@ async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client,
     assert approved.status_code == 200, approved.text
     saved = (await canvas_client.get(path + suffix)).json()['data']
     assert len(saved['document']['cards']) == len(before['document']['cards']) + 59
+    changed = dict(command, context=dict(command['context'], revision=saved['revision']))
+    assert (await observe_canvas_turn(canvas_client, url, json=changed)).receipt.status_code == 409
+    setting = await canvas_client.patch(path + '/assistant/approval' + suffix, json={'approval_mode': 'automatic'})
+    assert setting.status_code == 200
+    assert (await observe_canvas_turn(canvas_client, url, json=command)).receipt.status_code == 409
+    assert len(calls) == 2
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')

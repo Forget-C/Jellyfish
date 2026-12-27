@@ -88,6 +88,7 @@ def publish_events(db, session: CanvasAssistantSession, exchange: CanvasAssistan
         group_ids = [group.id for group in exchange.proposal.groups or []] if exchange.proposal else None
     if command_digest is not None:
         payload['_command_digest'] = command_digest
+        payload['_approval_revision'] = session.approval_revision
     if subject:
         payload['_event'] = {'subject': subject, 'group_ids': group_ids, 'target_version': exchange.request_id}
     for kind in kinds:
