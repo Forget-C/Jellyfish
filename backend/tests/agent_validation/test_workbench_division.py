@@ -13,6 +13,7 @@ def test_workbench_division_accounts_for_the_original_request():
     assert json.loads(messages[-1]['content'])['script_text'] == SOURCE == opened['raw_text']
     assert [scene['excerpt'] for scene in opened['result']['scenes']] == ['前厅点灯。', '次日，后院下雨。']
     assert result['usage']['plan']['requests'] == 1
+    assert result['usage']['plan']['estimated_input'] == receipt['size']
 
 
 def test_workbench_replay_and_manual_adoption_are_chapter_bound():
