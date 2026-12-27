@@ -182,13 +182,13 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
 
     async def check(body):
         access = await verify_execution(worker, task)
-        preparation = task.kind == "directing_divide" or note_entry(task) or object_entry(task) or storyboard_entry(task)
+        preparation = task.kind in ("directing_divide", "shooting_direction") or note_entry(task) or object_entry(task) or storyboard_entry(task)
         if body.get("model") != basis.model_name or without_model_credentials(body) != body:
             raise DispatchDenied("task_input_denied", "外发模型或输入不符合原授权")
         async with access.session() as db:
             try:
                 current = await resolve_task_model_execution(
-                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task) or preparation or task.kind == 'shooting_direction',
+                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task) or preparation,
                     tool_free=task.target_type in APPEARANCE_TEXT_TARGETS,
                 )
             except ProviderDataError as error:

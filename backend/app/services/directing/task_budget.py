@@ -220,9 +220,13 @@ class ChapterBudget(ExecutionBudget):
                       snapshot.get('extraction_limits') or snapshot.get('storyboard_limits')):
             budget.requests = min(budget.requests, limits['requests'])
             budget.limit_seconds = min(budget.limit_seconds, limits['seconds'])
-        if kind == 'shooting_direction' and snapshot['agent_input'].get('split'):
-            # 只对明确分开授权的缺项分别预留查阅和提交，计数与时间上限仍在同一任务。
-            budget.requests *= len(snapshot['agent_input']['parts'])
+        if kind == 'shooting_direction':
+            # 拆分授权只在受理时按缺项分配。同一任务重新领取不再乘以份数。
+            limits = snapshot.get('direction_limits')
+            if not limits or not snapshot.get('operation_root') or not (task.execution_progress or {}).get('direction_basis'):
+                raise DirectingOutputError('专业任务执行依据不完整，请重新核对')
+            budget.requests = limits['requests']
+            budget.limit_seconds = min(budget.limit_seconds, limits['seconds'])
         budget.source_basis = (task.execution_progress or {}).get('source_basis')
         budget.objects_basis = (task.execution_progress or {}).get("objects_basis")
         # 草稿首次分析可带入同文上游，需要按短编号核对已有提及与反证。

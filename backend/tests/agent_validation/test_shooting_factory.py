@@ -1,11 +1,14 @@
 """F719。回环提供方根据本轮工具实收取材，逐项采用后再从同一初态组合。"""
+from contextlib import closing
+from hashlib import sha256
 import json
+import sqlite3
 from time import monotonic
 from uuid import uuid4
 
 from tests.simplification_baseline import BACKEND, workload
 from .shooting_comparison import split_parts, summary
-from .controlled import CHAPTER, provider
+from .controlled import CHAPTER, provider, task_cap
 from .test_admission import execute
 from .test_script_batches import roster, setup_script
 
@@ -65,11 +68,15 @@ def test_factory():
     factory(None)
 
 
+def test_insufficient_direction_requests():
+    factory('tight')
+
+
 def factory(route):
     assert not (BACKEND / '.env').exists()
     replies = Replies()
-    with workload(replies,
-                  provider_handler=observe) as (client, _, receipts, launch):
+    with workload(replies, worker_env=task_cap(1 if route == "tight" else None),
+                  provider_handler=observe) as (client, database, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)
         scene = dict(id='mill', location='工厂', items=[dict(id='dawn', kind='action', text=TEXT)])
@@ -88,7 +95,25 @@ def factory(route):
             run(client, chapter, project, replies, receipts, worker, selection, {role})
         mode = 'split' if route == 'split' else 'combined'
         combined = dict(target='dawn', collaboration=mode, art_place='old')
-        run(client, chapter, project, replies, receipts, worker, combined, set(singles), route)
+        task = run(client, chapter, project, replies, receipts, worker, combined, set(singles), route)
+        with closing(sqlite3.connect(database)) as db:
+            progress, interaction = db.execute(
+                'SELECT execution_progress, storyboard_interaction FROM tasks WHERE id=?', (task,)).fetchone()
+        assert interaction is None and progress
+        calls = json.loads(progress).get('calls', {})
+        # 身份准备首笔另计。逐笔按最终请求摘要核对，拆分并行时不依赖字典顺序。
+        by_digest = {record['digest']: record for record in calls.values()}
+        rows = receipts[-(6 if route == 'split' else 2):] if route != 'tight' else []
+        assert len(rows) == len(calls) == len(by_digest)
+        for row in rows:
+            payload = json.dumps(row['request'], ensure_ascii=False, separators=(',', ':')).encode()
+            record = by_digest[sha256(payload).hexdigest()]
+            assert record['operation'] == task and record['status'] == 'received'
+            assert record['input'] == len(payload) and record['output'] == row['request']['max_tokens']
+            assert record['settled']['requests'] == 1
+        if route == 'tight':
+            assert len(receipts) == 1
+            return
         count = 9 if route is None else 7 if mode == 'split' else 3
         assert replies.paths == ['/v1/chat/completions'] * count
         assert not replies.queue and len(receipts) == count
@@ -113,6 +138,10 @@ def run(client, chapter, project, replies, receipts, worker, selection, roles, r
     accepted = client.post(path + '/direction-tasks', json=body)
     data(accepted)
     task = execute(client, worker, accepted)
+    if route == 'tight':
+        assert task['status'] == 'failed' and '剩余请求不足' in task['error'], task
+        assert len(receipts) == before and data(client.get(path)) == initial
+        return task['task_id']
     assert task['status'] == 'succeeded' and task['task_id'] == data(accepted)['task_id']
     usage = task['usage']['plan']
     print('任务', task['task_id'], roles, usage, '提交至回执毫秒', round((monotonic()-started)*1000))
@@ -189,3 +218,4 @@ def run(client, chapter, project, replies, receipts, worker, selection, roles, r
         change = dict(again, request_id=str(uuid4()), target='dawn', collaboration='combined', art_place='')
         assert client.post(path + '/direction-tasks', json=change).status_code == 409
     assert len(receipts) == before + 2 * pairs
+    return task['task_id']

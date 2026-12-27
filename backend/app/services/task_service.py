@@ -282,11 +282,16 @@ class TaskService:
         prior = previous.input_snapshot if previous else {}
         key = 'storyboard_limits' if storyboard_entry(row) else 'note_limits' if note_entry(row) else {
             'directing_divide': 'division_limits', 'directing_object_organize': 'organization_limits',
-            'directing_chapter_clues': 'clue_limits',
+            'directing_chapter_clues': 'clue_limits', 'shooting_direction': 'direction_limits',
             'directing_object_extract': 'extraction_limits',
         }.get(kind)
         if key:
             requests, seconds = task_budget.LIMITS[kind]
+            if key == 'direction_limits':
+                if target_type != 'shooting_direction':
+                    raise HTTPException(422, '专业任务目标无效')
+                if frozen_snapshot['agent_input'].get('split'):
+                    requests *= len(frozen_snapshot['agent_input']['parts'])
             accepted = prior.get(key, {})
             if key == 'organization_limits':
                 if previous:
@@ -295,7 +300,7 @@ class TaskService:
                     accepted = {'requests': snapshot.get('agent_request', {}).get('request_limit', requests)}
             frozen_snapshot[key] = dict(requests=min(requests, accepted.get('requests', requests)),
                                                       seconds=min(seconds, accepted.get('seconds', seconds)))
-            if key in ('note_limits', 'division_limits', 'storyboard_limits') or object_entry(row):
+            if key in ('note_limits', 'division_limits', 'storyboard_limits', 'direction_limits') or object_entry(row):
                 freeze_preparation(row, self.db.access.principal, prior)
         if kind == 'chapter_analysis':
             if not chapter_entry(row):
@@ -1413,7 +1418,7 @@ class TaskService:
                 row.execution_state.pop('dispatch_budget', None)
                 return False
             raise ValueError('章节任务已停止')
-        if budget.tool_value and (budget.source_basis or row.target_type == "storyboard_organization"):
+        if budget.tool_value and (budget.source_basis or row.target_type in ("storyboard_organization", "shooting_direction")):
             if row.target_removed or (row.deadline_at and row.deadline_at <= utcnow()):
                 raise task_budget.BudgetExceeded("章节执行权已失效")
             # 工具预检不持有事务。提交时与人工决定、改稿及删除串行核实。
@@ -1421,7 +1426,10 @@ class TaskService:
             from app.services.directing.errors import AnalysisBasisChanged
             from app.services.studio.project_access import require_chapter
 
-            if row.target_type == "storyboard_organization":
+            if row.kind == "shooting_direction":
+                from app.services.chapters.plan_direction import verify_direction
+                await verify_direction(self.db, row.project_id, row.target_id, row.input_snapshot["task_public_metadata"])
+            elif row.target_type == "storyboard_organization":
                 from app.services.chapters.source_execution import verify_organization_read
                 await verify_organization_read(self.db, row, budget)
             elif row.target_type == "chapter_draft_analysis":

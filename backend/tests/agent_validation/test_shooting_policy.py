@@ -91,3 +91,19 @@ def test_policy_on_reclaim(kind, target, snapshot, requests, seconds):
     assert view['task']['remaining']['requests'] == requests - 1
     assert view['task']['remaining']['output'] == 65_536 - 50 - 80
     assert budget.start_request(['继续'])[1]['max_tokens'] == 65_536 - 50 - 80
+
+
+@pytest.mark.parametrize('missing', ['direction_limits', 'operation_root', 'direction_basis'])
+def test_direction_reclaim_requires_frozen_policy_and_owner(missing):
+    from app.models.task import Task
+    from app.services.directing.errors import DirectingOutputError
+    from app.services.directing.task_budget import ChapterBudget
+
+    snapshot = dict(agent_input={}, operation_root='task', direction_limits=dict(requests=2, seconds=120))
+    progress = dict(direction_basis='basis')
+    snapshot.pop(missing, None)
+    progress.pop(missing, None)
+    task = Task(id='task', kind='shooting_direction', target_type='shooting_direction',
+                input_snapshot=snapshot, execution_progress=progress)
+    with pytest.raises(DirectingOutputError, match='专业任务执行依据不完整'):
+        ChapterBudget.for_task(task, 900)

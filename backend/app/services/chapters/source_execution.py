@@ -101,6 +101,8 @@ def _basis(task):
              snapshot.get("operation_root"), snapshot.get("agent_input"), snapshot.get("agent_request"),
              snapshot.get("source_limits"), snapshot.get("model_execution_basis"),
              snapshot.get("first_basis_version"), snapshot.get("partial_basis_version")]
+    if task.kind == "shooting_direction":
+        facts.extend([task.kind, task.target_type, snapshot.get("direction_limits"), snapshot.get("task_public_metadata")])
     if task.kind == "directing_divide":
         facts.extend([task.target_type, snapshot.get("division_limits"), snapshot.get("task_public_metadata")])
     if storyboard_entry(task):
@@ -133,6 +135,8 @@ def _basis(task):
 
 
 def _preparation_key(task):
+    if task.kind == "shooting_direction":
+        return "direction"
     if storyboard_entry(task):
         return "storyboard"
     if object_entry(task):
@@ -160,7 +164,7 @@ def preparation_admission(task, principal, budget):
     if (state.get("format_version") != 1 or state.get(key) != _basis(task)
             or task.tenant_id != principal.membership.tenant_id or task.initiator_user_id != principal.user.user_id
             or not target_valid):
-        name = {"storyboard": "分镜生成", "objects": "场次提取", "notes": "拍摄说明", "division": "划分"}[kind]
+        name = {"direction": "专业拍摄", "storyboard": "分镜生成", "objects": "场次提取", "notes": "拍摄说明", "division": "划分"}[kind]
         raise ProviderDataError(f"{name}依据已失效")
     model = snapshot["model_execution_basis"]
     features = describe_operation(model["provider_key"], model["model_name"],
@@ -174,6 +178,9 @@ def preparation_admission(task, principal, budget):
             revision = snapshot["interactive_initial_revision"] if interactive else snapshot["baseline"]["revision"]
         target = f"{task.target_id}:{snapshot['canvas_id']}:{revision}"
         scope = frozenset({target + ":" + snapshot["scene_id"] if task.target_type == "storyboard_draft" else target})
+    elif kind == "direction":
+        metadata = snapshot["task_public_metadata"]
+        scope = frozenset({f"{task.target_id}:{metadata['revision']}:{metadata['target']}"})
     elif task.target_type == "storyboard_clues":
         scope = frozenset(f"{task.target_id}:{item['scene_id']}" for item in snapshot["agent_input"]["chapter_scenes"])
     elif task.target_type == "storyboard_organization":
@@ -186,7 +193,7 @@ def preparation_admission(task, principal, budget):
                                state[key], scope, supports_tools=features.tool_results,
                                claim_id=task.worker_instance_id)
     policy = ExecutionPolicy(budget.requests, budget.task_limits["tools"], budget.task_limits["corrections"],
-                             requires_tools=interactive or task.target_type == "storyboard_division")
+                             requires_tools=interactive or kind == "direction" or task.target_type == "storyboard_division")
     accepted = admit(context, policy)
     if accepted.action != "request":
         raise ProviderDataError(f"拍摄准备请求未获准：{accepted.reason}")
@@ -372,7 +379,7 @@ def _apply_work(row, admission, ledger, facts, work, *, model=None):
 
 def reserve_source(root, row, principal, budget, body, output):
     """宿主持有根任务和载体锁。临时估算只为组装输出参数，正式发送按实际 JSON 核准。"""
-    admission = (preparation_admission(row, principal, budget) if row.kind == "directing_divide" or note_entry(row) or object_entry(row) or storyboard_entry(row)
+    admission = (preparation_admission(row, principal, budget) if row.kind in ("directing_divide", "shooting_direction") or note_entry(row) or object_entry(row) or storyboard_entry(row)
                  else source_admission(row, principal, budget=budget))
     context = admission.context
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
@@ -475,7 +482,7 @@ async def verify_organization_read(db, row, budget):
 
 def source_tool_decision(root, row, principal, budget):
     """持有操作及任务锁时试算单个工具。实际累计仍由 account_operation 一次写入。"""
-    admission = (preparation_admission(row, principal, budget) if row.target_type == "storyboard_organization"
+    admission = (preparation_admission(row, principal, budget) if row.target_type in ("storyboard_organization", "shooting_direction")
                  else source_admission(row, principal, budget=budget))
     scope = admission.context.scope
     facts = Eligibility(principal=principal, operation_id=root.id, scope=scope, access=True, approved=True,
