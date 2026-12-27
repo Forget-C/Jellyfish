@@ -1,12 +1,21 @@
 """方案与独立画布共用的镜头表达，不含各自的来源与归属。"""
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class PlayerImage(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """固定原件和用途，不以图片顺序或人物姓名定位。"""
+    file_id: str = Field(min_length=1, max_length=64)
+    object_id: str = Field(min_length=1)
+    purpose: str = Field(min_length=1, max_length=500)
+    source: Literal["shot", "scene"]
 
 
 class ShotPlayer(BaseModel, extra="forbid", str_strip_whitespace=True):
     """按参与者编号记录本镜调度，同一故事身份可同时出现多次。"""
     participant_id: str = Field(min_length=1)
+    reference: PlayerImage | Literal["none", "review"] | None = Field(None, exclude_if=lambda v: v is None)
     alias: str = ""
     interval: str = ""
     position: str = ""
@@ -26,7 +35,7 @@ class ShotTransfer(BaseModel, extra="forbid", str_strip_whitespace=True):
     moment: str = Field(min_length=1)
 
 
-class ShotStaging(BaseModel, extra="forbid", str_strip_whitespace=True):
+class ShotStaging(BaseModel, extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation"):
     """仅为本镜的表演和承接安排，不改变剧本和剧情事实。"""
     players: list[ShotPlayer] = Field(default_factory=list, exclude_if=lambda v: not v)
     phase: str = ""
