@@ -4,7 +4,7 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-backfill-', port: 37116, apiPort: 38116,
+  prefix: 's09a-backfill-', port: 37216, apiPort: 38216,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -47,7 +47,11 @@ try {
   await panel.getByLabel('选用木椅').check()
   await panel.getByLabel('拒绝花瓶').check()
   assert.deepEqual(await send(detail), initial)
+  const receipt = page.waitForResponse(r => r.url().endsWith(new URL(detail).pathname) && r.request().method() === 'PUT')
   await click('保存核对决定')
+  const response = await receipt
+  assert.ok(response.ok(), await response.text())
+  assert.equal((await response.json()).data.requirements, null)
   await panel.getByText(/拒绝 · 花瓶/).waitFor()
   await click('返回画布列表')
   await click(base.name)
