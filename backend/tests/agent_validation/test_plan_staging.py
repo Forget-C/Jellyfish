@@ -115,3 +115,37 @@ def test_plan_staging():
         assert len(data(client.get(files + other))['plan_locations']) == 2
         assert len(data(client.get(path + '/discard-preview'))['plan']['references']) == 3
         assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']
+
+        jump = dict(id=str(uuid4()), action='翻窗', start_seconds=2, end_seconds=3, performer='替身甲',
+                    reference=dict(ref, purpose='翻窗背影'))
+        def actions(spans):
+            latest = data(client.get(path))
+            a, b = latest['shots'][-1]['staging']['players']
+            change = dict(shots[-1], staging=dict(players=[dict(a, spans=spans), b]))
+            return client.put(path, json=dict(base, revision=latest['revision'], edit_shot=change))
+
+        data(actions([jump]))
+        assert data(client.get(path))['shots'][-1]['staging']['players'][0]['spans'] == [jump]
+        assert [(row.get('span_id'), row['purpose']) for row in data(client.get(files + file_id))['plan_locations']] == [
+            (jump['id'], '翻窗背影'), (None, '体态')]
+        lead = dict(id=str(uuid4()), action='递出', start_seconds=0, end_seconds=2)
+        end = dict(id=str(uuid4()), action='落地', start_seconds=3, end_seconds=4, reference='none')
+        for invalid in [dict(jump, start_seconds=1), dict(jump, id=end['id']), dict(jump, end_seconds=2),
+                        dict(jump, action=' '), dict(jump, reference=selected)]:
+            assert actions([lead, invalid, end]).status_code == 422
+        assert actions([dict(jump, end_seconds=5)]).status_code == 422
+        assert actions([dict(jump, reference=dict(ref, file_id='missing'))]).status_code == 409
+        for value, count in [(dict(ref, file_id=other), 3), ('none', 2), (None, 2)]:
+            span = dict(jump, reference=value)
+            if value is None:
+                del span['reference']
+            data(actions([lead, span, end]))
+            check = data(client.get(path))
+            current, sibling = check['shots'][-1]['staging']['players']
+            assert current['spans'] == [lead, span, end]
+            assert current['reference']['file_id'] == other and sibling['reference'] == selected
+            assert check['object_designs'][0]['reference_file_id'] == other
+            assert len(data(client.get(files + other))['plan_locations']) == count
+            assert len(data(client.get(files + file_id))['plan_locations']) == 1
+            assert client.delete(files + file_id).status_code == 409
+        assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']

@@ -23,7 +23,7 @@ async def losses(db, chapter, plan_id=None, *, lock=False):
             raise HTTPException(404, '找不到该拍摄方案')
         return []
     uses = {plan.id: [row['reference_file_id'] for row in plan.object_designs or [] if row.get('reference_file_id')]
-            + [ref['file_id'] for _, _, ref in player_images(plan.shots)] for plan in plans}
+            + [ref['file_id'] for _, _, _, ref in player_images(plan.shots)] for plan in plans}
     ids = {file_id for rows in uses.values() for file_id in rows}
     references, hidden = await visible_plan_references(db, ids, {chapter.project_id}) if ids else ([], set())
     jobs = select(Task.id, Task.target_id, Task.title, Task.status).where(

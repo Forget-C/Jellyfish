@@ -57,12 +57,12 @@ async def plan_references(db, ids: set[str], project_id: str | None = None) -> l
         shots = shots.where(Chapter.project_id == project_id)
     for project, chapter, title, plan, name, script, rows in await db.execute(shots):
         scenes = {p["id"]: scene["id"] for scene in script["scenes"] for p in scene.get("participants", [])}
-        for shot, participant, ref in player_images(rows or []):
+        for shot, participant, span_id, ref in player_images(rows or []):
             if ref["file_id"] in ids:
                 result.append(FilePlanLocation(
                     file_id=ref["file_id"], project_id=project, chapter_id=chapter, chapter_title=title,
                     plan_id=plan, plan_name=name, scene_id=scenes[participant], object_id=ref["object_id"],
-                    shot_id=shot["id"], participant_id=participant, purpose=ref["purpose"],
+                    shot_id=shot["id"], participant_id=participant, span_id=span_id, purpose=ref["purpose"],
                 ))
     return result
 
@@ -73,7 +73,11 @@ def player_images(shots):
         for player in (shot.get("staging") or {}).get("players", []):
             ref = player.get("reference")
             if isinstance(ref, dict):
-                yield shot, player["participant_id"], ref
+                yield shot, player["participant_id"], None, ref
+            for span in player.get("spans", []):
+                ref = span.get("reference")
+                if isinstance(ref, dict):
+                    yield shot, player["participant_id"], span["id"], ref
 
 
 async def visible_plan_references(db, ids: set[str], projects) -> tuple[list[FilePlanLocation], set[str]]:
