@@ -58,6 +58,38 @@ storyboard_video_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTU
 storyboard_design_stacks = os.environ.get('CANVAS_BROWSER_STORYBOARD_DESIGN_STACKS') == '1'
 storyboard_planning_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_PLANNING') == '1'
 worker_tick = asyncio.Lock()
+
+
+def group_check_reply(payload, blocks):
+    """读取实收画面以核对出站顺序，不用预期卡名代替实收。"""
+    import httpx
+    import subprocess
+    from base64 import b64decode
+    from io import BytesIO
+    from PIL import Image
+
+    pixels = []
+    for part in blocks:
+        data = b64decode(part[part['type']]['url'].split(',')[1])
+        if part['type'] == 'video_url':
+            data = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', 'pipe:0', '-frames:v', '1',
+                                            '-f', 'image2pipe', '-vcodec', 'png', '-'], input=data)
+        pixels.append(Image.open(BytesIO(data)).convert('RGB').getpixel((0, 0)))
+    control['check_calls'].append({**payload, 'pixels': pixels})
+    if 'left' in payload:
+        reply = {'outcome': 'risk', 'message': '接缝待核对', 'suggestion': '人工复核音轨',
+                 'left': {'description': '红色片尾', 'start_ms': 2000, 'end_ms': 3000},
+                 'right': {'description': '蓝色片头', 'start_ms': 0, 'end_ms': 1000}}
+    else:
+        evidence = [{'token': row['token'], 'description': row.get('text') or '画面可见',
+                     **({'start_ms': 0, 'end_ms': 1000} if row['modality'] == 'video' else {})}
+                    for row in payload['materials']]
+        reply = {'results': [{'item_id': row['item_id'], 'message': '组合已核对', 'outcome': 'risk',
+                              'evidence': evidence} for row in payload['requirements']]}
+    return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
+        'role': 'assistant', 'content': json.dumps(reply)}}]})
+
+
 control = {'release': 0, 'release_for': {}, 'fail_next': False, 'calls': [], 'stream_connections': 0, 'disconnect_epoch': 0, 'duplicate_next': False, 'check_release': False, 'check_calls': []}
 if os.getenv('CANVAS_TEST_SCALE'):
     from sqlalchemy import event
@@ -1778,6 +1810,8 @@ async def lifespan(_app):
                     evidence = {'submitted_excerpt': payload.get('text') or payload['output_text']}
                 else:
                     payload = json.loads(parts[0]['text'])
+                    if 'left' in payload or 'materials' in payload:
+                        return group_check_reply(payload, parts[1:])
                     payload['pixels'] = [Image.open(BytesIO(b64decode(part['image_url']['url'].split(',')[1]))).getpixel((0, 0))
                                          for part in parts[1:]]
                     evidence = {'visible_evidence': '背景颜色可见'}
@@ -2219,6 +2253,8 @@ if __name__ == '__main__':
         def object_path(key):
             return media_dir / (key if key.startswith('generated/') else Path(key).name)
 
+        media_types = {}
+
         async def upload_file(*, key, data, **kwargs):
             """只替换外部对象存储 I/O，保留真实文件路由及服务。"""
             if control.get('fail_media_upload'):
@@ -2226,6 +2262,8 @@ if __name__ == '__main__':
             path = object_path(key)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data if isinstance(data, bytes) else data.read())
+            if os.getenv("CANVAS_DIRECT_CHECK") and kwargs.get("content_type"):
+                media_types[key] = kwargs["content_type"]
             if key.startswith('generated/') and control.pop('media_upload_loss', False):
                 raise TimeoutError("controlled loss of storage acknowledgement")
 
@@ -2257,7 +2295,7 @@ if __name__ == '__main__':
         async def get_file_info(*, key):
             path = readable_path(key, 'HeadObject')
             return storage.StoredFileInfo(key=key, url='', size=path.stat().st_size,
-                content_type='video/mp4' if path.suffix == '.mp4' else 'image/png')
+                content_type=media_types.get(key, 'video/mp4' if path.suffix == '.mp4' else 'image/png'))
 
         storage.get_file_info = get_file_info
     if cutover != 'resume':
