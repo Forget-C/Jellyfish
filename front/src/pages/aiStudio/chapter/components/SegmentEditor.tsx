@@ -54,13 +54,15 @@ export function SegmentEditor({ rows, index, change, busy }: {
         {t(differentImages ? '两段图片输入不同，合并前请先核对并统一' : '合并沿用前段生成配置，请核对时长与次数')}
       </>}
     </Space>
+    <Space wrap>
+      {index === 0 && <label>{t('本镜起始状态')}<input value={position.start ?? ''}
+        onChange={e => replace(1, { ...row, position: { ...position, start: e.target.value } })} /></label>}
+      {!next && <label>{t('本镜结束状态')}<input value={position.end ?? ''}
+        onChange={e => replace(1, { ...row, position: { ...position, end: e.target.value } })} /></label>}
+    </Space>
     {(rows.length > 1 || notes) && <>
       <p>{t('使用范围')} {row.start_seconds}–{row.end_seconds} {t('秒')} · {position.start} → {position.end}</p>
       <Space wrap>
-        {index === 0 && <label>{t('本镜起始状态')}<input value={position.start ?? ''}
-          onChange={e => replace(1, { ...row, position: { ...position, start: e.target.value } })} /></label>}
-        {!next && <label>{t('本镜结束状态')}<input value={position.end ?? ''}
-          onChange={e => replace(1, { ...row, position: { ...position, end: e.target.value } })} /></label>}
         {([['action', '动作与运镜'], ['dialogue', '对白'], ['pause', '停顿'], ['sound', '声音起止']] as const)
           .map(([key, label]) => <label key={key}>{t(label)}<input value={notes?.[key] ?? ''}
             onChange={e => edit({ [key]: e.target.value })} /></label>)}

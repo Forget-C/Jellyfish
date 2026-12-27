@@ -75,7 +75,7 @@ if os.getenv('CANVAS_TEST_SCALE'):
             seen_queries.add(query)
 
 if storyboard_video_fixture or portrait_fixture:
-    control.update(media_calls=[], media_fail_next=False, media_hold=bool(cutover))
+    control.update(video_posts=[], media_calls=[], media_fail_next=False, media_hold=bool(cutover))
     if cutover == 'resume':
         control.update(pause_worker=True, restart_worker=True)
 object_candidate_fixture = os.environ.get('CANVAS_BROWSER_OBJECT_CANDIDATE') == '1'
@@ -1834,6 +1834,8 @@ async def lifespan(_app):
         import httpx
 
         async def media_provider(request):
+            if request.method == "POST" and request.url.host == "video.test":
+                control["video_posts"].append(request.url.path)
             if portrait_fixture:
                 from base64 import b64encode
                 from io import BytesIO
