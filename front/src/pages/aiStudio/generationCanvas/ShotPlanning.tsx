@@ -57,6 +57,7 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
   const [adoptedJoin, setAdoptedJoin] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const [rebuild, setRebuild] = useState<string[]>([])
   const [whole] = useState<ShotProductionPosition>(() => ({ position_id: crypto.randomUUID(), purpose: 'video' }))
   const [positions, setPositions] = useState(() => shot.production_positions?.length ? shot.production_positions : [whole])
   const estimate = shot.estimated_duration?.text?.trim().match(/^(\d+(?:\.\d+)?)\s*(?:秒|s)?$/i)?.[1]
@@ -127,6 +128,13 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     if (create && (position.external_sources?.length || shot.productions?.some(p => p.position_id === id))) {
       if (video) times.push({ use: position.use_seconds, generated: card?.config?.seconds, conflict: false })
       return <div key={id}>{title} · {t('沿用已有来源')}</div>
+    }
+    if (create && position.manual_rebuild && roleByPurpose[position.purpose] && !rebuild.includes(id)) {
+      return <div key={id}>{title} · {t('已解除来源，可重连或重建')}
+        <WorkbenchButton variant="quiet" onClick={() => setRebuild([...rebuild, id])}>
+          {t('重建{{position}}', { position: t(positionLabels[position.purpose]) + ' ' + (index + 1) })}
+        </WorkbenchButton>
+      </div>
     }
     if (create && position.purpose.endsWith('_frame')) {
       const image = imageChoices[id] || defaultImageModelId
