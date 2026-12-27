@@ -17,6 +17,7 @@ const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
 assert.equal(db.protocol, 'mysql+aiomysql:')
 assert.equal(db.hostname, '127.0.0.1')
 assert.match(db.pathname, /^\/jellyfish_check_s10a36/)
+const useFrame = process.env.CANVAS_SINGLE_FRAME === '1'
 const video = await readFile(process.env.CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE)
 
 const backend = spawn('uv', ['run', '--no-sync', 'python', '-m', 'tests.generation_canvas_runtime_browser_server'], {
@@ -52,9 +53,17 @@ try {
   const cards = ['text', 'image', 'video'].map(id => ({
     id, type: 'model.' + id, model_id: id === 'text' ? modelId : 'story-' + id + '-model',
     prompt: { segments: [{ id: 'p', kind: 'text', text: '河面落日' + id }] },
-    config: id === 'image' ? { count: 1 } : id === 'video' ? { seconds: 5, resolution: '720p', ratio: '16:9' } : {},
+    config: id === 'image' ? { count: useFrame ? 2 : 1 } : id === 'video' ? { seconds: 5, resolution: '720p', ratio: '16:9' } : {},
   }))
   const document = { ...canvas.document, cards }
+  if (useFrame) {
+    cards[2].input_bindings = [{ id: 'frame', input_port: 'first_frame',
+      source: { canvas_id: canvas.id, card_id: 'image', port_id: 'image', position: 1 } }]
+    cards[2].prompt.segments.push({ kind: 'instruction', id: 'start', command: '首帧参考',
+      references: [{ id: 'second', kind: 'reference', binding_id: 'frame' }] })
+    document.edges = [{ id: 'edge', source_card: 'image', source_port: 'image', target_card: 'video', target_port: 'first_frame' }]
+    document.input_order = { video: { first_frame: ['edge'] } }
+  }
   await request('', { request_id: 'seed', expected_revision: 0, document }, 'PUT')
   const waitRun = async id => {
     for (let attempt = 0; attempt < 300; attempt++) {
@@ -69,6 +78,7 @@ try {
   }
 
   await page.goto(`http://127.0.0.1:19336/canvases/${canvas.id}`)
+  let secondFrame
   const results = {}
   const attempts = []
   page.on('request', request => {
@@ -107,14 +117,14 @@ try {
     assert.equal(preview.input.text, card.prompt.segments[0].text)
     assert.deepEqual(preview.execution_nodes, [card.id])
     assert.equal(preview.revision, 2)
-    assert.ok(preview.can_run)
+    assert.ok(preview.can_run, JSON.stringify(preview.diagnostics))
     const accepted = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/runs'))
     await page.getByRole('dialog', { name: '运行预检' }).getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
     const run = await waitRun((await (await accepted).json()).data.run_id)
     assert.equal(run.nodes.length, 1)
     const [node] = run.nodes
     assert.equal(node.card_id, card.id)
-    assert.equal(node.status, 'succeeded')
+    assert.equal(node.status, 'succeeded', node.error_message)
     assert.deepEqual(node.basis.model, preview.model)
     assert.ok(node.result_set_id && node.current_output_updated)
     results[card.id] = node.result_set_id
@@ -131,10 +141,23 @@ try {
       const file = await readFile(join(output, 'media', 'generated', node.task_id, '0'))
       const image = card.id === 'image'
       assert.equal(media_calls.length, image ? 1 : 2)
+      if (image && useFrame) {
+        assert.equal(params.count, 2)
+        assert.equal(node.outputs.length, 2)
+        const second = await readFile(join(output, 'media', 'generated', node.task_id, '1'))
+        assert.notDeepEqual(second, file)
+        secondFrame = { id: node.outputs[1].file_id, bytes: second }
+        assert.ok(secondFrame.id && secondFrame.id !== node.outputs[0].file_id)
+      }
+      if (!image && useFrame) {
+        assert.equal(preview.input.video_media.frames.first.file_id, secondFrame.id)
+        assert.equal(media_calls.at(-1).path, '/ent/v2/img2video')
+      }
       assert.deepEqual(media_calls.at(-1).body, {
         model: name, prompt: preview.input.text,
         ...(image ? { n: params.count, response_format: 'url' }
           : { aspect_ratio: params.ratio, duration: params.seconds, resolution: params.resolution }),
+        ...(!image && useFrame ? { images: ['data:image/png;base64,' + secondFrame.bytes.toString('base64')] } : {}),
       })
       if (image) assert.equal(file.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
       else assert.deepEqual(file, video)
@@ -146,6 +169,7 @@ try {
   await page.reload()
   const snapshot = (await (await reopened).json()).data
   for (const card of cards) assert.equal(snapshot.current_outputs[card.id][0].result_set_id, results[card.id])
+  if (useFrame) assert.equal(snapshot.current_outputs.image[1].file_id, secondFrame.id)
   console.log({ canvas: canvas.id, results })
 } catch (error) {
   if (page) console.log(await page.locator('body').innerText())

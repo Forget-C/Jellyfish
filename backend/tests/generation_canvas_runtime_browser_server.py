@@ -1902,6 +1902,19 @@ async def lifespan(_app):
                 return httpx.Response(200, content=Path(storyboard_video_fixture).read_bytes(),
                                       headers={'Content-Type': 'video/mp4'})
             assert request.method == 'POST' and request.url.host == 'fixture.test'
+            if os.getenv('CANVAS_SINGLE_FRAME') == '1':
+                from base64 import b64encode
+                from io import BytesIO
+                from PIL import Image
+
+                # Different pixels make an accidental first-result substitution observable.
+                assert json.loads(request.content)['n'] == 2
+                images = []
+                for color in ('navy', 'teal'):
+                    buffer = BytesIO()
+                    Image.new('RGB', (640, 360), color).save(buffer, 'PNG')
+                    images.append({'b64_json': b64encode(buffer.getvalue()).decode()})
+                return httpx.Response(200, json={'data': images})
             return httpx.Response(200, json={'data': [{'b64_json': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7WQAAAAASUVORK5CYII='}]})
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(media_provider))
