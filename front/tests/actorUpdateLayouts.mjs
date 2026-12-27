@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import english from '../src/locales/en-US/ui.json' with { type: 'json' }
+import { readFileSync } from 'node:fs'
+
+const english = JSON.parse(readFileSync(new URL('../src/locales/en-US/ui.json', import.meta.url), 'utf8'))
 
 const sizes = [[683, 384], [1440, 900], [375, 768], [390, 844], [767, 800], [768, 800],
   [1024, 440], [1024, 768], [1366, 768], [1920, 1080]]
@@ -73,9 +75,9 @@ export async function actorUpdateLayouts({ device, origin, send, snapshot, libra
       assert.deepEqual(await snapshot(), before)
       await act(button('返回编辑'))
       await button('更多操作').and(page.locator(':focus')).waitFor()
-      console.log('PASS', width, height, language, theme, await page.evaluate(() => document.activeElement.tagName))
+      process.stdout.write(['PASS', width, height, language, theme, 'preview-focus', 'menu-focus'].join(' ') + '\n')
     } catch (error) {
-      console.log(width, height, language, theme, await page.evaluate(() => document.activeElement.outerHTML.slice(0, 120)))
+      process.stderr.write([width, height, language, theme, await page.evaluate(() => document.activeElement.tagName)].join(' ') + '\n')
       throw error
     } finally { await page.context().close() }
   }
