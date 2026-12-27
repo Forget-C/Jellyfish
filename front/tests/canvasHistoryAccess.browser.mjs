@@ -4,7 +4,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10a-history-access-', port: 29355, apiPort: 28355, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
 })
 try {
-  await verifyHistory(false)
+  if (!process.argv.includes('--charge')) await verifyHistory(false)
   await verifyHistory(true)
 } finally { await cleanup() }
 
@@ -27,6 +27,7 @@ async function verifyHistory(independent) {
       prompt: { segments: [{ kind: 'text', id: 'day', text: key }] },
       config: { seconds: 8, resolution: '720p', ratio: '16:9' } })
   }
+  if (process.argv.includes('--charge')) document.display_titles = { 'card:unknown': '待核实项', 'card:active': '常规项' }
   await send(path, { document, request_id: crypto.randomUUID(), expected_revision: 0 }, 'PUT')
   const start = async card_id => {
     const preview = await send(endpoint('/precheck'), { card_id })
@@ -63,6 +64,28 @@ async function verifyHistory(independent) {
   const reviewed = (await send(path)).revision
   await send(controls, { media_submit_reply: 'lost' })
   const unknown = await wait(await start('unknown'), 'submission_unknown')
+  if (process.argv.includes('--charge')) {
+    await send(endpoint('/runs/' + unknown.run_id + '/cancel'), undefined, 'POST')
+    await wait(unknown.run_id, 'tracking_stopped')
+    await send(controls, { media_hold: true })
+    await page.goto(origin + '/canvases/' + id)
+    const drawer = page.getByRole('complementary', { name: '生成控制' })
+    const button = name => page.getByRole('button', { name, exact: true })
+    await button('生成控制').click()
+    for (const name of ['待核实项', '常规项']) await drawer.getByRole('checkbox', { name: '选择' + name }).check()
+    await button('核对本次生成').click()
+    await drawer.getByText('费用未知', { exact: true }).waitFor({ timeout: 5000 })
+    assert.match(await drawer.innerText(), /可提交.*1 次.*1 个视频.*8 秒/)
+    await drawer.locator('summary').filter({ hasText: '待核实项' }).click()
+    await drawer.getByText(/原请求可能已收费/).first().waitFor({ timeout: 3000 })
+    const submitted = page.waitForRequest(req => req.url().includes('/run-selection'))
+    await button('确认生成就绪项').click()
+    assert.deepEqual((await submitted).postDataJSON().map(item => item.card_id), ['active'])
+    for (const status of ['已受理', '未提交']) await drawer.getByText(status, { exact: true }).first().waitFor()
+    await send(controls, { media_hold: false })
+    console.log('Charge risk excluded')
+    return
+  }
   await blocked(reviewed, /RUN_SCOPE_BUSY|CANVAS_TASK_BUSY/)
   await send(controls, { media_hold: true })
   const active = await wait(await start('active'), 'running')

@@ -246,7 +246,7 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
       const link = shot?.productions?.find(item => item.model_card_id === card.id)
       const position = shot && arrangedPositions(shot).find(item => item.position_id === link?.position_id)
       const state = states.get(card.id)
-      const allowed = preview.can_run && !!preview.preview_token && !state?.pending
+      const allowed = preview.can_run && !!preview.preview_token && !state?.pending && !preview.duplicate_charge_task_id
       const risk = state?.produced || state?.reason || !allowed || preview.diagnostics?.length || preview.input.prompt_basis_status?.some(item => item.changed)
       return { preview, card, shot, position, state, allowed, risk }
     })
@@ -273,7 +273,8 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
         void submitSelection(entries.filter(item => item.allowed).map(item => item.preview),
           entries.filter(item => !item.allowed).map(({ preview }) => ({
             card_id: preview.card_id, status: 'skipped',
-            message: preview.diagnostics?.find(issue => issue.blocks.includes('run'))?.message ?? t('未就绪'),
+            message: preview.duplicate_charge_task_id ? t('原请求可能已收费，请在原卡单独核对')
+              : preview.diagnostics?.find(issue => issue.blocks.includes('run'))?.message ?? t('未就绪'),
           })))
       }}>{t('确认生成就绪项')}</Button>
       <Button onClick={() => setReview(undefined)}>{t('取消核对')}</Button>
@@ -281,6 +282,9 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
         <summary>{canvas.display_titles?.['card:' + card.id] || card.id} · {t(allowed ? '可提交' : '未就绪')}</summary>
         {shot && <p>{canvas.display_titles?.['card:' + shot.id] || shot.name} · {position && positionText(t, position)}</p>}
         {position && <p>{[position.start, position.end, position.handoff, position.intent].filter(Boolean).join(' · ')}</p>}
+        {preview.duplicate_charge_task_id && <p role="alert">
+          {t('原请求可能已收费，请在原卡单独核对')} · {preview.duplicate_charge_task_id}
+        </p>}
         {state?.pending && <p>{t('待核实')}</p>}
         {state?.reason && <p>{t(state.reason)}</p>}
         {state?.produced && <p>{t('已产出，勾选将重做，可能再次计费')}</p>}
