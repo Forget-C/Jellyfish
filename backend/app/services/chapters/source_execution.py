@@ -16,9 +16,11 @@ from .source_evidence import delivery_plan
 from .source_reviews import planned_requests, review_key
 
 
-def interactive_storyboard(task):
-    """章节候选与工作台交互分镜共用控制，交付沿用各自授权。"""
-    return (task.kind == 'directing_storyboard' and task.target_type in ('directing_sequence', 'storyboard_draft')
+def storyboard_entry(task):
+    """章节候选与工作台分镜共用控制，交付沿用各自授权。"""
+    if task.kind == 'directing_storyboard' and task.target_type == 'directing_sequence':
+        return 'storyboard_request' in task.input_snapshot
+    return (task.kind == 'directing_storyboard' and task.target_type == 'storyboard_draft'
             and task.input_snapshot.get('storyboard_request', {}).get('interactive', False))
 
 
@@ -101,11 +103,13 @@ def _basis(task):
              snapshot.get("first_basis_version"), snapshot.get("partial_basis_version")]
     if task.kind == "directing_divide":
         facts.extend([task.target_type, snapshot.get("division_limits"), snapshot.get("task_public_metadata")])
-    if interactive_storyboard(task):
+    if storyboard_entry(task):
         facts.extend([task.kind, task.target_type, snapshot.get("storyboard_limits"), snapshot.get("chapter_id"),
                       snapshot.get("canvas_id"), snapshot.get("interactive_initial_revision"), snapshot.get("run_args"),
                       snapshot.get("storyboard_request"), snapshot.get("review_basis")])
-    if interactive_storyboard(task) and task.target_type == "storyboard_draft":
+        if not snapshot["storyboard_request"].get("interactive"):
+            facts.extend([snapshot["baseline"]["revision"], snapshot.get("reextract_canvas_id")])
+    if storyboard_entry(task) and task.target_type == "storyboard_draft":
         facts.extend([snapshot["scene_id"], snapshot["scene_context"]])
     if workbench_extraction(task):
         facts.extend([task.kind, task.target_type, snapshot.get("extraction_limits"), snapshot.get("chapter_id")])
@@ -127,7 +131,7 @@ def _basis(task):
 
 
 def _preparation_key(task):
-    if interactive_storyboard(task):
+    if storyboard_entry(task):
         return "storyboard"
     if object_entry(task):
         return "objects"
@@ -160,8 +164,10 @@ def preparation_admission(task, principal, budget):
     features = describe_operation(model["provider_key"], model["model_name"],
                                   ModelCapabilityProfile.model_validate(model.get("capability_profile") or {}),
                                   operation="chat").features
+    interactive = storyboard and snapshot["storyboard_request"].get("interactive", False)
     if storyboard:
-        target = f"{task.target_id}:{snapshot['canvas_id']}:{snapshot['interactive_initial_revision']}"
+        revision = snapshot["interactive_initial_revision"] if interactive else snapshot["baseline"]["revision"]
+        target = f"{task.target_id}:{snapshot['canvas_id']}:{revision}"
         scope = frozenset({target + ":" + snapshot["scene_id"] if task.target_type == "storyboard_draft" else target})
     elif task.target_type == "storyboard_clues":
         scope = frozenset(f"{task.target_id}:{item['scene_id']}" for item in snapshot["agent_input"]["chapter_scenes"])
@@ -175,7 +181,7 @@ def preparation_admission(task, principal, budget):
                                state[key], scope, supports_tools=features.tool_results,
                                claim_id=task.worker_instance_id)
     policy = ExecutionPolicy(budget.requests, budget.task_limits["tools"], budget.task_limits["corrections"],
-                             requires_tools=storyboard or task.target_type == "storyboard_division")
+                             requires_tools=interactive or task.target_type == "storyboard_division")
     accepted = admit(context, policy)
     if accepted.action != "request":
         raise ProviderDataError(f"拍摄准备请求未获准：{accepted.reason}")
@@ -339,7 +345,7 @@ def _apply_work(row, admission, ledger, facts, work, *, model=None):
 
 def reserve_source(root, row, principal, budget, body, output):
     """宿主持有根任务和载体锁。临时估算只为组装输出参数，正式发送按实际 JSON 核准。"""
-    admission = (preparation_admission(row, principal, budget) if row.kind == "directing_divide" or note_entry(row) or object_entry(row) or interactive_storyboard(row)
+    admission = (preparation_admission(row, principal, budget) if row.kind == "directing_divide" or note_entry(row) or object_entry(row) or storyboard_entry(row)
                  else source_admission(row, principal, budget=budget))
     context = admission.context
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()

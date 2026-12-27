@@ -179,8 +179,11 @@ def account_operation(root, row, budget, pending):
 
 
 def workbench_chapter_text(task):
-    """工作台划分、整章检查和场次提取使用提交的快照，无需章节补查工具。"""
+    """工作台划分、整章检查、场次提取和非交互分镜使用提交的快照，无需章节补查工具。"""
     from app.services.chapters.source_execution import workbench_extraction
+    if task.kind == 'directing_storyboard' and task.target_type == 'directing_sequence':
+        snapshot = task.input_snapshot
+        return bool(snapshot.get('storyboard_limits') and not snapshot['storyboard_request'].get('interactive'))
     if workbench_extraction(task):
         return True
     return task.kind in ('directing_divide', 'directing_shooting_check') and task.target_type == 'directing_chapter'
