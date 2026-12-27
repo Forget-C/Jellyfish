@@ -59,3 +59,28 @@ layouts = {'-'.join([w,h,l,t]) for (w,h),l,t in product(sizes,['zh-CN','en-US'],
 assert len(layouts) == 40 and layouts == set(re.findall(r'^\| (\d+-\d+-\S+) ',report,re.M))
 PY
 ```
+
+### 75775e94b 双线审查修复补验
+
+ee84086f1、60ff4c77c 仅补以下证据。沿用 11、12、15、21、27、69 已确认边界。公开 API 与受控 V2 可见任务、实际外发、恢复和正式记录，浏览器与独立 GET 可证本窗修改、落库与重开。不能从界面推断模型实际行为，也不能据此证明真实语义、费用、未观测用量或跨库竞态。保留全部历史状态、失败和分母，不据此重签 130 条故事、76 个场景、40 组布局或跨阶段条件。
+
+- 11、15。普通草案单次建议首败 422。复用可省略的 DirectionRequest.suggestion，如 storyboard=true、target=mill、suggestion=保留停顿。生成工具实收与中断恢复各批次相同，重放同一任务，重读正式方案不变。超长或混入主动审查仍拒绝。浏览器 --direct 首次在新建前读取 plan.id 失败，修后限定重放钩子，真实提交携带单次建议，任务 f397ee4c。隔离 API 返回的 OpenAPI 字节一致，生成客户端仅 970 处额外空行已剔除，无迁移。
+- 12、21。无前场等待或承接依赖时，后场首次审查实收缺 neighbors。修后前场收尾“微光”进入独立审查，生成反馈无该文字，冲突定位后场开头，重读无写入。按纳入场次的剧本顺序取前场尾镜和后场首镜，剔除调度图片引用，跨场共用镜受限时报告未覆盖。仅实测前场样本，后场方向及跨场共用镜分支未独立构样。
+- 27。无关原词“清晨”首败累计 17 次而非 16 次，标点扩写“汽笛。”首败 23 次而非 22 次。修后编造、无关、复述和标点均只发三次，包含“汽笛”与新细节的本镜原句“远处一声汽笛”可在授权内再修，重复候选五次停止。新增独立请求后首次沿用旧累计断言得 9 而非 7，最终三个新增反例合计 10 次修正，重启不重复扣取。相关性和新颖性按连续两字原词与新增字对核对，不能验证语义等价或同义改写。
+- 69。保留历史“保存方案”按钮禁用，先监听对应 PUT 后操作，原窗移出与勾回、暂扣移出回执并立即勾回、退回列表重开后勾回分别核对。独立 GET 验证空范围、恢复顺序、镜头、图片位置、视频位置、正文均符合预期，方案 abbe1d4f 修订 20。未复现数据丢失，未改自动保存逻辑，未实测独立画布或配对交付。
+- 规范。补等待调度和自动修正注释。发声者署名共用正式参与顺序，正文核对及修正按已授权位置索引，DirectionScope 在分派前检查模式与必需依据，保持既有快照格式。原 prompt_review 独立调用被执行边界拒绝，改与分镜共用一个受控复查入口，调用清单一换一。修复 ShotDesigns 宽松比较、三个模型提示及三个正文标签英文，登记七个新浏览器脚本。初补翻译后三个标签仍为硬编码，改用界面翻译后通过。未改检查规则、存量基线或豁免列表。
+
+重建使用无 backend/.env、front/.env 的独立工作树，Python 3.12.7、Node 25.9.0、pnpm 10.34.10。后端用 uv sync --offline --frozen，前端用 pnpm --dir front install --offline --frozen-lockfile。实跑复用本阶段同锁依赖。使用空环境、临时 HOME 和 TMPDIR，DATABASE_URL 指向临时 SQLite，AWS_EC2_METADATA_DISABLED=true。浏览器另设 PLAYWRIGHT_BROWSERS_PATH 为本机 Chromium 缓存，确认 37215/38215、37169/38169 空闲。从根目录执行以下专项。OpenAPI 由 backend/tests/simplification_baseline.py 的 workload(Replies(), provider_handler=observe) 隔离客户端 GET /openapi.json，写完 front/openapi.json 后执行 pnpm --dir front run openapi:gen。未访问 8000。
+
+```sh
+(cd backend && python -m pytest --noconftest -q -rs --tb=short tests/agent_validation/test_plan_{wait,staging,structure,draft}.py)
+(cd backend && python -m pytest --noconftest -q -rs --tb=short tests/agent_validation/test_plan_{constraints,timing,multi_wait}.py 'tests/agent_validation/test_plan_draft.py::test_plan_draft[direct]' tests/architecture/test_execution_boundaries.py)
+(cd backend && uv run --offline --frozen --no-sync pylint app)
+pnpm --dir front run typecheck
+pnpm --dir front run lint:check
+node --test front/tests/{browserManifest,localeResources}.test.mjs
+CANVAS_TEST_PYTHON="$PWD/backend/.venv/bin/python" node front/tests/planDraft.browser.mjs --direct
+CANVAS_TEST_PYTHON="$PWD/backend/.venv/bin/python" node front/tests/planShot.browser.mjs --exit-plan
+```
+
+以上两组后端专项分别 15 过、50 过，含重叠的直接生成用例，不合计。第一组运行期间加严标点与邻镜投影，最终标点反例另跑 test_local_correction 通过，最终投影由第二组复验。全 app Pylint 及最后七个受影响模块复验均 10.00/10。前端 typecheck 通过，lint 既有 14 项、新增零项。英文与清单 8 过，两个浏览器专项通过。四端口释放，仅清理本次临时目录和依赖链接，保留本阶段共享依赖、分支和工作树。全量回归及隔离 MySQL 同版结果由集成线另记。
