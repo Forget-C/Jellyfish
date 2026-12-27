@@ -33,8 +33,8 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
     node = await db.get(CanvasRunNode, task.target_id, populate_existing=True)
     if node is None:
         return
-    if task.kind == 'video_generation' and task.status == 'succeeded':
-        # 与文档保存串行，防止同时发布和新建处理卡漏掉后台任务。
+    if task.kind in ('image_generation', 'video_generation') and task.status == 'succeeded':
+        # 与文档保存串行，保证复核依据与发布之间不会插入编辑。
         from app.services.generation_canvas.store import CanvasStore
         await CanvasStore(db, task.project_id).get(node.canvas_id, lock=True)
     head = await event_head(db, node.canvas_id)
@@ -70,16 +70,14 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
             canvas = await db.get(GenerationCanvas, node.canvas_id, populate_existing=True)
             current_state = CanvasCurrentState(db, canvas.project_id)
             context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
-            if task.kind == 'video_generation':
-                card = context.cards.get(node.card_id)
-                can_publish = card is not None and card.type == 'model.video' and await available_video_result(db, result)
-            else:
-                try:
-                    basis = await current_state.current_basis(canvas, node.card_id,
-                        await current_state.current_outputs(canvas, context=context), context=context)
-                    can_publish = basis.compiled.can_run and basis.basis_hash == node.basis_hash
-                except HTTPException:
-                    can_publish = False
+            try:
+                basis = await current_state.current_basis(canvas, node.card_id,
+                    await current_state.current_outputs(canvas, context=context), context=context)
+                can_publish = basis.compiled.can_run and basis.basis_hash == node.basis_hash
+            except HTTPException:
+                can_publish = False
+            if can_publish and task.kind == 'video_generation':
+                can_publish = await available_video_result(db, result)
             if can_publish:
                 pointer = await db.get(CanvasCurrentOutput, (node.canvas_id, node.card_id))
                 if pointer:

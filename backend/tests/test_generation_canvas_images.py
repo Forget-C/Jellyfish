@@ -941,3 +941,54 @@ async def test_mysql_two_requests_compete_for_one_image_generation(runtime, imag
     assert [item['source']['position'] for item in node['outputs']] == [0, 1, 2]
     next_run, _ = await accept(runtime, 'after-terminal')
     assert next_run['run_id'] != accepted['run_id']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent', 'mysql-first-run'], indirect=True)
+async def test_image_history_keeps_prior_order_until_effective_prompt_restored(runtime, image_storage):
+    """三轮生成分别验证首发、改稿仅入历史、改回原值并改名后再发布。"""
+    from app.task_worker import TaskWorker
+    await image_card(runtime, 2)
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content)['prompt'])
+        return httpx.Response(200, json={'data': [
+            {'b64_json': base64.b64encode(f'{len(calls)}-{index}'.encode()).decode()} for index in range(2)]})
+
+    async def edit(text, revision):
+        card = runtime.document['cards'][0]
+        runtime.document['display_titles'] = {'card:image': f'改名{revision}'}
+        card['prompt']['segments'][0]['text'] = text
+        saved = await runtime.client.put(runtime.url, json={
+            'request_id': f'edit-{revision}', 'expected_revision': revision, 'document': runtime.document})
+        assert saved.status_code == 200, saved.text
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            for index in range(3):
+                receipt, preview = await accept(runtime, f'round-{index}')
+                if index == 1:
+                    await edit('第二稿', 2)
+                if index == 2:
+                    await edit('第三稿', 3)
+                    await edit('第二稿', 4)
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+                state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+                run = next(item for item in state['runs'] if item['id'] == receipt['run_id'])
+                node, = run['nodes']
+                assert node['status'] == 'succeeded', node
+                assert node['basis']['input']['text'] == preview['input']['text'] == calls[index]
+                assert node['current_output_updated'] is (index != 1)
+                assert [item['source']['position'] for item in node['outputs']] == [0, 1]
+                ids = [item['file_id'] for item in node['outputs']]
+                if index == 0:
+                    original = ids
+                else:
+                    assert set(ids).isdisjoint(original)
+                assert [item['file_id'] for item in state['current_outputs']['image']] == (original if index == 1 else ids)
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    assert calls == ['Frozen prompt', 'Frozen prompt', '第二稿']
