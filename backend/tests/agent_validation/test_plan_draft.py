@@ -124,6 +124,21 @@ def test_mixed_action_batches():
         assert replies.paths == ['/v1/chat/completions'] * 7
         print(task['task_id'], task['usage']['plan'])
 
+        def submit(arrangement, *answers):
+            replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(order=arrangement)), 'stop'), *answers])
+            return execute(client, worker, client.post(url, json=dict(body, request_id=str(uuid4()))))
+
+        single_group = [dict(row, beat='厂房') for row in order]
+        assert submit(single_group, (json.dumps(dict(shots=shots)), 'stop'))['result']['shots'] == shots
+        for invalid in [order[:2], [dict(order[0], item_ids=['a', 'c']), order[1]],
+                        [order[0], dict(order[1], before='亮'), order[2]]]:
+            assert submit(invalid)['status'] == 'failed'
+        assert submit(order, ('{}', 'length'))['status'] == 'failed'
+        for wrong in [shots[1], dict(shots[0], duration=2)]:
+            changed = [wrong, *shots[1:]]
+            assert submit(single_group, (json.dumps(dict(shots=changed)), 'stop'))['status'] == 'failed'
+        assert data(client.get(path)) == initial
+
 
 def test_required_passage():
     """走位明确依赖通道时，只有本场已核实的通行安排可以解除等待。"""

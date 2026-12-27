@@ -17,6 +17,7 @@ from app.agent_execution import (
 )
 from app.models.task import Task
 from app.schemas.studio.shot_content import ShotContent
+from app.services.chapters.shot_designs import changes_original
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.assistant_skills import skill_catalog
@@ -125,10 +126,14 @@ def _validate(scope, text):
         draft = Draft.model_validate_json(text)
     except ValidationError as exc:
         raise DirectingOutputError('分镜草案格式无效') from exc
-    allowed = {item['id'] for item in scope.scenes[0]['items']}
+    allowed = {item['id']: item for item in scope.scenes[0]['items']}
     for shot in draft.shots:
-        if len(set(shot.item_ids)) != len(shot.item_ids) or not allowed.issuperset(shot.item_ids):
+        if len(set(shot.item_ids)) != len(shot.item_ids) or not allowed.keys() >= set(shot.item_ids):
             raise DirectingOutputError('请只引用本场有效条目')
+        for key in shot.item_ids:
+            if (allowed[key]['attributes'].get('shot_number') and key not in scope.storyboard.get('redo_ids', [])
+                    and changes_original(allowed[key], shot.model_dump())):
+                raise DirectingOutputError('需确认原稿拍摄要求变化')
         if shot.staging:
             participants = {p['id'] for item in scope.scenes[0]['items'] if item['id'] in shot.item_ids
                             for p in item['participants'] if set(p.get('modes', [])) != {'mentioned'}}
