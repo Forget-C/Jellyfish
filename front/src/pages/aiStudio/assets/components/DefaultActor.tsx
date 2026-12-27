@@ -194,6 +194,11 @@ export function DefaultActor({ onBorrow, renderActorEditor, appearance, onAppear
   }
   const needsCheck = conflict || !!error
   const name = actorId ? current?.id === actorId ? current.name : '…' : t('未选角')
+  const cancelPicker = () => {
+    if (saving) return
+    setOpen(false)
+    onCancelPreset?.()
+  }
   return <>
     {!preset && <Button block className="mb-2" disabled={disabled || !!actorId && current?.id !== actorId} onClick={() => {
       pending.current = null
@@ -261,7 +266,14 @@ export function DefaultActor({ onBorrow, renderActorEditor, appearance, onAppear
     {created && !open && <Alert type="info" message={created === 'only' ? t('演员已创建，请在选角时另行选择。') :
       actorId === created.id ? t('演员「{{name}}」已建档并选用。', { name: created.name }) :
         t('演员「{{name}}」已建档，请核对选角结果。', { name: created.name })} />}
-    <Modal centered title={t('选择本项目演员')} open={open} onCancel={() => { if (!saving) { setOpen(false); onCancelPreset?.() } }}
+    <Modal centered title={t('选择本项目演员')} open={open} onCancel={cancelPicker}
+      modalRender={node => <div onKeyDown={event => {
+        // 从档案返回后，由持有焦点的选角窗口处理退出，避免影响另开的预览和编辑窗口。
+        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing
+          || !event.currentTarget.contains(event.target as Node) || profile) return
+        event.stopPropagation()
+        cancelPicker()
+      }}>{node}</div>}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto' } }}
       footer={characterId && actorId && choice && choice.id !== actorId ? buttons => <>
         <div role="status" className="mb-2 break-all text-left text-sm">

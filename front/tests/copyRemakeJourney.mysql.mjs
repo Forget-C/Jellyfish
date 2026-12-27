@@ -394,6 +394,10 @@ try {
   for (const old of adjusted.images) assert.deepEqual(mixed.images.find(row => row.id === old.id), old)
   await page.getByText('多人', { exact: true }).first().waitFor()
   const final = await looks()
+  if (process.env.S05A3_LAYOUTS === 'cast') {
+    const { checkLayouts } = await import('./castLayouts.mjs')
+    await checkLayouts({ device, origin, target, role, primary, first, replacement, source, remake, final, controls, send, entity })
+  }
   assert.equal(final.length, 3)
   for (const saved of [rain, remake]) assert.deepEqual(final.find(row => row.id === saved.id).images, saved.images)
   assert.equal((await send(entity)).default_actor_id, replacement.id)
