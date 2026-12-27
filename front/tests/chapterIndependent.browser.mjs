@@ -115,6 +115,12 @@ try {
   assert.deepEqual(free.document.cards.filter(c => c.type === 'direction.shot').map(c => c.visible_result.text), ['抬手', '推门'])
   assert.equal(free.document.cards.length, 3)
   assert.ok(free.document.cards.some(c => c.text === '自由试拍'))
+  await page.reload()
+  for (const [index, item] of free.document.cards.filter(c => c.type === 'direction.shot').entries()) {
+    const reopened = page.locator(`[data-card-id="${item.id}"]`)
+    await reopened.getByLabel('镜号：' + (index + 1), { exact: true }).waitFor()
+    assert.ok((await reopened.innerText()).includes(item.visible_result.text))
+  }
 
   await button('更多操作').click()
   assert.equal(await button('继续拍摄创作').count(), 0)
@@ -164,6 +170,39 @@ try {
   await summaryCard.getByLabel('镜号：1', { exact: true }).waitFor()
   assert.doesNotMatch(await summaryCard.innerText(), /原参与者/)
   await summaryCard.getByLabel('镜头制作：未安排', { exact: true }).waitFor()
+  assert.equal(await summaryCard.getByLabel(/^场次：/).count(), 0)
+  // 只模拟旧交付文档的读回形态。当前关系来自画布绑定，历史索引中已删除的镜头不占镜号。
+  const legacy = await read()
+  const actors = ['actor', 'missing']
+  const scene = { scene_id: 'hall', card_id: card.id, title: '门厅', start: 0, end: 4, task_id: null, shot_ids: [shot.shot_id] }
+  const attached = {
+    ...legacy.document,
+    cards: [...legacy.document.cards.map(item => item.id !== shot.id ? item : {
+      ...item, input_bindings: actors.map(key => ({ id: key, input_port: 'participant',
+        source: { canvas_id: id, card_id: key, object_id: key, port_id: 'object', position: 0 } })),
+    }), { id: 'actor', type: 'content.character', name: '守门人', text: '戴帽', object_id: 'actor' },
+    { id: 'missing', type: 'reference.character', name: '', object_id: 'missing' }],
+    edges: actors.map(key => ({ id: key, source_card: key, source_port: 'object', target_card: shot.id, target_port: 'participant' })),
+    input_order: { [shot.id]: { participant: actors } },
+    storyboard: { ...legacy.document.storyboard, scenes: [scene],
+      origins: { [shot.id]: { semantic_key: 'door', sources: [{ card_id: card.id, excerpt: '第三声敲击后转身' }] } },
+      shots: [
+        { shot_id: 'former-shot', card_id: 'removed', group_id: 'former', object_ids: [], model_card_ids: [] },
+        ...legacy.document.storyboard.shots,
+      ],
+    },
+  }
+  await send(studio + '/generation-canvases/' + id + query, {
+    request_id: crypto.randomUUID(), expected_revision: legacy.revision, document: attached,
+  }, 'PUT')
+  await subject('reader')
+  await reader.reload()
+  await summaryCard.getByLabel('场次：门厅', { exact: true }).waitFor()
+  assert.match(await summaryCard.innerText(), /守门人.*失效来源/)
+  assert.equal(await summaryCard.getByLabel('镜号：1', { exact: true }).count(), 1)
+  await summaryCard.press('Enter')
+  await reader.getByLabel('来源：第三声敲击后转身', { exact: true }).waitFor()
+  await reader.getByRole('textbox', { name: '声音内容', exact: true }).filter({ hasText: '门轴吱响' }).waitFor()
   const receipts = await get(controls)
   assert.deepEqual(receipts.calls, [])
   assert.deepEqual(receipts.check_calls, [])
