@@ -3,6 +3,7 @@ import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined } from
 import { ConfigProvider, Dropdown, Flex, Input } from 'antd'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import type { CanvasDocument, ShotDesignCard, ShotProductionPosition } from '../../../services/generated'
+import type { GenerationCard } from './graphRules'
 import { useUiText } from '../../../uiText'
 
 type Position = ShotProductionPosition
@@ -116,9 +117,12 @@ const continuous = (ids: string[], range: string[]) => {
 }
 
 /** 查看某种拍法仅切换编辑上下文，始终以当前安排的连续片段界定范围。 */
-export function ShotArrangements({ document, shot, disabled, onChange, planning }: {
+export type ApplyArrangement = (positions: Position[], additions?: { cards: GenerationCard[]; productions: ShotDesignCard['productions'] }) => void
+
+export function ShotArrangements({ document, shot, disabled, onChange, onCreate, planning }: {
   document: CanvasDocument
-  planning: (shot: ShotDesignCard, edit: (positions: Position[]) => void) => ReactNode
+  onCreate?: (shot: ShotDesignCard, cards: GenerationCard[]) => void
+  planning: (shot: ShotDesignCard, edit: ApplyArrangement) => ReactNode
   shot: ShotDesignCard; disabled?: boolean; onChange: (shot: ShotDesignCard) => void
 }) {
   const t = useUiText()
@@ -147,14 +151,16 @@ export function ShotArrangements({ document, shot, disabled, onChange, planning 
     onChange({ ...shot, alternatives: [...alternatives, { alternative_id, replaces: range.length ? range : 'whole' }] })
     show(alternative_id)
   }
-  const edit = (production_positions: Position[]) => {
+  const edit: ApplyArrangement = (production_positions, additions) => {
     if (!current && alternatives.some(({ replaces }) => Array.isArray(replaces) && !continuous(segments(production_positions), replaces))) {
       warn(true)
       return
     }
     warn(false)
-    onChange(current ? { ...shot, alternatives: alternatives.map(plan => plan === current ? { ...plan, production_positions } : plan) }
-      : { ...shot, production_positions })
+    const next = current ? { ...shot, alternatives: alternatives.map(plan => plan === current ? { ...plan, production_positions } : plan) }
+      : { ...shot, production_positions }
+    if (additions) onCreate?.({ ...next, productions: additions.productions }, additions.cards)
+    else onChange(next)
   }
   if (disabled && !items.length && !alternatives.length) return null
   return <Flex vertical gap="small">

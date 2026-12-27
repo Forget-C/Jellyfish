@@ -1,9 +1,10 @@
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'shot-planning-', port: 19314, apiPort: 18314, env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_PLANNING: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
+  prefix: 'shot-planning-', port: 19314, apiPort: 18314, env: { CANVAS_BROWSER_SCENE_OBJECTS: '1', CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_PLANNING: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -115,6 +116,74 @@ try {
   const finalShot = (await read()).document.cards[0]
   assert.deepEqual(finalShot.production_positions, segments)
   assert.equal(finalShot.alternatives[0].production_positions[0].video_plan.model_id, 'planning-default')
+  const upload = await page.request.post(studio + '/files/upload', { multipart: {
+    project_id: 'canvas-project', usage_kind: 'generation_upload', file: { name: 'photo.png', mimeType: 'image/png',
+      buffer: execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=128x128',
+        '-frames:v', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1']) },
+  } })
+  assert.ok(upload.ok(), await upload.text())
+  const file_id = (await upload.json()).data.id
+  const before = await read()
+  const mixed = structuredClone(before.document)
+  const door = mixed.cards[0]
+  mixed.cards.push({ id: 'photo', type: 'content.image', file_id })
+  door.production_positions = [
+    { purpose: 'start_frame', position_id: 'frame' },
+    { ...segments[0], position_id: 'second' },
+    { ...segments[1], position_id: 'later' },
+    { purpose: 'live_action', position_id: 'real', external_sources: [{ card_id: 'photo', file_id }] },
+    { purpose: 'black', position_id: 'fade' },
+  ]
+  await send(endpoint, update(mixed, before.revision), 'PUT')
+  const create = async () => {
+    await page.reload()
+    await page.locator('article[data-card-id="door"]').press('Enter')
+    await button('规划并创建').click({ timeout: 5000 })
+  }
+  await create()
+  await page.getByRole('combobox', { name: '规划图片模型' }).click()
+  await page.getByRole('option', { name: 'gpt-image-1', exact: true }).click()
+  await page.getByText(/等待前段素材/).first().waitFor()
+  await button('确认创建 2 张').click()
+  await save()
+  const after = (await read()).document
+  assert.equal(after.cards.length, mixed.cards.length + 2)
+  const attempts = after.cards[0].productions
+  assert.deepEqual(attempts.map(item => item.position_id), ['frame', 'second', 'later'])
+  assert.equal(attempts[1].model_card_id, 'linked')
+  assert.deepEqual(after.cards.find(item => item.id === 'linked'), mixed.cards.find(item => item.id === 'linked'))
+  const image = after.cards.find(item => item.id === attempts[0].model_card_id)
+  assert.equal(image.type, 'model.image')
+  assert.equal(image.model_id, 'story-image-model')
+  const later = after.cards.find(item => item.id === attempts[2].model_card_id)
+  assert.equal(later.type, 'model.video')
+  assert.equal(later.model_id, 'planning-default')
+  assert.equal(later.config.seconds, 5)
+  assert.equal(later.config.resolution, '720p')
+  assert.equal(later.prompt?.segments?.length || 0, 0)
+  assert.equal(later.input_bindings?.length || 0, 0)
+  const blocked = await send(studio + '/generation-canvases/' + id + '/precheck?project_id=canvas-project', { card_id: later.id })
+  assert.equal(blocked.can_run, false)
+  await create()
+  await page.getByText('无需新增生成卡', { exact: true }).waitFor()
+  await button('取消').last().click()
+  await button('备选 1 · 整镜').click()
+  await button('规划并创建').click()
+  await page.getByRole('combobox', { name: '采用首帧' }).click({ timeout: 5000 })
+  await page.getByRole('option', { name: /photo/ }).click()
+  await button('确认创建 1 张').click()
+  await save()
+  const alt = (await read()).document
+  const altShot = alt.cards[0]
+  const altPosition = altShot.alternatives[0].production_positions[0]
+  assert.equal(altPosition.video_plan.mode, 'first_frame')
+  assert.deepEqual(altShot.production_positions, after.cards[0].production_positions)
+  const altId = altShot.productions.find(item => item.position_id === altPosition.position_id).model_card_id
+  const altVideo = alt.cards.find(item => item.id === altId)
+  assert.equal(altVideo.input_bindings.length, 1)
+  assert.equal(altVideo.input_bindings[0].input_port, 'first_frame')
+  assert.equal(altVideo.input_bindings[0].source.card_id, 'photo')
+  assert.equal(altVideo.input_bindings[0].source.position, 0)
   const receipts = await send(controls)
   assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
   console.log('Shot planning passed', id)

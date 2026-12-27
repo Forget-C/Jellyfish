@@ -20,7 +20,7 @@ import './designPresetEditor.css'
 
 const shotFields = ['visible_result', 'narrative_role', 'estimated_duration', 'sound']
 
-export function DesignCardEditor({ card: raw, documentPending, savedRevision, defaultModelId, modelOutputs, document, onChange, disabled, editorOpen, onUndoDesign, onTransferProduction }: CardRendererProps) {
+export function DesignCardEditor({ card: raw, documentPending, savedRevision, defaultModelId, defaultImageModelId, onCreateProductions, modelOutputs, document, onChange, disabled, editorOpen, onUndoDesign, onTransferProduction }: CardRendererProps) {
   const uiText = useUiText()
   const { cardDefinitions } = useGraphRules()
   const card = raw as ShotDesignCard
@@ -70,8 +70,8 @@ export function DesignCardEditor({ card: raw, documentPending, savedRevision, de
             purpose="design" value={fields[id]} onChange={value => onChange({ ...card, [id]: value })} />)}
         </div>
         <ShotParticipants key={card.id} shot={card} document={document} disabled={disabled} onChange={participants => onChange({ ...card, participants })} />
-        <ShotArrangements document={document} shot={card} disabled={disabled} onChange={onChange}
-          planning={(shot, edit) => <ShotPlanning shot={shot} savedRevision={savedRevision} documentPending={documentPending}
+        <ShotArrangements document={document} shot={card} disabled={disabled} onChange={onChange} onCreate={onCreateProductions}
+          planning={(shot, edit) => <ShotPlanning shot={shot} defaultImageModelId={defaultImageModelId} savedRevision={savedRevision} documentPending={documentPending}
             document={document} defaultModelId={defaultModelId} modelOutputs={modelOutputs} onChange={edit} />} />
         <ShotProductions onTransfer={onTransferProduction} key={String(editorOpen)} shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />
     </section>

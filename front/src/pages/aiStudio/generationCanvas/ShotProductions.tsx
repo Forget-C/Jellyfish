@@ -5,7 +5,7 @@ import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbe
 import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { useUiText } from '../../../uiText'
 import type { CanvasDocument, ShotDesignCard, ShotProduction } from '../../../services/generated'
-import { arrangedPositions, positionLabels, positionText } from './ShotPositions'
+import { arrangedPositions, type positionLabels, positionText } from './ShotPositions'
 import { useGraphRules } from './CanvasCatalogContext'
 
 type Role = ShotProduction['role']
@@ -24,7 +24,7 @@ export const productionLabels = {
   segment: '制作片段', alternative: '备选拍法', text: '文本制作',
 }
 
-const roleByPurpose: Partial<Record<keyof typeof positionLabels, Role>> = {
+export const roleByPurpose: Partial<Record<keyof typeof positionLabels, Role>> = {
   key_frame: 'image', start_frame: 'start_frame', end_frame: 'end_frame', video: 'segment', segment: 'segment',
 }
 

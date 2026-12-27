@@ -6,16 +6,19 @@ import { StudioGenerationCanvasesService as Canvases, type CanvasCompiledInput, 
 import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
 import { VIDEO_MODES } from '../models/MediaCapabilityFields'
-import { positionLabels } from './ShotPositions'
+import { CanvasModelSelect } from './CanvasModelSelect'
+import { roleByPurpose } from './ShotProductions'
+import type { GenerationCard } from './graphRules'
+import { type ApplyArrangement, externalSourceTitle, positionLabels } from './ShotPositions'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
 import { compiledVideoReferences, videoAudioCapabilities, videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
 
-type Props = Pick<CardRendererProps, 'savedRevision' | 'documentPending' | 'document' | 'defaultModelId' | 'modelOutputs'> & {
-  shot: ShotDesignCard; onChange: (positions: ShotProductionPosition[]) => void
+type Props = Pick<CardRendererProps, 'savedRevision' | 'documentPending' | 'document' | 'defaultModelId' | 'defaultImageModelId' | 'modelOutputs'> & {
+  shot: ShotDesignCard; onChange: ApplyArrangement
 }
-type Draft = { model?: string; config?: VideoModelConfig }
+type Draft = { frame?: string; model?: string; config?: VideoModelConfig }
 
-function PlanningDialog({ savedRevision, documentPending, shot, document, modelOutputs, defaultModelId, onChange, close }: Props & { close: () => void }) {
+function PlanningDialog({ savedRevision, documentPending, shot, document, modelOutputs, defaultModelId, defaultImageModelId, onChange, create, close }: Props & { create: boolean; close: () => void }) {
   const t = useUiText()
   const [models, setModels] = useState<CanvasModelOption[]>()
   const [previews, setPreviews] = useState<Record<string, CanvasCompiledInput | null>>({})
@@ -40,6 +43,15 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     void load().catch(() => { if (active) { setFailed(true); setModels([]) } })
     return () => { active = false }
   }, [])
+  const { read: readImage, details: images } = useCanvasModelDetails()
+  const frames = document.cards?.flatMap(item => item.type === 'content.image' && 'file_id' in item && item.file_id && !item.uploading
+    ? [{ value: item.id, label: externalSourceTitle(t, document, item.id) }] : []) || []
+  const [imageChoices, setImageChoices] = useState<Record<string, string>>({})
+  const imageIds = JSON.stringify(create ? positions.flatMap(({ purpose, position_id, external_sources }) => {
+    if (!purpose.endsWith('_frame') || external_sources?.length || shot.productions?.some(p => p.position_id === position_id)) return []
+    return imageChoices[position_id] || defaultImageModelId || []
+  }) : [])
+  useEffect(() => { for (const id of JSON.parse(imageIds)) void readImage(id, false) }, [imageIds, readImage])
   const available = (id?: string | null) => models?.some(option => option.id === id && !option.disabled)
   const rows = positions.map(position => {
     const id = position.position_id
@@ -64,13 +76,34 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     }
     return () => { active = false }
   }, [cards, document.id, document.project_id, savedRevision, documentPending])
-  const loading = !models || (!documentPending && rows.some(row => row.card && !(row.card.id in previews))) || rows.some(row => row.model && available(row.model) && !details.has(row.model))
+  const loading = (JSON.parse(imageIds) as string[]).some(id => !images.has(id)) || !models || (!documentPending && rows.some(row => row.card && !(row.card.id in previews))) || rows.some(row => row.model && available(row.model) && !details.has(row.model))
   const updated = [...positions]
+  const additions: { index: number; card: GenerationCard }[] = []
   const content = rows.map(({ position, id, model, card, video, draft }, index) => {
     const title = <strong>{t(positionLabels[position.purpose])} {index + 1} {position.intent}</strong>
+    if (create && (position.external_sources?.length || shot.productions?.some(p => p.position_id === id))) {
+      return <div key={id}>{title} · {t('沿用已有来源')}</div>
+    }
+    if (create && position.purpose.endsWith('_frame')) {
+      const image = imageChoices[id] || defaultImageModelId
+      const option = image && images.get(image)?.option
+      const mode = option && option.capability?.image_modes?.text_to_image
+      if (image && mode && mode.supported) additions.push({ index, card: {
+        type: 'model.image', id: '', model_id: image, config: { count: 1, resolution_profile: mode.default_resolution_profile },
+      } })
+      return <Flex vertical gap="small" key={id}>{title}
+        <CanvasModelSelect category="image" virtual={false} aria-label={t('规划图片模型')} value={image || undefined}
+          modelName={option ? option.name : undefined} placeholder={t('请选择图片模型')}
+          onChange={value => setImageChoices({ ...imageChoices, [id]: value || '' })} />
+        {!(mode && mode.supported) && <span>{t('请先选择支持文生图的模型')}</span>}
+      </Flex>
+    }
     if (!video) return <div key={id}>{title} · {t('保留手工安排')}</div>
     const capability = available(model) ? details.get(model)?.option?.capability ?? undefined : undefined
-    const uses = card ? videoReferenceUses(card, modelOutputs?.[card.id] || [], true) : []
+    const frame = frames.find(item => item.value === draft?.frame)
+    const bindings = frame ? [{ id: 'first', input_port: 'first_frame',
+      source: { canvas_id: document.id, card_id: frame.value, port_id: 'image', position: 0 } }] : []
+    const uses = card ? videoReferenceUses(card, modelOutputs?.[card.id] || [], true) : bindings
     const preview = card && !documentPending ? previews[card.id] : undefined
     const verified = preview && preview.revision === savedRevision && model === card?.model_id ? preview : undefined
     const compiled = card && verified ? compiledVideoReferences(card, verified) : undefined
@@ -102,8 +135,18 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
       model_id: model, mode, capability, config: { ...config, resolution },
     } }
     if (draft?.model === '') updated[index] = { ...position, video_plan: undefined }
+    const plan = updated[index].video_plan
+    if (create && !issue && plan) additions.push({ index, card: {
+      type: 'model.video', id: '', model_id: plan.model_id, config: plan.config, input_bindings: bindings,
+    } })
+    const previous = positions.slice(0, index).reverse().find(p => p.purpose === 'segment')
     return <Flex vertical gap="small" key={id}>
       {title}
+      {create && !model && <span>{t('请先选择视频模型')}</span>}
+      {create && !!frames.length && <Select virtual={false} allowClear aria-label={t('采用首帧')} placeholder={t('采用首帧（可选）')}
+        options={frames} value={frame?.value} onChange={frame => change({ frame })} />}
+      {create && !frame && position.purpose === 'segment' && position.start?.trim() && previous?.handoff?.trim() === position.start.trim() &&
+        <span>{t('等待前段素材，尚未采用首帧')} · {position.start}</span>}
       {position.handoff && <span>{t('交接')} · {position.handoff}</span>}
       <Select virtual={false} aria-label={t('规划视频模型')} value={model} loading={!models}
         options={[{ value: '', label: t('手工安排') }, ...models?.map(option => ({ label: option.name, value: option.id, disabled: option.disabled })) || []]}
@@ -126,12 +169,35 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
       {model && !loading && <span role="status">{issue ? t(issue) + ' · ' + t('换模、调整参数或暂留原安排') : t('单段可拍')}</span>}
     </Flex>
   })
-  return <WorkbenchModal open title={t('只规划')} onCancel={close} width={560} footer={<WorkbenchDialogActions secondary={null}>
+  const apply = () => {
+    if (!create) onChange(updated)
+    else {
+      // 按位置插到后续已有关联之前，保留原有尝试和其他拍法的相对顺序。
+      const productions = [...(shot.productions || [])]
+      const cards = additions.map(({ index, card }) => {
+        const id = crypto.randomUUID()
+        const position = updated[index]
+        const before = productions.findIndex(item => updated.findIndex(p => p.position_id === item.position_id) > index)
+        productions.splice(before < 0 ? productions.length : before, 0, {
+          model_card_id: id, position_id: position.position_id, role: roleByPurpose[position.purpose]!,
+        })
+        return { ...card, id }
+      })
+      onChange(updated, { cards, productions })
+    }
+    close()
+  }
+  const missing = positions.some(p => roleByPurpose[p.purpose] && !p.external_sources?.length &&
+    !shot.productions?.some(item => item.position_id === p.position_id))
+  return <WorkbenchModal open title={t(create ? '规划并创建' : '只规划')} onCancel={close} width={560} footer={<WorkbenchDialogActions secondary={null}>
     <WorkbenchButton onClick={close}>{t('取消')}</WorkbenchButton>
-    <WorkbenchButton variant="primary" disabled={loading} onClick={() => { onChange(updated); close() }}>{t('保留安排')}</WorkbenchButton>
+    <WorkbenchButton variant="primary" disabled={loading || create && !additions.length} onClick={apply}>
+      {create ? t('确认创建') + ' ' + additions.length + ' ' + t('张') : t('保留安排')}
+    </WorkbenchButton>
   </WorkbenchDialogActions>}>
     <Flex vertical gap="middle">
-      {t('仅核对能力，不调用智能规划、不建卡、不制作。')}
+      {create ? t('只创建已核实模型的缺项，不调用智能规划、不编写、不制作。') : t('仅核对能力，不调用智能规划、不建卡、不制作。')}
+      {create && !missing && <span>{t('无需新增生成卡')}</span>}
       <small>{t('费用未知')} · {t('提示词限制未知')}</small>
       {failed && t('模型读取失败，可保留手工安排')}
       {content}
@@ -141,9 +207,12 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
 
 export function ShotPlanning(props: Props) {
   const t = useUiText()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState<'create' | 'plan'>()
   return <>
-    <WorkbenchButton variant="quiet" onClick={() => setOpen(true)}>{t('只规划')}</WorkbenchButton>
-    {open && <PlanningDialog {...props} close={() => setOpen(false)} />}
+    <Flex wrap gap="small">
+      <WorkbenchButton variant="primary" onClick={() => setOpen('create')}>{t('规划并创建')}</WorkbenchButton>
+      <WorkbenchButton variant="quiet" onClick={() => setOpen('plan')}>{t('只规划')}</WorkbenchButton>
+    </Flex>
+    {open && <PlanningDialog {...props} create={open === 'create'} close={() => setOpen(undefined)} />}
   </>
 }
