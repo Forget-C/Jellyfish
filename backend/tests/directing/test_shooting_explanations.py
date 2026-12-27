@@ -51,7 +51,8 @@ async def test_whole_chapter_check_keeps_original_report(tmp_path, monkeypatch):
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, *, max_tokens):
+            assert max_tokens > 0
             assert '整章拍摄检查' in messages[0].content
             assert '甲在车旁。乙从另一侧下车。' in messages[1].content
             return SimpleNamespace(content=json.dumps({'issues': [
@@ -86,6 +87,15 @@ async def test_whole_chapter_check_keeps_original_report(tmp_path, monkeypatch):
         assert question['excerpt'] == '乙从另一侧下车'
         assert question['proposed_change'] is None
         assert (await client.get(BASE)).json()['data']['sequences'] == []
+
+        save = BASE + '/shooting-explanations'
+        body = dict(source_version=chapter['source_version'], request_id='edit', expected_version=0,
+                    preparation=dict(notes=[dict(id='car', text='甲站在车尾')]))
+        assert (await client.put(save, json=body)).status_code == 200
+        old = dict(body, request_id='old', preparation=dict(notes=[], check_task_id=result['task_id']))
+        assert (await client.put(save, json=old)).status_code == 409
+        saved = (await client.get(save, params={'source_version': body['source_version']})).json()['data']
+        assert saved['preparation']['notes'][0]['text'] == '甲站在车尾'
 
 
 @pytest.mark.asyncio
