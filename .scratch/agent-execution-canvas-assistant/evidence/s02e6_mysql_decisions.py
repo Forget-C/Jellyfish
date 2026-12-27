@@ -115,7 +115,11 @@ def review(client, other, db, cases, receipts, automatic_first):
     context = dict(revision=revision, draft=draft, scope='selection', card_ids=['target'])
     edit = dict(card_id='target', target=dict(kind='video_prompt_segment', segment_id='first'), text='缓慢推近')
     group = dict(title='字段', changes=[dict(kind='edit_field', change=edit)])
-    cases.extend([_tool('read_canvas'), _tool('preview_canvas_changes', groups=[group]), ('准备了修改建议', 'stop')])
+    groups = [group]
+    if automatic_first is None:
+        groups.append(dict(title='备注', changes=[dict(kind='add_card', reference='note',
+                      card=dict(kind='add_text_card', text='远景留白'))]))
+    cases.extend([_tool('read_canvas'), _tool('preview_canvas_changes', groups=groups), ('准备了修改建议', 'stop')])
     command = dict(request_id='explicit', text='把这张卡的推近放慢', context=context)
     client.post(url + '/turns', json=command).raise_for_status()
     _wait(lambda: _history(client, url)['turns'])
@@ -125,6 +129,40 @@ def review(client, other, db, cases, receipts, automatic_first):
     endpoint = url + '/proposals/explicit'
     auto = dict(action='approve', approval_mode='automatic', expected_revision=revision)
     reject = dict(action='reject', approval_mode='manual', expected_revision=revision)
+    if automatic_first is None:
+        # 自动先取得入口画布锁，释放后人工拿画布锁并等审批对象锁，自动最终核权再等画布。
+        target = isolated_mysql_url(os.environ[TARGET_ENV])
+        cases.append(('{"decision":"approve","reason":"旧证据"}', 'stop'))
+        with pymysql.connect(**target.translate_connect_args(username='user')) as gate, gate.cursor() as lock, \
+                ThreadPoolExecutor(2) as pool, db.cursor() as cursor:
+            lock.execute('SELECT id FROM approval_subjects WHERE scope_id=%s FOR UPDATE', canvas['id'])
+            assert lock.fetchone()
+            cursor.execute('SELECT id FROM generation_canvases WHERE id=%s FOR UPDATE', canvas['id'])
+            try:
+                automatic = pool.submit(client.post, endpoint, json=dict(auto, group_ids=['1']), timeout=30)
+                _blocked(cursor, 1)
+                manual = pool.submit(other.post, endpoint, json=dict(reject, group_ids=['2']), timeout=30)
+                _blocked(cursor, 2)
+                db.rollback()
+                _blocked(lock, 1)
+                _wait(lambda: lock.execute("""SELECT 1 FROM performance_schema.data_lock_waits a
+                    JOIN performance_schema.data_lock_waits b ON a.requesting_thread_id=b.blocking_thread_id
+                    WHERE a.blocking_thread_id=PS_CURRENT_THREAD_ID()"""))
+                assert len(receipts) == 3
+            finally:
+                db.rollback()
+                gate.rollback()
+            manual.result().raise_for_status()
+            result = automatic.result()
+        current, = _history(other, url)['turns']
+        states = [g['state'] for g in current['proposal']['groups']]
+        print('另一组人工拒绝', result.status_code, states, len(receipts), flush=True)
+        assert states == ['pending', 'rejected']
+        assert result.raise_for_status().json()['data']['automatic_review']['status'] == 'unavailable'
+        assert client.get(path).json()['data']['revision'] == revision
+        assert len(receipts) == 3
+        cases.clear()
+        return
     release = Event()
     entered = Event()
 
@@ -187,6 +225,7 @@ def test_canvas_decisions():
                 member = Path(root) / 'member'
                 member.write_text('alice')
                 with httpx.Client(base_url=client.base_url, trust_env=False) as other:
+                    review(client, other, db, cases, receipts, None)
                     for budget in (False, True):
                         for reverse in (False, True):
                             receipts.clear()

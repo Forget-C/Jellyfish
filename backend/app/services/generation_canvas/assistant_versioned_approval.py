@@ -250,15 +250,16 @@ async def _automatic_decisions(db, sessions, project_id, turn, request, groups):
 
     async def validate(current_db, evidence, *, lock=False):
         """每次实际外发前复查本组是否仍待决定，且没有新决定改变审看依据。"""
+        # 人工拒绝其他组不会改变画布修订。发送前先等画布与轮次锁，再读分组状态和决定。
+        basis = await policy.load_basis(current_db, request, evidence.group_id, lock=lock)
+        if not basis or basis.evidence != evidence.evidence:
+            raise HTTPException(409, '审批依据已变化')
         approvals = ApprovalService(current_db)
         current = await approvals.read(access, request.id)
         if (not current.active or current.version != evidence.version
                 or current.group_states.get(evidence.group_id) != 'pending'
                 or await approvals.list_decisions(access, request.id) != evidence.previous_decisions):
             raise HTTPException(409, '审批状态已变化')
-        basis = await policy.load_basis(current_db, current, evidence.group_id, lock=lock)
-        if not basis or basis.evidence != evidence.evidence:
-            raise HTTPException(409, '审批依据已变化')
         return basis.authority_revision
 
     reviewer = canvas_approval_reviewer(sessions, model_id, guard, validate)

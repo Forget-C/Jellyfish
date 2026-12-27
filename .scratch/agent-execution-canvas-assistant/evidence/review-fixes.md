@@ -40,3 +40,13 @@ uv run --frozen --no-sync pylint app
 ```
 
 最终针对性回归覆盖实收、权限、压缩、接管、编辑、文本入口和最后额度争用，101 过、6 跳过。跳过的 6 项用独立正式迁移 MySQL 补跑，6 项均通过。Pylint 10.00/10。复用前述单项结果，不将多轮交叉回归相加。未调用真实模型，未以本次局部测试代替完整集成回归或跨分支验收。
+
+## 二次复核 · 等待画布锁期间另一组已被拒绝
+
+在 9554b672b 复核规格 304、329。此前复核只验证了模型回包后签发时的竞争。新增[发送前交错](s02e6_mysql_decisions.py)，在两个 API 客户端分别请求自动批准第 1 组和人工拒绝第 2 组。独立连接只控制行锁，不写入提案或决定。
+
+1. 分别持有画布行与审批对象行。让自动请求先等画布，人工请求随后等画布，再释放画布行。自动请求完成入口检查后释放画布，人工请求取得画布锁，等待审批对象锁。
+2. 从 MySQL 的 data_lock_waits 确认人工事务在等审批对象、自动事务又在等人工事务。此时模型实收 3 笔。释放审批对象后人工拒绝第 2 组，画布修订未变。
+3. 首败时预占前已经读取旧决定。第 1 组的差异和授权修订都未变，复核外发后才在签发时返回 409，实收 4 笔。现在先取得画布、会话和轮次锁，再按项目 MySQL READ COMMITTED 读取最新分组状态及全部决定，发现历史变化即停止。自动接口返回 200，复核状态 unavailable，保持人工可处理。第 1 组 pending，第 2 组 rejected，画布修订未变，实收仍为 3 笔。
+
+沿用上方隔离 MySQL 入口，两次独立空库复验均通过，第二次增加 unavailable 断言。另运行 `python -m pytest -q tests/test_agent_tool_access.py tests/test_canvas_assistant_edit_api.py tests/test_automatic_approval.py -k 'independent_review or automatic_review or automatic_approval'`，33 过。应用 Pylint 通过。未重跑并行集成树的全量测试。
