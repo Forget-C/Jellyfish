@@ -13,6 +13,9 @@ from app.models.studio import Chapter, Project
 from app.models.task import Task
 from app.services.studio.asset_task_access import ASSET_IMAGE_TARGETS, ASSET_TASK_TARGETS, verified_task_project
 from app.services.task_sources import resolve_task_sources
+from app.services.studio.project_access import allows_project
+
+PORTRAIT_SLOTS = {"actor_image_slot", "character_image_slot"}
 
 
 class TaskRead(Enum):
@@ -40,7 +43,7 @@ _SOURCE_REQUIRED = (_SHARED - ASSET_IMAGE_TARGETS) | {
 }
 
 
-async def task_reads(db: TenantAsyncSession, rows) -> dict[str, TaskRead]:
+async def task_reads(db: TenantAsyncSession, rows, *, portrait_history=False) -> dict[str, TaskRead]:
     """重复的项目定位合并，权限仍逐一按任务判断。"""
     access = db.access
     if access.policy is None:
@@ -60,11 +63,17 @@ async def task_reads(db: TenantAsyncSession, rows) -> dict[str, TaskRead]:
         owner = row.initiator_user_id == principal.user.user_id
         project = row.project_id
         legacy_admin = row.is_legacy and principal.membership.is_tenant_admin
-        if row.target_removed:
+        # 仅历史列表、结果和原回执可查已移除的项目档案照。秒级时间重叠无法排除
+        # 同号项目重建，不能据此恢复授权。事件、采用和执行仍要求原目标有效。
+        retired = (portrait_history and row.target_removed and owner and not row.is_legacy
+                   and row.target_type in PORTRAIT_SLOTS and row.target_parent_id and row.target_id
+                   and project and project in existing and existing[project] < row.created_at
+                   and await allows_project(db, project, "read"))
+        if row.target_removed and not retired:
             if legacy_admin:
                 allowed[row.id] = TaskRead.LEGACY
             continue
-        if row.target_type in ASSET_TASK_TARGETS:
+        if not retired and row.target_type in ASSET_TASK_TARGETS:
             try:
                 project = await verified_task_project(db, row.id, project, "read")
             except HTTPException as exc:
