@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import HTTPException
 from langchain_core.messages import HumanMessage, SystemMessage
 from openai import APIError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_execution import ModelExecutionBasis
@@ -35,12 +35,22 @@ class StoryboardFeedback(BaseModel):
     retry: Literal['regenerate'] | None = None
 
 
+async def verify_feedback_model(db, model_basis):
+    """模型在外发后可能发生变化，生效事务内再锁定原路由与能力。"""
+    try:
+        basis = ModelExecutionBasis.model_validate(model_basis)
+        return await resolve_task_model_execution(db, basis, ModelCategoryKey.text, for_dispatch=True)
+    except ValueError as error:
+        raise HTTPException(409, '原模型接入已变化，请重新核对') from error
+
+
 async def interpret_storyboard_feedback(db, model_basis, evidence, text, authorize, submitted, *, output):
     """Use only authoritative card evidence to distinguish a question from an edit."""
+    pending = None
     default = StoryboardFeedback(intent='clarify', reply='请说明你想了解哪些细节，或希望这张卡内的方案怎么修改。')
     try:
         basis = ModelExecutionBasis.model_validate(model_basis)
-        config = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
+        config = await verify_feedback_model(db, model_basis)
         params = runtime_text_parameters(basis.model_params, config)
         params.update(model=basis.model_name, api_key=config.api_key, base_url=config.base_url,
                       max_retries=0, timeout=20, streaming=False)
@@ -53,12 +63,20 @@ async def interpret_storyboard_feedback(db, model_basis, evidence, text, authori
         await db.rollback()
 
         async def authorize_request(body):
+            nonlocal pending
             task = await authorize()
-            current = await resolve_task_model_execution(db, basis, ModelCategoryKey.text, for_dispatch=True)
+            current = await verify_feedback_model(db, model_basis)
             if current != config or body.get("model") != basis.model_name:
                 raise HTTPException(409, "原模型接入已变化")
             reserve = reserve_failure_feedback if output is None else reserve_pending_feedback
-            return await reserve(db, task, submitted, evidence, basis, profile, body)
+            pending = await reserve(db, task, submitted, evidence, basis, profile, body)
+
+            async def receive(response):
+                nonlocal pending
+                settle, pending = pending, None
+                await settle(response)
+
+            return receive
 
         model = build_langchain_chat(provider_key=config.provider_key, authorize=authorize_request, **params)
         prompt = (
@@ -93,4 +111,17 @@ async def interpret_storyboard_feedback(db, model_basis, evidence, text, authori
         unknown = isinstance(error, TimeoutError) or (
             isinstance(error, ProviderDataError) and str(error) in ('unknown', 'sent', 'partial'))
         reason = '解释请求的外发或返回状态未确认' if unknown else '未能核实解释结果'
+        if isinstance(error, TimeoutError):
+            # 外层时限可能先于 HTTP 客户端到期，尚无回执时保留未知占用。
+            if pending:
+                try:
+                    await pending('unknown')
+                except ProviderDataError as outcome:
+                    if str(outcome) != 'unknown':
+                        raise
+            reason = '解释请求超时，外发或返回状态未确认'
+        elif isinstance(error, ProviderDataError) and str(error) in ('refusal', 'content_filter'):
+            reason = '模型拒绝了本次解释请求'
+        elif isinstance(error, ValidationError):
+            reason = '未能核实解释结果，返回内容无法按约定解析'
         return StoryboardFeedback(intent='clarify', reply=f'{reason}。未修改草案，未发起重试。')
