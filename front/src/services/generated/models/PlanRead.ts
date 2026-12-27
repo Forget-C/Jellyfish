@@ -10,10 +10,12 @@ import type { PlanShot } from './PlanShot';
 import type { ProductionObject } from './ProductionObject';
 import type { ReviewedProposal } from './ReviewedProposal';
 import type { SharedLook } from './SharedLook';
+import type { ShotDesign } from './ShotDesign';
 export type PlanRead = {
     id: string;
     name: string;
     revision: number;
+    shot_designs?: Record<string, Array<ShotDesign>>;
     shots?: Array<PlanShot>;
     /**
      * 按正式场次保存的目标模型编号，null 仅做设计

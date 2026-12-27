@@ -57,6 +57,9 @@ try {
   await click('返回画布列表')
   await click(plan.name)
   if (design) {
+    await click('核对共同设计')
+    assert.equal(await page.getByLabel('摄影场次').inputValue(), 'mill')
+    assert.equal(await page.getByLabel('本场摄影方向').inputValue(), '固定全景')
     await click('调整本镜落实')
     await page.getByLabel('落实方式').selectOption('exception')
     await page.getByLabel('本镜说明').fill('门框遮挡')

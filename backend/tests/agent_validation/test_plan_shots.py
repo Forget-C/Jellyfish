@@ -1,9 +1,11 @@
 """空镜以已确认的正式条目为依据，手写不调用模型。"""
+import json
 from uuid import uuid4
 
 from tests.simplification_baseline import BACKEND, workload
 from .controlled import CHAPTER
 from .test_script_batches import setup_script
+from .test_shooting_night import initial_plan
 from .test_shooting_factory import TEXT, Replies, data, observe
 
 
@@ -57,23 +59,20 @@ def test_manual_factory_shot():
 def test_night_factory_design():
     assert not (BACKEND / '.env').exists()
     replies = Replies()
+    person = dict(unit=1, name='林渡', excerpt='林渡夜入工厂', reason='直接出现', attributes=dict(kind='person'))
+    replies.queue = [(json.dumps(dict(identities=[person])), 'stop')]
     with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
-        read, _ = setup_script(client, launch(), TEXT)
-        scene = dict(id='mill', location='工厂', items=[dict(id='knock', kind='action', text='夜入工厂，敲击三声')])
-        chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
-                                                       structured_script=dict(scenes=[scene]))))
+        initial = initial_plan(client, launch())
         path = CHAPTER + '/shooting-plans/' + str(uuid4())
-        base = dict(edit_token=str(uuid4()), name='夜入工厂', basis_version=chapter['basis_version'])
+        base = dict(edit_token=str(uuid4()), name=initial['name'], basis_version=initial['basis_version'])
 
         def put(revision, **action):
             return data(client.put(path, json=dict(base, revision=revision, **action)))
 
-        direction = dict(statement='暂不露脸', camera=dict(mill=dict(video_ratio='', text='低机位跟移，冷光逆光遮挡')),
-                         art=dict(mill=dict(text='铁门，黑衣袖口')),
-                         sound=dict(knock=dict(layers='三声敲击')), editing=dict(mill=dict(coverage='保留停顿')),
-                         cues=dict(knock=dict(count=3, after='', placements=[
-                             dict(ordinal=n, start=n, duration=.5, replay=False, position='铁门')
-                             for n in (1, 2, 3)])))
+        direction = initial['direction']
+        direction.update(camera=dict(mill=dict(video_ratio='', text='低机位跟移，冷光逆光遮挡')),
+                         art=dict(mill=dict(text='铁门，黑衣袖口')), performance=dict(lin='不回头，侧耳倾听'),
+                         sound=dict(knock=dict(layers='三声敲击')), editing=dict(mill=dict(coverage='保留停顿')))
         put(0, direction=direction)
         direction.update(spaces=[dict(targets=['mill'], layout='长廊', visibility='暗角遮挡')])
         put(1, direction=direction)
@@ -81,7 +80,9 @@ def test_night_factory_design():
                     technique='跟拍', duration=5)
         first = put(2, add_shot=shot)
         rows = first['shot_designs'][shot['id']]
-        assert {row['part'] for row in rows} == {'statement', 'camera', 'art', 'sound', 'editing', 'cues', 'spaces'}
+        assert {row['part'] for row in rows} == {
+            'statement', 'decisions', 'camera', 'art', 'sound', 'editing', 'cues', 'spaces', 'performance'}
+        assert all(row['target'] != 'sea' for row in rows)
         assert len([row for row in rows if row['part'] == 'cues']) == 3
         other = dict(shot, id=str(uuid4()), technique='固定')
         put(3, add_shot=other)
@@ -110,4 +111,19 @@ def test_night_factory_design():
                         dict(other_id=other['id']), dict(note=' '), dict(status='elsewhere', other_id=shot['id'])]:
             response = client.put(path, json=dict(base, revision=10, apply_design=dict(local, **invalid)))
             assert response.status_code == 422, response.text
+        added = put(10, add_object=dict(id=str(uuid4()), name='铁锤', scene_id='mill', mode='present'))
+        objects = {row['name']: row['id'] for row in added['production_objects']}
+        put(11, object_design=dict(object_id=objects['林渡'], scene_id='mill', purposes=['costume'],
+                                  members=[], relations=[], variation='黑衣袖口卷起'))
+        props = put(12, object_design=dict(object_id=objects['铁锤'], scene_id='mill', purposes=['prop'],
+                                          members=[], relations=[], variation='握柄朝下'))
+        assert {row['content']['variation'] for row in props['shot_designs'][shot['id']]
+                if row['part'] == 'objects'} == {'黑衣袖口卷起', '握柄朝下'}
+        assert props == data(client.get(path))
+        put(13, apply_design=dict(local, status='production', note='遮挡留待制作'))
+        assert current(camera)['status'] == 'production'
+        put(14, apply_design=dict(local, status='conflict', note='方向冲突回摄影核对'))
+        assert current(camera)['status'] == 'conflict'
+        put(15, apply_design=dict(shot_id=other['id'], source=cue, status='production', note='敲击交给后期'))
+        assert current(cue)['changed']
         assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']

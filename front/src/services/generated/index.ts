@@ -238,6 +238,7 @@ export type { ApiResponse_UUID_ } from './models/ApiResponse_UUID_';
 export type { ApiResponse_VideoGenerationOptionsRead_ } from './models/ApiResponse_VideoGenerationOptionsRead_';
 export type { AppearanceAssistanceRequest } from './models/AppearanceAssistanceRequest';
 export type { AppearanceCandidateRequest } from './models/AppearanceCandidateRequest';
+export type { ApplyDesign } from './models/ApplyDesign';
 export type { ArrangeCanvasCards } from './models/ArrangeCanvasCards';
 export type { ArtDecision } from './models/ArtDecision';
 export type { ArtifactAnswer } from './models/ArtifactAnswer';
@@ -905,6 +906,7 @@ export type { ShootingPreparation_Input } from './models/ShootingPreparation_Inp
 export type { ShootingPreparation_Output } from './models/ShootingPreparation_Output';
 export type { ShootingScope } from './models/ShootingScope';
 export type { ShootingSpace } from './models/ShootingSpace';
+export type { ShotDesign } from './models/ShotDesign';
 export type { ShotDesignCard } from './models/ShotDesignCard';
 export type { ShotDesignFields } from './models/ShotDesignFields';
 export type { ShotProduction } from './models/ShotProduction';

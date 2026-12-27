@@ -1,3 +1,4 @@
+import { useDesignFocus } from './designFocus'
 import { Button, Checkbox, Input, Space } from 'antd'
 import { useState } from 'react'
 import type { PlanDirection, PlanRead, ShootingSpace } from '../../../../services/generated'
@@ -45,7 +46,11 @@ export function ShootingSpaces({ plan, order, busy, adopt, reportRisk }: {
     else spaces[index] = row
     if (await adopt({ ...direction, spaces })) close()
   }
-  return <section aria-label={t('共享拍摄空间')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
+  const focus = useDesignFocus('spaces', id => {
+    const i = rows.findIndex(row => row.targets.includes(id))
+    if (i >= 0 && !draft) start(i)
+  }, busy, '')
+  return <section ref={focus} tabIndex={-1} aria-label={t('共享拍摄空间')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>
       <strong>{t('共享拍摄空间')}</strong>
       {!draft && !!available.length && <Button disabled={busy} onClick={() => start(-1)}>{t('整理拍摄空间')}</Button>}
