@@ -116,7 +116,7 @@ def check_card(client, get, tasks, command, launch, receipts, db, failed, gate):
     print('card', task, answer, before, observed-started, elapsed, rss(worker.pid), rss(launch.api_pid))
 
 
-def card_provider(receipts, failed, *, gate, follow_up=False, continuation=None):
+def card_provider(receipts, failed, *, gate, follow_up=False, continuation=None, second_shot=None):
     """失败组拒绝分镜请求。待答组提供矛盾草案、复查诊断、补读和提问。"""
     def chunk(content):
         return [(dict(role='assistant', content=json.dumps(content, ensure_ascii=False)), 'stop')], 'chunks'
@@ -127,6 +127,9 @@ def card_provider(receipts, failed, *, gate, follow_up=False, continuation=None)
 
     draft = dict(shots=[dict(id='conversation', excerpt=SOURCE,
                              narrative_role=dict(state='proposal', text='两人同时坐下和站立。'))])
+    if second_shot:
+        draft['shots'][0]['excerpt'] = SOURCE.removesuffix(second_shot)
+        draft['shots'].append(dict(id='reaction', excerpt=second_shot))
     report = dict(issues=[dict(kind='conflict', shot_ids=['conversation'], requirements='交谈站位矛盾',
                                suggestion='确认两人站位', repair_targets=[dict(shot_id='conversation', field_id='narrative_role')])])
     answers = [('', 400)] if failed else [

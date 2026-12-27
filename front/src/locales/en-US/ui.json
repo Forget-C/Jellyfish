@@ -8389,7 +8389,7 @@
   "使用建议": "Use suggestion",
   "提取基础外貌失败": "Feature extraction failed",
   "优化提示词失败": "Prompt refinement failed",
-  "原输入已变化，使用建议会替换当前外貌要求。": "Your input changed. Using this suggestion will replace the current requirements.",
+  "原输入已变化，建议仅供查看。": "Your input changed. This suggestion is for review only.",
   "文字建议暂时无法读取，请在任务历史核实后再操作。": "Suggestion unavailable. Check task history before trying again.",
   "外貌模板": "Portrait template",
   "本次建议": "Suggestion for this generation",

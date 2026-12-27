@@ -994,6 +994,10 @@ class TaskService:
             proposal, capability = option['proposal'], option['capability']
             question = {**question, 'suggestion': labels[command.alternative]}
             label = '同意备选方案'
+        if command.action == 'agree' and (proposal or {}).get('kind') == 'change_model':
+            from app.services.directing.storyboard_replan import matches_model_choice
+            if not await matches_model_choice(self.db, proposal['model_id'], capability, question):
+                raise HTTPException(409, '所选视频模型或能力已变化，请重新核对')
         text = f"「{question['question']}」：{label}。"
         if command.action != 'opinion':
             text += question['suggestion']
