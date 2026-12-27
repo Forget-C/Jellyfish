@@ -1,4 +1,5 @@
 // 52 从未保存角色的归档候选连续制作工装、补图、换角重制及局改。
+import { editLook, selectImage } from './lookConfirmations.mjs'
 import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -314,7 +315,10 @@ try {
   await button('默认演员 · 江涛').click()
   await page.getByRole('radio', { name: '张晨', exact: true }).check()
   await page.getByText('从「江涛」换为「张晨」。保留演员档案、角色设定、长期参考和已有定妆照。', { exact: true }).waitFor()
+  const previous = page.waitForRequest(r => r.url().endsWith('/default-actor') && r.method() === 'PUT')
   await button('保存选角').click()
+  const previousChoice = (await previous).postDataJSON()
+  assert.ok(previousChoice.request_id)
   await button('默认演员 · 张晨').waitFor()
   assert.deepEqual(await send(looks), [savedLook])
   assert.equal((await send(role)).references[0].file_id, unused.file_id)
@@ -485,8 +489,79 @@ try {
     assert.ok(await submitButton.isEnabled())
     recordEvidence({ name, images, decision: other ? actor.id : null })
   }
+  // 同一候选原套先已收到侧面。第二次补图等另一窗口改完以后才返回。
+  await enter(work.name)
+  const peer = await device({ viewport: { width: 1440, height: 900 } })
+  const { send: change } = storyboardRequests(peer, controls)
+  const target = looks + '/' + work.id
+  const lateRef = { source_kind: 'actor', source_id: actor.id, source_image_id: main.id,
+    role: 'identity', file_id: main.file_id, view_angle: 'FRONT' }
+  await send(controls, { media_hold: true })
+  const { task_id } = await send(target + '/tasks', {
+    request_id: crypto.randomUUID(), view_angle: 'LEFT', actual_actor_id: actor.id,
+    model_id: 'story-image-model', references: [lateRef], additional_instruction: '加长袖口',
+  })
+  const waitFor = async read => {
+    for (let i = 0; i < 120; i++) {
+      const value = await read()
+      if (value) return value
+      await page.waitForTimeout(250)
+    }
+    assert.fail('未收到补图回执 ' + task_id)
+  }
+  const { body } = await waitFor(async () => (await send(controls)).media_calls[8])
+  assert.ok(body.prompt.includes('加长袖口'))
+  assert.equal(body.images.length, 1)
+  assert.deepEqual(Buffer.from(body.images[0].image_url.split(',')[1], 'base64'), await download(main.file_id))
+  const casting = role + '/default-actor'
+  const description = '巡夜人，仍保留原工装'
+  await change(role, { description, expected_settings: { description: (await change(role)).description } }, 'PATCH')
+  await change(casting, { actor_id: null, expected_actor_id: replacement.id }, 'PUT')
+  await change(looks + '/preferred', { look_id: updated.id, expected_look_id: null }, 'PUT')
+  await editLook(change, target, { description: '金色纽扣' })
+  await selectImage(change, target, source.id, 'primary')
+  const stale = await page.request.put(casting, { data: { actor_id: actor.id, expected_actor_id: replacement.id } })
+  assert.equal(stale.status(), 409)
+  await send(casting, previousChoice, 'PUT')
+  assert.equal((await change(role)).default_actor_id, null)
+  const choice = page.locator('button[aria-pressed]').getByText(remake, { exact: true })
+  await choice.click()
+  await send(controls, { media_hold: false })
+  const task = tasks + '/' + task_id
+  await waitFor(async () => (await send(task + '/status')).status === 'succeeded')
+  const { outputs, look_basis } = await send(task + '/result')
+  assert.equal(outputs.length, 1)
+  assert.equal(outputs[0].delivery_status, 'published')
+  assert.equal(look_basis.execution_prompt, body.prompt)
+  assert.equal(look_basis.model_name, body.model)
+  assert.equal(body.n, 1)
+  assert.equal(look_basis.count, body.n)
+  assert.deepEqual(look_basis.references, [lateRef])
+  assert.equal(look_basis.actual_actor.id, actor.id)
+  assert.equal(look_basis.look_id, work.id)
+  await page.locator('button[aria-pressed=true]').getByText(remake, { exact: true }).waitFor()
+  const file = outputs[0].file_id
+  assert.equal((await download(file)).readUInt32BE(16), 89)
+  await change(target + '/tasks/' + task_id + '/delivery?file_id=' + file, {})
+  const final = await send(looks + '?include_pending=true')
+  const old = final.find(row => row.id === work.id)
+  const current = final.find(row => row.id === updated.id)
+  assert.ok(current.preferred)
+  assert.deepEqual(current.images, updated.images)
+  assert.equal(old.description, '金色纽扣')
+  assert.deepEqual(old.images.filter(row => row.is_primary).map(row => row.id), [source.id])
+  assert.equal(old.images.length, work.images.length + 1)
+  assert.deepEqual(old.images.filter(row => row.is_view_default).map(row => row.id).sort(),
+    work.images.filter(row => row.is_view_default).map(row => row.id).sort())
+  assert.deepEqual(old.images.map(row => row.file_id).sort(), [...work.images.map(row => row.file_id), file].sort())
+  const late = old.images.find(row => row.file_id === file)
+  assert.equal(late.actual_actor.id, actor.id)
+  assert.equal(old.tasks.find(row => row.task_id === task_id).archived_file_id, file)
+  assert.equal((await send(role)).default_actor_id, null)
+  assert.equal((await send(role)).description, description)
+  recordEvidence({ task_id, file, old: old.id, preferred: current.id, stale: stale.status(), body: body.prompt })
   const runtime = await send(controls)
-  assert.equal(runtime.media_calls.length, 8)
+  assert.equal(runtime.media_calls.length, 9)
   assert.deepEqual(runtime.calls, [])
   recordEvidence({ media: runtime.media_calls.length, calls: runtime.calls })
 } finally {
