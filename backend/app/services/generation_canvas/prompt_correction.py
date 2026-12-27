@@ -6,6 +6,8 @@ from fastapi import HTTPException
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field, ValidationError
 
+from app.services.generation_canvas.assistant_stream import invoke_with_reply
+
 
 GUIDANCE = """仅返回 JSON {"findings":[{"card_id":"当前所选卡","segment_id":"已有片段 ID",
 "layer":"正文或引用或镜头或规划或可选建议或等待素材","evidence":"问题位置、依据和影响"}]}。
@@ -75,7 +77,7 @@ async def corrections(raw, context, limit, agent, budget, checkpoint):
             return recorded
         message = HumanMessage(content=label + '：' + instruction + '\n' + json.dumps(payload, ensure_ascii=False))
         async with budget.timeout():
-            result = await agent.ainvoke({'messages': [message]})
+            result = await invoke_with_reply(agent, {'messages': [message]}, None, None)
         return await checkpoint.correction_receipt(key, result['messages'][-1].text.strip())
 
     used = set()
