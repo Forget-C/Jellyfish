@@ -156,7 +156,7 @@ function OwnedCanvasWorkspace({
   const assistantLayout = useRef<AssistantLayoutEditor>()
   const assistantGroupingBefore = useRef<{ sourceId: string, document: CanvasDocument }>()
   const [assistantMarks, setAssistantMarks] = useState<{ scope: string, value?: AssistantHighlight }>()
-  const [cardLocation, setCardLocation] = useState<{ scope: string, cardId: string, serial: number }>()
+  const [cardLocation, setCardLocation] = useState<{ scope: string, cardId: string, serial: number, reveal?: boolean }>()
   const askRepair = useRef<AskCheckRepair>(null)
   const writePrompt = useRef<WritePrompt>(null)
   const basisAnalysis = useRef<(cardId: string, sourceId: string) => void>(null)
@@ -318,7 +318,7 @@ function OwnedCanvasWorkspace({
           outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} projectId={projectId}
           chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
           onInspect={cardId => setInspectTarget({ cardId, serial: Date.now() })}
-          onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })} />}
+          onLocate={(cardId, reveal) => setCardLocation({ scope, cardId, serial: Date.now(), reveal })} />}
         <CanvasAppearancePicker compact />
         <TaskCenter workbench />
         <CanvasToolbarMenu label={uiText("更多操作")} icon={<MoreOutlined />} compact={!!renderCanvasManagement}>

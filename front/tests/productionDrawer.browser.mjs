@@ -20,6 +20,8 @@ try {
   await send(path, { request_id: crypto.randomUUID(), expected_revision: 0,
     document: { ...document, cards: [...document.cards, shot, { id: 'sun', type: 'model.image' }],
       display_titles: { 'card:sun': '日光' } } }, 'PUT')
+  await page.goto(origin + '/canvases', { waitUntil: 'commit' })
+  await page.getByRole('button', { name: /新建画布/ }).waitFor()
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
   await page.locator('article[data-card-id="door"]').waitFor()
   const writes = []
@@ -40,6 +42,45 @@ try {
   await page.getByRole('dialog', { name: '生成控制' }).getByText('日光', { exact: true }).waitFor()
   await button('定位原卡').click()
   await page.locator('.generation-card-editor:visible').waitFor()
+  assert.deepEqual(writes, [])
+  await page.goto('about:blank')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { revision, document: saved } = await send(path)
+  const form = new FormData()
+  form.append('project_id', project)
+  form.append('file', new Blob([await page.screenshot()], { type: 'image/png' }), 'day.png')
+  form.append('usage_kind', 'generation_upload')
+  const upload = await fetch(api + '/api/v1/studio/files/upload', { method: 'POST', body: form })
+  assert.ok(upload.ok, await upload.clone().text())
+  saved.cards.push({ id: 'other', type: 'content.image', file_id: (await upload.json()).data.id }, { id: 'night', type: 'model.video',
+    input_bindings: [{ id: 'frame', input_port: 'first_frame',
+      source: { canvas_id: id, card_id: 'sun', port_id: 'image', position: 1 } }] })
+  saved.display_titles['card:other'] = '日光'
+  saved.groups = [{ id: 'group', name: '折叠编组', card_ids: ['sun'], collapsed: true }]
+  saved.input_order = { night: { first_frame: ['other-edge', 'sun-edge'] } }
+  saved.edges = ['other', 'sun'].map(source_card => ({ id: source_card + '-edge', source_card,
+    source_port: 'image', target_card: 'night', target_port: 'first_frame' }))
+  await send(path, { request_id: crypto.randomUUID(), expected_revision: revision, document: saved }, 'PUT')
+  await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  await button('生成控制').click()
+  await drawer.getByText('开门', { exact: true }).click()
+  await drawer.getByText('等待素材', { exact: true }).waitFor({ timeout: 4000 })
+  await page.locator('article[data-card-id="sun"]').waitFor({ state: 'hidden' })
+  await button('定位前置').click()
+  await page.locator('article[data-card-id="sun"]').waitFor()
+  await button('生成控制').click()
+  await drawer.getByText('关键图 2', { exact: true }).waitFor()
+  assert.deepEqual(writes, [])
+  await page.goto('about:blank')
+  const before = await send(path)
+  assert.equal(before.document.groups[0].collapsed, true)
+  const frame = before.document.cards.find(card => card.id === 'night').input_bindings[0]
+  frame.source = { ...frame.source, card_id: 'other', position: 0 }
+  await send(path, { request_id: crypto.randomUUID(), expected_revision: before.revision, document: before.document }, 'PUT')
+  await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  await button('生成控制').click()
+  await drawer.locator('img').waitFor()
+  assert.equal(await drawer.getByText('等待素材').count(), 0)
   assert.deepEqual(writes, [])
   const receipts = await send(controls)
   assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])

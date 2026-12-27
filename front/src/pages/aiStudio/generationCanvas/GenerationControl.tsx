@@ -4,6 +4,7 @@ import { WorkbenchButton as Button } from '../../../components/workbench/Workben
 import type { CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, ImageModelCard, ShotDesignCard, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { buildFileDownloadUrl } from '../assets/utils'
+import { sourceKey } from './promptRules'
 import { productionLabels } from './ShotProductions'
 import { arrangedPositions, externalSourceTitle, positionText } from './ShotPositions'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
@@ -15,11 +16,12 @@ export type ProductionContext = {
   catalog?: CanvasCatalog
   nodes: Record<string, CanvasNodeRead>
   outputs?: Record<string, CanvasResolvedOutput[]>
-  onLocate: (id: string) => void
+  onLocate: (id: string, reveal?: boolean) => void
 }
 
 /** 只读当前制作关系和最近运行快照。条件预检与提交仍由原卡发起。 */
-export function GenerationControl({ canvas, catalog, nodes, outputs, onLocate, onResults, expanded, toggle, selected, scroll }: ProductionContext & {
+export function GenerationControl({ canvas, catalog, nodes, outputs, onLocate, onPrerequisite, onResults, expanded, toggle, selected, scroll }: ProductionContext & {
+  onPrerequisite: (id: string) => void
   onResults: (id: string) => void
   expanded: string[]
   toggle: (id: string) => void
@@ -60,16 +62,23 @@ export function GenerationControl({ canvas, catalog, nodes, outputs, onLocate, o
         <span>{card.model_id ? details.get(card.model_id)?.option?.name || card.model_id : t('未选择模型')}
           {seconds ? ' · ' + t('{{count}} 秒', { count: seconds }) : ''} · {t(text ? '已填写正文' : '未填写正文')}</span>
         {references.map(binding => {
-          const { card_id, port_id, position } = binding.source
-          const source = cards.find(item => item.id === card_id)
-          const output = outputs?.[card_id]?.find(item => item.source.position === position && item.source.port_id === port_id)
+          const { card_id, canvas_id } = binding.source
+          const source = cards.find(item => canvas_id === canvas.id && item.id === card_id)
+          const output = outputs?.[card_id]?.find(item => sourceKey(item.source) === sourceKey(binding.source))
+          // 候选连线不参与判断。运行快照未确认时，缺少输出仍属未知。
+          const waiting = !source || output?.available === false
+            || (source.type?.startsWith('model.') && outputs && !output)
+            || (source.type?.startsWith('content.') && 'file_id' in source && !source.file_id)
+            || (binding.source.port_id === 'image' && 'image_binding' in source && !source.image_binding)
           const fixed = source && 'image_binding' in source ? source.image_binding?.file_id
             : source?.type === 'content.image' && 'file_id' in source && source.file_id
           const image = output?.modality === 'image' ? output.file_id : fixed
           const port = definition?.inputs.find(input => input.id === binding.input_port)
-          return <Flex key={binding.id} align="center" gap="small">
+          return <Flex key={binding.id} wrap align="center" gap="small">
             {image && <img width={44} height={36} loading="lazy" src={buildFileDownloadUrl(image)} alt="" />}
             <span>{port ? t(port.label) : binding.input_port} · {binding.subject_name || canvas.display_titles?.['card:' + card_id] || (source && 'name' in source && source.name) || card_id}</span>
+            {waiting && <small>{t('等待素材')}</small>}
+            {waiting && source && <Button size="small" onClick={() => onPrerequisite(card_id)}>{t('定位前置')}</Button>}
           </Flex>
         })}
         <small>{t(canvasNodeStatusLabels[node?.status] || '尚未生成')} · {outputs ? count ? t('{{count}} 项成果', { count }) : t('尚无成果') : t('正在读取成果')}</small>
