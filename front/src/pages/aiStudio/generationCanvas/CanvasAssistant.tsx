@@ -81,7 +81,7 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   canvasId: string
   askRepair?: Ref<AskCheckRepair>
   basisAnalysis?: Ref<(cardId: string, sourceId: string) => void>
@@ -102,7 +102,8 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
   recoverApproval?: { sourceId: string; submissionId: string; retry: () => Promise<boolean> }
   onConversationReset: (generation: number, turnIds: string[]) => void
   approvalDisabled: boolean
-  applyLayout: (sourceId: string, proposal: CanvasAssistantLayout, claim: () => Promise<void>) => Promise<AssistantLayoutOutcome>
+  hasLayoutReceipt: (sourceId: string) => boolean
+  applyLayout: (sourceId: string, proposal: CanvasAssistantLayout, claim: () => Promise<boolean>) => Promise<AssistantLayoutOutcome>
   openRun: (runId: string) => void
   readDraft: () => Pick<CanvasAssistantDraftContext, 'draft' | 'revision' | 'layout_positions'>
 }) {
@@ -390,23 +391,33 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
     setSendError(undefined)
   }
 
-  const waitingLayout = turns?.find(turn => turn.layout?.state === 'executing' || !turn.stopped && turn.layout?.state === 'waiting')
-  const layoutEditor = useRef(applyLayout)
-  layoutEditor.current = applyLayout
+  const layouts = useMemo(() => turns?.filter(turn =>
+    turn.layout?.state === 'executing' || !turn.stopped && turn.layout?.state === 'waiting'), [turns])
+  const layoutEditor = useRef({ applyLayout, hasLayoutReceipt })
+  layoutEditor.current = { applyLayout, hasLayoutReceipt }
 
   useEffect(() => {
-    if (!waitingLayout?.layout || approvalDisabled) return
-    const { layout, request_id: sourceId } = waitingLayout
+    if (!layouts?.length || approvalDisabled) return
     let active = true
     let busy = false
     const execute = async () => {
       if (!active || busy) return
+      // An executing plan can only replay its local receipt. Skip unknown plans so independent work can proceed.
+      const editor = layoutEditor.current
+      const turn = layouts.find(item => item.layout?.state === 'waiting' || editor.hasLayoutReceipt(item.request_id))
+      if (!turn?.layout) return
+      const { layout, request_id: sourceId } = turn
       busy = true
       try {
-        const outcome = await layoutEditor.current(sourceId, layout, async () => {
-          await chatClient.canvasLayout({ projectId, canvasId, sourceId, xConversationGeneration: conversationGeneration, requestBody: { action: 'claim' } })
+        const outcome = layout.state === 'executing' ? 'applied' : await editor.applyLayout(sourceId, layout, async () => {
+          const { meta } = await chatClient.canvasLayout({
+            projectId, canvasId, sourceId, xConversationGeneration: conversationGeneration, requestBody: { action: 'claim' },
+          })
+          if (meta?.claimed === true) return true
+          if (active) await refresh()
+          return false
         })
-        if (!active || outcome === 'deferred') return
+        if (outcome === 'deferred') return
         const { data } = await chatClient.canvasLayout({
           projectId, canvasId, sourceId, xConversationGeneration: conversationGeneration, requestBody: { action: outcome },
         })
@@ -422,7 +433,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
     }
     const timer = window.setInterval(() => void execute(), 500)
     return () => { active = false; window.clearInterval(timer) }
-  }, [waitingLayout, approvalDisabled, canvasId, projectId, conversationGeneration, refresh])
+  }, [layouts, approvalDisabled, canvasId, projectId, conversationGeneration, refresh])
 
   useEffect(() => {
     if (!open || !localDraft) return

@@ -54,8 +54,9 @@ async def decide_layout(canvas_id: str, source_id: str, body: CanvasAssistantLay
                         project_id: str = '', db: AsyncSession = Depends(canvas_db('update'), scope='function'),
                         conversation_generation: ConversationGenerationHeader = 0):
     """Approve a local layout or record the editing browser's result."""
-    return success_response(await decide_assistant_layout(
-        db, project_id, canvas_id, source_id, body.action, conversation_generation=conversation_generation))
+    layout, claimed = await decide_assistant_layout(
+        db, project_id, canvas_id, source_id, body.action, conversation_generation=conversation_generation)
+    return success_response(layout, meta={'claimed': claimed} if body.action == 'claim' else None)
 
 
 @router.post('/canvas/{canvas_id}/generations/{source_id}/approval',

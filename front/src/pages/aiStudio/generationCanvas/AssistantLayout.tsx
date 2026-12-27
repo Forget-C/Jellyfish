@@ -30,7 +30,8 @@ export function AssistantLayout({ layout, disabled, decide }: {
       <WorkbenchButton variant="quiet" disabled={busy} onClick={() => void submit('reject')}>{uiText('拒绝布局')}</WorkbenchButton>
     </div>}
     {layout.state !== 'proposed' && <small role="status">
-      {(layout.state === 'waiting' || layout.state === 'executing') && uiText('等待画布执行布局')}
+      {layout.state === 'waiting' && uiText('布局已批准，等待画布执行')}
+      {layout.state === 'executing' && uiText('布局已批准，执行结果待核实')}
       {layout.state === 'applied' && uiText('布局已执行')}
       {layout.state === 'stale' && uiText('布局未执行，请核对当前卡片和位置')}
       {layout.state === 'rejected' && uiText('建议已拒绝')}

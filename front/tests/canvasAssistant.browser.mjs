@@ -22,6 +22,7 @@ const canvasChatApi = api + '/api/v1/studio/chat/sessions/canvas'
 const readCanvasChat = async (id, query = '') => (
   await (await fetch(canvasChatApi + '/' + id + '/snapshot' + query)).json()
 ).data.history
+const layoutRecovery = '把这张卡的推近放慢并向右移动'
 const journey = '把镜头三的推近放慢并整理目标卡片布局，生成一版，再审看'
 const raceConflicts = !!process.env.CANVAS_ASSISTANT_CONFLICT_RACE_ONLY
 const conflictRequest = '请修改四张测试构图卡的正文'
@@ -253,7 +254,7 @@ const provider = createHttpServer(async (request, response) => {
       return
     }
   }
-  const combined = turns.at(-1) === journey
+  const combined = turns.at(-1) === journey || turns.at(-1) === layoutRecovery
   const reading = typeof turns.at(-1) === 'string' ? turns.at(-1).split('\n\n用户请求：\n').at(-1) : undefined
   if (reading === '准备预算续接' || reading === '继续上一轮未完成的设计（只做预演）') {
     continuationRequests++
@@ -3047,7 +3048,7 @@ try {
     if (singleCard) {
       const before = (await (await fetch(url)).json()).data
       await open()
-      if (batchOnly || ['native', 'automatic', 'duration', 'attempts', 'cycle', 'unchanged'].includes(singleCard)) {
+      if (batchOnly || ['layout', 'native', 'automatic', 'duration', 'attempts', 'cycle', 'unchanged'].includes(singleCard)) {
         await panel.getByRole('combobox', { name: '助手模型' }).click()
         await page.locator('.ant-select-item-option').getByText('browser-tool-model · 可读画布与提出修改', { exact: true }).click()
         await panel.getByText('browser-tool-model', { exact: true }).waitFor()
@@ -3064,8 +3065,14 @@ try {
       proposalRequests.length = 0
       const admission = page.waitForResponse(response =>
         response.request().method() === 'POST' && response.url().includes('/' + canvas.id + '/turns'))
-      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(singleCard === 'unchanged' ? unchangedRequest : batchOnly ? batchRequest : singleCard === 'duration' ? durationRequest : '把这张卡的推近放慢')
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(singleCard === 'layout' ? layoutRecovery : singleCard === 'unchanged' ? unchangedRequest : batchOnly ? batchRequest : singleCard === 'duration' ? durationRequest : '把这张卡的推近放慢')
       await panel.getByRole('button', { name: '发送消息' }).click()
+      if (singleCard === 'layout') {
+        const { verifyLayoutRecovery } = await import('./canvasAssistantLayout.mjs')
+        await verifyLayoutRecovery({ page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, proposalRequests })
+        assert.equal(videoRequests.length, 0)
+        continue
+      }
       if (singleCard === 'automatic') {
         const response = await admission
         assert.equal(response.status(), 202)
