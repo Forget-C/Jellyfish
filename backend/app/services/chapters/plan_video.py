@@ -203,6 +203,8 @@ async def handoff_ranges(db, plan, positions, cut_ids=None):
         if offset < 0 or ids[offset:offset + len(cut_ids)] != cut_ids:
             raise HTTPException(422, "请按顺序选择连续的可调整接点，保留末段终点")
         rows = rows[offset:offset + len(cut_ids) + 1]
+    if any(row.segment.bridge for row in rows):
+        raise HTTPException(409, "请先核对并解除所选范围内的承接画面，再调整接点")
     configs = [row.model_dump(exclude={"position", "segment", "start_seconds", "end_seconds", "seconds"})
                for row in rows]
     ranges = []

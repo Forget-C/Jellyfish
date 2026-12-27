@@ -249,6 +249,8 @@ try {
       assert.deepEqual(await send(detail), result)
       for (const value of ['manual', 'image:' + result.still_positions[2].file_id]) {
         await click('直配视频')
+        assert.ok(await page.getByRole('button', { name: '拆分本段' }).first().isDisabled())
+        assert.ok(await page.getByRole('button', { name: '合并下一段' }).first().isDisabled())
         await page.getByLabel('承接画面来源').selectOption(value)
         const updated = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
         await click('保存视频安排')
