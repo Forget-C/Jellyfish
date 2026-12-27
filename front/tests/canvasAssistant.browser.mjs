@@ -41,6 +41,7 @@ const videoRequests = []
 const reviewCalls = []
 const reviewInputs = []
 const prompts = []
+const locationRequests = []
 const observed = []
 const replyGates = new Map()
 const multipleToolRequest = '核对连续与并行画布读取'
@@ -72,6 +73,7 @@ const sceneSourceReleased = new Promise(resolve => { releaseSceneSource = resolv
 const provider = createHttpServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
+  if (process.env.CANVAS_ASSISTANT_LOCATION_ONLY) locationRequests.push(Buffer.concat(chunks).toString())
   const pathname = new URL(request.url, 'http://localhost').pathname
   if (/\/videos\/fixture-\d+\/content$/.test(pathname)) {
     response.writeHead(200, { 'Content-Type': 'video/mp4' })
@@ -166,7 +168,7 @@ const provider = createHttpServer(async (request, response) => {
     return
   }
   const turns = messages.filter(message => message.role === 'user').map(message => message.content)
-  const streamingChat = stream && messages.some(message => message.role === 'system' && message.content?.includes('你是 Jellyfish 的画布助手'))
+  const streamingChat = stream && (process.env.CANVAS_ASSISTANT_LOCATION_ONLY || messages.some(message => message.role === 'system' && message.content?.includes('你是 Jellyfish 的画布助手')))
   const replyJson = content => {
     if (!streamingChat) {
       response.writeHead(200, { 'Content-Type': 'application/json' })
@@ -176,6 +178,15 @@ const provider = createHttpServer(async (request, response) => {
     const { message, ...choice } = content.choices[0]
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     response.end('data: ' + JSON.stringify({ ...content, choices: [{ ...choice, delta: message }] }) + '\n\ndata: [DONE]\n\n')
+  }
+  if (process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
+    const { locationReply } = await import('./canvasAssistantLocation.mjs')
+    const content = locationReply(messages, turns.at(-1))
+    if (content) {
+      replyJson({ id: 'location', object: 'chat.completion', created: 1, model,
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] })
+      return
+    }
   }
   const combined = turns.at(-1) === journey
   const reading = typeof turns.at(-1) === 'string' ? turns.at(-1).split('\n\n用户请求：\n').at(-1) : undefined
@@ -721,6 +732,12 @@ try {
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
+  if (process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
+    // 在独立页面预热 Vite，实测页面仍执行原 8 秒限制。
+    const warmup = await browser.newPage()
+    await warmup.goto('http://127.0.0.1:' + webPort + '/canvases')
+    await warmup.close()
+  }
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
   page.on('pageerror', error => console.error('Canvas browser page error:', error))
   page.setDefaultTimeout(8000)
@@ -1020,7 +1037,11 @@ try {
     await attachment.waitFor()
     assert.equal(await panel.getByRole('button', { name: '发送消息' }).isEnabled(), true)
   }
-  if (process.env.CANVAS_ASSISTANT_PREPARE_ONLY) {
+  if (process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
+    const { verifyCanvasLocation } = await import('./canvasAssistantLocation.mjs')
+    await verifyCanvasLocation({ page, panel, open, base, api, canvasApi, canvasChatApi, free, scene,
+      readCanvasChat, locationRequests, slowReplyStarted, acceptSlowReply, consecutiveQuestions })
+  } else if (process.env.CANVAS_ASSISTANT_PREPARE_ONLY) {
     const url = canvasApi + '/' + free.id
     const headers = { 'Content-Type': 'application/json' }
     const saved = await fetch(url, { method: 'PUT', headers, body: JSON.stringify({

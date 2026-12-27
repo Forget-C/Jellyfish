@@ -4,13 +4,17 @@ import os
 from pathlib import Path
 import uvicorn
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 from app.core.db import Base
 from app.dependencies import get_db
 from app.main import app
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Project
 
-engine = create_async_engine('sqlite+aiosqlite:///' + os.environ['CANVAS_BROWSER_DATABASE'])
+# 页面切换会取消旧 SSE 连接，不让 SQLite 回收中的连接被其他轮次复用。
+location_test = os.environ.get('CANVAS_ASSISTANT_LOCATION_ONLY')
+engine = create_async_engine('sqlite+aiosqlite:///' + os.environ['CANVAS_BROWSER_DATABASE'],
+                             **({'poolclass': NullPool} if location_test else {}))
 sessions = async_sessionmaker(engine, expire_on_commit=False)
 
 
@@ -105,7 +109,39 @@ def configure_approval_gate(filename):
     assistant_versioned_approval.execute_assistant_edit_request = execute_when_released
 
 
+def configure_location_identities():
+    """仅定位专项在隔离进程中提供两个额外身份。"""
+    from fastapi import Header
+    from app.api.identity import get_identity_provider
+    from app.api.permissions import get_permission_policy
+    from app.core.identity import Principal, SingleUserIdentityProvider, TenantMembership, UserIdentity
+    from app.core.permissions import ProjectAccess, SingleUserPermissionPolicy
+
+    class LocationIdentity(SingleUserIdentityProvider):
+        def __init__(self, subject: str = Header('', alias='X-Canvas-Test-Subject')):
+            self.subject = subject
+
+        async def current(self):
+            if self.subject not in ('denied', 'foreign'):
+                return await super().current()
+            foreign = self.subject == 'foreign'
+            return Principal(user=UserIdentity(user_id=self.subject, display_name=self.subject),
+                             membership=TenantMembership(tenant_id='other' if foreign else 'default',
+                                                         is_tenant_admin=foreign))
+
+    class LocationPermissions(SingleUserPermissionPolicy):
+        async def access_for(self, principal, project_id):
+            if principal.membership.tenant_id == 'other' and project_id is None:
+                return ProjectAccess.OPERATE
+            return await super().access_for(principal, project_id)
+
+    app.dependency_overrides[get_identity_provider] = LocationIdentity
+    app.dependency_overrides[get_permission_policy] = LocationPermissions
+
+
 if __name__ == '__main__':
+    if location_test:
+        configure_location_identities()
     if os.environ.get('CANVAS_ASSISTANT_BUDGET_ONLY'):
         from app.services.generation_canvas import assistant, assistant_checkpoint
         assistant.MODEL_DEADLINE_SECONDS = 5
