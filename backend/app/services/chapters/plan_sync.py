@@ -110,6 +110,9 @@ def _direction(plan, mapping, looks):
     if not direction:
         return {}
     result = {"statement": direction["statement"], "decisions": {}}
+    for row in direction.get("carry", []):
+        if mapping.keep(row["target"], "承接说明", row, {row["source"], row["target"]} <= mapping.safe):
+            result.setdefault("carry", []).append(row)
     for note in direction.get("continuity", []):
         if mapping.keep_note(note, looks):
             result.setdefault("continuity", []).append(note)

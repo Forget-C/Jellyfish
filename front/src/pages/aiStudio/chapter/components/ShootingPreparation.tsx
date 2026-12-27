@@ -1,3 +1,4 @@
+import { PlanCarryEditor } from './PlanCarryEditor'
 import { useToolAdmission } from '../../directing/StoryboardToolAdmission'
 import { PlanShots } from './PlanShots'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
@@ -21,7 +22,7 @@ import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
 import { Alert, Button, Checkbox, Modal, Space } from 'antd'
 import { useEffect, useRef, useState } from 'react'
-import { FilmService, StudioChaptersService, StudioProjectsService, type ProjectRead, type PlanRead, type ChapterRead } from '../../../../services/generated'
+import { FilmService, StudioChaptersService, StudioProjectsService, type ProjectRead, type PlanCarry, type PlanRead, type ChapterRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { headerFields, itemFields, modes, pendingScriptTargets, roles, scriptKinds, scriptRows } from './scriptItems'
@@ -199,7 +200,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
     <fieldset ref={fields} disabled={!ownership.writable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
     {ready && editor}
     {ready && plan && <DesignReviews plan={plan} />}
-    {ready && script && <ShootingScope locate={setFocus} start={startDirection} submitted={setDraftTask}
+    {ready && script && <ShootingScope adopt={adopt} locate={setFocus} start={startDirection} submitted={setDraftTask}
       disabled={busy || reviewing || risk || changed || !ownership.writable || editingDirection || !!directionInput} plan={plan} scenes={script.scenes} order={shootingOrder} change={changeOrder}
       positions={positions} waits={waits} work={work} delivery={delivery} setWork={setWork} setDelivery={setDelivery}>
       {script.scenes.filter(scene => work.includes(scene.id) || delivery.includes(scene.id)).map(scene =>
@@ -314,23 +315,42 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
 }
 
 type DraftApproval = {
+  adopt: ReturnType<typeof usePlanName>['adopt']
+  plan?: PlanRead | null
   start: ReturnType<typeof usePlanName>['startDirection']
   submitted: (taskId: string) => void
   disabled: boolean
 }
 
-function AuthorizeDraft({ start, submitted, disabled, scene }: DraftApproval & { scene: string }) {
+function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocked }: DraftApproval & { scene: string; blocked: boolean }) {
   const t = useUiText()
   const { reason, retry } = useToolAdmission()
-  const [request] = useState(() => crypto.randomUUID())
+  const [draft, setDraft] = useState<PlanCarry>()
+  const carry = draft && [...(plan?.direction?.carry ?? []), {
+    ...draft, subject: draft.subject.trim(), explanation: draft.explanation.trim(),
+  }]
+  const incomplete = !!draft && (!draft.source || !draft.target || !draft.subject.trim() ||
+    (draft.need === 'note' && !draft.explanation.trim()))
+  const [request, setRequest] = useState(() => crypto.randomUUID())
   const [pending, setPending] = useState(false)
   const [task, setTask] = useState('')
   const [error, setError] = useState('')
+  // 保存并继续时修订先递增，保留同一次授权与失败重试的请求号。
+  const saving = useRef(false)
+  useEffect(() => {
+    setDraft(undefined)
+    if (!saving.current) {
+      setTask('')
+      setError('')
+      setRequest(crypto.randomUUID())
+    }
+  }, [plan?.revision])
   const submit = async () => {
+    saving.current = true
     setPending(true)
     setError('')
     try {
-      const result = await start(scene, request, false, { storyboard: true })
+      const result = await start(scene, request, false, { storyboard: true, carry })
       if (result) {
         setTask(result.taskId)
         submitted(result.taskId)
@@ -338,22 +358,26 @@ function AuthorizeDraft({ start, submitted, disabled, scene }: DraftApproval & {
     } catch (cause) {
       setError(apiErrorMessage(cause))
     } finally {
+      saving.current = false
       setPending(false)
     }
   }
   return task ? <p role="status">{t('已提交，请在设计进度查看')} · {task.slice(0, 8)}</p> : <>
-    <p>{t('仅发送拟生成场次的剧本、相关设计与要求。默认文本模型独立审查生成结果，直接细化含审查最多请求三次，含原稿镜号或至少三条的场次先安排再分批细化，含截断续作最多请求三十次。不改正式分镜。')}</p>
+    <p>{t('仅发送拟生成场次的剧本、明确引用的前场状态、相关设计与要求。默认文本模型独立审查生成结果，直接细化含审查最多请求三次，含原稿镜号或至少三条的场次先安排再分批细化，含截断续作最多请求三十次。不改正式分镜。')}</p>
     {reason && <p>{t(reason)} <Button onClick={retry}>{t('重试')}</Button></p>}
-    <Button disabled={disabled || reason !== ''} loading={pending} onClick={() => void submit()}>{t('授权生成本场分镜草案')}</Button>
+    {plan && <PlanCarryEditor plan={plan} scene={scene} draft={draft} change={setDraft} disabled={disabled || pending}
+      save={rows => void adopt({ ...plan.direction, carry: rows })} />}
+    {carry && <Button disabled={disabled || incomplete || pending} onClick={() => void adopt({ ...plan?.direction, carry })}>
+      {t('仅保存说明')}</Button>}
+    <Button disabled={disabled || blocked || incomplete || reason !== ''} loading={pending} onClick={() => void submit()}>{carry ? t('保存并授权生成本场分镜草案') : t('授权生成本场分镜草案')}</Button>
     {error && <p role="alert">{error}</p>}
   </>
 }
 
-function ShootingScope({ locate, start, submitted, disabled, positions, waits, plan, scenes, order, change, work, delivery, setWork, setDelivery, children }: DraftApproval & {
+function ShootingScope({ adopt, locate, start, submitted, disabled, positions, waits, plan, scenes, order, change, work, delivery, setWork, setDelivery, children }: DraftApproval & {
   locate: (focus: DesignFocus) => void
   positions: Map<string, string>
   waits?: Set<string> | null
-  plan?: PlanRead | null
   children: React.ReactNode
   work: string[]; delivery: string[]; setWork: (ids: string[]) => void; setDelivery: (ids: string[]) => void
   scenes: PlanRead['structured_script']['scenes']; order: string[]; change: (order: string[]) => void
@@ -435,8 +459,8 @@ function ShootingScope({ locate, start, submitted, disabled, positions, waits, p
           })}>{direction?.art?.[target] ? t('补齐本场空间安排') : t('先补本场美术决定')}</Button></p>
             : <p>{t('可直接细化镜头，无需补图或重做专业设计。')}</p>}
           <p>{t('新增费用、扩大范围或调整导演方向、剧情及揭示需另行确认。')}</p>
-          <AuthorizeDraft key={(plan?.revision ?? 1) + ':' + target} scene={target} start={start} submitted={submitted}
-            disabled={disabled || !!gap || !!scenes.find(scene => scene.id === target)?.items.some(item => waits?.has(item.id))} /></>}
+          <AuthorizeDraft adopt={adopt} plan={plan} key={target} scene={target} start={start} submitted={submitted}
+            disabled={disabled} blocked={!!gap || !!scenes.find(scene => scene.id === target)?.items.some(item => waits?.has(item.id))} /></>}
         {plan && generate.length > 1 && <p>{t('请单独选择一场生成分镜草案')}</p>}
         {!plan && !!work.length && <p>{t('首次授权将保存方案，暂无可复用的专业设计。')}</p>}
       </section>}

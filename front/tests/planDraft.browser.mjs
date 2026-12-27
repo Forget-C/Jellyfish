@@ -4,13 +4,14 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 
 const adopt = process.argv.includes('--adopt')
+const carry = process.argv.includes('--carry')
 const review = process.argv.includes('--review')
 const mixed = process.argv.includes('--mixed')
 const direct = process.argv.includes('--direct')
 const space = process.argv.includes('--space')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-draft-', port: adopt ? 37113 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: adopt ? 38113 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
+  prefix: 's09a-draft-', port: adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -38,7 +39,15 @@ try {
     scenes[0].items.push({ id: 'b', kind: 'action', text: '灯亮。' },
       { id: 'c', kind: 'action', text: '灯灭。', attributes: { shot_number: '08' } })
   }
-  await send(path, { structured_script: { scenes } }, 'PATCH')
+  const script = { scenes }
+  if (carry) {
+    scenes.unshift({ id: 'key', story_time: '晨', items: [{ id: 'hold', kind: 'action', text: '林渡左手持钥匙。' }] },
+      { id: 'hurt', story_time: '午', items: [{ id: 'fall', kind: 'action', text: '林渡受伤。' }] })
+    scenes[2].participants = [{ id: 'lin', object_id: 'person', name: '林渡' }]
+    scenes[2].items[0].participant_ids = ['lin']
+    script.objects = [{ id: 'person', name: '林渡', origin: 'manual' }]
+  }
+  await send(path, { structured_script: script }, 'PATCH')
   const list = url + '&canvases=' + id
   await page.goto(list)
   await click('新建拍摄方案')
@@ -71,14 +80,31 @@ try {
   const canvases = await send(studio + '/generation-canvases')
   const tasks = await send(api + '/api/v1/film/tasks')
   const preview = async () => {
-    await page.getByLabel('本次工作第 1 场').check()
-    await page.getByLabel('拟生成第 1 场').check()
+    await page.getByLabel(carry ? '本次工作第 3 场' : '本次工作第 1 场').check()
+    await page.getByLabel(carry ? '拟生成第 3 场' : '拟生成第 1 场').check()
     await page.getByLabel('仅查阅第 2 场').check()
     await click('预览分镜范围与费用')
   }
   await preview()
   assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
-  const approve = page.getByRole('button', { name: '授权生成本场分镜草案' })
+  if (carry) {
+    await click('新增承接说明')
+    await page.getByLabel('前场条目').selectOption('hold')
+    await page.getByLabel('承接事项').fill('钥匙')
+    await click('仅保存说明')
+    await page.getByText('钥匙 · 剧本状态', { exact: false }).first().waitFor()
+    await click('返回画布列表')
+    await click(plan.name)
+    await preview()
+    await page.getByText('钥匙 · 剧本状态', { exact: false }).first().waitFor()
+    assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
+    await click('新增承接说明')
+    await page.getByLabel('前场条目').selectOption('fall')
+    await page.getByLabel('承接事项').fill('伤势')
+    await page.getByLabel('所需依据').selectOption('note')
+    await page.getByLabel('承接说明正文').fill('右手受伤')
+  }
+  const approve = page.getByRole('button', { name: carry ? '保存并授权生成本场分镜草案' : '授权生成本场分镜草案' })
   if (space) {
     await page.getByText('请先核对共享拍摄空间，再授权分镜').waitFor({ timeout: 4000 })
     assert.ok(await approve.isDisabled())
@@ -104,6 +130,10 @@ try {
     detail = plans + '/' + plan.id
     initial = await send(detail)
     assert.ok(!initial.direction?.camera?.mill && !initial.shots?.length)
+  }
+  if (carry) {
+    initial = await send(detail)
+    assert.equal(initial.direction.carry.length, 2)
   }
   const progress = page.getByRole('region', { name: '设计进度' })
   const verify = async () => {
@@ -144,12 +174,15 @@ try {
   }
   await preview()
   await page.getByText(/默认文本模型需支持文本输入输出/).waitFor({ timeout: 4000 })
-  assert.ok(await approve.isDisabled())
+  assert.ok(await page.getByRole('button', { name: '授权生成本场分镜草案' }).isDisabled())
   await click('手写一镜')
   await page.getByLabel('创作意图', { exact: true }).fill('手写仍可用')
   const after = await send(controls)
   assert.equal(after.direction_calls.length, mixed ? 7 : 3)
   assert.ok(!JSON.stringify(after.direction_calls).includes('车门打开'))
+  if (carry) {
+    for (const term of ['右手受伤', '左手持钥匙']) assert.ok(JSON.stringify(after.direction_calls).includes(term))
+  }
   assert.deepEqual(after.media_calls, before.media_calls)
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
   console.log(id, plan.id, task, adopt ? 'adopted' : 'draft remains pending, tools unavailable, manual enabled')
