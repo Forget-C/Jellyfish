@@ -401,7 +401,7 @@ def test_local_correction():
     with workload(replies, provider_handler=observe, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)
-        scenes = [dict(id='mill', items=[dict(id='a', kind='action', text=TEXT),
+        scenes = [dict(id='mill', items=[dict(id='a', kind='action', text=TEXT + '清晨。'),
                                          dict(id='b', kind='action', text='门合拢。'),
                                          dict(id='c', kind='action', text='远处秘密')])]
         chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
@@ -438,7 +438,8 @@ def test_local_correction():
             assert data(client.post(url, json=request))['task_id'] == stopped['task_id']
             assert len(receipts) == count + (6 if authorize else 3)
             assert data(client.get(path)) == initial
-        for quote, retry in [('编造的证据', False), ('清晨', False), ('汽笛', False), ('汽笛。', False), ('远处一声汽笛', True)]:
+        for quote, retry in [('编造的证据', False), ('清晨', False), ('汽笛', False), ('汽笛。', False),
+                             ('汽笛。清晨。', False), ('远处一声汽笛', True)]:
             request = dict(body, request_id=str(uuid4()), shot_review=dict(body['shot_review'], retry=True))
             count = len(receipts)
             unresolved = dict(findings=[], resolved=False, evidence=quote)
@@ -473,7 +474,7 @@ def test_local_correction():
             launch()
         task = execute(client, worker, accepted)
         assert task['status'] == 'succeeded', task.get('error')
-        assert task['usage']['plan']['corrections'] == 10
+        assert task['usage']['plan']['corrections'] == 11
         assert len(receipts) == baseline + 3 and distant['id'] not in str(receipts) and '远处秘密' not in str(receipts)
         review = json.loads(receipts[-1]['request']['messages'][-1]['content'])
         assert review['shots'][0]['sound'] == '远处汽笛'

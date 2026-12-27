@@ -1,6 +1,7 @@
 """单场分镜只提交待审稿，不能通过专业决定写入正式方案。"""
 import asyncio
 import json
+import re
 from itertools import groupby
 from pathlib import Path
 from typing import Literal
@@ -404,19 +405,36 @@ def review_draft(llm, scope, shots):
         field = 'sound' if inspection['focus'] == 'sound' else 'picture'
         candidate = getattr(shots[0], field)
         if quote := review.evidence:
-            # 只认本镜剧本中的原句。至少一处与遗漏相符，另有未引用的细节，
-            # 仅扩展标点或拼接已有内容不能算新依据。
             known = [correction, candidate, *(row['candidate'] or '' for row in inspection.get('attempts', []))]
-            pairs = {quote[i:i+2] for i in range(len(quote)-1) if quote[i:i+2].isalnum()}
-            related = any(pair in correction for pair in pairs)
-            novel = any(all(pair not in text for text in known) for pair in pairs)
-            if related and novel and any(quote in row['text'] for row in scope.scenes[0]['items']):
+            if _new_detail(quote, scope.scenes[0]['items'], correction, known):
                 review.progress = '新依据：' + quote
         elif quote := review.progress:
             if not (len(quote) >= 2 and quote in correction and quote in candidate
                     and quote not in inspection['shots'][0].get(field, '')):
                 review.progress = None
     return review
+
+
+def _new_detail(quote, items, correction, known):
+    """仅自动承认能在原句中直接核实的补充，其他语义交人判断。
+
+    从正式条目取完整数量，避免从“十一声”截取“一声”。数量必须紧邻
+    原遗漏对象，且同一引文同时包含这两部分，不能靠别句补足新颖性。
+    """
+    for item in items:
+        text = item['text']
+        if quote not in text:
+            continue
+        for match in re.finditer(r'[零〇一二三四五六七八九十百两\d]+(?:声|次|下|步|秒|遍)', text):
+            detail = match.group()
+            if any(detail in value for value in known):
+                continue
+            left = text[max(0, match.start()-2):match.start()]
+            right = text[match.end():match.end()+2]
+            for target, fact in ((left, left + detail), (right, detail + right)):
+                if len(target) == 2 and target.isalnum() and target in correction and fact in quote:
+                    return True
+    return False
 
 
 def _read_review(reply, gaps, coverage, correction=None):
