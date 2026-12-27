@@ -4,6 +4,7 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 
 const inspect = process.argv.includes('--inspect')
+const wait = process.argv.includes('--wait')
 const adopt = process.argv.includes('--adopt')
 const carry = process.argv.includes('--carry')
 const review = process.argv.includes('--review')
@@ -12,7 +13,7 @@ const direct = process.argv.includes('--direct')
 const space = process.argv.includes('--space')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-draft-', port: inspect ? 37121 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: inspect ? 38121 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
+  prefix: 's09a-draft-', port: inspect ? 37121 : wait ? 37118 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: inspect ? 38121 : wait ? 38118 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -35,6 +36,7 @@ try {
     { id: 'mill', location: '工厂', items: [{ id: 'dawn', kind: 'action', text: raw }] },
     { id: 'later', items: [{ id: 'end', kind: 'action', text: '车门打开。' }] },
   ]
+  if (wait) scenes.unshift({ id: 'before', items: [{ id: 'opening', kind: 'action', text: '厂门关上。' }] })
   if (mixed) {
     scenes[0].items[0].attributes = { shot_number: '07' }
     scenes[0].items.push({ id: 'b', kind: 'action', text: '灯亮。' },
@@ -81,9 +83,9 @@ try {
   const canvases = await send(studio + '/generation-canvases')
   const tasks = await send(api + '/api/v1/film/tasks')
   const preview = async () => {
-    await page.getByLabel(carry ? '本次工作第 3 场' : '本次工作第 1 场').check()
-    await page.getByLabel(carry ? '拟生成第 3 场' : '拟生成第 1 场').check()
-    await page.getByLabel('仅查阅第 2 场').check()
+    await page.getByLabel(wait ? '本次工作第 2 场' : carry ? '本次工作第 3 场' : '本次工作第 1 场').check()
+    await page.getByLabel(wait ? '拟生成第 2 场' : carry ? '拟生成第 3 场' : '拟生成第 1 场').check()
+    await page.getByLabel(wait ? '仅查阅第 1 场' : '仅查阅第 2 场').check()
     await click('预览分镜范围与费用')
   }
   await preview()
@@ -105,7 +107,11 @@ try {
     await page.getByLabel('所需依据').selectOption('note')
     await page.getByLabel('承接说明正文').fill('右手受伤')
   }
-  const approve = page.getByRole('button', { name: carry ? '保存并授权生成本场分镜草案' : '授权生成本场分镜草案' })
+  if (wait) {
+    await page.getByLabel('等待前场正式分镜').selectOption('before', { timeout: 4000 })
+    assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
+  }
+  const approve = page.getByRole('button', { name: wait ? '授权等待并自动生成一次' : carry ? '保存并授权生成本场分镜草案' : '授权生成本场分镜草案' })
   if (space) {
     await page.getByText('请先核对共享拍摄空间，再授权分镜').waitFor({ timeout: 4000 })
     assert.ok(await approve.isDisabled())
@@ -137,6 +143,23 @@ try {
     assert.equal(initial.direction.carry.length, 2)
   }
   const progress = page.getByRole('region', { name: '设计进度' })
+  if (wait) {
+    await progress.getByRole('button', { name: '撤销等待授权' }).waitFor({ timeout: 6000 })
+    assert.deepEqual((await send(controls)).direction_calls, before.direction_calls)
+    await click('返回画布列表')
+    await page.goto('about:blank')
+    const edit_token = crypto.randomUUID()
+    const previous_token = response.request().postDataJSON().edit_token
+    const current = await send(detail + '/editor', { action: 'open', edit_token, previous_token })
+    assert.ok(current.writable, JSON.stringify(current))
+    initial = await send(detail, { edit_token, name: initial.name, basis_version: initial.basis_version,
+      revision: initial.revision, add_shot: { id: crypto.randomUUID(), item_ids: ['opening'], duration: 4,
+        intent: '交代起点', picture: '铁门合拢', technique: '全景' } }, 'PUT')
+    await send(detail + '/editor', { edit_token, action: 'release' })
+    await page.goto(list)
+    await click(plan.name)
+    await click('查看设计进度')
+  }
   const verify = async () => {
     await progress.getByText('分镜草案 · 待审', { exact: true }).waitFor({ timeout: 8000 })
     const text = await progress.innerText()
@@ -194,6 +217,7 @@ try {
     const after = await send(controls)
     assert.equal(after.direction_calls.length, mixed ? 7 : 3)
     assert.ok(!JSON.stringify(after.direction_calls).includes('车门打开'))
+    if (wait) assert.ok(JSON.stringify(after.direction_calls).includes('铁门合拢'))
     if (carry) {
       for (const term of ['右手受伤', '左手持钥匙']) assert.ok(JSON.stringify(after.direction_calls).includes(term))
     }

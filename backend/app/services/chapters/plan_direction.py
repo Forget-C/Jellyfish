@@ -32,6 +32,7 @@ class ShotReview(BaseModel, extra='forbid'):
 class DirectionRequest(BaseModel):
     shot_review: ShotReview | None = None
     model_config = ConfigDict(extra='forbid')
+    wait_for_scene: str | None = Field(None, min_length=1, description='单独授权等待指定前场正式分镜齐备后自动生成一次本场草案')
     storyboard: bool = Field(False, description='生成待审文字分镜，指定 shot_review 时仅读取已保存分镜')
     object_question: ObjectQuestion | None = None
     blocking: bool = Field(False, description="仅为指定剧本条目生成走位候选")
@@ -479,6 +480,8 @@ async def submit_direction(db, chapter, plan_id, body):
     profession = body.single_profession()
     if body.shot_review and not body.storyboard:
         raise HTTPException(422, '指定审查仅用于分镜')
+    if body.wait_for_scene and not body.storyboard:
+        raise HTTPException(422, '仅分镜可授权等待直接前场')
     if body.storyboard and (body.coordinate_from or body.suggestion):
         raise HTTPException(422, '分镜草案仅使用本场已采用的设计')
     if body.reveal_check and (not body.camera or body.coordinate_from):
@@ -511,6 +514,10 @@ async def submit_direction(db, chapter, plan_id, body):
         if body.shot_review:
             metadata['inspection'] = body.shot_review.focus
             metadata['review_scenes'] = [body.target, *body.shot_review.scenes]
+        if body.wait_for_scene:
+            from app.services.chapters.plan_wait import authorize_wait
+            await authorize_wait(db, chapter.project_id, plan, body.wait_for_scene, body.target)
+            metadata['wait_for_scene'] = body.wait_for_scene
         if scope.storyboard['design']['space']:
             metadata.update(uses_space=True, space_scene=body.target)
     if scope.parts:
@@ -561,6 +568,9 @@ async def _current_scope(db, project_id, plan, scope):
                                    reveal_check='reveal' in (scope.camera or {}),
                                    profession=scope.profession())
     # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
+    if scope.storyboard and (previous := scope.storyboard.get('predecessor')):
+        from app.services.chapters.plan_wait import predecessor
+        actual.storyboard['predecessor'] = predecessor(plan, previous['scene'], target)
     actual.problem = scope.problem
     actual.problem_excerpt = scope.problem_excerpt
     actual.excluded = scope.excluded
