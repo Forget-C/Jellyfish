@@ -48,8 +48,8 @@ def test_manual_organization(scope):
         }
         body = dict(request_id=str(uuid4()), revision=draft['revision'],
                     scope='all' if scope in ('all', 'partial', 'proof', 'backtrack') else 'custom', members=members, visible=visible)
-        if scope == 'extend':
-            body['request_limit'] = 2
+        if scope in ('extend', 'unknown', 'repeat'):
+            body['request_limit'] = 2 if scope == 'extend' else 5
         if scope in ('replace', 'move'):
             mismatch = dict(body, request_id=str(uuid4()), members=dict.fromkeys(members, 'other-task'))
             assert client.post(path + '/object-organization', params=query, json=mismatch).status_code == 409
@@ -129,6 +129,8 @@ def test_manual_organization(scope):
                 retry_path = path + '/object-organization/' + task + '/retry'
                 assert client.post(retry_path, params=query).status_code == 409
                 assert client.post(retry_path, params=dict(query, additional_requests=1)).status_code == 409
+                replay = dict(body, request_id=str(uuid4()))
+                assert client.post(path + '/object-organization', params=query, json=replay).status_code == 409
                 assert len(receipts) == 3
                 return
             if scope == 'extend':
@@ -151,6 +153,14 @@ def test_manual_organization(scope):
                 assert len(receipts) == receipt['usage']['plan']['requests'] == 4
                 assert '模型请求 2/3' in receipts[-1]['request']['messages'][0]['content']
                 assert data(client.get(result + '/result'))['result'] == outcome['result']
+                fresh = dict(body, request_id=str(uuid4()))
+                redo, = data(client.post(path + '/object-organization', params=query, json=fresh))['organization_tasks']
+                wait_for(worker, lambda: overview()['report']['id'] == redo)
+                redo_result = data(client.get('/api/v1/film/tasks/' + redo + '/result'))
+                assert redo_result['result']['organization_budget'] == dict(
+                    original=2, added=0, limit=2, used=1, remaining=1, approved_by_task=None)
+                assert len(receipts) == 5
+                assert data(client.get('/api/v1/film/tasks/' + child + '/result'))['result'] == receipt['result']
                 return
             if scope in ('limit', 'repeat'):
                 assert outcome['usage']['plan']['tools'] == (10 if scope == 'limit' else 1)
@@ -242,6 +252,7 @@ def answers(scope):
 
     if scope == 'extend':
         from .test_organization_capacity import independent
+        yield independent, 'stop'
         yield independent, 'stop'
         return
 
