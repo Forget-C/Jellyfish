@@ -19,6 +19,9 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if (sys.argv[1] == 'organization-merge' and event == 'call' and frame.f_code.co_name == '_summary'
+            and frame.f_code.co_filename.endswith('/chapters/storyboard_batches.py')):
+        os._exit(81)
     if sys.argv[1] == 'organization-read' and event == 'return' and frame.f_code is BudgetedModel.tool.__code__:
         if frame.f_locals['self'].budget.kind == 'directing_object_organize':
             os._exit(81)

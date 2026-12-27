@@ -481,7 +481,7 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('kind', ['merge', 'reorder', 'reorder_restart', 'change_shooting', 'unchanged_shooting'])
+@pytest.mark.parametrize('kind', ['merge', 'reorder', 'reorder_restart', 'reorder_unknown', 'change_shooting', 'unchanged_shooting'])
 async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypatch, kind):
     """The public workbench answer is the only entry that can change shot topology."""
     def disabled(*_args, **_kwargs):
@@ -490,7 +490,8 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
     unchanged = kind == 'unchanged_shooting'
     if unchanged:
         kind = 'change_shooting'
-    restart = kind == 'reorder_restart'
+    unknown = kind == 'reorder_unknown'
+    restart = unknown or kind == 'reorder_restart'
     if restart:
         kind = 'reorder'
     clock_origin, elapsed = datetime.now(UTC).replace(tzinfo=None), 0
@@ -543,7 +544,7 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
                 'requirements': '两个动作的呈现方式有歧义', 'suggestion': '核对镜头结构'}]}
         elif 'prompt_unit' in inputs:
             if restart and replan_inputs:
-                if not prompt_entered.is_set():
+                if unknown and not prompt_entered.is_set():
                     prompt_entered.set()
                     await asyncio.Event().wait()
                 recovered_budgets.append(payload['messages'][0]['content'])
@@ -594,6 +595,23 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
             data(await client.post(chat + f'/turns/{task_id}/answer', json={
                 'action': 'agree', 'question_id': question['id'], 'draft_revision': question['draft_revision'],
             }))
+            if restart and not unknown:
+                # Interrupt after the approved order commits, before any new model request.
+                from sqlalchemy.ext.asyncio import AsyncSession
+                from app.models.task import Task
+                commit = AsyncSession.commit
+
+                async def interrupt_after_commit(session):
+                    await commit(session)
+                    if replan_inputs and not prompt_entered.is_set():
+                        async with sessions() as reader:
+                            row = await reader.get(Task, task_id)
+                            shots = (row.result or {}).get('review_draft', {}).get('shots', [])
+                        if shots and shots[0]['id'] == 'door':
+                            prompt_entered.set()
+                            await asyncio.Event().wait()
+
+                monkeypatch.setattr(AsyncSession, 'commit', interrupt_after_commit)
             await worker.tick()
             if restart:
                 await asyncio.wait_for(prompt_entered.wait(), timeout=10)
@@ -601,7 +619,16 @@ async def test_storyboard_topology_requires_explicit_consent(tmp_path, monkeypat
                 running.cancel()
                 await asyncio.gather(running, return_exceptions=True)
                 worker.text_pool.shutdown(wait=False)
-                assert data(await client.get(tasks + '/' + task_id))['status'] == 'queued'
+                stopped = data(await client.get(tasks + '/' + task_id))
+                if unknown:
+                    assert stopped['status'] == 'failed' and '重复计费' in stopped['error'], stopped
+                    worker = TaskWorker(sessions, client=external)
+                    await worker.tick()
+                    await asyncio.gather(*worker.jobs.values())
+                    assert not recovered_budgets and len(replan_inputs) == 1
+                    assert not data(await client.get(path))['document'].get('storyboard')
+                    return
+                assert stopped['status'] == 'queued', stopped
                 worker = TaskWorker(sessions, client=external)
                 await worker.tick()
             await asyncio.gather(*worker.jobs.values())

@@ -933,8 +933,6 @@ class TaskWorker:
                     original=budget.requests - added, added=added, limit=budget.requests,
                     used=budget.usage['requests'], remaining=max(0, budget.requests - budget.usage['requests']),
                     approved_by_task=task.retry_of_task_id if added else None)
-            if reused := task.input_snapshot.get('reused_batches'):
-                result['reused_batches'] = reused
             if result.get('failed_batches'):
                 result['sources'] = task.input_snapshot.get('organization_sources') or task.result or {}
 
