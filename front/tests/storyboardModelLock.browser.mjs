@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -19,9 +20,7 @@ try {
   const calls = async () => (await page.request.get(controls)).json()
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, 'preview')
   const llm = api + '/api/v1/llm'
   const first = (await send(llm + '/model-settings')).default_text_model_id
   const second = await send(llm + '/models', {
@@ -38,16 +37,16 @@ try {
   await send(llm + '/model-settings', { default_text_model_id: second.id }, 'PUT')
   await control({ pause_worker: false })
   await button('放弃候选').click()
-  assert.deepEqual((await calls()).model_names, ['controlled-text'])
+  assert.deepEqual((await calls()).model_names, ['controlled-text', 'controlled-text'])
   await queue('智能划分')
   await control({ pause_worker: false })
   await button('放弃候选').click()
-  assert.deepEqual((await calls()).model_names, ['controlled-text', 'replacement-text'])
+  assert.deepEqual((await calls()).model_names, ['controlled-text', 'controlled-text', 'replacement-text'])
   const id = await queue('智能划分')
   await send(llm + '/models/' + second.id, { capability_profile: { tool_results: false } }, 'PATCH')
   await control({ pause_worker: false })
   await button('重试划分').or(button('放弃候选')).waitFor()
-  assert.deepEqual((await calls()).model_names, ['controlled-text', 'replacement-text'])
+  assert.deepEqual((await calls()).model_names, ['controlled-text', 'controlled-text', 'replacement-text'])
   assert.equal((await result(id)).error_code, 'chapter_model_changed')
   await send(llm + '/model-settings', { default_text_model_id: first }, 'PUT')
   await page.reload()
@@ -55,7 +54,7 @@ try {
   await button('重试划分').click()
   await page.getByRole('dialog').getByText(/replacement-text.*controlled-text/).waitFor()
   await page.getByRole('dialog').getByRole('button', { name: /取\s*消/ }).click()
-  assert.deepEqual((await calls()).model_names, ['controlled-text', 'replacement-text'])
+  assert.deepEqual((await calls()).model_names, ['controlled-text', 'controlled-text', 'replacement-text'])
   const retry = page.waitForResponse(r => r.url().includes('/analysis?') && r.request().method() === 'POST' && r.ok())
   await button('重试划分').click()
   await button('确认更换模型').click()
@@ -63,7 +62,7 @@ try {
   const resumed = (await (await retry).json()).data.task_id
   assert.equal((await result(resumed)).retry_of_task_id, id)
   assert.equal((await result(id)).error_code, 'chapter_model_changed')
-  assert.deepEqual((await calls()).model_names, ['controlled-text', 'replacement-text', 'controlled-text'])
+  assert.deepEqual((await calls()).model_names, ['controlled-text', 'controlled-text', 'replacement-text', 'controlled-text'])
   await button('放弃候选').click()
   const change = async (path, patch) => {
     const before = (await calls()).model_invocations

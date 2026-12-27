@@ -2,6 +2,7 @@ import { TextComparison } from './TextComparison'
 
 type Entry = { location: string; content: string }
 type Props = {
+  navigate?: boolean
   compact?: boolean
   scope: string
   beforeLabel: string
@@ -20,10 +21,10 @@ function describe(entries: readonly Entry[]) {
 }
 
 /** Business supplies stable groups and localized change labels. Unmatched sets stay unpaired. */
-export function ListComparison({ compact, scope, beforeLabel, afterLabel, groups }: Props) {
+export function ListComparison({ navigate, compact, scope, beforeLabel, afterLabel, groups }: Props) {
   return <div style={{ overflowWrap: 'anywhere' }}>
     <p>{scope}</p>
-    {groups.map(group => <TextComparison compact={compact} key={group.id} subject={group.subject}
+    {groups.map(group => <TextComparison navigate={navigate} compact={compact} key={group.id} subject={group.subject}
       title={group.change} beforeLabel={beforeLabel} afterLabel={afterLabel}
       state={{ before: describe(group.before), after: describe(group.after) }} />)}
   </div>

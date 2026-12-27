@@ -45,12 +45,13 @@
 
 #chapter-canvases .resource-editor-drawer-content,
 #chapter-canvases .resource-editor-drawer-content > div { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 12px; }
+.chapter-existing-canvases { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
 .chapter-canvas-drafts { display: flex; flex-direction: column; max-height: 36vh; min-height: 0; }
 .chapter-canvas-draft-items { overflow-y: auto; }
 @media (max-height: 540px) {
   #chapter-canvases .resource-editor-drawer-content > div { overflow-y: auto; }
   #chapter-canvases .resource-editor-drawer-content > div > * { flex-shrink: 0; }
-  #chapter-canvases :is(.chapter-canvas-drafts, .chapter-canvas-list) { flex: none; max-height: none; }
+  #chapter-canvases :is(.chapter-existing-canvases, .chapter-canvas-drafts, .chapter-canvas-list) { flex: none; max-height: none; }
 }
 .chapter-canvas-heading { display: flex; align-items: center; gap: 8px; }
 .chapter-canvas-heading > span { color: var(--app-muted); }
@@ -71,6 +72,8 @@
 .chapter-canvas-thumbnail .canvas-list-placeholder::before, .chapter-canvas-thumbnail .canvas-list-placeholder::after { display: none; }
 .chapter-canvas-info { display: grid; gap: 4px; min-width: 0; }
 .chapter-canvas-info strong, .chapter-canvas-info small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chapter-canvas-open[id^="plan-"] .chapter-canvas-info strong { white-space: normal; overflow-wrap: anywhere; }
+.chapter-canvas-progress { display: block; white-space: normal; }
 .chapter-canvas-info small { color: var(--app-text-secondary); }
 @media (max-width: 767px) {
   .chapter-canvas-thumbnail { width: 72px; height: 36px; }
@@ -78,3 +81,6 @@
 }
 .chapter-canvas-pages { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: auto; min-height: 40px; }
 .project-continue-work { max-width: min(348px, 65vw); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.ant-notification .ant-notification-list-content:has(.shooting-task-notice) { pointer-events: none; }
+.ant-notification-list-content .shooting-task-notice { max-width: calc(100vw - 132px); }

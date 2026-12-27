@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 // 从无本机稿的会话核对正式版本。补确认只面向剧本留存依据。
-export async function checkPreparation(page, send, path, expectedWaits = []) {
+export async function checkPreparation(page, send, path, expectedWaits = [], limited) {
   const button = name => page.getByRole('button', { name, exact: true })
   const before = await send(path)
   const script = before.structured_script
@@ -21,9 +21,32 @@ export async function checkPreparation(page, send, path, expectedWaits = []) {
   await button('进入拍摄准备').click({ timeout: 4000 })
   const modal = page.getByRole('dialog', { name: '拍摄准备', exact: true })
   await modal.waitFor()
-  assert.equal(await modal.getByRole('heading').count(), script.scenes.length)
+  await modal.getByRole('heading', { name: /^第 [0-9]+ 场/ }).first().waitFor()
+  assert.equal(await modal.getByRole('heading', { name: /^第 [0-9]+ 场/ }).count(), script.scenes.length)
   assert.deepEqual(await modal.getByText(/仅依赖未决判断的操作需等待/).allInnerTexts(),
     expectedWaits.map(text => '仅依赖未决判断的操作需等待 · ' + text))
+  if (script.recipient_edits?.length && !process.argv.includes('--cuts')) {
+    for (const n of [1, 2, 3]) await modal.getByRole('checkbox', { name: '本次工作第 ' + n + ' 场' }).check()
+    const review = await modal.getByRole('region', { name: '本次范围' }).innerText()
+    assert.match(review, /钥匙 · 林渡结束持有 · 江涛开始持有/)
+    assert.doesNotMatch(review, /阿旧开始持有|交给阿旧/)
+    assert.match(review, /第 2 场 · 1 · 缺少事件判断 · 江涛在院子里等。 · 可按正文准备/)
+    assert.match(review, expectedWaits.length ? /第 3 场 · 1 · 交接未决 · 阿旧拿钥匙开门。/ : /第 3 场 · 1 · 可准备 · 江涛拿钥匙开门。/)
+    assert.doesNotMatch(await modal.innerText(), /钥匙交给阿旧/)
+    await modal.getByText('场记核对', { exact: true }).click()
+    const record = await modal.getByRole('region', { name: '剧本承接' }).innerText()
+    assert.match(record, /第 1 场 · 1.*交给江涛.*第 3 场 · 1/)
+    assert.doesNotMatch(record, /交给阿旧|第 2 场/)
+    if (expectedWaits.length) assert.match(record, /缺少剧情状态/)
+    if (expectedWaits.length) assert.match(record, /交接未决 · 第 3 场 · 1/)
+    else assert.doesNotMatch(record, /交接未决|待核对|阿旧/)
+  }
+  if (typeof limited === 'boolean' && process.argv.includes('--handoff')) {
+    await modal.getByRole('checkbox', { name: '本次工作第 1 场' }).check()
+    const review = await modal.getByRole('region', { name: '本次范围' }).innerText()
+    assert.equal(review.match(/眼镜 · 林渡结束持有 · 阿旧开始持有/g)?.length, 1)
+    assert.match(review, limited ? /第 1 场 · 6 · 缺少事件判断 · 阿旧没有听见。/ : /第 1 场 · 6 · 可准备 · 阿旧没有听见。/)
+  }
   await button('返回剧本').click()
   await modal.waitFor({ state: 'hidden' })
   assert.deepEqual(await send(path), current)
@@ -49,7 +72,8 @@ export async function deliver({ device, url, api, studio, path, expected, limite
   await page.goto(url)
   await button(/车间 · 编辑章节/).click()
   await button('剧本').click()
-  await checkPreparation(page, send, path)
+  await checkPreparation(page, send, path, [], limited)
+  if (process.argv.includes('--direction') && !process.argv.includes('--journey')) return verifyDirection(page, send, path, limited, controls, url)
   const { id, structured_script: script } = await read()
   const { links, events, relations, task_id } = script.conversion
   const items = script.scenes.flatMap(scene => scene.items)
@@ -141,5 +165,157 @@ export async function deliver({ device, url, api, studio, path, expected, limite
   const expectedWrites = original.structured_script.identity_basis.status === 'pending' ? [['PATCH', chapter]] : []
   // 正常、拒绝、恢复三次都只允许提交本章大纲任务，准备页不自动创建拍摄或媒体任务。
   assert.deepEqual(writes, [...expectedWrites, ...Array(3).fill(['POST', chapter + '/analysis/tasks'])])
+  if (process.argv.includes('--journey')) {
+    await verifyDirection(page, send, path, limited, controls, url, device)
+  } else await page.close()
+}
+
+async function verifyDirection(page, send, path, limited, controls, url, device) {
+  const button = name => page.getByRole('button', { name, exact: true })
+  const list = url + '&canvases=' + (await send(path)).id
+  await page.goto(list)
+  await button('新建拍摄方案').click()
+  await button('编辑导演决定').click()
+  const script = (await send(path)).structured_script
+  const target = script.scenes[0].items[5]
+  if (limited) await page.getByLabel('决定范围').selectOption(target.id)
+  const launch = button('授权生成导演决定')
+  await launch.waitFor({ timeout: 4000 })
+  await button('取消编辑').click()
+  assert.deepEqual(await send(path + '/shooting-plans'), [])
+  assert.equal((await send(controls)).direction_calls?.length ?? 0, 0)
+  await button('编辑导演决定').click()
+  if (limited) await page.getByLabel('决定范围').selectOption(target.id)
+  const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
+  await launch.click()
+  const response = await receipt
+  assert.ok(response.ok(), await response.text())
+  const task = (await response.json()).data.task_id
+  const plans = path + '/shooting-plans'
+  const [created] = await send(plans)
+  const read = () => send(plans + '/' + created.id)
+  const expected = limited ? '贴近阿旧，保持环境静默。' : '以眼镜交接引导视线，保持克制的环境声。'
+  await page.getByText('导演候选待核对', { exact: true }).waitFor({ timeout: 8000 }).catch(async error => {
+    console.log(await page.getByRole('region', { name: '导演决定' }).innerText(), await send(controls.replace('/test/runtime-controls', '/api/v1/film/tasks/' + task + '/result')))
+    throw error
+  })
+  assert.equal((await read()).direction, null)
+  const { direction_calls: calls } = await send(controls)
+  assert.equal(calls.length, 2)
+  assert.doesNotMatch(JSON.stringify(calls), /raw_text|source_text|identity_basis|conversion/)
+  const scope = JSON.parse(calls.at(-1).at(-1))
+  assert.equal(scope.target, limited ? target.id : '')
+  if (limited) assert.doesNotMatch(JSON.stringify(calls), /眼镜|车间|工程师|林渡/)
+  assert.deepEqual(scope.scenes[0].items.map(i => i.text), (limited ? [target] : script.scenes[0].items).map(i => i.text))
+  await button('保存并采用').click()
+  await page.getByText(limited ? '已采用 · 局部决定' : '已采用 · 导演阐述', { exact: true }).waitFor()
+  const actual = await read()
+  assert.deepEqual(actual.direction, limited ? { statement: '', decisions: { [target.id]: expected } }
+    : { statement: expected, decisions: {} })
+  const summaries = await send(plans)
+  const updated = summaries[0].updated_at
+  assert.ok(Date.parse(updated) >= Date.parse(created.updated_at))
+  assert.deepEqual(summaries, [{ ...created, revision: 2, updated_at: updated }])
+  await button('返回画布列表').click()
+  await button(created.name).click()
+  await page.getByText(expected, { exact: true }).waitFor()
+  await button('编辑导演决定').click()
+  if (limited) await page.getByLabel('决定范围').selectOption(target.id)
+  await page.getByText(/复用已采用的决定/).waitFor()
+  assert.equal(await launch.count(), 0)
+  assert.equal((await send(controls)).direction_calls.length, 2)
+  // 返回释放、重开及只读核对不改变内容更新时间。
+  assert.deepEqual(await send(plans), summaries)
+  const result = await send(controls.replace('/test/runtime-controls', '/api/v1/film/tasks/' + task + '/result'))
+  assert.equal(result.usage.plan.requests, 2)
+  assert.equal(result.usage.plan.tools, 1)
+  assert.equal(result.metadata.plan_id, actual.id)
+  assert.equal(result.metadata.revision, 1)
+  assert.equal(result.status, 'succeeded')
+  assert.deepEqual(scope.requirements, actual.requirements)
+  console.log('导演决定', actual.chapter_id, actual.id, task, scope.target, expected, result.usage.plan)
+  if (device) {
+    await button('取消编辑').click()
+    await verifyTextPlan({ device, page, send, path, controls, list, actual, limited })
+  } else if (!limited) {
+    const select = page.getByLabel('决定范围')
+    const scene = script.scenes[0]
+    await select.selectOption(scene.id)
+    const post = target => page.request.post(plans + '/' + actual.id + '/direction-tasks', {
+      data: { edit_token: response.request().postDataJSON().edit_token, request_id: crypto.randomUUID(), revision: actual.revision, target },
+    })
+    assert.equal((await post('not-a-scene')).status(), 422)
+    assert.equal((await post('')).status(), 409)
+    for (const [mode, expectedNotice] of [['blocked', /导演设计受阻 · 表达要求冲突/],
+      ['unnecessary', /无需设计 · 沿用既有要求/], ['wrong-excerpt', /导演决定与本次范围或依据不符/]]) {
+      await send(controls, { report_mode: mode })
+      await launch.click()
+      await page.getByText(expectedNotice).waitFor({ timeout: 6000 })
+      const latest = JSON.parse((await send(controls)).direction_calls.at(-1).at(-1))
+      assert.equal(latest.statement, expected)
+      assert.equal(latest.target, scene.id)
+      assert.deepEqual(await read(), actual)
+      console.log(mode, '未改方案')
+    }
+  }
+  assert.deepEqual((await send(controls)).media_calls, [])
   await page.close()
+}
+
+// 在同一份 S07 正式稿上补齐文字设计。缺听闻事件时保留末句声音待查。
+async function verifyTextPlan({ device, page, send, path, controls, list, actual, limited }) {
+  const scene = actual.structured_script.scenes[0]
+  const detail = path + '/shooting-plans/' + actual.id
+  const click = name => page.getByRole('button', { name, exact: true }).click()
+  const art = '车间门框隔开内外，镜架边缘保留反光'
+  const camera = '门侧中景，交接时保持双手同框'
+  const layers = ['车间外微风', '袖口摩擦', '镜架轻响', '脚步渐远', '林渡近声澄清', '阿旧一侧只留环境声']
+  if (limited) layers.pop()
+  const initial = await send(controls)
+  await click('编辑美术与环境')
+  await page.getByLabel('美术场次').selectOption(scene.id)
+  await page.getByLabel('本场美术决定').fill(art)
+  await click('采用美术决定')
+  await click('编辑摄影方向')
+  await page.getByLabel('摄影场次').selectOption(scene.id)
+  await page.getByLabel('本场摄影方向').fill(camera)
+  await click('采用摄影方向')
+  const panel = page.getByRole('region', { name: '声音与留白' })
+  for (const [i, layer] of layers.entries()) {
+    await click('编辑声音与留白')
+    await panel.getByLabel('声音位置').selectOption(scene.items[i].id)
+    await panel.getByLabel('声音层次与留白').fill(layer)
+    await click('采用声音决定')
+    await panel.getByText(layer, { exact: false }).first().waitFor()
+  }
+  await click('返回画布列表')
+  const saved = await send(detail)
+  const fresh = await device()
+  const read = storyboardRequests(fresh, controls).send
+  await fresh.goto(list)
+  await fresh.getByRole('button', { name: actual.name, exact: true }).click()
+  await fresh.getByLabel('本次工作第 1 场').check()
+  await fresh.getByLabel('拟交付第 1 场').check()
+  const text = await fresh.getByRole('region', { name: '分镜交接' }).innerText()
+  console.log('文字交接', actual.id, saved.revision, text)
+  for (const word of [art, camera, ...layers, '未进入分镜', '工程师', '林渡', '阿旧', '眼镜']) assert.ok(text.includes(word), word)
+  assert.equal(text.match(/视听设计可用/g)?.length, layers.length)
+  if (limited) {
+    assert.match(text, /仍缺 · 声音.*阿旧没有听见/)
+    assert.match(await fresh.getByRole('region', { name: '本次范围' }).innerText(), /缺少事件判断 · 阿旧没有听见/)
+  }
+  await fresh.getByRole('button', { name: '生成分镜', exact: true }).click()
+  const team = fresh.getByRole('region', { name: '专业协作' })
+  await team.getByLabel('协作条目').selectOption(scene.items[5].id)
+  assert.match(await team.innerText(), limited ? /待补 · 声音/ : /可供分镜使用/)
+  assert.deepEqual(await read(detail), saved)
+  assert.deepEqual(saved.structured_script, (await read(path)).structured_script)
+  assert.deepEqual(saved.direction.decisions, actual.direction.decisions)
+  assert.equal(saved.direction.statement, actual.direction.statement)
+  assert.deepEqual(saved.design_reviews, {})
+  const end = await read(controls)
+  assert.deepEqual(end.direction_calls, initial.direction_calls)
+  assert.deepEqual(end.analysis_calls, initial.analysis_calls)
+  assert.deepEqual(end.media_calls, [])
+  await fresh.close()
 }

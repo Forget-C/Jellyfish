@@ -18,6 +18,7 @@ from app.services.studio.file_scope import project_private_file_query
 from app.services.studio.file_receipts import known_upload_ids
 from app.services.studio.files import build_file_service
 from app.services.studio.project_access import readable_projects
+from app.services.studio.plan_references import visible_plan_references
 from app.services.studio.look_file_locations import look_file_locations
 from app.services.task_queries import TaskQueries
 
@@ -68,6 +69,9 @@ async def _assets(db, ids, projects):
     )))
     locations, blocked = await look_file_locations(db, ids, projects)
     used.update(locations)
+    plans, hidden = await visible_plan_references(db, ids, projects)
+    used.update(row.file_id for row in plans)
+    blocked.update(hidden)
     for kind in ASSET_IMAGE_KINDS:
         spec = entity_spec(kind)
         model, image = spec.model, spec.image_model

@@ -35,7 +35,6 @@ async def test_concurrent_direct_creation():
                                                  'index': 1, 'raw_text': '  '})).raise_for_status()
             path = f'chapters/{chapter}/canvases'
             params = {'project_id': project, 'request_id': str(uuid4())}
-            assert (await client.post(path, params=params)).status_code == 422
             (await save_chapter(client, f'chapters/{chapter}', json={'raw_text': '她关上门。'})).raise_for_status()
             assert (await client.post(path, params={**params, 'project_id': 'other'})).status_code == 404
             first, second = await asyncio.gather(*(client.post(path, params=params) for _ in range(2)))

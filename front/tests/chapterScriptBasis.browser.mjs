@@ -1,3 +1,4 @@
+import { openCardList } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
@@ -7,19 +8,29 @@ const identities = [{ name: '林渡', unit: 2, excerpt: '林渡转身', attribut
 const references = [1, 2].map(occurrence => ({
   occurrence, excerpt: '林渡', targets: [0], certainty: '已确定', role: '提及', reason: '同一人', evidence: ['林渡转身'],
 }))
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, output, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's07-basis-', port: 16753, apiPort: 17753,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {
   const page = await device()
-  const { send, headers } = storyboardRequests(page)
+  const { send, headers } = storyboardRequests(page, api + '/test/runtime-controls')
   const url = origin + '/projects/canvas-project?tab=chapters'
   const button = name => page.getByRole('button', { name, exact: true })
-  const click = name => button(name).click({ timeout: 4000 })
+  const click = name => button(name).click({ timeout: 5000 })
   const { id, open } = await enterUnderstanding({ page, url, index: 2, title: '车间', raw })
   const path = studio + '/chapters/' + id
+  const preview = async (chapter = id) => {
+    await page.goto(url + '&canvases=' + chapter)
+    await click('新建拍摄方案')
+    const modal = page.getByRole('dialog', { name: '拍摄准备', exact: true })
+    await modal.waitFor({ timeout: 4000 })
+    return modal
+  }
+  const initial = await preview()
+  await initial.getByText('尚未采用正式剧本').waitFor({ timeout: 3000 })
+  await click('前往剧本')
   const save = async (name = '保存', chapter = id) => {
     const result = page.waitForResponse(r => r.url().endsWith('/chapters/' + chapter) && r.request().method() === 'PATCH')
     await click(name)
@@ -27,7 +38,6 @@ try {
     assert.ok(response.ok(), await response.text())
     return (await response.json()).data
   }
-  await click('剧本')
   await click('生成剧本')
   for (const label of ['授权补查全文身份', '授权补查指代']) await analyzeChapter(page, { id, api, send }, label)
   await save()
@@ -40,6 +50,9 @@ try {
   await page.getByText('剧本身份待确认', { exact: true }).waitFor({ timeout: 3000 })
   assert.equal(first.structured_script.identity_basis.status, 'pending')
   assert.equal(await button('进入拍摄准备').count(), 0)
+  const pending = await preview()
+  await pending.getByText('剧本身份待确认', { exact: true }).waitFor()
+  await click('前往剧本')
   const revised = raw + '\n动作：两位林渡同时进门。'
   await click('编辑原文')
   await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(revised)
@@ -73,11 +86,19 @@ try {
   await click('确认所选到草稿')
   const requests = []
   page.on('request', r => { if (r.url().endsWith('/tasks') && r.method() === 'POST') requests.push(r.url()) })
+  const calls = async () => (await send(api + '/test/runtime-controls')).analysis_calls.length
+  const count = await calls()
+  assert.ok(count > 0)
   const b = await save()
   assert.equal(b.understanding.confirmations.filter(row => row.kind === 'identity').length, 2)
   assert.deepEqual(b.structured_script, first.structured_script)
   const records = await send(path + '/history')
-  await click('剧本')
+  const outdated = await preview()
+  await outdated.getByText('剧本身份待确认', { exact: true }).waitFor()
+  await outdated.getByText('当前原文已变化，请按正式剧本留存的依据确认身份。').waitFor({ timeout: 3000 })
+  await outdated.getByText('核对正式剧本与当前原文的身份依据').click()
+  assert.deepEqual(await outdated.getByRole('blockquote').allTextContents(), [raw, revised])
+  await click('前往剧本')
   await page.getByText('核对正式剧本与当前原文的身份依据').click()
   await page.getByText('剧本身份待确认', { exact: true }).waitFor()
   const reject = async (state, keys, status, extra = {}) => {
@@ -124,8 +145,17 @@ try {
   } })
   assert.equal(denied.status(), 409)
   assert.equal(await button('进入拍摄准备').count(), 0)
+  await click('编辑原文')
+  await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(revised)
+  await save('保存', missing.id)
+  const changed = await send(studio + '/chapters/' + missing.id)
+  assert.equal(changed.structured_script.source_text, '林渡离开。')
+  const incomplete = await preview(missing.id)
+  await incomplete.getByText('请在故事理解中补齐全文身份，再主动更新剧本。').waitFor({ timeout: 3000 })
+  assert.equal(await button('按剧本留存依据确认身份').count(), 0)
   await click('前往故事理解补齐身份')
   await button('故事身份').waitFor()
+  assert.deepEqual(await send(studio + '/chapters/' + missing.id), changed)
   const query = '?project_id=canvas-project'
   const direct = await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {}, 'POST')
   assert.ok(direct.id)
@@ -134,6 +164,26 @@ try {
   await click('剧本')
   await button('进入拍摄准备').waitFor()
   const action = page.getByRole('textbox', { name: '动作', exact: true }).first()
+  await action.fill('本机未采用的剧情。')
+  const other = await device({ viewport: { width: 375, height: 812 } })
+  const writes = []
+  other.on('request', r => { if (r.method() !== 'GET' && r.url().includes('/api/')) writes.push(r.url()) })
+  await other.goto(url + '&canvases=' + id)
+  await other.getByRole('button', { name: '新建拍摄方案' }).click()
+  const dialog = other.getByRole('dialog', { name: '拍摄准备', exact: true })
+  await dialog.getByText('剧本身份已确认', { exact: true }).waitFor()
+  await dialog.getByText('当前原文已变化，可继续使用正式剧本已确认的身份依据。').waitFor({ timeout: 3000 })
+  const text = await dialog.innerText()
+  for (const expected of ['林渡转身', '还要 3.5 元', '参与者', '动作', '对白']) assert.ok(text.includes(expected), text)
+  assert.doesNotMatch(text, /本机未采用|两位林渡同时进门/)
+  await dialog.getByText('核对正式剧本与当前原文的身份依据').click()
+  assert.deepEqual(await dialog.getByRole('blockquote').allTextContents(), [raw, later.raw_text])
+  await other.getByRole('button', { name: '返回画布列表' }).click()
+  await other.reload()
+  await other.getByRole('button', { name: '新建拍摄方案' }).waitFor()
+  assert.deepEqual(writes, [])
+  assert.equal((await send(path)).has_shooting_plan, false)
+  await other.close()
   await action.fill('林渡回身。')
   await button('保存并进入拍摄准备').waitFor()
   await save('保存剧本')
@@ -174,6 +224,77 @@ try {
   await send(abandon, await send(abandon))
   assert.equal((await send(path)).has_shooting_plan, false)
   assert.equal((await send(path)).canvas_count, 1)
+  await open()
+  await click('进入拍摄准备')
+  await click('返回剧本')
+  const tasks = async () => (await send(api + '/api/v1/film/tasks')).items.map(task => task.id)
+  const originalTasks = await tasks()
+  const canvas = studio + '/generation-canvases/' + direct.id + query
+  await page.goto(origin + '/projects/canvas-project/chapters/' + id + '/canvases/' + direct.id)
+  const choose = async () => {
+    await click('更多操作')
+    await click('继续拍摄创作')
+    await page.getByText(/另建方案将在新画布交付/).waitFor()
+    // 仅为截图留出弹窗入场动画时间，后续操作通过可见控件定位。
+    await page.waitForTimeout(600)
+    await page.screenshot({ path: output + '/choice-' + page.viewportSize().width + '.png' })
+  }
+  await choose()
+  await click('在当前画布补充')
+  await openCardList(page)
+  await click('文本卡')
+  await page.getByRole('textbox', { name: '文本内容', exact: true }).fill('仅在画布试拍')
+  await click('关闭详情')
+  await click('保存画布')
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  const savedCanvas = await send(canvas)
+  assert.ok(savedCanvas.document.cards.length > direct.document.cards.length)
+  await page.setViewportSize({ width: 375, height: 768 })
+  await choose()
+  await page.context().route('**/*', route =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+  const popup = page.waitForEvent('popup')
+  await page.getByRole('link', { name: '另建正式拍摄方案' }).click()
+  const plan = await popup
+  const preparation = plan.getByRole('dialog', { name: '拍摄准备', exact: true })
+  await preparation.getByText('林渡转身看门。', { exact: true }).waitFor({ timeout: 10000 })
+  assert.doesNotMatch(await preparation.innerText(), /仅在画布试拍/)
+  const plans = path + '/shooting-plans'
+  assert.deepEqual(await send(plans), [])
+  await plan.getByRole('button', { name: '保存方案', exact: true }).click()
+  await plan.getByText('方案已保存', { exact: true }).waitFor()
+  const [createdPlan] = await send(plans)
+  const detail = plans + '/' + createdPlan.id
+  const original = await send(detail)
+  assert.deepEqual(original.structured_script, (await send(path)).structured_script)
+  await plan.getByRole('button', { name: '返回剧本', exact: true }).click()
+  await plan.getByRole('textbox', { name: '动作', exact: true }).first().fill('林渡收回目光。')
+  await plan.getByRole('button', { name: '保存并查看画布', exact: true }).click()
+  await plan.waitForURL('**&canvases=' + id)
+  await plan.getByRole('button', { name: createdPlan.name, exact: true }).waitFor()
+  assert.equal(await plan.getByRole('dialog', { name: '拍摄准备' }).count(), 0)
+  const pendingPlans = plan.getByRole('region', { name: '尚未交付' })
+  await pendingPlans.getByText(/共 1 场 · 已完成分镜 0 场 · 较早剧本/).waitFor({ timeout: 5000 })
+  const delivered = plan.getByRole('region', { name: '已有画布' })
+  await delivered.getByRole('link', { name: savedCanvas.document.name, exact: true }).waitFor()
+  assert.equal(await delivered.getByText('拍摄设计').count(), 0)
+  assert.deepEqual(await send(detail), original)
+  await pendingPlans.getByRole('button', { name: createdPlan.name, exact: true }).click()
+  await preparation.getByText('本窗口正在编辑', { exact: true }).waitFor()
+  const renamed = plan.waitForResponse(r => r.url().endsWith('/shooting-plans/' + createdPlan.id) && r.request().method() === 'PUT')
+  await preparation.getByRole('textbox', { name: '方案名称' }).fill('车间夜景')
+  assert.ok((await renamed).ok())
+  await preparation.getByText('方案已保存', { exact: true }).waitFor()
+  await preparation.getByRole('button', { name: '返回画布列表' }).click()
+  await pendingPlans.getByRole('button', { name: '车间夜景', exact: true }).waitFor()
+  assert.deepEqual(await send(detail), { ...original, revision: original.revision + 1, name: '车间夜景' })
+  await plan.goto(url)
+  await plan.getByRole('row').filter({ hasText: '车间' }).getByText('1 套尚未交付').waitFor()
+  assert.deepEqual(await send(canvas), savedCanvas)
+  assert.deepEqual(await tasks(), originalTasks)
+  assert.deepEqual((await send(api + '/test/runtime-controls')).media_calls, [])
+  console.log('independent', direct.id, savedCanvas.revision, createdPlan.id)
   assert.deepEqual(requests, [])
-  console.log(id, records.length, missing.id)
+  assert.equal(await calls(), count)
+  console.log(id, records.length, missing.id, count)
 } finally { await cleanup() }

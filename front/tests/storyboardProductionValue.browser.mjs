@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
@@ -7,6 +8,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const button = name => page.getByRole('button', { name, exact: true })
@@ -28,9 +30,7 @@ try {
     } },
   })
   await page.goto(origin + '/projects/canvas-project?tab=dashboard')
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, 'factory')
   await button('智能划分').click()
   await button('放弃候选').waitFor()
   await button('确认划分').click()

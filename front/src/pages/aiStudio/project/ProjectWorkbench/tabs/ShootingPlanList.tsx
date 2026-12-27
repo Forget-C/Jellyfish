@@ -1,0 +1,192 @@
+import { Alert, Button, Checkbox, Input, Modal, Radio, Space } from 'antd'
+import { useEffect, useState, type ReactNode } from 'react'
+import { StudioChaptersService, type ChapterRead, type PlanDiscardPreview, type PlanRead, type PlanSummary } from '../../../../../services/generated'
+import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
+import { useUiText } from '../../../../../uiText'
+import { PlanLossDetails, planBusy } from '../../../chapter/components/PlanLossDetails'
+import { ChapterCanvasRow } from './ChapterCanvasRow'
+
+export function ShootingPlanList({ chapterId, refresh, open, onDeleted, q, draftCount, children }: {
+  onDeleted: () => void
+  q: string; draftCount: number; children: ReactNode
+  chapterId: string; refresh: number; open: (id: string) => void
+}) {
+  const t = useUiText()
+  const [plans, setPlans] = useState<PlanSummary[]>([])
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const request = StudioChaptersService.listShootingPlans({ chapterId })
+    void request.then(({ data }) => {
+      if (!request.isCancelled) { setPlans(data ?? []); setError('') }
+    }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
+    return () => request.cancel()
+  }, [chapterId, refresh])
+  const matches = plans.filter(plan => plan.name.toLowerCase().includes(q.toLowerCase()))
+  if (!error && !matches.length && !draftCount) return null
+  return <section className="chapter-canvas-drafts" aria-label={t('尚未交付')}>
+    <div className="chapter-canvas-heading"><strong>{t('尚未交付')}</strong>{!error && <span>{matches.length + draftCount}</span>}</div>
+    <div className="chapter-canvas-draft-items">
+      {error && <Alert type="error" message={error} />}
+      {matches.map(plan => <ChapterCanvasRow key={plan.id} id={'plan-' + plan.id} name={plan.name}
+        label={plan.name} onClick={() => open(plan.id)}
+        actions={<Space direction="vertical" size={0} key={plan.revision}>
+          <CopyPlan chapterId={chapterId} plan={plan} open={open} />
+          <DiscardPlan chapterId={chapterId} plan={plan} onDeleted={onDeleted} />
+        </Space>}
+        detail={<><time dateTime={plan.updated_at}>{new Date(plan.updated_at).toLocaleString()}</time>
+          <span className="chapter-canvas-progress">
+          {t('共 {{count}} 场 · 已完成分镜 0 场', { count: plan.scene_count })} · {plan.current_script ? t('当前剧本') : t('较早剧本')} · {plan.id.slice(0, 8)}
+        </span></>} />)}
+      {children}
+    </div>
+  </section>
+}
+
+const categories = {
+  requirements: '创作要求',
+  statement: '导演阐述',
+  designs: '专业设计',
+  objects: '制作对象及适用形象',
+} as const
+
+function CopyPlan({ chapterId, plan, open }: {
+  chapterId: string; plan: PlanSummary; open: (id: string) => void
+}) {
+  const t = useUiText()
+  const [source, setSource] = useState<PlanRead>()
+  const [target, setTarget] = useState('')
+  const [name, setName] = useState('')
+  const [chapter, setChapter] = useState<ChapterRead>()
+  const [script, setScript] = useState<'original' | 'current'>()
+  const current = script === 'current' ? chapter : undefined
+  const scenes = current?.structured_script?.scenes ?? source?.structured_script.scenes ?? []
+  const order = source?.shooting_order.filter(id => scenes.some(scene => scene.id === id)) ?? []
+  const [selected, setSelected] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const scope = { chapterId, planId: plan.id }
+  const start = async () => {
+    setError('')
+    setBusy(true)
+    setTarget(crypto.randomUUID())
+    setSelected([])
+    setScript(undefined)
+    setChapter(undefined)
+    setSource(undefined)
+    try {
+      const { data } = await StudioChaptersService.getShootingPlan(scope)
+      if (!data || data.revision !== plan.revision) throw new Error(t('来源方案已更新，请刷新列表'))
+      if (!plan.current_script) {
+        const result = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId })
+        setChapter(result.data ?? undefined)
+      }
+      setSource(data)
+      setName(t('{{name}} 副本', { name: data.name.slice(0, 122) }))
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
+  const submit = async () => {
+    if (!source || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await StudioChaptersService.copyShootingPlan({ ...scope, requestBody: {
+        chapter_version: current?.basis_version,
+        target_id: target, revision: source.revision, basis_version: source.basis_version, name: name.trim(),
+        requirements: selected.includes('requirements'), statement: selected.includes('statement'),
+        designs: selected.includes('designs'), objects: selected.includes('objects'),
+      } })
+      setTarget('')
+      open(target)
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
+  const cancel = () => { if (!busy) { setTarget(''); setSource(undefined) } }
+  return <span onKeyDown={event => {
+    if (target && event.key === 'Escape') { event.stopPropagation(); cancel() }
+  }}>
+    <Button type="text" aria-label={t('复制方案') + ' ' + plan.name} onClick={start}>{t('复制方案')}</Button>
+    <Modal open={!!target} title={t('复制拍摄方案')} okText={t('创建副本')} cancelText={t('取消')}
+      confirmLoading={busy} onOk={submit} onCancel={cancel}
+      okButtonProps={{ disabled: !source || !script || !name.trim() }}>
+      {error && <Alert type="error" message={error} />}
+      {source && <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+        <strong>{plan.name} · {plan.current_script ? t('当前剧本') : t('较早剧本')}</strong>
+        <Radio.Group value={script} onChange={event => setScript(event.target.value)}>
+          <Space direction="vertical">
+            <Radio value="original">{t('沿用原方案剧本和拍摄范围')}</Radio>
+            {chapter && <Radio value="current" disabled={chapter.structured_script?.identity_basis?.status !== 'confirmed'}>
+              {t('改用当前正式剧本另建')}
+            </Radio>}
+          </Space>
+        </Radio.Group>
+        {chapter && chapter.structured_script?.identity_basis?.status !== 'confirmed' && <span>{t('请先采用正式剧本并确认身份')}</span>}
+        {current && <span>{t('仅保留能对应的场次与成果，新增场次需另选。原方案仍用旧稿。')}</span>}
+        <details>
+          <summary>{t('拍摄范围')} · {t('共 {{count}} 场', { count: order.length })} · {(current ?? source).basis_version.slice(0, 8)}</summary>
+          <ol style={{ maxHeight: 128, overflowY: 'auto' }}>
+            {order.map(id => {
+              const index = scenes.findIndex(scene => scene.id === id)
+              const scene = scenes[index]
+              return <li key={id}>{t('第 {{number}} 场', { number: index + 1 })} {scene.heading || scene.title}</li>
+            })}
+          </ol>
+        </details>
+        <label>{t('副本名称')}<Input maxLength={128} value={name} onChange={event => setName(event.target.value)} /></label>
+        <Checkbox.Group value={selected} onChange={setSelected}>
+          <Space direction="vertical">{Object.entries(categories).map(([key, label]) =>
+            <Checkbox key={key} value={key}>{t(label)}</Checkbox>)}</Space>
+        </Checkbox.Group>
+        <span>{t('只复制范围内已采用的内容。副本可独立修改，不带入任务和画布记录，不发起生成。')}</span>
+      </Space>}
+    </Modal>
+  </span>
+}
+
+function DiscardPlan({ chapterId, plan, onDeleted }: {
+  chapterId: string; plan: PlanSummary; onDeleted: () => void
+}) {
+  const t = useUiText()
+  const [preview, setPreview] = useState<PlanDiscardPreview>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const scope = { chapterId, planId: plan.id }
+  const start = async () => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const { data } = await StudioChaptersService.previewPlanDiscard(scope)
+      if (data) setPreview(data)
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
+  const submit = async () => {
+    if (!preview || busy || error || planBusy(preview.plan)) return
+    setBusy(true)
+    try {
+      await StudioChaptersService.discardShootingPlan({ ...scope, token: preview.token })
+      setPreview(undefined)
+      onDeleted()
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
+  const cancel = () => { if (!busy) { setPreview(undefined); setError('') } }
+  // 入场动画期间焦点可能仍在触发按钮上，Escape 只关闭预览。
+  return <span onKeyDown={event => {
+    if ((preview || error) && event.key === 'Escape') { event.stopPropagation(); cancel() }
+  }}>
+    <Button danger type="text" loading={busy && !preview} aria-label={t('放弃方案') + ' ' + plan.name}
+      onClick={start}>{t('放弃方案')}</Button>
+    <Modal title={t('放弃拍摄方案')} open={!!preview || !!error} cancelText={t('取消')}
+      okText={t('确认放弃方案')} confirmLoading={busy} onOk={submit}
+      okButtonProps={{ danger: true, disabled: !!error || !preview || planBusy(preview.plan) }}
+      onCancel={cancel}>
+      {preview && <>
+        <p>{t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')}</p>
+        <PlanLossDetails plan={preview.plan} />
+      </>}
+      {error && <Alert type="error" message={error} />}
+    </Modal>
+  </span>
+}

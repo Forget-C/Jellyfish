@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, func, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.sql.expression import Grouping
 
 from app.core.db import Base
 from app.models.base import TimestampMixin
@@ -27,6 +29,13 @@ class Project(Base, TimestampMixin):
     id: Mapped[str] = mapped_column(String(64), primary_key=True, comment="项目 ID")
     name: Mapped[str] = mapped_column(String(255), nullable=False, comment="项目名称")
     description: Mapped[str] = mapped_column(Text, nullable=False, default="", comment="项目简介")
+    creative_direction: Mapped[str | None] = mapped_column(Text)
+    directing_requirements: Mapped[str | None] = mapped_column(Text)
+    cinematography_requirements: Mapped[str | None] = mapped_column(Text)
+    art_requirements: Mapped[str | None] = mapped_column(Text)
+    performance_requirements: Mapped[str | None] = mapped_column(Text)
+    sound_requirements: Mapped[str | None] = mapped_column(Text)
+    editing_requirements: Mapped[str | None] = mapped_column(Text)
     style: Mapped[ProjectStyle] = mapped_column(String(32), nullable=False, comment="题材/风格")
     visual_style: Mapped[ProjectVisualStyle] = mapped_column(
         String(16),
@@ -307,3 +316,50 @@ class ChapterSaveReceipt(Base, TimestampMixin):
     chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey('chapters.id', ondelete='CASCADE'))
     fingerprint: Mapped[str] = mapped_column(String(64))
     result: Mapped[dict] = mapped_column(JSON)
+
+
+class ShootingPlan(Base):
+    """按章标识一次新建。保留初始名称以核对改名后的创建重放。"""
+    __tablename__ = "shooting_plans"
+
+    # 与 MySQL 对 now() 的反射结果一致，避免迁移检查重复生成默认值变更。
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=Grouping(func.now()))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=Grouping(func.now()), onupdate=func.now(),
+    )
+
+    chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    editor: Mapped[dict | None] = mapped_column(JSON)
+    initial_name: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(String(128))
+    revision: Mapped[int] = mapped_column(Integer)
+    basis_version: Mapped[str] = mapped_column(String(64))
+    structured_script: Mapped[dict] = mapped_column(JSON)
+    requirements: Mapped[dict | None] = mapped_column(JSON)
+    shared_looks: Mapped[list[dict] | None] = mapped_column(JSON)
+    object_designs: Mapped[list[dict] | None] = mapped_column(JSON)
+    arrangements: Mapped[dict | None] = mapped_column(JSON)
+    manual_objects: Mapped[list[dict] | None] = mapped_column(JSON)
+    design_data: Mapped[dict | None] = mapped_column("direction", JSON)
+
+    @property
+    def direction(self) -> dict | None:
+        """采用时的依据仅供服务端复查，不进入编辑、授权或候选内容。"""
+        if self.design_data is None:
+            return None
+        return {key: value for key, value in self.design_data.items() if key not in ("_basis", "_sync_reviews", "_object_reviews")} or None
+
+    @property
+    def object_reviews(self) -> list[dict]:
+        """补查核对记录不随导演决定外发。"""
+        return (self.design_data or {}).get("_object_reviews", [])
+
+    selected_scenes: Mapped[list[str] | None] = mapped_column("shooting_order", JSON)
+
+    @property
+    def shooting_order(self) -> list[str]:
+        """旧方案或尚未指定范围时，按所存剧本的原场序纳入所有有效场次。"""
+        if self.selected_scenes is None:
+            return [scene["id"] for scene in self.structured_script["scenes"]]
+        return self.selected_scenes

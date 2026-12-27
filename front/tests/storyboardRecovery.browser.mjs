@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -6,11 +7,15 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultNavigationTimeout(60000)
   const scenes = Array.from({ length: 5 }, (_, i) =>
     `第${i + 1}场｜雨夜。镜${3*i+1} 雨落。镜${3*i+2} 旁白中浮现童年回忆。镜${3*i+3} 镜头推向窗外。${'屋外雨声渐弱。'.repeat(35)}`)
   const note = '场记衔接说明：雨伞始终留在门口。'
+  // 已有完整原文理解。本例只计量中断前后发出的划分，不把补分析当作划分重试。
+  const raw_text = [...scenes, note].join('\n')
+  const source_classifications = [{ id: 'body', start: 0, end: [...raw_text].length, excerpt: raw_text, category: '剧情正文' }]
   const response = await page.request.post(studio + '/chapters', {
-    data: { id: 'preview', project_id: 'canvas-project', title: '雨夜', index: 1, raw_text: [...scenes, note].join('\n') },
+    data: { id: 'preview', project_id: 'canvas-project', title: '雨夜', index: 1, raw_text, source_classifications },
   })
   assert.ok(response.ok(), await response.text())
   const { send } = storyboardRequests(page)
@@ -19,9 +24,7 @@ try {
   const calls = async () => (await page.request.get(controls)).json()
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, 'preview')
   await control({ hold_division: true, inspect_budget: true })
   const submission = page.waitForResponse(r => r.url().includes('/analysis?') && r.request().method() === 'POST')
   await button('智能划分').click()
@@ -45,7 +48,10 @@ try {
   await control({ pause_worker: true })
   const retry = page.waitForResponse(r => r.url().includes('/analysis?') && r.request().method() === 'POST')
   await button('重试划分').click()
-  const next = (await (await retry).json()).data.task_id
+  await button('确认重试').click()
+  const retried = await retry
+  assert.ok(retried.ok(), await retried.text())
+  const next = (await retried.json()).data.task_id
   assert.notEqual(next, id)
   const restart = async count => {
     await control({ restart_worker: count === 2 ? 'before_send' : true })

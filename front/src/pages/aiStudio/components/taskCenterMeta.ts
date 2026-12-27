@@ -18,7 +18,11 @@ function sourceMeta(source: TaskSourceRead | null | undefined, task: TaskUiItem)
   if (!source) return {}
   const { kind, id, project_id: projectId, chapter_id: chapterId } = source
   let navigateTo: string | null = null
-  if (kind.startsWith('storyboard_') && projectId && chapterId) {
+  if (kind === 'shooting_direction' && projectId && chapterId) {
+    const query = new URLSearchParams({ tab: 'chapters', canvases: chapterId, prepare: id, directionTask: task.taskId })
+    navigateTo = '/projects/' + encodeURIComponent(projectId) + '?' + query
+  }
+  else if (kind.startsWith('storyboard_') && projectId && chapterId) {
     const query = new URLSearchParams({ tab: 'chapters', canvases: chapterId, draft: id, task: task.taskId })
     if (source.scene_id) query.set('scene', source.scene_id)
     if (source.question_id) query.set('question', source.question_id)
@@ -237,7 +241,7 @@ export function useResolvedTaskCenterTasks(
           const meta = sourceMeta(task.source, task)
           return {
             ...task,
-            sourceLabel: meta.sourceLabel ?? null,
+            sourceLabel: meta.sourceLabel ?? (task.taskKind === 'shooting_direction' ? uiText('方案已删除或无权访问') : null),
             onNavigate: meta.navigateTo ? () => navigate(meta.navigateTo!) : null,
           }
         }

@@ -57,12 +57,12 @@ class DispatchStorageError(DispatchStopped, SQLAlchemyError):
     """让模型停止格式回退，同时让宿主按原事务失败流程接管。"""
 
 
-async def verify_execution(worker, task, check=None):
+async def verify_execution(worker, task, check=None, *, recording_result=False):
     """保留在途结果，仅重查资格。等待期间无数据库事务，不重发或延长原期限。"""
     previous = None
     while True:
         try:
-            access = await _verify_current(worker, task)
+            access = await _verify_current(worker, task, recording_result)
             value = access
             if check is not None:
                 async with access.session() as db:
@@ -89,7 +89,7 @@ def _task_basis(task):
     return (task.project_id, task.kind, task.operation_source, task.target_type, task.target_id, task.input_snapshot)
 
 
-async def _verify_current(worker, task):
+async def _verify_current(worker, task, recording_result):
     """短会话使用重新解析的当前成员资格，旧执行者不得继续调用。"""
     try:
         principal = await worker.identity_provider.resolve(
@@ -114,6 +114,10 @@ async def _verify_current(worker, task):
                 chapter = await require_chapter(db, task.target_id, "execute")
                 if chapter.project_id != task.project_id:
                     raise DispatchDenied()
+            if task.kind == 'shooting_direction':
+                from app.services.chapters.plan_direction import verify_direction
+                await verify_direction(db, task.project_id, task.target_id, task.input_snapshot['task_public_metadata'],
+                                       recording_result=recording_result)
             if task.input_snapshot.get('chapter_batch'):
                 if (current.storyboard_interaction or {}).get('batch_pause'):
                     raise DispatchDenied('batch_paused', '已按要求暂停核对')

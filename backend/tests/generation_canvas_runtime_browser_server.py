@@ -134,6 +134,136 @@ class ControlledModel:
 
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
+        if 'read_direction_scope' in control.get('classification_tools', []):
+            usage = control.get('budget_usage')
+            control.setdefault('direction_calls', []).append([message.content for message in messages])
+            if messages[-1].type != 'tool':
+                # 让公开场所修改或项目撤权先于 Worker 的工具查询落地。
+                deadline = monotonic() + 40
+                while control.get('report_mode') == 'hold-scope' and monotonic() < deadline:
+                    sleep(.03)
+                return AIMessage(content='', usage_metadata=usage, tool_calls=[dict(id='scope', name='read_direction_scope', args={})],
+                                 response_metadata={'finish_reason': 'tool_calls'})
+            scope = json.loads(messages[-1].content)
+            if 'objects' in scope:
+                proposals = [dict(name='木椅', reason='需要特写'), dict(name='花瓶', reason='易碎道具')]
+                if scope['objects']['question'] == 'independent':
+                    proposals.append(dict(name='眼镜', reason='不属于本条'))
+                return AIMessage(content=json.dumps(dict(target=scope['target'], proposals=proposals), ensure_ascii=False))
+            if 'problem' in scope:
+                if '再查' in scope['suggestion']:
+                    return AIMessage(content='', tool_calls=[dict(id='again', name='read_direction_scope', args={})],
+                                     response_metadata={'finish_reason': 'tool_calls'})
+                advice = dict(requires=[], item='pass', method='focus', evidence='沿桌后向窗边，眼镜保持镜脚朝右',
+                              staging='保持桌边站位与先后顺序', director='保留交接节奏，允许偏离正面',
+                              impact='放宽正面要求后可以看清镜脚', alternative='移动设备会增加费用',
+                              recommendation='保持站位，等待递出时跟焦，避免改变剧情')
+                camera = dict(status='candidate', target=scope['target'], excerpt=scope['scenes'][0]['items'][0]['text'],
+                              text='从侧窗拍交接', coordination=dict(gaze='目光跟随眼镜', movement='沿桌后入画',
+                                                              axis='桌边同框', visibility='绕开南窗设备'))
+                if '升高' in scope['suggestion']:
+                    camera['text'] = '升高镜头俯拍交接'
+                    advice.update(method='raise', recommendation='改为从上方观察')
+                if '提前揭示' in scope['suggestion']:
+                    advice.update(requires=['reveal', 'cost'], impact='提前露脸会改变揭示时机，移动设备还需追加费用',
+                                  recommendation='保留原处理，先核实是否允许提前揭示')
+                    camera['text'] = '移动设备，正面露脸'
+                return AIMessage(content=json.dumps(dict(review=advice, camera=camera), ensure_ascii=False))
+            if 'parts' in scope:
+                deadline = monotonic() + 40
+                while control.get('report_mode') == 'hold-team' and monotonic() < deadline:
+                    sleep(.03)
+                proposals = {}
+                for key, part in scope['parts'].items():
+                    text = {'art': '东侧留空，晨光从院门穿入', 'camera': '固定全景，保留雾中高光', 'sound': '远处鸟鸣'}[key]
+                    proposals[key] = dict(target=part['target'], excerpt=part['scenes'][0]['items'][0]['text'],
+                                          text=text, status='candidate')
+                    if key == 'sound':
+                        proposals[key]['sound'] = dict(layers=text)
+                return AIMessage(content=json.dumps(proposals, ensure_ascii=False), usage_metadata=usage)
+            item = scope['scenes'][0]['items'][0]
+            text = '贴近阿旧，保持环境静默。' if scope['target'] else '以眼镜交接引导视线，保持克制的环境声。'
+            if scope.get('performance'):
+                item = next(row for row in scope['scenes'][0]['items']
+                            if any(person['id'] == scope['target'] for person in row['participants']))
+                text = ('为掩饰拿走钥匙，先收住呼吸，沉默两拍再答，语气平稳。' if scope['target'] == 'voice'
+                        else '想确认钥匙下落却误认对方是弟弟，听见否认仍未确信，目光移向桌面，仅此刻紧张手抖。')
+            if scope.get('camera'):
+                framing = '钥匙居下' if scope['requirements'].get('video_ratio') == '9:16' else '钥匙居右'
+                text = f'中景从远端客观观察，透视收紧，{framing}，缓推转焦钥匙，压暗窗外高光，冷调保留灯下暖色，路径待核。'
+            if scope.get('art'):
+                text = '九十年代，灰砖旧厂。磨损的铁架边挂着湿工装，入口上方钨丝灯照着积水，钥匙独立备道具。待核实灯架高度。'
+            mode = control.get('report_mode')
+            status = mode if mode in ('blocked', 'unnecessary') else 'candidate'
+            excerpt = '不属于该稿' if mode == 'wrong-excerpt' else item['text']
+            if status != 'candidate':
+                text = '表达要求冲突' if status == 'blocked' else '沿用既有要求'
+            if status == 'blocked' and '提前露灯' in scope.get('suggestion', ''):
+                text = '提前露灯与第八场先听开关声、避免提前露灯的决定冲突'
+            candidate = dict(target=scope['target'], excerpt=excerpt, text=text, status=status)
+            if scope.get('camera', {}).get('blocking') and scope['target'] == 'office':
+                candidate.update(text='反向中景跟焦眼镜，保留桌边交接。',
+                                 coordination=dict(gaze='桌左者视线由画右指向画左的镜脚，用手未定',
+                                                   movement='桌右者沿桌后从画左入画向右靠近，不出画',
+                                                   axis='连续绕桌越轴，以双人同框交代新方向，双方没有换位',
+                                                   visibility='南窗设备遮挡，机位先侧移避开，再收紧构图'))
+                if status == 'blocked':
+                    candidate.pop('coordination')
+                    candidate.update(text='限定南窗正面与设备遮挡冲突，无法看清递出眼镜',
+                                     excluded=['raise', 'shift', 'crop'], attempts='试过抬高机位仍受挡，横移会偏离正面，缩紧构图会丢失交接')
+                if mode == 'malformed':
+                    candidate['coordination']['axis'] = ' '
+            if scope.get('performance') and scope['target'] == 'voice' and status == 'candidate':
+                candidate['alternatives'] = ['为保护同伙而隐瞒']
+            if scope.get('blocking') and status == 'candidate':
+                candidate.update(text='铃响后', blocking=dict(
+                    trigger='铃响后', continuity='沿桌后向窗边，眼镜保持镜脚朝右', outcome='caught',
+                    moves=[dict(participant='left', start='桌左', facing='朝右', focus='镜脚', path='原地伸手',
+                                speed='慢', contact='递出', reaction='松指', end='留在桌左'),
+                           dict(participant='right', start='桌右', facing='朝左', focus='眼镜', path='避开窗框沿桌后靠近',
+                                speed='迟半拍', contact='接取', reaction='低头观察', end='窗边', needs_passage=True)]))
+            if scope.get('editing') and status == 'candidate':
+                coverage = '听筒细节、站台环境和阿青反应'
+                candidate.update(text=coverage, editing=dict(coverage=coverage, transition='尾音桥接，停顿后切阿青反应'),
+                                 story_change='提前揭示来电者身份？')
+            if scope.get('sound') and status == 'candidate':
+                candidate.update(text='听筒人声优先，远处列车声压低', sound=dict(
+                    layers='听筒人声优先，远处列车声压低', delivery='急促，右侧电话音，字音清晰',
+                    coverage='首段至省略号，铃声打断，次段续至句末，末字与列车声重叠',
+                    audience='观众独听完整澄清', audible='阿青在隔音门外不可听', heard='阿青没听到',
+                    understood='阿青未获澄清', believed='阿青原判断不变', implementation='后期混录'))
+            if any(row.get('cue') for row in scope['scenes'][0]['items']) and status == 'candidate':
+                if scope.get('sound'):
+                    candidate.update(text='第三声拉近', sound=dict(layers='第三声拉近'))
+                if scope.get('performance'):
+                    candidate.update(text='第三声结束后停半秒再转身')
+                if scope.get('editing'):
+                    candidate.pop('story_change', None)
+                    candidate.update(text='第三声切门内', editing=dict(coverage='第三声切门内'))
+            if scope.get('camera', {}).get('reveal'):
+                check = dict(conflict='清晰露脸或画面文字、字幕出现姓名违反本场禁令',
+                             risk='玻璃反光、对白称呼与沙哑尾音可能泄露身份',
+                             hint='服装袖章是导演允许的暗示', reference='正面照仅供体态，不构成冲突',
+                             impact='压暗反射并收紧构图，称呼和声音辨识度仍需试听', requires=[])
+                candidate.update(text='取肩后背影，压暗玻璃反射，遮挡正脸与姓名牌，保留袖章')
+                if mode == 'change-reveal':
+                    check.update(requires=['reveal', 'manual'], impact='提前露脸会推翻人工决定，让观众与守卫同时认出林渡')
+                    candidate.update(text='正面特写，提前露脸')
+                return AIMessage(content=json.dumps(dict(reveal=check, camera=candidate), ensure_ascii=False))
+            if mode == 'partial-team':
+                if scope.get('art'):
+                    candidate.update(text='东侧留空，晨光从院门穿入')
+                if scope.get('camera'):
+                    candidate.update(excerpt='别场依据')
+                if scope.get('sound'):
+                    candidate = dict(target=scope['target'], excerpt=excerpt, status='blocked', text='衣料声缺少造型依据')
+            if mode == 'hold-direction':
+                deadline = monotonic() + 20
+                while control.get('report_mode') == mode and monotonic() < deadline:
+                    sleep(.03)
+            if mode == 'options':
+                candidate['alternatives'] = ['只拍灯丝，暂时不露人物。']
+            return AIMessage(content=json.dumps(candidate, ensure_ascii=False), usage_metadata=usage)
         if (fixture := os.getenv("CANVAS_TEST_SOURCE_REVIEW")) and (
                 not os.getenv('CANVAS_BROWSER_ANALYSIS')
                 or messages[1].content.startswith(('## 原文剧本', '## 一致性检查结果'))
@@ -1426,6 +1556,8 @@ async def set_control(body: dict = Body(...)):
                 await connection.exec_driver_sql('''
                     CREATE TRIGGER reject_canvas_receipts BEFORE INSERT ON generation_canvas_save_receipts
                     BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END''')
+    if body.get('direction_limit'):
+        task_budget.TOOL_LIMIT = 2
     if body.get('expire_events'):
         from sqlalchemy import delete
         from app.models.generation_canvas import CanvasEvent

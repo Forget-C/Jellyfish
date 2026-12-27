@@ -20,6 +20,11 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
+from app.schemas.studio.shooting_plans import PlanCopy, PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
+from app.services.chapters import plan_copy, plan_deletion, shooting_plans, plan_editor, plan_sync
+from app.services.chapters.plan_direction import DirectionRequest, submit_direction
+from app.schemas.studio.production_objects import ProductionObject
+from app.services.chapters.production_objects import enumerate_objects
 from app.schemas.studio import chapter_sources
 from app.schemas.studio import chapter_updates
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
@@ -77,10 +82,12 @@ async def list_chapters(
         await require_project(db, project_id, "read")
     items, total, counts, sequence_count_by_chapter = await identity_outline.chapter_page(
         db, project_id, q, first_index, last_index, order, is_desc, page, page_size)
+    pending = await shooting_plans.undelivered_counts(db, [item.id for item in items])
     return paginated_response(
         [
             ChapterRead.model_validate(x).model_copy(update={
                 "sequence_count": sequence_count_by_chapter.get(x.id, 0), "canvas_count": counts.get(x.id, 0),
+                "undelivered_count": pending.get(x.id, 0),
             })
             for x in items
         ],
@@ -359,8 +366,10 @@ async def get_chapter(
     res = await db.execute(count_stmt)
     sequence_count = int(res.scalar() or 0)
     counts = await canvas_counts(db, [chapter_id])
+    pending = await shooting_plans.undelivered_counts(db, [chapter_id])
     return success_response(ChapterRead.model_validate(obj).model_copy(update={
         "sequence_count": sequence_count, "canvas_count": counts.get(chapter_id, 0),
+        "undelivered_count": pending.get(chapter_id, 0),
         "has_shooting_plan": await has_shooting_plan(db, chapter_id),
     }))
 
@@ -474,7 +483,7 @@ async def latest_canvas_basis(chapter_id: str, storyboard: bool,
 async def direct_create_canvas(
     chapter_id: str, project_id: str, request_id: UUID, db: AsyncSession = Depends(workbench_db("create", detail=True), scope="function"),
 ) -> ApiResponse[CanvasRead]:
-    """从本章已保存原文直接创建画布，重复请求返回同一画布。"""
+    """直接创建章节画布，允许原文为空，重复请求返回同一画布。"""
     return created_response(await create_chapter_canvas(db, project_id, chapter_id, request_id))
 
 
@@ -862,3 +871,106 @@ async def analyze_chapter_source(
     """主动分析已保存的原文，按授权范围更新。"""
     await require_chapter(db, chapter_id, "execute")
     return created_response(await chapter_tasks.submit_analysis(db, chapter_id, body, clue_project=access.readable_project))
+
+
+@router.get("/{chapter_id}/production-objects", operation_id="preview_production_objects")
+async def preview_production_objects(
+    chapter_id: str, basis_version: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[ProductionObject]]:
+    """未建档时只预览当前正式稿，依据变化后须重新打开。"""
+    chapter = ChapterRead.model_validate(await require_chapter(db, chapter_id, "read"))
+    if chapter.basis_version != basis_version:
+        raise HTTPException(409, "正式章节已更新，请先核对差异")
+    return success_response(enumerate_objects(chapter.structured_script) if chapter.structured_script else [])
+
+
+@router.get("/{chapter_id}/shooting-plans", operation_id="list_shooting_plans")
+async def list_shooting_plans(
+    chapter_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[PlanSummary]]:
+    """本章已保存的拍摄方案。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    return success_response(await shooting_plans.summaries(db, chapter))
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}", operation_id="get_shooting_plan")
+async def get_shooting_plan(
+    chapter_id: str, plan_id: UUID, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[PlanRead]:
+    """读取指定方案实际采用的正式剧本。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    return success_response(shooting_plans.detail(await shooting_plans.read(db, chapter.id, str(plan_id))))
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/discard-preview", operation_id="preview_plan_discard")
+async def preview_plan_discard(
+    chapter_id: str, plan_id: UUID, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[chapter_sources.PlanDiscardPreview]:
+    """列出未交付内容、编辑、任务和实际引用，不更改方案。"""
+    chapter = await require_chapter(db, chapter_id, "delete")
+    await require_chapter(db, chapter_id, "read")
+    plan, token = await plan_deletion.discard(db, chapter, str(plan_id))
+    return success_response(chapter_sources.PlanDiscardPreview(plan=plan, token=token))
+
+
+@router.delete("/{chapter_id}/shooting-plans/{plan_id}", operation_id="discard_shooting_plan")
+async def discard_shooting_plan(
+    chapter_id: str, plan_id: UUID, token: str = Query(pattern="^[a-f0-9]{64}$"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None]:
+    """按预览放弃一个未交付方案。"""
+    chapter = await require_chapter(db, chapter_id, "delete", lock=True)
+    await require_chapter(db, chapter_id, "read")
+    await plan_deletion.discard(db, chapter, str(plan_id), token)
+    return empty_response()
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/editor", operation_id="edit_shooting_plan")
+async def edit_shooting_plan(
+    chapter_id: str, plan_id: UUID, body: PlanEditorRequest, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[PlanEditorRead]:
+    """取得、续期、接管或释放独立于画布的方案编辑权。"""
+    chapter = await require_chapter(db, chapter_id, "update", lock={"read": True})
+    await require_chapter(db, chapter_id, "read")
+    return success_response(await plan_editor.edit(db, chapter.id, str(plan_id), body))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/sync", operation_id="sync_shooting_plan")
+async def sync_shooting_plan(
+    chapter_id: str, plan_id: UUID, body: PlanSync, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[PlanSyncResult]:
+    """预览或明确确认整套方案换稿，不自动发起任务。"""
+    chapter = await require_chapter(db, chapter_id, "update", lock={"read": True})
+    await require_chapter(db, chapter_id, "read")
+    return success_response(await plan_sync.sync(db, chapter, str(plan_id), body))
+
+
+@router.put("/{chapter_id}/shooting-plans/{plan_id}", operation_id="save_shooting_plan")
+async def save_shooting_plan(
+    chapter_id: str, plan_id: UUID, body: PlanSave, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[PlanRead]:
+    """同次创建始终使用相同的方案编号。"""
+    # 首次创建时尚无方案行可锁。已有方案只需共享章锁稳定剧本，各自独占方案行。
+    chapter = await require_chapter(db, chapter_id, "update", lock={"read": True} if body.revision else True)
+    await require_chapter(db, chapter_id, "read")
+    return success_response(shooting_plans.detail(await shooting_plans.save(db, chapter, str(plan_id), body)))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/copies", operation_id="copy_shooting_plan")
+async def copy_shooting_plan(
+    chapter_id: str, plan_id: UUID, body: PlanCopy, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[PlanRead]:
+    """按选定类别另建独立方案。"""
+    chapter = await require_chapter(db, chapter_id, "update", lock=True)
+    await require_chapter(db, chapter_id, "read")
+    return success_response(shooting_plans.detail(await plan_copy.create(db, chapter, str(plan_id), body)))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/direction-tasks", operation_id="generate_plan_direction")
+async def generate_plan_direction(
+    chapter_id: str, plan_id: UUID, body: DirectionRequest, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[TaskCreatedRead]:
+    """明确授权后从当前方案范围生成导演、美术、摄影、走位、表演、剪辑或声音候选，或补查制作对象。组合或分开协作仅补本场美术、摄影与所选条目声音。"""
+    chapter = await require_chapter(db, chapter_id, "execute", lock=True)
+    await require_chapter(db, chapter_id, "read")
+    return success_response(await submit_direction(db, chapter, str(plan_id), body))

@@ -58,6 +58,20 @@ async function verifyRecipient() {
   await button('剧本').click()
   await button('生成剧本').click()
   await verifyScript(page, api, path, await send(path), send)
+  const planPreview = process.argv.includes('--plan-preview')
+  if (planPreview) {
+    await open()
+    const { checkPreparation } = await import('./script-handoff.mjs')
+    await checkPreparation(page, send, path)
+  }
+  const list = url + '&canvases=' + id
+  if (planPreview) {
+    await page.goto(list)
+    await button('新建拍摄方案').click()
+    await page.getByRole('textbox', { name: '方案名称' }).fill('原交接')
+    await page.getByText('方案已保存', { exact: true }).waitFor()
+    await button('返回画布列表').click()
+  }
   const before = await send(path)
   const original = before.structured_script
   const replacement = original.scenes[1].participants[0].identity_id
@@ -158,6 +172,21 @@ async function verifyRecipient() {
   assert.deepEqual(pending.scenes.slice(1), original.scenes.slice(1))
   assert.deepEqual(pending.recipient_edits, [{ event_index: 0, started: replacement, pending: [original.scenes[2].items[0].id] }])
   assert.deepEqual(waiting.understanding, before.understanding)
+  if (planPreview) {
+    await page.goto(list)
+    await button('原交接').click()
+    await page.getByText('核对剧本差异', { exact: true }).click()
+    const changes = await page.getByRole('region', { name: '剧本变化' }).innerText()
+    assert.match(changes, /阿旧开始持有/)
+    assert.match(changes, /江涛开始持有/)
+    assert.match(changes, /第 3 场[\s\S]*交接未决/)
+    assert.ok(!changes.includes(lines[1]))
+    await button('返回画布列表').click()
+    assert.deepEqual(await send(path), waiting)
+    assert.equal(requests.length, 0)
+    console.log('交接变化与未决位置', id)
+    return
+  }
   await open()
   await button('阅读剧本').click()
   await page.getByText(/人工调整.*钥匙.*江涛开始持有/).first().waitFor({ timeout: 3000 })

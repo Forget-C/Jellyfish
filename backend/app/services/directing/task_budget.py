@@ -33,6 +33,7 @@ OUTPUT_LIMIT = 65_536
 
 # 同一场次的所有内部批次共用该任务的请求数和执行秒数。
 LIMITS = {
+    'shooting_direction': (2, 120),
     'chapter_analysis': (3, 180),
     'local_repair': (8, 180),
     'directing_storyboard': (30, 600),
@@ -179,7 +180,8 @@ class ChapterBudget(ExecutionBudget):
 
     @staticmethod
     def applies(task):
-        return task.kind == 'chapter_analysis' or task.kind in LIMITS and (task.target_type or '').startswith('storyboard_')
+        return task.kind in ('chapter_analysis', 'shooting_direction') or (
+            task.kind in LIMITS and (task.target_type or '').startswith('storyboard_'))
 
     @classmethod
     def for_task(cls, task, worker_seconds):
@@ -191,6 +193,9 @@ class ChapterBudget(ExecutionBudget):
         budget.task_id = task.id
         budget.project_id = task.project_id
         snapshot = task.input_snapshot
+        if kind == 'shooting_direction' and snapshot['agent_input'].get('split'):
+            # 只对明确分开授权的缺项分别预留查阅和提交，计数与时间上限仍在同一任务。
+            budget.requests *= len(snapshot['agent_input']['parts'])
         budget.source_agent = snapshot.get('source_agent', False)
         budget.source_basis = (task.execution_progress or {}).get('source_basis')
         if not budget.source_agent and kind == 'chapter_analysis' and 'source_limits' in snapshot:

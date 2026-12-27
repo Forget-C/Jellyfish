@@ -376,6 +376,9 @@ class TaskQueries:
         if task_id not in results:
             raise HTTPException(status_code=404, detail="Task not found")
         result = results[task_id]
+        if result.operation_key == 'shooting_direction' and (result.metadata or {}).get('plan_id'):
+            from app.services.chapters.plan_direction import review_direction
+            await review_direction(self.db, task_id, result.metadata)
         if result.usage and result.usage.plan is None:
             result.usage.plan = StageUsage(**await plan_usage(self.db, task_id))
         return result

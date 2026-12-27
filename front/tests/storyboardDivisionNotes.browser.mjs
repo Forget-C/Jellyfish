@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
@@ -20,9 +21,7 @@ try {
   }
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, 'station')
   const reader = page.getByRole('region', { name: '完整章节原文' })
   const top = (await reader.boundingBox()).y
   const preview = async () => {

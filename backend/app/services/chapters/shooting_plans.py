@@ -1,0 +1,344 @@
+"""保存方案名称、要求、拍摄顺序和导演决定，沿用首次建立时的正式剧本和身份清单。"""
+from fastapi import HTTPException
+from sqlalchemy import func, select, union_all
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.tenant_access import TenantAsyncSession
+from app.models.directing import StoryboardDraft
+from app.models.studio_projects import Chapter, ShootingPlan
+from app.schemas.structured_script import AdoptedScript
+from app.schemas.studio.projects import ChapterRead, ProjectRequirements
+from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanSummary
+from app.services.studio.project_access import require_project
+from app.services.chapters.plan_impact import adopted_basis, design_reviews
+from app.services.chapters.plan_editor import new_editor, require_editor
+from app.services.chapters.production_objects import arranged, check_batch, enumerate_objects, update_designs, validate_designs, validate_looks
+
+
+async def undelivered_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, int]:
+    """正式方案尚无交付路径。旧分镜交付后的回执不再是待办。"""
+    if not chapter_ids:
+        return {}
+    rows = union_all(
+        select(ShootingPlan.chapter_id).where(ShootingPlan.chapter_id.in_(chapter_ids)),
+        select(StoryboardDraft.chapter_id).where(StoryboardDraft.chapter_id.in_(chapter_ids),
+                                                StoryboardDraft.stage != "delivered"),
+    ).subquery()
+    return dict((await db.execute(select(rows.c.chapter_id, func.count()).group_by(rows.c.chapter_id))).all())
+
+
+async def summaries(db: AsyncSession, chapter: Chapter) -> list[PlanSummary]:
+    """按实际采用稿比较，原文或保存时间变化不单独构成剧本差异。"""
+    current = AdoptedScript.model_validate(chapter.structured_script) if chapter.structured_script else None
+    rows = await db.execute(select(ShootingPlan.id, ShootingPlan.name, ShootingPlan.revision, ShootingPlan.updated_at, ShootingPlan.structured_script)
+                            .where(ShootingPlan.chapter_id == chapter.id)
+                            .order_by(ShootingPlan.updated_at.desc(), ShootingPlan.id))
+    return [PlanSummary(id=row.id, updated_at=row.updated_at, name=row.name, revision=row.revision,
+                        scene_count=len(row.structured_script["scenes"]),
+                        current_script=AdoptedScript.model_validate(row.structured_script) == current)
+            for row in rows]
+
+
+async def read(db: AsyncSession, chapter_id: str, plan_id: str) -> ShootingPlan:
+    """按实际授权的章节查找，包括未知回执的核实。"""
+    plan = await db.get(ShootingPlan, (chapter_id, plan_id))
+    if not plan:
+        raise HTTPException(404, "找不到该拍摄方案")
+    return plan
+
+
+def _validate_order(plan: ShootingPlan, order: list[str] | None) -> None:
+    """范围只引用本方案正式剧本中的有效场次，不以场号或标题匹配。"""
+    if order is None:
+        return
+    valid = {scene["id"] for scene in plan.structured_script["scenes"]}
+    if len(set(order)) != len(order) or not valid.issuperset(order):
+        raise HTTPException(422, "拍摄顺序包含重复或无效场次")
+
+
+async def _check_project(db: TenantAsyncSession, chapter: Chapter, expected: PlanRequirements) -> None:
+    """锁定项目后核对本次所见要求，空字符串与未填写等价。风格统一仅控制新建预填。"""
+    project = await require_project(db, chapter.project_id, "read", lock=True)
+    current = ProjectRequirements.model_validate(project, from_attributes=True).model_dump()
+    current.update(visual_style=project.visual_style, video_ratio=project.default_video_ratio)
+    if any((getattr(expected, key) or "") != (value or "") for key, value in current.items()):
+        raise HTTPException(409, "项目要求已更新，请重新核对")
+
+
+def performance_targets(script, order):
+    """参与者编号在同稿唯一。仅提及或未参与正文者无临场表演。"""
+    return {key: scene["id"] for scene in script["scenes"] if scene["id"] in order
+            for item in scene["items"] for key in item["participant_ids"]
+            if set(item["participation"].get(key, {}).get("modes", [])) != {"mentioned"}}
+
+
+def blocking_positions(item, people):
+    """仅允许该条实际在场者。剧本指定的位置作为不可替换的起点。"""
+    return {person["id"]: person.get("position", "").strip() for person in people
+            if person["id"] in item["participant_ids"] and
+            (not (modes := item["participation"].get(person["id"], {}).get("modes"))
+             or "present" in modes or "hidden" in modes)}
+
+
+def _validate_continuity(plan, direction, order):
+    """按留存剧本的引用和拆项原位核对，移出范围后仅允许保留旧记录。"""
+    script = plan.structured_script
+    edges = (script.get("conversion") or {}).get("continuity", [])
+    items = {item["id"]: (scene["id"], item.get("piece") or {})
+             for scene in script["scenes"] for item in scene["items"]}
+    seen = set()
+    for note in direction.get("continuity", []):
+        edge = note["edge"]
+        key = tuple(sorted(edge.items()))
+        if key in seen:
+            raise HTTPException(422, "同一承接位置只能记录一次")
+        seen.add(key)
+        if note in (plan.direction or {}).get("continuity", []):
+            continue
+        if note.get("look_id") and not any(look["id"] == note["look_id"] for look in plan.shared_looks or []):
+            raise HTTPException(422, "请选择本方案已有造型")
+        scene, target = items.get(edge["target"], (None, {}))
+        _, source = items.get(edge["source"], (None, {}))
+        original = dict(edge, source=source.get("original", edge["source"]), target=target.get("original", edge["target"]))
+        if (scene not in order or original not in edges
+                or source and (source["end"] <= edge["start"] or source["start"] >= edge["end"])):
+            raise HTTPException(422, "请选择方案范围内的剧本承接位置")
+
+
+def _validate_cues(plan, direction, order):
+    """先核对实际次数，再按原次序的结束时间验证重现与反应。"""
+    cues = direction.get("cues", {})
+    items = {item["id"]: (scene["id"], item["kind"]) for scene in plan.structured_script["scenes"]
+             for item in scene["items"]}
+    ends = {}
+    for key, cue in cues.items():
+        if key not in items or (items[key][0] not in order and cue != (plan.direction or {}).get("cues", {}).get(key)):
+            raise HTTPException(422, "请选择拍摄范围内的剧本条目")
+        if items[key][1] == "dialogue" and cue["count"] != 1:
+            raise HTTPException(422, "跨段对白只安排一次")
+        actual = sorted((row for row in cue["placements"] if not row["replay"]), key=lambda row: row["start"])
+        if [row["ordinal"] for row in actual] != list(range(1, cue["count"] + 1)):
+            raise HTTPException(422, "请按顺序核对声画位置，避免重复或遗漏")
+        ends[key] = [round(row["start"] + row["duration"], 9) for row in actual]
+    for key, cue in cues.items():
+        trigger = cue["after"]
+        if trigger and (trigger not in cues or items[trigger][0] != items[key][0] or trigger == key):
+            raise HTTPException(422, "请指定同场已安排的触发动作")
+        for row in cue["placements"]:
+            if row["replay"] and (row["ordinal"] > cue["count"] or row["start"] < ends[key][row["ordinal"] - 1]):
+                raise HTTPException(422, "重现须在原次序结束后")
+            if trigger and row["start"] < ends[trigger][-1]:
+                raise HTTPException(422, "反应早于触发动作结束")
+
+
+def _validate_blocking(plan, direction, order):
+    changed = {key: row for key, row in direction.get("blocking", {}).items()
+               if row != (plan.direction or {}).get("blocking", {}).get(key)}
+    if not changed:
+        return
+    known = {key for space in direction.get("spaces", []) if not space["conflict"] and space["passage"]
+             for key in space["targets"]}
+    for scene in plan.structured_script["scenes"]:
+        if scene["id"] in order:
+            for item in scene["items"]:
+                if row := changed.pop(item["id"], None):
+                    positions = blocking_positions(item, scene["participants"])
+                    for move in row["moves"]:
+                        if move["needs_passage"] and scene["id"] not in known and row["outcome"] == "caught":
+                            raise HTTPException(422, "通道待核实，交接请先保留未定")
+                        key = move["participant"]
+                        if key not in positions or positions[key] not in ("", move["start"]):
+                            raise HTTPException(422, "请核对本条在场人物和指定位置")
+    if changed:
+        raise HTTPException(422, "走位须属于本次拍摄范围内的剧本条目")
+
+
+async def project_place(db, project_id, place_id):
+    """场所只能由明确选择的本项目编号取得，不按名称回退，也不读取图片。"""
+    from app.models.studio_assets import Scene
+    from app.services.studio.asset_access import require_asset_scope
+    place = await db.get(Scene, place_id)
+    if not place or place.project_id != project_id:
+        raise HTTPException(422, "所选项目场所不可用")
+    await require_asset_scope(db, place.project_id, "read")
+    return dict(id=place.id, name=place.name, description=place.description)
+
+
+async def _validate_spaces(db, chapter, plan, direction, order):
+    """每场共用至多一份布局。更新美术时先保留原布局待核对。"""
+    previous = plan.direction or {}
+    seen = set()
+    for row in direction.get("spaces", []):
+        for target in row["targets"]:
+            if target in seen or target not in direction.get("art", {}):
+                raise HTTPException(422, "拍摄空间须按已采用美术的场次划分且不能重叠")
+            seen.add(target)
+            art = direction["art"][target]
+            if art != previous.get("art", {}).get(target) and not row["conflict"]:
+                raise HTTPException(422, "请先采用美术，再核对空间")
+            if row not in previous.get("spaces", []):
+                if target not in order and not row["conflict"]:
+                    raise HTTPException(422, "请选择拍摄范围内的场次")
+                if art["place_id"]:
+                    await project_place(db, chapter.project_id, art["place_id"])
+
+
+async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
+    """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
+    actions = (body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
+    if sum(bool(value) for value in actions) > 1:
+        raise HTTPException(422, "请分别保存导演决定、制作对象、参与安排、用途与制作取舍")
+    if body.expected_project_requirements is not None:
+        if not body.revision or body.requirements is None:
+            raise HTTPException(422, "核对项目要求需提交已有方案的修订与完整要求")
+        await _check_project(db, chapter, body.expected_project_requirements)
+    direction = body.direction.model_dump() if body.direction else None
+    plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
+    if body.object_review and not plan:
+        raise HTTPException(422, "请先创建方案并补查")
+    previous = plan.direction if plan else None
+    designs = update_designs((plan.object_designs or []) if plan else [], body.object_design, body.object_decision)
+    if body.direction_task_id and (not plan or not direction):
+        raise HTTPException(422, "采用候选须指定已有方案和导演决定")
+    looks = {row["id"]: row for row in plan.shared_looks or []} if plan else {}
+    if body.shared_look:
+        look = body.shared_look.model_dump(mode="json")
+        if looks.get(look["id"], look)["object_id"] != look["object_id"]:
+            raise HTTPException(422, "不能改变形象所属的制作对象")
+        looks[look["id"]] = look
+    shared = list(looks.values())
+    arrangements = None
+    if plan:
+        if body.revision:
+            require_editor(db, plan, body.edit_token)
+        if body.arrangement:
+            arrangements = arranged(AdoptedScript.model_validate(plan.structured_script), plan.arrangements, body.arrangement)
+        if body.basis_version != plan.basis_version:
+            raise HTTPException(409, "方案依据不一致")
+        _validate_order(plan, body.shooting_order)
+        if body.add_object:
+            for row in plan.manual_objects or []:
+                if row["id"] == str(body.add_object.id):
+                    if row != body.add_object.model_dump(mode="json"):
+                        raise HTTPException(409, "制作对象编号已占用")
+                    return plan
+        if not any(actions) and body.revision == 0 and plan.initial_name == body.name:
+            return plan
+        same_order = body.shooting_order is None or body.shooting_order == plan.shooting_order
+        same_requirements = body.requirements is None or body.requirements.model_dump() == plan.requirements
+        same_direction = direction is None or direction == plan.direction
+        same_content = body.name == plan.name and same_order and same_direction and same_requirements
+        same_arrangements = arrangements is None or arrangements == plan.arrangements
+        same_design = designs == (plan.object_designs or []) and shared == (plan.shared_looks or [])
+        if not any((body.object_review, body.add_object)) and same_design and body.revision + 1 == plan.revision and same_content and same_arrangements:
+            return plan
+        if plan.revision != body.revision:
+            raise HTTPException(409, "方案已更新，请重新打开核对")
+        if body.object_review:
+            if not same_content:
+                raise HTTPException(409, "请单独保存补查取舍")
+            from app.services.chapters.plan_object_review import apply_review
+            await apply_review(db, chapter, plan, body.object_review)
+        if body.direction_task_id:
+            from app.services.chapters.plan_direction import check_choice
+            if not same_order or not same_requirements:
+                raise HTTPException(409, "请先保存方案变化")
+            await check_choice(db, chapter, plan, body.direction_task_id, direction, body.exclude_story_change)
+        plan.name = body.name
+        plan.revision += 1
+    else:
+        current = ChapterRead.model_validate(chapter)
+        if body.revision or current.basis_version != body.basis_version:
+            raise HTTPException(409, "正式章节已更新，请先核对差异")
+        script = current.structured_script
+        if not script or not script.identity_basis or script.identity_basis.status != "confirmed":
+            raise HTTPException(409, "请先采用正式剧本并确认身份")
+        if body.arrangement:
+            arrangements = arranged(script, None, body.arrangement)
+        plan = ShootingPlan(id=plan_id, editor=new_editor(db, body.edit_token), chapter_id=chapter.id, name=body.name, initial_name=body.name,
+                            basis_version=body.basis_version, revision=1, structured_script=script.model_dump(mode="json"))
+        _validate_order(plan, body.shooting_order)
+    if arrangements is not None:
+        plan.arrangements = arrangements
+    if body.shared_look or body.object_design or body.object_decision or body.arrangement:
+        objects = enumerate_objects(AdoptedScript.model_validate(plan.structured_script),
+                                    plan.manual_objects, plan.arrangements)
+        if body.object_decision and len(body.object_decision.object_ids) > 1:
+            check_batch(objects, plan.object_designs or [], body.object_decision)
+        validate_designs(objects, designs)
+        validate_looks(objects, shared, designs)
+        if body.object_design and body.object_design.reference_file_id:
+            from app.services.studio.plan_references import require_plan_image
+            await require_plan_image(db, chapter, body.object_design.reference_file_id)
+        if body.shared_look:
+            plan.shared_looks = shared
+        if body.object_design or body.object_decision:
+            plan.object_designs = designs
+    if body.add_object:
+        if not any(s["id"] == body.add_object.scene_id for s in plan.structured_script["scenes"]):
+            raise HTTPException(422, "制作对象须属于本方案场次")
+        plan.manual_objects = [*(plan.manual_objects or []), body.add_object.model_dump(mode="json")]
+    if direction is not None or (body.requirements and body.requirements.timings):
+        # 场次和条目共用正式剧本的唯一编号空间，调整拍摄范围时保留已有决定。
+        targets = {row["id"] for scene in plan.structured_script["scenes"] for row in [scene, *scene["items"]]}
+        if body.requirements and not (targets | {""}).issuperset(body.requirements.timings):
+            raise HTTPException(422, "时长要求须属于本方案的场次或剧情条目")
+        if direction:
+            _validate_continuity(plan, direction, body.shooting_order if body.shooting_order is not None else plan.shooting_order)
+            _validate_cues(plan, direction, body.shooting_order if body.shooting_order is not None else plan.shooting_order)
+            _validate_blocking(plan, direction, body.shooting_order if body.shooting_order is not None else plan.shooting_order)
+            if performance := direction.get("performance"):
+                order = body.shooting_order if body.shooting_order is not None else plan.shooting_order
+                allowed = performance_targets(plan.structured_script, order)
+                for key, text in performance.items():
+                    if key not in allowed and (plan.direction or {}).get("performance", {}).get(key) != text:
+                        raise HTTPException(422, "请选择拍摄范围内实际参与表演的人物")
+            for key, row in direction.get("editing", {}).items():
+                if row != (plan.direction or {}).get("editing", {}).get(key):
+                    if key not in (body.shooting_order if body.shooting_order is not None else plan.shooting_order):
+                        raise HTTPException(422, "请选择拍摄范围内的剪辑场次")
+            if not set(direction.get("sound", {})).issubset(
+                    item["id"] for scene in plan.structured_script["scenes"] for item in scene["items"]):
+                raise HTTPException(422, "声音决定须属于本方案的剧本条目")
+            ratio = (body.requirements.video_ratio if body.requirements else
+                     (plan.requirements or {}).get("video_ratio", "")).strip()
+            for key, row in direction.get("camera", {}).items():
+                if row != (plan.direction or {}).get("camera", {}).get(key):
+                    if key not in (body.shooting_order if body.shooting_order is not None else plan.shooting_order):
+                        raise HTTPException(422, "请选择拍摄范围内的摄影场次")
+                    if row["video_ratio"] != ratio:
+                        raise HTTPException(422, "摄影决定须按当前方案画幅核对")
+            art = direction.get("art", {})
+            if not set(art).issubset(scene["id"] for scene in plan.structured_script["scenes"]):
+                raise HTTPException(422, "美术决定须属于本方案场次")
+            for key, row in art.items():
+                if row["place_id"] and row != (plan.direction or {}).get("art", {}).get(key):
+                    await project_place(db, chapter.project_id, row["place_id"])
+            await _validate_spaces(db, chapter, plan, direction,
+                                   body.shooting_order if body.shooting_order is not None else plan.shooting_order)
+            shared = [key for group in direction.get("shared", []) for key in group["targets"]]
+            if len(shared) != len(set(shared)) or not targets.issuperset(shared):
+                raise HTTPException(422, "共同设计的位置须属于本方案且不能重复")
+            if not targets.issuperset(direction["decisions"]):
+                raise HTTPException(422, "局部决定须属于本方案的场次或剧情条目")
+            if set(direction.get("reasons", {})) - (set(shared) & direction["decisions"].keys()):
+                raise HTTPException(422, "仅共同设计的局部例外可以填写原因")
+    if direction is not None:
+        plan.design_data = adopted_basis(plan, previous, direction, body.requirements)
+    if not body.revision:
+        db.add(plan)
+    if body.requirements is not None:
+        plan.requirements = body.requirements.model_dump()
+    if body.shooting_order is not None:
+        plan.selected_scenes = body.shooting_order
+    await db.flush()
+    return plan
+
+
+def detail(plan: ShootingPlan) -> PlanRead:
+    """按方案持有的剧本恢复直接列入和手动添加的制作对象。"""
+    result = PlanRead.model_validate(plan)
+    result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
+    result.design_reviews = design_reviews(plan)
+    result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
+    return result

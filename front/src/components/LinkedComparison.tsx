@@ -16,6 +16,7 @@ type Group = {
 }
 type Decision = { id: string; choice: Choice; values: { id: string; value: string }[] }
 type Props = {
+  navigate?: boolean
   bulk?: {
     scope: string; excluded: string; keep: string; accept: string; reverse: string; compact: string; reset: string
     filtered: string
@@ -36,7 +37,7 @@ type Props = {
 }
 
 /** 每轮核对使用新 key。目标为已决定的完整组，业务控制提交锁与反馈，失败后保留输入。 */
-export function LinkedComparison({ groups, labels, batch, bulk, deferLabel, processing, feedback, onSubmit }: Props) {
+export function LinkedComparison({ navigate, groups, labels, batch, bulk, deferLabel, processing, feedback, onSubmit }: Props) {
   const [filter, setFilter] = useState('')
   const [choices, setChoices] = useState(new Map<string, Choice>())
   const [drafts, setDrafts] = useState(() => bulk?.saved ?? new Map<string, Map<string, string>>())
@@ -74,7 +75,7 @@ export function LinkedComparison({ groups, labels, batch, bulk, deferLabel, proc
       <p>{scope} · {decision ? actionLabel(decision.choice) : group.blocked || group.separate || labels.pending}</p>
       {visible.length > 0 && <>
         {group.note && <p>{group.note}</p>}
-        <ListComparison compact={compact} scope={scope} beforeLabel={labels.before} afterLabel={labels.after}
+        <ListComparison navigate={navigate} compact={compact} scope={scope} beforeLabel={labels.before} afterLabel={labels.after}
           groups={visible.map(item => ({
             ...item, change: labels.change,
             before: [{ location: item.subject, content: item.before }],

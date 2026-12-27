@@ -83,6 +83,10 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
     <p>{summary}</p>
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />
+    {detail.plan_locations?.map(row => <p key={JSON.stringify([row.chapter_id, row.plan_id, row.scene_id, row.object_id])}
+      style={{ overflowWrap: 'anywhere' }}>
+      {[uiText('拍摄方案'), detail.projects?.[row.project_id], row.chapter_title, row.plan_name, row.scene_id, row.object_id, row.purpose].join(' · ')}
+    </p>)}
     <FileFixedLocations detail={detail} />
     <FileTaskLocations key={fileId} detail={detail} />
     {onRemoved && (projectId ? detail.deletion_project_id === projectId : detail.can_request_deletion) &&

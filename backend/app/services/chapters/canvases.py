@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.directing import StoryboardDraft
 from app.models.studio import Chapter
+from app.models.studio_projects import ShootingPlan
 from app.services.chapters.explanations import explanation_basis, storyboard_explanations
 from app.services.chapters.storyboards import adopted_understanding
 from app.models.generation_canvas import CanvasSaveReceipt, GenerationCanvas
@@ -55,7 +56,8 @@ async def has_shooting_plan(db: AsyncSession, chapter_id: str) -> bool:
         StoryboardDraft.chapter_id == chapter_id,
         (StoryboardDraft.stage != 'delivered') | StoryboardDraft.canvas_id.in_(select(delivered.c.id)),
     )
-    return bool(await db.scalar(select(plans.exists())))
+    formal = select(ShootingPlan.id).where(ShootingPlan.chapter_id == chapter_id)
+    return bool(await db.scalar(select(formal.exists())) or await db.scalar(select(plans.exists())))
 
 
 async def canvas_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, int]:
@@ -100,7 +102,11 @@ async def chapter_canvas_page(db: AsyncSession, project_id: str, chapter_id: str
         if len(scenes) > 1:
             generated = sum(bool(scene.get('task_id') or scene.get('shot_ids')) for scene in scenes)
             summary = f'已生成 {generated}/{len(scenes)} 场'
-        by_id[row['id']] = ChapterCanvasSummary(**fields, scene_summary=summary)
+        # 旧流程交付后只留画布，任务编号或仅有场次卡都不足以证明分镜已经加入。
+        by_id[row['id']] = ChapterCanvasSummary(
+            **fields, scene_summary=summary, scene_count=len(scenes) or None,
+            storyboard_scene_count=sum(bool(scene.get('shot_ids')) for scene in scenes) if scenes else None,
+        )
     return [by_id[key] for key in ids if key in by_id], page, total
 
 
@@ -118,8 +124,6 @@ async def create_chapter_canvas(db: AsyncSession, project_id: str, chapter_id: s
     receipt = await store.save_receipt(canvas_id, DELIVERY_RECEIPT, digest)
     if receipt:
         return await store.read(receipt['canvas_id'])
-    if not chapter.raw_text.strip():
-        raise HTTPException(422, '请先保存章节原文')
     version = sha256(chapter.raw_text.encode()).hexdigest()
     basis = CreativeBasisCard(id=uuid4().hex, text=chapter.raw_text, selection_start=0,
                               selection_end=len(chapter.raw_text), source_locator=f'{chapter.title} · {version[:8]}')

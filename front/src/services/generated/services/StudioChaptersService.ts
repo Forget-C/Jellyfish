@@ -23,6 +23,8 @@ import type { ApiResponse_list_ChapterImpact__ } from '../models/ApiResponse_lis
 import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_list_ChapterRecord__';
 import type { ApiResponse_list_DependentProposal__ } from '../models/ApiResponse_list_DependentProposal__';
 import type { ApiResponse_list_IdentityProposal__ } from '../models/ApiResponse_list_IdentityProposal__';
+import type { ApiResponse_list_PlanSummary__ } from '../models/ApiResponse_list_PlanSummary__';
+import type { ApiResponse_list_ProductionObject__ } from '../models/ApiResponse_list_ProductionObject__';
 import type { ApiResponse_list_ProjectDifference__ } from '../models/ApiResponse_list_ProjectDifference__';
 import type { ApiResponse_list_StoryboardDraftSummary__ } from '../models/ApiResponse_list_StoryboardDraftSummary__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
@@ -30,6 +32,10 @@ import type { ApiResponse_ObjectOptions_ } from '../models/ApiResponse_ObjectOpt
 import type { ApiResponse_PaginatedData_ChapterCanvasSummary__ } from '../models/ApiResponse_PaginatedData_ChapterCanvasSummary__';
 import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiResponse_PaginatedData_ChapterRead__';
 import type { ApiResponse_PaginatedData_OutlineMatch__ } from '../models/ApiResponse_PaginatedData_OutlineMatch__';
+import type { ApiResponse_PlanDiscardPreview_ } from '../models/ApiResponse_PlanDiscardPreview_';
+import type { ApiResponse_PlanEditorRead_ } from '../models/ApiResponse_PlanEditorRead_';
+import type { ApiResponse_PlanRead_ } from '../models/ApiResponse_PlanRead_';
+import type { ApiResponse_PlanSyncResult_ } from '../models/ApiResponse_PlanSyncResult_';
 import type { ApiResponse_str_ } from '../models/ApiResponse_str_';
 import type { ApiResponse_SyncPreview_ } from '../models/ApiResponse_SyncPreview_';
 import type { ApiResponse_SyncReceipt_ } from '../models/ApiResponse_SyncReceipt_';
@@ -54,6 +60,7 @@ import type { CreateIdentity } from '../models/CreateIdentity';
 import type { CrossSceneAdoption } from '../models/CrossSceneAdoption';
 import type { DeletionChoice } from '../models/DeletionChoice';
 import type { DeliveryRequest } from '../models/DeliveryRequest';
+import type { DirectionRequest } from '../models/DirectionRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
 import type { DraftAnalysisRequest } from '../models/DraftAnalysisRequest';
 import type { DuplicateChoice } from '../models/DuplicateChoice';
@@ -64,6 +71,10 @@ import type { GenerationRequest } from '../models/GenerationRequest';
 import type { IdentityGroup } from '../models/IdentityGroup';
 import type { ObjectBatch } from '../models/ObjectBatch';
 import type { OrganizationRequest } from '../models/OrganizationRequest';
+import type { PlanCopy } from '../models/PlanCopy';
+import type { PlanEditorRequest } from '../models/PlanEditorRequest';
+import type { PlanSave } from '../models/PlanSave';
+import type { PlanSync } from '../models/PlanSync';
 import type { ProjectUpdates } from '../models/ProjectUpdates';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
 import type { SourceAnalysisRequest } from '../models/SourceAnalysisRequest';
@@ -1032,7 +1043,7 @@ export class StudioChaptersService {
     }
     /**
      * Direct Create Canvas
-     * 从本章已保存原文直接创建画布，重复请求返回同一画布。
+     * 直接创建章节画布，允许原文为空，重复请求返回同一画布。
      * @returns ApiResponse_CanvasRead_ Successful Response
      * @throws ApiError
      */
@@ -2631,6 +2642,280 @@ export class StudioChaptersService {
             mediaType: 'application/json',
             errors: {
                 409: `分析依据已改变，或原操作尚有待核实的请求`,
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Preview Production Objects
+     * 未建档时只预览当前正式稿，依据变化后须重新打开。
+     * @returns ApiResponse_list_ProductionObject__ Successful Response
+     * @throws ApiError
+     */
+    public static previewProductionObjects({
+        chapterId,
+        basisVersion,
+    }: {
+        chapterId: string,
+        basisVersion: string,
+    }): CancelablePromise<ApiResponse_list_ProductionObject__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/production-objects',
+            path: {
+                'chapter_id': chapterId,
+            },
+            query: {
+                'basis_version': basisVersion,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * List Shooting Plans
+     * 本章已保存的拍摄方案。
+     * @returns ApiResponse_list_PlanSummary__ Successful Response
+     * @throws ApiError
+     */
+    public static listShootingPlans({
+        chapterId,
+    }: {
+        chapterId: string,
+    }): CancelablePromise<ApiResponse_list_PlanSummary__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans',
+            path: {
+                'chapter_id': chapterId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Get Shooting Plan
+     * 读取指定方案实际采用的正式剧本。
+     * @returns ApiResponse_PlanRead_ Successful Response
+     * @throws ApiError
+     */
+    public static getShootingPlan({
+        chapterId,
+        planId,
+    }: {
+        chapterId: string,
+        planId: string,
+    }): CancelablePromise<ApiResponse_PlanRead_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Discard Shooting Plan
+     * 按预览放弃一个未交付方案。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static discardShootingPlan({
+        chapterId,
+        planId,
+        token,
+    }: {
+        chapterId: string,
+        planId: string,
+        token: string,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'token': token,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Save Shooting Plan
+     * 同次创建始终使用相同的方案编号。
+     * @returns ApiResponse_PlanRead_ Successful Response
+     * @throws ApiError
+     */
+    public static saveShootingPlan({
+        chapterId,
+        planId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestBody: PlanSave,
+    }): CancelablePromise<ApiResponse_PlanRead_> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Preview Plan Discard
+     * 列出未交付内容、编辑、任务和实际引用，不更改方案。
+     * @returns ApiResponse_PlanDiscardPreview_ Successful Response
+     * @throws ApiError
+     */
+    public static previewPlanDiscard({
+        chapterId,
+        planId,
+    }: {
+        chapterId: string,
+        planId: string,
+    }): CancelablePromise<ApiResponse_PlanDiscardPreview_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/discard-preview',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Edit Shooting Plan
+     * 取得、续期、接管或释放独立于画布的方案编辑权。
+     * @returns ApiResponse_PlanEditorRead_ Successful Response
+     * @throws ApiError
+     */
+    public static editShootingPlan({
+        chapterId,
+        planId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestBody: PlanEditorRequest,
+    }): CancelablePromise<ApiResponse_PlanEditorRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/editor',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Sync Shooting Plan
+     * 预览或明确确认整套方案换稿，不自动发起任务。
+     * @returns ApiResponse_PlanSyncResult_ Successful Response
+     * @throws ApiError
+     */
+    public static syncShootingPlan({
+        chapterId,
+        planId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestBody: PlanSync,
+    }): CancelablePromise<ApiResponse_PlanSyncResult_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/sync',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Copy Shooting Plan
+     * 按选定类别另建独立方案。
+     * @returns ApiResponse_PlanRead_ Successful Response
+     * @throws ApiError
+     */
+    public static copyShootingPlan({
+        chapterId,
+        planId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestBody: PlanCopy,
+    }): CancelablePromise<ApiResponse_PlanRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/copies',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Generate Plan Direction
+     * 明确授权后从当前方案范围生成导演、美术、摄影、走位、表演、剪辑或声音候选，或补查制作对象。组合或分开协作仅补本场美术、摄影与所选条目声音。
+     * @returns ApiResponse_TaskCreatedRead_ Successful Response
+     * @throws ApiError
+     */
+    public static generatePlanDirection({
+        chapterId,
+        planId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestBody: DirectionRequest,
+    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/direction-tasks',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
                 422: `Validation Error`,
             },
         });

@@ -42,18 +42,22 @@ const invalid = [...parts.slice(0, 2), { ...parts[2], excerpt: '随后林渡遇�
   { ...parts[2].continuity[0], kind: '前因' },
 ] }]
 const misplaced = cause.map((part, i) => i === 3 ? { ...part, excerpt: '才会让警报响起。' } : part)
-const cases = { 错误结果: misplaced, 错误因果: invalid, 共同条件: cause, 插叙: flashback, 状态: parts }
+const sync = process.argv.includes('--sync')
+const shooting = sync || process.argv.includes('--shooting')
+const cases = sync ? { 状态: parts } : shooting ? { 插叙: flashback, 状态: parts, 共同条件: cause } : { 错误结果: misplaced, 错误因果: invalid, 共同条件: cause, 插叙: flashback, 状态: parts }
 const plans = Object.fromEntries(Object.values(cases).map(rows => [source(rows), { parts: rows }]))
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's07-continuity-', port: 16725, apiPort: 17725,
-  env: { JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+  prefix: 's07-continuity-', port: sync ? 16853 : 16725, apiPort: sync ? 17853 : 17725,
+  env: { ...(shooting && { PORTRAIT_BROWSER_FIXTURE: '1' }), JELLYFISH_SOURCE_AGENT: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     CANVAS_BROWSER_SEMANTIC: JSON.stringify({ targeted: [{ index: 0, finding: '否定或条件变化' }] }),
     CANVAS_BROWSER_NOVEL: JSON.stringify(plans),
     CANVAS_BROWSER_REFERENCES: JSON.stringify(references) },
 })
 try {
   const page = await device()
-  const { send } = storyboardRequests(page)
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const viewport = page.viewportSize()
   const url = origin + '/projects/canvas-project?tab=chapters'
   const button = name => page.getByRole('button', { name, exact: true })
   for (const [title, rows] of Object.entries(cases)) {
@@ -91,11 +95,176 @@ try {
     await button('应用到本机稿').click()
     await button('保存').click()
     await page.getByText('当前正式剧本', { exact: true }).waitFor()
+    if (shooting && (await read()).structured_script.identity_basis.status === 'pending') {
+      await open()
+      await page.getByText('核对正式剧本与当前原文的身份依据').click()
+      const confirmed = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/' + id))
+      await button('按剧本留存依据确认身份').click()
+      assert.ok((await confirmed).ok())
+    }
     const saved = (await read()).structured_script
     const [first, second, third] = saved.scenes.map(s => s.items[0].id)
     console.log(title, id, candidate.conversion.task_id)
     const { continuity, links } = saved.conversion
+    if (shooting) {
+      const beforeView = await send(controls)
+      const plans = studio + '/chapters/' + id + '/shooting-plans'
+      await page.goto(url + '&canvases=' + id)
+      await button('新建拍摄方案').click()
+      const name = await page.getByRole('textbox', { name: '方案名称' }).inputValue()
+      await page.getByRole('combobox', { name: '第 3 场拍摄顺序' }).selectOption('1')
+      await page.getByText('方案已保存', { exact: true }).waitFor()
+      const path = plans + '/' + (await send(plans))[0].id
+      if (rows === flashback) {
+        await button('编辑导演决定').click()
+        await page.getByRole('combobox', { name: '决定范围' }).selectOption(third)
+        await page.getByRole('textbox', { name: '决定内容' }).fill('人物情绪：林渡由紧张转为放松。窗外仍下雨。')
+        await button('保存并采用').click()
+        await button('编辑导演决定').waitFor()
+      }
+      const plan = await send(path)
+      await button('返回画布列表').click()
+      await page.setViewportSize({ width: 375, height: 812 })
+      await button(name).click()
+      await page.getByText('场记核对', { exact: true }).click({ timeout: 4000 })
+      const record = page.getByRole('region', { name: '剧本承接' })
+      const handoff = page.getByRole('region', { name: '分镜交接' })
+      await page.getByLabel('拟交付第 3 场', { exact: true }).check()
+      const text = await record.innerText()
+      if (rows === parts) {
+        assert.match(text, /第 1 场 · 1.*林渡拿到钥匙.*第 3 场 · 1.*林渡握着钥匙/)
+        assert.match(text, /第 2 场 · 1.*江涛右手受伤.*第 3 场 · 1.*江涛/)
+        assert.match(text, /物主未知.*使用者未知/)
+        assert.equal(text.match(/实际表现 · 未知/g)?.length, 2)
+      }
+      if (rows === flashback) {
+        assert.match(await handoff.innerText(), /第 1 场 · 1.*第 3 场 · 1.*不可拆分/)
+        assert.doesNotMatch(await handoff.innerText(), /十年前|右手受伤/)
+        await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+        assert.doesNotMatch(await handoff.innerText(), /请一同选择/)
+        assert.doesNotMatch(text, /十年前|右手受伤/)
+        assert.match(text, /导演决定 · 第 3 场 · 1 · 人物情绪：林渡由紧张转为放松。窗外仍下雨。/)
+        assert.equal(text.match(/窗外仍下雨/g)?.length, 1)
+        for (const kind of ['空间位置', '外观', '认知', '未完动作', '时间']) assert.ok(text.includes(kind + ' · '))
+      }
+      if (rows === cause) {
+        assert.match(text, /第 2 场 · 1.*按住按钮.*第 1 场 · 1/)
+        assert.match(text, /第 2 场 · 2.*转动钥匙.*第 1 场 · 1/)
+        assert.match(text, /同一事件 · 2 次呈现.*大门开启.*第 1 场 · 1.*第 3 场 · 1/)
+      }
+      assert.equal(plan.shooting_order[0], saved.scenes[2].id)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375)
+      const afterView = await send(controls)
+      assert.deepEqual(afterView.analysis_calls, beforeView.analysis_calls)
+      assert.deepEqual(afterView.media_calls, [])
+      assert.deepEqual(await send(path), plan)
+      if (rows === parts) {
+        const choose = async (subject, value) => {
+          const saving = page.waitForResponse(r => r.url().endsWith('/' + plan.id) && r.request().method() === 'PUT')
+          await record.getByRole('combobox', { name: subject + '承接依据' }).selectOption(value, { timeout: 3000 })
+          assert.ok((await saving).ok())
+        }
+        assert.equal(text.match(/已有依据，可继续/g)?.length, 2)
+        await choose('钥匙', 'board')
+        await record.getByText(/有效授权内可自动等待此场/).waitFor()
+        assert.match(await record.innerText(), /已有依据，可继续/)
+        assert.match(await handoff.innerText(), /第 1 场 · 1.*第 3 场 · 1.*缺少前场分镜/)
+        await choose('江涛', 'board')
+        await record.getByText(/多个必要前场未就绪/).first().waitFor()
+        assert.doesNotMatch(await record.innerText(), /可自动等待此场/)
+        await choose('江涛', 'look')
+        await record.getByText(/缺少造型决定/).waitFor()
+        assert.match(await handoff.innerText(), /第 2 场 · 1.*第 3 场 · 1.*缺少造型决定/)
+        await choose('钥匙', 'footage')
+        await record.getByText(/缺少指定前镜选用素材/).waitFor()
+        assert.doesNotMatch(await record.innerText(), /可自动等待此场/)
+        await record.getByText('记录实证或例外', { exact: true }).first().click()
+        const shot = page.getByRole('dialog', { name: '记录实证或例外' })
+        await shot.getByRole('textbox', { name: '指定前镜' }).fill('第一场镜头 2 落幅')
+        await button('保存场记').click()
+        await record.getByText(/第一场镜头 2 落幅/).waitFor()
+        assert.match(await record.innerText(), /缺少指定前镜选用素材/)
+        await choose('钥匙', 'script')
+        await record.getByText('记录实证或例外', { exact: true }).first().click({ timeout: 3000 })
+        const dialog = page.getByRole('dialog', { name: '记录实证或例外' })
+        await dialog.getByRole('textbox', { name: '人工确认的实际表现' }).fill('回看样片 A，钥匙在左手')
+        await dialog.getByRole('combobox', { name: '创作者处理' }).selectOption('carry')
+        assert.ok(await button('保存场记').isDisabled())
+        await dialog.getByRole('textbox', { name: '处理理由' }).fill('只在相遇动作沿用，方便转身')
+        const response = page.waitForResponse(r => r.url().endsWith('/' + plan.id) && r.request().method() === 'PUT')
+        await button('保存场记').click()
+        const put = await response
+        assert.ok(put.ok())
+        await record.getByText(/只在相遇动作沿用/).waitFor()
+        const result = await send(path)
+        const notes = result.direction.continuity
+        const key = notes.find(n => n.edge.subject === '钥匙')
+        assert.equal(key.observation, '回看样片 A，钥匙在左手')
+        for (const invalid of [[key, key], [{ ...key, reason: ' ' }], [{ ...key, observation: '' }],
+          [{ ...key, edge: { ...key.edge, target: first } }]]) {
+          const data = { ...put.request().postDataJSON(), revision: result.revision, direction: { ...result.direction, continuity: invalid } }
+          assert.equal((await page.request.put(path, { data })).status(), 422)
+        }
+        assert.deepEqual(await send(path), result)
+        await button('返回画布列表').click()
+        await page.setViewportSize(viewport)
+        await button(name).click()
+        await page.getByText('场记核对', { exact: true }).click()
+        await record.getByText(/只在相遇动作沿用/).waitFor()
+        assert.doesNotMatch(await record.innerText(), /处理依据已变化/)
+        for (const count of [3, 1]) {
+          await page.getByRole('checkbox', { name: '本次工作第 ' + count + ' 场' }).check()
+          assert.match(await record.innerText(), /回看样片 A，钥匙在左手/)
+        }
+        await button('编辑导演决定').click()
+        await page.getByRole('combobox', { name: '决定范围' }).selectOption(third)
+        await page.getByRole('textbox', { name: '决定内容' }).fill('右手接过钥匙')
+        await button('保存并采用').click()
+        await record.getByText(/处理依据已变化/).waitFor()
+        assert.deepEqual((await send(controls)).analysis_calls, beforeView.analysis_calls)
+        assert.deepEqual((await send(controls)).media_calls, [])
+        if (sync) {
+          await button('返回画布列表').click()
+          await page.goto(url + '&edit=' + id + '&panel=script')
+          await page.getByRole('textbox', { name: '动作', exact: true }).first().fill('车间里林渡放下钥匙。')
+          const patch = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/chapters/' + id))
+          await button('保存').click()
+          assert.ok((await patch).ok())
+          const changed = await read()
+          await page.goto(url + '&canvases=' + id)
+          await button(name).click()
+          await page.getByText('核对剧本差异', { exact: true }).click()
+          await button('预览同步').click()
+          const preview = page.getByRole('dialog', { name: '同步正式剧本' })
+          assert.match(await preview.innerText({ timeout: 4000 }), /只在相遇动作沿用/)
+          await button('确认整套同步').click()
+          await preview.waitFor({ state: 'hidden' })
+          const updated = await send(path)
+          assert.deepEqual(updated.structured_script, changed.structured_script)
+          assert.deepEqual(updated.direction.continuity, notes.filter(note => note.edge.subject === '江涛'))
+          assert.ok(updated.sync_reviews.some(row => row.includes('只在相遇动作沿用')))
+          assert.deepEqual((await send(controls)).analysis_calls, beforeView.analysis_calls)
+          assert.deepEqual((await send(controls)).media_calls, [])
+          continue
+        }
+      }
+      assert.deepEqual((await read()).structured_script, saved)
+      await button('返回画布列表').click()
+      await page.setViewportSize(viewport)
+      console.log(plan.id, text)
+      continue
+    }
     if (rows === flashback) {
+      await page.goto(url + '&canvases=' + id)
+      await button('新建拍摄方案').click()
+      const preview = page.getByRole('dialog', { name: '拍摄准备', exact: true })
+      await preview.getByText(/连续性.*空间位置/).waitFor()
+      for (const edge of continuity) {
+        const text = await preview.innerText()
+        assert.ok(text.includes('连续性 · 第 1 场 · 1 · ' + edge.kind + ' · ' + edge.subject + ' · ' + edge.excerpt), text)
+      }
+      await button('返回画布列表').click()
+      assert.deepEqual((await read()).structured_script, saved)
       assert.deepEqual(continuity.map(c => c.kind), ['空间位置', '外观', '认知', '未完动作', '时间'])
       assert.ok(continuity.every(c => c.source === first && c.target === third && raw.slice(c.start, c.end) === c.excerpt))
       continue

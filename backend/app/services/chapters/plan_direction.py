@@ -1,0 +1,527 @@
+"""以方案实际采用的剧本和要求受理导演任务。"""
+from hashlib import sha256
+from typing import Literal, get_args
+from uuid import UUID
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+
+from app.core.contracts.task import TaskStatus
+from app.models.task import Task
+from app.schemas.studio.shooting_plans import ObjectQuestion
+
+from app.services.chapters.direction_agent import DirectionScope
+from app.services.chapters.shooting_plans import blocking_positions, detail, performance_targets, project_place, read
+from app.services.chapters.plan_editor import require_editor
+from app.services.one_shot_agents import PLAN_DIRECTION
+from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request
+
+
+Profession = Literal['direction', 'art', 'camera', 'sound', 'editing', 'performance', 'blocking', 'objects']
+
+
+class DirectionRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    object_question: ObjectQuestion | None = None
+    blocking: bool = Field(False, description="仅为指定剧本条目生成走位候选")
+    performance: bool = Field(False, description="单独生成指定剧本参与者的本场表演")
+    editing: bool = Field(False, description='仅为指定剧本场次生成剪辑候选')
+    coordinate_from: str | None = Field(None, min_length=1, max_length=64, description="另授权调度与导演核对本场受阻的摄影任务，只可提出摄影候选")
+    collaboration: Literal["combined", "split"] | None = Field(None, description="以本条所属场次补缺美术、摄影及本条声音")
+    sound: bool = Field(False, description='仅为指定剧本条目生成声音候选')
+    reveal_check: bool = Field(False, description="摄影单项另授权核对本场声音、剪辑和参考用途文字，不发送图片")
+    camera: bool = Field(False, description="为指定场次单独生成摄影方向")
+    art_place: str | None = Field(None, max_length=64, description='单项美术或协作补缺美术可指定项目场所编号，空串表示仅用文字，不可借协作更换已有场所')
+    suggestion: str = Field(default='', max_length=2000, description='只指导本次所选专业和位置的判断')
+    edit_token: UUID
+    redo: bool = False
+    request_id: UUID
+    revision: int = Field(ge=1)
+    target: str = Field(description='指定场次或条目 ID，表演使用参与者 ID，空字符串表示方案拍摄范围内的完整阐述')
+
+
+    def single_profession(self) -> Profession:
+        """在请求边界将兼容的多选标记收敛成一次单项授权。"""
+        selected = [key for key in get_args(Profession) if getattr(self, key, False)]
+        if self.art_place is not None and not self.collaboration:
+            selected.append('art')
+        if self.object_question:
+            selected.append('objects')
+        if len(selected) > 1 or (self.collaboration and selected):
+            raise HTTPException(422, '不同专业请单独授权或使用协作补缺')
+        return selected[0] if selected else 'direction'
+
+
+def direction_scope(plan, target, redo=False, *, profession: Profession = 'direction'):
+    """正向投影正文。未决仅阻止包含相应位置的任务，不以原文或旧解释补项。"""
+    camera = profession == 'camera'
+    performance = profession == 'performance'
+    sound = profession == 'sound'
+    blocking = profession == 'blocking'
+    editing = profession == 'editing'
+    script = plan.structured_script
+    proof = script.get('conversion') or {}
+    pending = {row['target'] for row in proof.get('pending_participants', [])}
+    pending.update(key for row in proof.get('fact_waits', []) for key in row['targets'])
+    pending.update(key for row in script.get('recipient_edits', []) for key in row['pending'])
+    direction = plan.direction or {}
+    statement = direction.get('statement', '')
+    # 仅将实际生效的值投影到任务，例外优先于共同设计。
+    decisions = {key: row['text'] for row in direction.get('shared', []) for key in row['targets']}
+    decisions.update(direction.get('decisions', {}))
+    existing = bool(statement) if not target else target in decisions
+    if editing:
+        if redo or target not in plan.shooting_order:
+            raise HTTPException(422, '请选择单独一场剪辑范围')
+        if target in direction.get('editing', {}):
+            raise HTTPException(409, '已有可复用的剪辑决定')
+        existing = False
+    location = target
+    if blocking:
+        if redo or not target or target in plan.shooting_order:
+            raise HTTPException(422, '请单独选择一个走位条目')
+        if target in direction.get('blocking', {}):
+            raise HTTPException(409, '已有可复用的走位')
+        existing = False
+    if performance:
+        location = performance_targets(script, plan.shooting_order).get(target)
+        if not location:
+            raise HTTPException(422, '请选择一名实际参与者单独设计表演')
+        existing = target in direction.get('performance', {})
+        if existing and not redo:
+            raise HTTPException(409, '已有可复用的表演决定')
+    if sound:
+        if redo or not target or target in plan.shooting_order:
+            raise HTTPException(422, '请单独选择一个声音条目')
+        if target in direction.get('sound', {}):
+            raise HTTPException(409, '已有可复用的声音决定')
+        existing = False
+    if camera:
+        if target not in plan.shooting_order:
+            raise HTTPException(422, '请选择单独一场摄影范围')
+        existing = target in direction.get('camera', {})
+        if existing and not redo:
+            raise HTTPException(409, '已有可复用的摄影方向')
+    if profession == 'art':
+        if target not in plan.shooting_order or redo:
+            raise HTTPException(422, '请选择一场尚未设计的美术范围')
+        if target in direction.get('art', {}):
+            raise HTTPException(409, '已有可复用的美术决定')
+        existing = False
+    if redo and not existing:
+        raise HTTPException(409, '该范围没有可重做的决定')
+    if existing and not redo and profession != 'objects':
+        raise HTTPException(409, '已有可复用的导演决定')
+    staging = None
+    scenes = []
+    related = {}
+    for scene in script['scenes']:
+        if scene['id'] not in plan.shooting_order:
+            continue
+        names = {p['id']: p['name'] for p in scene['participants']}
+        positions = {p['id']: p.get('position', '') for p in scene['participants']} if camera or blocking or sound or performance else {}
+        items = []
+        for item in scene['items']:
+            if location and location not in (scene['id'], item['id']):
+                continue
+            if item['id'] in pending or (item.get('piece') or {}).get('original') in pending:
+                raise HTTPException(409, '本次范围有未决剧情，请先核对或缩小范围')
+            if blocking:
+                positions = blocking_positions(item, scene['participants'])
+                if not positions:
+                    raise HTTPException(422, '该条没有在场人物')
+                staging = dict(positions=positions, performance={
+                    key: value for key, value in direction.get('performance', {}).items() if key in positions})
+            participants = [dict(name=names[key], **item['participation'].get(key, {}))
+                            for key in item['participant_ids']]
+            if camera or blocking or sound or performance:
+                for key, participant in zip(item['participant_ids'], participants):
+                    participant.update(id=key, position=positions.get(key, ""))
+            items.append(dict(id=item['id'], kind=item['kind'], text=item['text'], participants=participants,
+                              attributes=item['attributes']))
+            if (editing or performance or sound) and item['id'] in direction.get('cues', {}):
+                items[-1]['cue'] = direction['cues'][item['id']]
+            if editing:
+                for key, person in zip(item['participant_ids'], participants):
+                    if key in direction.get('performance', {}):
+                        person['performance'] = direction['performance'][key]
+                if item['id'] in direction.get('sound', {}):
+                    items[-1]['sound'] = direction['sound'][item['id']]
+            if item['id'] in decisions:
+                related[item['id']] = decisions[item['id']]
+        if items:
+            if scene['id'] in decisions:
+                related[scene['id']] = decisions[scene['id']]
+            scenes.append(dict(id=scene['id'], heading=scene.get('heading') or scene.get('title'),
+                               requirements=scene.get('requirements'), items=items))
+    if not scenes:
+        raise HTTPException(422, '请选择方案内有效的场次或条目')
+    requirements = dict(plan.requirements or {})
+    if requirements.get('timings'):
+        included = {row['id'] for scene in scenes for row in [scene, *scene['items']]}
+        requirements['timings'] = {key: value for key, value in requirements['timings'].items()
+                                   if not key or key in included}
+    acting = None
+    if performance or blocking:
+        requirements = {key: value for key, value in requirements.items()
+                        if key in ('creative_direction', 'directing_requirements', 'performance_requirements', 'timings') and value}
+    if performance:
+        scene = next(row for row in script['scenes'] if row['id'] == location)
+        member = next(person for person in scene['participants'] if person['id'] == target)
+        acting = dict(name=member['name'], position=member.get('position'), location=scene.get('location'),
+                      environment=direction.get('art', {}).get(location, {}).get('text'),
+                      previous=direction.get('performance', {}).get(target))
+    return DirectionScope(blocking=staging, editing=editing, performance=acting, sound=sound, redo=redo, target=target, scenes=scenes, requirements=requirements,
+                          script_requirements=script.get('requirements') or '', statement=statement, decisions=related)
+
+
+async def adopted_space(db, project_id, direction, target):
+    """只有核实关联场所权限后才可共享该场有效的文字关系。"""
+    for space in direction.get('spaces', []):
+        if target in space['targets'] and not space['conflict']:
+            for place_id in {direction['art'][scene]['place_id'] for scene in space['targets']}:
+                if place_id:
+                    await project_place(db, project_id, place_id)
+            return {key: space[key] for key in ('layout', 'passage', 'visibility', 'audibility', 'unverified')}
+    return None
+
+
+async def requested_scope(db, project_id, plan, target, redo, art_place, suggestion, *, profession: Profession, reveal_check=False):
+    """按专业限制外发内容。声音只读所选条目、本场可听关系、导演决定和相关要求。"""
+    scope = direction_scope(plan, target, redo, profession=profession)
+    scope.suggestion = suggestion
+    if scope.editing:
+        scope.requirements = {key: value for key, value in scope.requirements.items()
+                              if key in ('creative_direction', 'directing_requirements', 'editing_requirements',
+                                         'performance_requirements', 'sound_requirements', 'timings') and value}
+        return scope
+    if scope.performance or scope.blocking:
+        space = await adopted_space(db, project_id, plan.direction or {}, scope.scenes[0]['id'])
+        if space:
+            (scope.performance or scope.blocking)['space'] = space
+        return scope
+    if scope.sound:
+        scene = scope.scenes[0]
+        space = await adopted_space(db, project_id, plan.direction or {}, scene['id'])
+        if space and space['audibility']:
+            scene['audibility'] = space['audibility']
+        scope.requirements = {key: value for key, value in scope.requirements.items()
+                              if key in ('creative_direction', 'directing_requirements', 'sound_requirements',
+                                         'timings') and value}
+        return scope
+    if profession not in ('art', 'camera'):
+        return scope
+    place = await project_place(db, project_id, art_place) if art_place else None
+    objects = []
+    for obj in detail(plan).production_objects:
+        uses = [row.model_dump(mode="json", exclude_defaults=True) for row in obj.uses if row.scene_id == target]
+        if uses:
+            objects.append(dict(id=obj.id, name=obj.name, source=obj.source, uses=uses))
+    # 仅在单独核对揭示时授权读取用途文字，始终排除参考文件。
+    fields = {'scene_id', 'object_id', 'purposes', 'total', 'members', 'relations', 'look_id', 'variation', 'choice'}
+    if reveal_check:
+        fields.add('reference_note')
+    designs = [{key: value for key, value in row.items() if key in fields}
+               for row in plan.object_designs or [] if row['scene_id'] == target]
+    look_ids = {row.get('look_id') for row in designs}
+    look_ids.update(use.get('look_id') for obj in objects for use in obj['uses'])
+    looks = [row for row in plan.shared_looks or [] if row['id'] in look_ids]
+    if profession == 'camera':
+        direction = plan.direction or {}
+        scope.camera = dict(objects=objects, designs=designs, looks=looks,
+                            environment=direction.get('art', {}).get(target, {}).get('text'),
+                            previous=direction.get('camera', {}).get(target))
+        if reveal_check:
+            sounds = direction.get('sound', {})
+            scope.camera['reveal'] = dict(
+                sound={item['id']: sounds[item['id']] for item in scope.scenes[0]['items'] if item['id'] in sounds},
+                editing=direction.get('editing', {}).get(target))
+        # 只读投影当前场的已采用走位。反向观察不改变人物编号、位置或行动。
+        moves = direction.get('blocking', {})
+        adopted = {item['id']: moves[item['id']] for item in scope.scenes[0]['items'] if item['id'] in moves}
+        if adopted:
+            scope.camera['blocking'] = adopted
+        space = await adopted_space(db, project_id, direction, target)
+        if space:
+            scope.camera['space'] = space
+        scope.requirements = {key: value for key, value in scope.requirements.items()
+                              if key in ('creative_direction', 'directing_requirements', 'cinematography_requirements',
+                                         'style_reference', 'visual_style', 'video_ratio') and value}
+        return scope
+    scope.art = dict(place=place, objects=objects, designs=designs, looks=looks)
+    scope.requirements = {key: value for key, value in scope.requirements.items()
+                          if key in ('creative_direction', 'directing_requirements', 'art_requirements',
+                                     'style_reference', 'visual_style') and value}
+    return scope
+
+
+def place_version(place):
+    """任务元数据只保留场所编号及所见文字的摘要。"""
+    return sha256((place['name'] + '\0' + place['description']).encode()).hexdigest()
+
+
+async def collaboration_scope(db, project_id, plan, target, split, art_place):
+    """条目决定声音范围，所属场次决定美术、摄影范围。只投影缺失部分。"""
+    scene = next((row for row in plan.structured_script['scenes'] if row['id'] in plan.shooting_order
+                  and any(item['id'] == target for item in row['items'])), None)
+    if not scene:
+        raise HTTPException(422, '请指定协作条目')
+    parts = {}
+    for key in ('art', 'camera', 'sound'):
+        position = target if key == 'sound' else scene['id']
+        saved = (plan.direction or {}).get(key, {}).get(position)
+        if saved:
+            if key == 'art' and art_place is not None and saved['place_id'] != art_place:
+                raise HTTPException(409, '已有美术决定，协作补缺不可换场所')
+            if key == 'camera' and saved['video_ratio'] != (plan.requirements or {}).get('video_ratio', '').strip():
+                raise HTTPException(409, '画幅已变化，请先单独复查摄影方向')
+            continue
+        parts[key] = await requested_scope(db, project_id, plan, position, False, (art_place or '') if key == 'art' else None,
+                                           '', profession=key)
+    if not parts:
+        raise HTTPException(409, '各专业已有决定，请复用或单独核对')
+    return DirectionScope(split=split, parts=parts, target=target, scenes=next(iter(parts.values())).scenes,
+                          requirements={}, script_requirements='', statement='', decisions={})
+
+
+def _work(scope):
+    """美术与摄影共用场景资料，声音按条目独立。导演方向未定时不并发。"""
+    if scope.parts:
+        return set().union(*(_work(part) for part in scope.parts.values()))
+    if scope.sound:
+        return {('sound', scope.target)}
+    if scope.art or scope.camera:
+        return {('visual', scope.target)}
+    return set()
+
+
+async def _require_independent(db, plan_id, scope):
+    """章锁下检查每个在途任务，避免协作与单项重复受理。"""
+    requested = _work(scope)
+    active = await db.scalars(select(Task).where(
+        Task.target_type == 'shooting_direction', Task.target_id == plan_id, Task.kind == PLAN_DIRECTION.key,
+        Task.target_removed.is_(False), Task.status.in_((TaskStatus.queued, TaskStatus.running))))
+    for row in active:
+        existing = _work(DirectionScope.model_validate(row.input_snapshot['agent_input']))
+        if not requested or not existing or requested & existing:
+            raise HTTPException(409, 'task_target_busy')
+
+
+async def owned_direction_task(db, chapter, plan, task_id):
+    from app.services.task_service import require_task_access, require_task_initiator
+    task = await db.get(Task, task_id)
+    if (not task or task.kind != PLAN_DIRECTION.key or task.target_id != plan.id
+            or task.project_id != chapter.project_id or task.status != 'succeeded'):
+        raise HTTPException(409, '没有可采用的导演候选')
+    require_task_initiator(db, task)
+    await require_task_access(db, chapter.project_id, task_id=task.id)
+    return task
+
+
+async def _coordinate(db, chapter, plan, scope, task_id):
+    """只能沿用本人同一摄影依据下的受阻回执，不允许转交协作结果继续委派。"""
+    task = await owned_direction_task(db, chapter, plan, task_id)
+    result = task.result or {}
+    if (not scope.camera or not scope.camera.get('blocking') or result.get('status') != 'blocked'
+            or task.input_snapshot['task_public_metadata']['chapter_id'] != chapter.id
+            or DirectionScope.model_validate(task.input_snapshot['agent_input']) != scope):
+        raise HTTPException(409, '请核对本场摄影受阻时的建议、走位与依据')
+    # 同一次授权重放已在入口返回。换请求编号不能重开同一障碍，未知回执也须先核对。
+    previous = await db.scalar(select(Task.id).where(
+        Task.kind == PLAN_DIRECTION.key, Task.target_id == plan.id,
+        Task.input_snapshot['agent_request']['coordinate_from'].as_string() == task.id).limit(1))
+    if previous:
+        raise HTTPException(409, '请先核对原协调回执，补充依据或决定后再从摄影受阻处继续')
+    scope.excluded = result.get('excluded', [])
+    if not scope.excluded:
+        raise HTTPException(409, '缺少已排除的拍法，请先核对本场摄影')
+    scope.problem = result['text']
+    scope.problem_excerpt = result['excerpt']
+
+
+async def submit_direction(db, chapter, plan_id, body):
+    """同一章锁与方案修订保护授权，任务成功仅生成候选。"""
+    plan = await read(db, chapter.id, plan_id)
+    # 同一操作即使已有后续手改，也只查回原回执，不能用新依据再生成。
+    request = dict(operation=PLAN_DIRECTION, request_id=body.request_id.hex,
+                   target_type='shooting_direction', target_id=plan.id,
+                   request_payload=dict(chapter_id=chapter.id, **body.model_dump(mode='json', exclude_defaults=True, exclude={'edit_token'})))
+    replay = await find_one_shot_request(db, **request)
+    if replay:
+        return replay
+    require_editor(db, plan, body.edit_token)
+    if body.revision != plan.revision:
+        raise HTTPException(409, '方案已更新，请重新打开核对')
+    profession = body.single_profession()
+    if body.reveal_check and (not body.camera or body.coordinate_from):
+        raise HTTPException(422, '揭示核对只适用于单项摄影')
+    if body.object_question:
+        if any((body.redo, body.suggestion, body.coordinate_from, body.collaboration)):
+            raise HTTPException(422, '制作补查仅授权一个疑点')
+        from app.services.chapters.plan_object_review import review_scope
+        scope = review_scope(plan, body.target, body.object_question)
+    elif body.collaboration:
+        if any((body.redo, body.suggestion, body.coordinate_from)):
+            raise HTTPException(422, '协作任务不可混合单项授权')
+        scope = await collaboration_scope(db, chapter.project_id, plan, body.target, body.collaboration == 'split', body.art_place)
+    else:
+        scope = await requested_scope(db, chapter.project_id, plan, body.target, body.redo, body.art_place,
+                                      body.suggestion, reveal_check=body.reveal_check, profession=profession)
+    if body.coordinate_from:
+        await _coordinate(db, chapter, plan, scope, body.coordinate_from)
+    await _require_independent(db, plan.id, scope)
+    metadata = dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision, basis_version=plan.basis_version)
+    if scope.parts:
+        # 发起人可经只读任务回执核对丢失的受理响应，不必再次提交。
+        metadata['collaboration_request'] = str(body.request_id)
+    for part in scope.parts.values() or [scope]:
+        if ((part.camera or part.performance or part.blocking or {}).get('space')
+                or (part.sound and part.scenes[0].get('audibility'))):
+            metadata.update(uses_space=True, space_scene=part.scenes[0]['id'])
+            break
+    art = scope.parts.get('art', scope).art
+    if art and art['place']:
+        metadata.update(place_id=art['place']['id'], place_version=place_version(art['place']))
+    return await create_one_shot_task(
+        db, **request, inputs=scope, project_id=chapter.project_id, reject_active=False,
+        title='制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
+
+
+async def verify_direction(db, project_id, plan_id, metadata, *, recording_result=False):
+    """领取和外发前核对修订。回执只供比较，保留归属与权限检查，采用时复核实际依据。"""
+    from app.services.studio.project_access import require_chapter
+    chapter = await require_chapter(db, metadata['chapter_id'], 'read')
+    await require_chapter(db, chapter.id, 'execute')
+    plan = await read(db, chapter.id, plan_id)
+    if (chapter.project_id != project_id or plan.id != metadata['plan_id']
+            or (not recording_result and plan.revision != metadata['revision'])):
+        raise HTTPException(409, '方案依据已变化，请重新核对')
+    if not recording_result and metadata.get('uses_space'):
+        await adopted_space(db, project_id, plan.direction or {}, metadata.get('space_scene', metadata['target']))
+    if not recording_result and metadata.get('place_id'):
+        place = await project_place(db, project_id, metadata['place_id'])
+        if metadata['place_version'] != place_version(place):
+            raise HTTPException(409, '场所资料已变化，请重新核对')
+
+
+async def _current_scope(db, project_id, plan, scope):
+    if scope.objects:
+        raise HTTPException(409, '制作建议须单独核对')
+    target = scope.target
+    art_place = (scope.art['place'] or {}).get('id', '') if scope.art else None
+    actual = await requested_scope(db, project_id, plan, target, scope.redo, art_place, scope.suggestion,
+                                   reveal_check='reveal' in (scope.camera or {}),
+                                   profession=scope.profession())
+    # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
+    actual.problem = scope.problem
+    actual.problem_excerpt = scope.problem_excerpt
+    actual.excluded = scope.excluded
+    return actual
+
+
+async def matching_inputs(db, project_id, plan, scope, result):
+    """逐项重算原授权用过的输入，不因别的专业已补齐就撤掉整批候选。"""
+    matched = []
+    for key, part in (scope.parts or {'single': scope}).items():
+        try:
+            if await _current_scope(db, project_id, plan, part) == part:
+                matched.append(key)
+        except HTTPException as exc:
+            if exc.status_code not in (403, 404, 409, 422):
+                raise
+    # 拆分协作时摄影还参考同次通过校验的美术候选。
+    if (scope.split and 'camera' in matched and 'art' not in matched
+            and result.get('parts', {}).get('art', {}).get('status') == 'candidate'):
+        matched.remove('camera')
+    return matched
+
+
+async def review_direction(db, task_id, metadata):
+    """仅在本人可读的回执上标明实际专业范围与仍可核对的部分。写入时再次重算。"""
+    from app.services.studio.project_access import require_chapter
+    chapter = await require_chapter(db, metadata['chapter_id'], 'read')
+    plan = await read(db, chapter.id, metadata['plan_id'])
+    task = await db.get(Task, task_id)
+    if task.project_id != chapter.project_id or task.target_id != plan.id:
+        raise HTTPException(404, '找不到协作任务')
+    scope = DirectionScope.model_validate(task.input_snapshot['agent_input'])
+    parts = scope.parts or {scope.profession(): scope}
+    metadata['design_targets'] = {key: part.target for key, part in parts.items()}
+    if task.status != 'succeeded':
+        return
+    matched = await matching_inputs(db, chapter.project_id, plan, scope, task.result or {})
+    metadata.update(review_revision=plan.revision, applicable_parts=matched)
+
+
+async def check_choice(db, chapter, plan, task_id, direction, exclude_story_change=False):
+    """重投已由方案修订去重。新采用须来自本人的有效任务，只允许修改所选位置。"""
+    task = await owned_direction_task(db, chapter, plan, task_id)
+    snapshot = task.input_snapshot
+    meta = snapshot['task_public_metadata']
+    scope = DirectionScope.model_validate(snapshot['agent_input'])
+    result = task.result or {}
+    target = scope.target
+    if scope.parts:
+        matched = await matching_inputs(db, chapter.project_id, plan, scope, result)
+        if meta['chapter_id'] != chapter.id or not matched or result.get('status') != 'candidate':
+            raise HTTPException(409, '协作依据已变化，请重新核对')
+        expected = dict(statement='', decisions={}) | (plan.direction or {})
+        for key, part in scope.parts.items():
+            row = result['parts'][key]
+            if key not in matched or row['status'] != 'candidate':
+                continue
+            if key == 'sound':
+                value = row['sound']
+            elif key == 'camera':
+                value = dict(video_ratio=part.requirements.get('video_ratio', '').strip(), text=row['text'].strip())
+            else:
+                value = dict(place_id=(part.art['place'] or {}).get('id', ''), text=row['text'].strip())
+            expected[key] = {**expected.get(key, {}), part.target: value}
+        if expected != direction or expected == plan.direction:
+            raise HTTPException(409, '仅可采用获准的独立结果')
+        return
+    art_place = (scope.art['place'] or {}).get('id', '') if scope.art else None
+    actual = await _current_scope(db, chapter.project_id, plan, scope)
+    if (meta['chapter_id'] != chapter.id or result.get('status') != 'candidate'
+            or result.get('target') != target or scope != actual):
+        raise HTTPException(409, '决定依据已变化，仅可比较')
+    current = plan.direction or {}
+    if scope.editing:
+        if result.get('story_change') and not exclude_story_change:
+            raise HTTPException(409, '请先核对并排除剧情变化建议')
+        editing = {**current.get('editing', {}), target: result['editing']}
+        if direction != dict(current, statement=current.get('statement', ''), decisions=current.get('decisions', {}), editing=editing):
+            raise HTTPException(409, '仅可采用所选场次的剪辑候选')
+        return
+    decisions = dict(current.get('decisions', {}))
+    statement = current.get('statement', '')
+    if scope.performance:
+        performance = {**current.get('performance', {}), target: result['text'].strip()}
+        if direction != dict(current, statement=statement, decisions=decisions, performance=performance):
+            raise HTTPException(409, '仅可采用所选参与者的本场表演，不含备选动机')
+        return
+    if scope.blocking or scope.sound:
+        key, label = ('blocking', '走位') if scope.blocking else ('sound', '声音')
+        rows = {**current.get(key, {}), target: result[key]}
+        if direction != dict(current, statement=statement, decisions=decisions, **{key: rows}):
+            raise HTTPException(409, f'仅可采用所选条目的{label}候选')
+        return
+    if scope.camera:
+        row = dict(video_ratio=scope.requirements.get('video_ratio', '').strip(), text=result['text'].strip())
+        camera = {**current.get('camera', {}), target: row}
+        if direction != dict(current, statement=statement, decisions=decisions, camera=camera):
+            raise HTTPException(409, '仅可采用所选场次的摄影候选')
+        return
+    if scope.art:
+        art = {**current.get('art', {}), target: dict(place_id=art_place, text=result['text'].strip())}
+        if direction != dict(current, statement=statement, decisions=decisions, art=art):
+            raise HTTPException(409, '仅可采用所选场次的美术候选')
+        return
+    if target:
+        text = decisions[target] = direction['decisions'].get(target)
+    else:
+        text = statement = direction['statement']
+    if (direction != dict(current, statement=statement, decisions=decisions)
+            or text not in [value.strip() for value in [result['text'], *result.get('alternatives', [])]]):
+        raise HTTPException(409, '仅可采用所选范围内的一份导演候选')

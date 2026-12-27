@@ -1,0 +1,244 @@
+import { confirmPlanDiscard } from './confirmPlanDiscard'
+import { usePlanEditor } from './usePlanEditor'
+import { planDraftKey, usePlanDraft } from './planDraft'
+import { ShootingTiming } from './ShootingTiming'
+import { prefill, textFields } from './planRequirements'
+import { RequirementsComparison } from './RequirementsComparison'
+import { Alert, Button, Input, Space } from 'antd'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { ApiError, StudioChaptersService, type ObjectReview, type DirectionRequest, type ChapterRead, type ProjectRead, type PlanRequirements, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanRead } from '../../../../services/generated'
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { useUiText } from '../../../../uiText'
+
+/** 新建时分配一次编号。未知回执先查同一目标，避免在断网后另建。 */
+export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: PlanRead['structured_script']['scenes'] = [], project?: ProjectRead) {
+  const t = useUiText()
+  const { id: chapterId, project_id: projectId } = chapter
+  const version = initial?.basis_version ?? chapter.basis_version
+  const [planId] = useState(() => initial?.id ?? crypto.randomUUID())
+  const [key] = useState(() => planDraftKey(chapter, planId))
+  const { restored, failed, persist } = usePlanDraft<{
+    revision: number; name: string; order: string[]; requirements: PlanRequirements
+  }>(key && key + 'settings', input =>
+    typeof input?.name === 'string' && Number.isInteger(input.revision) &&
+    Array.isArray(input.order) && input.order.every(id => scenes.some(scene => scene.id === id)) &&
+    !!input.requirements && Object.entries(input.requirements).every(([field, value]) =>
+      field === 'timings' ? !!value && typeof value === 'object' && Object.values(value).every(row =>
+        row && typeof row === 'object' && typeof row.pace === 'string') : value === null || typeof value === 'string'))
+  const [outdated, setOutdated] = useState(restored && restored.revision !== initial?.revision ? restored : undefined)
+  const resume = outdated ? undefined : restored
+  const [reviewing, setReviewing] = useState(!!resume)
+  const [latestTask, setLatestTask] = useState<string>()
+  const [plan, setPlan] = useState(initial)
+  const ownership = usePlanEditor(chapterId, planId, key, !!plan)
+  const { writable, editToken } = ownership
+  const [defaultName] = useState(() => t('拍摄方案'))
+  const [name, setName] = useState(resume?.name ?? initial?.name ?? defaultName)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [defaultOrder] = useState(() => scenes.map(scene => scene.id))
+  const [shootingOrder, setOrder] = useState(resume?.order ?? initial?.shooting_order ?? defaultOrder)
+  const setShootingOrder = (order: string[]) => { setOrder(order); setError('') }
+  const matchesOrder = (order: string[]) => order.length === shootingOrder.length &&
+    order.every((id, index) => shootingOrder[index] === id)
+  const [defaults] = useState(() => initial?.requirements ?? prefill(project))
+  const [requirements, setRequirements] = useState(resume?.requirements ?? defaults)
+  const update = (key: keyof PlanRequirements, value: string | PlanRequirements['timings']) => {
+    setRequirements({ ...requirements, [key]: value })
+    setError('')
+  }
+  const matches = (other: PlanRequirements, expected = requirements) => {
+    const timings = expected.timings ?? {}
+    return Object.entries(expected).every(([key, value]) => key === 'timings'
+      ? Object.keys(timings).length === Object.keys(other.timings ?? {}).length &&
+        Object.entries(timings).every(([id, row]) => {
+          const actual = other.timings?.[id]
+          return actual && row.target === actual.target && row.exact === actual.exact && row.pace === actual.pace
+        })
+      : value === other[key as keyof PlanRequirements])
+  }
+  const changed = !matches(plan?.requirements ?? defaults) ||
+    name.trim() !== (plan?.name ?? defaultName) || !matchesOrder(plan?.shooting_order ?? defaultOrder)
+  // 刷新找回的输入先核对，避免打开页面就把本机文字写成正式要求。
+  useLayoutEffect(() => {
+    if (ownership.paused && changed) setReviewing(true)
+    if (outdated || !plan || !writable) return
+    persist(changed ? { revision: plan.revision, name, order: shootingOrder, requirements } : undefined)
+    if (!changed) setReviewing(false)
+  }, [outdated, plan, changed, name, shootingOrder, requirements, persist, ownership.paused, writable])
+  const save = async ({ check, addition, direction, taskId, excludeStoryChange, arrangement, design, look, decision, review }: {
+    check?: ObjectReview; look?: SharedLook; decision?: ObjectDecision; design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; excludeStoryChange?: boolean; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
+  } = {}) => {
+    if (!writable || busy || !name.trim() || (reviewing && (check || addition || direction || arrangement || design || look || decision))) return false
+    setBusy(true)
+    setError('')
+    const scope = { chapterId, planId }
+    const requestBody = { edit_token: editToken, name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
+      requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, arrangement }
+    try {
+      const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
+        if (check) throw cause
+        if (cause instanceof ApiError && cause.status < 500) throw cause
+        const receipt = await StudioChaptersService.getShootingPlan(scope)
+        if (receipt.data?.name !== requestBody.name || !matchesOrder(receipt.data.shooting_order) ||
+          receipt.data.revision !== requestBody.revision + 1) throw cause
+        return receipt
+      })
+      if (!data?.requirements || !matches(data.requirements, requestBody.requirements)) throw new Error(t('保存失败'))
+      if (addition && !data.production_objects?.some(obj => obj.source === 'manual' && obj.source_id === addition.id)) {
+        throw new Error(t('保存失败'))
+      }
+      if (arrangement && !data.production_objects?.some(obj => obj.uses.some(use =>
+        use.scene_id === arrangement.scene_id && use.participant_id === arrangement.participant_id &&
+        use.item_id === arrangement.item_id && use.position === arrangement.position &&
+        use.state === arrangement.state && (use.look_id ?? null) === (arrangement.look_id ?? null) && use.separate === arrangement.separate))) {
+        throw new Error(t('保存失败'))
+      }
+      if (look && !data.shared_looks?.some(row => row.id === look.id && row.object_id === look.object_id &&
+        row.name === look.name && row.description === look.description)) throw new Error(t('保存失败'))
+      if (decision && !decision.object_ids.every(id => data.object_designs?.some(row =>
+        row.scene_id === decision.scene_id && row.object_id === id &&
+        row.choice?.method === decision.choice.method && row.choice.part_of === decision.choice.part_of))) {
+        throw new Error(t('保存失败'))
+      }
+      if (design) {
+        const saved = data.object_designs?.find(row => row.object_id === design.object_id && row.scene_id === design.scene_id)
+        const expected = { ...design }
+        delete expected.look_id
+        delete expected.variation
+        delete expected.reference_note
+        delete expected.reference_file_id
+        if (saved?.choice || design.look_id || design.variation || design.reference_note || design.total || design.members.length || design.purposes.length || design.relations.length
+          ? saved?.look_id !== design.look_id || saved?.variation !== design.variation || (saved?.reference_note ?? '') !== (design.reference_note ?? '') ||
+            (saved?.reference_file_id ?? null) !== (design.reference_file_id ?? null) ||
+            JSON.stringify(saved, (key, value) => ['choice', 'look_id', 'variation', 'reference_note', 'reference_file_id'].includes(key) ? undefined : value) !== JSON.stringify(expected) : saved) throw new Error(t('保存失败'))
+      }
+      if (direction) {
+        const actual = data.direction?.decisions ?? {}
+        const expected = direction.decisions ?? {}
+        const reasons = data.direction?.reasons ?? {}
+        const acting = data.direction?.performance ?? {}
+        if (Object.keys(acting).length !== Object.keys(direction.performance ?? {}).length ||
+          Object.entries(direction.performance ?? {}).some(([key, text]) => acting[key] !== text)) throw new Error(t('保存失败'))
+        const camera = data.direction?.camera ?? {}
+        if (Object.keys(camera).length !== Object.keys(direction.camera ?? {}).length ||
+          Object.entries(direction.camera ?? {}).some(([id, row]) => row.text !== camera[id]?.text || row.video_ratio !== camera[id]?.video_ratio)) {
+          throw new Error(t('摄影方向保存不完整'))
+        }
+        const art = data.direction?.art ?? {}
+        const editing = data.direction?.editing ?? {}
+        if (Object.keys(editing).length !== Object.keys(direction.editing ?? {}).length ||
+          Object.entries(direction.editing ?? {}).some(([id, row]) =>
+            Object.entries(row).some(([key, text]) => editing[id]?.[key as keyof typeof row] !== text))) throw new Error(t('保存失败'))
+        const sound = data.direction?.sound ?? {}
+        if (Object.keys(sound).length !== Object.keys(direction.sound ?? {}).length ||
+          Object.entries(direction.sound ?? {}).some(([id, row]) =>
+            Object.entries(row).some(([key, text]) => sound[id]?.[key as keyof typeof row] !== text)) ||
+          Object.keys(art).length !== Object.keys(direction.art ?? {}).length ||
+          Object.entries(direction.art ?? {}).some(([id, row]) => row.text !== art[id]?.text || row.place_id !== art[id]?.place_id) ||
+          direction.statement !== data.direction?.statement ||
+          JSON.stringify(direction.cues ?? {}) !== JSON.stringify(data.direction?.cues ?? {}) ||
+          JSON.stringify(direction.continuity ?? []) !== JSON.stringify(data.direction?.continuity ?? []) ||
+          JSON.stringify(direction.blocking ?? {}) !== JSON.stringify(data.direction?.blocking ?? {}) ||
+          JSON.stringify(direction.spaces ?? []) !== JSON.stringify(data.direction?.spaces ?? []) ||
+          JSON.stringify(direction.shared ?? []) !== JSON.stringify(data.direction?.shared ?? []) ||
+          Object.keys(reasons).length !== Object.keys(direction.reasons ?? {}).length ||
+          Object.entries(direction.reasons ?? {}).some(([key, text]) => reasons[key] !== text) ||
+          Object.keys(actual).length !== Object.keys(expected).length ||
+          Object.entries(expected).some(([key, text]) => actual[key] !== text)) throw new Error(t('保存失败'))
+      }
+      if (review) {
+        const saved = data.requirements
+        setRequirements(current => {
+          const next = { ...saved }
+          for (const field of Object.keys(current) as Array<keyof PlanRequirements>) {
+            if (current[field] !== requirements[field]) Object.assign(next, { [field]: current[field] })
+          }
+          return next
+        })
+      }
+      setReviewing(false)
+      setPlan(data)
+      return true
+    } catch (cause) {
+      if (review) throw cause
+      setError(apiErrorMessage(cause))
+      return false
+    }
+    finally { setBusy(false) }
+  }
+  useEffect(() => {
+    if (!writable || reviewing || !changed || busy || error || !name.trim()) return
+    const timer = window.setTimeout(() => void save(), 350)
+    return () => window.clearTimeout(timer)
+  })
+  return {
+    reviewObjects: (check: ObjectReview) => save({ check }),
+    decide: (decision: ObjectDecision) => save({ decision }),
+    ownership,
+    saveLook: (look: SharedLook) => save({ look }),
+    saveDesign: (design: ObjectDesign) => save({ design }),
+    arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
+    latestTask, key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
+    adopt: (direction: PlanDirection, taskId?: string, excludeStoryChange?: boolean) => save({ direction, taskId, excludeStoryChange }), shootingOrder, setShootingOrder,
+    async startDirection(target: string, requestId: string, redo: boolean, options?: { objectQuestion?: DirectionRequest['object_question']; revealCheck?: boolean; coordinateFrom?: string; collaboration?: 'combined' | 'split'; blocking?: boolean; editing?: boolean; sound?: boolean; artPlace?: string; camera?: boolean; performance?: boolean; suggestion?: string }) {
+      if (!writable || (!plan && !await save())) return
+      const revision = plan?.revision ?? 1
+      const { data } = await StudioChaptersService.generatePlanDirection({
+        chapterId, planId, requestBody: { edit_token: editToken, target, revision, redo, request_id: requestId,
+          object_question: options?.objectQuestion, reveal_check: options?.revealCheck, coordinate_from: options?.coordinateFrom, collaboration: options?.collaboration, blocking: options?.blocking, editing: options?.editing, sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, performance: options?.performance, suggestion: options?.suggestion },
+      })
+      if (data) setLatestTask(data.task_id)
+      return data && { taskId: data.task_id, revision, reused: data.reused }
+    },
+    editor: <Space direction="vertical" style={{ width: '100%', marginBlock: 12 }}>
+      <Space wrap>
+        <label>{t('方案名称')} <Input style={{ width: 195 }} value={name} maxLength={128}
+          onChange={event => { setName(event.target.value); setError('') }} /></label>
+        <Button type="primary" disabled={!name.trim() || (!!plan && !changed)} loading={busy}
+          onClick={() => void save()}>{t('保存方案')}</Button>
+        <span role="status">{busy ? t('保存中…') : !name.trim() ? t('请输入方案名称')
+          : changed && (failed || outdated) ? t('名称、要求或顺序无法暂存，请立即保存')
+          : changed && reviewing ? t('本机暂存，核对后保存')
+          : changed && plan ? t('已暂存到本机，尚未保存') : changed ? t('未保存') : plan ? t('方案已保存') : t('尚未创建拍摄方案。')}</span>
+      </Space>
+      {outdated && <details>
+        <summary>{t('方案已在别处更新，展开复制旧输入')}</summary>
+        <p>{outdated.name}</p>
+        {textFields.map(([field, label]) => <p key={field}>{t(label)} · {outdated.requirements[field]}</p>)}
+        <p>{[outdated.requirements.visual_style, outdated.requirements.video_ratio,
+          outdated.requirements.style_reference, outdated.requirements.target_video_model].filter(Boolean).join(' · ')}</p>
+        <p>{t('拍摄顺序')} · {outdated.order.map(id => scenes.findIndex(scene => scene.id === id) + 1).join(' → ')}</p>
+        {Object.entries(outdated.requirements.timings ?? {}).map(([id, timing]) => {
+          const index = scenes.findIndex(scene => scene.id === id || scene.items.some(item => item.id === id))
+          const item = scenes[index]?.items.find(row => row.id === id)
+          return <p key={id}>{[id ? t('第 {{count}} 场', { count: index + 1 }) : t('整个方案'), item?.text,
+            timing.pace, timing.target && t('目标秒数') + ' ' + timing.target,
+            timing.exact && t('硬性秒数') + ' ' + timing.exact].filter(Boolean).join(' · ')}</p>
+        })}
+        <Button onClick={async () => {
+          if (await confirmPlanDiscard(t('放弃旧输入？已保存的方案不受影响。'))) setOutdated(undefined)
+        }}>{t('放弃旧输入')}</Button>
+      </details>}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 8 }}>
+        <label>{t('画幅比例')}<Input maxLength={16} value={requirements.video_ratio}
+          onChange={event => update('video_ratio', event.target.value)} /></label>
+        <label>{t('视觉风格')}<Input value={requirements.visual_style}
+          onChange={event => update('visual_style', event.target.value)} /></label>
+        <label>{t('风格参考')}<Input value={requirements.style_reference ?? ''}
+          onChange={event => update('style_reference', event.target.value)} /></label>
+        <label>{t('目标视频模型')}<Input placeholder={t('选填意向名称，不启动制作')} value={requirements.target_video_model ?? ''}
+          onChange={event => update('target_video_model', event.target.value)} /></label>
+        {textFields.map(([key, label]) => <label key={key} style={key === 'creative_direction' ? { gridColumn: '1 / -1' } : undefined}>
+          {t(label)}<Input.TextArea rows={2} value={requirements[key] ?? ''}
+            onChange={event => update(key, event.target.value)} />
+        </label>)}
+      </div>
+      <ShootingTiming scenes={scenes} order={shootingOrder} timings={requirements.timings ?? {}}
+        change={next => update('timings', next)} />
+      {plan && <RequirementsComparison apply={(value, latest) => save({ review: { value, latest } })}
+        projectId={projectId} plan={plan} disabled={busy || changed} />}
+      {error && <Alert type="error" message={error} />}
+    </Space>,
+  }
+}

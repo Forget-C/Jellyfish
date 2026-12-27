@@ -1,0 +1,34 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { AdoptedScript } from './AdoptedScript';
+import type { ObjectDesignRead } from './ObjectDesignRead';
+import type { PlanDirection } from './PlanDirection';
+import type { PlanRequirements } from './PlanRequirements';
+import type { ProductionObject } from './ProductionObject';
+import type { ReviewedProposal } from './ReviewedProposal';
+import type { SharedLook } from './SharedLook';
+export type PlanRead = {
+    id: string;
+    name: string;
+    revision: number;
+    requirements: (PlanRequirements | null);
+    chapter_id: string;
+    basis_version: string;
+    structured_script: AdoptedScript;
+    shared_looks?: (Array<SharedLook> | null);
+    object_designs?: (Array<ObjectDesignRead> | null);
+    object_reviews?: Array<ReviewedProposal>;
+    production_objects?: Array<ProductionObject>;
+    shooting_order: Array<string>;
+    direction: (PlanDirection | null);
+    /**
+     * 按专业和采用位置列出已变化的直接依据
+     */
+    design_reviews?: Record<string, Record<string, Array<string>>>;
+    /**
+     * 同步后留存的原决定，仅供核对，不作为正式依据
+     */
+    sync_reviews?: Array<string>;
+};

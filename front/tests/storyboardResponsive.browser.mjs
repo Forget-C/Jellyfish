@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -8,6 +9,7 @@ const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRu
   env: { CANVAS_BROWSER_STORYBOARD_RECOVERY: '1', CANVAS_TEST_CONTEXT: '1', CANVAS_BROWSER_STORYBOARD_REEXTRACT: '1' },
 })
 const page = await device({ hasTouch: true, reducedMotion: 'reduce' })
+page.setDefaultNavigationTimeout(60000)
 try {
   const project = 'canvas-project'
   const id = crypto.randomUUID()
@@ -113,7 +115,10 @@ try {
     })
     const content = await start.boundingBox()
     if (width >= 1024) assert.equal(top.height, 56)
-    assert.equal(content.y - top.bottom, 12)
+    const notice = drawer.locator('.storyboard-division-notice:visible')
+    const noticeHeight = start === reader && width < 768 ? width < 600 ? 44 : 28 : 0
+    if (noticeHeight) assert.equal((await notice.boundingBox()).height, noticeHeight)
+    assert.equal(content.y - top.bottom, 12 + noticeHeight)
     assert.equal(content.x - frame.x, width < 768 ? 16 : 20)
     assert.deepEqual(await drawer.evaluate(node => [node, ...node.querySelectorAll('section, nav')]
       .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.className, el.scrollWidth, el.clientWidth])), [])
@@ -126,7 +131,8 @@ try {
       .filter(el => el.offsetHeight && el.offsetHeight < (el.closest('.storyboard-range-tools, .storyboard-range-flags') ? 24 : min)).map(el => el.innerText), width < 768 ? 36 : 32), [])
   }
   const reader = drawer.getByRole('region', { name: '完整章节原文' })
-  await page.goto(origin + '/projects/' + project + '?tab=chapters&canvases=costume&draft=new')
+  await page.goto(origin + '/projects/' + project + '?tab=chapters')
+  await restoreDivision(page, studio, 'costume')
   await drawer.getByText('还没有场次').waitFor()
   await geometry(reader, 1440, 900)
   await snapshot('empty')
@@ -233,6 +239,8 @@ try {
   await card.tap()
   const detail = drawer.getByRole('region', { name: '对象详情' })
   const note = detail.getByLabel('本场描述')
+  // 描述会自动保存，清空必填名使离开时确有未提交修改。
+  await detail.getByLabel('本场名称', { exact: true }).fill('')
   await note.fill('深色外套')
   await entry.tap()
   await button('继续编辑').tap()

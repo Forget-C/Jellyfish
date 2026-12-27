@@ -1,0 +1,293 @@
+"""拍摄方案以章节为归属，导演决定独立于正式剧本。"""
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
+                                                  ParticipantArrangement, ProductionObject, SharedLook)
+from app.schemas.studio.projects import ProjectRequirements
+from app.schemas.structured_script import AdoptedScript, ScriptContinuity
+
+
+class SharedDirection(BaseModel):
+    """多个正式剧本位置共用同一份文字。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    targets: list[str] = Field(min_length=2)
+    text: str = Field(min_length=1)
+
+
+class ArtDecision(BaseModel):
+    """场所按项目档案编号引用，临时陈设与待核实项只进入本场文字。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    place_id: str = Field("", max_length=64)
+    text: str = Field(min_length=1)
+
+
+class EditingDecision(BaseModel):
+    """按场次记录剪辑意图，制作边界和备选拍法不进入播放顺序。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    coverage: str = Field(min_length=1)
+    transition: str = ""
+    continuity: str = ""
+    production: str = ""
+    alternate: str = ""
+
+
+class SoundDecision(BaseModel):
+    """条目编号唯一引用剧本中的台词、说话人和顺序。计划不改剧情认知或实际结果。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    layers: str = Field(min_length=1)
+    delivery: str = ""
+    coverage: str = ""
+    audience: str = ""
+    audible: str = ""
+    heard: str = ""
+    understood: str = ""
+    believed: str = ""
+    implementation: str = ""
+
+
+class CameraDecision(BaseModel):
+    """保留采用时的画幅供后续比较，改变方案要求不重写决定。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    video_ratio: str = Field(max_length=16)
+    text: str = Field(min_length=1)
+
+
+class ShootingSpace(BaseModel):
+    """按采用美术的场次共享人工核定的空间关系，未核实部分单列。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    targets: list[str] = Field(min_length=1)
+    layout: str = Field(min_length=1)
+    passage: str = ""
+    visibility: str = ""
+    audibility: str = ""
+    unverified: str = ""
+    conflict: bool = False
+
+
+class BlockingMove(BaseModel):
+    """单个参与位置的动作。仅需通道的移动受通行条件限制。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    participant: str = Field(min_length=1)
+    start: str = Field(min_length=1)
+    facing: str = ""
+    focus: str = ""
+    path: str = Field(min_length=1)
+    speed: str = ""
+    contact: str = ""
+    reaction: str = ""
+    end: str = Field(min_length=1)
+    needs_passage: bool = False
+
+
+class BlockingDecision(BaseModel):
+    """按发生顺序保存各方职责。一次交接仅有一个结果，无独立完成标志。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    trigger: str = Field(min_length=1)
+    continuity: str = ""
+    outcome: Literal["none", "pending", "missed", "caught"]
+    moves: list[BlockingMove] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_moves(self):
+        if len({move.participant for move in self.moves}) != len(self.moves):
+            raise ValueError("同一参与者的动作请合并填写")
+        if self.outcome != "none" and sum(bool(move.contact) for move in self.moves) < 2:
+            raise ValueError("交接须注明双方各自的动作")
+        return self
+
+
+class ContinuityNote(BaseModel):
+    """每个承接位置单独记录创作者指定的必要依据，不发起分镜任务。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    edge: ScriptContinuity
+    need: Literal["script", "board", "footage", "look"]
+    look_id: str | None = Field(None, min_length=1, exclude_if=lambda value: value is None)
+    observation: str = Field("", max_length=1000, exclude_if=lambda value: not value)
+    action: Literal["", "repair", "carry", "defer", "exception", "redo"] = Field("", exclude_if=lambda value: not value)
+    reason: str = Field("", max_length=500, exclude_if=lambda value: not value)
+    basis: str = Field("", exclude_if=lambda value: not value)
+    shot: str = Field("", max_length=128, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def validate_note(self):
+        if self.look_id and self.need != "look" or self.shot and self.need != "footage":
+            raise ValueError("请核对承接类别与指定依据")
+        if self.action and self.action != "exception" and not self.observation:
+            raise ValueError("处理实际偏差前请填写人工确认的实际表现")
+        if bool(self.action) != bool(self.reason) or bool(self.action) != bool(self.basis):
+            raise ValueError("处理承接时请同时说明理由与依据")
+        return self
+
+
+class CuePlacement(BaseModel):
+    """相对场首的播放区间。重现引用原次序，只占用播放时间。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True, allow_inf_nan=False)
+    ordinal: int = Field(ge=1, le=100)
+    position: str = Field(min_length=1, max_length=200)
+    start: float = Field(ge=0, le=86400)
+    duration: float = Field(gt=0, le=86400)
+    replay: bool
+
+
+class SharedCue(BaseModel):
+    """按剧本条目共享剧情次数，反应须等触发条目的最后一次发生结束。"""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    count: int = Field(ge=1, le=100)
+    after: str
+    placements: list[CuePlacement] = Field(min_length=1, max_length=200)
+
+
+class PlanDirection(BaseModel):
+    """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、剪辑、按条目定位的声音与走位及按参与者定位的临场表演。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation")
+    cues: dict[str, SharedCue] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    continuity: list[ContinuityNote] = Field(default_factory=list, exclude_if=lambda value: not value)
+    blocking: dict[str, BlockingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    editing: dict[str, EditingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    performance: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    spaces: list[ShootingSpace] = Field(default_factory=list, exclude_if=lambda value: not value)
+    camera: dict[str, CameraDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    sound: dict[str, SoundDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    art: dict[str, ArtDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    shared: list[SharedDirection] = Field(default_factory=list, exclude_if=lambda value: not value)
+    reasons: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    statement: str = ""
+    decisions: dict[str, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict)
+
+
+class PlanTiming(BaseModel, extra="forbid"):
+    """同一位置的硬性秒数、可调整目标及文字节奏独立保留。"""
+    exact: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False)
+    target: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False)
+    pace: str = ""
+
+
+class PlanRequirements(ProjectRequirements):
+    """本方案实际保留的整套要求，留空的字段不回退到项目设置。"""
+    model_config = ConfigDict(extra="forbid")
+    style_reference: str = ""
+    target_video_model: str = Field("", description="创作者填写的意向名称，不授权调用")
+    timings: dict[str, PlanTiming] = Field(default_factory=dict, description="空键为全方案，其余为场次或剧情条目 ID")
+    visual_style: str = ""
+    video_ratio: str = Field(default="", max_length=16)
+
+
+class PlanEditorRequest(BaseModel, extra="forbid"):
+    """窗口每次打开使用新凭据。接管须带上所见归属版本，刷新可凭原凭据移交。"""
+    edit_token: UUID
+    action: Literal["open", "renew", "takeover", "release"]
+    previous_token: UUID | None = None
+    expected: UUID | None = None
+
+
+class PlanEditorRead(BaseModel):
+    """归属版本仅供竞争核对，不可作为写凭据。"""
+    version: UUID | None
+    owner: str | None
+    writable: bool
+
+
+ObjectQuestion = Literal["missing", "group", "independent", "appearance"]
+
+
+class ObjectProposal(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """名称逐字取自本条。归属和形象只允许指向已列入的本条对象。"""
+    name: str = Field(min_length=1, max_length=128)
+    reason: str = Field(min_length=1, max_length=500)
+    object_id: str = ""
+    variation: str = Field("", max_length=500)
+
+
+class ObjectReview(BaseModel, extra="forbid"):
+    task_id: str = Field(min_length=1, max_length=64)
+    selected: list[Annotated[int, Field(strict=True, ge=0)]] = Field(max_length=12)
+
+
+class ReviewedProposal(ObjectProposal):
+    item_id: str
+    selected: bool
+
+
+class PlanSave(BaseModel):
+    edit_token: UUID
+    exclude_story_change: bool = Field(False, strict=True, description="创作者明确排除候选中的剧情变化建议")
+    direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用专业候选时传入原任务编号")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    expected_project_requirements: PlanRequirements | None = Field(
+        None, description="主动核对时提交所见项目要求，仅用于写入前检查，不存入方案")
+    requirements: PlanRequirements | None = Field(None, description="整体替换本方案要求，省略或 null 保留原值")
+    object_decision: ObjectDecision | None = None
+    shared_look: SharedLook | None = None
+    object_design: ObjectDesign | None = None
+    arrangement: ParticipantArrangement | None = None
+    object_review: ObjectReview | None = None
+    add_object: ManualObject | None = None
+    direction: PlanDirection | None = Field(default=None, description="明确采用时提交完整决定，省略保留原值")
+    name: str = Field(min_length=1, max_length=128)
+    basis_version: str = Field(min_length=64, max_length=64)
+    revision: int = Field(ge=0, description="首次创建传 0，更新传上次读取的修订")
+    shooting_order: list[str] | None = Field(default=None, description="按计划拍摄顺序排列的场次 ID，省略保留原范围")
+
+
+class PlanIdentity(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    name: str
+    revision: int
+
+
+class PlanSummary(PlanIdentity):
+    updated_at: datetime
+    scene_count: int
+    current_script: bool
+
+
+class PlanRead(PlanIdentity):
+    requirements: PlanRequirements | None
+    chapter_id: str
+    basis_version: str
+    structured_script: AdoptedScript
+    shared_looks: list[SharedLook] | None = None
+    object_designs: list[ObjectDesignRead] | None = None
+    object_reviews: list[ReviewedProposal] = Field(default_factory=list)
+    production_objects: list[ProductionObject] = Field(default_factory=list)
+    shooting_order: list[str]
+    direction: PlanDirection | None
+    design_reviews: dict[str, dict[str, list[str]]] = Field(
+        default_factory=dict, description="按专业和采用位置列出已变化的直接依据")
+    sync_reviews: list[str] = Field(default_factory=list, description="同步后留存的原决定，仅供核对，不作为正式依据")
+
+
+class PlanSync(BaseModel, extra="forbid"):
+    """两侧正式内容和方案编辑权均按预览时所见核对。"""
+    edit_token: UUID
+    revision: int = Field(gt=0)
+    basis_version: str = Field(min_length=64, max_length=64)
+    chapter_version: str = Field(min_length=64, max_length=64)
+    confirm: bool = Field(strict=True)
+
+
+class PlanSyncResult(BaseModel):
+    """按稳定位置列出保留、留待核对及不可用的引用。"""
+    retained: list[str] = Field(default_factory=list)
+    review: list[str] = Field(default_factory=list)
+    unavailable: list[str] = Field(default_factory=list)
+    active_tasks: int = 0
+    task_impacts: list[str] = Field(default_factory=list, description="本人专业任务的原依据、用量和换稿影响")
+
+
+class PlanCopy(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """锁定来源修订和采用稿，指定章节版本时改用该版正式剧本另建。"""
+    target_id: UUID
+    name: str = Field(min_length=1, max_length=128)
+    revision: int = Field(ge=1)
+    basis_version: str = Field(min_length=64, max_length=64)
+    chapter_version: str | None = Field(default=None, min_length=64, max_length=64)
+    requirements: bool
+    statement: bool
+    designs: bool
+    objects: bool

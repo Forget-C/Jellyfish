@@ -991,7 +991,7 @@ class TaskWorker:
                     candidate = await ReviewRevisionService(db, current.project_id).complete_candidate(current, result)
                     result.clear()
                     result.update(candidate.model_dump(mode="json"))
-        access = await verify_execution(self, task)
+        access = await verify_execution(self, task, recording_result=True)
         async with access.session() as db:
             if task.target_type == 'storyboard_division':
                 from app.services.chapters.storyboard_generation import finish_analysis

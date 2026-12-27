@@ -1,0 +1,105 @@
+"""制作对象的来源和剧本位置。参与方式按位置覆盖，动作沿用剧本快照。"""
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+ProductionMode = Literal["present", "voice", "hidden", "media", "memory", "imagined", "reflection"]
+
+
+class ManualObject(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    id: UUID
+    name: str = Field(min_length=1, max_length=128)
+    scene_id: str = Field(pattern=r"\S")
+    mode: ProductionMode
+
+
+class SharedLook(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """形象只属于本方案的一个制作对象，可供多场共同引用。"""
+    id: UUID
+    object_id: str
+    name: str = Field(min_length=1, max_length=128)
+    description: str = Field(min_length=1, max_length=2000)
+
+
+class ParticipantArrangement(BaseModel):
+    """位置、状态、媒介物件与参与方式仅限本次，单独制作适用于同一场内参与者的全部出现。"""
+    model_config = ConfigDict(extra="forbid")
+    scene_id: str
+    participant_id: str
+    item_id: str | None = None
+    position: str = Field(max_length=128, description="留空沿用剧本位置")
+    state: str = Field(max_length=500)
+    separate: bool
+    modes: list[ProductionMode] | None = Field(None, description="未指定时沿用剧本参与方式")
+    look_id: UUID | None = None
+    separate_medium: bool = False
+
+
+class ProductionUse(BaseModel):
+    review_reason: Literal["appearance", "independent"] | None = None
+    position: str = ""
+    state: str = ""
+    modes: list[ProductionMode] | None = Field(None, description="未指定时沿用剧本参与方式")
+    look_id: UUID | None = None
+    separate_medium: bool = False
+    medium_id: str | None = None
+    separate: bool = False
+    scene_id: str
+    item_id: str | None = None
+    participant_id: str | None = None
+    manual_mode: ProductionMode | None = None
+
+
+class ProductionObject(BaseModel):
+    id: str
+    name: str
+    source: Literal["identity", "script", "location", "prop", "manual"]
+    source_id: str
+    uses: list[ProductionUse]
+
+
+RelationName = Annotated[str, Field(max_length=128)]
+
+
+class PropRelation(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """剧本位置上的人工记录，可引用未出场者。留空代表无明确依据。"""
+    item_id: str | None
+    owner: RelationName
+    giver: RelationName
+    holder: RelationName
+    user: RelationName
+    missed: RelationName
+    receiver: RelationName
+
+
+class ObjectDesign(BaseModel, extra="forbid"):
+    """本场的表现用途。群体总数包含已单列的同场制作对象。"""
+    scene_id: str
+    object_id: str
+    purposes: list[Literal["subject", "background", "costume", "location", "prop"]]
+    total: int | None = Field(None, ge=1, le=2147483647, strict=True)
+    members: list[str]
+    relations: list[PropRelation]
+    look_id: UUID | None = Field(None, exclude_if=lambda value: value is None)
+    reference_file_id: str | None = Field(None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
+    reference_note: str = Field("", max_length=1000, exclude_if=lambda value: not value)
+    variation: str = Field("", max_length=500, exclude_if=lambda value: not value)
+
+
+class ObjectChoice(BaseModel, extra="forbid"):
+    """本场制作取舍独立保存，不清除用途或剧本参与。"""
+    method: Literal["independent", "background", "part", "combined", "exclude", "other", "defer"]
+    part_of: str | None = None
+
+
+class ObjectDecision(BaseModel, extra="forbid"):
+    scene_id: str
+    object_ids: list[str] = Field(min_length=1)
+    choice: ObjectChoice
+
+
+class ObjectDesignRead(ObjectDesign):
+    choice: ObjectChoice | None = None

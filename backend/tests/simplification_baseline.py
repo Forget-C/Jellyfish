@@ -153,9 +153,13 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
+    if isolated_images:
+        if mysql or candidate_requests is not None or reload_api or (BACKEND / '.env').exists():
+            raise ValueError('内存参考图仅供隔离 SQLite 受控任务使用')
+        api_module = ['uvicorn', 'tests.agent_validation.image_api:image_api', '--factory']
     if variant and (variant not in ('C', 'D', 'E', 'F') or candidate_requests is None):
         raise ValueError('增强策略须使用隔离候选入口')
     if candidate_requests is not None:

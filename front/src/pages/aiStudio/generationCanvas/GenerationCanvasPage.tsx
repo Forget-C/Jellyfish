@@ -4,6 +4,7 @@ import { useUiText } from '../../../uiText'
 import { withoutRunTarget } from './navigation'
 import { DeleteOutlined, SettingOutlined } from '@ant-design/icons'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
+import { WorkbenchModal, WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { CanvasSettingsDialog } from './CanvasSettingsDialog'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useState } from 'react'
@@ -26,6 +27,7 @@ function CanvasEditor({ canvasId }: { canvasId?: string }) {
   const listLocation = chapterId ? chapterLocation(projectId) + '&canvases=' + encodeURIComponent(chapterId) + '&focusCanvas=' + encodeURIComponent(canvasId ?? '')
     + (listSearch ? '&canvasSearch=' + encodeURIComponent(listSearch) : '') : { pathname: '/canvases', search: listSearch }
   const [search, setSearch] = useSearchParams()
+  const [choosing, setChoosing] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [error, setError] = useState('')
@@ -47,6 +49,20 @@ function CanvasEditor({ canvasId }: { canvasId?: string }) {
     renderCanvasManagement={({ current, document, running, editable, saving, settingsBlocked, settingsPending, settingsDraft, clearSettingsDraft, settingsError, saveSettings, requestLeave, canEdit }, focusMenu, records) => <>
       <Button variant="quiet" icon={<SettingOutlined />} data-menu-close disabled={!document || !editable || saving || settingsBlocked || settingsPending}
         onClick={() => setSettingsOpen(true)}>{uiText("设置")}</Button>
+      {chapterId && current?.document.fixed_source?.chapter_id === chapterId && !current.document.fixed_source.delivery && <>
+        <Button variant="quiet" data-menu-close onClick={() => setChoosing(true)}>{uiText('继续拍摄创作')}</Button>
+        <WorkbenchModal title={uiText('继续拍摄创作')} open={choosing} width={520}
+          onCancel={() => setChoosing(false)} afterClose={focusMenu}
+          footer={<WorkbenchDialogActions secondary={
+            <Button onClick={() => setChoosing(false)}>{uiText('在当前画布补充')}</Button>
+          }>
+            <Button variant="primary" href={chapterLocation(projectId, chapterId) + '&prepare=new'}
+              target="_blank" rel="noreferrer" onClick={() => setChoosing(false)}>{uiText('另建正式拍摄方案')}</Button>
+          </WorkbenchDialogActions>}>
+          <p>{uiText('在这里添加卡片或试拍，成果只保留在当前画布。')}</p>
+          <p>{uiText('另建方案将在新画布交付。新标签页会核对本章正式剧本和身份，不会迁移当前画布的资料、任务或选片。')}</p>
+        </WorkbenchModal>
+      </>}
       {records}
       <Button variant="danger" icon={<DeleteOutlined />} data-menu-close
         disabled={!current || current.revision < 0 || running || !editable || saving || settingsBlocked || settingsPending} onClick={() => {

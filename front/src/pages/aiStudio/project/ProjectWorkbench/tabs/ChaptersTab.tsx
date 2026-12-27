@@ -87,7 +87,7 @@ function ChaptersContent() {
       .find(item => item.dataset.chapterCanvas === returnedChapter)
     if (!button) return
     focusedReturn.current = locationKey
-    if (!root.current.contains(document.activeElement)) button.focus()
+    if (!root.current.contains(document.activeElement) && !document.activeElement?.matches('input, textarea, [contenteditable=true]')) button.focus()
   }, [loading, returnedChapter, returnIsListed, showOffPageChapter, locationKey])
   useEffect(() => {
     if (params.get('create') === '1') {
@@ -100,11 +100,16 @@ function ChaptersContent() {
     navigate(`${chapterLocation(projectId)}&edit=${encodeURIComponent(id)}`)
   }
   const openCanvases = (id: string) => setParams({ tab: 'chapters', canvases: id })
-  const closeEditor = () => setParams(previous => {
-    const next = new URLSearchParams(previous)
+  const closeEditor = () => {
+    if (state?.canvasReturn) {
+      const { returnPlan, designFocus, scriptReturn } = state
+      setParams(state.canvasReturn, { replace: true, state: { returnPlan, designFocus, scriptReturn } })
+      return
+    }
+    const next = new URLSearchParams(params)
     for (const key of ['chapter', 'sequence', 'panel', 'edit', 'mode', 'newDraft', 'sourceTask', 'sourceIssue', 'sourceVersion', 'sourceStart', 'sourceEnd']) next.delete(key)
-    return next
-  }, { replace: true })
+    setParams(next, { replace: true })
+  }
   const restoreFocus = () => {
     if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true })
     else root.current?.querySelector<HTMLInputElement>('input[data-chapter-search]')?.focus({ preventScroll: true })
@@ -155,7 +160,10 @@ function ChaptersContent() {
             } },
             { title: uiText("原文预览"), key: 'preview', responsive: ['lg'], render: (_, chapter) => <p className="chapter-table-preview">{chapter.rawText || uiText("未填写原文")}</p> },
             { title: uiText("原文字数"), key: 'words', width: 100, responsive: ['md'], render: (_, chapter) => chapter.rawText?.length ?? 0 },
-            { title: uiText("画布数"), key: 'count', width: 100, render: (_, chapter) => chapter.canvasCount === undefined ? '—' : uiText("{{count}} 张画布", { count: chapter.canvasCount }) },
+            { title: uiText("画布数"), key: 'count', width: 120, render: (_, chapter) => <>
+              {chapter.canvasCount === undefined ? '—' : uiText("{{count}} 张画布", { count: chapter.canvasCount })}
+              {!!chapter.undeliveredCount && <div>{uiText("{{count}} 套尚未交付", { count: chapter.undeliveredCount })}</div>}
+            </> },
             { title: uiText("操作"), key: 'actions', width: 100, render: (_, chapter) => (
               <Button aria-label={uiText("画布")} type="link" data-chapter-canvas={chapter.id}
                 onClick={() => openCanvases(chapter.id)}>{uiText("画布")}</Button>
@@ -166,16 +174,23 @@ function ChaptersContent() {
       message={uiText("章节不存在或不属于当前项目")}
       action={<Button onClick={() => setParams({ tab: 'chapters' }, { replace: true })}>{uiText("返回章节列表")}</Button>} />}
     {canvasChapter && !editingId && <ChapterCanvasDrawer key={canvasChapter.id} projectId={projectId} chapter={canvasChapter}
-      resumeMode={params.get('mode')} onDeleted={() => void refresh()}
-      onEdit={mode => setParams({ tab: 'chapters', edit: canvasChapter.id, canvases: canvasChapter.id, mode }, { replace: true })}
-      onClose={() => setParams({ tab: 'chapters' }, { replace: true, state: { chapterReturn: canvasChapter.id } })} />}
+      onDeleted={() => void refresh()}
+      onClose={() => {
+        void refresh()
+        if (state?.scriptReturn) setParams({ tab: 'chapters', edit: canvasChapter.id, panel: 'script' },
+          { replace: true, state: { scriptPosition: state.scriptReturn } })
+        else setParams({ tab: 'chapters' }, { replace: true, state: { chapterReturn: canvasChapter.id } })
+      }} />}
     {editingId && <ChapterRawTextEditorDrawer key={editingId} sourceTask={sourceTask} open chapterId={editingId} projectId={projectId} onClose={closeEditor}
-      onReadDenied={denyRead} onReviewCanvases={() => openCanvases(editingId)}
+      onReadDenied={denyRead} onReviewCanvases={position => {
+        // 「查看画布」明确进入列表，普通「返回」才恢复原方案与专业位置。
+        setParams({ tab: 'chapters', canvases: editingId }, { state: { scriptReturn: position } })
+      }}
       onSaved={({ rawText }) => {
         void refresh()
         if (rawText?.trim() && canvasChapter?.id === editingId) {
           setOtherChapter({ ...canvasChapter, rawText })
-          setParams({ tab: 'chapters', canvases: editingId, mode: params.get('mode') || 'direct' }, { replace: true })
+          setParams({ tab: 'chapters', canvases: editingId }, { replace: true })
         }
       }} />}
     {newDraft && !editingId && <ChapterRawTextEditorDrawer key={newDraft} sourceTask={sourceTask} newDraft={newDraft} open projectId={projectId} onClose={closeEditor} onCreate={create} />}

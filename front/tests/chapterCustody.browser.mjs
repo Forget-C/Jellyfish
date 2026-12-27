@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { createChapter, enterUnderstanding } from './chapter-entry.mjs'
 
-const script = process.env.S07_SCRIPT_CUSTODY === '1'
+const shooting = process.env.S08_SHOOTING_CUSTODY === '1'
+const script = shooting || process.env.S07_SCRIPT_CUSTODY === '1'
 const parties = ['工程师', '林渡', '眼镜']
 const owns = { source: 0, target: 2, code: 'owns' }
 const owners = [['工程师', 'owns', '眼镜'], ['林渡', 'owns', '眼镜']]
@@ -91,7 +92,7 @@ async function verify(raw, names, events, claims, expected, transfers = [], deta
   const links = { events: events.map((_, i) => i + 1), relations: relations.map((_, i) => i + 1) }
   const outline = { summary: raw, ...links, items: [{ kind: '重要变化', text: raw, ...links }] }
   const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-    prefix: 'chapter-custody-', port: script ? 16725 : 35711, apiPort: script ? 19725 : 38711,
+    prefix: 'chapter-custody-', port: shooting ? 16841 : script ? 16725 : 35711, apiPort: script ? 19725 : 38711,
     env: { ...(script && { CANVAS_BROWSER_NOVEL: JSON.stringify({ [raw]: scriptPlan(raw) }) }),
       CHAPTER_IDENTITY_TEST: '1', CANVAS_TEST_EMPTY_PROJECT: '1', JELLYFISH_SOURCE_AGENT: '1',
       CANVAS_BROWSER_EXPECT_SOURCE: raw,
@@ -165,7 +166,25 @@ async function verify(raw, names, events, claims, expected, transfers = [], deta
     if (script) {
       await fresh.getByRole('button', { name: '剧本', exact: true }).click()
       await fresh.getByRole('button', { name: '生成剧本', exact: true }).click()
-      await verifyScript(fresh, api, studio + '/chapters/' + id, chapter, read)
+      const path = studio + '/chapters/' + id
+      await verifyScript(fresh, api, path, chapter, read)
+      if (shooting) {
+        const { checkPreparation } = await import('./script-handoff.mjs')
+        await checkPreparation(fresh, read, path)
+        await fresh.getByRole('button', { name: '进入拍摄准备' }).click()
+        await fresh.getByText('场记核对', { exact: true }).click({ timeout: 4000 })
+        const record = await fresh.getByRole('region', { name: '剧本承接' }).innerText()
+        if (raw.includes('委托')) {
+          assert.match(record, /受托者 · 林渡 · 眼镜/)
+          assert.doesNotMatch(record, /物主 · 林渡|使用者 · 林渡/)
+        }
+        if (raw.includes('借用')) {
+          assert.match(record, /物主 · 工程师 · 眼镜/)
+          assert.match(record, /使用者 · 林渡 · 眼镜/)
+          assert.doesNotMatch(record, /物主 · 林渡/)
+        }
+        console.log(record)
+      }
     }
     console.log('正式重读', raw, id, chapter.basis_version)
   } finally {

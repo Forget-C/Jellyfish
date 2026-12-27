@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
@@ -24,10 +25,8 @@ try {
   assert.ok(response.ok(), await response.text())
   const button = name => page.getByRole('button', { name, exact: true })
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
-  await page.getByText('2 场 · 待确认 · 全部覆盖').waitFor({ timeout: 4000 })
+  await restoreDivision(page, studio, 'original', { parts: [first, second], notes: [['continuity', note]] })
+  await page.getByText('2 场 · 全部覆盖').waitFor({ timeout: 4000 })
   await button('说明 1 条').waitFor()
   await button('场次 1 操作').click()
   await page.getByRole('menuitem', { name: '编辑场次名称' }).click()
@@ -49,19 +48,16 @@ try {
     const update = await page.request.patch(studio + '/chapters/original', { data: { expected_basis_version: (await (await page.request.get(studio + '/chapters/original')).json()).data.basis_version, raw_text, source_classifications: [] } })
     assert.ok(update.ok(), await update.text())
     await page.goto(origin + '/projects/canvas-project?tab=chapters')
-    await button('画布').click()
-    await button('新建画布').click()
-    await page.getByRole('menuitem', { name: '生成分镜' }).click()
+    await restoreDivision(page, studio, 'original')
     await button('手动划分').waitFor()
     await button('智能划分').and(page.locator(':enabled')).waitFor()
   }
   await openRaw('场记：第1场延续镜03。\n跨集说明：第二场后才揭面。')
   assert.equal(await button('沿用原稿').count(), 0)
+  // 已恢复版本不再提供首次沿用原稿。核对空划分不会自行重建。
   await openRaw('第1场｜🌙雨夜。镜03 门开。镜02 风停。\n第2场｜白天。镜04 门关。\n场记：杯仍在手')
-  await button('沿用原稿').click({ timeout: 3000 })
-  await page.getByText('2 场 · 待确认 · 全部覆盖').waitFor()
-  await button('定位场次 1 原文').getByText('第1场 · 镜03 · 镜02', { exact: true }).waitFor()
-  await button('说明 1 条').waitFor()
+  await page.getByText('还没有场次', { exact: true }).waitFor()
+  assert.equal(await button('沿用原稿').count(), 0)
   assert.equal(await count(), before)
 } finally {
   await cleanup()

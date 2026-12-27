@@ -118,7 +118,8 @@ def patch(before, **changes):
 async def check(api, path, result, history):
     current = await read(api, path)
     # 回执只重放当次保存，章节详情另查当前画布与进行中或已交付的方案。
-    assert dict(result, canvas_count=0, has_shooting_plan=False) == current
+    assert result['undelivered_count'] is None
+    assert dict(result, canvas_count=0, has_shooting_plan=False, undelivered_count=0) == current
     records = await read(api, path + '/history')
     assert [content(r) for r in records] == history
     return records
@@ -197,7 +198,9 @@ async def test_first_change_then_restore():
         invalid = patch(before, raw_text='无人。', source_identities=[dict(before['source_identities'][0], excerpt='错误')])
         assert (await a.patch(path, json=invalid)).status_code == 422
         assert await read(b, path + '/receipts/' + invalid['request_id']) is None
-        await check(b, path, before, [])
+        assert before['undelivered_count'] == 0
+        assert await read(b, path) == before
+        assert await read(b, path + '/history') == []
         first, records = await competing_save(engine, a, b, before, dict(title='渡船'), [before])
         assert content(records[0]) == dict(content(before), title='渡船')
         saved = await lost_then_retry(b, path, first, records)

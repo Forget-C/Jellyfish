@@ -1,3 +1,4 @@
+import { restoreDivision } from './restoreDivision.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
@@ -27,9 +28,7 @@ try {
     ] },
   })
   await page.goto(origin + '/projects/canvas-project?tab=dashboard')
-  await button('画布').click()
-  await button('新建画布').click()
-  await page.getByRole('menuitem', { name: '生成分镜' }).click()
+  await restoreDivision(page, studio, 'voice')
   await button('智能划分').click()
   await button('放弃候选').waitFor()
   await button('确认划分').click()

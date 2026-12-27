@@ -210,7 +210,9 @@ for (const variant of verifySource ? ['连续'] : basis ? ['漏判断'] : layout
       const analysis = base + '/drafts/analysis/tasks'
       const allowed = [base, analysis, base + '/' + id, base + '/' + id + '/identity-preview',
         ...taskIds.map(task => '/api/v1/film/tasks/' + task + '/cancel')]
-      assert.deepEqual(writes.filter(url => !allowed.includes(url)), [])
+      // 第二次正式改稿会预览失去最后支持的事实，首稿不需要预览。
+      assert.deepEqual(writes.filter(url => !allowed.includes(url)),
+        revision === 2 ? [base + '/' + id + '/source-preview'] : [])
       const tasks = await read(api + '/api/v1/film/tasks')
       assert.deepEqual(tasks.items.map(task => task.task_id).sort(), [...taskIds].sort())
       assert.deepEqual(record.manual_decisions, [])

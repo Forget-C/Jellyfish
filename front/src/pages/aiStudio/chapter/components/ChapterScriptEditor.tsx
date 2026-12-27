@@ -155,7 +155,8 @@ function SceneItems({ scene, update, disabled, reading, objects, focus, scenes, 
 
 export type ScriptCursor = { id: string; start: number; end: number }
 
-export function ChapterScriptEditor({ cursor, chapter, draft, adopted, editing, change, hasSource, disabled, prepare, semantic }: {
+export function ChapterScriptEditor({ readingScene, cursor, chapter, draft, adopted, editing, change, hasSource, disabled, prepare, semantic }: {
+  readingScene: MutableRefObject<string | undefined>
   cursor: MutableRefObject<ScriptCursor | undefined>
   semantic?: SemanticControl
   chapter?: Pick<ChapterRead, 'raw_text' | 'source_identities' | 'source_classifications' | 'understanding'>
@@ -168,7 +169,11 @@ export function ChapterScriptEditor({ cursor, chapter, draft, adopted, editing, 
   prepare: () => void
 }) {
   const t = useUiText()
-  const [reading, setReading] = useState(false)
+  const [reading, showReading] = useState(readingScene.current !== undefined)
+  const setReading = (active: boolean) => {
+    readingScene.current = active ? '' : undefined
+    showReading(active)
+  }
   const focus = (id: string) => {
     flushSync(() => setReading(false))
     document.getElementById(`script-${id}`)?.focus()
@@ -216,8 +221,10 @@ export function ChapterScriptEditor({ cursor, chapter, draft, adopted, editing, 
       <select aria-label={t('场次导航')} value="" onChange={event => {
         const id = event.target.value
         if (event.target.selectedOptions[0].dataset.tools) return document.getElementById('script-tools')?.focus()
-        if (reading) document.getElementById('reading-' + id)?.focus()
-        else focus(id)
+        if (reading) {
+          readingScene.current = id
+          document.getElementById('reading-' + id)?.focus()
+        } else focus(id)
       }}>
         <option value="" disabled>{t('场次导航')} · {scenes.length}</option>
         {scenes.map((scene, index) => <option key={scene.id} value={scene.id}>

@@ -1,0 +1,18 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+/**
+ * 本场设计参考位置，未交付给模型。
+ */
+export type FilePlanLocation = {
+    file_id: string;
+    project_id: string;
+    chapter_id: string;
+    chapter_title: string;
+    plan_id: string;
+    plan_name: string;
+    scene_id: string;
+    object_id: string;
+    purpose: string;
+};

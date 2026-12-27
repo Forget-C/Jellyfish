@@ -1,0 +1,51 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { ManualObject } from './ManualObject';
+import type { ObjectDecision } from './ObjectDecision';
+import type { ObjectDesign } from './ObjectDesign';
+import type { ObjectReview } from './ObjectReview';
+import type { ParticipantArrangement } from './ParticipantArrangement';
+import type { PlanDirection } from './PlanDirection';
+import type { PlanRequirements } from './PlanRequirements';
+import type { SharedLook } from './SharedLook';
+export type PlanSave = {
+    edit_token: string;
+    /**
+     * 创作者明确排除候选中的剧情变化建议
+     */
+    exclude_story_change?: boolean;
+    /**
+     * 采用专业候选时传入原任务编号
+     */
+    direction_task_id?: (string | null);
+    /**
+     * 主动核对时提交所见项目要求，仅用于写入前检查，不存入方案
+     */
+    expected_project_requirements?: (PlanRequirements | null);
+    /**
+     * 整体替换本方案要求，省略或 null 保留原值
+     */
+    requirements?: (PlanRequirements | null);
+    object_decision?: (ObjectDecision | null);
+    shared_look?: (SharedLook | null);
+    object_design?: (ObjectDesign | null);
+    arrangement?: (ParticipantArrangement | null);
+    object_review?: (ObjectReview | null);
+    add_object?: (ManualObject | null);
+    /**
+     * 明确采用时提交完整决定，省略保留原值
+     */
+    direction?: (PlanDirection | null);
+    name: string;
+    basis_version: string;
+    /**
+     * 首次创建传 0，更新传上次读取的修订
+     */
+    revision: number;
+    /**
+     * 按计划拍摄顺序排列的场次 ID，省略保留原范围
+     */
+    shooting_order?: (Array<string> | null);
+};
