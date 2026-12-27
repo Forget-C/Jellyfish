@@ -3,7 +3,7 @@ import { Flex } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import type { CanvasDocument, CanvasSnapshot, ShotDesignCard, ShotProductionPosition, ShotSelection } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
-import { arrangedPositions, positionText } from './ShotPositions'
+import { arrangedPositions, officialPositions, positionText } from './ShotPositions'
 import { ImageCardPreview } from './ImageContentCardSummary'
 import { PlaybackContent } from './MediaContentEditor'
 
@@ -36,6 +36,45 @@ function candidates(doc: CanvasDocument, shot: ShotDesignCard, item: Position, r
   return choices
 }
 
+function OfficialArrangement({ shot, apply }: { shot: ShotDesignCard; apply?: (shot: ShotDesignCard) => void }) {
+  const t = useUiText()
+  const [review, setReview] = useState<{ id: string; original: ShotDesignCard }>()
+  const plans = shot.alternatives ?? []
+  if (!plans.length) return null
+  const current = officialPositions(shot)
+  const target = review?.original === shot && plans.find(plan => plan.alternative_id === review.id)
+  const next = target && { ...shot, alternatives: plans.map(plan =>
+    JSON.stringify(plan.replaces) === JSON.stringify(target.replaces)
+      ? { ...plan, is_official: plan === target && !target.is_official } : plan) }
+  const segments = shot.production_positions?.filter(item => item.purpose === 'segment') ?? []
+  const number = (id: string) => segments.findIndex(item => item.position_id === id) + 1
+  const range = (ids: string | string[]) => typeof ids === 'string' ? t('整镜') :
+    t('片段') + ' ' + number(ids[0]) + (ids.length > 1 ? '–' + number(ids[ids.length - 1]) : '')
+  const describe = (items: Position[]) => items.map(item => <div key={item.position_id}>
+    {positionText(t, item)} · {item.start || '…'} → {item.end || '…'} {item.handoff} · {item.selection
+      ? item.selection.card_id + ' · ' + item.selection.file_id.slice(0, 8) : t('未选片')}
+  </div>)
+  return <Flex vertical gap={6}>
+    <strong>{t('正式顺序')} · {current.map(item => positionText(t, item)).join(' → ')}</strong>
+    {apply && target && next ? <section aria-label={t('核对切换')}>
+      <strong>{t('替代范围')} · {range(target.replaces)}</strong>
+      <div>{t('切换前')}</div>{describe(current)}
+      <div>{t('切换后')}</div>{describe(officialPositions(next))}
+      <p>{t('只改变正式顺序和默认制作范围，保留两边选片，不重新生成。')}</p>
+      <Flex wrap gap={4}>
+        <Button size="small" onClick={() => setReview(undefined)}>{t('取消切换')}</Button>
+        <Button size="small" onClick={() => { apply(next); setReview(undefined) }}>{t('确认切换')}</Button>
+      </Flex>
+    </section> : apply && plans.map((plan, index) => <Flex wrap gap={4} key={plan.alternative_id}>
+      <span>{t('备选')} {index + 1} · {range(plan.replaces)}</span>
+      <Button size="small" disabled={!plan.production_positions?.length}
+        onClick={() => setReview({ id: plan.alternative_id, original: shot })}>
+        {plan.is_official ? t('切回原拍法') : t('切换为备选 {{number}}', { number: index + 1 })}
+      </Button>
+    </Flex>)}
+  </Flex>
+}
+
 export function ShotSelections({ canvas, shots, runs, onChange }: {
   canvas: CanvasDocument; shots: ShotDesignCard[]; runs: CanvasSnapshot['runs']; onChange?: (doc: CanvasDocument) => void
 }) {
@@ -50,6 +89,9 @@ export function ShotSelections({ canvas, shots, runs, onChange }: {
       : <PlaybackContent key={preview.file_id} fileId={preview.file_id} type="video" label={label(preview)} />)}
     {shots.map(shot => <section key={shot.id}>
       <h4>{canvas.display_titles?.['card:' + shot.id] || shot.name || shot.id}</h4>
+      <OfficialArrangement shot={shot} apply={onChange && (next => onChange({
+        ...canvas, cards: canvas.cards?.map(card => card.id === shot.id ? next : card),
+      }))} />
       {arrangedPositions(shot).map(item => {
         if (['audio', 'black', 'post', 'note'].includes(item.purpose)) return null
         const pick = item.selection
