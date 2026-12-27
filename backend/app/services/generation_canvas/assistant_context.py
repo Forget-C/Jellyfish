@@ -12,7 +12,7 @@ from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant import CanvasAssistantDraftContext, CanvasAssistantReadContext
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout, CardId
 from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask
-from app.schemas.generation_canvas import CanvasDocument
+from app.schemas.generation_canvas import CanvasDocument, ModelCard
 from app.services.generation_canvas.allowed_cards import validate_canvas_cards
 from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.prompt_basis import production_scope, requests_prompt, scoped_original
@@ -57,6 +57,10 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
                 raise HTTPException(422, 'CANVAS_TARGET_UNRESOLVED')
             targets = [card_id for card_id in cards if card_id in priority] if priority else selection
             scope = 'selection'
+        elif (not whole_canvas and requests_prompt(intent) and len(selection) == 1
+              and isinstance(cards[selection[0]], ModelCard) and priority.issubset(selection)):
+            # 单卡编写只展开实际采用的依据，不能因没有镜头而回退到整张画布。
+            targets, scope = selection, 'selection'
         elif not whole_canvas and requests_prompt(intent) and any(
             cards[key].type == 'direction.shot' for key in (priority or selection) if key in cards
         ):
