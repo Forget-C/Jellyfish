@@ -10,7 +10,8 @@ const dynamic = process.argv.includes('--dynamic')
 const correction = process.argv.includes('--prompt-correction')
 const review = correction || process.argv.includes('--prompt-review')
 const writing = batch || review || process.argv.includes('--writing')
-const editPrompt = process.argv.includes('--edit-prompt')
+const resume = process.argv.includes('--continue')
+const editPrompt = resume || process.argv.includes('--edit-prompt')
 const references = writing || editPrompt || process.argv.includes('--references')
 const still = process.argv.includes('--still')
 const local = process.argv.includes('--local-handoff')
@@ -31,6 +32,7 @@ const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  ...(resume ? { port: 37165, apiPort: 38165 } : {}),
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -161,9 +163,41 @@ journey: try {
   }
   assert.deepEqual(await send(detail), initial)
   const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
-  await click('保存镜头')
+  receipt.catch(() => {})
+  const continueEditing = async (button, field, next, beforeReceipt) => {
+    const received = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    await page.route('**/' + plan.id, async route => {
+      const response = await route.fetch()
+      received.resolve()
+      await release.promise
+      await route.fulfill({ response })
+    }, { times: 1 })
+    await button.click()
+    await received.promise
+    try {
+      assert.ok(await field.isEditable(), next)
+      await field.fill(next, { timeout: 1500 })
+      await beforeReceipt?.()
+    } finally {
+      release.resolve()
+    }
+  }
+  const intent = page.getByLabel('创作意图', { exact: true })
+  if (resume) await continueEditing(page.getByRole('button', { name: '保存镜头', exact: true }), intent, '续编镜头')
+  else await click('保存镜头')
   let result = (await (await receipt).json()).data
   assert.deepEqual(result, await send(detail))
+  if (resume) {
+    assert.equal(result.shots[0].intent, fields.创作意图)
+    assert.equal(await intent.inputValue({ timeout: 3000 }), '续编镜头')
+    await click('返回画布列表')
+    await click('放弃修改')
+    await click(plan.name)
+    await page.getByRole('button', { name: '恢复镜头输入' }).click({ timeout: 4000 })
+    assert.equal(await intent.inputValue(), '续编镜头')
+    await page.getByRole('group', { name: '编辑镜头' }).getByRole('button', { name: '取消', exact: true }).click()
+  }
   assert.deepEqual(result.direction, initial.direction)
   if (images) {
     if (spans) {
@@ -379,9 +413,12 @@ journey: try {
       assert.doesNotMatch(await texts.first().inputValue(), /完整呈现敲门与转身/)
       assert.equal(await texts.count(), 1)
       await page.locator('p').filter({ hasText: /7–12 秒.*请补充本段动作与运镜/ }).waitFor({ timeout: 4000 })
-      const commitVideo = async button => {
+      const commitVideo = async (button, continuation) => {
         const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
-        await button.click()
+        if (continuation) {
+          receipt.catch(() => {})
+          await continueEditing(button, texts.first(), continuation)
+        } else await button.click()
         const response = await receipt
         assert.ok(response.ok(), await response.text())
         result = (await response.json()).data
@@ -399,7 +436,16 @@ journey: try {
         await page.getByRole('button', { name: /插入动态文字.*摄影机全程跟拍/ }).first().click()
         assert.equal(await page.getByLabel('当前展开全文').first().textContent(), '开头摄影机全程跟拍，结尾')
       }
-      await commitVideo(savePrompt.first())
+      await commitVideo(savePrompt.first(), resume && '续编正文')
+      if (resume) {
+        assert.equal(await texts.first().inputValue(), '续编正文')
+        await click('返回画布列表')
+        await click(plan.name)
+        assert.equal(await texts.first().inputValue(), result.position_prompts[0].text)
+        await page.getByRole('button', { name: '恢复视频正文输入' }).click({ timeout: 4000 })
+        assert.equal(await texts.first().inputValue(), '续编正文')
+        await click('取消编辑')
+      }
       const first = result.position_prompts[0]
       assert.equal(first.basis.position.segment.count, 3)
       await click('直配视频')
@@ -1197,6 +1243,74 @@ journey: try {
     assert.deepEqual((await send(detail)).shots, [])
     assert.deepEqual((await send(studio + '/files/' + file)).plan_locations, [])
     assert.deepEqual((await send(detail + '/discard-preview')).plan.references, [])
+  }
+  if (resume) {
+    const field = page.getByLabel('视频提示词正文').first()
+    const save = page.getByRole('button', { name: '保存视频正文' }).first()
+    await field.fill('未提交正文')
+    await page.route('**/' + plan.id, route => route.abort('internetdisconnected'), { times: 1 })
+    await save.click()
+    await page.getByRole('alert').filter({ hasText: /网络|请求|Failed to fetch|连接|Network/ }).first().waitFor({ timeout: 4000 })
+    assert.equal(await field.inputValue(), '未提交正文')
+    assert.equal(await page.getByText('方案已保存', { exact: true }).count(), 0)
+    assert.deepEqual(await send(detail), result)
+    await page.evaluate(() => {
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        if (this === localStorage) {
+          Storage.prototype.setItem = write
+          throw new DOMException('full', 'QuotaExceededError')
+        }
+        write.call(this, key, value)
+      }
+    })
+    await field.fill('空间不足时输入')
+    await page.getByText(/视频正文暂存失败/).waitFor({ timeout: 4000 })
+    assert.equal(await field.inputValue(), '空间不足时输入')
+    await click('取消编辑')
+    const isSave = r => r.url().endsWith(plan.id) && r.request().method() === 'PUT'
+    for (const shot of [false, true]) {
+      const label = shot ? '保存镜头' : '保存视频正文'
+      const editor = shot ? intent : field
+      const button = name => other.getByRole('button', { name, exact: true })
+      if (shot) await click('编辑镜头')
+      await editor.fill('第一次正式提交')
+      const [late] = await Promise.all([
+        page.waitForResponse(isSave),
+        continueEditing(page.getByRole('button', { name: label, exact: true }).first(), editor, '原窗口续编', async () => {
+          await other.goto(list)
+          await button(plan.name).click()
+          assert.equal(await other.getByText('原窗口续编').count(), 0)
+          await button('接管方案').click({ timeout: 5000 })
+          if (shot) await button('编辑镜头').click()
+          const second = shot ? other.getByLabel('创作意图', { exact: true }) : other.getByLabel('视频提示词正文').first()
+          assert.equal(await second.inputValue(), '第一次正式提交')
+          await second.fill('接管后正式提交')
+          const [response] = await Promise.all([other.waitForResponse(isSave), button(label).first().click()])
+          assert.ok(response.ok(), await response.text())
+          result = (await response.json()).data
+          assert.deepEqual(await send(detail), result)
+          await button('返回画布列表').click()
+          await button(plan.name).waitFor()
+        }),
+      ])
+      assert.equal((await late.json()).data.revision + 1, result.revision)
+      assert.equal(await editor.inputValue(), '原窗口续编')
+      assert.deepEqual(await send(detail), result)
+      await click('返回画布列表')
+      if (shot) await click('放弃修改')
+      await click(plan.name)
+      if (shot) assert.equal(result.shots[0].intent, '接管后正式提交')
+      else assert.equal(await editor.inputValue(), '接管后正式提交')
+      await click(shot ? '恢复镜头输入' : '恢复视频正文输入')
+      assert.equal(await editor.inputValue(), '原窗口续编')
+      if (shot) await page.getByRole('group', { name: '编辑镜头' }).getByRole('button', { name: '取消', exact: true }).click()
+      else {
+        await click('取消编辑')
+        assert.equal(await editor.inputValue(), '接管后正式提交')
+      }
+      assert.deepEqual(await send(detail), result)
+    }
   }
   // 公开接口也允许只建文字方案，不能把本机预填的项目要求写回空要求。
   await click('返回画布列表')
