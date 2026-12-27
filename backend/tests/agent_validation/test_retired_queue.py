@@ -1,6 +1,6 @@
 """U-07、U-10 独占合成库中断旧队列后再启动业务服务。"""
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 import os
 import subprocess
 import sys
@@ -23,7 +23,7 @@ ACTIVE = ('queued', 'running', 'expired')
 DONE = ('failed', 'cancelled', 'succeeded')
 
 
-def upgrade(env):
+def upgrade(env, *, latest_snapshot=None):
     url = isolated_mysql_url(env['DATABASE_URL'])
     assert url.render_as_string(hide_password=False) == os.environ[TARGET_ENV]
     engine = sa.create_engine(url.set(drivername='mysql+pymysql'), poolclass=sa.pool.NullPool)
@@ -32,15 +32,19 @@ def upgrade(env):
     with engine.begin() as db:
         db.execute(sa.insert(Project).values(id='old', tenant_id='default', name='合成', style='other'))
         db.execute(sa.insert(Chapter).values(id='old', project_id='old', index=1, title='原章', raw_text='原稿'))
+        created = datetime.now(UTC).replace(tzinfo=None)
         for key in ACTIVE + DONE:
             status = 'running' if key == 'expired' else key
             db.execute(sa.insert(Task).values(
                 id=key, tenant_id='default', initiator_user_id='admin', project_id='old',
                 target_type='chapter_analysis', target_id='old', kind='chapter_analysis',
+                **({'created_at': created} if latest_snapshot else {}),
                 status=status, stage=status, worker_instance_id='old' if status == 'running' else None,
                 deadline_at=datetime(2001, 1, 1) if key == 'expired' else None,
                 result=dict(receipt=key), error_message='原失败' if key == 'failed' else None,
-                input_snapshot=dict(request_id='submit-' + key), storyboard_interaction=dict(resume={'step': 7})))
+                input_snapshot=(latest_snapshot if latest_snapshot and key == 'running' else
+                                dict(request_id='submit-' + key)),
+                storyboard_interaction=dict(resume={'step': 7})))
     for module in ('migrate_database', 'seed_system_data'):
         subprocess.run([sys.executable, '-m', 'app.scripts.' + module], env=env, check=True)
 
