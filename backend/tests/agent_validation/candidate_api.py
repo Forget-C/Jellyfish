@@ -58,7 +58,7 @@ if __name__ == '__main__':
 
     tightened()
     if 'requests' in (task := json.loads(args.tighten).get('task', {})):
-        for kind in ('directing_divide', 'directing_storyboard'):
+        for kind in ('directing_divide', 'directing_storyboard', 'directing_shooting_check', 'directing_object_extract'):
             requests, seconds = task_budget.LIMITS[kind]
             task_budget.LIMITS[kind] = min(requests, task['requests']), seconds
     task_budget.source_limits = tightened
