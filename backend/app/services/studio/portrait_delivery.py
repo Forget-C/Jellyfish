@@ -86,13 +86,19 @@ async def portrait_delivery_basis(db, task_id, *, lock, look):
     from app.services.task_visibility import TaskRead, task_read
 
     task = await db.get(Task, task_id, with_for_update=lock, populate_existing=True)
-    kind = "character_look_image_slot" if look else "actor_portrait"
-    if (not task or task.id != task_id or task.target_type != kind
+    kinds = {"character_look_image_slot"} if look else {"actor_portrait", "actor_image_slot"}
+    if (not task or task.id != task_id or task.target_type not in kinds
             or await task_read(db, task_id) != TaskRead.PRIVATE):
         raise HTTPException(404, "找不到对应的补图任务")
     if look and (task.input_snapshot["target_parent_id"], task.target_id) != look[:2]:
         raise HTTPException(404, "找不到对应的定妆照任务")
     await require_task_access(db, task.project_id, task_id=task_id)
+    if task.target_type == "actor_image_slot":
+        from app.services.studio.asset_access import require_portrait_access
+        await require_portrait_access(db, task.project_id)
+        operation = task.input_snapshot.get("operation_input") or {}
+        if task.kind != "image_generation" or operation.get("count") != 1 or operation.get("save_as_candidate"):
+            raise HTTPException(409, "没有可补交的归档图片")
     if task.status not in {"succeeded", "failed"} or task.cancel_requested_at:
         raise HTTPException(409, "当前任务不能恢复交付")
     output = await db.get(TaskOutput, (task_id, 0), with_for_update=lock, populate_existing=True)

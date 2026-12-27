@@ -2,7 +2,7 @@ import { LookRegeneration } from '../assets/components/LookRegeneration'
 import { LookTaskDetails } from '../assets/components/LookTaskDetails'
 import { PortraitDelivery } from '../assets/components/PortraitDelivery'
 import { CandidateRegeneration } from '../assets/components/CandidateRegeneration'
-import { CandidateProgress, ImageCancellation } from './CandidateProgress'
+import { CandidateProgress, ImageCancellation, RetryPhoto } from './CandidateProgress'
 import { PortraitChanges } from '../assets/components/PortraitChanges'
 import { portraitViewNames } from '../assets/components/CandidateViews'
 import { CandidateReferences } from '../assets/components/CandidateReferences'
@@ -56,8 +56,8 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
             <Alert type="info" message={uiText("图片已归档，未写入角色相册或演员相册。")}
               description={uiText("角色档案照已停写，请前往演员详情维护档案照。")} />}
           <CandidateProgress result={result} output={output} />
-          {result.metadata?.appearance_candidate && !output.deleted && <CandidateDestinations key={output.file_id} fileId={output.file_id}
-              deliveredTo={output.delivery_status === 'published' ? result.metadata.appearance_candidate?.portrait_actor_id : undefined} />}
+          {(result.metadata?.appearance_candidate || result.metadata?.legacy_portrait) && !output.deleted && <CandidateDestinations key={output.file_id} fileId={output.file_id}
+              deliveredTo={output.delivery_status === 'published' ? result.metadata.appearance_candidate?.portrait_actor_id ?? result.metadata.legacy_portrait?.entity_id : undefined} />}
           <PortraitDelivery key={result.task_id} result={result} output={output} refresh={refresh} />
         </li>)}
       </ol>
@@ -182,6 +182,9 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
             {ref.file_id || uiText('不可用')}
           </Descriptions.Item>)}
       </Descriptions>}
+      {portrait?.archive_task_id ? <p>{uiText('归档任务')} · {portrait.archive_task_id}</p>
+        : portrait?.can_retrieve !== undefined && <RetryPhoto key={result.task_id} taskId={result.task_id} recover
+            label={portrait.can_retrieve ? uiText('取回原图并重新归档') : uiText('检查留存并重新归档')} />}
       {result.look_basis && <ImageCancellation result={result} />}
       {result.look_basis && <LookTaskDetails basis={result.look_basis} />}
       {result.look_basis && result.status === 'succeeded' && <LookRegeneration key={result.task_id} taskId={result.task_id} basis={result.look_basis} />}

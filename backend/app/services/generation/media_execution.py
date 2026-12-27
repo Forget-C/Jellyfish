@@ -437,6 +437,19 @@ async def deliver_media(db: AsyncSession, task: Task) -> None:
             output.delivery_status = "skipped"
             output.delivery_reason = "appearance_candidate"
         return
+    if task.target_type == "actor_image_slot" and not snapshot.operation_input.save_as_candidate:
+        # 旧演员仍可查回成图，原槽位写入另需当前档案更新权。
+        from app.services.studio.asset_access import require_portrait_access
+        try:
+            await require_portrait_access(db, task.project_id)
+        except HTTPException as error:
+            if error.status_code != 403:
+                raise
+            for output in outputs:
+                if output.delivery_status is None:
+                    output.delivery_status = "conflicted"
+                    output.delivery_reason = "portrait_delivery_unavailable"
+            return
     publishers = {
         GenerationTargetKind.asset_image_slot: AssetImagePublisher,
     }

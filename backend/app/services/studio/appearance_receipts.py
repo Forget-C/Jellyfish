@@ -16,7 +16,7 @@ from app.services.studio.asset_access import require_library_candidate, require_
 from app.services.studio.person_receipts import claim_person_request
 from app.services.studio.project_access import require_project
 from app.services.task_service import TaskService, require_task_access
-from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_read, task_reads
+from app.services.task_visibility import PORTRAIT_SLOTS, TARGET_COLUMNS, TaskRead, task_read, task_reads
 
 
 async def appearance_receipt(
@@ -64,7 +64,7 @@ async def appearance_receipt(
 async def _failed_image(db: TenantAsyncSession, task_id: str, *, archive=False) -> Task:
     """锁定本人实际失败的单张任务，避免重试和取回并发生成多个后继。"""
     source = await db.get(Task, task_id, with_for_update=True)
-    targets = TRACKED_IMAGE_TARGETS if archive else APPEARANCE_IMAGE_TARGETS
+    targets = TRACKED_IMAGE_TARGETS | PORTRAIT_SLOTS if archive else APPEARANCE_IMAGE_TARGETS
     if (not source or source.id != task_id or source.kind != "image_generation"
             or source.target_type not in targets
             or await task_read(db, task_id) != TaskRead.PRIVATE):
@@ -122,9 +122,13 @@ async def recover_appearance(db: TenantAsyncSession, task_id: str) -> TaskCreate
     try:
         inputs = await db.execute(select(TaskInput.role_path, TaskInput.ordinal, TaskInput.file_id)
                                   .where(TaskInput.task_id == original.id))
+        snapshot = {**original.input_snapshot, "archive_source": original.id}
+        if original.target_type in PORTRAIT_SLOTS:
+            # 旧槽位按请求标识查回原生成。取回后继不能占用同一标识。
+            snapshot.pop("asset_image_request", None)
         child = await TaskService(db).submit(
             kind=original.kind, title="取回原图并重新归档", retry_of_task_id=source.id,
-            snapshot={**original.input_snapshot, "archive_source": original.id}, provider_id=original.provider_id,
+            snapshot=snapshot, provider_id=original.provider_id,
             target_type=original.target_type, target_id=original.target_id, project_id=original.project_id,
             expected_target_version=original.expected_target_version, inputs=[tuple(row) for row in inputs],
         )

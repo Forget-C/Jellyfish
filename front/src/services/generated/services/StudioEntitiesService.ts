@@ -198,7 +198,7 @@ export class StudioEntitiesService {
     }
     /**
      * Adopt Candidate Photos
-     * 将同范围候选或其他演员的归档结果整组补入指定演员，仅补空缺选择。同一请求重放只读原成员。
+     * 将同范围候选、旧角色或其他演员的归档结果整组补入指定演员，仅补空缺选择。同一请求重放只读原成员。
      * @returns ApiResponse_list_ActorImageRead__ Successful Response
      * @throws ApiError
      */

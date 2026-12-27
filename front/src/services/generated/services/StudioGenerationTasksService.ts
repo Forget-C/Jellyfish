@@ -121,7 +121,7 @@ export class StudioGenerationTasksService {
     }
     /**
      * Recover Portrait Delivery
-     * 仅补交原任务已归档的单张图片。演员、视角和追加回执均沿用原任务。
+     * 仅向原演员补交已归档的单张图片。旧演员沿用原槽位和版本，角色档案照不补交。
      * @returns ApiResponse_TaskOutputRead_ Successful Response
      * @throws ApiError
      */
@@ -143,7 +143,7 @@ export class StudioGenerationTasksService {
     }
     /**
      * Recover Appearance Archive
-     * 仅取回已生成的外貌或定妆照原图。重复提交查回同一归档操作，不创建新的提供方任务。
+     * 仅取回已生成的外貌、定妆照或旧人像原图。旧角色只归档。重复提交查回同一归档操作，不创建新的提供方任务。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */
