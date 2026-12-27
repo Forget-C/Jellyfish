@@ -204,3 +204,17 @@ async def test_direct_position(tmp_path):
             result = await client.put(path, json=dict(save, revision=6, plan_video=[parts[0], broken, tail]))
             assert result.status_code == 422 and "动作接点" in result.text
             assert (await client.get(path)).json()["data"] == saved.json()["data"]
+
+        mixed = [parts[0], dict(parts[1], model_id="other", seconds=5)]
+        changed = await client.put(path, json=dict(save, revision=6, plan_video=mixed))
+        assert changed.status_code == 200, changed.text[:300]
+        current = (await client.get(path)).json()["data"]
+        assert current["video_positions"] == mixed and current["shots"] == reopened["shots"]
+        assert current["video_models"]["mill"] == "first"
+        for values, reason in [(dict(seconds=4), "时长"), (dict(audio=True), "声音"),
+                               (dict(ratio="9:16"), "画幅"), (dict(references=["image"]), "参考"),
+                               (dict(model_id="missing"), "模型")]:
+            rejected = await client.put(path, json=dict(save, revision=7, plan_video=[
+                mixed[0], dict(mixed[1], **values)]))
+            assert rejected.status_code == 422 and "late" in rejected.text and reason in rejected.text
+            assert (await client.get(path)).json()["data"] == current

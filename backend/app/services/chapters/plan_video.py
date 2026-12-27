@@ -73,13 +73,30 @@ async def validate_video(db, plan, positions, source_ids=None):
     models = saved.get("_video_models", {})
     scenes = {item["id"]: scene["id"] for scene in plan.structured_script["scenes"]
               if scene["id"] in plan.shooting_order for item in scene["items"]}
-    model_id = positions[0].model_id
-    if any(models.get(scenes.get(item)) != model_id for item in shot["item_ids"]) or any(
-            row.model_id != model_id for row in positions):
+    defaults = {models.get(scenes.get(item)) for item in shot["item_ids"]}
+    # 停用后只允许保留场次默认或该位置原选模型，不能借同镜其他段新增选择。
+    pinned = {(v["position"]["position_id"], v["model_id"]) for v in saved.get("_video_positions", [])
+              if v["shot_id"] == key and not source_ids}
+    first = positions[0]
+    if None in defaults or (len(positions) == 1 and defaults != {first.model_id}
+                            and (first.position.position_id, first.model_id) not in pinned):
         raise HTTPException(422, "请先核对本镜所用场次的目标模型")
-    option = await get_video_planning_option(db, model_id)
-    if not option.capability:
-        raise HTTPException(422, "视频模型不可用或缺少模式、时长")
+    selected = {}
+    for row in positions:
+        if row.model_id not in defaults and (row.position.position_id, row.model_id) not in pinned:
+            selected.setdefault(row.model_id, row.position.position_id)
+    by_model = {}
+    for row in positions:
+        model_id = row.model_id
+        if model_id in by_model:
+            continue
+        option = await get_video_planning_option(db, model_id, selecting=model_id in selected)
+        if not option.capability:
+            disabled = option.unavailable_reason == "provider_disabled"
+            reason = "模型提供方已停用" if disabled else "视频模型不可用或缺少模式、时长"
+            position_id = selected[model_id] if disabled else row.position.position_id
+            raise HTTPException(422, f"{position_id} · {reason}")
+        by_model[model_id] = option.capability
     if len({row.position.position_id for row in positions}) != len(positions):
         raise HTTPException(422, "同镜制作位置不能重复")
     _check_handoffs(positions)
@@ -104,13 +121,13 @@ async def validate_video(db, plan, positions, source_ids=None):
             raise HTTPException(422, "单段请选择整镜视频，多段请选择制作片段")
         if row.start_seconds != start or not start < row.end_seconds <= start + row.seconds:
             raise HTTPException(422, "请连续安排镜内范围，生成时长须覆盖本段")
-        check_video(option.capability, row)
+        check_video(by_model[row.model_id], row)
         start = row.end_seconds
     if start != end:
         if source_ids:
             raise HTTPException(422, "制作范围须覆盖指定片段")
         raise HTTPException(422, "制作范围须覆盖整镜")
-    return option.capability
+    return by_model
 
 
 async def save_video(db, plan, positions, source_ids=None):
@@ -161,7 +178,7 @@ async def handoff_ranges(db, plan, positions):
     from app.schemas.studio.shooting_plans import VideoPosition
     rows = [VideoPosition.model_validate(row) for row in positions]
     try:
-        cap = await validate_video(db, plan, rows)
+        capabilities = await validate_video(db, plan, rows)
     except HTTPException as exc:
         raise HTTPException(422, f"{rows[0].shot_id} · {exc.detail}，请换模型、调段、调整参考或留作外部制作") from exc
     if not all(row.segment for row in rows):
@@ -170,6 +187,7 @@ async def handoff_ranges(db, plan, positions):
                for row in rows]
     ranges = []
     for i, row in enumerate(rows):
+        cap = capabilities[row.model_id]
         seconds = video_planning_seconds(cap, cap.video_modes[row.mode], row.resolution)
         for j in range(i, len(rows)):
             if configs[i] != configs[j]:
