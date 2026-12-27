@@ -605,6 +605,24 @@ class TaskService:
         await self.db.flush()
         return row
 
+    async def resume_canvas_output(self, task_id: str, worker_id: str, step: str) -> bool:
+        """收取故障只恢复同一画布成果，不改写实际查询时间或远端状态。"""
+        row = await self._lock(task_id)
+        if not row or row.target_type != "canvas_node" or row.stage != "saving" or row.remote_status != "succeeded":
+            return False
+        if row.worker_instance_id != worker_id or row.status != TaskStatus.running:
+            return True
+        state = row.execution_progress or {}
+        attempts = state.get("canvas_output_retries", 0)
+        if row.cancel_requested_at or attempts >= 3:
+            await self.finish(task_id, error_code="result_failed",
+                              error=f"远端生成已完成，原成果{step}失败，请核实后决定是否重做")
+        else:
+            row.execution_progress = {**state, "canvas_output_retries": attempts + 1, "canvas_output_step": step}
+            row.next_poll_at = utcnow() + timedelta(seconds=5)
+            await self._sync_target(row)
+        return True
+
     async def begin_remote_cancel(self, task_id: str) -> bool:
         """保存取消请求发送边界，恢复时查询原任务，避免重复发送。"""
         row = await self._lock(task_id)
