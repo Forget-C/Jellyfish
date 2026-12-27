@@ -1,3 +1,4 @@
+import { SegmentEditor } from './SegmentEditor'
 import { Button, Space } from 'antd'
 import { useState } from 'react'
 import type { CanvasModelCapability, PlanRead, PlanShot, VideoPosition } from '../../../../services/generated'
@@ -14,6 +15,16 @@ function options(cap: CanvasModelCapability, mode: VideoPosition['mode']) {
       mode === 'reference_videos' || mode === 'edit_video' ? ['video'] : ['image']
   return { mode, references, audio: null, ratio: (rule?.ratios ?? cap.ratios)?.[0] ?? '',
     resolution: Object.keys(rule?.duration_by_resolution ?? {})[0] ?? cap.video_default_outputs?.[mode]?.resolution ?? null }
+}
+
+// 回执按字段严格核对，提前补齐服务端片段默认值并去掉首尾空白。
+function forSave(row: VideoPosition): VideoPosition {
+  const s = row.segment
+  if (!s) return row
+  return { ...row, segment: {
+    action: s.action?.trim() ?? '', count: s.count ?? null, dialogue: s.dialogue?.trim() ?? '',
+    pause: s.pause?.trim() ?? '', sound: s.sound?.trim() ?? '', sources: s.sources ?? [],
+  } }
 }
 
 /** 只保存预期输入种类与时长。模型条件仍由服务端在保存时重新核对。 */
@@ -47,6 +58,12 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
       {' · '}{row.seconds} {t('秒')} · {row.ratio} · {row.resolution ?? t('分辨率未知')} · {t('费用未知')}
       {' · '}{row.model_id} · {t(VIDEO_MODES.find(([mode]) => mode === row.mode)?.[1] ?? '')}
       {' · '}{typeof row.audio !== 'boolean' ? t('声音未指定') : t(row.audio ? '有声' : '静音')}
+      {row.segment && <span style={{ display: 'block', overflowWrap: 'anywhere' }}>
+        {t('位置')} {row.position.position_id} · {t('来源位置')} {row.segment.sources?.join(' / ') || '—'}
+        <br />{[row.position.start, row.segment.action, row.segment.dialogue, row.segment.pause, row.segment.sound,
+          row.position.end, row.position.handoff].filter(Boolean).join(' · ')}
+        {' · '}{t('承担次数')} {row.segment.count ?? t('未知')}
+      </span>}
       {row.model_id !== model && <strong>{t('模型已变更，请重新核对')}</strong>}
     </p>)}
     {model && !blocked && <Button disabled={busy} onClick={() => void open(model)}>{t('直配视频')}</Button>}
@@ -78,17 +95,13 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
               onChange={e => setRows(rows.map((part, n) => n === i ? { ...part, start_seconds: Number(e.target.value) }
                 : n === i - 1 ? { ...part, end_seconds: Number(e.target.value) } : part))} /></label>}
           </Space>
+          <SegmentEditor rows={rows} index={i} busy={busy} change={parts =>
+            setRows(parts.map(part => part.segment ? part : { ...part, segment: {} }))} />
           {choices.secondsIssue && <p role="alert">{t(choices.secondsIssue)}</p>}
         </div>
       })}
       <Space wrap>
-        {!!rows.length && <Button disabled={busy} onClick={() => {
-          const last = rows[rows.length - 1]
-          const cut = (last.start_seconds + last.end_seconds) / 2
-          setRows([...rows.slice(0, -1), { ...last, end_seconds: cut, position: { ...last.position, purpose: 'segment' } },
-            { ...last, start_seconds: cut, position: { ...last.position, purpose: 'segment', position_id: crypto.randomUUID() } }])
-        }}>{t('分段')}</Button>}
-        <Button disabled={busy || !rows.length} onClick={async () => { if (await save({ plan_video: rows })) toggle(false) }}>{t('保存视频安排')}</Button>
+        <Button disabled={busy || !rows.length} onClick={async () => { if (await save({ plan_video: rows.map(forSave) })) toggle(false) }}>{t('保存视频安排')}</Button>
         <Button disabled={busy} onClick={() => toggle(false)}>{t('取消')}</Button>
       </Space>
     </fieldset>}

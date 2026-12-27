@@ -185,3 +185,22 @@ async def test_direct_position(tmp_path):
         reopened = (await client.get(path)).json()["data"]
         assert reopened["video_positions"] == parts
         assert len(reopened["shots"]) == 1
+        conflict = dict(parts[1], position=dict(parts[1]["position"], start="左手垂下"))
+        for invalid in [conflict, dict(parts[1], segment={"count": -1}), dict(parts[1], segment=None)]:
+            rejected = await client.put(path, json=dict(save, revision=5, plan_video=[parts[0], invalid]))
+            assert rejected.status_code == 422
+            assert (await client.get(path)).json()["data"] == reopened
+
+        # E-06 只插入中段。左右原位置及外端不变，分别破坏两个接点。
+        middle = dict(segment("middle", 2, 3, 2), segment=dict(parts[1]["segment"], count=0))
+        middle["position"].update(start=parts[0]["position"]["end"], end="第三声前")
+        tail = dict(parts[1], start_seconds=3, position=dict(parts[1]["position"], start="第三声前"))
+        edited = [parts[0], middle, tail]
+        saved = await client.put(path, json=dict(save, revision=5, plan_video=edited))
+        assert saved.status_code == 200
+        assert (await client.get(path)).json()["data"]["video_positions"] == edited
+        for side in ("start", "end"):
+            broken = dict(middle, position={**middle["position"], side: "提前转身"})
+            result = await client.put(path, json=dict(save, revision=6, plan_video=[parts[0], broken, tail]))
+            assert result.status_code == 422 and "动作接点" in result.text
+            assert (await client.get(path)).json()["data"] == saved.json()["data"]
