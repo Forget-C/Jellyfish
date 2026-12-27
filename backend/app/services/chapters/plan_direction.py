@@ -211,6 +211,11 @@ async def requested_scope(db, project_id, plan, target, redo, art_place, suggest
             keys = people if part == 'performance' else items
             design[part] = {k: v for k, v in direction.get(part, {}).items() if k in keys}
         design['space'] = await adopted_space(db, project_id, direction, target)
+        if any(target in row['targets'] and row['conflict'] for row in direction.get('spaces', [])):
+            raise HTTPException(409, '请先核对共享拍摄空间，再授权分镜')
+        if (not (design['space'] or {}).get('passage')
+                and any(move['needs_passage'] for row in design['blocking'].values() for move in row['moves'])):
+            raise HTTPException(409, '本场走位依赖通道，请先补齐共享拍摄空间的人物通行')
         scope.storyboard = dict(design=design, **visual_materials(plan, target, production_for_plan(plan), False))
         scope.requirements = {k: v for k, v in scope.requirements.items() if v and k != 'target_video_model'}
     if scope.editing:

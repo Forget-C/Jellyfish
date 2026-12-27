@@ -150,7 +150,7 @@ class ControlledModel:
             if 'storyboard' in scope:
                 item = scope['scenes'][0]['items'][0]
                 shot = dict(item_ids=[item['id']], picture='晨光下空厂', sound='远处一声汽笛', intent='以声衬静',
-                            technique=scope['storyboard']['design']['camera']['text'] + '留白', duration=4)
+                            technique=scope['storyboard']['design'].get('camera', {}).get('text', '静态空镜') + '留白', duration=4)
                 return AIMessage(content=json.dumps(dict(shots=[shot]), ensure_ascii=False))
             if 'objects' in scope:
                 proposals = [dict(name='木椅', reason='需要特写'), dict(name='花瓶', reason='易碎道具')]
