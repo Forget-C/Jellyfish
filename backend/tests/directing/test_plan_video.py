@@ -126,3 +126,50 @@ async def test_invalid_scope_or_stale_choice_cannot_update_a_plan(tmp_path):
         stale = dict(update, video_selection=dict(scene_id="gate", model_id="other"))
         assert (await client.put(path, json=stale)).status_code == 409
         assert (await client.get(path)).json()["data"] == read
+
+
+@pytest.mark.asyncio
+async def test_direct_position(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        path, save = await prepare(sessions, client)
+        (await client.put(path, json=save)).raise_for_status()
+        shot = dict(id=str(uuid4()), item_ids=["mill-item"], intent="留白", picture="天亮",
+                    technique="固定全景", duration=5)
+        (await client.put(path, json=dict(save, revision=1, add_shot=shot))).raise_for_status()
+        video = dict(shot_id=shot["id"], approach_id=shot["id"], model_id="first",
+                     position=dict(position_id="dawn", purpose="video", start="天暗", end="天亮", intent="留白", handoff=""),
+                     start_seconds=0, end_seconds=5, seconds=5, mode="text_to_video",
+                     ratio="16:9", resolution="720p", audio=None, references=[])
+        updated = await client.put(path, json=dict(save, revision=2, plan_video=[video]))
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["data"]["video_positions"] == [video]
+        assert (await client.get(path)).json()["data"] == updated.json()["data"]
+        for changes, reason in [
+            (dict(seconds=6), "时长"), (dict(resolution="1080p"), "分辨率"),
+            (dict(mode="key_frames"), "模式"), (dict(ratio="9:16"), "画幅"),
+            (dict(audio=True), "声音"), (dict(references=["image"]), "参考"),
+            (dict(model_id="other"), "模型"), (dict(approach_id=str(uuid4())), "拍法"),
+            (dict(end_seconds=4), "范围"), (dict(shot_id=str(uuid4())), "镜头"),
+        ]:
+            result = await client.put(path, json=dict(save, revision=3, plan_video=[dict(video, **changes)]))
+            assert result.status_code == 422 and reason in result.text, (changes, result.text[:250])
+            assert (await client.get(path)).json()["data"] == updated.json()["data"]
+
+        async with sessions.begin() as db:
+            model = await db.get(Model, "first")
+            model.capability_profile = {"video_modes": {"text_to_video": {
+                "supported": True, "ratios": ["16:9"], "duration_by_resolution": {
+                    "720p": {"min_seconds": 2, "max_seconds": 4}, "1080p": [5, 8]}}}}
+        def segment(key, start, end, seconds):
+            return dict(video, start_seconds=start, end_seconds=end, seconds=seconds,
+                        position=dict(video["position"], position_id=key, purpose="segment"))
+        parts = [segment("early", 0, 2, 2), segment("late", 2, 5, 4)]
+        for invalid in [[parts[0], parts[0]], [parts[0], dict(parts[1], start_seconds=3)],
+                        [parts[0], dict(parts[1], seconds=5)], [dict(parts[0], seconds=1), parts[1]]]:
+            bad = await client.put(path, json=dict(save, revision=3, plan_video=invalid))
+            assert bad.status_code == 422
+        change = dict(save, revision=3, plan_video=parts)
+        split = await client.put(path, json=change)
+        assert split.status_code == 200, split.text[:250]
+        assert (await client.get(path)).json()["data"]["video_positions"] == parts
+        assert (await client.put(path, json=change)).json()["data"] == split.json()["data"]

@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const video = process.argv.includes('--video')
 const staging = process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: staging ? 37106 : design ? 37105 : 37104, apiPort: staging ? 38106 : design ? 38105 : 38104,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+  prefix: 's09a-shot-', port: video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
 try {
@@ -35,6 +36,11 @@ try {
   }
   await send(path, { structured_script: script }, 'PATCH')
   const list = url + '&canvases=' + id
+  if (video) {
+    const settings = api + '/api/v1/llm/model-settings'
+    const { default_text_model_id } = await send(settings)
+    await send(settings, { default_text_model_id, default_video_model_id: 'story-video-model' }, 'PUT')
+  }
   await page.goto(list)
   await click('新建拍摄方案')
   await click('编辑摄影方向')
@@ -72,12 +78,24 @@ try {
   assert.deepEqual(await send(detail), initial)
   const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
   await click('保存镜头')
-  const result = (await (await receipt).json()).data
+  let result = (await (await receipt).json()).data
   assert.deepEqual(result, await send(detail))
   assert.deepEqual(result.direction, initial.direction)
   assert.equal(result.shots.length, 1)
   assert.deepEqual(result.shots[0].item_ids, ['dawn'])
   await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
+  if (video) {
+    assert.equal(result.video_models.mill, 'story-video-model')
+    await page.getByRole('button', { name: '直配视频' }).click({ timeout: 5000 })
+    await page.getByLabel('生成秒数').fill('5')
+    const updated = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('保存视频安排')
+    const response = await updated
+    assert.ok(response.ok(), await response.text())
+    result = (await response.json()).data
+    assert.equal(result.video_positions[0].seconds, 5)
+    assert.deepEqual(result, await send(detail))
+  }
   await click('返回画布列表')
   await click(plan.name)
   if (design) {
@@ -106,6 +124,7 @@ try {
     const region = session.getByRole('region', { name: '文字分镜' })
     const text = await region.innerText()
     for (const word of [...Object.values(fields), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [raw]), '固定全景']) assert.ok(text.includes(word), word)
+    if (video) assert.match(text, /整镜视频.*0.*4.5.*5.*费用未知/)
     if (design) assert.ok(text.includes('已确认例外') && text.includes('门框遮挡'))
     assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
   }

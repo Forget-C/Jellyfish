@@ -10,7 +10,7 @@ from app.models.directing import StoryboardDraft
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
-from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, ShotMergeRecord, ShotSplitRecord
+from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, ShotMergeRecord, ShotSplitRecord, VideoPosition
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
@@ -460,7 +460,7 @@ async def _select_video(db, plan, choice):
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    shot_actions = (body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
+    shot_actions = (body.plan_video, body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
     actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
@@ -525,11 +525,17 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             if record["revision"] == body.revision == plan.revision - 1:
                 return plan
             raise HTTPException(409, "这份草案已采用，请核对正式镜头")
+        replay = False
+        if body.plan_video and body.revision + 1 == plan.revision:
+            positions = (plan.design_data or {}).get("_video_positions", [])
+            previous_positions = [row for row in positions if row["shot_id"] == str(body.plan_video[0].shot_id)]
+            replay = previous_positions == [row.model_dump(mode="json") for row in body.plan_video]
         if body.add_shot and body.revision + 1 == plan.revision:
             position = body.shot_position or len(plan.shots)
             if position and position <= len(plan.shots) and plan.shots[position - 1] == body.add_shot.model_dump(mode="json"):
                 return plan
-        if not any((*shot_actions, body.object_review, body.add_object)) and same_design and body.revision + 1 == plan.revision and same_content and same_arrangements:
+        if replay or (not any((*shot_actions, body.object_review, body.add_object)) and same_design
+                      and body.revision + 1 == plan.revision and same_content and same_arrangements):
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
@@ -539,6 +545,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                         and body.apply_design.technique != row["technique"]):
                     _protect_original(plan, body, plan.shots, row, index)
             apply_design(plan, detail(plan), body.apply_design)
+        elif body.plan_video:
+            from app.services.chapters.plan_video import save_video
+            await save_video(db, plan, body.plan_video)
         elif body.adopt_structure:
             await _adopt_structure(db, chapter, plan, body)
         elif body.merge_shots:
@@ -667,6 +676,7 @@ def detail(plan: ShootingPlan) -> PlanRead:
     """按方案持有的剧本恢复直接列入和手动添加的制作对象。"""
     result = PlanRead.model_validate(plan)
     result.adopted_drafts = {key: row["ids"] for key, row in (plan.design_data or {}).get("_adopted_drafts", {}).items()}
+    result.video_positions = [VideoPosition.model_validate(row) for row in (plan.design_data or {}).get("_video_positions", [])]
     result.video_models = (plan.design_data or {}).get("_video_models", {})
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)

@@ -1,3 +1,4 @@
+import { ShotVideo } from './ShotVideo'
 import { ShotMerge } from './ShotMerge'
 import { ShotSplit, SplitOrigin } from './ShotSplit'
 import { ShotBeats } from './ShotBeats'
@@ -148,6 +149,9 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       {shot.item_ids.map(id => source(id, shot))}
       <ShotStagingFields plan={plan} shot={shot} />
       {fields.map(field => shot[field] && <p key={field}>{t(labels[field])} · {shot[field]}</p>)}
+      <ShotVideo plan={plan} shot={shot} save={save} busy={busy || !!draft || !!operation || !!deleting}
+        active={applying === 'video-' + shot.id} blocked={!!applying}
+        toggle={open => { setApplying(open ? 'video-' + shot.id : undefined); reportRisk(open) }} />
       <ShotDesigns plan={plan} shot={shot} busy={busy || !!draft || !!operation || !!deleting || (!!applying && applying !== shot.id)}
         apply={apply} locate={locate} navigatingDisabled={navigatingDisabled}
         reportRisk={active => { setApplying(active ? shot.id : undefined); reportRisk(active) }} />
