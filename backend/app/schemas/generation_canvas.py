@@ -545,6 +545,13 @@ class ShotVideoPlan(BaseModel, extra='forbid'):
         return self
 
 
+class ShotExternalSource(BaseModel):
+    """外部成果固定到独立内容卡上的具体文件，不随内容替换漂移。"""
+    model_config = ConfigDict(extra='forbid')
+    card_id: str = Field(min_length=1, max_length=64)
+    file_id: str = Field(min_length=1, max_length=36)
+
+
 class ShotProductionPosition(BaseModel):
     """镜头内按稳定身份记录用途和动作范围，顺序只决定展示与衔接。"""
     model_config = ConfigDict(extra='forbid')
@@ -555,6 +562,7 @@ class ShotProductionPosition(BaseModel):
     end: str = ''
     handoff: str = ''
     intent: str = ''
+    external_sources: list[ShotExternalSource] = Field(default_factory=list, exclude_if=lambda value: not value)
     video_plan: ShotVideoPlan | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode='after')
