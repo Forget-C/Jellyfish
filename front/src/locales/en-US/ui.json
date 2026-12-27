@@ -50,6 +50,8 @@
   "后镜": "Second shot",
   "确认拆镜": "Confirm split",
   "取消拆镜": "Cancel split",
+  "拆镜后落点待定": "Cue pending after split",
+  "指定实际承担镜头": "Assign the cue to one shot",
   "由后镜承担，未选归前镜": "Assign to second shot (otherwise first)",
   "指定时点": "Time",
   "分镜预计合计": "Estimated storyboard duration",

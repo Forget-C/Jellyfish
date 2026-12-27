@@ -65,11 +65,17 @@ export function ShotSplit({ plan, shot, busy, save, close }: {
         <Input type="number" min={beat.first} max={beat.last - 1} value={last[i] ?? ''}
           onChange={e => setLast({ ...last, [i]: Number(e.target.value) })} />
       </label>)}
-    {plan.shot_designs?.[shot.id]?.map(row => row.status && row.cue_start == null && <label key={row.source}>
+    {plan.shot_designs?.[shot.id]?.map(row => {
+      if (row.part === 'cues' && row.status === 'here' &&
+        (row.cue_start == null || seconds(row.cue_start - cut) === 0)) {
+        return <p key={row.source}>{t('拆镜后落点待定')} · {row.note} · {t('指定实际承担镜头')}</p>
+      }
+      return row.status && row.cue_start == null && <label key={row.source}>
       <input type="checkbox" checked={second.includes(row.source)}
-        onChange={e => setSecond(e.target.checked ? [...second, row.source] : second.filter(key => key !== row.source))} />
-      {t('由后镜承担，未选归前镜')} · {row.note}
-    </label>)}
+          onChange={e => setSecond(e.target.checked ? [...second, row.source] : second.filter(key => key !== row.source))} />
+        {t('由后镜承担，未选归前镜')} · {row.note}
+      </label>
+    })}
     {drafts.map((row, i) => <fieldset key={row.id} style={{ minWidth: 0 }}>
       <legend>{t(i ? '后镜' : '前镜')} · {parts[i].duration} {t('秒')}</legend>
       {parts[i].beats?.map((beat, j) => 'first' in beat && <p key={j}>{t('对白')} {beat.first}–{beat.last}</p>)}

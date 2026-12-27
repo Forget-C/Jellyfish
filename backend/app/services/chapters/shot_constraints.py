@@ -76,7 +76,13 @@ def _cue_issues(plan, actual):
             key, ordinal = row.target, row.content["ordinal"]
             matches = assigned[row.source]
             if not matches:
-                if not row.content["replay"]:
+                split = next((cut for cut in reversed(plan.shot_splits) if row.source in cut.unassigned_cues), None)
+                if split:
+                    ids = [sid for sid in split.children if sid in actual[key]]
+                    yield issue(key, ids or actual[key], "拆镜后落点待定",
+                                f'{row.content["position"]} · {split.unassigned_cues[row.source]}',
+                                "指定实际承担镜头", review=True)
+                elif not row.content["replay"]:
                     yield issue(key, actual[key], f"缺少第 {ordinal} 次", row.content["position"], "指定实际承担镜头")
                 continue
             if len(matches) > 1:

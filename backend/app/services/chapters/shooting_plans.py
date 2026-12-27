@@ -312,15 +312,22 @@ def _split_shot(plan, body):
         _change_shot(plan, body.model_copy(update=dict(split_shot=None, add_shot=part, shot_position=index+i+1)))
     children = [str(part.id) for part in split.parts]
     designs = dict(plan.design_data.get("_shot_designs", {}))
+    unassigned = {}
     for source, choice in choices.items():
         second = source in split.second_designs
-        if (start := choice.get("cue_start")) is not None:
+        start = choice.get("cue_start")
+        if choice["part"] == "cues" and choice["status"] == "here" and not second and (
+                start is None or round(start - split.parts[0].duration, 9) == 0):
+            unassigned[source] = choice["note"]
+            continue
+        if start is not None:
             second = start >= split.parts[0].duration
             if second:
                 choice = dict(choice, cue_start=start - split.parts[0].duration)
         child = children[int(second)]
         designs.setdefault(child, {})[source] = choice
-    record = dict(original=original, children=children, kind=split.kind, note=split.note)
+    record = dict(original=original, children=children, kind=split.kind, note=split.note,
+                  unassigned_cues=unassigned)
     plan.design_data = dict(plan.design_data, _shot_designs=designs,
                             _shot_splits=[*plan.design_data.get("_shot_splits", []), record])
 

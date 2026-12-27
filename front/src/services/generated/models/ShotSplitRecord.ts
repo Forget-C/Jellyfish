@@ -11,4 +11,8 @@ export type ShotSplitRecord = {
     note: string;
     original: PlanShot;
     children: Array<string>;
+    /**
+     * 拆分当时归属不明的声画来源及原说明，当前状态见分镜核对
+     */
+    unassigned_cues?: Record<string, string>;
 };
