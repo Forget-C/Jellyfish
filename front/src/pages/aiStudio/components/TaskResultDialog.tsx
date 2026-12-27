@@ -56,8 +56,8 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
             <Alert type="info" message={uiText("图片已归档，未写入角色相册或演员相册。")}
               description={uiText("角色档案照已停写，请前往演员详情维护档案照。")} />}
           <CandidateProgress result={result} output={output} />
-          {result.metadata?.appearance_candidate && !output.deleted && <CandidateDestinations key={output.file_id} fileId={output.file_id}
-              deliveredTo={output.delivery_status === 'published' ? result.metadata.appearance_candidate?.portrait_actor_id : undefined} />}
+          {(result.metadata?.appearance_candidate || result.metadata?.legacy_portrait) && !output.deleted && <CandidateDestinations key={output.file_id} fileId={output.file_id}
+              deliveredTo={output.delivery_status === 'published' ? result.metadata.appearance_candidate?.portrait_actor_id ?? result.metadata.legacy_portrait?.entity_id : undefined} />}
           <PortraitDelivery key={result.task_id} result={result} output={output} refresh={refresh} />
         </li>)}
       </ol>

@@ -21,7 +21,8 @@ export function PortraitDelivery({ result, output, refresh }: {
   const basis = result.metadata?.appearance_candidate
   const legacy = result.metadata?.legacy_portrait
   const actorId = legacy?.asset_type === 'actor' && !legacy.target_removed ? legacy.entity_id : basis?.portrait_actor_id
-  if (!actorId || output.deleted ||
+  const projectId = legacy ? legacy.project_id : basis?.project_id
+  if ((!actorId && legacy?.asset_type !== 'character') || legacy?.target_removed || output.deleted ||
     !['succeeded', 'failed', 'cancelled'].includes(result.status)) return null
   const angle: keyof typeof portraitViewNames = basis?.view?.angle ?? 'UNKNOWN'
   const adopt = mode === 'adopt'
@@ -39,7 +40,7 @@ export function PortraitDelivery({ result, output, refresh }: {
         if (invalid || !target) return
         const { data } = await StudioEntitiesService.adoptCandidatePhotos({
           entityId: target.id, requestBody: {
-            project_id: basis.project_id, request_id: requestId,
+            project_id: projectId, request_id: requestId,
             images: [{ task_id: result.task_id, ordinal: output.ordinal, file_id: output.file_id, view_angle: angle }],
           },
         })
@@ -56,10 +57,10 @@ export function PortraitDelivery({ result, output, refresh }: {
   }
   return <>
     <Space wrap>
-      {!result.cancel_requested && result.status !== 'cancelled' && !basis?.portrait_changes?.unavailable &&
+      {actorId && (!legacy || legacy.parameters.count === 1) && !result.cancel_requested && result.status !== 'cancelled' && !basis?.portrait_changes?.unavailable &&
         (!output.delivery_status || output.delivery_status === 'conflicted') &&
         <Button onClick={() => show('recover')}>{t('恢复原交付')}</Button>}
-      {!legacy && <Button onClick={() => show('adopt')}>{t('另行采用')}</Button>}
+      <Button onClick={() => show('adopt')}>{t('另行采用')}</Button>
     </Space>
     <Modal open={!!mode} destroyOnHidden title={adopt ? t('另行采用') : t('恢复原交付')} zIndex={1500}
       onCancel={() => setMode(undefined)} closable={!busy} okButtonProps={{ disabled: adopt && invalid }}
@@ -67,9 +68,9 @@ export function PortraitDelivery({ result, output, refresh }: {
       confirmLoading={busy} okText={adopt ? t('确认补入档案') : t('确认补交')} onOk={submit}>
       <p>{adopt ? t('选择另一位演员。原交付记录不变，不会重新生成。') : t('仅补交已归档的原图，不会重新生成。')}</p>
       <p className="break-all">{t('输出')} #{output.ordinal + 1} · {output.file_id} · {t(portraitViewNames[angle])}</p>
-      <p className="break-all">{t('原目标')} · {basis?.actor?.name} · {actorId}</p>
+      <p className="break-all">{t('原目标')} · {legacy ? legacy.entity_id : <>{basis?.actor?.name} · {actorId}</>}</p>
       {adopt && <>
-        <CandidateActorPicker projectId={basis.project_id ?? undefined} disabled={busy} value={target}
+        <CandidateActorPicker projectId={projectId ?? undefined} disabled={busy} value={target}
           onChange={value => { setTarget(value); setRequestId(crypto.randomUUID()); setError('') }} />
         {target && invalid && <Alert message={t('请选择未使用这张图片的其他演员。')} type="warning" />}
       </>}
