@@ -390,7 +390,7 @@ function OwnedCanvasWorkspace({
         rootClassName="generation-run-preview-modal" destroyOnHidden footer={runtime.preview && <RunPreviewActions preview={runtime.preview} canvas={document || undefined}
           catalog={catalog.current} onLocate={locatePreviewIssue} submitting={runtime.submitting} pending={!!runtime.pending} disabledReason={!ownership.editable ? "此画布当前只读" : runtime.storageBlocked ? "浏览器存储不可用，请恢复后重试"
             : !runtime.pending && runtime.busyCards.has(runtime.preview.card_id) ? "该卡片仍在运行" : undefined}
-          onSubmit={() => void runtime.submit()} onBack={() => setPreviewOpen(false)} onCorrect={() => {
+          onSubmit={() => void runtime.submit(false, runtime.preview?.duplicate_charge_task_id ?? undefined)} onBack={() => setPreviewOpen(false)} onCorrect={() => {
             pendingInspect.current = { cardId: runtime.preview!.card_id, serial: Date.now() }
             setPreviewOpen(false)
           }} />}>
