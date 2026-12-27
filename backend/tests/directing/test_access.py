@@ -50,6 +50,9 @@ async def test_direct_read_and_preview_follow_chapter(tmp_path):
         assert (await client.get(DRAFTS + "?project_id=p1")).json()["data"] == []
         draft = division(chapter)
         assert (await client.post(BASE + "/division/preview", json=draft)).status_code == 403
+        assert (await client.post(BASE + "/division/tasks", json={
+            "request_id": "analysis", "source_version": chapter["source_version"],
+        })).status_code == 403
         assert (await client.post(detail.split("?")[0] + "/analysis?project_id=p1", json={
             "revision": 0, "stage": "division", "scenes": [], "source_version": chapter["source_version"]
         })).status_code == 403
@@ -76,8 +79,13 @@ async def test_receipt_requires_original_user_and_replay_requires_operation(tmp_
         saved = await client.put(path, json=body)
         assert saved.status_code == 200, saved.text
         team.access = ProjectAccess.READ
+        version = saved.json()["data"]["chapter"]["current_version"]["id"]
+        assert (await client.get(path + "/versions/" + version)).status_code == 200
         assert (await client.get(path + "/receipts/once")).json() == saved.json()
         assert (await client.put(path, json=body)).status_code == 403
+        team.access = ProjectAccess.NONE
+        assert (await client.get(path + "/versions/" + version)).status_code == 403
+        assert (await client.get(path + "/history")).status_code == 403
         team.user = "other"
         team.access = ProjectAccess.OPERATE
         assert (await client.get(path + "/receipts/once")).json()["data"] is None
