@@ -25,8 +25,9 @@ function partition(shot: PlanShot, cut: number, last: Record<number, number>, se
   return result.length ? result : undefined
 }
 
-export function ShotSplit({ plan, shot, busy, save, close }: {
+export function ShotSplit({ projectId, plan, shot, busy, save, close }: {
   plan: PlanRead
+  projectId: string
   shot: PlanShot
   busy: boolean
   save: (value: ShotChange) => Promise<boolean>
@@ -83,7 +84,7 @@ export function ShotSplit({ plan, shot, busy, save, close }: {
         {t(labels[key])}<Input.TextArea aria-label={t(i ? '后镜' : '前镜') + t(labels[key])}
           value={row[key]} onChange={e => update(i, { [key]: e.target.value })} />
       </label>)}
-      <ShotStagingFields plan={plan} shot={row} change={staging => update(i, { staging })} />
+      <ShotStagingFields projectId={projectId} plan={plan} shot={row} change={staging => update(i, { staging })} />
     </fieldset>)}
     {!!original.length && <p>{t('核对原稿要求后保存本镜')} · {original.map(row => row.text).join(' / ')}</p>}
     <Space wrap>

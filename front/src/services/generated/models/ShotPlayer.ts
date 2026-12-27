@@ -2,11 +2,13 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { PlayerImage } from './PlayerImage';
 /**
  * 按参与者编号记录本镜调度，同一故事身份可同时出现多次。
  */
 export type ShotPlayer = {
     participant_id: string;
+    reference?: (PlayerImage | 'none' | 'review' | null);
     alias?: string;
     interval?: string;
     position?: string;
