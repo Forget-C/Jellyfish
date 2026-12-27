@@ -29,6 +29,7 @@ export function SegmentEditor({ rows, index, change, busy }: {
   const t = useUiText()
   const row = rows[index]
   const next = rows[index + 1]
+  const differentImages = JSON.stringify(row.image_inputs ?? []) !== JSON.stringify(next?.image_inputs ?? [])
   const notes = row.segment
   const position = row.position
   const replace = (n: number, ...parts: VideoPosition[]) =>
@@ -48,8 +49,8 @@ export function SegmentEditor({ rows, index, change, busy }: {
     <Space wrap>
       <Button disabled={busy} onClick={split}>{t('拆分本段')}</Button>
       {next && <>
-        <Button disabled={busy} onClick={() => replace(2, combine(row, next, rows.length === 2))}>{t('合并下一段')}</Button>
-        {t('合并沿用前段生成配置，请核对时长与次数')}
+        <Button disabled={busy || differentImages} onClick={() => replace(2, combine(row, next, rows.length === 2))}>{t('合并下一段')}</Button>
+        {t(differentImages ? '两段图片输入不同，合并前请先核对并统一' : '合并沿用前段生成配置，请核对时长与次数')}
       </>}
     </Space>
     {(rows.length > 1 || notes) && <>

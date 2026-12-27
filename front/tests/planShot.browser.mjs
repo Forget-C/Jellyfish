@@ -65,10 +65,18 @@ try {
       id: 'other-video', name: '第二模型', category: 'video', provider_id: 'story-video-provider',
       capability_profile: { video_modes: { text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } } } },
     })
-    if (uses || margin || mixed) await send(api + '/api/v1/llm/models/story-video-model', { ...(uses ? { name: 'viduq3-turbo' } : {}), capability_profile: {
-      video_modes: { ...(uses ? { reference_images: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
-        max_references: 2, duration_by_resolution: { '720p': [5] } } } : {}), text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5, 8] } } },
-    } }, 'PATCH')
+    if (uses || margin || mixed) {
+      const input = (ratio, max_references) => ({
+        supported: true, ratios: [ratio], reference_kinds: ['image'], max_references, duration_by_resolution: { '720p': [5] },
+      })
+      const video_modes = { text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5, 8] } } }
+      if (uses) Object.assign(video_modes, {
+        first_last_frames: input('auto', 2), reference_images: input('16:9', 7), subject_reference: input('16:9', 21),
+      })
+      await send(api + '/api/v1/llm/models/story-video-model', {
+        ...(uses ? { name: 'viduq3-turbo' } : {}), capability_profile: { video_modes },
+      }, 'PATCH')
+    }
     await send(settings, { default_text_model_id, default_video_model_id: 'story-video-model' }, 'PUT')
   }
   await page.goto(list)
@@ -122,7 +130,7 @@ try {
     if (uses) {
       await page.getByRole('button', { name: '指定本镜图片' }).last().click()
       await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click()
-      await page.getByLabel('图片用途').last().fill('只参考右手')
+      await page.getByLabel('图片用途').last().fill('正面体态参考')
     }
     if (spans) {
       await page.getByRole('button', { name: '新增动作片段' }).first().click({ timeout: 5000 })
@@ -154,7 +162,8 @@ try {
       assert.equal((await send(studio + '/files/' + image)).plan_locations[1].span_id, a.spans[0].id)
     }
     assert.deepEqual(result.shots[0].staging.players.map(p => p.participant_id), ['player0', 'player1'])
-    assert.ok(!result.shots[0].staging.players[1].reference)
+    if (uses) assert.equal(result.shots[0].staging.players[1].reference.file_id, image)
+    else assert.ok(!result.shots[0].staging.players[1].reference)
     assert.equal(result.shots[0].staging.players[0].reference.file_id, image)
     assert.equal(result.shots[0].staging.players[0].reference.input_order, 2)
     assert.equal((await send(studio + '/files/' + image)).plan_locations[0].participant_id, 'player0')
@@ -260,7 +269,7 @@ try {
       }
       await invalid([{ ...shared, role: 'subject' }, { ...shared, role: 'start_frame' }], /422.*互斥/)
       await invalid([{ ...shared, file_id: 'wrong' }], /422.*原件/)
-      await invalid([shared, shared, shared], /422.*超出/)
+      await invalid(Array(8).fill(shared), /422.*超出/)
       result = saved
     }
     if (videoPrompt) {
@@ -454,6 +463,48 @@ try {
       const text = await page.getByText(row.position.intent, { exact: false }).first().innerText()
       assert.ok(text.includes('汽笛前') && text.includes(row.source || row.file_id || '待补素材'), text)
     }
+  }
+  if (uses) {
+    await click('直配视频')
+    const role = page.getByLabel('输入用途')
+    await role.first().selectOption('subject', { timeout: 4000 })
+    await page.getByRole('button', { name: '添加图片输入' }).first().click()
+    await role.last().selectOption('start_frame')
+    await page.getByText(/主体与首尾帧互斥/).first().waitFor({ timeout: 3000 })
+    assert.ok(await page.getByRole('button', { name: '保存视频安排' }).isDisabled())
+    await page.getByRole('group', { name: /主拍法/ }).getByRole('button', { name: /取[ ]*消/ }).click()
+    assert.deepEqual(await send(detail), result)
+    await click('直配视频')
+    assert.equal(await role.first().inputValue(), 'reference')
+    await page.getByLabel('视频模式').selectOption('subject_reference')
+    await role.first().selectOption('subject')
+    const subject = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('保存视频安排')
+    const saved = (await (await subject).json()).data
+    assert.equal(saved.video_positions[0].image_inputs[0].role, 'subject')
+    assert.deepEqual(await send(detail), saved)
+    await click('直配视频')
+    await page.getByLabel('视频模式').selectOption('first_last_frames')
+    await role.first().selectOption('start_frame')
+    await page.getByRole('button', { name: '添加图片输入' }).first().click()
+    await role.last().selectOption('end_frame')
+    await page.getByLabel('图片处理').last().fill('裁切右手')
+    const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('保存视频安排')
+    const response = await receipt
+    assert.ok(response.ok(), await response.text())
+    result = (await response.json()).data
+    assert.deepEqual(result.video_positions[0].image_inputs.map(r => [r.file_id, r.role, r.treatment]),
+      [[image, 'start_frame', '原图'], [image, 'end_frame', '裁切右手']])
+    assert.deepEqual(await send(detail), result)
+  }
+  if (uses) {
+    await click('直配视频')
+    await click('拆分本段')
+    await page.getByLabel('图片处理').last().fill('保留全景')
+    assert.ok(await page.getByRole('button', { name: '合并下一段' }).isDisabled())
+    await page.getByRole('group', { name: /主拍法/ }).getByRole('button', { name: /取[ ]*消/ }).click()
+    assert.deepEqual(await send(detail), result)
   }
   if (design) {
     await click('核对共同设计')

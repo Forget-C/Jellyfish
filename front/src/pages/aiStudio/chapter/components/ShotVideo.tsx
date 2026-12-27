@@ -1,3 +1,4 @@
+import { VideoImages, imageIssue } from './VideoImages'
 import { VideoPrompt } from './VideoPrompt'
 import { ShotAlternatives } from './ShotAlternatives'
 import { SegmentEditor } from './SegmentEditor'
@@ -11,11 +12,14 @@ import { videoOutputChoices } from '../../generationCanvas/videoCardOptions'
 import { VIDEO_MODES } from '../../models/MediaCapabilityFields'
 import type { ShotChange } from './ShootingPlanName'
 
-function options(cap: CanvasModelCapability, mode: VideoPosition['mode']) {
+function options(cap: CanvasModelCapability, mode: VideoPosition['mode'], images = 0) {
   const rule = cap.video_modes?.[mode]
-  const references: VideoPosition['references'] = mode === 'text_to_video' ? [] :
+  let references: VideoPosition['references'] = mode === 'text_to_video' ? [] :
     mode === 'first_last_frames' ? ['image', 'image'] :
       mode === 'reference_videos' || mode === 'edit_video' ? ['video'] : ['image']
+  if (images) {
+    references = [...references.filter(k => k !== 'image'), ...Array<'image'>(images).fill('image')]
+  }
   return { mode, references, audio: null, ratio: (rule?.ratios ?? cap.ratios)?.[0] ?? '',
     resolution: Object.keys(rule?.duration_by_resolution ?? {})[0] ?? cap.video_default_outputs?.[mode]?.resolution ?? null }
 }
@@ -61,6 +65,7 @@ function SegmentDuration({ row }: { row: VideoPosition }) {
 
 // 回执按字段严格核对，提前补齐服务端片段默认值并去掉首尾空白。
 function forSave(row: VideoPosition): VideoPosition {
+  if (row.image_inputs) row = { ...row, image_inputs: row.image_inputs.map(i => ({ ...i, treatment: i.treatment.trim() })) }
   const s = row.segment
   if (!s) return row
   return { ...row, segment: {
@@ -69,7 +74,7 @@ function forSave(row: VideoPosition): VideoPosition {
   } }
 }
 
-/** 只保存预期输入种类与时长。模型条件仍由服务端在保存时重新核对。 */
+/** 保留预期输入种类、已指定图片与时长。模型条件仍由服务端在保存时重新核对。 */
 export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
   plan: PlanRead; shot: PlanShot; busy: boolean; active: boolean; blocked: boolean
   toggle: (open: boolean) => void; save: (change: ShotChange) => Promise<boolean>
@@ -172,7 +177,7 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
         return <div key={row.position.position_id}>
           {picker}
           <Space wrap>
-            <label>{t('视频模式')}<select value={row.mode} onChange={e => update(options(cap, e.target.value as VideoPosition['mode']))}>
+            <label>{t('视频模式')}<select value={row.mode} onChange={e => update(options(cap, e.target.value as VideoPosition['mode'], row.image_inputs?.length))}>
               {!rule?.supported && <option disabled value={row.mode}>{row.mode} · {t('请复核模式和参考输入')}</option>}
               {modes.map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}
             </select></label>
@@ -197,6 +202,11 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
               onChange={e => setRows(rows.map((part, n) => n === i ? { ...part, start_seconds: Number(e.target.value) }
                 : n === i - 1 ? { ...part, end_seconds: Number(e.target.value) } : part))} /></label>}
           </Space>
+          <VideoImages shot={shot} row={row} cap={cap} change={images => update({
+            image_inputs: images.length ? images : undefined,
+            references: images.length ? [...(row.references ?? []).filter(k => k !== 'image'), ...images.map(() => 'image' as const)]
+              : options(cap, row.mode).references,
+          })} />
           <p><SegmentDuration row={row} /></p>
           <SegmentEditor rows={rows} index={i} busy={busy} change={parts =>
             setRows(parts.map(part => part.segment ? part : { ...part, segment: {} }))} />
@@ -207,7 +217,10 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
         {!!rows.length && (matched.length === rows.length
           ? <Button disabled={busy} onClick={() => setRows(matched)}>{t('按使用范围匹配生成时长')}</Button>
           : <span>{t('当前时长无法匹配，请核对接点、分段或模型')}</span>)}
-        <Button disabled={busy || loading || !rows.length || rows.some(row => !details.get(row.model_id)?.option?.capability)} onClick={async () => {
+        <Button disabled={busy || loading || !rows.length || rows.some(row => {
+          const cap = details.get(row.model_id)?.option?.capability
+          return !cap || imageIssue(shot, row, cap)
+        })} onClick={async () => {
           const positions = rows.map(forSave)
           if (await save(sourceIds ? { plan_alternative: { source_ids: sourceIds, positions } } : { plan_video: positions })) toggle(false)
         }}>{t(sourceIds ? '保存备选拍法' : '保存视频安排')}</Button>
