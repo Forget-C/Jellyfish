@@ -633,9 +633,8 @@ class CanvasAssistant:
             command = CanvasAssistantMessage.model_validate(entry.command)
             try:
                 await CanvasAgentAccess(self.db.access, self.store.project_id, canvas_id, None, (), ()).verify()
-                if command.context and (
-                        command.context.revision != (await self.store.get(canvas_id)).revision
-                        or entry.command['_approval'] != session.approval_revision):
+                if (entry.command['_approval'] != session.approval_revision
+                        or (command.context and command.context.revision != (await self.store.get(canvas_id)).revision)):
                     await remove_message(self.db, session, request_id, 'queue.target_changed')
                     await self.db.commit()
                     continue
@@ -1159,9 +1158,12 @@ class CanvasAssistant:
                                    'execution_budget': {'used_seconds': used, 'active_since': started_at.isoformat()},
                                    'approval_protocol': APPROVAL_PROTOCOL_VERSION}
         if resuming:
-            if received:
+            if received or pending.get('specialist_responses'):
                 client.provider = RecoveringProvider(client.provider)
+            if received:
                 session.pending_request['received'] = received
+            if pending.get('specialist_responses'):
+                session.pending_request['specialist_responses'] = pending['specialist_responses']
             for key in ('tool_results', 'tool_bindings'):
                 if key in pending:
                     session.pending_request[key] = pending[key]
@@ -1263,6 +1265,9 @@ class CanvasAssistant:
                         )
                         saved_preview = (carried if continuation else CanvasPlanningPreview.model_validate(
                             pending['validated_preview']) if resuming and pending.get('validated_preview') else None)
+                        if saved_preview is None and execution.get('attempt_state'):
+                            # 关联重试只继承问题历史，不能直接提交原轮计划。
+                            model_adapter.planning.latest = CanvasPlanningPreview(attempt_state=execution['attempt_state'])
                         if saved_preview is not None:
                             model_adapter.planning.latest = saved_preview
                             if continuation or (question and answer) or (resuming and pending.get('continuation')):

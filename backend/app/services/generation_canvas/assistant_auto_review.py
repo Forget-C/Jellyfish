@@ -59,10 +59,10 @@ def canvas_approval_reviewer(sessions: async_sessionmaker[AsyncSession], model_i
             dispatch = guard.dispatch(model, provider)
 
         async def authorize(body):
-            await dispatch(body)
             async with sessions() as current:
-                if await validate(current, evidence) != revision:
+                if await validate(current, evidence, lock=True) != revision:
                     raise ValueError('审批依据已变化')
+                await dispatch(body)
                 return await reserve_approval(guard, current, body, caps, model_id, evidence)
 
         client = build_provider_agent_model(model=model, provider=provider, thinking=False, authorize=authorize,

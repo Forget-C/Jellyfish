@@ -162,6 +162,10 @@ class _CanvasAutomaticPolicy:
                 or turn.canvas_references or not turn.context or turn.context.get('check_issue') or not turn.proposal or
                 (turn.approval_requests or {}).get('edit') != request.id):
             return None
+        # 同操作的待答或中断轮持有最新余额，不能从旧提案另发自动复核。
+        pending = (session.pending_request or {}).get('execution_progress') or {}
+        if pending.get('operation_id') and pending['operation_id'] == (turn.execution_progress or {}).get('operation_id'):
+            return None
         history, _, _ = await reusable_history(store, [turn])
         if not history:
             return None
@@ -244,7 +248,7 @@ async def _automatic_decisions(db, sessions, project_id, turn, request, groups):
     policy = _CanvasAutomaticPolicy(guard, source_id)
     access = canvas_operator_access(canvas_id, source='automatic')
 
-    async def validate(current_db, evidence):
+    async def validate(current_db, evidence, *, lock=False):
         """每次实际外发前复查本组是否仍待决定，且没有新决定改变审看依据。"""
         approvals = ApprovalService(current_db)
         current = await approvals.read(access, request.id)
@@ -252,7 +256,7 @@ async def _automatic_decisions(db, sessions, project_id, turn, request, groups):
                 or current.group_states.get(evidence.group_id) != 'pending'
                 or await approvals.list_decisions(access, request.id) != evidence.previous_decisions):
             raise HTTPException(409, '审批状态已变化')
-        basis = await policy.load_basis(current_db, current, evidence.group_id, lock=False)
+        basis = await policy.load_basis(current_db, current, evidence.group_id, lock=lock)
         if not basis or basis.evidence != evidence.evidence:
             raise HTTPException(409, '审批依据已变化')
         return basis.authority_revision

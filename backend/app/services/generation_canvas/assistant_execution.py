@@ -17,6 +17,7 @@ from langchain_core.messages.utils import get_buffer_string
 from langgraph.config import get_config
 from langgraph.constants import TAG_NOSTREAM
 from pydantic import TypeAdapter
+from sqlalchemy import select
 
 from app.agent_execution import (
     BasisCheck, BudgetApproval, BudgetLayer, CallDecision, CallLedger, CallRecord, CallRef, Correction, Eligibility,
@@ -206,7 +207,8 @@ def accept_turn(access, session, request, model_id, caps, deadline, previous, *,
                 if remaining <= 0:
                     raise HTTPException(409, 'Canvas assistant retry time exhausted')
                 total = replace(total, settled=total.settled | {'seconds': ceil(used)})
-                state.update(operation_id=retry['operation_id'], prior_seconds=used)
+                state.update(operation_id=retry['operation_id'], prior_seconds=used,
+                             attempt_state=retry.get('attempt_state', {}))
                 state['limits']['seconds'] = min(deadline, remaining)
                 state['layers'] = _LAYERS.dump_python({'operation': total, 'task': BudgetLayer(state['limits'])}, mode='json')
         if predecessor:
@@ -216,7 +218,8 @@ def accept_turn(access, session, request, model_id, caps, deadline, previous, *,
                     or 'operation' not in source.get('layers', {})):
                 raise HTTPException(409, 'Canvas assistant predecessor unavailable')
             elapsed, seconds, layers = _continue_time(principal, source, predecessor, access.token, deadline)
-            state.update(operation_id=source['operation_id'], prior_seconds=elapsed)
+            state.update(operation_id=source['operation_id'], prior_seconds=elapsed,
+                         attempt_state=source.get('attempt_state', {}))
             state['limits']['seconds'] = seconds
             state['layers'] = {**layers, 'task': {'limits': state['limits']}}
     else:
@@ -367,6 +370,17 @@ def _input_estimate(body):
     return estimate
 
 
+def _save_approval(turn, latest, progress):
+    """审批调用仍归原轮。后继只承接操作层与未决标识，避免重复登记同一调用。"""
+    turn.execution_progress = progress
+    if latest is not turn:
+        current = latest.execution_progress
+        latest.execution_progress = {
+            **current, 'layers': {**current['layers'], 'operation': progress['layers']['operation']},
+            'pending_tasks': [turn.request_id] if has_pending_dispatch(progress) else [],
+        }
+
+
 async def reserve_approval(access, db, body, caps, model_id, evidence):
     """独立审批沿用已归档轮次的操作累计，按审批版本和组记录，不重开主图。"""
     key = (access.canvas_id, evidence.version)
@@ -378,18 +392,30 @@ async def reserve_approval(access, db, body, caps, model_id, evidence):
             or state.get('project_id') != access.project_id or has_pending_dispatch(state)
             or (turn.approval_requests or {}).get('edit') != evidence.request_id):
         raise HTTPException(409, 'Canvas approval execution unavailable')
+    # 会话锁阻止新轮受理。旧提案以同操作最新终态的累计申请，不重开旧余额。
+    latest = await db.scalar(select(CanvasAssistantTurn).where(
+        CanvasAssistantTurn.canvas_id == access.canvas_id,
+        CanvasAssistantTurn.execution_progress['operation_id'].as_string() == state['operation_id'],
+    ).order_by(CanvasAssistantTurn.sequence.desc()).limit(1).with_for_update().execution_options(populate_existing=True))
+    if not latest or has_pending_dispatch(latest.execution_progress):
+        raise HTTPException(409, 'Canvas approval operation unavailable')
+    latest_key = (access.canvas_id, latest.request_id)
+    state = {**state, 'layers': {**state['layers'], 'operation': latest.execution_progress['layers']['operation']}}
     owner = uuid4().hex
     decision = _admit(principal, state, owner, False)
     updated, ref = reserve_request(state, decision, body, caps, owner, owner,
                                    input_estimate=_input_estimate(body), reserve=_reservation(state))
     updated['requests'][ref.call_id].update(model_id=model_id, approval=evidence.request_id, group=evidence.group_id)
-    turn.execution_progress = updated
+    _save_approval(turn, latest, updated)
     await db.commit()
 
     async def settle(response):
         async with access.access.session() as writer, writer.begin():
+            await writer.get(CanvasAssistantSession, access.canvas_id, with_for_update=True)
             current = await writer.get(CanvasAssistantTurn, key, with_for_update=True)
-            current.execution_progress, reason = settle_request(current.execution_progress, ref, response, True)
+            carrier = await writer.get(CanvasAssistantTurn, latest_key, with_for_update=True)
+            progress, reason = settle_request(current.execution_progress, ref, response, True)
+            _save_approval(current, carrier, progress)
         if reason != 'stop':
             raise DispatchStopped('独立审批未获得完整结论')
 
@@ -433,9 +459,8 @@ def _graph_step():
     return metadata.get('langgraph_checkpoint_ns')
 
 
-async def reserve_reply(access, db, body, caps, model_id, model_basis):
+async def reserve_reply(access, db, session, body, caps, model_id, model_basis):
     """传输层仅在实际发送前调用。预占提交后才返回原调用专属结算函数。"""
-    session = await db.get(CanvasAssistantSession, access.canvas_id, with_for_update=True, populate_existing=True)
     pending = session.pending_request if session else None
     state = (pending or {}).get('execution_progress')
     if (not state or session.pending_token != access.token or not session.pending_until
@@ -443,13 +468,15 @@ async def reserve_reply(access, db, body, caps, model_id, model_basis):
         raise HTTPException(409, 'Canvas assistant execution unavailable')
     decision = _admit(access.access.principal, state, access.token, caps.tool_results)
     specialist = specialist_id.get()
-    step = _graph_step() if not specialist and not _summarizing.get() else None
-    received = pending.get('received')
+    # 专项子图重建时节点命名空间会变化。按本轮任务号定位，再校验完整报文与模型。
+    step = specialist or (None if _summarizing.get() else _graph_step())
+    received = pending.get('specialist_responses', {}).get(specialist) if specialist else pending.get('received')
     if step and received and received['step'] == step:
         key = received['call']
         request = state['requests'][key]
         payload = json.dumps(body, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
-        if (state['calls'][key]['status'] != 'success' or request['basis'] != state['basis']
+        if (state['calls'][key]['status'] != 'success' or request.get('specialist') != specialist
+                or request['basis'] != state['basis']
                 or request['operation'] != state['operation_id'] or received['model'] != model_basis
                 or request['digest'] != sha256(payload).hexdigest()):
             raise DispatchStopped('Canvas assistant response basis changed')
@@ -483,10 +510,15 @@ async def reserve_reply(access, db, body, caps, model_id, model_basis):
                 updated, reason = settle_request(progress, ref, response, current.pending_token == ref.owner)
                 if (step and current.pending_token == ref.owner and reason in ('stop', 'tool_calls')
                         and not isinstance(response, str)):
-                    latest = {**latest, 'received': {
+                    receipt = {
                         'step': step, 'call': ref.call_id, 'model': model_basis,
                         'result': _RESULT.dump_python(response, mode='json'),
-                    }}
+                    }
+                    if specialist:
+                        responses = {**latest.get('specialist_responses', {}), specialist: receipt}
+                        latest = {**latest, 'specialist_responses': responses}
+                    else:
+                        latest = {**latest, 'received': receipt}
                 current.pending_request = {**latest, 'execution_progress': updated}
             else:
                 turn = await writer.get(CanvasAssistantTurn, (access.canvas_id, turn_id), with_for_update=True)
@@ -564,8 +596,7 @@ def compaction_dispatch(access, session, material, caps):
         return (current and current.conversation_generation == generation and current.sequence == watermark
                 and current.compaction == previous and not current.pending_request)
 
-    async def reserve(db, body, model_id):
-        current = await db.get(CanvasAssistantSession, access.canvas_id, with_for_update=True, populate_existing=True)
+    async def reserve(db, current, body, model_id):
         if not unchanged(current):
             raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
         origin = await db.get(CanvasAssistantTurn, key, with_for_update=True)

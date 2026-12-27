@@ -9,12 +9,6 @@ from app.services.generation_canvas.store import CanvasStore
 from app.services.llm.execution_ledger import reserve_model
 
 
-def freeze_text_task(task, *, root_id=None):
-    """单次检查或正文任务没有授权工具、修复或重试。把范围与输入摘要绑定到本次受理。"""
-    task.input_snapshot.update(operation_root=root_id or task.id, execution_policy=dict(requests=1, tools=0, corrections=0))
-    task.execution_progress = dict(format_version=1, basis=CanvasStore.command_digest(task.input_snapshot))
-
-
 def reserve_text(task, root, principal, body):
     """在共享派发锁内核对受理依据，按实际请求和当前领取人预占。"""
     state = task.execution_progress

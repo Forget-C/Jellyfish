@@ -298,7 +298,7 @@ async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id
         entry.task_id, = admission.task_ids
 
 
-async def _bind_text_variant(db, entry, object_id, task_id):
+async def _text_variant(db, entry, object_id):
     """仅以助手保存的逐版审批号识别同一指令。在受理事务内固定首任务，不更改任务间的独立交付。"""
     source, _, ordinal = object_id.rpartition(':')
     if not source:
@@ -309,17 +309,10 @@ async def _bind_text_variant(db, entry, object_id, task_id):
     versions = (generation.input_approval or {}).get('versioned', {})
     if versions.get(ordinal, {}).get('request_id') != entry.request_id:
         return
-    task = await db.get(Task, task_id)
-    if task.kind != 'text_chat':
-        return
     first = await db.get(CanvasGenerationApproval, versions['1']['request_id'])
     if not first or (ordinal != '1' and not first.task_id):
         raise HTTPException(409, '首版任务受理依据缺失')
-    from app.services.generation_canvas.text_execution import freeze_text_task
-    task.input_snapshot = {**task.input_snapshot, 'canvas_variants': {
-        'canvas': entry.canvas_id, 'card': entry.card_id, 'first': first.request_id,
-    }}
-    freeze_text_task(task, root_id=task_id if ordinal == '1' else first.task_id)
+    return {'first': first.request_id, 'root_id': None if ordinal == '1' else first.task_id}
 
 
 async def _admit(db: AsyncSession, entry: CanvasGenerationApproval, generation_id: str,
@@ -332,8 +325,7 @@ async def _admit(db: AsyncSession, entry: CanvasGenerationApproval, generation_i
                                  {'card_id': entry.card_id}, status=409, blocks=['run'])
             result = await canvas_runs(db, entry.project_id).submit(entry.canvas_id, CanvasRunSubmit(
                 request_id=generation_id, preview_token=token.token,
-            ), operation_source=OperationSource.assistant)
-            await _bind_text_variant(db, entry, object_id, result.task_ids[0])
+            ), operation_source=OperationSource.assistant, text_variant=await _text_variant(db, entry, object_id))
             await db.delete(token)
             return result
     except HTTPException as error:

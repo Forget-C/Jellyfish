@@ -205,7 +205,7 @@ async def test_invalidated_source_excluded_from_reused_history(canvas_client, lo
     assert '旧证据' not in str(receipts[1]['request'])
 
 
-@pytest.mark.parametrize('loss', ['before', 'reply', 'retry', 'retry_allowed', 'none'])
+@pytest.mark.parametrize('loss', ['before', 'reply', 'retry', 'retry_allowed', 'none', 'linked', 'waiting'])
 async def test_automatic_review_requires_live_authority(canvas_client, local_agent, loss):
     """公开预演与独立审看之间、审看回包与签发之间均须保有原成员资格。"""
     from tests.chat_events import canvas_chat_action_url
@@ -225,6 +225,8 @@ async def test_automatic_review_requires_live_authority(canvas_client, local_age
     args = {'groups': [{'title': '字段', 'changes': [{'kind': 'edit_field', 'change': change}]}]}
 
     def approve(_request):
+        if loss == 'linked':
+            return '{"decision":"manual","reason":"保留原提案"}'
         identity.valid = loss != 'reply'
         return '{"decision":"approve","reason":"符合原要求"}'
 
@@ -243,12 +245,37 @@ async def test_automatic_review_requires_live_authority(canvas_client, local_age
             return 'unavailable'
 
         cases[-1:] = [(unavailable, 503), ('stop retrying', 400)]
+    if loss in ('linked', 'waiting'):
+        question = {'question': '继续调整吗？', 'options': ['继续', '停止']}
+        ask = [{'id': 'ask', 'type': 'function', 'function': {
+            'name': 'ask_canvas_question', 'arguments': json.dumps(question),
+        }}]
+        cases.insert(-1, (ask, 'tool_calls') if loss == 'waiting' else ('保留原案', 'stop'))
+        linked = dict(body, request_id='second', retry=dict(mode='linked', source_request_id=body['request_id']))
+        successor = await observe_canvas_turn(canvas_client, path, json=linked)
+        if loss == 'waiting':
+            assert successor.event['type'] == 'question.asked'
+        else:
+            assert successor.detail['operation']['settled_requests'] == 4
     identity.valid = loss != 'before'
     response = await canvas_client.post(canvas_chat_action_url(path, '/proposals/specialist'), json={
         'action': 'approve', 'approval_mode': 'automatic', 'decision_id': 'auto', 'expected_revision': revision,
     })
     identity.valid = True
-    assert len(receipts) == {'before': 3, 'retry_allowed': 5}.get(loss, 4)
+    if loss == 'waiting':
+        assert len(receipts) == 4
+        assert (await canvas_client.get(path)).json()['data']['revision'] == revision
+        return
+    if loss == 'linked':
+        assert response.json()['data']['automatic_review']['status'] == 'manual_required'
+        assert len(receipts) == 5
+        cases.append(('结束', 'stop'))
+        command = dict(body, request_id='third', retry=dict(mode='linked', source_request_id='second'))
+        third = await observe_canvas_turn(canvas_client, path, json=command)
+        assert len(receipts) == 6
+        assert third.detail['operation']['settled_requests'] == 6
+        return
+    assert len(receipts) == (3 if loss == 'before' else 4)
     if loss.startswith('retry'):
         assert 'input' in receipts[-1]['request']
     if loss != 'before':
@@ -256,6 +283,8 @@ async def test_automatic_review_requires_live_authority(canvas_client, local_age
         assert '独立的画布审批复核员' in str(receipts[-1]['request'])
     assert 'only-loopback' not in str(receipts)
     assert response.status_code == (200 if loss in ('none', 'retry_allowed') else 403), response.text
+    if loss == 'retry_allowed':
+        assert response.json()['data']['automatic_review']['status'] == 'unavailable'
     after = (await canvas_client.get(path)).json()['data']
     assert after['revision'] == revision + (loss == 'none')
 

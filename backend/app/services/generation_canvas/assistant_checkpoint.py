@@ -256,7 +256,7 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
                 return results[call_id]
             session.pending_request = {**pending, 'tool_results': {**results, call_id: content}}
             if preview is not None:
-                session.pending_request['validated_preview'] = preview.model_dump(mode='json')
+                self._save_preview(session, preview)
             if observed_cards:
                 await append_custom_event(db, session, pending['command']['request_id'], CARDS_READ, {'cards': observed_cards})
             await self._commit(db)
@@ -305,8 +305,16 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
             if session is None or session.pending_token != self._token:
                 raise HTTPException(409, 'Canvas assistant reply lease expired')
-            session.pending_request = {**session.pending_request, 'validated_preview': preview.model_dump(mode='json')}
+            self._save_preview(session, preview)
             await self._commit(db)
+
+    @staticmethod
+    def _save_preview(session, preview):
+        # 工具与正文预演共用问题历史，终态归档时只需保留进展中的次数与诊断。
+        pending = session.pending_request
+        value = preview.model_dump(mode='json')
+        progress = {**pending['execution_progress'], 'attempt_state': value['attempt_state']}
+        session.pending_request = {**pending, 'validated_preview': value, 'execution_progress': progress}
 
     async def save_delegation(self, identity, receipt):
         """Commit one completed specialist result while this turn still owns its lease."""
@@ -316,7 +324,10 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
                 await db.rollback()
                 raise HTTPException(409, 'Canvas assistant reply lease expired')
             pending = session.pending_request
-            session.pending_request = {**pending, 'delegations': {**pending.get('delegations', {}), identity: receipt}}
+            responses = dict(pending.get('specialist_responses', {}))
+            responses.pop(identity, None)
+            session.pending_request = {**pending, 'specialist_responses': responses,
+                                       'delegations': {**pending.get('delegations', {}), identity: receipt}}
             await self._commit(db)
 
     async def aput(self, config, checkpoint, metadata, new_versions):

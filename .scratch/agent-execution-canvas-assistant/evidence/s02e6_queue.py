@@ -3,11 +3,14 @@ import json
 from threading import Event
 from time import monotonic, sleep
 
+import pytest
+
 from tests.agent_validation.lab_stream import _weather
 from tests.simplification_baseline import workload
 
 
-def test_canvas_queue():
+@pytest.mark.parametrize('change_approval', [False, True])
+def test_canvas_queue(change_approval):
     entered, release = Event(), Event()
 
     def held(requests, case):
@@ -56,12 +59,22 @@ def test_canvas_queue():
             assert client.post(url + '/queue', json=dict(first, request_id='retry')).status_code == 409
             assert client.delete(url + '/queue/cancel').raise_for_status().json()['data']['state'] == 'removed'
             assert client.post(url + '/queue', json=cancel).raise_for_status().json()['data']['state'] == 'removed'
+            if change_approval:
+                client.patch(base + '/generation-canvases/' + canvas['id'] + '/assistant/approval',
+                             json={'approval_mode': 'automatic'}).raise_for_status()
             save(canvas['document'], revision, 'remove')
         finally:
             release.set()
         deadline = monotonic() + 10
-        while len((state := history())['turns']) < 2 and monotonic() < deadline:
+        while (state := history())['queue'] and monotonic() < deadline:
             sleep(.05)
+        if change_approval:
+            events = [json.loads(line[5:]) for line in client.get(url + '/events?follow=false').text.splitlines()
+                      if line.startswith('data:')]
+            assert [item['request_id'] for item in state['turns']] == ['first']
+            assert sum(event['type'] == 'queue.target_changed' for event in events) == 2
+            assert len(requests) == 1 and not state['queue']
+            return
         assert [item['request_id'] for item in state['turns']] == ['first', 'other'] and not state['queue']
         assert stale['text'] not in str(requests)
         assert len(requests) == 2 and other['text'] in str(requests[1]) and cancel['text'] not in str(requests)

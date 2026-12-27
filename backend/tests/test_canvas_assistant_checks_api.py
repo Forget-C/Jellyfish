@@ -278,6 +278,12 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter, tmp
             model.name = 'changed-after-confirmation-preview'
     if mode in ('lost_write', 'unknown_write'):
         import sqlite3
+
+        def drop_trigger():
+            # 后台写事务也在当前事件循环中推进，等待 SQLite 锁时让出执行权。
+            with sqlite3.connect(tmp_path / 'runs.db') as database:
+                database.execute('DROP TRIGGER expire_check_owner')
+
         with sqlite3.connect(tmp_path / 'runs.db') as database:
             boundary = ("canvas_assistant_events WHEN NEW.kind='tool.started'" if mode == 'unknown_write'
                         else 'generation_canvas_check_reports')
@@ -289,8 +295,7 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter, tmp
     assert response.status_code == 202, response.text
     if mode == 'unknown_write':
         await wait_for_chat_event(client, session, 'once', 'tool.started', after=response.json()['data']['cursor'])
-        with sqlite3.connect(tmp_path / 'runs.db') as database:
-            database.execute('DROP TRIGGER expire_check_owner')
+        await asyncio.to_thread(drop_trigger)
         replay = await client.post(session + '/turns', json=command)
         assert replay.status_code == 202 and replay.json() == paused.receipt.json()
         interrupted = await wait_for_chat_event(client, session, 'once', 'turn.interrupted', 'turn.completed')
@@ -304,8 +309,7 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter, tmp
             while not (reports := (await client.get(url + '/checks/check/reports')).json()['data']):
                 await asyncio.sleep(.02)
         [original_report] = reports
-        with sqlite3.connect(tmp_path / 'runs.db') as database:
-            database.execute('DROP TRIGGER expire_check_owner')
+        await asyncio.to_thread(drop_trigger)
         replay = await client.post(session + '/turns', json=command)
         assert replay.status_code == 202 and replay.json() == paused.receipt.json()
         assert (await client.get(url + '/checks/check/reports')).json()['data'] == [original_report]

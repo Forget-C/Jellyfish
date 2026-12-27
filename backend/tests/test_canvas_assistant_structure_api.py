@@ -1368,7 +1368,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize('scenario,used,pause', [
-    ('cycle', 3, False), ('repeat', 2, False), ('repeat', 2, True), ('malformed', 3, False),
+    ('linked', 3, False), ('cycle', 3, False), ('repeat', 2, False), ('repeat', 2, True), ('malformed', 3, False),
     ('cycle', 3, True), ('regression', 3, True), ('repeat', 2, 'successor'),
 ])
 async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
@@ -1401,7 +1401,7 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
                     'preview_scope': responses['attempt-1']['preview_attempts'][0]['scope']})
         elif pause is True and index == 1 and 'preview-choice' not in receipts:
             call = ('preview-choice', 'ask_canvas_question', {'question': '要继续尝试预演吗？', 'options': ['继续']})
-        elif index <= used:
+        elif index < used or (index == used and (scenario != 'linked' or retrying)):
             bad = {'title': f'问题重试 {index}', 'changes': [{'kind': 'edit_field', 'change': {
                 'card_id': 'missing', 'target': {'kind': 'card_text'},
                 'text': '尝试' if repeated else f'尝试 {index % 2}',
@@ -1429,11 +1429,13 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
             'finish_reason': 'tool_calls' if call else 'stop'}]})
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
-    outcome = await observe_canvas_turn(canvas_client, url, json={
+    retrying = False
+    command = {
         'request_id': 'preview-budget', 'text': '把这套镜头设计写入画布', 'context': {
             'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas',
         },
-    })
+    }
+    outcome = await observe_canvas_turn(canvas_client, url, json=command)
     assert outcome.receipt.status_code == 202, outcome.receipt.text
     exchange = outcome.detail
     if pause:
@@ -1467,6 +1469,11 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
         assert '无效候选间往返' in last
     assert f'自动修正 {used - 1} 次' in last
     assert exchange['proposal_issues'][0]['message'] == last
+    if scenario == 'linked':
+        retrying = True
+        linked = dict(command, request_id='linked', retry={'mode': 'linked', 'source_request_id': command['request_id']})
+        successor = await observe_canvas_turn(canvas_client, url, json=linked)
+        assert successor.detail['operation']['id'] == exchange['operation']['id']
     stopped = responses[f'attempt-{used}']['preview_attempts'][0]
     assert stopped['scope'] == first_attempt['scope']
     assert {key: value for key, value in stopped.items() if key != 'scope'} == {'group': 1, 'limit': 3, 'used': used, 'remaining': 0,

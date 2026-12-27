@@ -47,8 +47,12 @@ class CanvasAgentAccess:
         async def authorize(body):
             if body.get('model') != basis.model_name or without_model_credentials(body) != body:
                 raise HTTPException(403, 'Unexpected assistant model input')
-            await self.verify()
-            async with self.access.session() as db:
+            async with self.progress_lock, self.access.session() as db:
+                # 取得进展锁和会话行锁后才核权并读取模型。独立审批已由审批事务锁定。
+                session = None
+                if caps or compact:
+                    session = await db.get(CanvasAssistantSession, self.canvas_id, with_for_update=True)
+                await self.verify()
                 try:
                     item = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=basis.model_id)
                     owner = await get_provider_by_model_or_id(db, item)
@@ -60,10 +64,9 @@ class CanvasAgentAccess:
                 if budget:
                     budget.check()
                 if compact:
-                    return await compact(db, body, basis.model_id)
+                    return await compact(db, session, body, basis.model_id)
                 if caps:
-                    async with self.progress_lock:
-                        return await reserve_reply(self, db, body, caps, basis.model_id, model_basis)
+                    return await reserve_reply(self, db, session, body, caps, basis.model_id, model_basis)
             return None
 
         return authorize

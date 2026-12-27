@@ -24,6 +24,56 @@ from tests.simplification_baseline import workload
 BASE = '/api/v1/studio'
 
 
+def revoke_waiter(client, db, cases, receipts, root):
+    """在独立连接上交接会话行锁，越过检查点写入，等待预占的锁定读。"""
+    canvas = client.post(BASE + '/generation-canvases', json={'name': 's02e6-wait'}).raise_for_status().json()['data']
+    url = BASE + '/chat/sessions/canvas/' + canvas['id']
+    flag = root / 'alice.revoked'
+    cases.append(('失权后不得发送', 'stop'))
+    with db.cursor() as cursor:
+        cursor.execute("""CREATE TRIGGER queue_waiter BEFORE UPDATE ON canvas_assistant_sessions
+            FOR EACH ROW BEGIN
+            IF OLD.pending_checkpoint IS NULL AND NEW.pending_checkpoint IS NOT NULL THEN
+                DO SLEEP(0.4);
+            END IF;
+            END""")
+        response = client.post(url + '/turns', json=dict(request_id='wait', text='简单描述天气'))
+        assert response.status_code == 202
+
+        def locked():
+            db.rollback()
+            cursor.execute('SELECT pending_checkpoint IS NOT NULL FROM canvas_assistant_sessions WHERE canvas_id=%s FOR UPDATE',
+                           canvas['id'])
+            return cursor.fetchone()[0]
+        try:
+            _wait(locked)
+            for _ in range(10):
+                _wait(lambda: cursor.execute("""SELECT processlist_info FROM performance_schema.threads
+                    WHERE thread_id IN (SELECT requesting_thread_id FROM performance_schema.data_lock_waits)
+                    AND processlist_info LIKE '%canvas_assistant_sessions%'"""))
+                queries = [q[0][:25] for q in cursor.fetchall()]
+                print('阻塞语句', queries, flush=True)
+                if any(q.startswith('SELECT') for q in queries):
+                    flag.touch()
+                    break
+                assert locked()
+            assert flag.exists()
+        finally:
+            db.rollback()
+        cursor.execute('DROP TRIGGER queue_waiter')
+
+        def ended():
+            db.rollback()
+            return cursor.execute("SELECT 1 FROM canvas_assistant_sessions WHERE canvas_id=%s AND pending_token IS NULL",
+                                  canvas['id'])
+        _wait(ended)
+        flag.unlink()
+        db.rollback()
+        print('撤权时已有锁等待，实收', len(receipts), flush=True)
+        assert not receipts
+        cases.clear()
+
+
 def turn(client, other, cases, receipts, root, mode):
     canvas = client.post(BASE + '/generation-canvases', json={'name': 's02e6-76'}).raise_for_status().json()['data']
     url = BASE + '/chat/sessions/canvas/' + canvas['id']
@@ -195,6 +245,7 @@ def test_canvas_authority():
                 member = Path(root) / 'member'
                 member.write_text('alice')
                 with httpx.Client(base_url=client.base_url, trust_env=False) as other:
+                    revoke_waiter(client, db, cases, receipts, Path(root))
                     cursor.execute("UPDATE models SET capability_profile=JSON_SET(capability_profile, '$.native_streaming.declaration', 'supported')")
                     db.commit()
                     turn(client, other, cases, receipts, Path(root), 'stop_stream')

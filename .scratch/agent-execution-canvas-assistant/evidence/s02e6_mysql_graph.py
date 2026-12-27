@@ -51,7 +51,7 @@ def test_graph_restart():
                 'tool_calling': {'declaration': 'supported'},
             }),))
             used = 1
-            for name, count in [('read_canvas', 1), ('delegate_canvas_tasks', 3), ('preview_canvas_changes', 4)]:
+            for name, count in [('read_canvas', 1), ('specialist_received', 3), ('delegate_canvas_tasks', 3), ('preview_canvas_changes', 4)]:
                 with restart() as client:
                     if count == 1:
                         canvas = client.post(BASE + '/generation-canvases', json={'name': 's02e6-66'}).raise_for_status().json()['data']
@@ -63,13 +63,22 @@ def test_graph_restart():
                         revision = client.put(path, json=save).raise_for_status().json()['data']['revision']
                         context = dict(revision=revision, draft=draft, scope='selection', card_ids=['target'])
                         body = dict(request_id='graph', text='设计分镜并把这张卡的推近放慢', context=context)
-                    cursor.execute("""CREATE TRIGGER expire_owner AFTER INSERT ON canvas_assistant_events
-                        FOR EACH ROW BEGIN
-                        IF NEW.kind='tool.completed' AND JSON_UNQUOTE(JSON_EXTRACT(NEW.payload,'$.id'))=%s THEN
-                            UPDATE canvas_assistant_sessions SET pending_token='lost', pending_until=UTC_TIMESTAMP()
-                            WHERE canvas_id=NEW.canvas_id;
-                        END IF;
-                        END""", (name,))
+                    if name == 'specialist_received':
+                        cursor.execute("""CREATE TRIGGER expire_owner BEFORE UPDATE ON canvas_assistant_sessions
+                            FOR EACH ROW BEGIN
+                            IF JSON_LENGTH(JSON_SEARCH(NEW.pending_request, 'all', 'success', NULL,
+                               '$.execution_progress.calls.*.status')) = 3 THEN
+                                SET NEW.pending_token='lost', NEW.pending_until=UTC_TIMESTAMP();
+                            END IF;
+                            END""")
+                    else:
+                        cursor.execute("""CREATE TRIGGER expire_owner AFTER INSERT ON canvas_assistant_events
+                            FOR EACH ROW BEGIN
+                            IF NEW.kind='tool.completed' AND JSON_UNQUOTE(JSON_EXTRACT(NEW.payload,'$.id'))=%s THEN
+                                UPDATE canvas_assistant_sessions SET pending_token='lost', pending_until=UTC_TIMESTAMP()
+                                WHERE canvas_id=NEW.canvas_id;
+                            END IF;
+                            END""", (name,))
                     response = client.post(url + '/turns', json=body)
                     assert response.status_code == 202, response.text
                     if count == 1:
@@ -93,7 +102,7 @@ def test_graph_restart():
                     assert progress['revision'] == revision and progress['target_card_ids'] == ['target']
                     assert progress['request_id'] == 'graph' and not progress['streaming']
                     assert [r['card_id'] for r in progress['read_cards']] == ['target']
-                    if count >= 3:
+                    if count >= 3 and name != 'specialist_received':
                         task_record, = progress['subtasks']
                         assert task_record['id'] == 'a' and task_record['result'] == '由远及近'
                     assert len(receipts) == count

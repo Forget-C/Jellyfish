@@ -151,7 +151,7 @@ export function AssistantWriteConflicts({ document, cardTitles, placement, stora
           {currentGroups.map(conflict => <div key={conflict.identity}>
             {conflict.fields.map((field, index) => {
               const latest = currentText(document, field)
-              const hasValues = field.original != null || field.suggested != null
+              const hasValues = (field.original ?? field.suggested ?? null) !== null
               return <div className="canvas-assistant-field-diff" key={index}>
                 <strong>{uiText(cardName(field.card_id))} · {latest === undefined
                   ? uiText(conflict.group.title) : fieldLabel(field.target, uiText)}</strong>

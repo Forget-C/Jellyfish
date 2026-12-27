@@ -1,6 +1,7 @@
 """Generation authorization at the canvas HTTP and Worker boundaries."""
 
 import asyncio
+from hashlib import sha256
 import json
 
 import httpx
@@ -307,6 +308,8 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
         assert first.execution_progress['layers']['operation']['settled']['requests'] == 3
         for task in (first, second, third):
             assert task.input_snapshot['operation_root'] == first.id
+            snapshot = json.dumps(task.input_snapshot, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+            assert task.execution_progress['basis'] == sha256(snapshot.encode()).hexdigest()
             assert task.execution_progress['layers']['task']['settled']['requests'] == 1
             assert ('operation' in task.execution_progress['layers']) == (task is first)
 
