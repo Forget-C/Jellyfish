@@ -4,12 +4,15 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { defaultPrompt } from './appearancePrompt.mjs'
 
-const { api, studio, origin, device, cleanup } = await storyRuntime({
+const { api, studio, origin, browser, cleanup } = await storyRuntime({
   prefix: 's05a3_t09-', port: 28309, apiPort: 29309,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
-  const page = await device({ viewport: { width: 1366, height: 768 }, hasTouch: true })
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, hasTouch: true })
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const page = await context.newPage()
+  page.setDefaultTimeout(15000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', { id: crypto.randomUUID(), name: '潮汐', style: '真人都市' })
@@ -48,6 +51,11 @@ try {
   await button('找回已提交的候选').click()
   await dialog.getByRole('button').filter({ hasText: task_id }).click()
   await dialog.getByText('等待生成和归档', { exact: false }).waitFor()
+  await button('继续调整').click()
+  await step('外貌要求')
+  const advice = dialog.getByRole('textbox', { name: '本次建议', exact: true })
+  await advice.fill('下一张改用柔光')
+  await button('生成与选择').tap()
   await send(controls, { media_hold: false })
   await dialog.getByText('已归档，待采用').waitFor()
   await button('查看大图').press('Enter')
@@ -65,6 +73,7 @@ try {
   await step('核对建档')
   await button('外貌要求').press('Enter')
   await step('外貌要求')
+  assert.equal(await advice.inputValue(), '下一张改用柔光')
   const draft = '加长头发，未提交'
   await text.fill(draft)
   await button('生成与选择').tap()
@@ -119,7 +128,20 @@ try {
   await name.fill('江涛')
   await button('确认创建演员').click()
   await dialog.waitFor({ state: 'hidden' })
-  await page.goto(origin + '/projects/' + project.id + '?tab=actors')
+  // 同一浏览器的另一窗口也须主动恢复，不能沿用已消费的选图。
+  const actors = origin + '/projects/' + project.id + '?tab=actors'
+  const other = await context.newPage()
+  await other.goto(actors)
+  await other.getByRole('button', { name: '新建', exact: true }).first().click()
+  await other.getByRole('button', { name: /^智能创建/ }).click()
+  const restored = other.getByRole('dialog', { name: '智能创建', exact: true })
+  const field = restored.getByRole('textbox', { name: '外貌要求' })
+  assert.equal(await field.inputValue(), '')
+  await restored.getByRole('button', { name: '恢复本机草稿' }).press('Enter')
+  await other.waitForFunction(node => node.value === '加长头发，未提交', await field.elementHandle())
+  assert.ok(await restored.getByRole('button', { name: '核对建档' }).isDisabled())
+  await other.close()
+  await page.goto(actors)
   await open()
   await button('恢复本机草稿').click({ timeout: 5000 })
   await page.waitForFunction(node => node.value === '加长头发，未提交', await text.elementHandle())

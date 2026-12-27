@@ -27,7 +27,7 @@ try {
   const originalIdentities = await send(identities)
   const before = await send(tasks)
   const originals = new Map()
-  async function add(color, label) {
+  const add = async (color, label) => {
     const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=96x64', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'])
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('上传档案照').click()])
     await chooser.setFiles({ name: color + '.png', mimeType: 'image/png', buffer })
@@ -37,7 +37,7 @@ try {
     const response = await confirmed
     assert.ok(response.ok(), await response.text())
     const { data } = await response.json()
-    await page.getByText('文件已归档，待确认加入演员档案').waitFor({ state: 'hidden' })
+    await page.getByRole('dialog').filter({ hasText: '确认加入档案' }).waitFor({ state: 'hidden' })
     await button('预览' + label + '图片 ' + data.id).waitFor()
     originals.set(data.file_id, buffer)
     console.log(color, data.id, data.file_id, data.view_angle)
