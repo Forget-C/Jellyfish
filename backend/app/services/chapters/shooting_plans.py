@@ -90,8 +90,8 @@ def blocking_positions(item, people):
 
 async def _check_images(db, chapter, plan, before):
     """启用时核实原件，历史固定图即使已失效也可以逐处解除。"""
-    changed = [(shot, pid, ref) for shot, pid, ref in player_images(plan.shots)
-               if before.get((shot["id"], pid)) != ref]
+    changed = [(shot, pid, ref) for shot, pid, span_id, ref in player_images(plan.shots)
+               if before.get((shot["id"], pid, span_id)) != ref]
     if not changed:
         return
     objects = enumerate_objects(AdoptedScript.model_validate(plan.structured_script),
@@ -617,7 +617,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
-        before = {(shot["id"], pid): ref for shot, pid, ref in player_images(plan.shots)}
+        before = {(shot["id"], pid, span_id): ref for shot, pid, span_id, ref in player_images(plan.shots)}
         if body.apply_design:
             for index, row in enumerate(plan.shots):
                 if (row["id"] == str(body.apply_design.shot_id) and body.apply_design.technique
