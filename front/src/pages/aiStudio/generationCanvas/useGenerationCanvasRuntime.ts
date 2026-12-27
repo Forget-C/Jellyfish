@@ -87,6 +87,8 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
       onEvent: event => {
         if (s !== state.current || event.canvas_id !== canvasId || event.version !== 1) return
         if (event.type === 'snapshot' || event.type === 'processor.updated') { refreshSnapshot(); return }
+        // 其他窗口受理的运行在节点事件中没有制作位置，发布后用正式快照补齐归属。
+        if (event.type === 'run.finished') refreshSnapshot()
         const node = event.type === 'run.finished' ? undefined : event.payload.node as CanvasNodeRead | undefined
         if (event.type !== 'run.finished' && !node) throw new Error('missing runtime node')
         setSnapshot(previous => {

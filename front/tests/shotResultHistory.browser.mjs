@@ -33,9 +33,12 @@ try {
   const file_id = (await upload.json()).data.id
   shot.production_positions[0].external_sources = [{ card_id: 'photo', file_id }]
   document.cards.push(shot, street, ...attempts, { id: 'photo', type: 'content.image', file_id })
+  const invalid = await page.request.put(path, { data: { request_id: crypto.randomUUID(), expected_revision: 0,
+    document: { ...document, material_notes: { [file_id]: 'x'.repeat(2001) } } } })
+  assert.equal(invalid.status(), 422)
   await save({ revision: 0, document })
   const endpoint = suffix => studio + '/generation-canvases/' + id + suffix + query
-  for (const card of attempts) {
+  const generate = async card => {
     const { preview_token, diagnostics } = await send(endpoint('/precheck'), { card_id: card.id })
     assert.ok(preview_token, JSON.stringify(diagnostics))
     const { run_id } = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token })
@@ -49,26 +52,56 @@ try {
     assert.equal(run.production?.position_id, card.id === 'trial' ? undefined : 'first')
     assert.deepEqual(run.nodes[0].outputs.map(o => o.source.position), card.id === 'sun' ? [0, 1, 2] : [0])
   }
+  for (const card of attempts) await generate(card)
   const moved = await send(path)
   moved.document.cards.find(card => card.id === 'door').productions.shift()
   moved.document.cards.find(card => card.id === 'street').productions = ['sun', 'trial'].map(model_card_id =>
     ({ model_card_id, position_id: 'last', role: 'end_frame' }))
   await save(moved)
   const results = page.getByRole('complementary', { name: '画布成果' })
+  let files = 6
   const check = async () => {
     await page.getByRole('button', { name: '画布成果', exact: true }).click()
-    await results.getByText('共 6 项文件').waitFor({ timeout: 5000 })
+    await results.getByText('共 ' + files + ' 项文件').waitFor({ timeout: 5000 })
     await results.getByRole('button', { name: '按分镜' }).click()
     assert.equal(await results.getByRole('heading', { name: '街道' }).count(), 0)
     await results.getByText(/^开门 · 起始图/).first().waitFor({ timeout: 5000 })
-    assert.equal(await results.getByText(/^开门 · 起始图/).count(), 4)
+    assert.equal(await results.getByText(/^开门 · 起始图/).count(), files - 2)
     await results.getByText('外部成果 · 开门 · 起始图 1').waitFor()
     await results.getByRole('heading', { name: '未关联' }).waitFor()
     await results.getByText(/结果 3/).waitFor({ timeout: 3000 })
   }
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
   await check()
+  const sun = (await send(endpoint('/runtime'))).runs.find(run => run.nodes[0].card_id === 'sun')
+  const first = sun.nodes[0].outputs[0].file_id
+  const compare = async () => {
+    await results.getByRole('button', { name: '镜头选片' }).click()
+    await results.getByRole('button', { name: '试看 · ' + first.slice(0, 8) }).click()
+    await results.getByRole('button', { name: '对比 · ' + file_id.slice(0, 8) }).click({ timeout: 3000 })
+    const images = results.locator('img[data-preview-file-id]')
+    await images.nth(1).waitFor()
+    for (const image of await images.all()) await image.evaluate(img => img.decode())
+    const [left, right] = await Promise.all([images.first().boundingBox(), images.last().boundingBox()])
+    assert.ok(left.x + left.width <= right.x + 1 && left.y === right.y)
+    await results.getByText('原输入与依据').first().click()
+    await results.getByText('sun', { exact: true }).first().waitFor({ timeout: 3000 })
+  }
+  await compare()
+  const note = results.getByRole('textbox', { name: '素材备注 · ' + first.slice(0, 8) })
+  const content = '保留红光，右侧偏暗，后期补色'
+  await note.fill(content)
+  for (let i = 0; i < 50 && (await send(path)).document.material_notes?.[first] !== content; i++) await page.waitForTimeout(100)
+  await generate(attempts[1])
+  files++
+  await results.getByRole('button', { name: '选用 moon · 结果 1' }).nth(1).waitFor({ timeout: 5000 })
+  assert.ok(await note.evaluate(el => el === document.activeElement))
+  assert.equal(await note.inputValue(), content)
+  assert.deepEqual(await results.locator('img[data-preview-file-id]').evaluateAll(rows =>
+    rows.map(row => row.dataset.previewFileId)), [first, file_id])
   const removed = await send(path)
+  assert.deepEqual(removed.document.material_notes, { [first]: content })
+  assert.equal(removed.document.cards.find(card => card.id === 'door').production_positions[0].selection, undefined)
   removed.document.cards = removed.document.cards.filter(card => card.id !== 'sun')
   removed.document.cards.find(card => card.id === 'street').productions.shift()
   await save(removed)
@@ -79,7 +112,10 @@ try {
   const third = original.nodes[0].outputs.find(output => output.source.position === 2)
   const selected = async () => (await send(path)).document.cards.find(card => card.id === 'door').production_positions[0].selection
   assert.equal(await selected(), undefined)
-  await results.getByRole('button', { name: '镜头选片' }).click({ timeout: 4000 })
+  await compare()
+  assert.equal(await note.inputValue(), content)
+  await results.getByRole('button', { name: '结束试看' }).click()
+  assert.equal(await selected(), undefined)
   const choose = async (label, expected) => {
     await results.getByRole('button', { name: label, exact: true }).click({ timeout: 4000 })
     for (let i = 0; i < 50; i++) {
@@ -144,7 +180,7 @@ try {
   await results.getByText(/结果 3/).click()
   await results.getByRole('button', { name: '查看运行' }).click()
   await page.locator('[data-history-node="' + original.nodes[0].id + '"]').waitFor({ timeout: 5000 })
-  assert.deepEqual((await send(controls)).media_calls.map(call => call.body.prompt), ['sun', 'moon', 'trial'])
+  assert.deepEqual((await send(controls)).media_calls.map(call => call.body.prompt), ['sun', 'moon', 'trial', 'moon'])
   assert.deepEqual(await (await page.request.get(studio + '/files/' + file_id + '/download')).body(), red)
   assert.equal((await page.request.delete(studio + '/files/' + file_id)).status(), 409)
   const movie = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi',
@@ -175,6 +211,6 @@ try {
   await save(fixed)
   assert.deepEqual(await (await page.request.get(studio + '/files/' + clip + '/download')).body(), movie)
   assert.equal((await page.request.delete(studio + '/files/' + clip)).status(), 409)
-  assert.deepEqual((await send(controls)).media_calls.map(call => call.body.prompt), ['sun', 'moon', 'trial'])
+  assert.deepEqual((await send(controls)).media_calls.map(call => call.body.prompt), ['sun', 'moon', 'trial', 'moon'])
   console.log('Result history and independent shot selections passed', id)
 } finally { await cleanup() }
