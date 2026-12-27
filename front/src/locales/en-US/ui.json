@@ -1,4 +1,8 @@
 {
+  "从前段成果选帧": "Choose a frame from the previous segment",
+  "前段视频": "Previous segment video",
+  "固定为后段首帧": "Pin as the next segment’s first frame",
+  "前段暂无可用视频": "No video is available for the previous segment",
   "设计预览": "Design preview",
   "当前镜头": "Current shot",
   "指定镜头": "Specific shots",

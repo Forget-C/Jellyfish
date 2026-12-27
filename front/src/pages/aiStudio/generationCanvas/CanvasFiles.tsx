@@ -1,3 +1,4 @@
+import { ShotHandoff } from './ShotHandoff'
 import { ShotPreview } from './ShotPreview'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Empty, Select, Spin } from 'antd'
@@ -38,6 +39,7 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
   const uiText = useUiText()
   const exportState = useCanvasFileExport(canvasId, projectId)
   const [view, setView] = useState<'control' | 'files'>()
+  const [handoff, setHandoff] = useState<string>()
   const [expanded, setExpanded] = useState<string[]>([])
   const [filter, setFilter] = useState('全部')
   const [checked, setChecked] = useState<string[]>([])
@@ -162,13 +164,14 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
   const sourceName = (source: CanvasFileSource) => source.deleted
     ? uiText('{{name}} · 来源卡已删除', { name: source.name })
     : source.name
-  const close = () => { previewTrigger.current = undefined; setView(undefined); setPreview(undefined) }
+  const close = () => { setHandoff(undefined); previewTrigger.current = undefined; setView(undefined); setPreview(undefined) }
   const locate = (cardId: string) => { close(); onLocate(cardId) }
 
   const title = uiText(control ? '生成控制' : '画布成果')
   const uniqueSource = preview?.sources.length === 1 ? preview.sources[0] : undefined
   const selected = preview ? uniqueSource?.deleted ? undefined : uniqueSource?.card_id : sourceCardId
   const showControl = () => {
+    setHandoff(undefined)
     const owner = selected && canvas.cards?.find(card => 'productions' in card && card.productions?.some(item => item.model_card_id === selected))
     if (owner && !expanded.includes(owner.id)) setExpanded([...expanded, owner.id])
     setView('control')
@@ -185,7 +188,7 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
           label={uiText('返回画布文件')} onClick={() => setPreview(undefined)} />}
         <Button size="small" onClick={control ? () => setView('files') : showControl}>{uiText(control ? '画布成果' : '生成控制')}</Button>
       </>}>
-      {control && <GenerationControl {...context} filter={filter} setFilter={setFilter} checked={checked} setChecked={setChecked} canvas={canvas} onPrerequisite={id => { close(); onLocate(id, true) }} onLocate={id => { close(); onInspect(id) }} expanded={expanded}
+      {control && <GenerationControl onHandoff={onChange && (id => { setPreview(undefined); setHandoff(id); setView('files') })} {...context} filter={filter} setFilter={setFilter} checked={checked} setChecked={setChecked} canvas={canvas} onPrerequisite={id => { close(); onLocate(id, true) }} onLocate={id => { close(); onInspect(id) }} expanded={expanded}
         selected={selected} scroll={controlScroll}
         toggle={id => setExpanded(expanded.includes(id) ? expanded.filter(key => key !== id) : [...expanded, id])}
         onResults={id => {
@@ -195,7 +198,8 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
           if (id !== sourceCardId) exportState.clearSelection()
           setView('files')
         }} />}
-      {open && <>
+      {open && handoff && <ShotHandoff canvas={canvas} runs={context.runs} target={handoff} onChange={onChange} back={showControl} />}
+      {open && !handoff && <>
         {preview && <section ref={previewArea} tabIndex={-1} className="generation-drawer-media generation-files-preview" aria-label={uiText('媒体预览')}>
           {preview.media_type === 'image'
             ? <ImageCardPreview key={preview.file_id} fileId={preview.file_id} alt={preview.name} />

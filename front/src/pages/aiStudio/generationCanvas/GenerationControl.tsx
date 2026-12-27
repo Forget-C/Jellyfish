@@ -29,12 +29,13 @@ export type ProductionContext = {
 }
 
 /** 按选中范围核对当前制作关系和已保存的实际输入。 */
-export function GenerationControl({ cancelNode, cancelling, selection, submitSelection, checkCards, checking, canvas, catalog, nodes, runs, outputs, onLocate, onPrerequisite, onResults, expanded, toggle, selected, scroll, checked, setChecked, filter, setFilter }: ProductionContext & {
+export function GenerationControl({ cancelNode, cancelling, selection, submitSelection, checkCards, checking, canvas, catalog, nodes, runs, outputs, onLocate, onPrerequisite, onResults, onHandoff, expanded, toggle, selected, scroll, checked, setChecked, filter, setFilter }: ProductionContext & {
   checked: string[]
   setChecked: (ids: string[]) => void
   filter: string
   setFilter: (filter: string) => void
   onPrerequisite: (id: string) => void
+  onHandoff?: (id: string) => void
   onResults: (id: string) => void
   expanded: string[]
   toggle: (id: string) => void
@@ -67,12 +68,16 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
   const completed = new Set(runs.flatMap(run => run.nodes.filter(node =>
     node.status === 'succeeded' || node.result_set_id || node.outputs.length).map(node => node.card_id)))
   const selectedPositions = new Set<string>()
+  const joins = new Set<string>()
   const exceptions = new Map<string, string>()
   for (const shot of shots) {
     const positions = arrangedPositions(shot)
     const official = new Set(officialPositions(shot).map(item => item.position_id))
     for (const link of shot.productions ?? []) {
       const position = positions.find(item => item.position_id === link.position_id)
+      const previous = position && positions.find(p => p.alternative === position.alternative && p.index === position.index - 1)
+      if (position?.purpose === 'segment' && previous?.purpose === 'segment' && previous.handoff?.trim() &&
+        previous.handoff.trim() === position.start?.trim()) joins.add(link.model_card_id)
       if (position?.selection) selectedPositions.add(link.model_card_id)
       const reason = !position ? '制作目标待核实'
         : position.external_sources?.length ? '外部成果仍保留，另行尝试'
@@ -174,6 +179,9 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
           return <Flex key={binding.id} wrap align="center" gap="small">
             {image && <img width={44} height={36} loading="lazy" src={buildFileDownloadUrl(image)} alt="" />}
             <span>{port ? t(port.label) : binding.input_port} · {binding.subject_name || canvas.display_titles?.['card:' + card_id] || (source && 'name' in source && source.name) || card_id}</span>
+            {source && 'frame_origin' in source && source.frame_origin && <small>
+              {t('固定来源')} · {source.frame_origin.source_file_id} · {(source.frame_origin.at_ms / 1000).toFixed(3)} {t('秒')}
+            </small>}
             {waiting && <small>{t('等待素材')}</small>}
             {waiting && states.get(card_id)?.ready && <Button size="small" disabled={checking || selectedIds.has(card_id)}
               onClick={() => change([card_id], true)}>{t(selectedIds.has(card_id) ? '已加入前置卡' : '加入前置卡')}</Button>}
@@ -187,6 +195,11 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
           {state.reason && <small>{t(state.reason)}</small>}
           {state.produced && <small>{t('已产出，勾选将重做，可能再次计费')}</small>}
           {state.pending && <small>{t('待核实')}</small>}
+          {onHandoff && card.type === 'model.video' && joins.has(card.id) &&
+            !references.some(ref => ref.binding.input_port === 'first_frame') && <>
+            <small>{t('等待前段素材，尚未采用首帧')}</small>
+            <Button size="small" onClick={() => onHandoff(card.id)}>{t('从前段成果选帧')}</Button>
+          </>}
           {references.some(ref => ref.waiting) && <small>{t('待承接')}</small>}
         </>}
         {node?.error_message && <small>{node.error_message}</small>}

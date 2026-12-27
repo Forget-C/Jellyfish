@@ -8,8 +8,9 @@ import { buildFileDownloadUrl } from '../assets/utils'
 const durationBoundMs = (seconds: number) => Math.ceil(Math.round(seconds * 1_000_000) / 1000)
 
 /** 仅预览并选定时间，调用方决定何时提取及如何采用。按文件身份重建。 */
-export function VideoFramePicker({ fileId, disabled, onPosition, onUseTail }: {
+export function VideoFramePicker({ fileId, initialMs, disabled, onPosition, onUseTail }: {
   fileId: string
+  initialMs?: number
   disabled?: boolean
   onPosition: (atMs: number | undefined) => void
   onUseTail?: () => void
@@ -32,7 +33,12 @@ export function VideoFramePicker({ fileId, disabled, onPosition, onUseTail }: {
     <video ref={video} aria-label={uiText("待选帧视频")} controls={!disabled} playsInline preload="auto" src={buildFileDownloadUrl(fileId)}
       onLoadedMetadata={event => {
         const seconds = event.currentTarget.duration
-        if (Number.isFinite(seconds) && seconds > 0) { setDuration(durationBoundMs(seconds)); update(event.currentTarget) }
+        if (Number.isFinite(seconds) && seconds > 0) {
+          const bound = durationBoundMs(seconds)
+          setDuration(bound)
+          if (initialMs) seek(Math.min(initialMs, bound - 1))
+          else update(event.currentTarget)
+        }
       }} onTimeUpdate={event => { if (!event.currentTarget.seeking) update(event.currentTarget) }}
       onSeeked={event => update(event.currentTarget)}
       onError={() => { setError(true); onPosition(undefined) }} style={{ display: 'block', width: '100%', maxHeight: 320 }} />

@@ -10,7 +10,7 @@ import { PlaybackContent } from './MediaContentEditor'
 type Position = ReturnType<typeof arrangedPositions>[number]
 
 /** 只按受理归属和结果序号取候选，文件分页与当前生成卡不参与匹配。 */
-function candidates(doc: CanvasDocument, shot: ShotDesignCard, item: Position, runs: CanvasSnapshot['runs']) {
+export function candidates(doc: CanvasDocument, shot: ShotDesignCard, item: Position, runs: CanvasSnapshot['runs']) {
   const choices: ShotSelection[] = []
   const alternative = shot.alternatives?.[item.alternative - 1]?.alternative_id
   for (const run of runs) {
