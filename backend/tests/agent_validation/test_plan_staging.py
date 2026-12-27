@@ -251,10 +251,39 @@ def test_plan_staging():
             assert denied['usage']['plan']['requests'] == len(receipts) - 1
             assert data(client.get(path)) == updated
         assert replies.paths == ['/v1/chat/completions'] * 17
+
+        review = dict(body, request_id=str(uuid4()), prompt_review=[rewritten])
+        review.pop('writing')
+        review.pop('suggestion')
+        for bad in [dict(writing=rewritten), dict(prompt_review=[rewritten, rewritten]),
+                    dict(prompt_review=[]), dict(prompt_review=[dict(rewritten, text='  ')])]:
+            assert client.post(url, json={**review, **bad}).status_code == 422
+        finding = dict(position=rewritten['position_id'], category='设计冲突', layer='引用',
+                       location='图2', evidence='图2为桌左人物', impact='左右身份颠倒', reference=2)
+        other = [dict(position='portrait', category=category, layer=layer, location=where,
+                      evidence=basis, impact=impact) for category, layer, where, basis, impact in [
+            ('等待素材', '规划', '前景', '道具图未到', '等待补充'),
+            ('可选建议', '专业', '侧光', '脸部较暗', '补光可改善辨识'),
+            ('设计冲突', '镜头', '站位', '被遮挡', '不能看清手表'),
+            ('设计冲突', '剧本', '递表时', '接表人未出现', '动作缺依据')]]
+        replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(findings=[finding, *other])), 'stop')])
+        task = execute(client, worker, client.post(url, json=review))
+        assert task['status'] == 'succeeded', task
+        assert task['result']['prompt_review'] == [dict(finding, source=refs[1]), *other]
+        assert not task['result'].get('writing')
+        assert data(client.get(path)) == updated
+        actual = json.dumps(receipts[-1]['request'], ensure_ascii=False)
+        assert all(text in actual for text in [rewritten['text'], '桌左', '桌右'])
+        assert all(text not in actual for text in ['突出青年', *[r['file_id'] for r in refs]])
+        for invalid in [dict(finding, reference=3), dict(finding, position='outside')]:
+            replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(findings=[invalid])), 'stop')])
+            denied = execute(client, worker, client.post(url, json=dict(review, request_id=str(uuid4()))))
+            assert denied['status'] == 'failed' and not denied.get('result') and '超出授权' in denied['error']
+        assert replies.paths == ['/v1/chat/completions'] * 23
         client.patch(MODEL, json=dict(capability_profile=dict(tool_results=False))).raise_for_status()
         unavailable = client.post(url, json=dict(body, request_id=str(uuid4())))
         assert unavailable.status_code == 400 and '工具结果' in unavailable.text
-        assert len(receipts) == 17 and data(client.get(path)) == updated
+        assert len(receipts) == 23 and data(client.get(path)) == updated
         locations = data(client.get(files + file_id))['plan_locations']
         assert [(r['participant_id'], r['purpose']) for r in locations if r.get('position_id') == 'portrait'] == [
             ('right', '正文：体态'), ('left', '正文：主体')]
