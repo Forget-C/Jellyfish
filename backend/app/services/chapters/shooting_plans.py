@@ -10,7 +10,7 @@ from app.models.directing import StoryboardDraft
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
-from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoPosition
+from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.plan_references import player_images, require_plan_image
 from app.services.studio.project_access import require_project
@@ -533,7 +533,7 @@ async def _select_video(db, plan, choice):
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    shot_actions = (body.corrections, body.plan_still, body.plan_video, body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
+    shot_actions = (body.plan_alternative, body.choose_alternative, body.corrections, body.plan_still, body.plan_video, body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
     actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
@@ -604,6 +604,12 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         if body.corrections and body.revision + 1 == plan.revision:
             replay = (plan.design_data or {}).get("_last_corrections") == dict(
                 revision=body.revision, choice=body.corrections.model_dump())
+        if body.choose_alternative and body.revision + 1 == plan.revision:
+            replay = (plan.design_data or {}).get("_last_alternative_choice") == dict(
+                revision=body.revision, choice=body.choose_alternative.model_dump(mode="json"))
+        if body.plan_alternative and body.revision + 1 == plan.revision:
+            replay = dict(body.plan_alternative.model_dump(mode="json"), selected=False) in (
+                plan.design_data or {}).get("_alternatives", [])
         if body.plan_video and body.revision + 1 == plan.revision:
             positions = (plan.design_data or {}).get("_video_positions", [])
             previous_positions = [row for row in positions if row["shot_id"] == str(body.plan_video[0].shot_id)]
@@ -627,6 +633,12 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         elif body.plan_still:
             from app.services.chapters.plan_still import save_still
             await save_still(db, chapter, plan, body.plan_still)
+        elif body.choose_alternative:
+            from app.services.chapters.plan_video import choose_alternative
+            choose_alternative(plan, body.choose_alternative)
+        elif body.plan_alternative:
+            from app.services.chapters.plan_video import save_video
+            await save_video(db, plan, body.plan_alternative.positions, body.plan_alternative.source_ids)
         elif body.plan_video:
             from app.services.chapters.plan_video import save_video
             await save_video(db, plan, body.plan_video)
@@ -764,7 +776,10 @@ def detail(plan: ShootingPlan) -> PlanRead:
     current = {shot["id"] for shot in plan.shots}
     result.still_positions = [StillPosition.model_validate(row) for row in
                               (plan.design_data or {}).get("_still_positions", []) if row["shot_id"] in current]
-    result.video_positions = [VideoPosition.model_validate(row) for row in (plan.design_data or {}).get("_video_positions", [])]
+    result.alternatives = [VideoAlternativeRead.model_validate(row) for row in
+                           (plan.design_data or {}).get("_alternatives", []) if row["positions"][0]["shot_id"] in current]
+    result.video_positions = [VideoPosition.model_validate(row) for row in
+                              (plan.design_data or {}).get("_video_positions", []) if row["shot_id"] in current]
     result.video_models = (plan.design_data or {}).get("_video_models", {})
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)

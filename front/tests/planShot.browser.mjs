@@ -5,14 +5,15 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const still = process.argv.includes('--still')
 const handoff = process.argv.includes('--handoff')
 const margin = handoff || process.argv.includes('--margin')
-const segments = process.argv.includes('--segments')
+const alternative = process.argv.includes('--alternative')
+const segments = alternative || process.argv.includes('--segments')
 const video = margin || segments || process.argv.includes('--video')
 const images = process.argv.includes('--images')
 const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -238,6 +239,41 @@ try {
     assert.equal(result.video_positions[0].segment.count, 1)
     assert.ok(result.video_positions[0].segment.sources.includes(b.position.position_id))
   }
+  if (alternative) {
+    const primary = result.video_positions
+    const apply = async name => {
+      const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click(name)
+      const response = await receipt
+      assert.ok(response.ok(), await response.text())
+      result = (await response.json()).data
+      assert.deepEqual(result, await send(detail))
+      assert.deepEqual(result.video_positions, primary)
+      assert.deepEqual(result.shots.map(row => row.duration), [4.5])
+    }
+    await page.getByRole('button', { name: '新增备选拍法' }).click({ timeout: 4000 })
+    await click('拆分本段')
+    await page.getByLabel('共享动作接点').fill('汽笛将响，镜头上摇')
+    await apply('保存备选拍法')
+    assert.equal(result.alternatives[0].selected, false)
+    assert.equal(result.alternatives[0].positions.length, 2)
+    await click('查看备选')
+    await page.getByText(/前接.*后接/).waitFor()
+    await page.getByText(/汽笛将响，镜头上摇/).first().waitFor()
+    await click('取消切换')
+    assert.deepEqual(await send(detail), result)
+    await click('查看备选')
+    await apply('确认采用备选')
+    assert.equal(result.alternatives[0].selected, true)
+    await click('返回画布列表')
+    await click(plan.name)
+    await click('查看备选')
+    await page.getByText(/正式安排.*2 段/).waitFor()
+    await apply('确认恢复主拍法')
+    assert.equal(result.alternatives[0].selected, false)
+    await click('查看备选')
+    await apply('确认采用备选')
+  }
   await click('返回画布列表')
   await click(plan.name)
   if (still) {
@@ -276,6 +312,7 @@ try {
       for (const word of ['计划使用 12 秒', '计划生成 13 秒', '制作余量 1 秒', '重叠 0 秒', '费用未知',
         '素材实际时长未知', '后期', '保持姿态，不多敲或提前转身', '不重放第三声']) assert.ok(text.includes(word), word)
     } else if (video) assert.match(text, /整镜视频.*0.*4.5.*5.*费用未知/)
+    if (alternative) assert.ok(text.includes('正式采用备选'), text)
     if (design) assert.ok(text.includes('已确认例外') && text.includes('门框遮挡'))
     assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
   }
