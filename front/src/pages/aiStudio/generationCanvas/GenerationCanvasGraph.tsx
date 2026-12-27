@@ -1627,8 +1627,19 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
               setSelected([id])
               locateCardFromPanel.current?.(id)
             }}
-            onCreateProductions={(shot, cards) => {
+            onCreateProductions={(shot, cards, updateExisting) => {
               if (currentReadonly.current || latest.current !== document) return
+              if (updateExisting) {
+                let next = document
+                for (const card of [...cards, shot]) {
+                  if (runtime?.busyCards.has(card.id)) { setReason('制作中，请稍后更新'); return }
+                  const result = operations.update(next, card)
+                  if (!result.document) { setReason(result.reason); return }
+                  next = result.document
+                }
+                edit(next)
+                return
+              }
               const next = { ...document, cards: [...(document.cards || []), ...cards] }
               const result = operations.update(next, shot)
               if (!result.document) { setReason(result.reason); return }
