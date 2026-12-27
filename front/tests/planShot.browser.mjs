@@ -183,6 +183,13 @@ try {
       assert.deepEqual(await send(detail), result)
       assert.equal(result.position_prompts[i].basis.position.position.purpose, purpose)
     }
+    const first = page.getByLabel('图片提示词正文').first()
+    await first.fill('本地草稿')
+    await click('图片与外部制作')
+    await page.getByLabel('制作用途').waitFor()
+    assert.equal(await first.inputValue({ timeout: 1500 }), '本地草稿')
+    await page.getByRole('button', { name: /取\s*消/ }).click()
+    assert.equal(await first.inputValue(), '本地草稿')
     assert.deepEqual(result.shots, expected)
     assert.deepEqual(result.video_positions, [])
     assert.deepEqual(result.still_positions.map(row => row.position.purpose), purposes)

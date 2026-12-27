@@ -31,7 +31,7 @@ export function ShotStill({ projectId, plan, shot, busy, active, blocked, toggle
       <span>{[t(purposes[row.position.purpose as Purpose]), row.position.intent, row.position.start, row.position.end,
         row.source, row.position.purpose === 'external' ? t('需外部制作') : row.file_id || t('待补素材')].filter(Boolean).join(' · ')}</span>
       {!blocked && <Button disabled={busy} onClick={() => open(row)}>{t('修改制作位置')}</Button>}
-      {!blocked && row.position.purpose !== 'external' && <StillPrompt plan={plan} row={row} busy={busy || active} save={save} />}
+      {row.position.purpose !== 'external' && <StillPrompt plan={plan} row={row} busy={busy || blocked} save={save} />}
     </div>)}
     {!blocked && <Button disabled={busy} onClick={() => open()}>{t('图片与外部制作')}</Button>}
     {active && draft && position && <fieldset disabled={busy}>
