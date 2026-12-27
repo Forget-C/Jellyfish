@@ -31,6 +31,43 @@ def _appearance_sources(context, card, selected):
     return objects, explicit, linked
 
 
+def _participant_bindings(context, card, shot, outputs, warnings):
+    """镜头限定人物范围，只有已接入主体候选的图片可按本镜安排自动采用。"""
+    connected = {edge.source_card for edge in context.incoming.get(card.id, ())
+                 if edge.source_port == 'image' and edge.target_port == 'subject_image' and edge.includes_position(0)}
+    selected = {b.source.card_id for b in card.input_bindings if b.input_port == 'subject_image'}
+    names = {(b.subject_name or '').strip().casefold() for b in card.input_bindings if b.input_port == 'subject_image'}
+    linked = {b.id: b.source.card_id for b in shot.input_bindings if b.input_port == 'participant'}
+    bindings = []
+    seen = set()
+    for person in shot.participants:
+        role = context.cards.get(linked.get(person.binding_id))
+        identity = person.identity.strip() or getattr(role, 'name', '')
+        name = '-'.join(part for part in (identity, person.look.strip()) if part)
+        images = {ref.card_id: ref.file_id for ref in person.references}
+        if not images and isinstance(role, NamedImageReferenceCard) and role.image_binding:
+            images[role.id] = role.image_binding.file_id
+        if selected.intersection(images) or (name and name.casefold() in names):
+            continue
+        choices = [key for key in images if key in connected and key not in card.excluded_subject_card_ids]
+        if not choices:
+            continue
+        target = {'card_id': shot.id, 'path': ['participants', person.participant_id, 'references']}
+        key = choices[0]
+        source = OutputIdentity(canvas_id=context.document.id, card_id=key, port_id='image', position=0)
+        output = outputs.get(identity_key(source))
+        if not name or len(choices) > 1 or name.casefold() in seen or any(b.source == source for b in bindings):
+            warnings.append(CanvasDiagnostic(code='SUBJECT_IMAGE_AMBIGUOUS', blocks=['run'], target=target,
+                message=f'请区分「{name or "参与者"}」的形象并选择本次主体参考图'))
+        elif not output or not output.available or output.file_id != images[key]:
+            warnings.append(CanvasDiagnostic(code='SUBJECT_IMAGE_UNAVAILABLE', blocks=['run'], target=target,
+                message=f'「{name}」指定图片已失效，请重新选择'))
+        else:
+            seen.add(name.casefold())
+            bindings.append(InputBinding(id=f'auto-subject:{key}', input_port='subject_image', subject_name=name, source=source))
+    return bindings
+
+
 def _automatic_bindings(context, card, warnings, *, supports_subjects):
     """派生本次输入，按直接来源身份和角色名消歧；不向保存文档追加采用。"""
     text = '\n'.join(segment.text for segment in card.prompt.segments if isinstance(segment, PromptText))
@@ -119,20 +156,30 @@ def resolve_subject_images(context, card, capability, candidates):
                 binding = binding.model_copy(update={'subject_name': source.name})
             bindings.append(binding)
         card = card.model_copy(update={'input_bindings': bindings})
-    automatic = [] if ordinary else _automatic_bindings(
-        context, card, warnings, supports_subjects='subject_image' in capability.input_ports)
+    shot = None if context.document.storyboard else next((item for item in context.cards.values() if item.type == 'direction.shot' and item.participants
+                 and any(p.model_card_id == card.id for p in item.productions)), None)
+    if shot:
+        automatic = _participant_bindings(context, card, shot, outputs, warnings)
+    else:
+        automatic = [] if ordinary else _automatic_bindings(
+            context, card, warnings, supports_subjects='subject_image' in capability.input_ports)
     card = card.model_copy(update={'input_bindings': [*card.input_bindings, *automatic]})
     for binding in card.input_bindings:
         if binding.input_port != 'subject_image' or binding.source.port_id != 'image':
             continue
         source = context.cards.get(binding.source.card_id)
-        if capability.advisory_subject_image_limit is None and not isinstance(source, NamedImageReferenceCard):
+        if not shot and capability.advisory_subject_image_limit is None and not isinstance(source, NamedImageReferenceCard):
             continue
         output = outputs.get(identity_key(binding.source))
         if output and output.available and output.file_id:
             continue
         name = binding.subject_name or getattr(source, 'name', None) or '主体'
         skipped[binding.id] = name
+        if shot:
+            warnings.append(CanvasDiagnostic(code='SUBJECT_IMAGE_UNAVAILABLE', blocks=['run'],
+                message=f'「{name}」指定图片已失效，请重新选择',
+                target={'card_id': card.id, 'path': ['input_bindings', binding.id]}))
+            continue
         warnings.append(CanvasDiagnostic(code='SUBJECT_IMAGE_SKIPPED', severity='warning', blocks=[],
             message=f'{name}参考图本次跳过（图片不可用）', target={'card_id': card.id, 'path': ['input_bindings', binding.id]}))
     adopted = {b.source.card_id: b.subject_name for b in automatic if b.id not in skipped}
