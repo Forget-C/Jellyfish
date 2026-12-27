@@ -9,7 +9,7 @@ import { useUiText } from '../../../../uiText'
 import { FileLibraryImagePicker } from '../../assets/components/FileLibraryImagePicker'
 import type { ShotChange } from './ShootingPlanName'
 
-const purposes = { start_frame: '起始图', end_frame: '结束图', key_frame: '关键画面', image: '独立图片', external: '外部制作' }
+export const purposes = { start_frame: '起始图', end_frame: '结束图', key_frame: '关键画面', image: '独立图片', external: '外部制作' }
 type Purpose = keyof typeof purposes
 
 /** 仅编辑一处计划，不依赖视频能力。主拍法沿用镜头身份。 */
