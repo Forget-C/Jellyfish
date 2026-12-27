@@ -1,0 +1,221 @@
+"""S02e 一次性只读盘点。使用分镜演练专库地址，报告不含原文、配置和文件内容。"""
+import asyncio
+import json
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.models import Chapter, FileItem, FileUsage, Project, Task, TaskEvent, TaskInput, TaskOutput
+from app.models.approval import ApprovalDecision, ApprovalRequest, ApprovalSubject
+from app.models.canvas_assistant import CanvasAssistantQueuedMessage, CanvasAssistantSession
+from app.models.canvas_generation_approval import CanvasGenerationApproval
+from app.models.directing import DirectingRevision, DivisionVersion, Sequence, StoryboardDraft
+from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
+from app.models.generation_canvas import CanvasRunNode, GenerationCanvas
+from app.scripts.storyboard_retirement import copy_url, legacy_waits, records, task_summary
+
+
+def item(tenant, project):
+    """保留、解除、可移除仅描述局部事实，任何阻断都优先于处理建议。"""
+    return dict(tenant=tenant, project=project, keep=[], release=[], remove=[], block=[])
+
+
+def link(tasks, source, target, reason, source_id):
+    """悬空引用和跨范围引用不可作为执行或清理依据。"""
+    if not isinstance(target, str) or target not in tasks:
+        source['block'].append('missing_task:' + source_id)
+        return
+    task = tasks[target]
+    task['keep'].append(reason)
+    if source['tenant'] != task['tenant'] or source['project'] != task['project']:
+        source['block'].append('cross_scope:' + target)
+        task['block'].append('cross_scope:' + source_id)
+
+
+def task_item(row, projects):
+    result = item(row.tenant_id, row.project_id)
+    batch = records(records(row.input_snapshot).get('chapter_batch'))
+    result.update(kind=row.kind, status=row.status, stage=row.stage, source=row.operation_source,
+                  batch=batch.get('id'), root=batch.get('root_id'), children=[])
+    if not row.project_id and row.kind in ('chapter_analysis', 'directing_divide', 'directing_storyboard'):
+        result['block'].append('ownership_unknown')
+    if row.project_id and projects.get(row.project_id) != row.tenant_id:
+        result['block'].append('ownership_unknown')
+    if row.result is not None:
+        result['keep'].append('result')
+    state = records(row.storyboard_interaction)
+    if 'budget_usage' in state:
+        result['keep'].append('budget_usage')
+    if row.kind in ('image_generation', 'video_generation'):
+        result['keep'].append('independent_media')
+        if row.provider_task_id:
+            result['keep'].append('remote_receipt')
+            return result
+    elif row.kind not in ('chapter_analysis', 'directing_divide', 'directing_storyboard', 'directing_object_extract'):
+        result['block'].append('generation_unknown')
+    elif row.execution_progress is not None or not state.keys() & {'resume', 'pending', 'request_state', 'repair'}:
+        result['block'].append('generation_unknown')
+    elif row.status in ('queued', 'running'):
+        result['release'].append(row.status)
+    if 'request_unknown' in task_summary(row)['blockers']:
+        result['block'].append('request_unknown')
+    if state.keys() - {'resume', 'pending', 'request_state', 'repair', 'budget_usage'}:
+        result['block'].append('mixed_checkpoint')
+    return result
+
+
+async def storyboard_links(db, tasks, projects):
+    chapters = dict((await db.execute(select(Chapter.id, Chapter.project_id))).all())
+    drafts = {}
+    for row in await db.scalars(select(StoryboardDraft)):
+        project = chapters.get(row.chapter_id)
+        entry = drafts[row.id] = item(projects.get(project), project)
+        entry['keep'].append('draft')
+        if not entry['tenant']:
+            entry['block'].append('ownership_unknown')
+        if row.delivery_request:
+            entry['block'].append('verify_delivery')
+        for scene, target in records(row.task_ids).items():
+            link(tasks, entry, target, f'draft:{row.id}:{scene}', row.id)
+        entry['release'] = legacy_waits(row)
+        if row.waiting_authorizations and not isinstance(row.waiting_authorizations, list):
+            entry['block'].append('verify_authorization')
+    revisions = select(DirectingRevision.id, DirectingRevision.source_task_id, Sequence.chapter_id).join(
+        Sequence, Sequence.id == DirectingRevision.sequence_id)
+    versions = select(DivisionVersion.id, DivisionVersion.source_task_id, DivisionVersion.chapter_id)
+    for name, query in [('version', versions), ('revision', revisions)]:
+        for key, target, chapter in await db.execute(query):
+            if target:
+                project = chapters.get(chapter)
+                link(tasks, item(projects.get(project), project), target, f'{name}:{key}', key)
+    return drafts
+
+
+async def media_links(db, tasks):
+    files = {key: dict(tenant=tenant, uses=[], tasks=[], block=[], keep=['original'])
+             for key, tenant in await db.execute(select(FileItem.id, FileItem.tenant_id))}
+    for row in await db.scalars(select(FileUsage)):
+        files[row.file_id]['uses'].append(f'{row.project_id}:{row.usage_kind}:{row.source_ref}')
+    for model in (TaskInput, TaskOutput):
+        for key, target in await db.execute(select(model.file_id, model.task_id)):
+            entry = files[key]
+            entry['tasks'].append(target)
+            tasks[target]['keep'].append(f'{model.__tablename__}:{key}')
+            if tasks[target]['tenant'] != entry['tenant']:
+                entry['block'].append('cross_scope:' + target)
+                tasks[target]['block'].append('cross_scope:' + key)
+    return files
+
+
+async def canvas_links(db, tasks):
+    canvases = {key: item(tenant, project) for key, tenant, project in await db.execute(
+        select(GenerationCanvas.id, GenerationCanvas.tenant_id, GenerationCanvas.project_id))}
+    for canvas, node, target in await db.execute(select(CanvasRunNode.canvas_id, CanvasRunNode.id, CanvasRunNode.task_id)):
+        if target:
+            link(tasks, canvases[canvas], target, 'node:' + node, node)
+    for canvas, pending in await db.execute(select(CanvasAssistantSession.canvas_id, CanvasAssistantSession.pending_token)):
+        if pending:
+            canvases[canvas]['block'].append('verify_pending_turn')
+    for row in await db.scalars(select(CanvasAssistantQueuedMessage)):
+        canvases[row.canvas_id]['keep'].append(f'queue:{row.request_id}:{row.state}')
+        if not row.turn_id:
+            canvases[row.canvas_id]['block'].append('verify_queue:' + row.request_id)
+    decisions = {}
+    for row in await db.scalars(select(ApprovalDecision)):
+        for group in row.group_ids:
+            decisions.setdefault((row.request_id, group, row.action), []).append(row.id)
+    approvals = {}
+    query = select(CanvasGenerationApproval, ApprovalRequest.group_states, ApprovalSubject.tenant_id).join(
+        ApprovalRequest, CanvasGenerationApproval.request_id == ApprovalRequest.id).join(
+        ApprovalSubject, ApprovalRequest.subject_id == ApprovalSubject.id)
+    for row, groups, tenant in await db.execute(query):
+        entry = approvals[row.request_id] = item(tenant, row.project_id)
+        entry.update(canvas=row.canvas_id, state=row.state, group=row.group_id)
+        entry['decisions'] = decisions.get((row.request_id, row.group_id, 'approve'), [])
+        entry['keep'].append('decision_history')
+        owner = canvases.get(row.canvas_id)
+        if not owner or owner['tenant'] != tenant or owner['project'] != row.project_id:
+            entry['block'].append('ownership_unknown')
+        if row.task_id:
+            link(tasks, entry, row.task_id, 'approval:' + row.request_id, row.request_id)
+        elif row.admission is not None or row.state == 'unknown':
+            entry['block'].append('verify_admission')
+        elif row.state == 'pending' and records(groups).get(row.group_id) == 'approved':
+            if len(entry['decisions']) == 1 and not entry['block']:
+                entry['release'].append('approved_unexecuted')
+            else:
+                entry['block'].append('verify_decision')
+    return canvases, approvals
+
+
+def isolated_step(row, entry):
+    """只识别独立的旧步骤编号，不整列清空，也不给出任务删除建议。"""
+    if entry['keep'] or entry['block'] or entry['batch'] or row.retry_of_task_id:
+        return False
+    state = records(row.storyboard_interaction)
+    if row.status not in ('failed', 'cancelled') or state.keys() != {'resume'}:
+        return False
+    resume = records(state['resume'])
+    step = resume.get('step')
+    return resume.keys() == {'step'} and isinstance(step, int) and not isinstance(step, bool)
+
+
+async def inventory(db):
+    """从受理载体反查依赖，最后只对可分离的无引用旧断点给出候选。"""
+    projects = dict((await db.execute(select(Project.id, Project.tenant_id))).all())
+    rows = list(await db.scalars(select(Task)))
+    tasks = {row.id: task_item(row, projects) for row in rows}
+    for row in rows:
+        entry = tasks[row.id]
+        root = entry['root']
+        if root:
+            link(tasks, entry, root, 'batch:' + row.id, row.id)
+            if isinstance(root, str) and root in tasks:
+                tasks[root]['children'].append(row.id)
+                if not entry['batch'] or entry['batch'] != tasks[root]['batch']:
+                    entry['block'].append('batch_mismatch')
+        if row.retry_of_task_id:
+            link(tasks, entry, row.retry_of_task_id, 'retry:' + row.id, row.id)
+    for target, cursor in await db.execute(select(TaskEvent.task_id, TaskEvent.cursor)):
+        tasks[target]['keep'].append(f'event:{cursor}')
+    labs = {}
+    for row in await db.scalars(select(ExperimentSession)):
+        entry = labs[row.id] = item(row.tenant_id, None)
+        entry['keep'].append('history')
+        if row.active_turn or row.chat_execution:
+            entry['block'].append('verify_turn')
+    for session, key, target in await db.execute(select(
+            ExperimentMessage.session_id, ExperimentMessage.id, ExperimentMessage.task_id)):
+        if target:
+            link(tasks, labs[session], target, 'message:' + key, key)
+    drafts = await storyboard_links(db, tasks, projects)
+    files = await media_links(db, tasks)
+    canvases, approvals = await canvas_links(db, tasks)
+    for row in rows:
+        entry = tasks[row.id]
+        if isolated_step(row, entry):
+            entry['remove'].append('storyboard_interaction.resume.step')
+    groups = dict(tasks=tasks, drafts=drafts, files=files, canvases=canvases, approvals=approvals, labs=labs)
+    for group in groups.values():
+        for entry in group.values():
+            for values in entry.values():
+                if isinstance(values, list):
+                    values.sort()
+    return dict(**groups, counts={name: len(group) for name, group in groups.items()},
+                blocked=any(entry['block'] for group in groups.values() for entry in group.values()))
+
+
+async def main():
+    """所有读取使用同一个服务端强制只读的一致性快照。"""
+    engine = create_async_engine(copy_url(), isolation_level='REPEATABLE READ')
+    try:
+        async with async_sessionmaker(engine)() as db:
+            await db.execute(text('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'))
+            revision = (await db.execute(text('SELECT version_num FROM alembic_version'))).scalar_one()
+            print(json.dumps(dict(revision=revision, **await inventory(db)), sort_keys=True))
+    finally:
+        await engine.dispose()
+
+
+if __name__ == '__main__':
+    asyncio.run(main())
