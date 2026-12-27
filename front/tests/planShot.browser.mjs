@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const narrow = process.argv.includes('--narrow-layouts')
+const layouts = narrow || process.argv.includes('--layouts')
 const sync = process.argv.includes('--script-sync')
 const migration = sync || process.argv.includes('--migration')
 const stale = process.argv.includes('--stale-writing')
@@ -9,7 +11,7 @@ const compare = process.argv.includes('--compare-writing')
 const batch = compare || migration || stale || process.argv.includes('--batch-writing')
 const dynamic = process.argv.includes('--dynamic')
 const correction = process.argv.includes('--prompt-correction')
-const review = correction || process.argv.includes('--prompt-review')
+const review = layouts || correction || process.argv.includes('--prompt-review')
 const writing = batch || review || process.argv.includes('--writing')
 const resume = process.argv.includes('--continue')
 const editPrompt = resume || process.argv.includes('--edit-prompt')
@@ -34,6 +36,7 @@ const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  ...(layouts ? { port: narrow ? 37778 : 37777, apiPort: narrow ? 38778 : 38777 } : {}),
   ...(copying ? { port: 37164, apiPort: 38164 } : {}),
   ...(resume ? { port: 37165, apiPort: 38165 } : {}),
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -73,6 +76,7 @@ journey: try {
       participation: { player0: { roles: ['speaker'] }, player1: { roles: ['listener'] }, mentioned: { modes: ['mentioned'] } },
     }
   }
+  if (layouts) scenes[0].items[0].text += '远处汽笛第三声落下，再看向走廊。'.repeat(22) + '对白末尾'
   await send(path, { structured_script: script }, 'PATCH')
   const list = url + '&canvases=' + id
   if (video) {
@@ -1302,6 +1306,23 @@ journey: try {
       const one = await send(controls)
       const single = JSON.parse(one.direction_calls.at(-1).at(-1)).storyboard.prompt_review
       assert.deepEqual(single.map(item => item.text), ['桌左青年，侧光'])
+      if (layouts) {
+        await click('手写一镜')
+        await page.getByLabel('镜头剧本位置').selectOption('dawn')
+        for (const [label, value] of Object.entries({ 创作意图: '留白', 画面: '门外空景', 拍法: '固定', 预计秒数: '3' })) {
+          await page.getByLabel(label, { exact: true }).fill(value)
+        }
+        const written = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click('保存镜头')
+        assert.ok((await written).ok())
+        await click('返回画布列表')
+        await page.getByRole('button', { name: plan.name, exact: true }).waitFor()
+        const { checkLayouts } = await import('./planLayouts.mjs')
+        await checkLayouts({ device, send, list, plan, detail, output, narrow })
+        assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+        assert.deepEqual((await send(controls)).media_calls, before.media_calls)
+        break journey
+      }
       const field = page.getByLabel('视频提示词正文').first()
       const injected = '敲两声就转身，第八秒再敲一声，已在走廊，声音中断'
       await field.fill(injected)

@@ -196,7 +196,15 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
         const cap = detail?.option?.capability
         const picker = <p>
           {t('位置')} {row.position.position_id} · {row.model_id}
-          {rows.length > 1 && <Button disabled={busy || loading} onClick={() => { setFailed(false); setPicking(row) }}>{t('更换本段模型')}</Button>}
+          {rows.length > 1 && <Button disabled={busy || loading}
+            onKeyDown={event => {
+              // 弹窗入场时焦点仍在触发按钮，避免 Escape 关闭整个方案。
+              if (picking && event.key === 'Escape') {
+                event.stopPropagation()
+                if (!loading) setPicking(undefined)
+              }
+            }}
+            onClick={() => { setFailed(false); setPicking(row) }}>{t('更换本段模型')}</Button>}
           {i > 0 && rows[i - 1].model_id !== row.model_id && <strong>{t('混用模型可能改变画风和光线，请核对接点姿态与声音承接')}</strong>}
         </p>
         if (!cap) return <div key={row.position.position_id}>{picker}

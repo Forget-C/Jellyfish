@@ -126,16 +126,24 @@ export function WritingCandidate({ task, plan, disabled, choose, locate }: {
     {error && <p role="alert">{error}</p>}
     {task.metadata.revision === plan.revision && <p>{t('仅修改所选问题的表达，不换素材。每轮含复查，最多三次文本请求。')}</p>}
     {task.result?.prompt_review?.map((item: { position: string; location: string; layer: string; category: string
-      reference?: number; source?: PositionPromptImage; evidence: string; impact: string }, i: number) =>
-      <p key={i}>{item.category} · {item.layer} · {item.position} · <strong>{item.location}</strong>
-        {item.reference && <> · {t('正文素材')} {item.reference}</>}
-        {item.source && <> · {[item.source.participant_id, item.source.span_id, item.source.purpose,
-          item.source.source === 'shot' ? t('镜头') : t('场次'), item.source.file_id].filter(Boolean).join(' · ')}</>} · {item.evidence} · {item.impact}
-        {context && task.metadata?.revision === plan.revision && ['正文', '引用'].includes(item.layer) &&
-          ['技术错误', '设计冲突'].includes(item.category) && <>
-            <Button disabled={disabled || pending || context.reason !== ''} onClick={() => correct(i, false)}>{t('授权修正一次')}</Button>
-            <Button disabled={disabled || pending || context.reason !== ''} onClick={() => correct(i, true)}>{t('授权修正，有进展或新依据可再试一次')}</Button>
-          </>}</p>)}
+      reference?: number; source?: PositionPromptImage; evidence: string; impact: string }, i: number) => {
+        // 过期回执只能定位仍能唯一对应的已保存正文。
+        const matches = plan.position_prompts?.filter(p => p.shot_id === task.metadata?.target && p.position_id === item.position)
+        const prompt = matches?.length === 1 ? matches[0] : undefined
+        return <p key={i}>{item.category} · {item.layer} · {item.position} · <strong>{item.location}</strong>
+          {item.reference && <> · {t('正文素材')} {item.reference}</>}
+          {item.source && <> · {[item.source.participant_id, item.source.span_id, item.source.purpose,
+            item.source.source === 'shot' ? t('镜头') : t('场次'), item.source.file_id].filter(Boolean).join(' · ')}</>} · {item.evidence} · {item.impact}
+          {prompt && <Button size="small" onClick={event => {
+            event.currentTarget.focus()
+            locate({ part: 'shot', target: prompt.shot_id, promptId: promptInputId(prompt.shot_id, prompt.approach_id, prompt.position_id, prompt.purpose) })
+          }}>{t('定位制作位置')}</Button>}
+          {context && task.metadata?.revision === plan.revision && ['正文', '引用'].includes(item.layer) &&
+            ['技术错误', '设计冲突'].includes(item.category) && <>
+              <Button disabled={disabled || pending || context.reason !== ''} onClick={() => correct(i, false)}>{t('授权修正一次')}</Button>
+              <Button disabled={disabled || pending || context.reason !== ''} onClick={() => correct(i, true)}>{t('授权修正，有进展或新依据可再试一次')}</Button>
+            </>}</p>
+      })}
   </fieldset>
   const candidate: PositionPrompt | undefined = task.result?.writing
   if (!candidate) return <p>{t('智能编写')} · {task.metadata?.writing} · {task.result?.text || task.error || task.status}</p>
