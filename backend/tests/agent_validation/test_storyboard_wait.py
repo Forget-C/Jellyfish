@@ -6,7 +6,8 @@ from uuid import uuid4
 import pytest
 
 from tests.simplification_baseline import stop
-from .controlled import BACKEND, CHAPTER, task_cap, wait_for, workload
+from .controlled import BACKEND, CHAPTER, task_cap, wait_for
+from .storyboard_receipts import storyboard_workload
 from .test_shooting_card_baseline import DIRECTING, SOURCE, card_provider, data
 
 
@@ -45,7 +46,7 @@ def workbench_run(client):
 @pytest.mark.parametrize('limit', [4, None])
 def test_wait_for_decision(start, limit):
     assert not (BACKEND / '.env').exists()
-    with workload(False, worker_env=task_cap(limit), provider_handler=partial(card_provider, gate=None, follow_up=True)) as (client, _, receipts, launch):
+    with storyboard_workload(False, worker_env=task_cap(limit), provider_handler=partial(card_provider, gate=None, follow_up=True)) as (client, _, receipts, launch):
         data(client.patch(CHAPTER, json=dict(raw_text=SOURCE, expected_basis_version=data(client.get(CHAPTER))['basis_version'])))
         task, read, answer = start(client)
         worker = launch()
