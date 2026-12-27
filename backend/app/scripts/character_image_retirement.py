@@ -112,8 +112,8 @@ async def inventory(connection, tenant_id, project_id):
                         "fixed_references": fixed[row.file_id], "member_references": dependent,
                         "decision": decision, "reason": reason})
     report = {"tenant_id": tenant_id, "project_id": project_id, "members": members}
-    await original_records(connection, report, positions)
     report["people"] = people
+    await original_records(connection, report, positions)
     return report
 
 
