@@ -170,7 +170,7 @@ try {
       await modal.getByRole('button', { name: /取.*消/ }).click()
       return
     }
-    const saved = page.waitForResponse(r => r.url() === images && r.request().method() === 'POST')
+    const saved = page.waitForResponse(r => r.url().endsWith('/actor/' + actor.id + '/images') && r.request().method() === 'POST')
     await button('确认加入档案').click()
     const response = await saved
     assert.ok(response.ok(), await response.text())
