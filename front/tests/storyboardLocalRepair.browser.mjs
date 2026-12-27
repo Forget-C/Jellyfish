@@ -58,6 +58,7 @@ try {
       await scope.getByRole('button', { name: '结束本次处理' }).click()
       await page.reload()
       await button('查看本场限额').waitFor()
+      if (process.argv.includes('--layouts')) await checkLimitLayouts(page)
       assert.equal((await read()).runs[0].task_id, stopped.task_id)
       assert.equal((await send(controls)).storyboard_repair_calls, prior.storyboard_repair_calls)
       continue
@@ -78,3 +79,43 @@ try {
     assert.deepEqual(stats.media_calls, [])
   }
 } finally { await cleanup() }
+
+// Reopen the same exhausted scene. Reading the limit must never submit another repair.
+async function checkLimitLayouts(page) {
+  const sizes = [[375, 768], [683, 384], [768, 800], [1024, 440], [390, 844],
+    [767, 800], [1024, 768], [1366, 768], [1440, 900], [1920, 1080]]
+  for (const language of ['zh-CN', 'en-US']) {
+    const t = (zh, en) => language === 'zh-CN' ? zh : en
+    for (const theme of ['solid', 'mist']) {
+      await page.evaluate(({ language, theme }) => {
+        localStorage.setItem('jellyfish_language', language)
+        localStorage.setItem('jellyfish_appearance', theme)
+      }, { language, theme })
+      await page.reload()
+      await page.locator(`.app-shell[data-appearance="${theme}"]`).waitFor()
+      const open = page.getByRole('button', { name: t('查看本场限额', 'View scene limit'), exact: true })
+      const dialog = page.getByRole('dialog', { name: t('本场达到限额', 'Scene limit reached') })
+      const close = dialog.getByRole('button', { name: t('结束本次处理', 'End this run') })
+      for (const [width, height] of sizes) {
+        await page.setViewportSize({ width, height })
+        await open.click({ trial: true })
+        await open.press('Enter')
+        await close.waitFor()
+        assert.equal(await dialog.getByRole('button', { name: t('追加额度并继续', 'Extend budget and continue') }).count(), 0)
+        const limit = dialog.getByText(/重试不会增加额度|Retrying does not raise these limits/)
+        for (const target of [dialog.getByText('拍摄要求固定机位', { exact: true }), limit, close]) {
+          await target.scrollIntoViewIfNeeded()
+          assert.ok(await target.evaluate(node => {
+            const rect = node.getBoundingClientRect()
+            return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
+              node.scrollWidth <= node.clientWidth + 1 &&
+              node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+          }), [width, height, language, theme, target].join(' '))
+        }
+        await close.press('Enter')
+        await dialog.waitFor({ state: 'hidden' })
+        console.log('Limit', width, height, language, theme)
+      }
+    }
+  }
+}
