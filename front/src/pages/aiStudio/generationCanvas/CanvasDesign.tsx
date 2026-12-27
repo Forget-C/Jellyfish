@@ -42,11 +42,14 @@ function apply(doc: CanvasDocument, scope: Scope, role: string, text: string): C
   return { ...doc, cards: doc.cards?.map(card => card === scope.owner ? { ...card, ...patch } : card) }
 }
 
-function Summary({ doc, shot }: { doc: CanvasDocument; shot: ShotDesignCard }) {
+function Summary({ doc, shot, heading }: { doc: CanvasDocument; shot: ShotDesignCard; heading?: string }) {
   const t = useUiText()
+  const entries = Object.entries(departments).flatMap(([role, name]) => effective(doc, shot, role, t).map(([source, text], i) =>
+    <div key={role + i}>{[t(name), source, text].join(' · ')}</div>))
+  if (!entries.length) return null
   return <div style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
-    {Object.entries(departments).map(([role, name]) => effective(doc, shot, role, t).map(([source, text], i) =>
-      <div key={role + i}>{[t(name), source, text].join(' · ')}</div>))}
+    {heading && <strong>{heading}</strong>}
+    {entries}
   </div>
 }
 
@@ -56,11 +59,10 @@ export function CardDesign({ doc, id }: { doc: CanvasDocument; id: string }) {
   const scene = doc.storyboard?.scenes?.find(item => item.card_id === id)
   const related = shots(doc).filter(shot => shot.id === id || shot.productions?.some(p => p.model_card_id === id) ||
     (scene && sceneShots(doc, scene, shot)))
-  return <>{related.map(shot => <div key={shot.id}>
-    {shot.id !== id && (shot.design_requirements || doc.design_requirements || shot.design_exceptions || scene?.design_requirements) &&
-      <strong>{shot.name || t('镜头')}</strong>}
-    <Summary doc={doc} shot={shot} />
-  </div>)}</>
+  if (!related.length || (!doc.design_requirements && !doc.storyboard?.scenes?.some(s => s.design_requirements) &&
+    !related.some(shot => shot.design_requirements || shot.design_exceptions))) return null
+  return <div style={{ maxHeight: '20vh', overflowY: 'auto', flexShrink: 0 }}>{related.map(shot => <Summary key={shot.id} doc={doc} shot={shot}
+    heading={shot.id === id ? undefined : shot.name || t('镜头')} />)}</div>
 }
 
 export function CanvasDesign({ doc, disabled, onChange }: {
@@ -88,8 +90,8 @@ export function CanvasDesign({ doc, disabled, onChange }: {
   const initial = values(scope)?.[role] || ''
   const text = draft ?? initial
   const next = preview ? apply(doc, scope, role, text.trim()) : doc
-  const changed = preview ? shots(next).filter((shot, i) =>
-    JSON.stringify(effective(doc, all[i], role, t)) !== JSON.stringify(effective(next, shot, role, t))) : []
+  const changed = preview ? shots(next).flatMap((shot, i) =>
+    JSON.stringify(effective(doc, all[i], role, t)) !== JSON.stringify(effective(next, shot, role, t)) ? [title(all[i])] : []) : []
   return <>
     <Button variant="quiet" data-menu-close onClick={() => setOpen(true)}>{t('专业设计')}</Button>
     <WorkbenchModal open={open} title={t('专业设计')} onCancel={close} footer={<Button onClick={close}>{t('完成')}</Button>}>
@@ -104,7 +106,7 @@ export function CanvasDesign({ doc, disabled, onChange }: {
           placeholder={t('清空后采用可解除此项要求')} onChange={e => setDraft(e.target.value)} />
         {!disabled && (preview ? <>
           <div>{t('创作依据变化，不修改生成输入')}</div>
-          <div aria-label={t('影响镜头')}>{changed.map(shot => title(all.find(item => item.id === shot.id)!)).join('、') || t('无')}</div>
+          <div aria-label={t('影响镜头')}>{changed.join('、') || t('无')}</div>
           <Flex gap="small">
             <Button onClick={reset}>{t('取消预览')}</Button>
             <Button variant="primary" onClick={() => { onChange(next); reset() }}>{t('采用设计')}</Button>

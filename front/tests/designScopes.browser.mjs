@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
-import { openCardList } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { closeCanvasDetails, openCardList } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'design-scopes-', port: 19307, apiPort: 18307, env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
@@ -73,13 +73,49 @@ try {
     })
     assert.equal(response.status(), 422)
   }
+  const open = saved.document.cards.find(c => c.name === '开门')
+  const scene = { scene_id: 'hall', card_id: 'scene', title: '门厅', start: 0, end: 2, task_id: null, shot_ids: [open.shot_id] }
+  const image = { id: 'image', type: 'model.image', prompt: { segments: [{ id: 'p', kind: 'text', text: '门上有把手' }] } }
+  await send(studio + '/generation-canvases/' + id + '?project_id=canvas-project', {
+    request_id: crypto.randomUUID(), expected_revision: saved.revision, document: {
+      ...saved.document,
+      cards: [...saved.document.cards.map(c => c.id === open.id ? {
+        ...c, productions: [{ model_card_id: 'image', role: 'image' }],
+      } : c), { id: 'scene', type: 'content.text', text: '门厅' }, image],
+      storyboard: { mode: 'complete', task_id: null, source_version: 'trial', origins: {}, objects: [], scenes: [scene],
+        shots: [{ shot_id: open.shot_id, card_id: open.id, group_id: 'hall', object_ids: [], model_card_ids: [] }] },
+    },
+  }, 'PUT')
+  await page.reload()
+  await page.locator('[data-card-id="image"]').waitFor()
+  await button('更多操作').click()
+  await button('专业设计').click()
+  for (const [label, text] of [['场次 · 门厅', '傍晚'], ['开门 · 本镜安排', '平视'], ['画布共同要求', '侧光']]) {
+    await button(label).click()
+    await preview(text, '开门')
+    await button('采用设计').click()
+    assert.ok(await button('预览影响').isDisabled())
+    assert.equal(await page.getByLabel('影响镜头').count(), 0)
+  }
+  await button('完成').click()
+  await button('保存画布').click()
+  await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+  const final = await read()
+  assert.deepEqual(final.document.cards.find(c => c.id === 'image').prompt.segments[0].text, '门上有把手')
   await subject('reader')
   const reader = await device()
   const { send: get } = storyboardRequests(reader, controls)
   await reader.goto(page.url())
+  for (const key of ['scene', open.id, 'image']) {
+    await reader.locator('[data-card-id="' + key + '"]').press('Enter')
+    for (const source of ['画布共同要求 · 侧光', '门厅 · 傍晚', '本镜安排 · 平视']) {
+      await reader.getByText('摄影 · ' + source, { exact: true }).waitFor()
+    }
+    await closeCanvasDetails(reader)
+  }
   await reader.locator('[data-card-id="' + shot.id + '"]').press('Enter')
   await reader.getByText('摄影 · 局部例外 · 逆光', { exact: true }).waitFor()
-  assert.deepEqual((await get(studio + '/generation-canvases/' + id + '?project_id=canvas-project')).document, saved.document)
+  assert.deepEqual((await get(studio + '/generation-canvases/' + id + '?project_id=canvas-project')).document, final.document)
   const receipts = await get(controls)
   for (const key of ['calls','check_calls','media_calls']) assert.deepEqual(receipts[key], [])
   console.log('Design scopes passed', id)
