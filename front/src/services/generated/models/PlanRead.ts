@@ -24,6 +24,10 @@ export type PlanRead = {
     shot_splits?: Array<ShotSplitRecord>;
     shots?: Array<PlanShot>;
     /**
+     * 按任务内候选顺序记录正式镜头编号，未采用为 null
+     */
+    adopted_drafts?: Record<string, Array<(string | null)>>;
+    /**
      * 按正式场次保存的目标模型编号，null 仅做设计
      */
     video_models?: Record<string, (string | null)>;

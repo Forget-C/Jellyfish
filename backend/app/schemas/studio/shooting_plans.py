@@ -301,6 +301,7 @@ class PlanVideoSelection(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 
 class PlanSave(BaseModel):
+    adopt_draft: str | None = Field(None, min_length=1, max_length=64, description="采用已审分镜任务中的合格镜头")
     video_selection: PlanVideoSelection | None = Field(None, description="省略时新方案使用可规划默认模型，已有方案保持原值")
     apply_design: ApplyDesign | None = None
     add_shot: PlanShot | None = None
@@ -372,6 +373,7 @@ class PlanRead(PlanIdentity):
     shot_designs: dict[str, list[ShotDesign]] = Field(default_factory=dict)
     shot_splits: list[ShotSplitRecord] = Field(default_factory=list)
     shots: list[PlanShot] = Field(default_factory=list)
+    adopted_drafts: dict[str, list[UUID | None]] = Field(default_factory=dict, description="按任务内候选顺序记录正式镜头编号，未采用为 null")
     video_models: dict[str, str | None] = Field(default_factory=dict, description="按正式场次保存的目标模型编号，null 仅做设计")
     requirements: PlanRequirements | None
     chapter_id: str

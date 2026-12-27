@@ -15,8 +15,9 @@ type Part = { alternatives?: string[]; story_change?: string; status: string; ta
 type Result = { split: boolean; place: string; basis?: string; applicable: string[]; requests?: number; taskId: string; revision: number; parts: Record<string, Part> }
 
 /** 组合授权仍按场次和条目分别归属，复用项不进入请求。 */
-export function ShootingTeam({ projectId, latestTask, locate, directionTask, draftKey, plan, scenes, work, waits, order, editing, busy, start, adopt }: {
+export function ShootingTeam({ adoptDraft, projectId, latestTask, locate, directionTask, draftKey, plan, scenes, work, waits, order, editing, busy, start, adopt }: {
   projectId: string
+  adoptDraft: (id: string) => Promise<boolean>
   latestTask?: string
   locate: (focus: DesignFocus) => void
   directionTask?: string
@@ -176,7 +177,7 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
   const canAdopt = result && Object.keys(result.parts).some(key => usable(key) && result.parts[key].status === 'candidate')
   const disabled = busy || running
   return <>
-  {plan && <ShootingProgress locate={locate} latestTask={latestTask} plan={plan} work={work} directionTask={directionTask} disabled={disabled}
+  {plan && <ShootingProgress adoptDraft={adoptDraft} locate={locate} latestTask={latestTask} plan={plan} work={work} directionTask={directionTask} disabled={disabled || editing}
     review={pending ? undefined : task => void generate(undefined, task)} />}
   <section aria-label={t('专业协作')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>

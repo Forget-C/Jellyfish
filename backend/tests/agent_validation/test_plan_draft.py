@@ -153,6 +153,26 @@ def test_mixed_action_batches():
             assert submit(single_group, (json.dumps(dict(shots=changed)), 'stop'))['status'] == 'failed'
         assert data(client.get(path)) == initial
 
+        finding = dict(target='a', position=1, basis=TEXT, reason='未明确无人', impact='可能出现人物', next_step='注明空镜')
+        findings = [dict(finding, severity='risk'), dict(finding, severity='suggestion'),
+                    dict(finding, target='b', position=2, severity='error')]
+        shots[0]['staging'] = dict(phase='汽笛响起', continuity='灯仍暗')
+        candidate = submit(single_group, (json.dumps(dict(shots=shots)), 'stop'),
+                           (json.dumps(dict(findings=findings)), 'stop'))
+        save = dict(edit_token=token, name='清晨', revision=1, basis_version=chapter['basis_version'],
+                    adopt_draft=candidate['task_id'])
+        count = len(receipts)
+        saved = data(client.put(path, json=save))
+        assert data(client.get(path)) == data(client.put(path, json=save)) == saved
+        first, last = saved['shots']
+        assert first['staging'] == shots[0]['staging']
+        assert first['original_number'] == '07' and last['original_number'] == '08'
+        assert first['item_ids'] == ['a'] and last['item_ids'] == ['c']
+        assert saved['adopted_drafts'][candidate['task_id']] == [first['id'], None, last['id']]
+        assert saved['video_models'] == {'mill': None} and saved['direction'] == initial['direction']
+        assert client.put(path, json=dict(save, revision=2)).status_code == 409
+        assert data(client.get(path)) == saved and len(receipts) == count
+
 
 def test_required_passage():
     """走位明确依赖通道时，只有本场已核实的通行安排可以解除等待。"""

@@ -21,6 +21,7 @@ type Props = {
   work: string[]
   directionTask?: string
   disabled: boolean
+  adoptDraft: (id: string) => Promise<boolean>
   latestTask?: string
   review?: (task: TaskResultRead) => void
   locate: (focus: DesignFocus) => void
@@ -37,7 +38,7 @@ export function ShootingProgress(props: Props) {
 }
 
 // 只在展开时读本人可见的执行回执。任务中心按新到旧分页，正式决定始终从方案读取。
-function ProgressRows({ plan, work, directionTask, disabled, latestTask, review, locate }: Props) {
+function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestTask, review, locate }: Props) {
   const t = useUiText()
   const [refresh, setRefresh] = useState(0)
   const [tasks, setTasks] = useState<TaskResultRead[]>()
@@ -142,6 +143,14 @@ function ProgressRows({ plan, work, directionTask, disabled, latestTask, review,
             text: proposals.map(row => row.name).join('、'), todo: false, done: checked })
           continue
         }
+        const adopted = plan.adopted_drafts?.[task.task_id]
+        if (part === 'storyboard' && adopted) {
+          const count = adopted.filter(id => id && plan.shots?.some(shot => shot.id === id)).length
+          const pending = adopted.length - count
+          rows.set(key, { part, target, task, text: '', done: count > 0, todo: pending > 0,
+            state: t('已采用 {{accepted}} 镜，待核对 {{pending}} 镜', { accepted: count, pending }) })
+          continue
+        }
         const unnecessary = current && outcome?.status === 'unnecessary'
         const state = task.status === 'queued' ? t('已排队') : task.status === 'running' ? t('正在执行')
           : failed ? t('失败') + ' · ' + t('续办待授权') : outcome?.status === 'blocked' ? t('等待前置') + ' · ' + t('待补资料')
@@ -162,6 +171,9 @@ function ProgressRows({ plan, work, directionTask, disabled, latestTask, review,
       {items.map(({ part, target, state, text, task }, i) => part === 'storyboard' && task ?
         <article key={task.task_id}>
           <b>{labels[part]} · {state}</b> · {task.task_id.slice(0, 8)}
+          {!plan.adopted_drafts?.[task.task_id] && task.metadata?.review_revision === plan.revision &&
+            !!task.metadata.eligible_shots?.length &&
+            <Button size="small" disabled={disabled} onClick={() => adoptDraft(task.task_id)}>{t('采用合格分镜')}</Button>}
           {task.error && <p>{task.error}</p>}
           {task.result?.shots && <p>{task.result.draft_review?.complete ? t('独立审查完成') : t('独立审查未完成')}</p>}
           {task.result?.draft_review?.findings.map((issue: DraftFinding, index: number) =>
@@ -169,7 +181,8 @@ function ProgressRows({ plan, work, directionTask, disabled, latestTask, review,
               issue.target === scene.id ? t('第 {{count}} 场', { count: number }) : issue.position ? t('第 {{count}} 镜', { count: issue.position }) : t('缺少承担镜头')
             }<br />{[issue.basis, issue.reason, issue.impact, issue.next_step].join(' · ')}</p>)}
           {task.result?.shots?.map((shot: Omit<PlanShot, 'id'>, index: number) =>
-            <p key={index}>{t('第 {{count}} 镜', { count: index + 1 })} · {shot.item_ids.map(id => positions.get(id) || id).join(' · ')}<br />
+            <p key={index}>{plan.adopted_drafts?.[task.task_id] &&
+              (plan.shots?.some(row => row.id === plan.adopted_drafts?.[task.task_id]?.[index]) ? t('已采用') : t('待核对'))} {t('第 {{count}} 镜', { count: index + 1 })} · {shot.item_ids.map(id => positions.get(id) || id).join(' · ')}<br />
               {[shot.intent, shot.picture, shot.sound, shot.technique, shot.duration + 's'].filter(Boolean).join(' · ')}</p>)}
         </article> : <p key={part + ':' + target}>
         <b>{labels[part]} · {state}</b> {positions.get(target)} · {text}{' '}
