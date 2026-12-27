@@ -9,3 +9,5 @@ version: 1.0.0
 先读 checks 的逐条覆盖位置、总时长。按 basis 剧本与已采用设计逐项查找承担镜头，再从 shots 每镜反查依据。
 逐镜与前后邻镜比对动作次数、先后、说话人、声音、空间视线、持物换手、认知、揭示时机、导演意图和拍法。查明遗漏、擅加、错配、提前揭示及影响，允许有依据的例外和有意重复。证据不足不可猜测。
 只返回 {"findings":[]}，逐项给出 target（本场正式条目 id）、position（承担本条的镜头在本次候选中的位置，从 1 起，整条遗漏为 0）、severity（必须纠正 error、明确冲突 conflict、依据不足 uncertain、风险 risk、建议 suggestion）、basis（具体依据）、reason（偏差）、impact（影响）、next_step（可选处理）。无其他字段。
+
+主动审查时，先调用一次 read_direction_scope，只读取返回的正式依据。以 storyboard.inspection.coverage 代替 checks.coverage，位置按 inspection.shots 从 1 起。只报告 focus 对应的专业或覆盖问题，all 表示全面审查。neighbors 仅供核对对白、声音、状态与动作交接，不得为邻镜提交问题或改写内容。缺必要依据请报告 uncertain。制作能力不足不得据此否定镜头设计。

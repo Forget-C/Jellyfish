@@ -45,8 +45,8 @@ def _control(llm, scope, kind, covered=frozenset()):
         snapshot = task.input_snapshot
         meta = snapshot['task_public_metadata']
         original = snapshot['agent_input']
-        authorized = frozenset(row['id'] for row in original['scenes'][0]['items'])
-        items = frozenset(row['id'] for row in scope.scenes[0]['items'])
+        authorized = frozenset(row['id'] for scene in original['scenes'] for row in scene['items'])
+        items = frozenset(row['id'] for scene in scope.scenes for row in scene['items'])
         principal = db.access.principal
         context = ExecutionContext(
             principal=principal, carrier='task', carrier_id=task.id, operation_id=task.id,
@@ -90,7 +90,9 @@ def generate_draft(llm, scope):
             llm.tool()
         return scope.model_dump_json()
 
-    skill = skill_catalog(Path(__file__).with_name('skills'))['plan-storyboard']
+    inspection = scope.storyboard.get('inspection')
+    name = 'plan-shot-review' if inspection else 'plan-storyboard'
+    skill = skill_catalog(Path(__file__).with_name('skills'))[name]
     prompt = SystemMessage(content=skill.instructions())
     tools = [convert_to_openai_tool(read_direction_scope)]
 
@@ -117,7 +119,12 @@ def generate_draft(llm, scope):
         return ModelResponse(result=[reply])
 
     agent = build_chat_agent(llm.model, tools=[read_direction_scope], middleware=[decide], system_prompt=prompt.content)
-    reply = agent.invoke({'messages': [HumanMessage(content='请完成本场文字分镜草案。')]})['messages'][-1]
+    instruction = '调用 read_direction_scope 查阅一次，仅审查 inspection。' if inspection else '请完成本场文字分镜草案。'
+    reply = agent.invoke({'messages': [HumanMessage(content=instruction)]})['messages'][-1]
+    if inspection:
+        coverage = inspection['coverage']
+        review = _read_review(reply, [], coverage)
+        return [], _control(llm, scope, None, frozenset(coverage)), review
     if scope.storyboard.get('arrange'):
         shots = _detail(llm, scope, reply.text, prompt)
     else:
@@ -259,6 +266,10 @@ def review_draft(llm, scope, shots):
         _control(llm, scope, 'model')
     reply = llm.invoke([SystemMessage(content=skill.instructions()),
                         HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
+    return _read_review(reply, gaps, coverage)
+
+
+def _read_review(reply, gaps, coverage):
     review = DraftReview(findings=gaps, complete=False)
     if reply.tool_calls or reply.invalid_tool_calls or reply.response_metadata.get('finish_reason', 'stop') != 'stop':
         return review

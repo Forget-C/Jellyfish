@@ -915,6 +915,7 @@ export type { ShotDesignFields } from './models/ShotDesignFields';
 export type { ShotIssue } from './models/ShotIssue';
 export type { ShotPlayer } from './models/ShotPlayer';
 export type { ShotProduction } from './models/ShotProduction';
+export type { ShotReview } from './models/ShotReview';
 export type { ShotSourceRange } from './models/ShotSourceRange';
 export type { ShotSplitRecord } from './models/ShotSplitRecord';
 export type { ShotStaging } from './models/ShotStaging';

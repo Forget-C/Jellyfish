@@ -275,3 +275,60 @@ def test_adopt_combined_draft():
                 assert task['result']['draft_review']['findings'][0]['reason'] == '未分配各条声画范围'
                 assert client.put(path, json=dict(save, revision=2, adopt_draft=task['task_id'])).status_code == 409
             assert data(client.get(path)) == saved
+
+
+def test_selected_review():
+    """手写稿仅主动授权只读审查。按回环核对邻接位置和审查范围。"""
+    assert not (BACKEND / '.env').exists()
+    replies = Replies()
+    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+        worker = launch()
+        read, _ = setup_script(client, worker, TEXT)
+        scenes = [dict(id='mill', items=[dict(id='a', kind='action', text=TEXT)]),
+                  dict(id='later', items=[dict(id='b', kind='action', text='灯亮。')])]
+        chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
+                                                       structured_script=dict(scenes=scenes))))
+        path = CHAPTER + '/shooting-plans/' + str(uuid4())
+        token = str(uuid4())
+        save = dict(edit_token=token, name='清晨', basis_version=chapter['basis_version'])
+        data(client.put(path, json=dict(save, revision=0)))
+        for index, picture in enumerate(['汽笛', '拉灯', '灯亮', '远处']):
+            shot = dict(id=str(uuid4()), item_ids=['a' if index == 0 else 'b'], intent='静', picture=picture,
+                        technique='手持', duration=3)
+            data(client.put(path, json=dict(save, revision=index+1, add_shot=shot)))
+        initial = data(client.get(path))
+        ids = [shot['id'] for shot in initial['shots']]
+        assert len(receipts) == 1
+        finding = dict(target='a', position=1, severity='risk', basis=TEXT, reason='汽笛不明确',
+                       impact='听不见', next_step='注明音量')
+        replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(findings=[finding])), 'stop')])
+        url = path + '/direction-tasks'
+        body = dict(edit_token=token, revision=5, storyboard=True, target='mill', request_id=str(uuid4()),
+                    shot_review=dict(focus='sound', shot_id=ids[0]))
+        accepted = client.post(url, json=body)
+        data(accepted)
+        task = execute(client, worker, accepted)
+        assert task['status'] == 'succeeded', task.get('error')
+        assert task['result']['draft_review'] == dict(findings=[finding], complete=True)
+        evidence = json.loads(receipts[-1]['request']['messages'][-1]['content'])['storyboard']['inspection']
+        assert evidence['focus'] == 'sound'
+        assert [row['id'] for row in evidence['shots']] == ids[:1]
+        assert [row['id'] for row in evidence['neighbors']] == ids[1:2]
+        assert len(receipts) == 3 and ids[2] not in str(receipts)
+        assert client.put(path, json=dict(save, revision=5, adopt_draft=task['task_id'])).status_code == 409
+        assert data(client.get(path)) == initial
+        for option in [dict(focus='all', shot_id=ids[-1]), dict(focus='coverage', scenes=['mill'])]:
+            assert client.post(url, json=dict(body, request_id=str(uuid4()), shot_review=option)).status_code == 422
+        replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(findings=[
+            dict(finding, target='b', position=3, severity='uncertain'), dict(finding, position=4)])), 'stop')])
+        multi = dict(body, request_id=str(uuid4()), shot_review=dict(focus='coverage', scenes=['later']))
+        accepted = client.post(url, json=multi)
+        data(accepted)
+        task = execute(client, worker, accepted)
+        assert task['status'] == 'succeeded'
+        assert task['result']['draft_review'] == dict(complete=False, findings=[
+            dict(finding, target='b', position=3, severity='uncertain')])
+        evidence = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        assert evidence['storyboard']['inspection']['coverage'] == {'a': [1], 'b': [2, 3, 4]}
+        assert [scene['id'] for scene in evidence['scenes']] == ['mill', 'later']
+        assert data(client.get(path)) == initial

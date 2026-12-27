@@ -228,7 +228,8 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
     if scope.storyboard:
         shots, coverage, draft_review = generate_draft(llm, scope)
         return DirectionResult(target=scope.target, status='candidate', excerpt=scope.scenes[0]['items'][0]['text'],
-                               text='分镜草案待审', shots=shots, draft_coverage=coverage, draft_review=draft_review)
+                               text='已保存分镜审查' if scope.storyboard.get('inspection') else '分镜草案待审',
+                               shots=shots, draft_coverage=coverage, draft_review=draft_review)
     if scope.objects:
         try:
             reply = ObjectReply.model_validate_json(_ask(llm, scope, ['objects']))

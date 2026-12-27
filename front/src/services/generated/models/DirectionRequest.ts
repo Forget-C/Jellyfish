@@ -2,9 +2,11 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ShotReview } from './ShotReview';
 export type DirectionRequest = {
+    shot_review?: (ShotReview | null);
     /**
-     * 仅生成指定场次的待审文字分镜，不写入正式镜头
+     * 生成待审文字分镜，指定 shot_review 时仅读取已保存分镜
      */
     storyboard?: boolean;
     object_question?: ('missing' | 'group' | 'independent' | 'appearance' | null);
