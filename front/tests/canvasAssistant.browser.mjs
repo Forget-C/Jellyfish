@@ -49,6 +49,7 @@ const intentOnly = process.env.CANVAS_ASSISTANT_INTENT_ONLY
 const namedEdit = '把窗边特写的推近放慢，先给我看改动'
 const readCoverageOnly = process.env.CANVAS_ASSISTANT_READ_ONLY
 const singleCard = process.env.CANVAS_ASSISTANT_SINGLE_ONLY
+const unchangedRequest = '核对这张卡是否为缓慢推近，一致则不用改'
 const batchOnly = ['mixed', 'failed', 'approval'].includes(singleCard)
 const batchRequest = '按这张卡设计镜头，预演修改和新增卡片连线'
 const durationRequest = '把这张卡改为 3.0 秒，另建一个 2.5 秒的镜头，先核对参数'
@@ -57,7 +58,7 @@ const proposalRequests = []
 function slowPush(read) {
   assert.deepEqual(read.cards.map(card => card.id), ['target'])
   const [card] = read.cards
-  const segment = card.prompt.segments.find(item => item.text === '快速推近')
+  const segment = card.prompt.segments.find(item => item.text === (singleCard === 'unchanged' ? '缓慢推近' : '快速推近'))
   assert.ok(segment)
   return [{ title: '推近速度', changes: [{ kind: 'edit_field', change: {
     card_id: card.id, target: { kind: 'video_prompt_segment', segment_id: segment.id }, text: '缓慢推近',
@@ -389,7 +390,7 @@ const provider = createHttpServer(async (request, response) => {
     const draft = result && JSON.parse(result.content)
     const draftText = Array.isArray(turns.at(-1)) ? turns.at(-1)[0]?.text : turns.at(-1)
     const requestDraftCard = draftText?.startsWith('新增潮水文本卡')
-    const requestEdit = draftText === batchRequest || draftText === durationRequest || draftText === namedEdit || turns.at(-1) === '把这张卡的推近放慢' || draftText === '把所有视频卡的推近放慢'
+    const requestEdit = draftText === unchangedRequest || draftText === batchRequest || draftText === durationRequest || draftText === namedEdit || turns.at(-1) === '把这张卡的推近放慢' || draftText === '把所有视频卡的推近放慢'
     const reference = Array.isArray(turns.at(-1)) && turns.at(-1).find(block => block.text?.startsWith('参考素材 1 '))
     const layoutRequest = typeof turns.at(-1) === 'string' && turns.at(-1).startsWith('把布局卡')
     const useSkill = ['只从摄影角度看', '/shot-staging 只从摄影角度看'].includes(turns.at(-1))
@@ -715,6 +716,8 @@ const provider = createHttpServer(async (request, response) => {
           target: { kind: 'video_prompt_segment', segment_id: 'start' }, text: '走廊入口' })] },
       ] : [{ title: '推近速度', changes: [editChange(edit)] }])
       answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: operation }] }
+    } else if (draftText === unchangedRequest) {
+      answer = { role: 'assistant', content: '已检查推近速度。' }
     } else if (draftText === namedEdit) {
       answer = { role: 'assistant', content: '只预演窗边特写，未写入。' }
     } else if (requestDraftCard && !proposed) {
@@ -2673,6 +2676,10 @@ try {
     })
     const document = { ...saved.document, cards: [...(saved.document.cards || []),
       card('target', singleCard ? '快速推近' : '已保存正文', true), card('other', '另一个同名模型卡')] }
+    if (singleCard === 'unchanged') {
+      document.cards.find(item => item.id === 'target').prompt.segments[0].text = '缓慢推近'
+      document.display_titles = { ...document.display_titles, 'card:target': '窗边特写' }
+    }
     if (singleCard === 'duration') {
       const target = document.cards.find(item => item.id === 'target')
       delete target.model_id
@@ -2698,7 +2705,7 @@ try {
     if (singleCard) {
       const before = (await (await fetch(url)).json()).data
       await open()
-      if (batchOnly || ['native', 'duration', 'attempts', 'cycle'].includes(singleCard)) {
+      if (batchOnly || ['native', 'duration', 'attempts', 'cycle', 'unchanged'].includes(singleCard)) {
         await panel.getByRole('combobox', { name: '助手模型' }).click()
         await page.locator('.ant-select-item-option').getByText('browser-tool-model · 可读画布与提出修改', { exact: true }).click()
         await panel.getByText('browser-tool-model', { exact: true }).waitFor()
@@ -2706,8 +2713,29 @@ try {
       proposalRequests.length = 0
       const admission = page.waitForResponse(response =>
         response.request().method() === 'POST' && response.url().includes('/' + canvas.id + '/turns'))
-      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(batchOnly ? batchRequest : singleCard === 'duration' ? durationRequest : '把这张卡的推近放慢')
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(singleCard === 'unchanged' ? unchangedRequest : batchOnly ? batchRequest : singleCard === 'duration' ? durationRequest : '把这张卡的推近放慢')
       await panel.getByRole('button', { name: '发送消息' }).click()
+      if (singleCard === 'unchanged') {
+        const response = await admission
+        assert.equal(response.status(), 202)
+        const { turn_id } = (await response.json()).data
+        await panel.getByText(/窗边特写.*无需修改/).waitFor()
+        const turn = (await readCanvasChat(canvas.id)).turns.find(item => item.request_id === turn_id)
+        assert.match(turn.reply, /窗边特写.*无需修改/)
+        assert.ok(!turn.proposal && !turn.generation && !turn.proposal_issues?.length)
+        assert.deepEqual(proposalRequests.map(messages => messages.filter(item => item.role === 'tool').map(item => item.name)),
+          [[], ['read_canvas'], ['read_canvas', 'preview_canvas_changes']])
+        const [read, checked] = proposalRequests[2].filter(item => item.role === 'tool').map(item => JSON.parse(item.content))
+        assert.equal(read.cards[0].prompt.segments[0].text, '缓慢推近')
+        assert.deepEqual(checked.reused_cards, ['target'])
+        assert.deepEqual(checked.issues, [])
+        assert.equal(videoRequests.length, 0)
+        const after = (await (await fetch(url)).json()).data
+        assert.deepEqual(after.document, before.document)
+        assert.equal(after.revision, before.revision)
+        console.log('unchanged', canvas.id, turn_id)
+        continue
+      }
       const { verifyPendingProposal, verifyBatch, verifyApproval } = await import('./canvasAssistantProposal.mjs')
       const verify = singleCard === 'approval' ? verifyApproval : batchOnly ? verifyBatch : verifyPendingProposal
       await verify({ page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, designDelivery,

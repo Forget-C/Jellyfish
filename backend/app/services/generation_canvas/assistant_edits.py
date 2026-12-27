@@ -61,7 +61,8 @@ def _missing_detail(missing: set[str]) -> str:
 class _PreviewFieldIssue(ToolException):
     """Locate a field validation result in its original model operation."""
 
-    def __init__(self, field: str, message: str):
+    def __init__(self, field: str | None, message: str, missing=()):
+        self.missing = tuple(sorted(missing))
         super().__init__(message)
         self.field = field
 
@@ -93,6 +94,7 @@ class CanvasAssistantEditDraft:
         self.saved_cards = {card.id: card for card in saved_document.cards if card.id in self.cards}
         self.visible_document = visible_document or saved_document
         self.proposal: CanvasAssistantProposal | None = None
+        self.detail_gaps: dict[tuple[int, int], tuple[str, ...]] = {}
         self.proposal_issues: list[CanvasAssistantProposalIssue] = []
         self.user_request = ''
         self.writing_shot_plan = False
@@ -191,7 +193,7 @@ class CanvasAssistantEditDraft:
             if not sources.issubset(self.readable_card_ids):
                 raise _PreviewFieldIssue('change.target', '创作依据不存在或超出本轮可读范围，停止本组，请用户确认可用来源。')
             if missing := sources - self.observed_basis_ids:
-                raise _PreviewFieldIssue('change.target', _missing_detail(missing))
+                raise _PreviewFieldIssue('change.target', _missing_detail(missing), missing)
         if isinstance(target, AcceptanceRequirementEdit) and any(
                 source.card_id not in self.readable_card_ids for source in target.sources):
             raise _PreviewFieldIssue('change.target', '请选择当前范围内的验收候选。')
@@ -250,6 +252,7 @@ class CanvasAssistantEditDraft:
         """Preview independent groups atomically and report failures against original positions."""
         if self.proposal:
             raise ToolException('A preview has already been prepared for this turn')
+        self.detail_gaps = {}
         self.proposal_issues = list(blocked or ())
         blocked_groups = {issue.group for issue in self.proposal_issues}
         if not 1 <= len(groups) <= 8:
@@ -353,6 +356,8 @@ class CanvasAssistantEditDraft:
                     validate_graph(local.visible_document, self.visible_document)
             except ToolException as error:
                 submitted = parsed[member].changes[position - 1]
+                if isinstance(error, _PreviewFieldIssue) and error.missing:
+                    self.detail_gaps[member, position] = error.missing
                 field = error.field if isinstance(error, _PreviewFieldIssue) else None
                 if isinstance(submitted, ProposedBatchCard) and isinstance(operation, ProposedBatchField):
                     field = 'add_card.card.add_model_card.seconds'
@@ -452,7 +457,7 @@ class CanvasAssistantEditDraft:
         else:
             required = ()
         if missing := self.unread_card_ids.intersection(required):
-            raise ToolException(_missing_detail(missing))
+            raise _PreviewFieldIssue(None, _missing_detail(missing), missing)
         if isinstance(operation, (VideoTextUse, VideoCharacterUse)):
             use = operation.model_copy(update={k: references.get(v, v) for k, v in (
                 ('source_card', operation.source_card), ('target_card', operation.target_card))})

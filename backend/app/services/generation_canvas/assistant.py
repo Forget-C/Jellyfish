@@ -2281,7 +2281,9 @@ class CanvasAssistant:
                 prose = re.sub(r'(?m)^\s*已发起写入请求[^。！？\n]*[。！？]?\s*', '', reply)
                 reply = '\n\n'.join(filter(None, [prose, '本轮没有生成可审批的修改提案，也未写入画布。']))
         if edit_draft and edit_draft.reused_cards and not edit_draft.proposal and not edit_draft.proposal_issues:
-            reply = '\n\n'.join(filter(None, [reply, '相关卡片已存在，本轮没有新增改动。']))
+            titles = edit_draft.visible_document.display_titles
+            names = '、'.join(titles.get(f'card:{key}') or key for key in sorted(edit_draft.reused_cards))
+            reply = '\n\n'.join(filter(None, [reply, f'已核对「{names}」，现有内容与本次预演一致，无需修改。']))
         if not reply:
             reply = '本轮已结束，尚未写入画布。'
         if any(_canvas_read_reached_limit(result) for result in tool_results.values()):
