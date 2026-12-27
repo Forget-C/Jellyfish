@@ -90,9 +90,10 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
     for item in visible:
         item.pop('legacy_criterion', None)
         info = production.get(item['id'], {})
-        if (info.get('kind') == 'shot_intent' and scope == 'selection' and len(targets) == 1
+        if (info.get('kind') == 'shot_intent' and scope == 'selection'
+                and (len(targets) == 1 or intent.startswith('/plan /prompt-review '))
                 and item['id'] not in targets and requests_prompt(intent)):
-            _scope_shot_positions(item, targets[0])
+            _scope_shot_positions(item, targets)
         if info.get('ranges') and item['id'] not in targets and 'text' in item:
             item['text'] = scoped_original(item['text'], info)
     return CanvasAssistantReadContext(
@@ -107,9 +108,9 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
     )
 
 
-def _scope_shot_positions(shot, target):
-    """单卡编写只开放实际位置。保留备选身份和替代范围，不把原版动作混入备选。"""
-    links = [link for link in shot['productions'] if link['model_card_id'] == target]
+def _scope_shot_positions(shot, targets):
+    """提示词编写与相邻段审查只开放实际位置。保留备选身份和替代范围，不把原版动作混入备选。"""
+    links = [link for link in shot['productions'] if link['model_card_id'] in targets]
     positions = {link.get('position_id') for link in links}
     shot['productions'] = links
     for group in [shot, *shot.get('alternatives', [])]:

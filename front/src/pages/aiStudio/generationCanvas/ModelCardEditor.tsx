@@ -1,13 +1,13 @@
 import { departments } from './CanvasDesign'
 import type { VideoCard } from './videoCardOptions'
-import { positionBasis, positionDraft } from './positionDraft'
+import { nextReviewCard, positionBasis, positionDraft } from './positionDraft'
 import { PromptBasisEditor } from './PromptBasisEditor'
 import { useUiText } from '../../../uiText'
 import { CanvasAssociations, type AssociationEntry, type AssociationDetailContext } from './CanvasAssociations'
 import { associationSources, includeConnectedSources, pendingOutputLabel, associationIssues } from './associationSources'
 import { InputBindingReferences } from './InputBindingReferences'
 import { DesignVideoMediaUses } from './DesignVideoMediaUses'
-import { Alert, Input, Dropdown, Popover, Space, Switch, theme } from 'antd'
+import { Alert, Checkbox, Input, Dropdown, Popover, Space, Switch, theme } from 'antd'
 import { ArrowUpOutlined, DownOutlined, ExclamationCircleTwoTone } from '@ant-design/icons'
 import { StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { AudioCapability, CanvasResolvedOutput, ImageModelCard, ModelCategoryKey, TextModelCard } from '../../../services/generated'
@@ -45,7 +45,7 @@ function audioCapabilityStatus(capability?: AudioCapability) {
 }
 
 /** 模型卡共享受控 Composer 布局，参数由各模态组件表达。 */
-export function ModelRenderer({ promptRequest, card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, productionAssociation, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
+export function ModelRenderer({ smartRequest, promptRequest, card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, productionAssociation, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
   const uiText = useUiText()
   const { token } = theme.useToken()
   const promptEditor = useRef<PromptEditorHandle>(null)
@@ -59,6 +59,8 @@ export function ModelRenderer({ promptRequest, card: raw, savedCard, savedRevisi
   const protectedPrompt = !!generated || (card.type === 'model.video' && !!linkedShot)
   const writePrompt = useContext(WritePromptContext)
   const [designOpen, setDesignOpen] = useState(false)
+  const [reviewNext, setReviewNext] = useState<string>()
+  const [reviewing, setReviewing] = useState(false)
   const [writing, setWriting] = useState(false)
   const fromShot = linkedShot && card.type !== 'model.text'
   const hasBody = card.prompt?.segments?.some(part => part.kind !== 'text' || part.text)
@@ -67,9 +69,9 @@ export function ModelRenderer({ promptRequest, card: raw, savedCard, savedRevisi
     if (!promptRequest || !editorOpen || openedPrompt.current === promptRequest) return
     openedPrompt.current = promptRequest
     if (!fromShot || disabled || busy) return
-    if (hasBody) setWriting(true)
+    if (hasBody || smartRequest) setWriting(true)
     else setDesignOpen(true)
-  }, [promptRequest, editorOpen, fromShot, disabled, busy, hasBody])
+  }, [smartRequest, promptRequest, editorOpen, fromShot, disabled, busy, hasBody])
   const [suggestion, setSuggestion] = useState('')
   const [assistantBusy, setAssistantBusy] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -239,7 +241,8 @@ export function ModelRenderer({ promptRequest, card: raw, savedCard, savedRevisi
     if (typeof value.audio === 'boolean' && !audioSwitch) diagnostics.push(uiText("当前视频模式无法切换音轨，已有设置已保留"))
     if (typeof value.seed === 'number' && !capability.supports_seed) diagnostics.push(uiText("当前模型不支持已有随机种子，配置已保留"))
   }
-  const writingBasis = writing && linkedShot && card.type !== 'model.text'
+  const nextReview = reviewing && card.type === 'model.video' ? nextReviewCard(document, card.id) : undefined
+  const writingBasis = (writing || reviewing) && linkedShot && card.type !== 'model.text'
     ? positionBasis(document, card, videoCard?.config?.seconds) : undefined
   const designDraft = designOpen && linkedShot && card.type !== 'model.text'
     ? positionDraft(document, card, videoCard?.config?.seconds) : undefined
@@ -500,6 +503,8 @@ export function ModelRenderer({ promptRequest, card: raw, savedCard, savedRevisi
               disabled: disabled || busy, onClick: () => setDesignOpen(true) }] : []),
             ...(!linkedShot || card.type !== 'model.text' ? [{ key: 'write', label: uiText("智能编写"), disabled: disabled || busy,
               onClick: () => { setAssistantBusy(false); setWriting(true) } }] : []),
+            ...(card.type !== 'model.text' ? [{ key: 'review', label: uiText('审查提示词'), disabled: disabled || busy || !hasBody,
+              onClick: () => { setAssistantBusy(false); setReviewNext(undefined); setReviewing(true) } }] : []),
             { key: 'preview', label: uiText("查看完整执行提示词"), onClick: () => setPreviewOpen(true) },
           ] }}>
             <WorkbenchButton size="small" aria-label={uiText("提示词操作")} icon={<DownOutlined />} />
@@ -516,6 +521,22 @@ export function ModelRenderer({ promptRequest, card: raw, savedCard, savedRevisi
           <CanvasTextPreview text={designDraft.text} label={uiText('按设计编写')} />
         </>}
       </WorkbenchModal>}
+      <WorkbenchModal title={uiText('审查提示词')} open={reviewing} okText={uiText('开始审查')}
+        okButtonProps={{ disabled: disabled || busy || !hasBody }}
+        onCancel={() => setReviewing(false)} onOk={() => {
+          if (disabled || busy || !hasBody || card.type === 'model.text') return
+          const basis = writingBasis && 'text' in writingBasis ? writingBasis.text : undefined
+          if (writePrompt(card.id, '', basis, { kind: card.type === 'model.video' ? 'video' : 'image', next: nextReview?.id === reviewNext ? reviewNext : undefined })) setReviewing(false)
+          else setAssistantBusy(true)
+        }}>
+        <p>{uiText('由画布助手只读审查当前卡，逐段给出语义疑点和修改建议。是否可执行请以预检为准。')}</p>
+        {nextReview && <Checkbox checked={reviewNext === nextReview.id} onChange={event => setReviewNext(event.target.checked ? nextReview.id : undefined)}>
+          {uiText('同时审查下一段')}
+        </Checkbox>}
+        {writingBasis && ('issue' in writingBasis ? <Alert type="warning" message={uiText(writingBasis.issue)} />
+          : <CanvasTextPreview text={writingBasis.text} label={uiText('按设计编写')} />)}
+        {assistantBusy && <Alert type="warning" message={uiText("请先完成当前操作")} />}
+      </WorkbenchModal>
       <WorkbenchModal title={uiText("智能编写")} open={writing} okText={uiText("开始编写")}
         okButtonProps={{ disabled: disabled || busy || !!(writingBasis && 'issue' in writingBasis) }}
         onCancel={() => setWriting(false)} onOk={() => {

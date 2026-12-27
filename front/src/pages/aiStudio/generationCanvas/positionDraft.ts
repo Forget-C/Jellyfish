@@ -33,3 +33,19 @@ export function positionBasis(document: CanvasDocument, card: ImageModelCard | V
     camera, participants: shot.participants, sound: sound ? sound.text : undefined,
   })
 }
+
+/** 同一版内只取紧邻的下一段。归属不唯一或未建卡时不扩大审查范围。 */
+export function nextReviewCard(document: CanvasDocument, id: string) {
+  const owners = document.cards?.flatMap(shot => shot.type === 'direction.shot' && 'productions' in shot
+    ? (shot.productions ?? []).filter(item => item.model_card_id === id).map(item => ({ shot, item })) : [])
+  if (owners?.length !== 1 || !owners[0].item.position_id) return
+  const { shot, item } = owners[0]
+  const positions = arrangedPositions(shot).filter(value => value.purpose === 'segment')
+  const index = positions.findIndex(value => value.position_id === item.position_id)
+  const next = positions[index + 1]
+  if (index < 0 || !next || positions[index].alternative !== next.alternative) return
+  const links = shot.productions?.filter(entry => entry.position_id === next.position_id && entry.role === 'segment')
+  if (links?.length !== 1) return
+  const card = document.cards?.find(entry => entry.id === links[0].model_card_id)
+  if (card?.type === 'model.video' && 'prompt' in card && card.prompt?.segments?.length) return card
+}
