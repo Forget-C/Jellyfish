@@ -99,7 +99,7 @@ function StillPrompt({ shot, plan, row, busy, save }: {
     {'issue' in result && <div>{t(result.issue)} · {t('可手动编写')}</div>}
     <label>{t('图片提示词正文')}<Input.TextArea autoSize value={text} onChange={e => setEdit(e.target.value)} /></label>
     {images.picker}
-    <PromptActions revision={plan.revision} saved={saved} draft={'text' in result ? result.text : undefined}
+    <PromptActions plan={plan} edit={setEdit} saved={saved} draft={'text' in result ? result.text : undefined}
       prompt={{ shot_id, approach_id, position_id, purpose, text, references: images.references }}
       editing={edit !== undefined} busy={busy} images={images} save={save} reset={() => setEdit(undefined)} />
     {saved && <details>

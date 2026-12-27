@@ -1,3 +1,4 @@
+import { PromptComparison } from './PromptComparison'
 import { videoDraft, missingLine } from './videoDraft'
 import { Button, Input } from 'antd'
 import { createContext, useContext, useState } from 'react'
@@ -56,6 +57,7 @@ export function WritingCandidate({ task, plan, disabled, choose }: {
 }) {
   const t = useUiText()
   const [edit, setEdit] = useState<string>()
+  const [kept, keep] = useState(false)
   const candidate: PositionPrompt | undefined = task.result?.writing
   if (!candidate) return <p>{t('智能编写')} · {task.metadata?.writing} · {task.error || task.status}</p>
   const text = edit ?? candidate.text
@@ -71,12 +73,13 @@ export function WritingCandidate({ task, plan, disabled, choose }: {
   return <fieldset style={{ minWidth: 0 }}>
     <legend>{t('智能编写')} · {candidate.position_id} · {task.task_id.slice(0, 8)}</legend>
     <p>{task.result?.text}</p>
-    {current && <p>{t('已保存正文')} · {current.text}</p>}
+    {current && <PromptComparison plan={plan} before={current.text} prompt={{ ...candidate, text }} reason={t('智能编写')} disabled={disabled || stale || kept} done={() => keep(true)} />}
     <Input.TextArea autoSize aria-label={t('智能编写候选')} value={text} onChange={e => setEdit(e.target.value)} />
     {design?.issue && <p role="alert">{t(design.issue)}</p>}
     {missing && <p role="alert">{t('请核对覆盖和先后顺序')} · {missing}</p>}
     {candidate.references?.map((ref, i) => <div key={i}>{i + 1} · {ref.participant_id} · {ref.purpose} · {ref.file_id}</div>)}
-    {stale ? t('方案已更新，请重新核对') :
+    {!stale && current && <Button disabled={disabled} onClick={() => keep(!kept)}>{t(kept ? '重新核对候选' : '保留原稿')}</Button>}
+    {kept ? t('已结束核对') : stale ? t('方案已更新，请重新核对') :
       <Button disabled={disabled || !text.trim()} onClick={() => choose({ write_prompt: { ...candidate, text } })}>
         {t('采用编写候选')}
       </Button>}
