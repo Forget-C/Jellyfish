@@ -27,19 +27,33 @@ def _check_access(plan, operator):
             or detail["id"] != keep["file_id"] or sorted(detail["projects"]) != keep["project_ids"]
             or project not in detail["removal_project_ids"]):
         raise ValueError
-    locations = detail["asset_locations"]
-    expected = 1 + len(keep["fixed_references"])
-    if (detail["usage_count"] != expected or len(locations) != expected
-            or sorted(detail["task_locations"], key=lambda task: task["task_id"]) != keep["task_locations"]):
+    if sorted(detail["task_locations"], key=lambda task: task["task_id"]) != keep["task_locations"]:
         raise ValueError
-    if not any(item["asset_id"] == plan["remove"]["character_id"]
-               and item["image_id"] == plan["remove"]["member_id"] for item in locations):
+    _check_locations(plan, detail)
+
+
+def _check_locations(plan, detail):
+    """逐一匹配并消耗位置，隐藏、未知或重复的位置都不能靠总数一致放行。"""
+    keep = plan["keep"]
+    project = plan["scope"]["project_id"]
+    locations = list(detail["asset_locations"])
+    if detail["usage_count"] != len(locations):
         raise ValueError
-    if keep["fixed_references"]:
-        ref, = keep["fixed_references"]
-        if not ref["look_id"] or not any(item["look_id"] == ref["look_id"]
-                                         and item["source_image_id"] is None for item in locations):
+    expected = [{"kind": "character", "asset_id": plan["remove"]["character_id"],
+                 "image_id": plan["remove"]["member_id"]}, *keep["shared_locations"]]
+    for ref in keep["fixed_references"]:
+        if not ref["look_id"]:
             raise ValueError
+        expected.append({"kind": "character", "asset_id": ref["character_id"], "look_id": ref["look_id"],
+                         "look_image_id": None, "source_image_id": None})
+    for position in expected:
+        match = next((item for item in locations if item["project_id"] == project
+                      and all(item[key] == value for key, value in position.items())), None)
+        if not match:
+            raise ValueError
+        locations.remove(match)
+    if locations:
+        raise ValueError
 
 
 def _backup(plan, row):
