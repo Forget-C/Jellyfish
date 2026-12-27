@@ -282,7 +282,7 @@ def organize(llm, inputs):
                          sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     saved = inputs.get('saved') or {'basis': basis, 'batches': {}, 'material_capacity': inputs['material_capacity']}
     if saved['basis'] != basis:
-        raise ValueError('整理依据已变化，请核对后重新整理')
+        raise DirectingOutputError('整理依据已变化，请核对后重新整理')
     for index, batch in enumerate(pending):
         if inputs['stopped'].is_set():
             raise TimeoutError('整理已取消')

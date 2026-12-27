@@ -17,7 +17,8 @@ def invoke_storyboard_json(llm, inputs: dict, contract, instruction: str, error_
     """单次调用校验 JSON，失败时将阶段和响应正文保存在技术诊断中。"""
     response = llm.invoke([
         SystemMessage(content=instruction + '\n' + json.dumps(contract.model_json_schema(), ensure_ascii=False)),
-        HumanMessage(content=json.dumps(inputs, ensure_ascii=False)),
+        # MySQL 读回检查点时会重排对象键，审查重放必须保留同一请求内容。
+        HumanMessage(content=json.dumps(inputs, ensure_ascii=False, sort_keys=contract is StoryboardReviewReport)),
     ])
     content = response.content
     if isinstance(content, str):

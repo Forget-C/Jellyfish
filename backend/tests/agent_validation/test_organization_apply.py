@@ -13,6 +13,10 @@ from .test_shooting_batch import data, prepare
 
 @pytest.mark.parametrize('cancel', [False, True])
 def test_adoption_during_organization(cancel):
+    adoption(cancel)
+
+
+def adoption(cancel, timing=None, edit=True):
     entered, release = Event(), Event()
 
     def extract(request):
@@ -40,13 +44,13 @@ def test_adoption_during_organization(cancel):
         path, body = prepare(client, '红伞落地。红伞举起。红伞收起。蓝帽落地。蓝帽飞走。')
         body['targets'] = dict.fromkeys('abcde')
         query = dict(project_id='project')
-        data(client.post(path + '/object-batch', params=query, json=body))
+        accepted = data(client.post(path + '/object-batch', params=query, json=body))
         objects = path + '/cross-scene-objects'
 
         def read():
             return data(client.get(objects, params=query))
 
-        worker = launch()
+        worker = launch(interrupt='formal-organization-' + timing if timing else None)
         try:
             wait_for(worker, entered.is_set)
             task, = data(client.get(path, params=query))["organization_tasks"]
@@ -56,19 +60,45 @@ def test_adoption_during_organization(cancel):
             key = c['candidate']['id']
             choice = dict(task_id=c['task_id'], story_id=key)
             change = dict(revision=before['revision'], decisions={key: choice}, expected_impact={})
-            data(client.post(objects, params=query, json=change))
+            if edit:
+                data(client.post(objects, params=query, json=change))
             saved = read()
             if cancel:
                 client.post(url + '/cancel', json={}).raise_for_status()
         finally:
             release.set()
+        if timing:
+            assert worker.wait(timeout=40) == (81 if timing == 'before' else 82)
+            committed = read()
+            assert len(receipts) == 7
+            if timing == 'before':
+                assert committed['items'] == saved['items']
+                assert data(client.get(url + '/status'))['status'] != 'succeeded'
+            replay = client.post(path + '/object-batch', params=query, json=body)
+            if edit:
+                assert replay.status_code == 409 and '划分已变化' in replay.text
+            else:
+                assert data(replay)['object_task_ids'] == accepted['object_task_ids']
+            assert data(client.get(path, params=query))['object_task_ids'] == accepted['object_task_ids']
+            worker = launch()
         wait_for(worker, lambda: data(client.get(url + '/status'))['status'] in ('failed', 'succeeded', 'cancelled'))
         outcome = data(client.get(url + '/result'))
         print(task, outcome['status'], outcome['error'], len(receipts))
+        if timing == 'before' and edit:
+            assert outcome['status'] == 'failed' and '整理依据已变化' in outcome['error']
+            assert read()['items'] == saved['items'] and len(receipts) == 7
+            return
         assert outcome['status'] == ('cancelled' if cancel else 'succeeded')
         opened = read()
+        if timing == 'after':
+            assert opened == committed
         rows = {item['scene_id']: item for item in opened['items']}
         assert set(rows) == set('abcde')
+        if not edit:
+            assert rows['a']['story_id'] and rows['a']['story_id'] == rows['b']['story_id'] == rows['c']['story_id']
+            assert rows['d']['story_id'] and rows['d']['story_id'] == rows['e']['story_id']
+            assert len(receipts) == 7
+            return
         assert rows['c']['adopted'] and rows['c']['candidate']['description'] == '旧物'
         assert len(receipts) == 7
         if cancel:

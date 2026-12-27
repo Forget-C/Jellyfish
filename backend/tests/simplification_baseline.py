@@ -153,7 +153,7 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False, revocable_access=False, competing_users=False):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False, revocable_access=False, competing_users=False, interrupt_delivery=None):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
     # 原候选组条件只作历史对照。当前 API 只接收能收紧默认值的隔离约束。
@@ -200,6 +200,11 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
                 raise ValueError('MySQL verification requires loopback and no backend/.env')
             env.update(isolated_storage_environment(), DATABASE_URL=os.environ[TARGET_ENV])
             database = None
+        if interrupt_delivery:
+            if not mysql or api_module != ['uvicorn', 'app.main:app'] or interrupt_delivery not in ('before', 'after'):
+                raise ValueError('交付断点需要独立 MySQL 验证进程')
+            api_module = ['uvicorn', 'tests.agent_validation.test_mysql_formal:delivery_api', '--factory']
+            env['INTERRUPT_DELIVERY'] = interrupt_delivery
         validate_worker_environment(env, sqlite_root=sqlite_root)
         server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), provider_handler(requests, case)))
         Thread(target=server.serve_forever, daemon=True).start()
