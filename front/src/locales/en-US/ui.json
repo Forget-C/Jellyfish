@@ -1,4 +1,10 @@
 {
+  "本地内容": "Local content",
+  "服务器内容": "Server content",
+  "查看完整画布数据": "View full canvas data",
+  "未能读取最新内容，保留本地前会再次核对。": "Could not load the latest version. It will be checked again before saving your changes.",
+  "服务器内容已更新，请重新核对后再保存": "The server version changed. Review it again before saving.",
+  "保留本地会覆盖整张服务器画布，使用服务器内容会放弃本地修改。": "Keeping local changes replaces the entire server canvas. Using the server version discards local changes.",
   "检查报告已返回，请查看检查结果": "The report is ready. Review the findings.",
   "继续内容分类": "Resume content classification",
   "沿用原操作的剩余额度。仅补查缺口和受影响的分类，修改建议或全章解释可能需要重读全文。": "Use the remaining budget to check gaps and affected classifications. Changes to suggestions or chapter notes may require rereading the entire text.",
