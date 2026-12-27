@@ -139,6 +139,14 @@ class ControlledModel:
         if 'read_direction_scope' in control.get('classification_tools', []):
             usage = control.get('budget_usage')
             control.setdefault('direction_calls', []).append([message.content for message in messages])
+            if messages[-1].type == 'human' and messages[-1].content.startswith('{"basis":'):
+                batch = json.loads(messages[-1].content)
+                if batch['positions'] == [2, 3]:
+                    return AIMessage(content='{"shots":[', response_metadata={'finish_reason': 'length'})
+                item = batch['basis']['scenes'][0]['items'][batch['positions'][0]-1]
+                shot = dict(item_ids=[item['id']], picture='晨光下空厂' + item['text'], sound='远处一声汽笛',
+                            intent='以声衬静', technique='固定全景留白', duration=4)
+                return AIMessage(content=json.dumps(dict(shots=[shot])), response_metadata={'finish_reason': 'stop'})
             if messages[-1].type != 'tool':
                 # 让公开场所修改或项目撤权先于 Worker 的工具查询落地。
                 deadline = monotonic() + 40
@@ -148,6 +156,10 @@ class ControlledModel:
                                  response_metadata={'finish_reason': 'tool_calls'})
             scope = json.loads(messages[-1].content)
             if 'storyboard' in scope:
+                if scope['storyboard'].get('arrange'):
+                    order = [dict(item_ids=[item['id']], beat='鸣笛' if i == 0 else '灯',
+                                  before=str(i), after=str(i + 1)) for i, item in enumerate(scope['scenes'][0]['items'])]
+                    return AIMessage(content=json.dumps(dict(order=order)))
                 item = scope['scenes'][0]['items'][0]
                 shot = dict(item_ids=[item['id']], picture='晨光下空厂', sound='远处一声汽笛', intent='以声衬静',
                             technique=scope['storyboard']['design']['camera']['text'] + '留白', duration=4)

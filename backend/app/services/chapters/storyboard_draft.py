@@ -1,5 +1,7 @@
 """单场分镜只提交待审稿，不能通过专业决定写入正式方案。"""
 import asyncio
+import json
+from itertools import groupby
 from pathlib import Path
 from uuid import uuid4
 
@@ -110,8 +112,17 @@ def generate_draft(llm, scope):
 
     agent = build_chat_agent(llm.model, tools=[read_direction_scope], middleware=[decide], system_prompt=prompt.content)
     reply = agent.invoke({'messages': [HumanMessage(content='请完成本场文字分镜草案。')]})['messages'][-1]
+    if scope.storyboard.get('arrange'):
+        shots = _detail(llm, scope, reply.text, prompt)
+    else:
+        shots = _validate(scope, reply.text)
+    covered = frozenset(key for shot in shots for key in shot.item_ids)
+    return shots, _control(llm, scope, None, covered)
+
+
+def _validate(scope, text):
     try:
-        draft = Draft.model_validate_json(reply.text)
+        draft = Draft.model_validate_json(text)
     except ValidationError as exc:
         raise DirectingOutputError('分镜草案格式无效') from exc
     allowed = {item['id'] for item in scope.scenes[0]['items']}
@@ -123,5 +134,61 @@ def generate_draft(llm, scope):
                             for p in item['participants'] if set(p.get('modes', [])) != {'mentioned'}}
             if any(player.participant_id not in participants for player in shot.staging.players):
                 raise DirectingOutputError('请只安排本镜实际参与者')
-    covered = frozenset(key for shot in draft.shots for key in shot.item_ids)
-    return draft.shots, _control(llm, scope, None, covered)
+    return draft.shots
+
+
+class Position(BaseModel, extra='forbid', str_strip_whitespace=True):
+    item_ids: list[str] = Field(min_length=1)
+    beat: str = Field(min_length=1)
+    before: str = Field(min_length=1)
+    after: str = Field(min_length=1)
+
+
+class Arrangement(BaseModel, extra='forbid'):
+    order: list[Position] = Field(min_length=1)
+
+
+def _arrangement(scope, text):
+    """锁定安排后才决定批次，保护原稿条目的相对位置和镜数。"""
+    try:
+        order = Arrangement.model_validate_json(text).order
+    except ValidationError as exc:
+        raise DirectingOutputError('镜头安排不完整') from exc
+    items = scope.scenes[0]['items']
+    keys = [key for pos in order for key in pos.item_ids]
+    if set(keys) != {item['id'] for item in items} or any(len(set(p.item_ids)) != len(p.item_ids) for p in order):
+        raise DirectingOutputError('镜头安排未覆盖本场或引用越界')
+    protected = [item['id'] for item in items if item['attributes'].get('shot_number')
+                 and item['id'] not in scope.storyboard['redo_ids']]
+    if ([key for key in keys if key in protected] != protected
+            or any(len(set(pos.item_ids).intersection(protected)) > 1 for pos in order)):
+        raise DirectingOutputError('请先确认原稿镜数或顺序变化')
+    if any(a.after != b.before for a, b in zip(order, order[1:])):
+        raise DirectingOutputError('镜头安排的前后状态不衔接')
+    return [pos.model_dump() for pos in order]
+
+
+def _detail(llm, scope, text, prompt):
+    """按相邻叙事动作提交。沿用 Worker 的逐次回包检查点，恢复时顺序复验。"""
+    order = _arrangement(scope, text)
+    batches = [[i for i, _ in group] for _, group in groupby(enumerate(order, 1), lambda pair: pair[1]['beat'])]
+    shots = []
+    while batches:
+        positions = batches.pop(0)
+        payload = dict(basis=scope.model_dump(mode='json'), order=order, positions=positions,
+                       previous=shots[-1].model_dump() if shots else None)
+        if not llm.budget.recovering:
+            _control(llm, scope, 'model')
+        reply = llm.invoke([prompt, HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
+        reason = reply.response_metadata.get('finish_reason', 'stop')
+        if reason == 'length' and len(positions) > 1:
+            split = len(positions) // 2
+            batches[:0] = [positions[:split], positions[split:]]
+            continue
+        if reason != 'stop' or reply.tool_calls or reply.invalid_tool_calls:
+            raise DirectingOutputError(f'第 {positions[0]} 镜起未完整提交')
+        batch = _validate(scope, reply.text)
+        if [shot.item_ids for shot in batch] != [order[i-1]['item_ids'] for i in positions]:
+            raise DirectingOutputError('细化不能改变已安排的镜头和条目')
+        shots.extend(batch)
+    return shots
