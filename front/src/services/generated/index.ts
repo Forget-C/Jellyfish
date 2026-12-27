@@ -10,6 +10,7 @@ export type { OpenAPIConfig } from './core/OpenAPI';
 export type { Abandonment } from './models/Abandonment';
 export type { AcceptanceRequirement } from './models/AcceptanceRequirement';
 export type { AcceptanceRequirementEdit } from './models/AcceptanceRequirementEdit';
+export type { ActionSpan } from './models/ActionSpan';
 export type { ActorCopyFields } from './models/ActorCopyFields';
 export type { ActorCreate } from './models/ActorCreate';
 export type { ActorDerive } from './models/ActorDerive';
