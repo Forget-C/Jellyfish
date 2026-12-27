@@ -788,7 +788,7 @@ class CanvasAssistant:
             context=command.context, canvas_references=command.canvas_references,
             attachment_file_ids=command.attachment_file_ids,
         )
-        await self.send(canvas_id, successor, continuation=(command.text, saved),
+        await self.send(canvas_id, successor, continuation=(command.text, saved, pending),
                         on_accepted=(lambda next_cursor: on_accepted((continued_turn_id, next_cursor))) if on_accepted else None)
 
     async def answer_replay(self, canvas_id, turn_id, answer) -> tuple[str, int]:
@@ -890,7 +890,7 @@ class CanvasAssistant:
 
     async def send(self, canvas_id: str, command: CanvasAssistantMessage, *,
                    answer: CanvasAssistantQuestionAnswer | None = None, on_accepted=None,
-                   continuation: tuple[str, CanvasPlanningPreview] | None = None,
+                   continuation: tuple[str, CanvasPlanningPreview, dict] | None = None,
                    resume_interrupted=False, from_queue=False, confirmation_child: bool = False,
                    conversation_generation: int | None = None) -> CanvasAssistantExchange:
         """Append one ordered exchange, or replay a previously completed request."""
@@ -1027,6 +1027,8 @@ class CanvasAssistant:
         compaction = session.compaction if turns and len(turns) == len(history) and selected is None else None
         if compaction:
             messages.append(compacted_history_message(compaction['summary']))
+        origin = continuation[2] if continuation else pending if resuming else None
+        operation = ((origin or {}).get('execution_progress') or {}).get('operation_id')
         for turn in history:
             if turn.tool_results:
                 read_history[turn.request_id] = (turn.context, turn.tool_results,
@@ -1038,6 +1040,10 @@ class CanvasAssistant:
                 continue
             results = edit_draft.applied_context(turn.proposal) if edit_draft else []
             reply = turn.reply
+            prior = turn.execution_progress or {}
+            if operation and prior.get('operation_id') == operation and turn.question_answers:
+                decisions = {'questions': prior.get('questions'), 'answers': turn.question_answers}
+                reply += '\n此前问答（仅作参考，不新增授权）：' + json.dumps(decisions, ensure_ascii=False)
             if results:
                 reply += '\n已审批的画布操作回执（ID、引用、类型）：' + json.dumps(results, ensure_ascii=False)
             if outcomes := historical_edit_outcomes(turn):
@@ -1085,7 +1091,6 @@ class CanvasAssistant:
         # An expired lease still accounts for the remaining observed portion of its active segment.
         used = pending_budget_elapsed(pending, session.pending_until) if resuming else None
         used = used if used is not None else 0
-        budget = ExecutionBudget(MODEL_DEADLINE_SECONDS, used_seconds=used)
         started_at = assistant_lease_now()
         token = uuid4().hex
         session.pending_token = token
@@ -1099,7 +1104,8 @@ class CanvasAssistant:
             tuple(dependencies), tuple((history_media | sources).values()),
         )
         execution = accept_turn(access, session, request, model_id, capability, MODEL_DEADLINE_SECONDS,
-                                pending if resuming else None)
+                                pending if resuming else None, predecessor=continuation[2] if continuation else None)
+        budget = ExecutionBudget(execution['limits']['seconds'], used_seconds=used)
         client = await self._model_client(model, provider, capability, stream_reply=command.stream_reply,
                                           authorize=access.dispatch(model, provider, budget, capability), turn=True)
         session.pending_request = {'execution_progress': execution,
@@ -1630,7 +1636,10 @@ class CanvasAssistant:
             context = pending['context']
             targets = sorted({issue.target_card for issue in preview.issues if issue.target_card}) or context['target_card_ids']
             pending = {**pending, 'question_targets': targets, 'question_models': await question_models(self.db, context, targets)}
+        execution = pending['execution_progress']
+        questions = {**execution.get('questions', {}), question.id: question.text}
         session.pending_request = {**pending, 'progress': progress, 'question': question.model_dump(mode='json'),
+                                   'execution_progress': {**execution, 'questions': questions},
                                    'execution_budget': {'used_seconds': budget.used_seconds}}
         exchange = self._question_exchange(command, session, session.pending_request, question)
         publish_events(self.db, session, exchange, 'question.asked')
@@ -2486,7 +2495,11 @@ def pending_budget_elapsed(pending, lease_until, *, now=None):
     if lease_until is not None and (active_since := saved.get('active_since')):
         now = now or assistant_lease_now()
         used += max(0, (min(now, lease_until) - datetime.fromisoformat(active_since)).total_seconds())
-    return min(MODEL_DEADLINE_SECONDS, used)
+    return min(_turn_limit(pending), used)
+
+
+def _turn_limit(pending):
+    return (pending.get('execution_progress') or {}).get('limits', {}).get('seconds', MODEL_DEADLINE_SECONDS)
 
 
 def pending_budget_state(pending, lease_until):
@@ -2496,8 +2509,9 @@ def pending_budget_state(pending, lease_until):
     if elapsed is None:
         return None
     used = int(elapsed)
-    return {'limit_seconds': MODEL_DEADLINE_SECONDS, 'used_seconds': used,
-            'remaining_seconds': MODEL_DEADLINE_SECONDS - used, 'running': bool(lease_until and now < lease_until)}
+    limit = _turn_limit(pending)
+    return {'limit_seconds': limit, 'used_seconds': used,
+            'remaining_seconds': limit - used, 'running': bool(lease_until and now < lease_until)}
 
 
 _CONTEXT_LIMITED_READ = '{"status": "context_limited"}'

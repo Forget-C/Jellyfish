@@ -85,7 +85,7 @@ def require_new_intent(request, pending, turns):
             raise HTTPException(409, 'Assistant request still awaiting a receipt')
 
 
-def accept_turn(access, session, request, model_id, caps, deadline, previous):
+def accept_turn(access, session, request, model_id, caps, deadline, previous, *, predecessor=None):
     """接续可更新本次目标与模型，但不得重置原操作累计或更换受理主体。"""
     principal = access.access.principal
     identity = dict(initiator=principal.user.user_id, tenant_id=principal.membership.tenant_id,
@@ -93,6 +93,20 @@ def accept_turn(access, session, request, model_id, caps, deadline, previous):
                     scope=f"canvas:{access.canvas_id}:{session.conversation_generation}:{request['request_id']}")
     if previous is None:
         state = {**identity, 'intent': _intent(request), 'operation_id': uuid4().hex, 'limits': {**OPERATION_LIMITS, 'seconds': deadline}}
+        if predecessor:
+            source = predecessor.get('execution_progress') or {}
+            if (any(source.get(key) != identity[key] for key in ('initiator', 'tenant_id', 'project_id'))
+                    or not source.get('operation_id') or has_pending_dispatch(source)
+                    or 'operation' not in source.get('layers', {})):
+                raise HTTPException(409, 'Canvas assistant predecessor unavailable')
+            # 调用归属留在原轮。只传递操作层的结算、占用与累计时间，新轮重新领取自己的额度。
+            elapsed = source.get('prior_seconds', 0) + predecessor['execution_budget']['used_seconds']
+            remaining = int(OPERATION_LIMITS['seconds'] - elapsed)
+            if remaining <= 0:
+                raise HTTPException(409, 'Canvas assistant operation time exhausted')
+            state.update(operation_id=source['operation_id'], prior_seconds=elapsed)
+            state['limits']['seconds'] = min(deadline, remaining)
+            state['layers'] = {'operation': source['layers']['operation'], 'task': {'limits': state['limits']}}
     else:
         state = previous.get('execution_progress')
         if not state:

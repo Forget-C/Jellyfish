@@ -1247,16 +1247,19 @@ async def test_visible_reply_precedes_completion_and_survives_reconnect(canvas_c
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-@pytest.mark.parametrize('decision,required', [('continue', 20), ('continue', 270), ('defer', 270)])
+@pytest.mark.parametrize('decision,required,limit,reported', [
+    ('continue', 20, 524288, True), ('continue', 270, 524288, True), ('defer', 270, 524288, True),
+    ('continue', 270, 524289, True), ('continue', 270, 524289, False),
+])
 async def test_budget_question_preserves_design_and_requires_explicit_continuation(
-        canvas_client, monkeypatch, decision, required):
+        canvas_client, monkeypatch, decision, required, limit, reported):
     from app.services.chat import execution_budget
 
     elapsed = 0
     monkeypatch.setattr(execution_budget, 'monotonic', lambda: elapsed)
     async with canvas_client.canvas_sessions.begin() as db:
         (await db.get(Provider, 'canvas-provider')).api_key = 'local-test-key'
-        (await db.get(Model, 'canvas-text')).capability_profile = {'tool_calling': {'declaration': 'supported'}}
+        (await db.get(Model, 'canvas-text')).capability_profile = {'max_output_tokens': limit, 'tool_calling': {'declaration': 'supported'}}
         db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
     original = httpx.AsyncClient.send
     prompts = []
@@ -1279,6 +1282,7 @@ async def test_budget_question_preserves_design_and_requires_explicit_continuati
         else:
             message = {'role': 'assistant', 'content': '续接成果：确定缓慢推镜。'}
         return httpx.Response(200, request=request, json={
+            'usage': {'prompt_tokens': 1024, 'completion_tokens': 524288 if len(prompts) == 1 else 3} if reported else {},
             'id': 'budget', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
             'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop', 'message': message}],
         })
@@ -1314,6 +1318,11 @@ async def test_budget_question_preserves_design_and_requires_explicit_continuati
     assert accepted.json() == replay.json()
     target = accepted.json()['data']['turn_id']
     assert (target != 'source-budget') == (decision == 'continue' and mode == 'new_turn')
+    if limit > 524288:
+        await wait_for_chat_event(canvas_client, url, target, 'turn.interrupted')
+        assert len(prompts) == 1
+        assert (await canvas_client.post(endpoint, json=body)).json() == accepted.json()
+        return
     await wait_for_chat_event(canvas_client, url, target, 'turn.completed')
     history = (await canvas_client.get(url + '/snapshot')).json()['data']['history']['turns']
     source = next(turn for turn in history if turn['request_id'] == 'source-budget')
@@ -1327,6 +1336,8 @@ async def test_budget_question_preserves_design_and_requires_explicit_continuati
         model_input = json.dumps(prompts[-1], ensure_ascii=False)
         assert ('剩余 300 秒' if mode == 'new_turn' else '剩余 220 秒') in model_input
         assert '初步设计' in model_input
+        if mode == 'new_turn':
+            assert question['text'] in model_input and question['id'] in model_input
 
 
 @pytest.mark.asyncio
