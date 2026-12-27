@@ -99,6 +99,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
   const [unconfirmed, setUnconfirmed] = useState(false)
   const [alternate, setAlternate] = useState<Recovery>()
   const [recovery, setRecovery] = useState<Recovery>()
+  const [conflictServer, setConflictServer] = useState<CanvasRead>()
   const [conflict, setConflict] = useState(false)
   const [settingsDraft, setSettingsDraft] = useState<CanvasSettingsChanges>()
   const state = useRef<{ scope: string; draftKey?: string; current?: CanvasRead; document?: CanvasDocument; pending?: PendingSave; blocked?: CanvasDocument; recovery?: Recovery; initialBefore?: CanvasDocument; conflict: boolean }>({ scope: key, conflict: false })
@@ -134,6 +135,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     let active = true
     state.current = { scope: key, conflict: false }; inFlight.current = undefined; cleaner.current = undefined
     history.current = { scope: key, past: [], future: [] }
+    setConflictServer(undefined)
     setStoryboardApplication(undefined)
     setSettingsDraft(undefined)
     setCurrent(undefined); setDocument(undefined); setError(''); setConflict(false); setRecovery(undefined); setAlternate(undefined); setCheckedReceipt(undefined); setUnconfirmed(false); setSaving(false); setInitialApplying(false)
@@ -348,7 +350,18 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
           if (staged) {
             s.initialBefore = undefined; setInitialApplying(false)
           }
-          if (reason.status === 409 && (!staged || settings)) { s.conflict = true; setConflict(true) }
+          if (reason.status === 409 && (!staged || settings)) {
+            s.conflict = true
+            setConflict(true)
+            try {
+              const latest = await readCanvas(s.current!.id, s.current!.revision === -1)
+              if (s !== state.current || !ownership.canEdit()) return false
+              setConflictServer(latest.data ?? undefined)
+            } catch {
+              if (s !== state.current || !ownership.canEdit()) return false
+              setConflictServer(undefined)
+            }
+          }
         }
         // 暂停相同失败正文；未知结果保留原请求，手动保存可随时核实。
         s.blocked = structuredClone(s.pending ? s.document : failedDocument as CanvasDocument)
@@ -475,7 +488,10 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       if (changed && !staged && !settingsOnly) {
         s.conflict = true; setConflict(true); setError(uiText("REVISION_CONFLICT: 服务器已有更新，本地恢复内容保留，请核对后选择"))
       }
-      s.current = response.data; s.document = cleaner.current!(recovered); s.pending = undefined; s.recovery = undefined
+      // 对照快照不推进保存依据，否则再次重开会跳过尚未解决的冲突。
+      if (s.conflict) setConflictServer(response.data)
+      s.current = s.conflict ? baseline : response.data
+      s.document = cleaner.current!(recovered); s.pending = undefined; s.recovery = undefined
       history.current = { scope: key, past: [], future: [] }
       const approvedRevisions = command?.assistantConfirmationText ? assistantAppliedGroups?.length ?? 0 : 1
       if (!changed && staged && command && approvedRevisions > 0 && (!command.assistantProposalId ||
@@ -531,10 +547,17 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     if (s.pending || s.recovery?.pending) { setError(uiText("请先核实未明保存请求，再处理冲突或放弃内容")); return false }
     try {
       const snapshot = s.document
+      const previous = s.current
+      const recoveryAtStart = s.recovery
       const response = await readCanvas(canvasId!, s.current?.revision === -1)
       if (!response.data || s !== state.current) return false
       // 取得编辑权后的读取可能晚于首次输入或保存回执。
-      if (s.document !== snapshot || s.pending) return false
+      if (s.document !== snapshot || s.current !== previous || s.recovery !== recoveryAtStart || s.pending || !ownership.canEdit()) return false
+      if (keepLocal && s.conflict && conflictServer?.revision !== response.data.revision) {
+        setConflictServer(response.data)
+        setError(uiText("服务器内容已更新，请重新核对后再保存"))
+        return false
+      }
       keepLocal = keepLocal && !same(s.document, s.current?.document)
       if (keepLocal && s.document && !preservesFixedSource(response.data.document, s.document)) {
         setError(uiText("本地内容的固定原文与服务器不同，请先核对后使用服务器内容"))
@@ -543,7 +566,9 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       const unchanged = s.current?.revision === response.data.revision
       s.current = response.data; if (!keepLocal) { s.document = response.data.document; if (!preserveHandoff || !unchanged) history.current = { scope: key, past: [], future: [] } }
       s.conflict = false; s.recovery = undefined
-      setCurrent(s.current); setDocument(s.document); setRecovery(undefined); setConflict(false); setError(''); persist(); return true
+      setConflictServer(undefined)
+      setCurrent(s.current); setDocument(s.document); setRecovery(undefined); setConflict(false); setError(''); persist()
+      return keepLocal ? save() : true
     } catch (reason) { setError(describe(reason)); return false }
   }
   const refreshForLink = async () => {
@@ -728,6 +753,6 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
   const past = history.current.past
   const lastChange = history.current.scope === key ? past[past.length - 1] : undefined
   return { refreshForLink, assistantUndone: undoLabels?.key === key ? undoLabels.ids : [], handoffStoryboardApplication, canUndoArrangement: !!lastChange && 'document' in lastChange && !!lastChange.arrangement, saveDiagnostic, configureCatalog, takeover, current, document, edit, recordAction, save, saveForAssistant, saving, initialApplying, storyboardApplication, applyInitialCandidate, applyReviewedCandidate, prepareReview, prepareCommittedEdit, commitVisualContinuity, commitAssistantLayoutGroup, commitAssistantProposal, retireAssistantRecovery, dirty, error: error === '此画布已不可用' ? uiText(error) : error, storageError: storageError === '本地恢复记录无法读取；未覆盖服务器内容' ? uiText(storageError) : storageError, recovery, alternate, switchRecovery, viewingOld: state.current.draftKey === key + ':previous',
-    checkedReceipt, unconfirmed, conflict, restore, reload, ownership, requestLeave, needsLeaveProtection, renameSceneCanvas, pendingRename, commitSettings, pendingSettings, settingsDraft, clearSettingsDraft: () => setSettingsDraft(undefined),
+    checkedReceipt, unconfirmed, conflict, conflictServer, restore, reload, ownership, requestLeave, needsLeaveProtection, renameSceneCanvas, pendingRename, commitSettings, pendingSettings, settingsDraft, clearSettingsDraft: () => setSettingsDraft(undefined),
     undo: () => travel('past'), redo: () => travel('future'), canUndo: history.current.scope === key && !!history.current.past.length, canRedo: history.current.scope === key && !!history.current.future.length }
 }

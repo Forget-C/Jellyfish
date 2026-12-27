@@ -34,6 +34,27 @@ import type { CanvasSourceItem } from './CanvasSourcePopover'
 import type { GenerationCard } from './graphRules'
 import type { CanvasInspectTarget } from './canvasDiagnosticNavigation'
 
+/** 优先展示不同卡片的正文，完整快照保留配置、连线和其他非文本差异。 */
+function RecoveryVersion({ label, value, other }: { label: string; value?: CanvasDocument; other?: CanvasDocument }) {
+  const uiText = useUiText()
+  const reference = new Map(other?.cards?.map(card => [card.id, card]))
+  return <section aria-label={label}>
+    <strong>{label} · {value?.name}</strong>
+    {value ? <div className="canvas-recovery-document">
+      {value.cards?.map(card => {
+        if (JSON.stringify(card) === JSON.stringify(reference.get(card.id))) return null
+        return <p key={card.id}>{value.display_titles?.[card.id] || ('name' in card && card.name) || card.id}
+          {card.type === 'content.text' && 'text' in card && <span> · {card.text}</span>}
+        </p>
+      })}
+      <details>
+        <summary>{uiText("查看完整画布数据")}</summary>
+        <pre>{JSON.stringify(value, null, 2)}</pre>
+      </details>
+    </div> : <p>{uiText("未能读取最新内容，保留本地前会再次核对。")}</p>}
+  </section>
+}
+
 /** 浏览仅限同一画布的真实位置，不使用业务内容撤销记录。 */
 function CanvasHistoryControls({ storageKey, requestLeave }: { storageKey: string; requestLeave: () => Promise<boolean> }) {
   const uiText = useUiText()
@@ -204,6 +225,8 @@ function OwnedCanvasWorkspace({
   const assistantHighlight = assistantMarks?.scope === scope ? assistantMarks.value : persistedHighlight
 
   const frameDisabled = !ownership.editable || !!editor.recovery || editor.conflict || editor.initialApplying
+  const localVersion = editor.recovery?.document ?? document
+  const serverVersion = (editor.conflict ? editor.conflictServer : current)?.document
   const pendingRecovery = editor.recovery?.pending
   const [recoveryHidden, setRecoveryHidden] = useState(false)
   useEffect(() => setRecoveryHidden(false), [editor.recovery, editor.conflict, ownership.editable])
@@ -309,7 +332,7 @@ function OwnedCanvasWorkspace({
       </div>
     </header>
     <div className="generation-feedback">
-    {(hostError || (!editor.recovery && editor.error)) && <Alert type="error" showIcon message={hostError || editor.error} action={hostErrorAction} />}
+    {(hostError || (!editor.recovery && (!editor.conflict || recoveryHidden) && editor.error)) && <Alert type="error" showIcon message={hostError || editor.error} action={hostErrorAction} />}
     {renderFeedback?.(current)}
     {editor.storageError && <Alert type="warning" message={editor.storageError} />}
     {canvasId && !ownership.editable && <Alert type="warning" message={ownership.message || (ownership.state === 'unsupported' ? uiText("浏览器不支持编辑所有权保护，当前只读") : uiText("此画布当前只读"))} action={!ownership.readOnly && <Space><Button onClick={ownership.takeEditing}>{uiText("取得编辑权")}</Button>{ownership.state === 'choice' && <><Button onClick={() => ownership.chooseHandoff('save')}>{uiText("保存后交接")}</Button><Button onClick={() => ownership.chooseHandoff('discard')}>{uiText("放弃后交接")}</Button></>}</Space>} />}
@@ -341,7 +364,12 @@ function OwnedCanvasWorkspace({
       action={!pendingRecovery?.assistantAutomatic &&
         <Button disabled={!ownership.editable || saving} onClick={() => void editor.restore(true)}>{pendingRecovery?.assistantProposalId || pendingRecovery?.draftAssistantApproval
           ? uiText("确认提交原审批选择") : uiText("确认提交原保存请求")}</Button>} />}
-    {editor.conflict && <Alert type="warning" message={uiText("修订冲突，本地内容已保留。核对后选择处理方式")} action={<Space><Button disabled={!ownership.editable || saving} onClick={() => editor.reload(true)}>{uiText("保留本地并以最新修订保存")}</Button><Button disabled={!ownership.editable || saving} onClick={() => editor.reload()}>{uiText("使用服务器内容")}</Button></Space>} />}
+    {editor.conflict && editor.error && <Alert type="error" message={editor.error} />}
+    {editor.conflict && <Alert type="warning" message={uiText("修订冲突，本地内容已保留。核对后选择处理方式")} description={uiText("保留本地会覆盖整张服务器画布，使用服务器内容会放弃本地修改。")} action={<Space wrap><Button disabled={!ownership.editable || saving} onClick={() => editor.reload(true)}>{uiText("保留本地并以最新修订保存")}</Button><Button disabled={!ownership.editable || saving} onClick={() => editor.reload()}>{uiText("使用服务器内容")}</Button></Space>} />}
+    {!recoveryHidden && (editor.conflict || editor.recovery) && <>
+      <RecoveryVersion label={uiText("本地内容")} value={localVersion} other={serverVersion} />
+      <RecoveryVersion label={uiText("服务器内容")} value={serverVersion} other={localVersion} />
+    </>}
       </WorkbenchModal>
       <WorkbenchModal title={uiText("运行预检")} afterClose={() => {
         // 预检操作容器解除底层 inert 后，再由详情定位真实编辑片段。
