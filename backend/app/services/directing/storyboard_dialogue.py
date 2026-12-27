@@ -13,7 +13,7 @@ from app.schemas.storyboard_interaction import StoryboardDialogueMessage, Storyb
 from app.services.chapters.explanations import explanation_basis, source_version
 from app.services.directing.scene_canvas import SceneCanvasService
 from app.services.directing.shooting_explanations import scene_shooting_notes
-from app.services.directing.storyboard_confirmation_feedback import interpret_storyboard_feedback, verify_feedback_model
+from app.services.directing.storyboard_confirmation_feedback import interpret_storyboard_feedback, received_feedback, verify_feedback_model
 from app.services.directing.storyboard_pending_execution import remaining_output
 from app.services.directing.storyboard_replan import approved_draft_revision, shared_scope_for_replan, storyboard_run_args
 from app.services.directing.storyboard_structure import diagnose_retained_structure, user_structure_issues
@@ -44,7 +44,7 @@ async def answer_storyboard(db, session_id, turn_id, command):
     # 解释反馈本身可能外发，须在读取卡片或解释意见前核实原授权。
     await require_task_access(db, task.project_id, task_id=task.id)
     require_task_initiator(db, task)
-    if command.feedback_id and (command.opinion or task.status == TaskStatus.failed):
+    if command.feedback_id:
         return await _answer_card_feedback(db, task, command)
     scene, chapter = await SceneCanvasService(db, task.project_id)._scene(  # pylint: disable=protected-access
         task.input_snapshot['chapter_id'], task.target_id, lock=True)
@@ -87,7 +87,8 @@ async def _answer_card_feedback(db, task, command):
     if command.opinion:
         result = await interpret_storyboard_feedback(
             db, task.input_snapshot['model_execution_basis'], card, command.opinion, authorize,
-            submitted, output=None if failed else remaining_output(task))
+            submitted, output=None if failed else remaining_output(task),
+            received=received_feedback(task, submitted, card, failed=failed))
     scene, chapter = await SceneCanvasService(db, project_id)._scene(*scope, lock=True)  # pylint: disable=protected-access
     task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
     await require_task_access(db, task.project_id, task_id=task.id)
@@ -117,6 +118,11 @@ def _feedback_receipt(task, submitted):
         if previous['command'] != submitted:
             raise HTTPException(409, '该提交已用于其他卡片意见，请重新核对')
         return previous.get('turn_id', task.id), previous['cursor']
+    # 即使会话还未写入，已外发的意见标识也不能被直接决定覆盖。
+    progress = task.execution_progress or {}
+    if not submitted.get('opinion') and any(submitted['feedback_id'] in progress.get(group, {})
+                                            for group in ('confirmation_feedback', 'failure_feedback')):
+        raise HTTPException(409, '该提交已用于其他卡片意见，请重新核对')
     if previous := state.get('answers', {}).get(submitted['question_id']):
         answer = {key: value for key, value in submitted.items() if key != 'feedback_id'}
         if previous['answer'] == answer:
@@ -188,6 +194,10 @@ async def _handle_pending_feedback(db, task, command, result):
     service = TaskService(db)
     if result is None or result.intent == 'revise':
         cursor, _ = await service.answer_storyboard_question(task.id, command, current_scene=True)
+        state = task.storyboard_interaction
+        task.storyboard_interaction = {**state, 'feedback_receipts': {
+            **state.get('feedback_receipts', {}), command.feedback_id: {
+                'command': command.model_dump(mode='json'), 'cursor': cursor}}}
         return task.id, cursor
     next_card = await _expanded_card(db, task, result.change) if result.intent == 'expand' and result.change else None
     reply = result.reply if result.intent != 'expand' else (

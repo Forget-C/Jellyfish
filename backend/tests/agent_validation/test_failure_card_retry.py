@@ -64,6 +64,9 @@ def test_failure_card_retry(redo):
         assert len(receipts) == 3
         if redo:
             answer['opinion'] = '我要独立重新生成整份分镜。'
+        # 同意修改或受理关联任务后关闭连接，不消费包含任务号和游标的响应体。
+        with client.stream('POST', path, json=answer) as response:
+            assert response.is_success and not response.is_stream_consumed
         receipt = data(client.post(path, json=answer))
         child = receipt['turn_id']
         if redo:

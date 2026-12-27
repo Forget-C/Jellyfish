@@ -20,6 +20,7 @@ import {
 import { useResolvedTaskCenterTasks } from './taskCenterMeta'
 import { formatElapsedMs, formatStartedAt } from './taskTime'
 import { TASK_KIND_TITLE_MAP } from './taskCopy'
+import { StoryboardTaskDialogue } from './StoryboardTaskDialogue'
 import { TaskHistory } from './TaskHistory'
 
 /** 工作台实例复用灰阶动作；全站任务中心继续使用原主题。 */
@@ -300,6 +301,11 @@ export function TaskCenter({ workbench = false }: { workbench?: boolean }) {
                               ) : null}
                             </div>
                           </div>
+                          {open && task.stage === 'awaiting_storyboard_answer' && task.taskKind === 'directing_storyboard' && task.source?.kind === 'sequence' &&
+                            task.source.project_id && task.source.chapter_id &&
+                            <StoryboardTaskDialogue taskId={task.taskId} projectId={task.source.project_id}
+                              chapterId={task.source.chapter_id} sequenceId={task.source.id}
+                              stage={task.stage} workbench={workbench} />}
                           {task.progress === null || task.progress === undefined ? null : <Progress
                             percent={Math.max(0, Math.min(100, Math.round(task.progress)))}
                             size="small"
