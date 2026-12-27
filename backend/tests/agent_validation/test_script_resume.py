@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from tests.simplification_baseline import stop, wait_for, workload
+from .receipt_audit import audited_workload
 from .controlled import CHAPTER, provider
 from .test_admission import MODEL, execute
 from .test_script_batches import plan, roster, setup_script
@@ -40,8 +41,8 @@ def test_resume_script(interrupt):
                 columns={'番': 'shot_number', '内容': 'action', '长度': 'duration'})
     replies = [roster(raw), plan('雪停。'), *((json.dumps(dict(parts=[], tables=[r])), 'stop')
                                           for r in (rule, dict(rule, separator=';')))]
-    with workload(iter(replies), worker_env={},
-                  provider_handler=provider) as (client, _, receipts, launch):
+    run = audited_workload if interrupt == "return-2" else workload
+    with run(iter(replies), worker_env={}, provider_handler=provider) as (client, _, receipts, launch):
         first = launch()
         read, body = setup_script(client, first, raw)
 
