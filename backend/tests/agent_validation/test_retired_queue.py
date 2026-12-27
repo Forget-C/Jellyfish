@@ -23,7 +23,7 @@ ACTIVE = ('queued', 'running', 'expired')
 DONE = ('failed', 'cancelled', 'succeeded')
 
 
-def upgrade(env, *, latest_snapshot=None):
+def upgrade(env, *, latest_snapshot=None, backup=None):
     url = isolated_mysql_url(env['DATABASE_URL'])
     assert url.render_as_string(hide_password=False) == os.environ[TARGET_ENV]
     engine = sa.create_engine(url.set(drivername='mysql+pymysql'), poolclass=sa.pool.NullPool)
@@ -45,6 +45,8 @@ def upgrade(env, *, latest_snapshot=None):
                 input_snapshot=(latest_snapshot if latest_snapshot and key == 'running' else
                                 dict(request_id='submit-' + key)),
                 storyboard_interaction=dict(resume={'step': 7})))
+    if backup:
+        backup()
     for module in ('migrate_database', 'seed_system_data'):
         subprocess.run([sys.executable, '-m', 'app.scripts.' + module], env=env, check=True)
 
@@ -82,7 +84,7 @@ def upgrade(env, *, latest_snapshot=None):
         db.execute(sa.text('SET GLOBAL read_only=OFF'))
 
 
-async def replay(url):
+async def replay(url, *, latest_snapshot=None):
     engine = create_async_engine(url)
     try:
         sessions = async_sessionmaker(engine)
@@ -97,7 +99,8 @@ async def replay(url):
                 row = await service.finish(key, result={'receipt': '过期交付'})
                 assert row.status == 'failed' and row.error_code == 'upgrade_interrupted'
                 assert row.error_message == '升级中断' and row.finished_at and not row.worker_instance_id
-                assert row.input_snapshot == dict(request_id='submit-' + key)
+                expected = latest_snapshot if latest_snapshot and key == 'running' else dict(request_id='submit-' + key)
+                assert row.input_snapshot == expected
                 assert row.result == dict(receipt=key)
             for key in ACTIVE + DONE:
                 for request_id in ('submit-' + key, 'new-' + key):
