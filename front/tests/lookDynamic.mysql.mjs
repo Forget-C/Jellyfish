@@ -50,6 +50,13 @@ try {
   const fixed = { role: 'identity', source_kind: 'actor', source_id: actor.id,
     source_image_id: original.id, file_id, view_angle: 'FRONT' }
   await send(url, { expected_references: [], references: [fixed] }, 'PATCH')
+  const looks = url + '/looks'
+  const suit = await send(looks + '/from-profile', {
+    name: '工装', request_id: crypto.randomUUID(), actor_id: actor.id, profile_image_id: original.id, file_id,
+  })
+  const member = photos + '/' + original.id
+  const { review } = await send(member + '/removal')
+  assert.equal((await page.request.delete(member + '?review=' + review)).status(), 409)
   const scene = studio + '/projects/canvas-project/directing/chapters/history-chapter/sequences/history-scene'
   const select = (expected_revision, asset_id) => send(scene + '/objects/lin', { expected_revision, asset_id }, 'PUT')
   const endpoint = suffix => storyboardCanvasApi(studio + '/generation-canvases', canvas.id, suffix)
@@ -112,11 +119,15 @@ try {
   await send(url + '/default-actor', { actor_id: replacement.id, expected_actor_id: actor.id }, 'PUT')
   assert.equal((await send(url)).default_actor_id, replacement.id)
   await check('costume-image', [fixed, side])
+  await send(looks + '/preferred', { look_id: suit.id, expected_look_id: null }, 'PUT')
+  await send(url, { description: '夜班巡逻', expected_settings: { description: role.description } }, 'PATCH')
+  await check('costume-image', [fixed, side])
   await select(3, null)
   await check(null, [fixed, side])
   await page.reload()
   await button(role.name).click()
   await button('定妆照').click()
+  await button('雨夜').click()
   await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
   await button('本图生成记录').click()
   const record = page.getByRole('dialog', { name: '生成记录' })
@@ -124,10 +135,34 @@ try {
   const thumbnail = record.locator('img[src*="' + file_id + '"]')
   await thumbnail.waitFor()
   assert.equal(await thumbnail.evaluate(async img => { await img.decode(); return img.naturalWidth }), 86)
-  const [look] = await send(url + '/looks?include_pending=true')
+  const reopened = await send(looks + '?include_pending=true')
+  const work = reopened.find(item => item.id === suit.id)
+  assert.equal(work.preferred, true)
+  assert.deepEqual(work.images, suit.images)
+  assert.equal((await send(url)).description, '夜班巡逻')
+  await check(null, [fixed, side])
+  const look = reopened.find(item => item.name === '雨夜')
   assert.equal(look.tasks[0].task_id, task)
   assert.deepEqual(look.tasks[0].generation.references, [fixed])
   assert.equal(look.tasks[0].generation.execution_prompt, prompt)
+  const file = studio + '/files/' + file_id
+  const detail = await send(file)
+  assert.ok(detail.asset_locations.some(item => item.look_id === suit.id && item.look_image_id === suit.images[0].id))
+  await page.goto(origin + '/projects/' + project_id + '?tab=files')
+  await page.locator('[data-file-id="' + file_id + '"]').getByRole('button', { name: '预览' + detail.name }).click()
+  await page.getByRole('link', { name: /林渡.*定妆照.*工装/ }).waitFor()
+  await send(controls, { unavailable_media_key: 'files/asset.png' })
+  if (process.env.S05A6_THUMBNAIL) {
+    const preview = await page.request.get(file + '/thumbnail')
+    assert.equal(preview.status(), 200)
+    assert.equal((await preview.body()).readUInt32BE(16), 43)
+    process.stdout.write('thumbnail readable\n')
+  }
+  assert.equal((await page.request.get(file + '/download')).status(), 404)
+  const regenerate = looks + '/' + look.id + '/tasks/' + task + '/regeneration/preview?mode=original'
+  await assert.rejects(send(regenerate, {}), /400.*第 1 张参考图不可用，请重新选择/)
+  await send(controls, { unavailable_media_key: null })
+  process.stdout.write(JSON.stringify({ role: role.id, suit: suit.id, image: suit.images[0].id, canvas: canvas.id, task }) + '\n')
   const { calls, media_calls } = await send(controls)
   assert.deepEqual(calls, [])
   assert.equal(media_calls.length, 1)
