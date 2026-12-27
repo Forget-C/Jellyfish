@@ -642,9 +642,10 @@ class SceneStoryboardService(SceneObjectService):
             if not canvas_id and objects.source_changed:
                 raise ValueError('场次原文范围已变化，请先刷新对象准备')
             model, production, capability = await self._storyboard_models(body)
-
-        if body.interactive:
-            await require_storyboard_tools(self.db, original.input_snapshot['model_id'] if original else model.id)
+            if body.interactive and not original:
+                await require_storyboard_tools(self.db, model.id)
+        if body.interactive and original:
+            await require_storyboard_tools(self.db, original.input_snapshot['model_id'])
 
         if canvas_id:
             canvas, prior_task_id = await self._reextract_baseline(sequence, chapter, canvas_id, body)
