@@ -21,7 +21,7 @@ from app.models.task import Task, TaskEvent, TaskInput, TaskOutput
 from app.schemas.studio.files import FileTaskLocation
 from app.services.chapters.analysis_order import analysis_order
 from app.services.studio.asset_access import require_asset_scope
-from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
+from app.services.task_visibility import PORTRAIT_SLOTS, TARGET_COLUMNS, TaskRead, task_reads
 from app.models.approval import ApprovalDecision
 from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.services.task_sources import resolve_task_sources
@@ -172,7 +172,7 @@ class TaskQueries:
         if created_from is not None and created_before is not None and _utc_naive(created_from) >= _utc_naive(created_before):
             raise HTTPException(status_code=422, detail="invalid_task_date_range")
         stmt = select(
-            *_VIEW_COLUMNS, Task.input_snapshot["target_parent_id"].as_string().label("target_parent_id"),
+            *_VIEW_COLUMNS, Task.target_removed, Task.input_snapshot["target_parent_id"].as_string().label("target_parent_id"),
         ).where(Task.kind != AUTO_CHECK_DISPATCH)
         for column, value in ((Task.kind, task_kind), (Task.target_type, target_type),
                               (Task.target_id, target_id), (Task.project_id, project_id)):
@@ -206,14 +206,14 @@ class TaskQueries:
                     if position is not None:
                         earlier = or_(order < position, and_(order == position, earlier))
             stmt = stmt.where(or_(Task.created_at < created_at, and_(Task.created_at == created_at, earlier)))
-        reads = await self._reads(stmt)
+        reads = await self._reads(stmt, portrait_history=True)
         stmt = stmt.where(Task.id.in_(reads))
         stmt = stmt.order_by(Task.created_at.desc())
         if order is not None:
             stmt = stmt.order_by(order.desc())
         rows = (await self.db.execute(stmt.order_by(Task.id.desc()).limit(limit + 1))).all()
         sources = await resolve_task_sources(self.db, [
-            row for row in rows[:limit] if reads[row.id] != TaskRead.LEGACY
+            row for row in rows[:limit] if not row.target_removed and reads[row.id] != TaskRead.LEGACY
         ])
         items = [TaskListItemRead(
             source=sources.get(row.id),
@@ -228,10 +228,10 @@ class TaskQueries:
             next_cursor = urlsafe_b64encode(json.dumps([last.created_at.isoformat(), last.id]).encode()).decode()
         return TaskPageRead(items=items, next_cursor=next_cursor)
 
-    async def _reads(self, stmt):
+    async def _reads(self, stmt, *, portrait_history=False):
         """在分页和投影前按真实目标核实可见范围。"""
         candidates = stmt.with_only_columns(*TARGET_COLUMNS, maintain_column_froms=True)
-        return await task_reads(self.db, (await self.db.execute(candidates)).unique().all())
+        return await task_reads(self.db, (await self.db.execute(candidates)).unique().all(), portrait_history=portrait_history)
 
     @staticmethod
     def _status(row, reads):
@@ -397,7 +397,7 @@ class TaskQueries:
             Task.input_snapshot["task_public_metadata"].label("public_metadata"),
             Task.input_snapshot["task_result_presentation"].label("presentation"),
         ).where(Task.id.in_(task_ids)))).all()
-        reads = await task_reads(self.db, candidates)
+        reads = await task_reads(self.db, candidates, portrait_history=True)
         tasks = [row for row in candidates if row.id in task_ids and reads.get(row.id) == TaskRead.PRIVATE]
         summaries = [row for row in candidates if row.id in task_ids and reads.get(row.id) in {TaskRead.SHARED, TaskRead.LEGACY}]
         private = [row.id for row in tasks]
@@ -428,6 +428,9 @@ class TaskQueries:
                        for task_id, text in pieces.items()}
         results = {task.id: _result_view(task, grouped.get(task.id, []), partial.get(task.id)) for task in tasks}
         # 只为获准查看原输入的发起人投影业务字段，不返回执行配置或凭据。
+        portraits = {task.id: task for task in tasks if task.target_type in PORTRAIT_SLOTS}
+        if portraits:
+            await _portrait_history(self.db, portraits, results)
         look_ids = [task.id for task in tasks if task.target_type == "character_look_image_slot"]
         if look_ids:
             from app.services.studio.look_generation import private_look_bases
@@ -531,6 +534,35 @@ class TaskQueries:
             for task_id, actor in decisions:
                 results[task_id].decision_user_id = actor
         return results
+
+
+async def _portrait_history(db, tasks, results):
+    """旧槽位只展示提交时的业务字段和原始顺序，不能借历史输入取得失权文件。"""
+    from app.services.studio.file_access import file_condition
+
+    references = defaultdict(list)
+    for item in await db.execute(select(
+        TaskInput.task_id, TaskInput.ordinal, FileItem.id.label("file_id"),
+    ).outerjoin(FileItem, and_(FileItem.id == TaskInput.file_id, await file_condition(db))).where(
+        TaskInput.task_id.in_(tasks), TaskInput.role_path == "references",
+    ).order_by(TaskInput.ordinal)):
+        references[item.task_id].append({"ordinal": item.ordinal, "file_id": item.file_id})
+    for row in await db.execute(select(
+        Task.id, Task.input_snapshot["execution_prompt"].as_string().label("prompt"),
+        Task.input_snapshot["model_id"].as_string().label("model_id"),
+        Task.input_snapshot["model_name"].as_string().label("model_name"),
+        Task.input_snapshot["operation_input"].label("parameters"),
+    ).where(Task.id.in_(tasks))):
+        task = tasks[row.id]
+        result = results[row.id]
+        result.metadata = {**(result.metadata or {}), "legacy_portrait": {
+            "asset_type": task.target_type.removesuffix("_image_slot"), "entity_id": task.target_parent_id,
+            "slot_id": task.target_id, "target_removed": task.target_removed,
+            "execution_prompt": row.prompt, "model_id": row.model_id, "model_name": row.model_name,
+            "parameters": {key: value for key, value in (row.parameters or {}).items()
+                           if value is not None and key in {"target_ratio", "resolution_profile", "count", "size", "seed", "watermark"}},
+            "references": references[row.id],
+        }}
 
 
 def _result_view(task, rows: list, partial: TaskPartialResultRead | None) -> TaskResultRead:

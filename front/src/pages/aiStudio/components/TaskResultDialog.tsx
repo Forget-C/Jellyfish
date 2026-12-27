@@ -15,6 +15,11 @@ import { uiText, useUiText } from '../../../uiText'
 import { GenerationComparison } from '../../../components/GenerationComparison'
 import { MediaPreview } from '../generationCanvas/MediaContentEditor'
 
+const portraitParameters: Record<string, string> = {
+  target_ratio: '目标比例', resolution_profile: '分辨率', count: '图片数量',
+  size: '尺寸', seed: '随机种子', watermark: '水印',
+}
+
 function scalarText(value: unknown, labels?: Record<string, string>): string | undefined {
   if (typeof value === 'string' && value.trim()) return labels && Object.prototype.hasOwnProperty.call(labels, value) ? labels[value] : value
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
@@ -145,6 +150,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
     })
     return () => { active = false; request.cancel() }
   }, [taskId, revision])
+  const portrait = result?.metadata?.legacy_portrait
   const candidate = result?.metadata?.appearance_candidate
   const sections = result?.presentation?.sections.map((section) => renderResultSection(section, result, () => setRevision(value => value + 1))).filter(Boolean) ?? []
   return <Modal title={uiText("任务结果")} open={open} onCancel={onClose} footer={null} centered width={660} zIndex={1400}>
@@ -159,6 +165,22 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
         {result.decision_user_id ? <Descriptions.Item label={uiText('决定人')}>{result.decision_user_id}</Descriptions.Item> : null}
         {result.operation_source ? <Descriptions.Item label={uiText('执行来源')}>{uiText(sourceLabels[result.operation_source] ?? result.operation_source)}</Descriptions.Item> : null}
       </Descriptions> : null}
+      {portrait && <Descriptions className="my-3 whitespace-pre-wrap [overflow-wrap:anywhere]" size="small" column={1}>
+        <Descriptions.Item label={uiText(portrait.asset_type === 'actor' ? '演员档案照' : '角色档案照')}>
+          {portrait.entity_id} · #{portrait.slot_id} {portrait.target_removed && uiText('已移除')}
+        </Descriptions.Item>
+        <Descriptions.Item label={uiText('最终提示词')}>{portrait.execution_prompt}</Descriptions.Item>
+        <Descriptions.Item label={uiText('图片模型')}>{portrait.model_name || portrait.model_id}</Descriptions.Item>
+        <Descriptions.Item label={uiText('生成参数')}>
+          {Object.entries(portrait.parameters).map(([key, value]) =>
+            uiText(portraitParameters[key] ?? key) + ' ' + (typeof value === 'boolean' ? uiText(value ? '开启' : '关闭') : String(value))
+          ).join(' · ')}
+        </Descriptions.Item>
+        {portrait.references.map((ref: { ordinal: number, file_id: string | null }) =>
+          <Descriptions.Item key={ref.ordinal} label={uiText('参考图') + ' ' + (ref.ordinal + 1)}>
+            {ref.file_id || uiText('不可用')}
+          </Descriptions.Item>)}
+      </Descriptions>}
       {result.look_basis && <ImageCancellation result={result} />}
       {result.look_basis && <LookTaskDetails basis={result.look_basis} />}
       {result.look_basis && result.status === 'succeeded' && <LookRegeneration key={result.task_id} taskId={result.task_id} basis={result.look_basis} />}
