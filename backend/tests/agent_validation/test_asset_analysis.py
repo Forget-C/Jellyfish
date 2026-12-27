@@ -120,3 +120,29 @@ def test_stale_analysis_keeps_receipt(project_id):
             assert client.post(url, json=body).raise_for_status().json()['data']['reused']
             assert client.get(path).raise_for_status().json()['data']['name'] == '新名称'
         assert len(receipts) == 4
+
+
+def test_invalid_asset_replies_stop_after_plain_fallback():
+    """相同的不可解析回复最多回退一次，不能转为正式资料或媒体任务。"""
+    assert not (BACKEND / '.env').exists()
+    with workload(repeat(('格式错误', 'stop')), provider_handler=provider) as (client, _, receipts, launch):
+        worker = launch()
+        for kind in ('actor', 'scene', 'prop', 'costume'):
+            base = '/api/v1/studio/entities/' + kind
+            client.post(base, json=dict(id=kind, project_id='project', name='原名')).raise_for_status()
+            path = base + '/' + kind
+            before = client.get(path).raise_for_status().json()['data']
+            body = dict(request_id='invalid-' + kind, description='合成描述-' + kind, context='核对上下文')
+            offset = len(receipts)
+            result = execute(client, worker, client.post(path + '/analysis/tasks', json=body))
+            assert result['status'] == 'failed' and result['error'] and not result['result']
+            assert not result['outputs']
+            stage, = result['usage']['stages'].values()
+            assert stage['requests'] == 2 and stage['tools'] == 0
+            pair = [row['request'] for row in receipts[offset:]]
+            assert [bool(request.get('response_format')) for request in pair] == [True, False]
+            for request in pair:
+                assert request['model'] == 'gpt-4o' and not request.get('tools')
+                prompt = request['messages'][-1]['content']
+                assert body['description'] in prompt and body['context'] in prompt
+            assert client.get(path).raise_for_status().json()['data'] == before
