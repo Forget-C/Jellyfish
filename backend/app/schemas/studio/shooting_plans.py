@@ -370,6 +370,20 @@ class SegmentNotes(BaseModel, extra="forbid", str_strip_whitespace=True):
     bridge: PendingBridge | OutputBridge | AlternativeBridge | FollowStillBridge | None = Field(None, exclude_if=lambda value: value is None)
 
 
+class VideoImageSource(BaseModel, extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation"):
+    """目标准确到本镜的参与者或其动作片段。"""
+    participant_id: str = Field(min_length=1)
+    span_id: UUID | None = Field(None, exclude_if=lambda v: v is None)
+
+
+class VideoImageInput(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """一次图片输入可对应多个同用途的本镜原件指向。"""
+    file_id: str = Field(min_length=1, max_length=64)
+    role: Literal["start_frame", "end_frame", "key_frame", "subject", "reference"]
+    treatment: str = Field(min_length=1, max_length=500)
+    sources: list[VideoImageSource] = Field(min_length=1)
+
+
 class VideoPosition(BaseModel, json_schema_mode_override="validation", extra="forbid", allow_inf_nan=False, str_strip_whitespace=True):
     """主拍法沿用镜头 UUID。起止为镜内秒，生成时长可包含余量。"""
     shot_id: UUID
@@ -385,6 +399,7 @@ class VideoPosition(BaseModel, json_schema_mode_override="validation", extra="fo
     seconds: int = Field(gt=0, strict=True)
     audio: bool | None = Field(None, strict=True)
     references: list[Literal["image", "video", "audio"]] = Field(default_factory=list)
+    image_inputs: list[VideoImageInput] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class VideoAlternative(BaseModel, extra="forbid"):
