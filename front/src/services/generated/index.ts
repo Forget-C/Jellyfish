@@ -908,6 +908,7 @@ export type { ShootingSpace } from './models/ShootingSpace';
 export type { ShotDesignCard } from './models/ShotDesignCard';
 export type { ShotDesignFields } from './models/ShotDesignFields';
 export type { ShotProduction } from './models/ShotProduction';
+export type { ShotSourceRange } from './models/ShotSourceRange';
 export type { SoundDecision } from './models/SoundDecision';
 export type { Source } from './models/Source';
 export type { SourceAlias } from './models/SourceAlias';

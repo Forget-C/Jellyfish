@@ -8,7 +8,7 @@ from app.models.directing import StoryboardDraft
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
-from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanSummary
+from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
@@ -212,6 +212,13 @@ def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
         keys = incoming.item_ids
         if keys != shot.get("item_ids") and (len(set(keys)) != len(keys) or not allowed.issuperset(keys)):
             raise HTTPException(422, "请选择拍摄范围内的剧本条目，每条仅选一次")
+        ranges = incoming.source_ranges
+        if body.edit_shot and "source_ranges" not in incoming.model_fields_set and shot.get("source_ranges"):
+            incoming = incoming.model_copy(update={"source_ranges": PlanShot.model_validate(shot).source_ranges})
+            ranges = incoming.source_ranges
+        changed = keys != shot.get("item_ids") or shot.get("source_ranges")
+        if (ranges or (len(keys) > 1 and changed)) and set(ranges) != set(keys):
+            raise HTTPException(422, "请逐项填写所选剧本条目的声画范围")
         shot = incoming.model_dump(mode="json")
     if body.delete_shot:
         saved["_retired_shots"] = [*retired, key]

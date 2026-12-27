@@ -213,10 +213,17 @@ class ReviewedProposal(ObjectProposal):
     selected: bool
 
 
+class ShotSourceRange(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """镜内各剧本条目承担的声画及转入下一段的位置，独立于剧本原文。"""
+    scope: str = Field(min_length=1)
+    handoff: str = ""
+
+
 class PlanShot(ShotContent):
     """方案内稳定镜头编号与正式剧本条目，列表位置仅表示呈现顺序。"""
     id: UUID
     item_ids: list[str] = Field(min_length=1)
+    source_ranges: dict[str, ShotSourceRange] = Field(default_factory=dict)
     original_number: str | None = Field(None, min_length=1, max_length=64, description="原稿指定镜号，创建后保留")
     limit_seconds: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False, description="人工时长上限，独立于预计时长")
 
