@@ -269,6 +269,8 @@ try {
       const body = { ...response.request().postDataJSON(), revision: result.revision, plan_video: [row] }
       const saved = await send(detail, body, 'PUT')
       assert.deepEqual(saved.video_positions[0].image_inputs, [shared])
+      const usesByMember = (await send(studio + '/files/' + image)).plan_locations.filter(r => r.position_id === row.position.position_id)
+      assert.deepEqual(usesByMember.map(r => r.participant_id), ['player0', 'player1'])
       assert.deepEqual(await send(detail), saved)
       const invalid = async (image_inputs, message) => {
         const invalidRow = { ...row, references: image_inputs.map(() => 'image'), image_inputs }

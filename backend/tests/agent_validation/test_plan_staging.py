@@ -1,9 +1,12 @@
 """B-07。正式剧本人物、镜头持物与剧情事实分开核对。"""
 import json
+import os
 from io import BytesIO
-from PIL import Image
 from uuid import uuid4
 
+from PIL import Image
+
+from tests.isolated_mysql import TARGET_ENV
 from tests.simplification_baseline import BACKEND, workload
 from .controlled import CHAPTER
 from .test_admission import execute, MODEL
@@ -14,7 +17,7 @@ from .test_shooting_factory import TEXT, Replies, data, observe, lookup
 def test_plan_staging():
     assert not (BACKEND / '.env').exists()
     replies = Replies()
-    with workload(replies, provider_handler=observe, isolated_images=True) as (client, _, receipts, launch):
+    with workload(replies, provider_handler=observe, isolated_images=True, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)
         people = [('left', '林渡', 'lin'), ('right', '林渡', 'lin'), ('old', '阿旧', 'jiu'), ('owner', '工程师', 'eng')]
@@ -242,3 +245,12 @@ def test_plan_staging():
         unavailable = client.post(url, json=dict(body, request_id=str(uuid4())))
         assert unavailable.status_code == 400 and '工具结果' in unavailable.text
         assert len(receipts) == 13 and data(client.get(path)) == updated
+        locations = data(client.get(files + file_id))['plan_locations']
+        assert [(r['participant_id'], r['purpose']) for r in locations if r.get('position_id') == 'portrait'] == [
+            ('right', '正文：体态'), ('left', '正文：主体')]
+        data(edit_refs('none', 'none'))
+        retained = data(client.get(files + file_id))['plan_locations']
+        assert retained == [r for r in locations if r.get('position_id') == 'portrait']
+        assert client.delete(files + file_id + '/projects/project', params=dict(request_id=str(uuid4()))).status_code == 409
+        preview = data(client.get(path + '/discard-preview'))['plan']['references']
+        assert all(r in preview for r in retained)
