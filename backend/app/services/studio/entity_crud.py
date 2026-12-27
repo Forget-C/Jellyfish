@@ -253,6 +253,8 @@ async def create_entity(
         source = await db.get(Actor, derived_from, with_for_update=True, populate_existing=True)
         if source is None or source.id != derived_from or source.project_id != link_project_id:
             raise HTTPException(404, "当前范围内找不到来源演员")
+        if derived_fields and derived_fields.model_fields_set and source.origin != "created" and not source.details_editable:
+            raise HTTPException(422, "演员外貌说明尚未确认")
         if derived_fields is not None and any(
             getattr(source, key) != value for key, value in derived_fields.model_dump(exclude_unset=True).items()
         ):
@@ -406,12 +408,18 @@ async def update_entity(
     expected = update_data.pop("expected_settings", {}) if person else {}
     original = update_data.pop("expected_references", None)
     opening = update_data.pop("details_editable", None)
-    can_open = bool(getattr(obj, "source_character_id", None)) or obj.origin == "upload"
+    can_open = obj.origin == "upload" or (entity_type_norm == "actor" and obj.origin != "created")
     if opening is not None and (opening is not True or not can_open):
         raise HTTPException(422, "详情开放后不能重新锁定")
     if can_open and not obj.details_editable and opening is not True:
         raise HTTPException(403, "请先确认开放详情")
     if opening is True:
+        if entity_type_norm == "actor" and not obj.details_editable:
+            # 首次保存会一次性启用整份资料。未回传的历史文字既不默认采用，也不静默清空。
+            fields = [key for key, _ in obj.description_fields]
+            fields.extend(("supplementary_info", "style", "visual_style", "tags"))
+            if any(getattr(obj, key) and key not in update_data for key in fields):
+                raise HTTPException(409, "请核对所有已有的演员资料后再确认")
         obj.details_editable = True
     if obj.origin != "created" and not getattr(obj, "details_editable", False) and set(update_data) - {"name"}:
         raise HTTPException(403, "图片来源对象仅允许修改名称")

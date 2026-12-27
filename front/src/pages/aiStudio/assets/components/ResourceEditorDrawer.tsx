@@ -113,7 +113,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     }).catch(() => { /* 原项目无法读取时仍可维护库演员。 */ })
     return () => { active = false }
   }, [open, resource?.id, resource?.source_character_id])
-  const detailsLocked = (converted || resource?.origin === 'upload') && !resource?.details_editable && !openingDetails
+  const detailsLocked = (resource?.origin === 'upload' || (kind === 'actor' && !!resource?.origin && resource.origin !== 'created')) && !resource?.details_editable && !openingDetails
   const imageBased = !resource?.details_editable && !openingDetails && (!!resource?.origin && resource.origin !== 'created')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -585,7 +585,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     try {
       let response
       if (resource) {
-        const diff = personChanges(comparison, serialized)
+        const diff = personChanges(comparison, serialized, kind === 'actor' && openingUnsaved)
         const update = kind === 'actor' || kind === 'character'
           ? { ...diff.changes, expected_settings: diff.original, ...(!lasting && diff.reselect ? { references, expected_references: JSON.parse(comparison).references ?? [] } : {}) }
           : payload
@@ -1542,7 +1542,13 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     </>}
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
       backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty || reviewDirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
-      actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
+      actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => {
+        if (kind === 'actor') {
+          if (resource?.visual_style) setVisualStyle(resource.visual_style)
+          if (resource?.style) setStyle(resource.style)
+        }
+        setOpeningDetails(true)
+      } })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
         {kind === 'actor' && !forCasting && resource?.project_id && <Button disabled={dirty || controlsBusy}
           onClick={() => setCreatingRole(true)}>{uiText("用此演员新建制作角色")}</Button>}
         {kind === 'actor' && actorActions.length > 0 && <Dropdown trigger={['click']} menu={{ items: actorActions }}>
