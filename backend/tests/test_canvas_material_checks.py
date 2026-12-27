@@ -117,14 +117,20 @@ async def test_one_question_keeps_required_material_order_and_evidence(runtime, 
         assert payload['materials'][1]['text'] == '右手握伞'
     report, = (await client.get(url + '/checks/check/reports')).json()['data']
     result, = report['results']
-    assert result['outcome'] == 'conforming'
+    assert result['outcome'] == 'conforming' and result['boundary']
     assert len(result['observed_media']) + len(result['text_evidence']) == 2
     assert report['materials'] == current['materials']
     document['cards'][3]['file_id'] = None
     await save_canvas(client, url, document, 4)
     missing = await preview()
     assert missing['estimated_calls'] == 0 and '无法读取' in missing['reason']
+    assert missing['materials'][0]['token'] in missing['reason']
+    rows = (await client.get(batch + '&stage=post')).raise_for_status().json()['data']
+    assert not any(row['estimated_calls'] for row in rows)
     assert (await client.post(batch + '/runs', json={**body, 'request_id': 'missing'})).status_code == 409
+
+    history = (await client.get(url + '/checks/check/reports')).raise_for_status().json()['data']
+    assert history == [report]
 
     if first == 'still':
         for key in ('other', 'extra'):
@@ -221,3 +227,37 @@ async def test_capacity_splits_only_between_complete_questions(runtime, image_st
     assert len(pairs) == 2 and all(len(row['materials']) == 2 and row['estimated_calls'] == 1 for row in pairs)
     single, = [row for row in rows if row.get('content') and row['target_card_id'] == 'clip']
     assert single['estimated_calls'] == 2
+
+
+@pytest.mark.asyncio
+async def test_missing_second_material_after_admission_blocks_entire_check(runtime, image_storage, tmp_path):
+    client, url = runtime.client, runtime.url
+    await prepare_materials(runtime, tmp_path, [question(runtime.canvas_id, ['clip', 'still'])])
+    await save_canvas(client, url, runtime.document, 1)
+    checks = url + '/checks/check'
+    rows = (await client.get(checks + '/batch' + '&stage=post')).raise_for_status().json()['data']
+    plan, = [row for row in rows if row['estimated_calls']]
+    (await client.post(checks + '/batch/runs', json={
+        'request_id': 'lost-still', 'keys': [plan['key']], 'stage': 'post', 'expected_calls': 1,
+    })).raise_for_status()
+    key, = [key for key, (data, _, _) in image_storage.items() if data == solid_png((0, 255, 0))]
+    del image_storage[key]
+    calls = []
+
+    def provider(request):
+        calls.append(request)
+        return httpx.Response(500)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    assert not calls
+    report, = (await client.get(checks + '/reports')).raise_for_status().json()['data']
+    assert report['materials'] == plan['materials']
+    result, = report['results']
+    assert result['outcome'] == 'indeterminate' and result['boundary']
+    assert plan['materials'][1]['token'] in result['message']
