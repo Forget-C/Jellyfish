@@ -11,7 +11,7 @@ from app.core.identity import Principal
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.task import Task
 from app.schemas.skills.script_processing import ScriptSimplificationResult
-from app.services.chapters.editor_usage import ASSET_ANALYSES
+from app.services.chapters.editor_usage import APPEARANCE_TEXT_TARGETS, ASSET_ANALYSES
 from app.services.directing.task_budget import OUTPUT_LIMIT
 from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch, output_limit, receipt_digest, reserve_model
 
@@ -46,6 +46,8 @@ def editor_admission(task: Task, principal: Principal) -> ExecutionDecision:
         raise ProviderDataError("invalid_policy") from exc
     scope = frozenset({f"{task.target_type}:{task.target_id}"})
     basis = [snapshot.get(key) for key in ("agent_input", "model_execution_basis", "agent_output_version")]
+    if task.target_type in APPEARANCE_TEXT_TARGETS:
+        basis = [snapshot["operation_input"], snapshot["execution_config"]]
     context = ExecutionContext(
         principal=principal, carrier="task", carrier_id=task.id, operation_id=snapshot.get("operation_root"),
         goal=task.kind, scope=scope, authorized_scope=scope, claim_id=task.worker_instance_id,
