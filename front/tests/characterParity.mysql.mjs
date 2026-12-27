@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { storyboardRequests } from './browser-runtime.mjs'
-import { assignActor } from './lookConfirmations.mjs'
 import { storyRuntime } from './story-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
@@ -25,7 +24,7 @@ async function open() {
     prefix: 's05a5-t43-', port: upgraded ? 27147 : 27144, apiPort: upgraded ? 27148 : 27145,
     env: { PORTRAIT_CUTOVER: 'resume', CHAPTER_IDENTITY_TEST: '1' },
   })
-  const page = await runtime.device()
+  const page = await runtime.device({ viewport: { width: 1440, height: 900 } })
   return { ...runtime, page, ...storyboardRequests(page) }
 }
 
@@ -42,10 +41,6 @@ if (upgraded) {
 const first = await open()
 const { studio, page, send } = first
 const project_id = crypto.randomUUID()
-const actorId = crypto.randomUUID()
-const roleId = crypto.randomUUID()
-const role = studio + '/entities/character/' + roleId
-const actor = studio + '/entities/actor/' + actorId
 const files = studio + '/files/'
 const photo = async color => {
   await page.setContent('<body style="background:' + color + '">')
@@ -54,24 +49,61 @@ const photo = async color => {
 let verify
 try {
   await send(studio + '/projects', { id: project_id, name: '试镜', style: '真人都市' })
-  await send(studio + '/entities/actor', { id: actorId, project_id, name: '江涛' })
-  await send(studio + '/entities/character', { id: roleId, project_id, name: '林渡', description: '巡夜人' })
   const costume = await photo('teal')
-  const created = await page.request.post(role + '/looks', { multipart: {
-    request_id: crypto.randomUUID(), name: '夜班', view_angle: 'FRONT', file: costume,
-  } })
-  assert.ok(created.ok(), await created.text())
-  const look = (await created.json()).data
-  const image = look.images[0]
+  const portrait = await photo('gold')
+  const home = first.origin + '/projects/' + project_id + '?tab='
+  const click = name => page.getByRole('button', { name, exact: true }).first().click()
+  const write = async (suffix, action, method = 'POST') => {
+    const saved = page.waitForResponse(r => r.url().endsWith(suffix) && r.request().method() === method)
+    await click(action)
+    const response = await saved
+    assert.ok(response.ok(), await response.text())
+    return (await response.json()).data
+  }
+  const create = async (tab, action, name, kind) => {
+    await page.goto(home + tab)
+    await click(action)
+    await page.getByRole('button', { name: /^填写设定/ }).click()
+    await page.getByRole('textbox', { name: '名称', exact: true }).fill(name)
+    if (kind === 'character') await page.getByRole('textbox', { name: '角色设定', exact: true }).fill('巡夜人')
+    return write('/' + kind, '保存设定')
+  }
+  const { id: actorId } = await create('actors', '新建', '江涛', 'actor')
+  const { id: roleId } = await create('roles', '新建制作角色', '林渡', 'character')
+  const role = studio + '/entities/character/' + roleId
+  const actor = studio + '/entities/actor/' + actorId
+  await page.goto(home + 'roles')
+  await click('林渡')
+  await click('定妆照')
+  await click('新建定妆照')
+  await page.getByRole('textbox', { name: '套名' }).fill('夜班')
+  await page.getByLabel('上传图片', { exact: true }).setInputFiles(costume)
+  await page.getByText('待上传', { exact: true }).waitFor()
+  const look = await write('/looks', '保存定妆照')
+  await page.getByRole('button', { name: '夜班', pressed: true }).waitFor()
+  const [image] = look.images
   assert.equal(image.actual_actor, null)
   assert.equal((await send(role)).default_actor_id, null)
-  await assignActor(send, role, actorId)
-  const portrait = await photo('gold')
-  const uploaded = await page.request.post(files + 'upload', { multipart: { project_id, file: portrait } })
-  assert.ok(uploaded.ok(), await uploaded.text())
-  const data = { file_id: (await uploaded.json()).data.id, view_angle: 'FRONT' }
-  const member = await send(actor + '/images', data)
-  verify = async ({ page, send, api }) => {
+  await page.goto(home + 'roles')
+  await click('林渡')
+  await click('默认演员 · 未选角')
+  await page.getByRole('radio', { name: '江涛', exact: true }).check()
+  await write('/default-actor', '保存选角', 'PUT')
+  await click('管理江涛的档案照')
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), click('上传档案照')])
+  await chooser.setFiles(portrait)
+  await page.getByText('文件已归档，待确认加入演员档案').waitFor()
+  await page.getByText('正面', { exact: true }).last().click()
+  const member = await write('/images', '确认加入档案')
+  const data = { file_id: member.file_id, view_angle: 'FRONT' }
+  process.stdout.write([project_id, actorId, roleId, look.id, image.id, member.id].join(' ') + '\n')
+  verify = async ({ page, send, api, origin }) => {
+    await page.goto(origin + '/projects/' + project_id + '?tab=roles')
+    await page.getByRole('button', { name: '林渡', exact: true }).click()
+    await page.getByRole('button', { name: '默认演员 · 江涛' }).waitFor()
+    await page.locator('img[src*="' + member.file_id + '"]:visible').first().evaluate(node => node.decode())
+    await page.getByRole('button', { name: '定妆照', exact: true }).click()
+    await page.getByRole('button', { name: '夜班', pressed: true }).waitFor()
     assert.equal((await page.request.post(role + '/images', { data })).status(), 409)
     assert.equal((await page.request.post(role + '/publish-to-library', { data: {} })).status(), 409)
     assert.deepEqual((await send(role + '/images')).items, [])
