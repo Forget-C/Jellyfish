@@ -46,6 +46,7 @@ const videoRequests = []
 const admissions = process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY === 'receipts'
   ? { release: false } : undefined
 const reviewCalls = []
+const repairGenerations = []
 const approvalReviews = []
 const reviewInputs = []
 const prompts = []
@@ -138,7 +139,7 @@ const provider = createHttpServer(async (request, response) => {
     return
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
-  if (proposalOnly || raceConflicts) proposalRequests.push(messages)
+  if (proposalOnly || raceConflicts || (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && tools)) proposalRequests.push(messages)
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
   if (videoCompletion && !tools && feedbackText?.includes('逐卡核对')) {
     if (stopCompletion) await new Promise(resolve => replyGates.set('writer', resolve))
@@ -158,6 +159,7 @@ const provider = createHttpServer(async (request, response) => {
     return
   }
   if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && !tools && stream) {
+    repairGenerations.push(feedbackText)
     const delta = { role: 'assistant', content: feedbackText }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     response.end('data: ' + JSON.stringify({ id: 'generated', model, choices: [{ index: 0, delta, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n')
@@ -167,7 +169,9 @@ const provider = createHttpServer(async (request, response) => {
     const data = JSON.parse(feedbackText)
     reviewCalls.push(data)
     const content = JSON.stringify({ results: data.requirements.map(item => ({ item_id: item.item_id,
-      outcome: 'risk', message: '左手持伞需复核', submitted_excerpt: data.output_text || '左手持伞', suggestion: '核对换手时机' })) })
+      outcome: 'risk', submitted_excerpt: data.output_text || '左手持伞',
+      ...item.text === '保留铜扣' ? { message: '铜扣缺失', suggestion: '补上铜扣' }
+        : { message: '左手持伞需复核', suggestion: '核对换手时机' } })) })
     response.writeHead(200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify({ id: 'check', object: 'chat.completion', created: 1, model,
       choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] }))
@@ -1254,8 +1258,8 @@ try {
     await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('只准备验收要求，不执行')
     await panel.getByRole('button', { name: '发送消息' }).click()
     const proposal = activeDecision(approvalTitle)
-    await proposal.getByText(/适用于全部关联目标.*雨夜.*brief/).waitFor({ timeout: 10000 })
-    await proposal.getByText(/已指定材料.*雨夜.*brief.*输出 1/).waitFor()
+    await proposal.locator('p:visible').filter({ hasText: /适用于全部关联目标.*雨夜.*brief/ }).waitFor({ timeout: 10000 })
+    await proposal.locator('p:visible').filter({ hasText: /已指定材料.*雨夜.*brief.*输出 1/ }).waitFor()
     const applied = page.waitForResponse(response => response.request().method() === 'POST' && response.url().includes('/proposals/'))
     await proposal.getByRole('button', { name: '同意', exact: true }).click()
     const response = await applied
@@ -1391,7 +1395,7 @@ try {
       { id: 'target', type: 'model.text', model_id: 'browser-assistant-model',
         prompt: { segments: [{ id: 'body', kind: 'text', text: '左手持伞' }] } },
       { id: 'check', type: 'review.check', check_model_id: 'browser-assistant-model',
-        acceptance_requirements: [{ id: 'hand', content: '右手持伞' }] },
+        acceptance_requirements: [{ id: 'button', content: '保留铜扣' }, { id: 'hand', content: '右手持伞' }] },
     ], edges: [{ id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
     input_order: { check: { check_basis: ['observe'] } } } }, 'PUT')
     await request('/assistant/model', { model_id: 'browser-tool-model' }, 'PATCH')
@@ -1419,10 +1423,35 @@ try {
       await page.getByRole('tab', { name: '检查记录' }).click()
     }
     await reopen()
-    await history.getByRole('button', { name: '请助手修改 · target' }).click()
+    const issues = history.getByRole('article')
+    await issues.filter({ hasText: '铜扣缺失' }).waitFor()
+    const before = await request('')
+    const [baseline] = await request(checks + '/reports')
+    await issues.filter({ hasText: '左手持伞需复核' }).getByRole('button', { name: '请助手修改 · target' }).click()
     const proposal = activeDecision(approvalTitle)
-    await proposal.getByRole('button', { name: '同意', exact: true }).click()
+    const approve = proposal.getByRole('button', { name: '同意', exact: true })
+    await approve.waitFor()
+    assert.deepEqual((await request('')).document, before.document)
+    await approve.click()
     await panel.getByRole('status', { name: '画布执行结果' }).last().waitFor()
+    const received = JSON.stringify(proposalRequests)
+    assert.match(received, /核对换手时机/)
+    assert.doesNotMatch(received, /铜扣/)
+    const reader = await browser.newContext()
+    try {
+      const read = async path => (await (await reader.request.get(url + path)).json()).data
+      const after = await read('')
+      const expected = structuredClone(before.document.cards)
+      expected.find(card => card.id === 'target').prompt.segments[0].text = '右手持伞'
+      assert.deepEqual(after.document.cards, expected)
+      const reports = await read(checks + '/reports')
+      assert.equal(reports.length, 1)
+      assert.deepEqual(reports[0].results, baseline.results)
+      assert.equal(reports[0].repairs[0].state, 'applied')
+    } finally {
+      await reader.close()
+    }
+    assert.deepEqual(repairGenerations, ['左手持伞'])
     assert.equal(reviewCalls.length, 1)
     assert.equal((await request(checks + '/products')).length, 1)
     const second = await generate('repaired')
