@@ -208,6 +208,8 @@ def _reservation(state):
             work = replace(work, correction=Correction(diagnosis, kind, frozenset({problem})))
         control.decide(work)
         capacity = result.decision.capacity
+        if specialist_id.get() and capacity and capacity.reason in ('verify', 'protected', 'exhausted'):
+            _explain_specialist_limit(capacity)
         # 仅修正机会用尽时结束可选修复，保留已交付的独立正文与诊断。
         if repair and capacity and any(key == 'corrections' and check.reason == 'exhausted'
                                        for (_, key), check in capacity.checks.items()):
@@ -230,6 +232,17 @@ class IncompleteCanvasReply(DispatchStopped):
 
 _LAYERS = TypeAdapter(dict[str, BudgetLayer])
 _CALLS = TypeAdapter(dict[str, CallRecord])
+
+
+def _explain_specialist_limit(capacity):
+    """只回传原操作受限资源的计量，保留独立专项完成结果。"""
+    reason = {'verify': '在途占用', 'protected': '已为必要复核预留', 'exhausted': '剩余不足'}[capacity.reason]
+    for key, name in [('requests', '请求'), ('input', '输入 Token '), ('output', '输出 Token ')]:
+        check = capacity.checks.get(('operation', key))
+        if check and check.reason == capacity.reason:
+            raise IncompleteCanvasReply(
+                f'专项{name}额度{reason}，已用 {check.settled}，在途 {check.reserved}，可用 {check.remaining}。'
+            )
 
 
 async def start_canvas_read(access, options, *, source, call_id=None, reference=None):
