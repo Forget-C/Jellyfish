@@ -26,7 +26,7 @@ async def test_video_candidate_has_generated_prompt_before_review(tmp_path, monk
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             inputs = json.loads(messages[1].content)
             if 'supported_design_fields' in inputs:
                 assert all(not topic.startswith('direction.') for topic in inputs['supported_design_fields'])

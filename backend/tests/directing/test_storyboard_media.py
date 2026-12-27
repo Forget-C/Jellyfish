@@ -35,7 +35,7 @@ async def test_storyboard_optional_empty_reference_and_explicit_media_admission(
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, _messages):
+        def invoke(self, _messages, **_options):
             if response := video_prompt_response(_messages):
                 payload = json.loads(response.content)
                 payload['segments'][0]['text'] = json.loads(_messages[1].content)['prompt_unit']['excerpt']

@@ -53,7 +53,7 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             if response := video_prompt_response(messages):
                 return response
             if 'storyboard_draft' in json.loads(messages[1].content):
@@ -78,7 +78,9 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
                 calls.append('objects')
                 output = {'objects': [{'kind': 'character', 'name': '林舟', 'description': '码头勘查者',
                                        'excerpt': '林舟在码头', 'asset_id': 'scope-character'}]}
-            return SimpleNamespace(content=json.dumps(output, ensure_ascii=False))
+            # 复杂设计及其纠错的 UTF-8 字节合计超出无用量时的保守上限。此组模拟有用量回执的模型。
+            return SimpleNamespace(content=json.dumps(output, ensure_ascii=False),
+                                   usage_metadata={'output_tokens': 12000 if 'mode' in args else 300})
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', ControlledModel)
     async with database(tmp_path) as sessions, client_for(sessions) as client:
@@ -245,7 +247,7 @@ async def test_parked_van_still_informs_the_offscreen_detail_shot(tmp_path, monk
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             if response := video_prompt_response(messages):
                 return response
             if 'storyboard_draft' in json.loads(messages[1].content):

@@ -14,7 +14,7 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.core.permissions import PermissionUnavailable
 from app.models.llm import ModelCategoryKey
 from app.models.task import Task
-from app.services.chapters.source_execution import chapter_entry, interactive_storyboard, note_entry, object_entry, verify_note_revision, workbench_extraction
+from app.services.chapters.source_execution import chapter_entry, storyboard_entry, note_entry, object_entry, verify_note_revision, workbench_extraction
 from app.services.directing.errors import AnalysisBasisChanged
 from app.services.directing.task_budget import workbench_chapter_text
 from app.services.llm.execution_ledger import output_limit
@@ -126,7 +126,7 @@ async def _verify_current(worker, task, recording_result):
                     raise
             elif task.target_type == "script_simplification" or chapter_entry(task) or workbench_chapter_text(task):
                 from app.services.studio.project_access import require_chapter
-                chapter_id = task.input_snapshot["chapter_id"] if workbench_extraction(task) else task.target_id
+                chapter_id = task.input_snapshot["chapter_id"] if task.target_type == "directing_sequence" else task.target_id
                 chapter = await require_chapter(db, chapter_id, "execute")
                 if chapter.project_id != task.project_id:
                     raise DispatchDenied()
@@ -181,7 +181,7 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
 
     async def check(body):
         access = await verify_execution(worker, task)
-        preparation = task.kind == "directing_divide" or note_entry(task) or object_entry(task) or interactive_storyboard(task)
+        preparation = task.kind == "directing_divide" or note_entry(task) or object_entry(task) or storyboard_entry(task)
         if body.get("model") != basis.model_name or without_model_credentials(body) != body:
             raise DispatchDenied("task_input_denied", "外发模型或输入不符合原授权")
         async with access.session() as db:

@@ -260,7 +260,8 @@ def generate_directing_result(kind: str, llm, args: dict):
                 if choices is not None:
                     reason = json.loads(text).get('reason') or ('关联存在多种合理解释，需要选择修正方向。' if choices else '缺少可靠修正依据，无法自动决定对象关联或设计范围。')
                     reason = str(reason)[:1200]
-                    failure = DirectingOutputError('结构纠错需要创作选择，请核对方案后继续' if choices else '无法形成可靠纠错方案，请核对设计依据或明确重新生成')
+                    action = '请核对纠错方案后重试' if choices else '请核对设计依据或明确重新生成'
+                    failure = DirectingOutputError(f'已保留分镜草稿和结构问题，无法继续自动纠错和审查。{action}。')
                     failure.storyboard_structure = {'output': text, 'draft': structure_original,
                         'issues': structure_issues + [reason], 'options': choices, 'decision_reason': reason, 'attempt_issues': [reason],
                         'draft_issues': (structure_saved or structure_failed)['draft_issues']}
