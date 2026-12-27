@@ -5,11 +5,12 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const margin = process.argv.includes('--margin')
 const segments = process.argv.includes('--segments')
 const video = margin || segments || process.argv.includes('--video')
-const staging = process.argv.includes('--staging')
+const images = process.argv.includes('--images')
+const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -83,12 +84,28 @@ try {
     await page.getByLabel('递出用手').fill('右手')
     await page.getByLabel('接收用手').fill('左手')
   }
+  let image
+  if (images) {
+    const response = await page.request.post(studio + '/files/upload', { multipart: {
+      file: { name: 'lin.png', mimeType: 'image/png', buffer: await page.screenshot() }, project_id: 'canvas-project',
+    } })
+    const uploaded = (await response.json()).data
+    image = uploaded.id
+    await page.getByRole('button', { name: '指定本镜图片' }).first().click({ timeout: 5000 })
+    await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
+    await page.getByLabel('图片用途').fill('只参考右手')
+    assert.deepEqual((await send(studio + '/files/' + image)).plan_locations, [])
+  }
   assert.deepEqual(await send(detail), initial)
   const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
   await click('保存镜头')
   let result = (await (await receipt).json()).data
   assert.deepEqual(result, await send(detail))
   assert.deepEqual(result.direction, initial.direction)
+  if (images) {
+    assert.equal(result.shots[0].staging.players[0].reference.file_id, image)
+    assert.equal((await send(studio + '/files/' + image)).plan_locations[0].participant_id, 'player0')
+  }
   assert.equal(result.shots.length, 1)
   assert.deepEqual(result.shots[0].item_ids, ['dawn'])
   await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
@@ -187,7 +204,7 @@ try {
   for (const session of [page, other]) {
     const region = session.getByRole('region', { name: '文字分镜' })
     const text = await region.innerText()
-    for (const word of [...Object.values(fields), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
+    for (const word of [...Object.values(fields), ...(images ? ['只参考右手'] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
     if (margin) {
       for (const word of ['计划使用 12 秒', '计划生成 13 秒', '制作余量 1 秒', '重叠 0 秒', '费用未知',
         '素材实际时长未知', '后期', '保持姿态，不多敲或提前转身', '不重放第三声']) assert.ok(text.includes(word), word)

@@ -12,6 +12,7 @@ from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
 from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, ShotMergeRecord, ShotSplitRecord, VideoPosition
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
+from app.services.studio.plan_references import player_images, require_plan_image
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
 from app.services.chapters.shot_merge import join_designs, join_stages
@@ -85,6 +86,31 @@ def blocking_positions(item, people):
             if person["id"] in item["participant_ids"] and
             (not (modes := item["participation"].get(person["id"], {}).get("modes"))
              or "present" in modes or "hidden" in modes)}
+
+
+async def _check_images(db, chapter, plan, before):
+    """启用时核实原件，历史固定图即使已失效也可以逐处解除。"""
+    changed = [(shot, pid, ref) for shot, pid, ref in player_images(plan.shots)
+               if before.get((shot["id"], pid)) != ref]
+    if not changed:
+        return
+    objects = enumerate_objects(AdoptedScript.model_validate(plan.structured_script),
+                                plan.manual_objects, plan.arrangements)
+    designs = {(d["scene_id"], d["object_id"]): d for d in plan.object_designs or []}
+    for shot, pid, ref in changed:
+        uses = [use for obj in objects if obj.id == ref["object_id"] for use in obj.uses
+                if use.participant_id == pid and use.item_id in shot["item_ids"]]
+        if not uses:
+            raise HTTPException(422, "图片主体不属于本镜参与者")
+        for use in uses:
+            design = designs.get((use.scene_id, ref["object_id"]), {})
+            if design.get("choice", {}).get("method") in {"exclude", "defer"}:
+                raise HTTPException(422, "请先核对本场制作对象")
+            if ref["source"] == "scene" and (design.get("reference_file_id") != ref["file_id"]
+                    or use.review_reason or (use.look_id and str(use.look_id) != design.get("look_id"))):
+                raise HTTPException(422, "请重新核对本场选图与形象")
+    for file_id in sorted({ref["file_id"] for _, _, ref in changed}):
+        await require_plan_image(db, chapter, file_id)
 
 
 def check_shot_staging(plan, shot):
@@ -544,6 +570,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
+        before = {(shot["id"], pid): ref for shot, pid, ref in player_images(plan.shots)}
         if body.apply_design:
             for index, row in enumerate(plan.shots):
                 if (row["id"] == str(body.apply_design.shot_id) and body.apply_design.technique
@@ -563,6 +590,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             _split_shot(plan, body)
         elif any(shot_actions):
             _change_shot(plan, body)
+        if any(shot_actions):
+            await _check_images(db, chapter, plan, before)
         if body.object_review:
             if not same_content:
                 raise HTTPException(409, "请单独保存补查取舍")
@@ -597,7 +626,6 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         validate_designs(objects, designs)
         validate_looks(objects, shared, designs)
         if body.object_design and body.object_design.reference_file_id:
-            from app.services.studio.plan_references import require_plan_image
             await require_plan_image(db, chapter, body.object_design.reference_file_id)
         if body.shared_look:
             plan.shared_looks = shared

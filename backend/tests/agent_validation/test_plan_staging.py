@@ -1,4 +1,6 @@
 """B-07。正式剧本人物、镜头持物与剧情事实分开核对。"""
+from io import BytesIO
+from PIL import Image
 from uuid import uuid4
 
 from tests.simplification_baseline import BACKEND, workload
@@ -10,7 +12,7 @@ from .test_shooting_factory import TEXT, Replies, data, observe
 def test_plan_staging():
     assert not (BACKEND / '.env').exists()
     replies = Replies()
-    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+    with workload(replies, provider_handler=observe, isolated_images=True) as (client, _, receipts, launch):
         read, _ = setup_script(client, launch(), TEXT)
         people = [('left', '林渡', 'lin'), ('right', '林渡', 'lin'), ('old', '阿旧', 'jiu'), ('owner', '工程师', 'eng')]
         scene = dict(id='room', participants=[dict(id=k, name=n, object_id=o) for k, n, o in people], items=[
@@ -33,7 +35,7 @@ def test_plan_staging():
         def save(phase, players, item='watch', **extra):
             shot = dict(id=str(uuid4()), item_ids=[item], intent='交代流向', original_number=None, limit_seconds=None, picture=phase, sound='', duration=4, technique='近景',
                         staging=dict(phase=phase, continuity='保持桌边站位', players=players, **extra))
-            saved = data(client.put(path, json=dict(base, revision=len(shots)+1, add_shot=shot)))
+            saved = data(client.put(path, json=dict(base, revision=data(client.get(path))["revision"], add_shot=shot)))
             shots.append(shot)
             assert saved == data(client.get(path))
             assert saved['shots'] == shots
@@ -64,4 +66,32 @@ def test_plan_staging():
         shots[1]['technique'] = '推近'
         assert data(client.get(path))['shots'] == shots
         assert read() == chapter
+        assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']
+
+        image = BytesIO()
+        Image.new('RGB', (2, 2), 'black').save(image, format='PNG')
+        files = '/api/v1/studio/files/'
+        file_id = data(client.post(files + 'upload', data=dict(project_id='project'),
+                                   files={'file': ('front.png', image.getvalue(), 'image/png')}))['id']
+        ref = dict(file_id=file_id, purpose='体态', source='shot', object_id='script:lin')
+        save('同图两用', [dict(left, reference=ref), dict(right, reference=dict(ref, purpose='接表手势'))])
+        assert [(row['participant_id'], row['purpose']) for row in
+                data(client.get(files + file_id))['plan_locations']] == [('left', '体态'), ('right', '接表手势')]
+        assert client.delete(files + file_id).status_code == 409
+
+        def edit_refs(a, b):
+            latest = data(client.get(path))
+            change = dict(shots[-1], staging=dict(players=[dict(left, reference=a), dict(right, reference=b)]))
+            return client.put(path, json=dict(base, revision=latest['revision'], edit_shot=change))
+
+        for bad, code in [(dict(ref, object_id='script:eng'), 422), (dict(ref, source='scene'), 422),
+                          (dict(ref, file_id='missing'), 409), (dict(ref, purpose='  '), 422)]:
+            assert edit_refs(bad, ref).status_code == code
+        data(edit_refs('none', ref))
+        remaining, = data(client.get(files + file_id))['plan_locations']
+        assert remaining['participant_id'] == 'right' and remaining['shot_id'] == shots[-1]['id']
+        assert data(client.get(path + "/discard-preview"))["plan"]["references"] == [remaining]
+        assert client.delete(files + file_id).status_code == 409
+        data(edit_refs('none', 'review'))
+        assert not data(client.get(files + file_id))['plan_locations']
         assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']

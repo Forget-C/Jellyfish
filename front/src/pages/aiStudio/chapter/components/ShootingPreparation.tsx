@@ -266,7 +266,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setActingRisk} />}
     {ready && plan && !!plan.shots?.length && <ShotStructure key={plan.revision} plan={plan} start={startDirection}
       submitted={setDraftTask} disabled={risk || editingDirection || busy || reviewing || changed || !ownership.writable} />}
-    {ready && plan && <PlanShots plan={plan} save={changeShot} apply={applyDesign} locate={setFocus} navigatingDisabled={risk || editingDirection} reportRisk={setShotRisk}
+    {ready && plan && <PlanShots projectId={chapter.project_id} plan={plan} save={changeShot} apply={applyDesign} locate={setFocus} navigatingDisabled={risk || editingDirection} reportRisk={setShotRisk}
       busy={busy || reviewing || changed || !ownership.writable} />}
     {ready && plan && <ShootingObjectCheck locate={setFocus} plan={plan} start={startDirection} save={reviewObjects}
       busy={busy || reviewing || changed || !ownership.writable} />}

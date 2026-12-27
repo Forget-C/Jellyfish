@@ -16,8 +16,9 @@ const labels = { intent: '创作意图', picture: '画面', sound: '声音', tec
 const fields = Object.keys(labels) as Array<keyof typeof labels>
 
 /** 正式镜头只取自保存回执。重复提交同一稿沿用镜头编号。 */
-export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigatingDisabled }: ShotDesignProps & {
+export function PlanShots({ projectId, plan, busy, save, reportRisk, apply, locate, navigatingDisabled }: ShotDesignProps & {
   plan: PlanRead
+  projectId: string
   busy: boolean
   save: (change: ShotChange) => Promise<boolean>
   reportRisk: (value: boolean) => void
@@ -169,7 +170,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
         }}>{t('与下一镜合并')}</Button>}
         <Button danger disabled={busy} onClick={() => setDeleting(shot.id)}>{t('删除镜头')}</Button>
       </Space>}
-      {operation?.kind === 'split' && operation.id === shot.id && <ShotSplit plan={plan} shot={shot} busy={busy} save={save}
+      {operation?.kind === 'split' && operation.id === shot.id && <ShotSplit projectId={projectId} plan={plan} shot={shot} busy={busy} save={save}
         close={() => { setOperation(undefined); reportRisk(false) }} />}
       {operation?.kind === 'merge' && operation.id === shot.id && shots[index + 1] &&
         <ShotMerge first={shot} second={shots[index + 1]} busy={busy} save={save}
@@ -227,7 +228,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
         onChange={e => update({ limit_seconds: e.target.value === '' ? null : Number(e.target.value) })} /></label>
       {timing(draft)}
       <ShotBeats plan={plan} shot={draft} change={beats => update({ beats })} />
-      <ShotStagingFields plan={plan} shot={draft} change={staging => update({ staging })} />
+      <ShotStagingFields projectId={projectId} plan={plan} shot={draft} change={staging => update({ staging })} />
       <Space wrap>
         <Button disabled={busy || (draft.limit_seconds != null && draft.limit_seconds <= 0)
           || (draft.item_ids.length > 1 && draft.item_ids.some(id => !draft.source_ranges?.[id]?.scope.trim()))

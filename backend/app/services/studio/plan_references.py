@@ -48,7 +48,32 @@ async def plan_references(db, ids: set[str], project_id: str | None = None) -> l
                     plan_id=plan, plan_name=name, scene_id=row["scene_id"], object_id=row["object_id"],
                     purpose=row.get("reference_note", ""),
                 ))
+    # 只认当前镜头。拆合的历史快照及未采用的提案均不登记。
+    shots = select(Chapter.project_id, Chapter.id, Chapter.title, ShootingPlan.id, ShootingPlan.name,
+                   ShootingPlan.structured_script, ShootingPlan.design_data["_shots"]).select_from(ShootingPlan).join(
+        Chapter, Chapter.id == ShootingPlan.chapter_id,
+    ).where(ShootingPlan.design_data["_shots"].as_string().is_not(None))
+    if project_id is not None:
+        shots = shots.where(Chapter.project_id == project_id)
+    for project, chapter, title, plan, name, script, rows in await db.execute(shots):
+        scenes = {p["id"]: scene["id"] for scene in script["scenes"] for p in scene.get("participants", [])}
+        for shot, participant, ref in player_images(rows or []):
+            if ref["file_id"] in ids:
+                result.append(FilePlanLocation(
+                    file_id=ref["file_id"], project_id=project, chapter_id=chapter, chapter_title=title,
+                    plan_id=plan, plan_name=name, scene_id=scenes[participant], object_id=ref["object_id"],
+                    shot_id=shot["id"], participant_id=participant, purpose=ref["purpose"],
+                ))
     return result
+
+
+def player_images(shots):
+    """按实际参与位置列出固定原件。明确不用及待核对都不占用文件。"""
+    for shot in shots:
+        for player in (shot.get("staging") or {}).get("players", []):
+            ref = player.get("reference")
+            if isinstance(ref, dict):
+                yield shot, player["participant_id"], ref
 
 
 async def visible_plan_references(db, ids: set[str], projects) -> tuple[list[FilePlanLocation], set[str]]:

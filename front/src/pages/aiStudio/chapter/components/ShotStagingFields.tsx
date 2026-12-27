@@ -1,5 +1,8 @@
-import { Button, Input, Space } from 'antd'
-import type { PlanRead, PlanShot, ShotStaging, ShotTransfer } from '../../../../services/generated'
+import { Button, Input, Modal, Space } from 'antd'
+import type { PlanRead, PlanShot, ShotPlayer, ShotStaging, ShotTransfer } from '../../../../services/generated'
+import { useState } from 'react'
+import { FileLibraryImagePicker } from '../../assets/components/FileLibraryImagePicker'
+import { ReferenceImage } from './ShootingObjects'
 import { useUiText } from '../../../../uiText'
 
 const notes = { phase: '动作阶段', continuity: '承接要求', ownership: '物品归属依据', audience: '观众所知' }
@@ -15,7 +18,9 @@ export function stagingForSave(value: ShotStaging): ShotStaging {
     phase: trim(value.phase), continuity: trim(value.continuity),
     ownership: trim(value.ownership) || undefined, audience: trim(value.audience) || undefined,
     players: players?.length ? players.map(p => ({
-      participant_id: p.participant_id, alias: trim(p.alias), interval: trim(p.interval),
+      participant_id: p.participant_id,
+      reference: p.reference && typeof p.reference === 'object' ? { ...p.reference, purpose: trim(p.reference.purpose) } : p.reference,
+      alias: trim(p.alias), interval: trim(p.interval),
       position: trim(p.position), gaze: trim(p.gaze), holding: trim(p.holding),
       action: trim(p.action), belief: trim(p.belief) || undefined,
     })) : undefined,
@@ -25,7 +30,8 @@ export function stagingForSave(value: ShotStaging): ShotStaging {
 }
 
 /** 只列实际参与所选条目的人。姓名、位置与局部称呼仅供辨认。 */
-export function ShotStagingFields({ plan, shot, change }: {
+export function ShotStagingFields({ projectId, plan, shot, change }: {
+  projectId?: string
   plan: PlanRead
   shot: PlanShot
   change?: (value: ShotStaging) => void
@@ -62,6 +68,8 @@ export function ShotStagingFields({ plan, shot, change }: {
     {players.map(player => <div key={player.participant_id} style={{ display: 'grid', minWidth: 0 }}>
       <strong>{name(player.participant_id)}</strong>
       {fields<keyof typeof moves>(moves, player, (key, value) => update({ players: players.map(p => p === player ? { ...p, [key]: value } : p) }))}
+      <PlayerReference projectId={projectId} plan={plan} shot={shot} player={player}
+        set={reference => update({ players: players.map(p => p === player ? { ...p, reference } : p) })} />
       {change && <Button disabled={transfer?.giver === player.participant_id || transfer?.receiver === player.participant_id}
         onClick={() => update({ players: players.filter(p => p !== player) })}>{t('移出本镜')}</Button>}
     </div>)}
@@ -77,5 +85,52 @@ export function ShotStagingFields({ plan, shot, change }: {
     </> : change && players.length >= 2 && <Button onClick={() => update({
       transfer: { prop: '', giver: '', receiver: '', from_hand: '', to_hand: '', moment: '' },
     })}>{t('记录交接')}</Button>}
+  </>
+}
+
+/** 本场图只作建议，采用后与本镜手选一样绑定原件。 */
+function PlayerReference({ projectId, plan, shot, player, set }: {
+  projectId?: string
+  plan: PlanRead
+  shot: PlanShot
+  player: ShotPlayer
+  set: (value: ShotPlayer['reference']) => void
+}) {
+  const t = useUiText()
+  const [open, setOpen] = useState(false)
+  const value = player.reference
+  const image = typeof value === 'object' && value
+  const matches = plan.production_objects?.flatMap(obj => obj.uses.filter(use =>
+    use.participant_id === player.participant_id && use.item_id && shot.item_ids.includes(use.item_id))
+    .map(use => ({ obj, use }))) ?? []
+  const subject = matches[0]
+  const scene = plan.object_designs?.find(d => d.object_id === subject?.obj.id && d.scene_id === subject.use.scene_id)
+  const suggestion = !value && matches.every(({ use }) => !use.review_reason && (!use.look_id || use.look_id === scene?.look_id))
+    && scene?.reference_file_id
+  return <>
+    {image ? <>
+      <strong>{t(image.source === 'scene' ? '已固定本场图片' : '本镜指定图片')}</strong>
+      <ReferenceImage key={image.file_id} fileId={image.file_id} />
+      {projectId ? <label>{t('图片用途')}<Input value={image.purpose}
+        onChange={event => set({ ...image, purpose: event.target.value })} /></label> : <p>{image.purpose}</p>}
+    </> : <span>{t(value === 'none' ? '明确不用图片' : value === 'review' ? '图片待核对' : '尚未选图')}</span>}
+    {projectId && <>
+      {suggestion && <ReferenceImage key={suggestion} fileId={suggestion} />}
+      <Space wrap>
+        {suggestion && <Button onClick={() => set({ file_id: suggestion, object_id: subject.obj.id,
+          purpose: scene.reference_note || '人物形象', source: 'scene' })}>{t('固定本场选图')}</Button>}
+        <Button disabled={!subject} onClick={() => setOpen(true)}>{t('指定本镜图片')}</Button>
+        <Button onClick={() => set('none')}>{t('明确不用图片')}</Button>
+        <Button onClick={() => set('review')}>{t('图片待核对')}</Button>
+        {value && <Button onClick={() => set(undefined)}>{t('解除本镜指定')}</Button>}
+      </Space>
+      <Modal title={t('指定本镜图片')} open={open} onCancel={() => setOpen(false)} footer={null} destroyOnHidden>
+        <FileLibraryImagePicker projectId={projectId} canvas currentScopeOnly disabled={false}
+          selectedId={image ? image.file_id : undefined} onSelect={file_id => {
+            set({ file_id, object_id: subject.obj.id, purpose: '人物形象', source: 'shot' })
+            setOpen(false)
+          }} />
+      </Modal>
+    </>}
   </>
 }
