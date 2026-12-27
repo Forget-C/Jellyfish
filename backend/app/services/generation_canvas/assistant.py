@@ -40,7 +40,7 @@ from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAss
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
-from app.services.generation_canvas.assistant_execution import accept_turn, configure_output
+from app.services.generation_canvas.assistant_execution import accept_turn, configure_output, preview_repair
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
 from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
 from app.services.generation_canvas.assistant_checkpoint import (
@@ -2026,11 +2026,12 @@ class CanvasAssistant:
                     async with asyncio.timeout(min(remaining, 15)):
                         repair = build_chat_agent(client, tools=[], middleware=[middleware[0]],
                                                   system_prompt=system_prompt, budget=budget)
-                        fixed = await invoke_with_reply(
-                            repair, {'messages': [*messages, correction]}, None,
-                            (lambda text, retained=reply: on_reply('\n\n'.join(dict.fromkeys(filter(None, (retained, text))))))
-                            if on_reply else None, on_phase=on_phase,
-                        )
+                        with preview_repair('semantic' if parsed.preview is not None else 'structure'):
+                            fixed = await invoke_with_reply(
+                                repair, {'messages': [*messages, correction]}, None,
+                                (lambda text, retained=reply: on_reply('\n\n'.join(dict.fromkeys(filter(None, (retained, text))))))
+                                if on_reply else None, on_phase=on_phase,
+                            )
                     raw_candidate = fixed['messages'][-1].text.strip()
                     candidate = reply_envelope(raw_candidate)
                     if not candidate.startswith('{'):

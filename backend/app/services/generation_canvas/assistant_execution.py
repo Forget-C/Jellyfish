@@ -1,16 +1,19 @@
 """画布主轮次沿用会话租约。外发预占与回包分别在短事务内更新原轮进展。"""
 
 import json
+from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from uuid import uuid4
 
 from fastapi import HTTPException
 from langchain_core.messages import convert_to_messages
 
 from app.agent_execution import (
-    BasisCheck, CallDecision, ExecutionContext, ExecutionControl, ExecutionFeedback, ExecutionPolicy,
-    ExecutionRules, ModelCheck, admit,
+    BasisCheck, CallDecision, Correction, ExecutionContext, ExecutionControl, ExecutionFeedback, ExecutionPolicy,
+    ExecutionRules, ModelCheck, Problem, admit,
 )
+from app.core.contracts.model_provider import DispatchStopped
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
 from app.services.chat.tool_results import model_input_tokens
@@ -23,6 +26,17 @@ from app.services.llm.task_dispatch import on_dispatch_loop
 
 
 specialist_id = ContextVar('canvas_specialist', default=None)
+_repair = ContextVar('canvas_preview_repair', default=None)
+
+
+@contextmanager
+def preview_repair(kind):
+    """一次已诊断的文本修正。仅传输层实际申请时才预占，正常补交不携带诊断。"""
+    token = _repair.set((uuid4().hex, kind))
+    try:
+        yield
+    finally:
+        _repair.reset(token)
 
 
 def configure_output(params, caps):
@@ -95,8 +109,16 @@ def _reservation(state):
             return result
 
         control = ExecutionControl(rules.check, decide, receipt)
+        if repair := _repair.get():
+            diagnosis, kind = repair
+            problem = Problem(state['goal'], state['scope'], 'canvas_preview', kind, state['basis'])
+            work = replace(work, correction=Correction(diagnosis, kind, frozenset({problem})))
         control.decide(work)
         capacity = result.decision.capacity
+        # 仅修正机会用尽时结束可选修复，保留已交付的独立正文与诊断。
+        if repair and capacity and any(key == 'corrections' and check.reason == 'exhausted'
+                                       for (_, key), check in capacity.checks.items()):
+            raise DispatchStopped('Canvas preview correction limit reached')
         if capacity and any(scope == 'model' and check.reason == 'exhausted'
                             for (scope, _), check in capacity.checks.items()):
             raise CanvasContextLimit()
@@ -147,11 +169,15 @@ async def reserve_reply(access, db, body, caps, model_id):
             latest = (current.pending_request or {}) if current else {}
             progress = latest.get('execution_progress') or {}
             if ref.call_id in progress.get('calls', {}):
-                updated, _ = settle_request(progress, ref, response, current.pending_token == ref.owner)
+                updated, reason = settle_request(progress, ref, response, current.pending_token == ref.owner)
                 current.pending_request = {**latest, 'execution_progress': updated}
+            else:
+                turn = await writer.get(CanvasAssistantTurn, (access.canvas_id, turn_id), with_for_update=True)
+                if turn and ref.call_id in (turn.execution_progress or {}).get('calls', {}):
+                    turn.execution_progress, _ = settle_request(turn.execution_progress, ref, response, False)
                 return
-            turn = await writer.get(CanvasAssistantTurn, (access.canvas_id, turn_id), with_for_update=True)
-            if turn and ref.call_id in (turn.execution_progress or {}).get('calls', {}):
-                turn.execution_progress, _ = settle_request(turn.execution_progress, ref, response, False)
+        # 先提交实发回执，再阻止拒绝响应夹带的正文或工具进入执行图。
+        if reason in ('refusal', 'content_filter'):
+            raise DispatchStopped(reason)
 
     return on_dispatch_loop(settle)
