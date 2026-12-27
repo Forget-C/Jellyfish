@@ -37,6 +37,14 @@ try {
   }, { id: 'later', items: [{ id: 'end', kind: 'action', text: '车门打开。' }] }]
   const chapter = await send(path, { structured_script: { scenes, objects } }, 'PATCH')
   assert.equal(chapter.structured_script.identity_basis.status, 'confirmed')
+  const original = await send(path)
+  const analysis = (await send(controls)).analysis_calls
+  assert.equal(analysis.length, 1)
+  const submissions = []
+  page.on('request', request => {
+    const route = new URL(request.url()).pathname
+    if (request.method() === 'POST' && (route.endsWith('tasks') || route.endsWith('/analysis'))) submissions.push(route)
+  })
   await page.goto(url + '&canvases=' + id)
   await click('新建拍摄方案')
   await page.getByRole('textbox', { name: '剪辑要求', exact: true }).fill('先声后画，保持三秒停顿')
@@ -85,6 +93,7 @@ try {
   assert.equal(calls.length, 2)
   assert.doesNotMatch(JSON.stringify(calls), /车门打开|旧工业风|黑场。/)
   const scope = JSON.parse(calls[1].at(-1))
+  assert.deepEqual(scope.scenes[0].items[0].participants.map(p => p.name), ['林渡', '阿青'])
   assert.equal(scope.suggestion, '保留听筒尾音')
   assert.equal(scope.requirements.editing_requirements, '先声后画，保持三秒停顿')
   assert.equal(scope.requirements.timings.call.target, 9)
@@ -128,6 +137,9 @@ try {
   assert.doesNotMatch(await panel.innerText(), /提前揭示/)
   const final = await send(detail)
   assert.deepEqual(final.structured_script, chapter.structured_script)
+  assert.deepEqual(submissions, [new URL(detail).pathname + '/direction-tasks'])
+  assert.deepEqual(await send(path), { ...original, has_shooting_plan: true, undelivered_count: 1 })
+  assert.deepEqual((await send(controls)).analysis_calls, analysis)
   assert.deepEqual(final.direction.editing.later, later)
   if (process.env.JELLYFISH_BROWSER_OUTPUT) await panel.screenshot({ path: process.env.JELLYFISH_BROWSER_OUTPUT + '/mobile.png' })
   assert.equal((await send(controls)).direction_calls.length, 2)
