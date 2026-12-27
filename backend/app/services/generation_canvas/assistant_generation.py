@@ -123,7 +123,7 @@ async def _receipts(db: AsyncSession, entry: CanvasAssistantGeneration) -> dict[
     ids = [_request_id(entry.source_id, sequence) for sequence in range(1, entry.requested_count + 1)]
     return {item.request_id: item for item in await db.scalars(select(CanvasRunReceipt).where(
         CanvasRunReceipt.canvas_id == entry.canvas_id, CanvasRunReceipt.request_id.in_(ids),
-    ))}
+    )) if 'run_id' in item.response}
 
 
 async def _legacy_versions(db, entry):
