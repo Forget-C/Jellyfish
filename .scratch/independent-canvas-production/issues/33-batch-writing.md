@@ -22,3 +22,5 @@
 隔离 MySQL 8.0.39 回环临时容器，新空库 jellyfish_check_s10a33_ 加随机后缀、独立文件目录、Node 24、Chrome。沿用 23 的 CANVAS_TEST_PYTHON、CANVAS_BROWSER_DATABASE_URL 及 CANVAS_BROWSER_MYSQL_STARTUP_MS=90000，运行 node front/tests/batchWriting.browser.mjs，使用 19333 / 18333。首次合成输入没有指定生成秒数，未出现三张可建卡。逐段设置 5 秒后，实施前选择窗口缺少对应意图提示。实施后复跑通过，三张真实建卡，两项采用、一项缺意图保留。通过公开保存补意图并制造未应用的 6 秒规划，重开不能批量采用。恢复 5 秒后仅余一项，单独进入智能编写核对「转身」并取消。再次重开按设计补写，三张身份不变，另两张内容完整保留，三类调用记录为空。前端 tsc --noEmit、变更文件 ESLint 通过。
 
 只覆盖确定性空白正文及指定卡智能入口。未提交智能请求，未验实际 Agent、Skill、工具和 Worker、智能失败重试、候选持久恢复、跨窗口输入竞争、用户保留与计划不同的配置、其他主题与窄屏。重开按当前输入重算确定性候选。未改公开契约或迁移，不勾选整票。
+
+既有回归按上述环境分库运行通过。node front/tests/promptBody.browser.mjs 画布 c9ee5048599c557d895efbde564386fb，node front/tests/shotPlanning.browser.mjs 画布 53e8ab96c3dd50a4afbd6439e5d4b93e。运行时保留 Vite 既有 CSS 嵌套及动态导入警告。
