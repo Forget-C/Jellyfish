@@ -249,6 +249,7 @@ class CanvasPlanningTools:
 
     async def _preview(self, groups: list[ProposedCanvasBatchGroup | dict]) -> CanvasPlanningPreview:
         attempts = CanvasPreviewAttempts(groups, self.latest.attempt_state)
+        attempts.reassess(self.planner.observed_basis_ids)
         blocked = attempts.blocked()
         draft = copy(self.planner)
         draft.proposal = None
@@ -286,7 +287,7 @@ class CanvasPlanningTools:
                     summaries.append(group)
             if self.latest.proposal:
                 attempts.mark_regressions(issues, self.latest.proposal.groups or ())
-            reported = attempts.record(issues, blocked)
+            reported = attempts.record(issues, blocked, draft.detail_gaps)
             await self._preserve_question_groups(db, current, approved, summaries, candidates, issues, attempts=attempts)
         self.latest = self._result(current, approved, summaries, candidates, issues, draft.reused_cards,
                                    attempt_state=attempts.budget.usage, preview_attempts=reported)

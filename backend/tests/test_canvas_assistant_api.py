@@ -164,7 +164,7 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mode', ['summary', 'parallel_summary', 'detail', 'partial', 'follow_gap', 'no_basis'])
+@pytest.mark.parametrize('mode', ['summary', 'parallel_summary', 'detail', 'partial', 'follow_gap', 'reassess', 'unchanged', 'no_basis'])
 async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, monkeypatch, mode):
     async with canvas_client.canvas_sessions.begin() as db:
         provider = await db.get(Provider, 'canvas-provider')
@@ -180,7 +180,7 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
         {'id': 'hero', 'type': 'reference.character', 'name': '孙悟空'},
         {'id': 'two', 'type': 'model.video', 'prompt': {'segments': [{'id': 'text', 'kind': 'text', 'text': '镜头正文'}]}},
         {'id': 'body-only', 'type': 'model.video', 'prompt': {'segments': [{'id': 'text', 'kind': 'text', 'text': 'S07 正文'}]}},
-    ], 'display_titles': {'card:one': 'S07｜第一镜', 'card:image': 'S07｜参考图', 'card:two': 'S05｜金光砸下 vs 斯派修姆光线' if mode in ('detail', 'no_basis') else 's07｜第二镜'}}
+    ], 'display_titles': {'card:one': 'S07｜第一镜', 'card:image': 'S07｜参考图', 'card:two': 'S05｜金光砸下 vs 斯派修姆光线' if mode in ('detail', 'unchanged', 'no_basis') else 's07｜第二镜'}}
     saved = await canvas_client.put(url, json={'request_id': 'seed', 'expected_revision': canvas['revision'], 'document': document})
     assert saved.is_success, saved.text
     current = (await canvas_client.get(url)).json()['data']
@@ -190,7 +190,9 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
     preview = ('preview', 'preview_canvas_changes', {'groups': [{'title': '改标题', 'changes': [
         {'kind': 'edit_field', 'change': {'card_id': 'two', 'target': {'kind': 'video_prompt_segment', 'segment_id': 'text'}, 'text': '金箍棒砸下，金光随棒头向下延伸'}},
     ]}]})
-    read_detail = mode in ('detail', 'no_basis')
+    read_detail = mode in ('detail', 'unchanged', 'no_basis')
+    if mode == 'unchanged':
+        preview[2]['groups'][0]['changes'][0]['change']['text'] = '镜头正文'
     if mode == 'no_basis':
         preview[2]['groups'][0]['changes'][0]['change']['target'].update(
             kind='model_prompt_segment', basis_ids=['unknown-source'])
@@ -220,7 +222,7 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
         elif read_detail and 'detail' not in receipts:
             assert json.loads(receipts['first'])['cards'] == [{'id': 'two', 'name': 'S05｜金光砸下 vs 斯派修姆光线', 'type': 'model.video'}]
             action = ('detail', 'read_canvas', {'card_ids': ['two']})
-        elif mode in ('partial', 'follow_gap') and 'detail' not in receipts:
+        elif mode in ('partial', 'follow_gap', 'reassess') and 'detail' not in receipts:
             action = ('detail', 'read_canvas', {**search, 'view': 'detail'})
         elif 'preview' not in receipts:
             if read_detail:
@@ -230,13 +232,22 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
         elif mode == 'no_basis':
             [issue] = json.loads(receipts['preview'])['issues']
             assert '范围' in issue['message'] and 'read_canvas' not in issue['message']
-        elif mode == 'follow_gap':
+        elif mode in ('follow_gap', 'reassess'):
             failure = json.loads(receipts['preview'])
             [issue] = failure['issues']
             assert (issue['group'], issue['operation']) == (1, 1)
             assert 'two' in issue['message'] and 'read_canvas' in issue['message']
             assert failure['preview_attempts'][0]['remaining'] == 2
-            if 'supplement' not in receipts:
+            if mode == 'reassess' and 'repeat' not in receipts:
+                action = ('repeat', *preview[1:])
+            elif mode == 'reassess' and 'unrelated' not in receipts:
+                assert json.loads(receipts['repeat'])['preview_attempts'][0]['reason'] == 'unchanged'
+                action = ('unrelated', 'read_canvas', {'card_ids': ['image']})
+            elif mode == 'reassess' and 'blocked' not in receipts:
+                action = ('blocked', *preview[1:])
+            elif 'supplement' not in receipts:
+                if mode == 'reassess':
+                    assert json.loads(receipts['blocked'])['preview_attempts'] == json.loads(receipts['repeat'])['preview_attempts']
                 action = ('supplement', 'read_canvas', {'card_ids': ['two'], 'view': 'detail'})
             elif 'recheck' not in receipts:
                 assert json.loads(receipts['supplement'])['cards'][0]['prompt']['segments'][0]['text'] == '镜头正文'
@@ -257,18 +268,29 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
                 'finish_reason': 'tool_calls' if action else 'stop'}]})
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
-    result = await observe_canvas_turn(canvas_client, url, json={'request_id': 'filtered', 'text': '优化 s05 视频卡的提示词，孙悟空挥棒' if read_detail else '查找并修改第二镜的卡面标题',
+    goal = '优化 s05 视频卡的提示词，孙悟空挥棒' if read_detail else '查找并修改第二镜的卡面标题'
+    if mode == 'unchanged':
+        goal = '核对 s05 视频卡的提示词是否为镜头正文，一致时无需修改'
+    result = await observe_canvas_turn(canvas_client, url, json={'request_id': 'filtered', 'text': goal,
         'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'auto', 'card_ids': ['hero']}})
     assert result.event['type'] == 'turn.completed'
     assert prose in result.detail['reply']
+    if mode == 'unchanged':
+        assert len(requests) == 4
+        assert not result.detail['proposal'] and not result.detail.get('proposal_issues')
+        assert 'S05｜金光砸下 vs 斯派修姆光线' in result.detail['reply']
+        assert '无需修改' in result.detail['reply']
+        latest = (await canvas_client.get(url)).json()['data']
+        assert latest['revision'] == current['revision'] and latest['document'] == current['document']
+        return
     if mode == 'no_basis':
         assert len(requests) == 4
         assert not result.detail['proposal']
         assert result.detail['context']['observed_card_ids'] == ['two']
         return
-    if mode == 'follow_gap':
-        assert len(requests) == 7
-        assert set(result.detail['context']['observed_card_ids']) == {'one', 'two'}
+    if mode in ('follow_gap', 'reassess'):
+        assert len(requests) == (10 if mode == 'reassess' else 7)
+        assert set(result.detail['context']['observed_card_ids']) == ({'one', 'two', 'image'} if mode == 'reassess' else {'one', 'two'})
         assert result.detail['proposal']['groups'][0]['edits'][0]['card_id'] == 'two'
         assert (await canvas_client.get(url)).json()['data']['document'] == current['document']
         return

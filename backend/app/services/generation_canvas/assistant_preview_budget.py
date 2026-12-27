@@ -28,6 +28,7 @@ class StoppedPreview(AttemptUsage):
     """Keep the last unresolved cause on the server when a later call is skipped."""
 
     diagnostic: str
+    missing: tuple[str, ...] = ()
 
 
 def _digest(value) -> str:
@@ -160,6 +161,13 @@ class CanvasPreviewAttempts:
                 if titles:
                     issue.message += f" 原预演组「{'、'.join(titles)}」回退，关联修改需整组重新核对。"
 
+    def reassess(self, observed: set[str]) -> None:
+        """Only a newly satisfied detail dependency can release an early stop."""
+        for scope, prior in self.budget.usage.items():
+            if (isinstance(prior, StoppedPreview) and prior.reason == 'unchanged'
+                    and prior.used < PREVIEW_ATTEMPT_LIMIT and prior.missing and observed.issuperset(prior.missing)):
+                self.budget.usage[scope] = AttemptUsage(used=prior.used)
+
     def blocked(self) -> dict[int, str]:
         """Preserve group positions while skipping exhausted independent work."""
         if self.invalid_batch_size and self.budget.blocked(_BATCH_SCOPE):
@@ -172,7 +180,7 @@ class CanvasPreviewAttempts:
                 blocked[number] = exhausted
         return blocked
 
-    def record(self, issues: list[CanvasAssistantProposalIssue], blocked: dict[int, str]) -> tuple[dict, ...]:
+    def record(self, issues: list[CanvasAssistantProposalIssue], blocked: dict[int, str], detail_gaps) -> tuple[dict, ...]:
         """Account once per failed problem and return model-facing receipts."""
         failures = defaultdict(list)
         for issue in issues:
@@ -196,11 +204,14 @@ class CanvasPreviewAttempts:
                     self.budget.usage[scope] = PreviewHistory(**usage.model_dump(), judgments=(*history, judgment))
                 else:
                     reason = {'no_progress': '候选与诊断未变化。', 'judgment_cycle': '在无效候选间往返。'}.get(repetition, '')
+                    missing = detail_gaps.get((number, detected[0].operation), ())
+                    notice = ('本组暂停，补齐上述正文后可用剩余一次机会重验。'
+                              if missing and usage.used < PREVIEW_ATTEMPT_LIMIT else _EXHAUSTED)
                     detected[0].message = (
                         f'{detected[0].message} {reason}已预演 {usage.used} 次，'
-                        f'其中自动修正 {usage.used - 1} 次。{_EXHAUSTED}'
+                        f'其中自动修正 {usage.used - 1} 次。{notice}'
                     )
-                    self.budget.usage[scope] = StoppedPreview(**usage.model_dump(), diagnostic=detected[0].message)
+                    self.budget.usage[scope] = StoppedPreview(**usage.model_dump(), diagnostic=detected[0].message, missing=missing)
                 counted.add(scope)
             status = {'scope': scope, **self.budget.report(scope)}
             prior = receipts.get(number)
