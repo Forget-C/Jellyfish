@@ -14,7 +14,7 @@ async function start(phase) {
     prefix: 's05a5-t03-', port: 25408, apiPort: 25409,
     env: { PORTRAIT_CUTOVER: phase, CHAPTER_IDENTITY_TEST: '1' },
   })
-  const page = await runtime.device({})
+  const page = await runtime.device({ viewport: { width: 1440, height: 900 } })
   return { ...runtime, page, ...storyboardRequests(page, runtime.api + '/test/runtime-controls') }
 }
 const project_id = crypto.randomUUID()
@@ -24,7 +24,7 @@ const role = first.studio + '/entities/character/' + id
 const actors = first.studio + '/entities/actor'
 const files = first.studio + '/files/'
 const character = { id, project_id, name: '林渡', description: '旧角色' }
-let actor, member, original
+let actor, member, original, side, gallery
 try {
   const { send, page, studio } = first
   await send(studio + '/projects', { id: project_id, name: '甲', style: '真人都市' })
@@ -41,6 +41,16 @@ try {
     id: image.id, file_id, view_angle: 'FRONT', is_primary: true, is_view_default: true,
   }] })
   assert.equal((await send(role)).library_copy_id, copy.id)
+  // 旧版公开上传第二张照片，保留不同角度成员与首图，升级后重放旧选图。
+  await page.setContent('<body style="background:blue">')
+  const secondUpload = await page.request.post(files + 'upload', { multipart: {
+    project_id, file: { name: 'side.png', mimeType: 'image/png', buffer: await page.screenshot() },
+  } })
+  assert.ok(secondUpload.ok(), await secondUpload.text())
+  side = await send(role + '/images', { file_id: (await secondUpload.json()).data.id, view_angle: 'LEFT' })
+  gallery = (await send(role + '/images')).items
+  assert.equal(gallery.length, 2)
+  assert.equal(gallery.find(row => row.is_primary).id, image.id)
   actor = actors + '/' + copy.id
   member = (await send(actor + '/images')).items[0]
   assert.notEqual(member.file_id, file_id)
@@ -81,6 +91,31 @@ try {
     } else assert.equal(await link.count(), 0)
   }
   await check(id, '30岁')
+  const album = role + '/images'
+  const lookup = () => Promise.all([send(role), send(album), send(role + '/looks'), send(actor), send(actor + '/images'),
+    send(studio + '/files?project_id=' + project_id), send(api + '/api/v1/film/tasks?project_id=' + project_id)])
+  const before = await lookup()
+  assert.deepEqual(before[1].items.map(row => row.id), gallery.map(row => row.id))
+  const primary = gallery.find(row => row.is_primary)
+  assert.equal(before[1].items.find(row => row.is_primary).id, primary.id)
+  const item = album.replace('/character/', '/CHARACTER/') + '/' + side.id
+  for (const [url, method, data] of [
+    [album, 'POST', { file_id: primary.file_id, view_angle: 'BACK' }],
+    [album, 'POST', { view_angle: 'TOP' }],
+    [item, 'PATCH', { file_id: primary.file_id }],
+    [item, 'PATCH', { is_primary: true }],
+    [item, 'PATCH', { view_angle: 'FRONT' }],
+    [item, 'PATCH', { is_view_default: true }],
+    [item, 'DELETE'],
+  ]) {
+    const response = await page.request.fetch(url, { method, data })
+    assert.equal(response.status(), 409, await response.text())
+    assert.match(await response.text(), /停写.*演员.*参考.*定妆照/)
+  }
+  await page.goto(origin + '/projects/' + project_id + '?tab=roles')
+  await page.getByRole('button', { name: '林渡', exact: true }).click()
+  await page.getByRole('button', { name: '默认演员 · 未选角' }).waitFor()
+  assert.deepEqual(await lookup(), before)
   const second = await send(studio + '/projects', { id: crypto.randomUUID(), name: '乙', style: '真人都市' })
   const projectCopy = await send(actors + '/image-source', {
     id: crypto.randomUUID(), project_id: second.id, name: '项目副本', source_id: (await send(actor)).id,

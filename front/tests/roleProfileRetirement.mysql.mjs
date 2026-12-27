@@ -52,6 +52,7 @@ try {
   await open('已有角色', 'canvas-project')
   await click('查看多角度图片')
   await page.getByRole('dialog').getByText('主图', { exact: true }).waitFor()
+  assert.match(await page.getByRole('dialog').last().innerText(), /停写.*演员.*参考.*定妆照/)
   assert.equal(await page.getByRole('button', { name: /局部修改|设为主图|设为正面默认/ }).count(), 0)
   assert.deepEqual(await send(gallery), before)
   const blue = picture('blue'), red = picture('red'), green = picture('green')
@@ -86,6 +87,7 @@ try {
   await page.getByRole('button', { name: '工装', pressed: true }).waitFor()
   await open()
   await button('默认演员 · 未选角').waitFor()
+  await page.waitForFunction(() => document.querySelector('textarea[aria-label="角色设定"]')?.value === '青年船长')
   assert.equal(await text.inputValue(), '青年船长')
   assert.deepEqual((await send(actors + '?project_id=' + project_id)).items, [])
   assert.deepEqual((await send(role + '/images')).items, [])
@@ -122,7 +124,12 @@ try {
   const snapshot = () => Promise.all([
     send(role), send(gallery), send(role + '/images'), send(role + '/looks'), send(actorPath + '/images'),
     send(actors + '?project_id=' + project_id), ...originals.map(([id]) => send(file(id))),
+    send(historical), send(historical + '/looks'), send(actorPath),
+    ...[project_id, 'canvas-project'].flatMap(project => [
+      send(studio + '/files?project_id=' + project), send(api + '/api/v1/film/tasks?project_id=' + project),
+    ]),
   ])
+  await send(controls, { subject: ['default', 'admin'] })
   const saved = await snapshot()
   assert.deepEqual(saved[1], before)
   assert.deepEqual(saved[2].items, [])
@@ -134,7 +141,16 @@ try {
   assert.equal((await send(actorPath)).description || '', '')
   assert.equal(saved[0].default_actor_id, actor.id)
   assert.equal(saved[0].references[0].file_id, reference)
-  await reject(gallery.replace('/character/', '/Character/'), 'POST', { file_id: photo.file_id, view_angle: 'LEFT' })
+  for (const [target, file_id] of [[historical, 'costume-image'], [role, photo.file_id]]) {
+    await reject(target + '/images', 'POST', { file_id, view_angle: 'LEFT' })
+    await reject(target + '/images', 'POST', { view_angle: 'FRONT' })
+    await reject(target + '/profile-images', 'POST', { source, view_angle: 'FRONT' })
+    const mixed = target.replace('/character/', '/ChArAcTeR/') + '/images'
+    await reject(mixed, 'POST', { file_id, view_angle: 'LEFT' })
+    // 无图角色也重放已知成员编号，不能跨角色改写。
+    await reject(mixed + '/' + legacy.id, 'PATCH', { file_id })
+    await reject(mixed + '/' + legacy.id, 'DELETE')
+  }
   for (const patch of [{ file_id: image.file_id }, { is_primary: true }, { is_view_default: true }, { view_angle: 'LEFT' }]) {
     await reject(gallery + '/' + legacy.id, 'PATCH', patch)
   }

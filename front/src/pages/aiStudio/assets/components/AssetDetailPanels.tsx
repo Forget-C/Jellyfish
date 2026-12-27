@@ -131,6 +131,7 @@ export function AssetPictures({ actorName, onPhotoRemoved, portraitUpload, type,
     <div className="actor-task-summary">{views.map(([angle, label]) => <div key={angle} role="status">{status(angle) && <><span>{uiText(label)}：</span>{status(angle)}</>}</div>)}</div>
     {type !== 'character' && <div className="actor-generate-action"><Button type="primary" disabled={disabled} onClick={onGenerate}>{uiText("生成图片")}</Button></div>}
     <Modal title={<span className="break-all">{actorName && actorName + ' · '}{uiText("图片集合")}</span>} open={!!gallery} width={900} closable={!processing} onCancel={closeGallery} footer={<Button disabled={processing} aria-label={uiText("关闭")} onClick={closeGallery}>{uiText("关闭")}</Button>}>
+      {type === 'character' && <p>{uiText("角色相册已停写。请在演员详情维护档案照，在角色设定保存长期参考，或在定妆照中管理造型。")}</p>}
       {type === 'actor' && (batch ? <ActorPhotoBatch entityId={assetId} images={ordered} views={views}
         angleLabel={angleLabel} disabled={primaryDisabled} busy={processing} setBusy={setProcessing}
         onCorrectAngle={onCorrectAngle} onRemoved={onPhotoRemoved} onExit={() => { setBatch(false); requestAnimationFrame(() => batchButton.current?.focus()) }} />
