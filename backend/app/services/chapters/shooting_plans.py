@@ -10,7 +10,7 @@ from app.models.directing import StoryboardDraft
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
-from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, PositionPromptRead, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
+from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, PositionPromptRead, ProductionHistory, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.plan_references import player_images, require_plan_image
 from app.services.studio.project_access import require_project
@@ -798,6 +798,16 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.design_reviews = design_reviews(plan, result.production_objects)
     result.shot_merges = [ShotMergeRecord.model_validate(row) for row in (plan.design_data or {}).get("_shot_merges", [])]
     result.shot_splits = [ShotSplitRecord.model_validate(row) for row in (plan.design_data or {}).get("_shot_splits", [])]
+    retired = {str(row.original.id) for row in result.shot_splits}
+    retired.update(str(stage.id) for row in result.shot_merges for stage in row.originals)
+    if retired:
+        saved = plan.design_data or {}
+        history = {name: [row for row in saved.get("_" + name, []) if row["shot_id"] in retired]
+                   for name in ("still_positions", "video_positions", "position_prompts")}
+        history["alternatives"] = [row for row in saved.get("_alternatives", [])
+                                   if row["positions"][0]["shot_id"] in retired]
+        if any(history.values()):
+            result.production_history = ProductionHistory.model_validate(history)
     result.shot_timing = shot_timing(result)
     result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
     result.shot_issues = shot_issues(result)
