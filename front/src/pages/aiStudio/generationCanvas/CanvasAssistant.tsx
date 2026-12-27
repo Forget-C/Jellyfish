@@ -1,5 +1,5 @@
 import { ChapterDestination } from './ChapterDestination'
-import type { AskCheckRepair } from './PromptEditingContext'
+import type { AskCheckRepair, WritePrompt } from './PromptEditingContext'
 import { assistantSkillDetails, AssistantSkillDetails } from './AssistantSkillDetails'
 import { type Ref, useImperativeHandle, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpOutlined, CommentOutlined, CloseOutlined, MessageOutlined, StopOutlined } from '@ant-design/icons'
@@ -81,8 +81,9 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   canvasId: string
+  writePrompt?: Ref<WritePrompt>
   askRepair?: Ref<AskCheckRepair>
   basisAnalysis?: Ref<(cardId: string, sourceId: string) => void>
   assistantUndone: string[]
@@ -913,6 +914,15 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
     setRepairRequest(undefined)
     void sendRef.current(repairRequest)
   }, [repairRequest, open, historyError, turns, snapshot, lifecycle.busy, pendingQuestion, sending, savingModel, savingApproval, uploadingReference])
+  useImperativeHandle(writePrompt, () => (cardId, suggestion) => {
+    if (repairRequest || sendingNow.current || lifecycle.busy || pendingQuestion || savingModel || savingApproval || uploadingReference || draftPromoting) return false
+    openDrawer(false)
+    setRepairRequest({ request_id: crypto.randomUUID(), stream_reply: true,
+      text: uiText('仅为选中的生成卡编写提示词，提交正文修改建议，不生成媒体，不修改设计。') +
+        (suggestion ? '\n' + uiText('本次生成建议') + ' · ' + suggestion : ''),
+      context: { ...readDraft(), scope: 'selection', card_ids: [cardId] } })
+    return true
+  })
   useImperativeHandle(askRepair, () => (cardId, check_issue) => {
     openDrawer(false)
     setRepairRequest({ request_id: crypto.randomUUID(), stream_reply: true,
