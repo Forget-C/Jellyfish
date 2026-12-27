@@ -114,6 +114,7 @@ def check_reservation(usage, key, shortage):
 def account_operation(root, row, budget, pending):
     """共享行锁下先占用输入估算和最大输出，已返回的请求再按回执差额结算。"""
     state = root.execution_state or {}
+    track_pending = budget.source_basis or budget.division_input
     if pending and state.get('batch_outage'):
         raise BudgetExceeded('批次服务异常，已停止新增请求')
     used = dict(state.get('operation_usage', {}))
@@ -143,22 +144,22 @@ def account_operation(root, row, budget, pending):
         budget.options[budget.output_key] = min(remaining, budget.options[budget.output_key])
         reserved = budget.options[budget.output_key]
         used['output'] += reserved
-        if budget.source_basis:
+        if track_pending:
             budget.usage['pending_output'] = previous.get('pending_output', 0) + reserved
     elif pending is False:
         reserved = budget.options[budget.output_key]
-        if budget.source_basis:
+        if track_pending:
             # 仅结算本次请求，先前仍未核实的预留随累计用量继续保留。
             if (row.execution_state or {}).get('request_state') != 'pending':
                 raise BudgetExceeded('原请求已结算')
             budget.usage['pending_output'] = previous['pending_output'] - reserved
         used['output'] -= reserved
-    if budget.source_basis and (pending or pending is False and previous.get('pending_requests')):
+    if track_pending and (pending or pending is False and previous.get('pending_requests')):
         # requests 已含在途，单列其中未结算部分供必要计划试算。
         change = 1 if pending else -1
         budget.usage['pending_requests'] = previous.get('pending_requests', 0) + change
         used['pending_requests'] = used.get('pending_requests', 0) + change
-    if budget.source_basis and pending is not None:
+    if track_pending and pending is not None:
         # 账面 used 沿用含占用的口径。另存两层占用，重试只结算本次增量。
         for side in ('input', 'output'):
             key = 'pending_' + side

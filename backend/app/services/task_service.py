@@ -294,6 +294,11 @@ class TaskService:
             # 只有显式追加才获得新额度。重试沿用累计用量，阶段回执仍按任务分列。
             state = previous.execution_state or {}
             usage = {k: v for k, v in state.get('budget_usage', {}).items() if k != 'stages'}
+            if target_type == 'storyboard_division':
+                # 明确确认重复计费后的新任务沿用已耗及请求次数。未决输出仍占原任务和操作，
+                # 不能再占用新任务的输出窗口，也不能由新任务结算。
+                for field in ('pending_requests', 'pending_input', 'pending_output'):
+                    usage.pop(field, None)
             if snapshot.get('source_revision_from'):
                 # 旧稿的查证位置和送达记录只能在原任务查回，操作累计仍沿用。
                 for field in ('delivery', 'reading', 'search_results', 'search_ranges'):
@@ -1328,7 +1333,7 @@ class TaskService:
         root = await self._operation_root(budget.operation_root) if budget.operation_root else None
         row = await self._lock(budget.task_id)
         inactive = not row or row.worker_instance_id != worker_id or row.status != TaskStatus.running or row.cancel_requested_at
-        if inactive and budget.source_basis and pending is False and organization is None:
+        if inactive and (budget.source_basis or budget.division_input) and pending is False and organization is None:
             if not budget.current_response:
                 return False
             # 普通任务锁按当前领取过滤。失权后仅在原租户内锁定调用，禁止走业务保存。
@@ -1398,7 +1403,7 @@ class TaskService:
             track_source(root, row, "reserved" if pending else None)
         if root and organization is None:
             task_budget.account_operation(root, row, budget, pending)
-        if pending and budget.source_basis:
+        if pending and (budget.source_basis or budget.division_input):
             # 仅保存本轮临时估算的增量。最终发送事务写入调用号后不能再据此退款。
             stage = next(k for k, v in budget.usage['stages'].items() if v is budget.stage)
             row.execution_state = {**row.execution_state, 'provisional_request': dict(
@@ -1407,7 +1412,7 @@ class TaskService:
         row.execution_state = {**row.execution_state, 'request_state': 'pending' if pending else 'received',
                                       'used_seconds': budget.used_seconds,
                                       'claim_start_used_seconds': budget.previously_used}
-        if budget.source_basis:
+        if budget.source_basis or budget.division_input:
             # 进程被杀时接管者没有原 Worker 的计量上下文，保留发送事务的两层占用。
             if pending:
                 row.execution_state['dispatch_budget'] = budget.report()
@@ -1478,10 +1483,17 @@ class TaskService:
             return False
         owner = row.input_snapshot['operation_root']
         root = row if owner == row.id else await self._operation_root(owner)
-        current = root.execution_progress.get('source_pending', {}).get(row.id)
-        if not current or current['status'] != 'reserved' or current['call_id'] is not None:
-            return False
-        budget = ChapterBudget.for_task(row, row.input_snapshot['source_limits']['task']['seconds'])
+        division = row.target_type == 'storyboard_division' and row.kind == 'directing_divide'
+        if division:
+            # 最终核准和移除 provisional_request 同事务。已有外发占用时保守停止。
+            if any(call['status'] == 'reserved' for call in row.execution_progress.get('calls', {}).values()):
+                return False
+        else:
+            current = root.execution_progress.get('source_pending', {}).get(row.id)
+            if not current or current['status'] != 'reserved' or current['call_id'] is not None:
+                return False
+        budget = ChapterBudget.for_task(row, row.input_snapshot['division_limits']['seconds']
+                                        if division else row.input_snapshot['source_limits']['task']['seconds'])
         budget.estimate = provisional['estimate']
         budget.options[budget.output_key] = provisional['output']
         budget.usage = deepcopy(budget.usage)
@@ -1492,7 +1504,8 @@ class TaskService:
                 return False
         await budget.unsent()
         task_budget.account_operation(root, row, budget, False)
-        track_source(root, row, None)
+        if not division:
+            track_source(root, row, None)
         if (step := row.execution_progress.get('pending_review')):
             row.execution_progress = {k: v for k, v in row.execution_progress.items() if k != 'pending_review'}
             save_review(root, row.id, step)
