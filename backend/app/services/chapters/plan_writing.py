@@ -33,6 +33,13 @@ async def writing_scope(db, chapter, plan, body):
     refs = current.pop('references', [])
     selected = [dict(code='R' + uuid4().hex, participant_id=r['participant_id'], purpose=r['purpose'],
                      source=r['source'], span_id=r.get('span_id')) for r in refs]
+    players = {p['participant_id']: p for p in (shot.get('staging') or {}).get('players', [])}
+    for ref in selected:
+        player = players[ref['participant_id']]
+        ref['staging'] = {key: player[key] for key in ('alias', 'position', 'gaze', 'holding') if player.get(key)}
+        if ref['span_id']:
+            span = next(row for row in player['spans'] if row['id'] == ref['span_id'])
+            ref['staging']['span'] = {k: v for k, v in span.items() if k != 'reference'}
     fields = ['intent', 'technique'] if not segment else ['technique']
     if video and not segment:
         fields.extend(['picture', 'sound'])
@@ -44,6 +51,9 @@ async def writing_scope(db, chapter, plan, body):
     position.pop('file_id', None)
     for image in position.get('image_inputs', []):
         image.pop('file_id', None)
+    bridge = (position.get('segment') or {}).get('bridge')
+    if bridge:
+        bridge.pop('file_id', None)
     if segment:
         position['position'].pop('intent', None)
     writing = dict(position=position, shot={k: shot.get(k) for k in fields}, designs=designs,

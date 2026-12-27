@@ -656,9 +656,10 @@ try {
     }
   }
   if (writing) {
-    await page.getByText('智能编写', { exact: true }).first().click({ timeout: 4000 })
-    await page.getByLabel('本次编写建议').first().fill('突出青年')
-    await page.getByRole('button', { name: '授权智能编写' }).first().click()
+    const imagePrompt = page.getByLabel('图片提示词正文').locator('xpath=ancestor::fieldset[1]')
+    await imagePrompt.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
+    await imagePrompt.getByLabel('本次编写建议').fill('突出青年')
+    await imagePrompt.getByRole('button', { name: '授权智能编写' }).click()
     const draft = page.getByLabel('智能编写候选')
     await draft.waitFor({ timeout: 15000 })
     assert.equal(await draft.inputValue(), '桌左青年，柔光')
@@ -677,6 +678,19 @@ try {
     assert.deepEqual(changed.position_prompts.at(-1), { ...original, text: '桌左青年，侧光' })
     assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
     assert.deepEqual((await send(controls)).media_calls, before.media_calls)
+    const second = page.getByLabel('视频提示词正文').nth(1).locator('..')
+    await second.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
+    await second.getByLabel('本次编写建议').fill('突出转身')
+    await second.getByRole('button', { name: '授权智能编写' }).click()
+    await draft.nth(1).waitFor({ timeout: 15000 })
+    await draft.first().locator('xpath=ancestor::fieldset[1]').getByRole('alert').filter({ hasText: /请核对覆盖和先后顺序/ }).first().waitFor({ timeout: 3000 })
+    const final = await send(controls)
+    const videoScope = JSON.parse(final.direction_calls.at(-1).at(-1))
+    assert.equal(videoScope.suggestion, '突出转身')
+    assert.equal(videoScope.storyboard.writing.position.start_seconds, 7)
+    assert.ok(JSON.stringify(videoScope).includes('谁在那儿'))
+    assert.doesNotMatch(JSON.stringify(videoScope), /每声之间停一秒|翻窗背影|突出青年/)
+    assert.deepEqual(await send(detail), changed)
     console.log(id, plan.id, original.position_id, changed.revision, '智能编写')
   }
   if (follow) {
@@ -762,7 +776,7 @@ try {
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
   if (!handoff && !writing) assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   const after = await send(controls)
-  if (handoff || writing) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + 2)
+  if (handoff || writing) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + (writing ? 4 : 2))
   else assert.deepEqual(after.direction_calls, before.direction_calls)
   for (const key of ['analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
   console.log(id, plan.id, result.shots[0].id, result.revision, writing ? 'writing' : handoff ? 'handoff' : 'manual save and two reads, no extra calls')

@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from tests.simplification_baseline import BACKEND, workload
 from .controlled import CHAPTER
-from .test_admission import execute
+from .test_admission import execute, MODEL
 from .test_script_batches import setup_script
 from .test_shooting_factory import TEXT, Replies, data, observe, lookup
 
@@ -223,7 +223,7 @@ def test_plan_staging():
         assert data(client.get(path)) == updated
         assert len(receipts) == 3 and task['usage']['plan']['tools'] == 1
         actual = json.dumps(receipts[-1]['request'], ensure_ascii=False)
-        assert all(text in actual for text in ['突出青年', rewritten['text'], '双人合照'])
+        assert all(text in actual for text in ['突出青年', rewritten['text'], '双人合照', '桌左', '桌右'])
         assert all(text not in actual for text in ['眼镜转交', '工程师', *[r['file_id'] for r in refs]])
 
         previous = [r['code'] for r in json.loads(receipts[-1]['request']['messages'][-1]['content'])['storyboard']['writing']['references']]
@@ -238,3 +238,7 @@ def test_plan_staging():
             assert denied['status'] == 'failed' and not denied.get('result') and '代号' in denied['error'], denied
             assert data(client.get(path)) == updated
         assert replies.paths == ['/v1/chat/completions'] * 13
+        client.patch(MODEL, json=dict(capability_profile=dict(tool_results=False))).raise_for_status()
+        unavailable = client.post(url, json=dict(body, request_id=str(uuid4())))
+        assert unavailable.status_code == 400 and '工具结果' in unavailable.text
+        assert len(receipts) == 13 and data(client.get(path)) == updated
