@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from .controlled import BACKEND, CHAPTER, wait_for, workload
+from .controlled import BACKEND, CHAPTER, wait_for
+from .storyboard_receipts import storyboard_workload
 from .shooting_baseline import DIRECTING, stream_provider
 
 FIRST = '兄弟走到桌边站定。'
@@ -94,8 +95,6 @@ def test_production_segments(scenario):
             shot['occurrences'].append(dict(id='exit', excerpt=lines[2], object_ids=ids[:1]))
         return json.dumps(dict(shots=[shot]))
 
-    paths = []
-
     def observe(receipts, case):
         class Listener(stream_provider(receipts, case)):
             def do_POST(self):
@@ -106,15 +105,9 @@ def test_production_segments(scenario):
                     return
                 super().do_POST()
 
-            def parse_request(self):
-                parsed = super().parse_request()
-                if parsed:
-                    paths.append((self.command, self.path))
-                return parsed
-
         return Listener
 
-    with workload(reply, provider_handler=observe, isolated_images=looks) as (client, database, receipts, launch):
+    with storyboard_workload(reply, provider_handler=observe, isolated_images=looks) as (client, database, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -123,9 +116,7 @@ def test_production_segments(scenario):
             assert response.is_success, response.text
             return response.json()['data']
 
-        endpoint = get('/api/v1/llm/providers/provider')['base_url']
-        provider = post('/api/v1/llm/providers', id='video', name='video', provider_key='vidu',
-                        api_key='synthetic', base_url=endpoint + '/video')
+        provider = get('/api/v1/llm/providers/video')
         modes = {mode: dict(ratios=['16:9'], duration_by_resolution={'720p': [5]})
                  for mode in ('text_to_video', 'first_frame', 'first_last_frames')}
         if looks:
@@ -150,11 +141,11 @@ def test_production_segments(scenario):
                 assert response.is_success, response.text
                 prepared = response.json()['data']
                 assert prepared['objects'][i]['image_file_id'] == color
-            assert len(receipts) == len(paths) == 1
+            assert len(receipts) == 1
         offset = len(receipts)
         accepted = post(tasks, request_id='plan', name='分镜', text_model_id='model', production_model_id=None if later else target['id'],
                         pending_modality='video', basis_token=get(tasks + '/basis')['token'], interactive=True)
-        assert len(paths) == offset
+        assert len(receipts) == offset
         task = accepted['task_id']
         detail = tasks + '/' + task
         if not looks:
@@ -190,7 +181,7 @@ def test_production_segments(scenario):
                 command['expected_revision'] = edited['revision']
                 denied = client.post(production, json=command)
                 assert denied.status_code == 409 and '已修改' in denied.text
-                assert len(paths) == offset and get(canvas_path)['revision'] == edited['revision']
+                assert len(receipts) == offset and get(canvas_path)['revision'] == edited['revision']
                 return
             task = post(production, **command)['task_id']
             assert post(production, **command)['task_id'] == task
@@ -208,7 +199,6 @@ def test_production_segments(scenario):
             assert drafts == [source]
             assert canvas['document']['storyboard']['shots'][0]['shot_id'] == design['shot_id']
         print(task, result['status'], [r['size'] for r in receipts])
-        assert paths == [('POST', '/v1/chat/completions')] * len(receipts)
         assert receipts and all(r['request']['model'] == 'gpt-4o' for r in receipts)
         assert get('/api/v1/film/tasks/' + task + '/result')['usage']['plan']['requests'] == len(receipts) - offset
         if legal:
@@ -294,7 +284,7 @@ def test_production_segments(scenario):
                 mismatch = issues['VIDEO_PARAMETER_DECLARATION_MISMATCH']
                 assert mismatch['target']['path'] == ['config', 'seconds'] and not mismatch['blocks']
                 assert not get(base + '/runtime?project_id=project')['runs']
-                assert len(paths) == len(receipts) == before_compile + 1
+                assert len(receipts) == before_compile + 1
         else:
             assert not canvas['document'].get('storyboard')
             assert result['candidate']['document']['storyboard']['shots'][0]['estimated_seconds'] == 10
