@@ -37,6 +37,34 @@ def _targets(document, card_id):
     return card, [key for key in targets if isinstance(context.cards.get(key), (VideoModelCard, VideoContentCard))], context.document
 
 
+def _segment_order(shot):
+    """按正式制作位置预填。旧画布没有位置时才沿用关联顺序。"""
+    links = [item for item in shot.productions if item.role == 'segment']
+    if not shot.production_positions and not shot.alternatives:
+        return [item.model_card_id for item in links]
+    official = [plan for plan in shot.alternatives if plan.is_official]
+    whole = next((plan for plan in official if plan.replaces == 'whole'), None)
+    positions = []
+    if whole:
+        positions = whole.production_positions
+    else:
+        for position in shot.production_positions:
+            plan = next((row for row in official if position.position_id in row.replaces), None)
+            if not plan:
+                positions.append(position)
+            elif plan.replaces[0] == position.position_id:
+                positions.extend(plan.production_positions)
+    order = []
+    for position in positions:
+        if position.purpose not in ('segment', 'video'):
+            continue
+        targets = [item.model_card_id for item in links if item.position_id == position.position_id]
+        if len(targets) != 1 or targets[0] in order:
+            return []
+        order.append(targets[0])
+    return order
+
+
 def _content(canvas, card):
     return CanvasJointContent(source=OutputIdentity(canvas_id=canvas.id, card_id=card.id, port_id='video', position=0),
                               file_id=card.file_id, revision=canvas.revision)
@@ -65,8 +93,7 @@ class CanvasJointChecks(CanvasPostChecks):
         canvas = await self.checks.store.get(canvas_id)
         _, ids, document = _targets(canvas.document, card_id)
         # 只预填完整直连且唯一的镜头片段组，不越过缺失片段自动拼接。
-        sequences = [[item.model_card_id for item in shot.productions if item.role == 'segment']
-                     for shot in document.cards if isinstance(shot, ShotDesignCard)]
+        sequences = [_segment_order(shot) for shot in document.cards if isinstance(shot, ShotDesignCard)]
         orders = [sequence for sequence in sequences if len(sequence) >= 2 and set(sequence).issubset(ids)]
         products = await self.retained_products(canvas_id, ids)
         products.extend(_content(canvas, item) for item in document.cards if item.id in ids
