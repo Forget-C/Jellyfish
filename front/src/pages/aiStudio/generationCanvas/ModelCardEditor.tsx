@@ -45,7 +45,7 @@ function audioCapabilityStatus(capability?: AudioCapability) {
 }
 
 /** 模型卡共享受控 Composer 布局，参数由各模态组件表达。 */
-export function ModelRenderer({ promptRequest, card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, productionAssociation, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
+export function ModelRenderer({ smartRequest, promptRequest, card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, productionAssociation, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
   const uiText = useUiText()
   const { token } = theme.useToken()
   const promptEditor = useRef<PromptEditorHandle>(null)
@@ -69,9 +69,9 @@ export function ModelRenderer({ promptRequest, card: raw, savedCard, savedRevisi
     if (!promptRequest || !editorOpen || openedPrompt.current === promptRequest) return
     openedPrompt.current = promptRequest
     if (!fromShot || disabled || busy) return
-    if (hasBody) setWriting(true)
+    if (hasBody || smartRequest) setWriting(true)
     else setDesignOpen(true)
-  }, [promptRequest, editorOpen, fromShot, disabled, busy, hasBody])
+  }, [smartRequest, promptRequest, editorOpen, fromShot, disabled, busy, hasBody])
   const [suggestion, setSuggestion] = useState('')
   const [assistantBusy, setAssistantBusy] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
