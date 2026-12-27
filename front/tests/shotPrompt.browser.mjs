@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
+const adjacent = process.argv.includes('--adjacent')
+const review = adjacent || process.argv.includes('--review')
+const report = '第1段声音断裂，敲门声遗漏，建议补写'
 const requests = []
 const late = process.argv.includes('--late')
 const started = Promise.withResolvers()
@@ -9,6 +12,7 @@ const release = Promise.withResolvers()
 const assistant = await startAssistant(async (messages, turn) => {
   requests.push(JSON.stringify(messages))
   const tools = turn.filter(m => m.role === 'tool')
+  if (review && tools.length) return { role: 'assistant', content: report }
   if (late && tools.length >= 2) {
     started.resolve()
     await release.promise
@@ -40,11 +44,38 @@ async function exercise() {
   ] }], productions: [{ model_card_id: 'clip', role: 'segment' }, { model_card_id: 'draft', role: 'segment', position_id: 'p2' }] }
   const clip = { id: 'clip', type: 'model.video', model_id: 'story-video-model', prompt: { segments: [{ id: 'body', kind: 'text', text: '未选卡私有正文' }] } }
   const draft = { ...clip, id: 'draft', prompt: { segments: [{ id: 'body', kind: 'text', text: '手写雨夜' }] } }
-  await send(path, { request_id: crypto.randomUUID(), expected_revision: 0, document: { ...document, cards: [...document.cards, shot, clip, draft] } }, 'PUT')
+  const next = { ...clip, id: 'next', prompt: { segments: [{ id: 'body', kind: 'text', text: '门铃骤响' }] } }
+  if (review) {
+    shot.alternatives[0].production_positions.push({ purpose: 'segment', position_id: 'p3', intent: '追到街边' })
+    shot.productions.push({ model_card_id: 'next', role: 'segment', position_id: 'p3' })
+  }
+  await send(path, { request_id: crypto.randomUUID(), expected_revision: 0, document: { ...document, cards: [...document.cards, shot, clip, draft, ...(review ? [next] : [])] } }, 'PUT')
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
   await page.locator('article[data-card-id="draft"]').click()
   const button = name => page.getByRole('button', { name, exact: true })
   await button('提示词操作').click()
+  if (review) {
+    await page.getByRole('menuitem', { name: '审查提示词' }).click({ timeout: 5000 })
+    if (adjacent) await page.getByRole('checkbox', { name: '同时审查下一段' }).check({ timeout: 5000 })
+    await button('开始审查').click()
+    await page.getByText(report, { exact: true }).waitFor()
+    assert.equal(requests.length, 2)
+    for (const value of ['专业技能 video-generation', '手写雨夜', '敲三次后转身', '遗漏', '重复', '状态跳变', '时序', '声音断裂', '对象错配'])
+      assert.ok(requests.join('').includes(value), value)
+    for (const value of ['门铃骤响', '追到街边']) assert.equal(requests.join('').includes(value), adjacent)
+    assert.doesNotMatch(requests.join(''), /未选卡私有正文|原版敲一次/)
+    const saved = await send(path)
+    assert.equal(saved.document.cards.find(card => card.id === 'draft').prompt.segments[0].text, '手写雨夜')
+    await page.reload()
+    await button('打开画布助手').click()
+    await page.getByText(report, { exact: true }).waitFor()
+    assert.equal((await send(path)).revision, saved.revision)
+    assert.equal(requests.length, 2)
+    const receipts = await send(controls)
+    assert.deepEqual([receipts.check_calls, receipts.media_calls], [[], []])
+    console.log('Prompt review passed', id)
+    return
+  }
   await page.getByRole('menuitem', { name: '智能编写' }).click({ timeout: 5000 })
   await page.getByRole('textbox', { name: '本次生成建议' }).fill('采用雨夜')
   await button('开始编写').click()
