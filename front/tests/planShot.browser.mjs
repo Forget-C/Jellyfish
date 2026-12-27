@@ -415,7 +415,13 @@ journey: try {
       await page.getByText(/动态跟随替代画面.*等待图片/).first().waitFor({ timeout: 4000 })
       const pending = page.locator('p').filter({ hasText: /7–12 秒.*动态承接等待图片/ })
       await pending.waitFor({ timeout: 3000 })
+      const progressBefore = await progress(page)
+      assert.match(progressBefore, /0–7 秒.*缺正文/)
+      assert.match(progressBefore, /7–12 秒.*已有正文.*待素材/)
       await changeStill(true)
+      const progressAfter = await progress(page)
+      assert.match(progressAfter, /7–12 秒.*已有正文.*已指定素材.*核对首帧/)
+      assert.equal(progressAfter.match(/0–7 秒.*/)[0], progressBefore.match(/0–7 秒.*/)[0])
       await page.locator('p').filter({ hasText: /7–12 秒.*动态承接图片已绑定/ }).waitFor({ timeout: 3000 })
       await changeStill(false)
       await pending.waitFor({ timeout: 3000 })
@@ -1040,6 +1046,17 @@ journey: try {
     for (const prompt of result.position_prompts) {
       assert.deepEqual(partial.position_prompts.find(p => p.position_id === prompt.position_id),
         prompt.position_id === imageId ? { ...prompt, text: '桌左青年，柔光' } : prompt)
+    }
+    if (!migration) {
+      await other.reload()
+      await other.getByRole('button', { name: plan.name, exact: true }).click()
+      const kept = await progress(other)
+      assert.match(kept, /未安排正式对白/)
+      assert.match(kept, /7–12 秒.*已有正文/)
+      assert.equal(kept.match(/已有正文/g)?.length, 3)
+      assert.equal(await other.getByLabel('图片提示词正文').inputValue(), '桌左青年，柔光')
+      assert.deepEqual(await storyboardRequests(other, controls).send(detail), partial)
+      assert.equal((await send(controls)).direction_calls.length, (before.direction_calls?.length ?? 0) + 4)
     }
     const retry = panel.getByRole('button', { name: '仅重试此位置' })
     for (const issue of [/正文不能为空/, /核对说明和代号列表/]) {
