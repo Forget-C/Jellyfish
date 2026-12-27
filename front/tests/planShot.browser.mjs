@@ -22,7 +22,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
 try {
   console.log(output)
   const page = await device()
-  if (handoff || spans) page.setDefaultNavigationTimeout(60000)
+  if (handoff || spans || mixed) page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -267,7 +267,7 @@ try {
       await page.getByText('能力读取失败，已保留选择', { exact: true }).waitFor({ timeout: 4000 })
       assert.ok(await page.getByRole('button', { name: '保存视频安排' }).isDisabled())
       assert.deepEqual(await send(detail), result)
-      await page.getByRole('group', { name: /主拍法/ }).getByRole('button', { name: '取消', exact: true }).click()
+      await page.getByRole('group', { name: /主拍法/ }).getByRole('button', { name: /取\s*消/ }).click()
       await page.unroute(route)
     }
     await click('直配视频')
