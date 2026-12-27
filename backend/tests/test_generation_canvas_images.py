@@ -333,15 +333,17 @@ async def test_image_precheck_reports_actual_reference_capacity_without_truncati
         assert not missing['can_run']
         assert any(d['code'] == 'OUTPUT_MISSING' and d['target']['segment_id'] == 'a' for d in missing['diagnostics'])
 
-        async def unavailable(*, key):
-            assert key == 'files/shared.png'
-            raise ClientError({'Error': {'Code': 'ServiceUnavailable'}}, 'HeadObject')
+        for error in (ClientError({'Error': {'Code': 'ServiceUnavailable'}}, 'HeadObject'),
+                      RuntimeError('S3 未配置')):
+            async def unavailable(*, key, failure=error):
+                assert key == 'files/shared.png'
+                raise failure
 
-        with monkeypatch.context() as patch:
-            patch.setattr(storage, 'get_file_info', unavailable)
-            retry = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
-            assert not retry['can_run'] and retry['preview_token'] is None
-            assert [d['code'] for d in retry['diagnostics'] if 'run' in d['blocks']] == ['REFERENCE_STORAGE_UNAVAILABLE']
+            with monkeypatch.context() as patch:
+                patch.setattr(storage, 'get_file_info', unavailable)
+                retry = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
+                assert not retry['can_run'] and retry['preview_token'] is None
+                assert [d['code'] for d in retry['diagnostics'] if 'run' in d['blocks']] == ['REFERENCE_STORAGE_UNAVAILABLE']
         image_storage['files/shared.png'] = (b'restored', 'image/png', {})
         valid = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
         assert valid['can_run'] and len(valid['input']['media']) == 1

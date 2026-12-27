@@ -15,6 +15,7 @@ from app.task_worker import TaskWorker
 from tests.directing.storyboard_scope_fixture import START, END, SCRIPT, complex_design
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
+from tests.test_generation_canvas_images import image_storage, result_png  # noqa: F401
 
 
 async def read_data(client, method, path, body=None):
@@ -43,7 +44,7 @@ def verify_productions(document, modality):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('overwrite', [False, True])
-async def test_complex_scope_reaches_real_compiler_without_expanding_dependencies(tmp_path, monkeypatch, overwrite):
+async def test_complex_scope_reaches_real_compiler_without_expanding_dependencies(tmp_path, monkeypatch, image_storage, overwrite):
     calls = []
     outputs = []
 
@@ -80,6 +81,7 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
                                        'excerpt': '林舟在码头', 'asset_id': 'scope-character'}]}
             return SimpleNamespace(content=json.dumps(output, ensure_ascii=False))
 
+    image_storage['files/space.png'] = (result_png(b'space'), 'image/png', {})
     monkeypatch.setattr('app.task_worker.build_langchain_chat', ControlledModel)
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         async with sessions.begin() as db:
@@ -233,7 +235,7 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
 
 
 @pytest.mark.asyncio
-async def test_parked_van_still_informs_the_offscreen_detail_shot(tmp_path, monkeypatch):
+async def test_parked_van_still_informs_the_offscreen_detail_shot(tmp_path, monkeypatch, image_storage):
     """The van remains a reference in the detail shot without becoming a visible participant."""
     alley = '雨夜，白色面包车停在胡同里。'
     wait = '张三站在车旁等候。'
@@ -267,6 +269,7 @@ async def test_parked_van_still_informs_the_offscreen_detail_shot(tmp_path, monk
                                                                             'scope': {'shot_ids': ['detail']}}}}]}
             return SimpleNamespace(content=json.dumps(output, ensure_ascii=False))
 
+    image_storage['files/space.png'] = (result_png(b'space'), 'image/png', {})
     monkeypatch.setattr('app.task_worker.build_langchain_chat', ControlledModel)
     async with database(tmp_path) as sessions, client_for(sessions) as client:
         async with sessions.begin() as db:

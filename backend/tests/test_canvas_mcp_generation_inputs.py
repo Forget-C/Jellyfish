@@ -16,6 +16,7 @@ from app.models.llm import Model, Provider
 from tests.test_canvas_mcp import AUTHORIZATION, create_mcp_app
 from tests.canvas_urls import seed_scene_canvas
 from tests.generation_canvas_reference_fixtures import reference_image_sources
+from tests.test_generation_canvas_images import image_storage, result_png  # noqa: F401
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 
 
@@ -81,7 +82,7 @@ async def test_canvas_mcp_discovers_catalog_and_model_capabilities(canvas_client
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('scene', [False])
-async def test_canvas_mcp_compiles_saved_and_visible_video_inputs(canvas_client, monkeypatch, scene):
+async def test_canvas_mcp_compiles_saved_and_visible_video_inputs(canvas_client, monkeypatch, image_storage, scene):
     canvas = await create_canvas(canvas_client, scene)
     await enable_vidu(canvas_client)
     document = canvas['document']
@@ -91,7 +92,7 @@ async def test_canvas_mcp_compiles_saved_and_visible_video_inputs(canvas_client,
     for face in ('saved', 'visible'):
         uploaded = await canvas_client.post('/files/upload',
             data={'usage_kind': 'canvas_upload', 'source_ref': canvas['id'], **scope},
-            files={'file': (f'{face}.png', b'image', 'image/png')})
+            files={'file': (f'{face}.png', result_png(face.encode()), 'image/png')})
         assert uploaded.status_code == 201, uploaded.text
         file_ids[face] = uploaded.json()['data']['id']
         document['cards'].append({'type': 'reference.character', 'id': face, 'name': face,

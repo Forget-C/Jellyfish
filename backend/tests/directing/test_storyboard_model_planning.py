@@ -17,6 +17,7 @@ from tests.storyboard_timing_fixture import ACTIONS, CONTINUOUS, CUTS
 from tests.canvas_urls import canvas_url
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
+from tests.test_generation_canvas_images import image_storage, result_png  # noqa: F401
 
 
 def data(response):
@@ -26,7 +27,7 @@ def data(response):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('scenario', ['long_take', 'five_second', 'five_second_boundary', 'five_second_boundary_changes_mode', 'quick_cut', 'misfiled_cut', 'split', 'mode_error', 'retained', 'retained_retry', 'changed_design', 'rejected_change', 'accepted_change', 'protected_facts', 'change_model', 'stale_replan', 'timed_mismatch', 'timed_fake_cut', 'timed_extra_boundary', 'frame_pair'])
-async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monkeypatch, scenario):
+async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monkeypatch, image_storage, scenario):
     """A global ten-second allowance cannot stand in for the intended video mode."""
     misfiled = scenario == 'misfiled_cut'
     changes_boundary_mode = scenario == 'five_second_boundary_changes_mode'
@@ -202,7 +203,8 @@ async def test_interactive_storyboard_uses_mode_specific_seconds(tmp_path, monke
                               }}})])
             if scenario in ('frame_pair', 'split'):
                 for name in ('opening', 'ending'):
-                    db.add(FileItem(tenant_id='default', owner_user_id='admin', id=f'{name}-frame', type='image', name=name, storage_key=f'frames/{name}.png'))
+                    image_storage[f'files/frames/{name}.png'] = (result_png(name.encode()), 'image/png', {})
+                    db.add(FileItem(tenant_id='default', owner_user_id='admin', id=f'{name}-frame', type='image', name=name, storage_key=f'files/frames/{name}.png'))
                 await db.flush()
                 for name in ('opening', 'ending'):
                     db.add(FileUsage(file_id=f'{name}-frame', project_id='p1', usage_kind='upload'))
