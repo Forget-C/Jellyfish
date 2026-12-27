@@ -5,10 +5,10 @@ import re
 from app.schemas.canvas_edit_intents import DeleteCardEdit, ReleaseBindingEdit, VideoPromptSegmentEdit
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.automatic_approval import ApprovalEffect
-from app.services.generation_canvas.assistant_targets import explicit_generation_quantity, shot_request_matches
+from app.services.generation_canvas.assistant_targets import PREVIEW_ONLY, explicit_generation_quantity, shot_request_matches
 
-_AMBIGUOUS = re.compile(r'[?？「」『』“”"`]|不要|别|是否|可以吗|怎么样|如何|如果|能否|例如|比如|建议|'
-                        r'\b(?:do not|don.t|should|could|might|if|example|suggest)\b', re.I)
+_AMBIGUOUS = re.compile(r'[?？「」『』“”"`]|不要|别|是否|可以吗|怎么样|如何|如果|能否|例如|比如|'
+                        r'\b(?:do not|don.t|should|could|might|if|example)\b', re.I)
 _PREFIX = r'(?:(?:请\s*)?(?:帮我\s*)?|please\s+)'
 _DELETE = re.compile(_PREFIX + r'(?:删除|删掉|移除|delete|remove)\s*(.+)', re.I)
 _RELEASE = re.compile(_PREFIX + r'(?:解除|取消(?:采用)?|断开|unlink|release|disconnect)\s*(.+)', re.I)
@@ -34,7 +34,7 @@ def automatically_reviewed_change(proposal, group_ids=None):
 
 def automatic_approval_allowed(text: str, context: dict | None, proposal, document, group_ids=None) -> bool:
     """Authorize one unambiguous change using the user's words, never model output."""
-    if not context or _AMBIGUOUS.search(text):
+    if not context or _AMBIGUOUS.search(text) or PREVIEW_ONLY.search(text):
         return False
     change = automatically_reviewed_change(proposal, group_ids)
     if change is None or change.card_id not in context.get('target_card_ids', []):
@@ -53,7 +53,7 @@ def automatic_approval_allowed(text: str, context: dict | None, proposal, docume
 def explicit_canvas_effects(text: str, context: dict, document: CanvasDocument,
                             effects: tuple[ApprovalEffect, ...]) -> frozenset[ApprovalEffect]:
     """从可信用户原话及固定指代提取对象、绑定和生成数量均匹配的明确指令。"""
-    if _AMBIGUOUS.search(text):
+    if _AMBIGUOUS.search(text) or PREVIEW_ONLY.search(text):
         return frozenset()
     command = text.strip().rstrip('。.!！')
     resolved_ids = context.get('target_card_ids', [])

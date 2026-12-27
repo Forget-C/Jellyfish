@@ -56,6 +56,9 @@ async def test_text_model_target_choice_survives_deleted_card(canvas_client, mon
 @pytest.mark.parametrize(('scope', 'prompt', 'clarify', 'targets'), [
     ('auto', '帮我修改所有视频卡的标题', False, ['s05', 's06']),
     ('auto', '其他的模型卡片也有这个问题，你看一下', True, ['s06']),
+    ('auto', '改一下这张卡', True, ['s06']),
+    ('auto', '修改追逐的标题', True, ['s06']),
+    ('auto', '把 S06 的标题改一下', False, ['s06']),
     ('auto', '把这张卡的标题改一下', False, ['s05']),
     ('auto', '修改当前选区的所有视频卡标题', False, ['s05']),
     ('selection', '帮我修改所有视频卡的标题', False, ['s05']),
@@ -75,13 +78,15 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
         {'id': 's06', 'type': 'model.video', 'prompt': {'segments': [{'id': 'first', 'kind': 'text', 'text': 'S06｜转身'}]}},
         {'id': 'image', 'type': 'model.image'},
     ]}
+    duplicate = prompt == '修改追逐的标题'
+    unclear = prompt == '改一下这张卡'
+    if duplicate:
+        document['display_titles'] = {'card:s05': '追逐', 'card:s06': '追逐'}
     saved = await canvas_client.put(url, json={'request_id': 'save-card-range', 'expected_revision': canvas['revision'], 'document': document})
     assert saved.is_success, saved.text
     current = (await canvas_client.get(url)).json()['data']
     original_send = httpx.AsyncClient.send
     filter_args = {} if clarify else {'card_type': 'model.video', 'card_ids': ['s06', 's05']}
-    if prompt == '把这张卡的标题改一下':
-        filter_args['card_ids'] = ['s05']
     read_pages = []
 
     async def respond(client, request, **kwargs):
@@ -100,7 +105,7 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
             action = ('chosen-read', 'read_canvas', {'card_ids': ['s06']})
         elif 'scope-preview' not in receipts:
             if clarify:
-                assert json.loads(receipts['chosen-read'])['display_titles']['s06'] == 'S06｜用户刚改名'
+                assert json.loads(receipts['chosen-read'])['display_titles']['s06'] == ('追逐' if duplicate else 'S06｜用户刚改名')
             changes = [{'kind': 'edit_field', 'change': {'card_id': card_id,
                 'target': {'kind': 'card_display_title'}, 'text': '镜头 ' + card_id.upper()}} for card_id in targets]
             action = ('scope-preview', 'preview_canvas_changes', {'groups': [{'title': '修改镜头标题', 'changes': changes}]})
@@ -117,16 +122,22 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
     result = await observe_canvas_turn(canvas_client, url, json={'request_id': 'range', 'text': prompt,
-        'context': {'draft': current['document'], 'revision': current['revision'], 'scope': scope, 'card_ids': ['s05']}})
+        'context': {'draft': current['document'], 'revision': current['revision'], 'scope': scope, 'card_ids': ['s05', 's06'] if unclear else ['s05']}})
     assert result.receipt.status_code == 202, result.receipt.text
     assert read_pages
     read_ids = {card['id'] for card in read_pages[0]['cards']}
     if clarify:
-        assert {'s05', 's06', 'image'}.issubset(read_ids)
+        if duplicate or unclear:
+            assert read_pages[0]['target_card_ids'] == []
+            assert read_ids == {'s05', 's06'}
+        else:
+            assert {'s05', 's06', 'image'}.issubset(read_ids)
         assert result.event['type'] == 'question.asked' and not result.detail.get('proposal')
         [choice] = result.detail['question']['options']
         assert '视频' in choice and '转身' in choice and result.detail['question']['card_selection']
         updated = {**current['document'], 'display_titles': {'card:s06': 'S06｜用户刚改名'}}
+        if duplicate:
+            updated = current['document']
         saved = await canvas_client.put(url, json={'request_id': 'rename', 'expected_revision': current['revision'], 'document': updated})
         assert saved.is_success, saved.text
         current = (await canvas_client.get(url)).json()['data']

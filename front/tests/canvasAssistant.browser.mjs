@@ -42,7 +42,9 @@ const reviewCalls = []
 const reviewInputs = []
 const prompts = []
 const locationRequests = []
-const proposalOnly = process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
+const intentOnly = process.env.CANVAS_ASSISTANT_INTENT_ONLY
+const namedEdit = '把窗边特写的推近放慢，先给我看改动'
+const proposalOnly = intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
 const proposalRequests = []
 const observed = []
 const replyGates = new Map()
@@ -341,7 +343,7 @@ const provider = createHttpServer(async (request, response) => {
     const draft = result && JSON.parse(result.content)
     const draftText = Array.isArray(turns.at(-1)) ? turns.at(-1)[0]?.text : turns.at(-1)
     const requestDraftCard = draftText?.startsWith('新增潮水文本卡')
-    const requestEdit = turns.at(-1) === '把这张卡的推近放慢'
+    const requestEdit = draftText === namedEdit || turns.at(-1) === '把这张卡的推近放慢'
     const reference = Array.isArray(turns.at(-1)) && turns.at(-1).find(block => block.text?.startsWith('参考素材 1 '))
     const layoutRequest = typeof turns.at(-1) === 'string' && turns.at(-1).startsWith('把布局卡')
     const useSkill = ['只从摄影角度看', '/shot-staging 只从摄影角度看'].includes(turns.at(-1))
@@ -386,6 +388,15 @@ const provider = createHttpServer(async (request, response) => {
           change: { kind: 'chapter_scene', title: '初雨', excerpt: '天亮了。', shots: [{ description: '远景看天边微光' }] },
         }),
       } }] }
+    } else if (draftText === '修改追逐的标题' && result) {
+      const choice = messages.find(item => item.tool_call_id === 'target-choice')
+      answer = choice ? { role: 'assistant', content: '原追逐卡已移除，未处理。' } : { role: 'assistant', tool_calls: [{
+        id: 'target-choice', type: 'function', function: { name: 'ask_canvas_question', arguments: JSON.stringify({
+          question: '修改哪张追逐卡？', candidates: draft.cards.map(item => ({
+            card_id: item.id, summary: item.prompt.segments[0].text,
+          })),
+        }) },
+      }] }
     } else if (draftText === '请确认要优化的镜头') {
       const choice = messages.find(item => item.tool_call_id === 'target-choice')
       answer = choice ? { role: 'assistant', content: '已收到目标选择' } : { role: 'assistant', tool_calls: [{
@@ -612,6 +623,8 @@ const provider = createHttpServer(async (request, response) => {
           target: { kind: 'video_prompt_segment', segment_id: 'start' }, text: '走廊入口' })] },
       ] : [{ title: '推近速度', changes: [editChange(edit)] }])
       answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: operation }] }
+    } else if (draftText === namedEdit) {
+      answer = { role: 'assistant', content: '只预演窗边特写，未写入。' }
     } else if (requestDraftCard && !proposed) {
       answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview([
         { title: '新建文本', changes: [{ kind: 'add_card', reference: 'tide', card: { kind: 'add_text_card', text: '潮水涌入' } }] },
@@ -2555,6 +2568,11 @@ try {
     })
     const document = { ...saved.document, cards: [...(saved.document.cards || []),
       card('target', '已保存正文', true), card('other', '另一个同名模型卡')] }
+    if (intentOnly) {
+      document.cards.push(card('race-a', '巷口追逐'), card('race-b', '街尾追逐'))
+      document.display_titles = { ...document.display_titles,
+        'card:target': '窗边特写', 'card:other': '另一张卡', 'card:race-a': '追逐', 'card:race-b': '追逐' }
+    }
     if (canvas.project_id) {
       document.cards.find(item => item.id === 'target').prompt.segments.push(
         { id: 'path', kind: 'text', text: '沿走廊' }, { id: 'start', kind: 'text', text: '从窗边开始' })
@@ -2593,6 +2611,13 @@ try {
     await current.getByText('read_canvas', { exact: true }).last().waitFor()
     await callDetails.click()
     assert.deepEqual(observed.at(-1).target_card_ids, ['other'])
+    if (intentOnly) {
+      const { verifyIntent } = await import('./canvasAssistantProposal.mjs')
+      await verifyIntent({ page, panel, open, canvas, url, canvasChatApi, readCanvasChat, requests: proposalRequests,
+        decision: activeDecision(approvalTitle), entry: decisionEntry(approvalTitle), namedEdit })
+      assert.equal(videoRequests.length, 0)
+      continue
+    }
     if (process.env.CANVAS_ASSISTANT_TARGET_ONLY) {
       await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('请确认要优化的镜头')
       await panel.getByRole('button', { name: '发送消息' }).click()

@@ -62,12 +62,16 @@ _ENGLISH_REQUEST = re.compile(
     r'(?:please )?(?:re)?generate (?P<count>[1-9][0-9]?|one|two|three) versions?[.!]?', re.IGNORECASE,
 )
 _EDIT_PREFIX = re.compile(r'^(?:请|帮我)?(?:先)?(?:把|将|改|修改|改写|调整|更新|优化|改好后|修改后|调整后|更新后)')
+PREVIEW_ONLY = re.compile(
+    r'先给我看|先看看|先看一下|先看改动|建议|分析|讨论|预演|预览|暂不|不写入|'
+    r'\b(?:preview|suggest|discuss|analy[sz]e|show me first)\b', re.I,
+)
 _AFTER_EDIT = ('改好后', '修改后', '调整后', '更新后')
 
 
 def explicit_generation_quantity(text: str) -> tuple[int, bool, str | None] | None:
     """Match a bounded imperative and optional edit prerequisite in the user turn."""
-    if any(mark in text for mark in ('「', '『', '“', '”', '"', '`', '？', '?')):
+    if PREVIEW_ONLY.search(text) or any(mark in text for mark in ('「', '『', '“', '”', '"', '`', '？', '?')):
         return None
     request = text.strip()
     waits_for_edit = request.startswith(_AFTER_EDIT)

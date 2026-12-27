@@ -1019,7 +1019,7 @@ async def test_canvas_approval_mode_is_persisted_per_canvas(canvas_client):
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('action', ['edit', 'edit-conflict', 'edit-write-conflict', 'delete', 'release', 'delete-with-extra'])
+@pytest.mark.parametrize('action', ['edit', 'preview-only', 'edit-conflict', 'edit-write-conflict', 'delete', 'release', 'delete-with-extra'])
 async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_client, monkeypatch, action):
     canvas = (await canvas_client.post('/canvases', json={'name': '自动审批'})).json()['data']
     url = f"/canvases/{canvas['id']}"
@@ -1032,9 +1032,10 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     if extra_change:
         action = 'delete'
         draft['cards'].append({'id': 'extra', 'type': 'content.text', 'text': '保持原文'})
+    preview_only = action == 'preview-only'
     conflict = action == 'edit-conflict'
     write_conflict = action == 'edit-write-conflict'
-    if conflict or write_conflict:
+    if conflict or write_conflict or preview_only:
         action = 'edit'
     if action == 'release':
         # 独立素材绑定可单独解除，不涉及删除提示词正文片段。
@@ -1108,8 +1109,18 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     request = {'edit': '把这张卡的推近放慢', 'delete': '删除这张卡', 'release': '解除这条引用'}[action]
     if extra_change:
         request = '删除 target'
+    if preview_only:
+        request += '，先给我看改动'
     explicit = await observe_canvas_turn(canvas_client, assistant, json={'request_id': 'explicit', 'context': initial, 'text': request})
     assert explicit.receipt.status_code == 202, explicit.receipt.text
+    if preview_only:
+        assert explicit.detail['automatic_approval'] is False
+        assert explicit.detail['generation'] is None
+        assert explicit.detail['proposal']['state'] == 'pending'
+        denied = await canvas_client.post(canvas_chat_action_url(assistant, '/proposals/explicit'), json=decision)
+        assert denied.status_code == 409, denied.text
+        assert (await canvas_client.get(url)).json()['data']['revision'] == revision
+        return
     if extra_change:
         assert len(explicit.detail['proposal']['groups'][0]['edits']) == 2, explicit.receipt.text
         denied = await canvas_client.post(canvas_chat_action_url(assistant, '/proposals/explicit'), json=decision)
