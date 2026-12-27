@@ -261,13 +261,16 @@ class TaskService:
         if (kind in METERED_OPERATIONS and "agent_output_version" in snapshot) or target_type in APPEARANCE_TEXT_TARGETS:
             freeze_editor(row, self.db.access.principal)
         prior = previous.input_snapshot if previous else {}
-        if kind == 'directing_divide' or note_entry(row):
+        key = 'note_limits' if note_entry(row) else {
+            'directing_divide': 'division_limits', 'directing_object_organize': 'organization_limits',
+        }.get(kind)
+        if key:
             requests, seconds = task_budget.LIMITS[kind]
-            key = 'note_limits' if note_entry(row) else 'division_limits'
             accepted = prior.get(key, {})
             frozen_snapshot[key] = dict(requests=min(requests, accepted.get('requests', requests)),
                                                       seconds=min(seconds, accepted.get('seconds', seconds)))
-            freeze_preparation(row, self.db.access.principal, prior)
+            if kind != 'directing_object_organize':
+                freeze_preparation(row, self.db.access.principal, prior)
         if kind == 'chapter_analysis':
             if not chapter_entry(row):
                 raise HTTPException(422, '章节分析目标或范围无效')

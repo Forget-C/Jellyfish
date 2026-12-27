@@ -204,7 +204,7 @@ class ChapterBudget(ExecutionBudget):
             budget.division_input = task.input_snapshot.get("agent_input")
         budget.project_id = task.project_id
         snapshot = task.input_snapshot
-        if limits := snapshot.get('note_limits') or snapshot.get('division_limits'):
+        if limits := snapshot.get('note_limits') or snapshot.get('division_limits') or snapshot.get('organization_limits'):
             budget.requests = min(budget.requests, limits['requests'])
             budget.limit_seconds = min(budget.limit_seconds, limits['seconds'])
         if kind == 'shooting_direction' and snapshot['agent_input'].get('split'):

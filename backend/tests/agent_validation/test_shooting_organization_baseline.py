@@ -10,7 +10,7 @@ from .controlled import BACKEND, CHAPTER, provider, wait_for, workload
 from .shooting_baseline import count_updates, rss, update_metrics
 
 
-@pytest.mark.parametrize('scope', ['all', 'custom'])
+@pytest.mark.parametrize('scope', ['all', 'custom', 'replace', 'move'])
 def test_manual_organization(scope):
     assert not (BACKEND / '.env').exists()
     with workload(answers(), provider_handler=provider) as (client, database, receipts, launch):
@@ -42,11 +42,33 @@ def test_manual_organization(scope):
         members = visible if scope == 'all' else {
             row['candidate']['id']: row['task_id'] for row in before if row['candidate']['name'] == '红伞'
         }
-        body = dict(request_id=str(uuid4()), revision=draft['revision'], scope=scope, members=members, visible=visible)
+        body = dict(request_id=str(uuid4()), revision=draft['revision'],
+                    scope='all' if scope == 'all' else 'custom', members=members, visible=visible)
+        if scope in ('replace', 'move'):
+            mismatch = dict(body, request_id=str(uuid4()), members=dict.fromkeys(members, 'other-task'))
+            assert client.post(path + '/object-organization', params=query, json=mismatch).status_code == 409
         with count_updates(database) as db:
             start = monotonic()
             accepted = data(client.post(path + '/object-organization', params=query, json=body))
             task, = accepted['organization_tasks']
+            if scope == 'replace':
+                old, = members
+                remove = dict(scope='remove_object', scene_id='a', revision=draft['revision'], object_id=old)
+                changed = data(client.put(path + '/context', params=query, json=remove))
+                add = dict(revision=changed['revision'], scene_id='a', scope='object', object_id='new',
+                           choices={'new': None}, object_kind='prop', object_action='add', object_name='红伞',
+                           object_span=dict(start=0, end=5))
+                data(client.put(path + '/context', params=query, json=add))
+                before = overview()['items']
+                assert all(row['candidate']['id'] != old for row in before)
+            elif scope == 'move':
+                old, = members
+                target, = visible.keys() - members.keys()
+                change = dict(revision=draft['revision'], decisions={}, expected_impact={},
+                              group_changes={old: dict(task_id=None, story_id=target)})
+                data(client.post(path + '/cross-scene-objects', params=query, json=change))
+                before = overview()['items']
+                assert all((row['story_id'] or row['candidate']['id']) == target for row in before)
             worker = launch()
             result = '/api/v1/film/tasks/' + task
             wait_for(worker, lambda: data(client.get(result + '/status'))['status'] in ('failed', 'succeeded'))
@@ -61,7 +83,16 @@ def test_manual_organization(scope):
             assert outcome['status'] == 'succeeded', outcome
             assert opened['items'] == before
             assert {row['id'] for row in opened['report']['entries']} == set(members)
+            if scope in ('replace', 'move'):
+                entry, = opened['report']['entries']
+                assert entry['stale'] and entry['reason'] == 'expired'
+                assert len(receipts) == 1
+                return
             assert all(row['reason'] == 'independent' for row in opened['report']['entries'])
+            assert outcome['usage']['plan']['requests'] == len(receipts) == 4
+            for count, receipt in enumerate(receipts[1:]):
+                system = receipt['request']['messages'][0]['content']
+                assert f'模型请求 {count}/12' in system and '/300 秒' in system, system[-500:]
             assert outcome['usage']['plan']['tools'] == 1
             assert outcome['usage']['plan']['corrections'] == 1
             assert any(message['role'] == 'tool' and '蓝帽落地。' in message['content']
@@ -90,3 +121,23 @@ def answers():
         return json.dumps(dict(groups=[], decisions=decisions))
 
     yield respond, 'stop'
+
+
+def test_organization_reclaim_obeys_accepted_and_runtime_limits():
+    from app.models.task import Task
+    from app.services.directing.task_budget import BudgetExceeded, ChapterBudget
+
+    task = Task(id='organize', kind='directing_object_organize', target_type='storyboard_organization',
+                target_id='draft', input_snapshot={'organization_limits': dict(requests=16, seconds=600)},
+                storyboard_interaction={'budget_usage': {'requests': 11}})
+    budget = ChapterBudget.for_task(task, 600)
+    assert (budget.requests, budget.limit_seconds) == (12, 300)
+    budget.start_request(['末批'])
+    with pytest.raises(BudgetExceeded, match='请求次数已达上限'):
+        budget.start_request(['查证后再次推理'])
+    task.execution_state = {'used_seconds': 300}
+    with pytest.raises(TimeoutError):
+        ChapterBudget.for_task(task, 600).start_request(['超时'])
+    task.input_snapshot['organization_limits'] = dict(requests=2, seconds=60)
+    budget = ChapterBudget.for_task(task, 45)
+    assert (budget.requests, budget.limit_seconds) == (2, 45)

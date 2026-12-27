@@ -304,7 +304,7 @@ async def supplement_manual_sources(db, task, result):
 async def submit_organization(db, project_id, draft, body):
     """已有成员按原始提取任务固定，不能将换批后的同名对象纳入范围。"""
     from app.services.chapters.storyboard_identity import overview
-    from app.services.chapters.storyboard_organization import draft_scene_context
+    from app.services.chapters.storyboard_organization import draft_scene_context, member_basis
     request = dict(operation=OBJECT_ORGANIZATION, request_id=body.request_id.hex, request_payload=body.model_dump(mode='json'),
                    target_type='storyboard_organization', target_id=draft.id)
     if await find_one_shot_request(db, **request):
@@ -319,6 +319,8 @@ async def submit_organization(db, project_id, draft, body):
     await create_one_shot_task(db, **request, project_id=project_id, reject_active=True, title='重新整理对象',
                                inputs=OrganizationInput(scenes=scenes), metadata={'draft_id': draft.id},
                                snapshot_metadata={**clues, 'manual_targets': body.members, 'manual_scope': body.scope,
+                                                  'manual_basis': {item.candidate.id: member_basis(item)
+                                                                   for item in review.items if not item.read_only},
                                                   'scene_context': draft_scene_context(draft), 'object_order': str(time_ns())})
 
 
