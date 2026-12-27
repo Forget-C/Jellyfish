@@ -28,3 +28,5 @@ Node 24、Chrome、独立 MySQL 8.0.39 空库 jellyfish_check_s10a15_ 加随机�
 画布 3d54163347e8594a8f3ad5b1f2d02dda 追加两段公开预检。通过 API 用已保存的规划参数准备两张合成卡，分别核对第三声敲击与停顿转身、同一保存修订和各自唯一执行节点，读取本修订的配置合计 13 秒。没有提交制作。uv run --no-sync pylint app 10.00/10。
 
 同步 fa06f8c58，保留 external_sources 字段，绑定外部来源的位置也禁止直接拆合。重建 OpenAPI 后去除新增的 use_seconds 属性与集成版逐项相等。画布 2c6557b3b5a95d629e823e80cad35f1e 组合复验上述公开链路、前端 typecheck 及 ESLint 通过。
+
+补验外部视频。相同隔离环境改用 node front/tests/shotExternal.browser.mjs，端口 29312 和 28312。首败在「动态色块 · 实长 1 秒」等待超时，接入逐个外部来源的文件元数据。首次复验在 page.goto 15 秒超时，等 typecheck 结束后按原时限重跑，画布 d7ba3eb71ab15b80b033f0176895f76e 验证 FFmpeg 合成一秒视频实长、拆分禁用、授权与文件保护和零调用通过。最终 ShotPlanning ESLint 与前端 typecheck 通过。生成卡实际输出文件实长仍未实测。

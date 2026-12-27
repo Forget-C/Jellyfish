@@ -7,7 +7,7 @@ import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
 import { VIDEO_MODES } from '../models/MediaCapabilityFields'
 import { buildFileDownloadUrl } from '../assets/utils'
-import { positionLabels } from './ShotPositions'
+import { externalSourceTitle, positionLabels } from './ShotPositions'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
 import { compiledVideoReferences, videoAudioCapabilities, videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
 
@@ -16,11 +16,11 @@ type Props = Pick<CardRendererProps, 'savedRevision' | 'documentPending' | 'docu
 }
 type Draft = { model?: string; config?: VideoModelConfig }
 
-function ActualDuration({ file }: { file?: string | null }) {
+function ActualDuration({ file, title }: { file?: string | null; title?: string }) {
   const t = useUiText()
   const [seconds, setSeconds] = useState<number>()
   return <small>
-    {t('实长')} {seconds ? seconds + ' ' + t('秒') : t(file ? '待核实' : '待文件')}
+    {title && title + ' · '}{t('实长')} {seconds ? seconds + ' ' + t('秒') : t(file ? '待核实' : '待文件')}
     {file && <video hidden preload="metadata" src={buildFileDownloadUrl(file)} onLoadedMetadata={event => {
       const value = event.currentTarget.duration
       if (Number.isFinite(value)) setSeconds(value)
@@ -131,12 +131,15 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
       conflict: short || !!(model && issue && edited) })
     const cutTime = times.every(time => time.use) ? Number(times.reduce((sum, time) => sum + Number(time.use), 0).toFixed(3)) : undefined
     const file = card && modelOutputs?.[card.id]?.find(output => output.modality === 'video' && output.available !== false)?.file_id
+    const sources = position.external_sources ?? []
     return <Flex vertical gap="small" key={id}>
       {title}
       <Flex wrap gap="small" align="center">
         <label>{t('使用秒数')} <InputNumber aria-label={t('使用秒数')} value={usage} min={0.001}
           onChange={use_seconds => replace(index, 1, { ...position, use_seconds })} /></label>
-        <ActualDuration key={file} file={file} />
+        {(file || !sources.length) && <ActualDuration key={file} file={file} />}
+        {sources.map(source => <ActualDuration key={source.file_id} file={source.file_id}
+          title={externalSourceTitle(t, document, source.card_id)} />)}
         <WorkbenchButton disabled={!!linked} onClick={() => {
           const second = crypto.randomUUID()
           const segment = { ...position, purpose: 'segment' as const, use_seconds: undefined }
