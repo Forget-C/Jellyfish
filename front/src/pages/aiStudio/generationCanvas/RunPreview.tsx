@@ -53,7 +53,8 @@ export function RunPreviewActions({ preview, canvas, submitting, pending, disabl
     return () => observer.disconnect()
   }, [preview, pending, submitting])
   const editIssue = !allowed && preview.diagnostics?.find(isEditCapabilityIssue)
-  const action = pending && !submitting ? '核实运行请求' : allowed ? generate : editIssue ? '更换模型' : '返回修改'
+  const risk = !pending && allowed && preview.duplicate_charge_task_id
+  const action = risk ? '承担重复计费风险并另行生成' : pending && !submitting ? '核实运行请求' : allowed ? generate : editIssue ? '更换模型' : '返回修改'
   return <div className="generation-run-preview-footer">
     {pending && !submitting ? <p role="status">{uiText("运行请求结果待核实；将使用原请求身份取得回执")}</p>
       : impacts.length > 0 && <div className="generation-run-preview-impact" ref={impactArea} onScroll={event => {
@@ -61,6 +62,7 @@ export function RunPreviewActions({ preview, canvas, submitting, pending, disabl
       }} tabIndex={impactsReviewed ? undefined : 0} aria-label={uiText("提交影响")}>
         <PreviewIssues issues={impacts} preview={preview} canvas={canvas} catalog={catalog} onLocate={onLocate} />
       </div>}
+    {risk && <p role="alert">{uiText("原请求可能已收费，另行生成可能重复计费")} · {risk}</p>}
     {(allowed || pending) && disabledReason && <p role="status">{uiText(disabledReason)}</p>}
     {!pending && impacts.length > 0 && !impactsReviewed && <p role="status">{uiText("请查看全部提交影响")}</p>}
     <WorkbenchDialogActions secondary={<Button variant="quiet" onClick={onBack}>{uiText("返回画布")}</Button>}>

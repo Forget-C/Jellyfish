@@ -9,7 +9,7 @@ import { RunPreview } from './RunPreview'
 import { productionLabels } from './ShotProductions'
 import { arrangedPositions, externalSourceTitle, positionText } from './ShotPositions'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
-import { type SelectionResult, activeNode, canvasNodeStatusLabels, resultOnlyInHistory } from './useGenerationCanvasRuntime'
+import { type SelectionResult, activeNode, canvasNodeLabel, resultOnlyInHistory } from './useGenerationCanvasRuntime'
 
 type Model = ImageModelCard | TextModelCard | VideoModelCard
 export type ProductionContext = {
@@ -170,7 +170,7 @@ export function GenerationControl({ selection, submitSelection, checkCards, chec
             {waiting && source && <Button size="small" onClick={() => onPrerequisite(card_id)}>{t('定位前置')}</Button>}
           </Flex>
         })}
-        <small>{t(canvasNodeStatusLabels[node?.status] || '尚未生成')} · {outputs ? count ? t('{{count}} 项成果', { count }) : t('尚无成果') : t('正在读取成果')}</small>
+        <small>{t(canvasNodeLabel(node) || '尚未生成')} · {outputs ? count ? t('{{count}} 项成果', { count }) : t('尚无成果') : t('正在读取成果')}</small>
         {state.media && <>
           {state.reason && <small>{t(state.reason)}</small>}
           {state.produced && <small>{t('已产出，勾选将重做，可能再次计费')}</small>}

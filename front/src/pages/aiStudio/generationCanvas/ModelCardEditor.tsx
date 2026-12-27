@@ -30,7 +30,7 @@ import { sourceKey, referencesIn } from './promptRules'
 import { resultScopeIncludes } from './resultConnections'
 import { referenceLabels } from './referenceLabels'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
-import { activeNode, canvasNodeStageLabels, canvasNodeStatusLabels, resultOnlyInHistory } from './useGenerationCanvasRuntime'
+import { activeNode, canvasNodeStageLabels, canvasNodeLabel, resultOnlyInHistory } from './useGenerationCanvasRuntime'
 import { WritePromptContext, PromptDraftContext, PromptEditingContext } from './PromptEditingContext'
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -395,7 +395,7 @@ export function ModelRenderer({ promptRequest, card: raw, savedCard, savedRevisi
     <details className="generation-material-results"><summary>{uiText("运行状态与正式输出")}</summary>
 
     {node && <section aria-label={uiText("本次运行")} data-run-id={node.run_id}>
-      <p role="status">{uiText(canvasNodeStatusLabels[node.status] || node.status)} · {uiText(node.stage === 'queued' ? '等待执行' : canvasNodeStageLabels[node.stage] || node.stage)}{node.progress !== undefined && node.progress !== null && ` · ${node.progress}%`}</p>
+      <p role="status">{uiText(canvasNodeLabel(node) || node.status)} · {uiText(node.stage === 'queued' ? '等待执行' : canvasNodeStageLabels[node.stage] || node.stage)}{node.progress !== undefined && node.progress !== null && ` · ${node.progress}%`}</p>
       {node.text && <div role="region" aria-label={uiText("运行正文")}><CanvasTextPreview text={node.text} label={uiText("生成正文")} /></div>}
       {node.error_message && <Alert type="error" message={`${node.error_code || uiText("运行失败")}: ${node.error_message}`} />}
       {resultOnlyInHistory(node, formalOutputs) && <small>{uiText(card.type === 'model.video' ? "本次结果仅入历史" : "配置已改变，结果保留在本次运行，未替换当前输出")}</small>}
@@ -405,7 +405,7 @@ export function ModelRenderer({ promptRequest, card: raw, savedCard, savedRevisi
       ? formalOutputs.map(output => <div key={output.source.position}><CanvasTextPreview text={output.text || ''} label={uiText("正式输出")} />{output.basis_current === false && <small>{uiText("依据已变，旧正式输出仍保留")}</small>}</div>)
       : <MediaResultsPreview outputs={formalOutputs} />}</section>}
     </details>
-    </details>{node && <span className="generation-material-runtime" role="status">{uiText(canvasNodeStatusLabels[node.status] || node.status)}{typeof node.progress === 'number' ? ` ${node.progress}%` : ''}</span>}</>
+    </details>{node && <span className="generation-material-runtime" role="status">{uiText(canvasNodeLabel(node) || node.status)}{typeof node.progress === 'number' ? ` ${node.progress}%` : ''}</span>}</>
   const renderDetails = (entry: AssociationEntry, context: AssociationDetailContext) => {
     const sourceId = entry.outputs[0].source.card_id
     const design = document.cards?.find(source => source.id === sourceId)

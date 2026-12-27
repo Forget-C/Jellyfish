@@ -5,7 +5,7 @@ import type { CanvasNodeRead, CanvasResolvedOutput } from '../../../services/gen
 import type { GenerationCard } from './graphRules'
 import { CardStatusSummary } from './CardStatusSummary'
 import { MediaResultsPreview } from './MediaResultsPreview'
-import { activeNode, canvasNodeStageLabels, canvasNodeStatusLabels } from './useGenerationCanvasRuntime'
+import { activeNode, canvasNodeStageLabels, canvasNodeLabel } from './useGenerationCanvasRuntime'
 import { modelPreviewMedia } from './mediaCardGeometry'
 import './modelGenerationCard.css'
 
@@ -41,7 +41,7 @@ function VideoModelPreview({ media, node, position, onPositionChange }: { media:
   const uiText = useUiText()
   const running = node && activeNode(node)
   const stage = running && node.status !== 'waiting' ? canvasNodeStageLabels[node.stage] : undefined
-  const label = stage || (node && node.status !== 'succeeded' && canvasNodeStatusLabels[node.status]) || '尚未生成'
+  const label = stage || (node && node.status !== 'succeeded' && canvasNodeLabel(node)) || '尚未生成'
   const progress = running && typeof node.progress === 'number' ? ` · ${node.progress}%` : ''
   return <div className="generation-model-video-preview">
     {media.length ? <MediaResultsPreview outputs={media} showBasisStatus={false} cardPreview selectedPosition={position} onPositionChange={onPositionChange} />
