@@ -264,13 +264,14 @@ class TaskService:
         key = 'note_limits' if note_entry(row) else {
             'directing_divide': 'division_limits', 'directing_object_organize': 'organization_limits',
             'directing_chapter_clues': 'clue_limits',
+            'directing_object_extract': 'extraction_limits',
         }.get(kind)
         if key:
             requests, seconds = task_budget.LIMITS[kind]
             accepted = prior.get(key, {})
             frozen_snapshot[key] = dict(requests=min(requests, accepted.get('requests', requests)),
                                                       seconds=min(seconds, accepted.get('seconds', seconds)))
-            if kind not in ('directing_object_organize', 'directing_chapter_clues'):
+            if key in ('note_limits', 'division_limits'):
                 freeze_preparation(row, self.db.access.principal, prior)
         if kind == 'chapter_analysis':
             if not chapter_entry(row):
