@@ -41,3 +41,19 @@ async def test_discrete_margin(tmp_path):
             edit_token=base["edit_token"], request_id=str(uuid4()), revision=3, storyboard=True,
             target="gate", structure=dict(action="handoff", ids=[shot["id"]], guidance="第三声后接续")))
         assert direct.status_code == 409 and "直配" in direct.text, direct.text
+
+        for revision, bridge in enumerate([dict(kind="last_frame", position_id="door"),
+                                           dict(kind="manual")], start=3):
+            first["segment"]["bridge"] = bridge
+            saved = data(await client.put(path, json=dict(base, revision=revision, plan_video=[first, last])))
+            assert data(await client.get(path)) == saved
+            assert saved["video_positions"][0]["segment"]["bridge"] == bridge
+            assert saved["video_positions"][1]["references"] == []
+
+        for bridge, code in [(dict(kind="last_frame", position_id="turn"), 422),
+                             (dict(kind="manual", file_id="fake"), 422),
+                             (dict(kind="alternative", file_id="missing"), 409)]:
+            first["segment"]["bridge"] = bridge
+            rejected = await client.put(path, json=dict(base, revision=5, plan_video=[first, last]))
+            assert rejected.status_code == code
+            assert data(await client.get(path)) == saved
