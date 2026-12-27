@@ -7,11 +7,11 @@ import { prefill, textFields } from './planRequirements'
 import { RequirementsComparison } from './RequirementsComparison'
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { ApiError, StudioChaptersService, type PlanVideoSelection, type ObjectReview, type DirectionRequest, type ChapterRead, type ProjectRead, type PlanRequirements, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanShot, type ApplyDesign, type PlanSave, type PlanRead } from '../../../../services/generated'
+import { ApiError, FilmService, StudioChaptersService, type PlanVideoSelection, type ObjectReview, type DirectionRequest, type ChapterRead, type ProjectRead, type PlanRequirements, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanShot, type ApplyDesign, type PlanSave, type PlanRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
-export type ShotChange = Pick<PlanSave, 'plan_still' | 'plan_video' | 'adopt_structure' | 'adopt_draft' | 'merge_shots' | 'split_shot' | 'add_shot' | 'edit_shot' | 'move_shot' | 'confirm_original' | 'shot_position' | 'delete_shot'>
+export type ShotChange = Pick<PlanSave, 'corrections' | 'plan_still' | 'plan_video' | 'adopt_structure' | 'adopt_draft' | 'merge_shots' | 'split_shot' | 'add_shot' | 'edit_shot' | 'move_shot' | 'confirm_original' | 'shot_position' | 'delete_shot'>
 
 /** 断网后独立重读也要核对完整列表，不能将另一编辑者的同修订写入视为成功。 */
 function expectedShots(before: PlanShot[], change: ShotChange) {
@@ -140,6 +140,20 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
         if (!merged || merged.id !== id || merged.technique !== technique || expected[index + 1]?.id !== second ||
             decisionText(record?.originals) !== decisionText(expected.splice(index, 2, merged)) ||
             decisionText(data.shots) !== decisionText(expected)) throw new Error(t('保存失败'))
+      } else if (shot?.corrections) {
+        const { task_ids, action, reason } = shot.corrections
+        const expected = (plan?.shots ?? []).map(row => ({ ...row }))
+        for (const taskId of task_ids) {
+          const task = (await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId })).data
+          const meta = task?.metadata
+          if (meta?.choice?.action !== action || meta.choice.reason !== (reason ?? '')) throw new Error(t('保存失败'))
+          if (action !== 'adopt') continue
+          const row = expected.find(item => item.id === meta.inspected_shots[0])
+          if (!row || data.adopted_drafts?.[taskId]?.[0] !== row.id) throw new Error(t('保存失败'))
+          const field = meta.inspection === 'sound' ? 'sound' : 'picture'
+          row[field] = task?.result?.shots[0][field]
+        }
+        if (decisionText(expected) !== decisionText(data.shots)) throw new Error(t('保存失败'))
       } else if (shot?.adopt_draft) {
         const ids = data.adopted_drafts?.[shot.adopt_draft]?.filter(Boolean)
         const appended = data.shots?.slice(plan?.shots?.length ?? 0).map(row => row.id)

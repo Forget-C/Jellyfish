@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApplyDesign } from './ApplyDesign';
+import type { CorrectionChoice } from './CorrectionChoice';
 import type { ManualObject } from './ManualObject';
 import type { MergeShots } from './MergeShots';
 import type { ObjectDecision } from './ObjectDecision';
@@ -18,6 +19,7 @@ import type { SplitShot } from './SplitShot';
 import type { StillPosition } from './StillPosition';
 import type { VideoPosition } from './VideoPosition';
 export type PlanSave = {
+    corrections?: (CorrectionChoice | null);
     /**
      * 按位置新增或修改一项图片或外部安排
      */

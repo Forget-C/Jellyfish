@@ -3,13 +3,14 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const still = process.argv.includes('--still')
+const margin = process.argv.includes('--margin')
 const segments = process.argv.includes('--segments')
-const video = segments || process.argv.includes('--video')
+const video = margin || segments || process.argv.includes('--video')
 const staging = process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: still ? 37152 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: still ? 38152 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: still ? 37152 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: still ? 38152 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -30,6 +31,7 @@ try {
   assert.ok((await saved).ok())
   const scenes = [{ id: 'mill', location: '工厂', items: [{ id: 'dawn', kind: 'action', text: raw }] }]
   const script = { scenes }
+  if (margin) scenes[0].items[0].text = '连续跟拍十二秒，第七秒第三声敲门落下，然后转身。'
   if (staging) {
     script.objects = [{ id: 'lin', name: '林渡', origin: 'manual' }]
     scenes[0].participants = ['桌左', '桌右'].map((position, i) =>
@@ -41,17 +43,21 @@ try {
   if (video) {
     const settings = api + '/api/v1/llm/model-settings'
     const { default_text_model_id } = await send(settings)
+    if (margin) await send(api + '/api/v1/llm/models/story-video-model', { capability_profile: {
+      video_modes: { text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5, 8] } } },
+    } }, 'PATCH')
     await send(settings, { default_text_model_id, default_video_model_id: 'story-video-model' }, 'PUT')
   }
   await page.goto(list)
   await click('新建拍摄方案')
   await click('编辑摄影方向')
   await page.getByLabel('摄影场次').selectOption('mill')
-  await page.getByLabel('本场摄影方向').fill('固定全景')
+  const direction = margin ? '摄影机全程跟拍' : '固定全景'
+  await page.getByLabel('本场摄影方向').fill(direction)
   const camera = page.waitForResponse(r => r.url().includes('/shooting-plans/') && r.request().method() === 'PUT')
   await click('采用摄影方向')
-  assert.equal((await (await camera).json()).data.direction.camera.mill.text, '固定全景')
-  await page.getByText('固定全景', { exact: false }).first().waitFor()
+  assert.equal((await (await camera).json()).data.direction.camera.mill.text, direction)
+  await page.getByText(direction, { exact: false }).first().waitFor()
   const [plan] = await send(path + '/shooting-plans')
   const detail = path + '/shooting-plans/' + plan.id
   const initial = await send(detail)
@@ -61,6 +67,7 @@ try {
   await click('手写一镜')
   await page.getByLabel('镜头剧本位置').selectOption('dawn')
   const fields = { 创作意图: '以远声衬出寂静', 画面: '清晨空厂', 声音: '远处一声汽笛', 拍法: '固定机位留白', 预计秒数: '4.5' }
+  if (margin) Object.assign(fields, { 创作意图: '完整呈现敲门与转身', 画面: '门前背影', 声音: '第七秒第三声落下', 拍法: '连续跟拍', 预计秒数: '12' })
   if (staging) Object.assign(fields, { 画面: '递接特写', 创作意图: '交代流向', 动作阶段: '接表', 承接要求: '保持桌边站位' })
   for (const [label, value] of Object.entries(fields)) await page.getByLabel(label, { exact: true }).fill(value)
   if (staging) {
@@ -123,14 +130,33 @@ try {
   if (video) {
     assert.equal(result.video_models.mill, 'story-video-model')
     await page.getByRole('button', { name: '直配视频' }).click({ timeout: 5000 })
-    await page.getByLabel('生成秒数').fill('5')
+    if (margin) {
+      await click('拆分本段')
+      await page.getByLabel('接点秒数').fill('7')
+      await page.getByLabel('共享动作接点').fill('第三声已落，尚未转身')
+      await page.getByLabel('承接方式').fill('保持姿态，不多敲或提前转身')
+      await page.getByLabel('声音起止').first().fill('第七秒结束第三声')
+      await page.getByLabel('声音起止').last().fill('不重放第三声')
+      await page.getByLabel('承担次数').first().fill('3')
+      await page.getByLabel('承担次数').last().fill('0')
+      assert.match(await page.getByRole('group', { name: /主拍法/ }).innerText(), /5 \/ 8\s+秒/)
+      await page.getByRole('button', { name: '按使用范围匹配生成时长' }).click({ timeout: 3000 })
+      assert.deepEqual(await page.getByLabel('生成秒数').evaluateAll(inputs => inputs.map(i => i.value)), ['8', '5'])
+    } else await page.getByLabel('生成秒数').fill('5')
     assert.match(await page.getByRole('group', { name: /主拍法/ }).innerText(), /提示词限制未知/)
     const updated = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
     await click('保存视频安排')
     const response = await updated
     assert.ok(response.ok(), await response.text())
     result = (await response.json()).data
-    assert.equal(result.video_positions[0].seconds, 5)
+    if (margin) {
+      assert.equal(result.shots.length, 1)
+      assert.equal(result.shots[0].duration, 12)
+      assert.deepEqual(result.video_positions.map(v => [v.start_seconds, v.end_seconds, v.seconds, v.segment.count]),
+        [[0, 7, 8, 3], [7, 12, 5, 0]])
+      assert.equal(result.video_positions[0].position.end, '第三声已落，尚未转身')
+      assert.equal(result.video_positions[1].position.start, '第三声已落，尚未转身')
+    } else assert.equal(result.video_positions[0].seconds, 5)
     assert.deepEqual(result, await send(detail))
   }
   if (segments) {
@@ -202,8 +228,11 @@ try {
   for (const session of [page, other]) {
     const region = session.getByRole('region', { name: '文字分镜' })
     const text = await region.innerText()
-    for (const word of [...Object.values(fields), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [raw]), '固定全景']) assert.ok(text.includes(word), word)
-    if (video) assert.match(text, /整镜视频.*0.*4.5.*5.*费用未知/)
+    for (const word of [...Object.values(fields), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
+    if (margin) {
+      for (const word of ['计划使用 12 秒', '计划生成 13 秒', '制作余量 1 秒', '重叠 0 秒', '费用未知',
+        '素材实际时长未知', '后期', '保持姿态，不多敲或提前转身', '不重放第三声']) assert.ok(text.includes(word), word)
+    } else if (video) assert.match(text, /整镜视频.*0.*4.5.*5.*费用未知/)
     if (design) assert.ok(text.includes('已确认例外') && text.includes('门框遮挡'))
     assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
   }

@@ -490,6 +490,8 @@ export type { ConfirmLookUploads } from './models/ConfirmLookUploads';
 export type { ConnectCardsTarget } from './models/ConnectCardsTarget';
 export type { ContinuityNote } from './models/ContinuityNote';
 export type { ConversationReset } from './models/ConversationReset';
+export type { CorrectionChoice } from './models/CorrectionChoice';
+export type { CorrectionPart } from './models/CorrectionPart';
 export type { CostumeCreate } from './models/CostumeCreate';
 export type { CostumeDescriptionCard } from './models/CostumeDescriptionCard';
 export type { CostumeUpdate } from './models/CostumeUpdate';

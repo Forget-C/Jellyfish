@@ -444,8 +444,12 @@ def test_local_correction():
             if outcome:
                 replies.queue.append((json.dumps(outcome), 'stop'))
             request = dict(body, revision=5, request_id=str(uuid4()), shot_review=action)
+            if proposal == dict(append='门合拢'):
+                request['shot_review'] = dict(action, restart=True)
             task = execute(client, worker, client.post(url, json=request))
             assert task['status'] == 'succeeded'
+            if proposal == dict(append='门合拢'):
+                assert '转身关门' not in str(receipts[count:]) and '门半掩' not in str(receipts[count:])
             assert len(receipts) == count + (3 if outcome else 2)
             if proposal == dict(append='门半掩'):
                 evidence = json.loads(receipts[count+1]['request']['messages'][-1]['content'])
@@ -463,3 +467,87 @@ def test_local_correction():
                 if outcome and outcome['findings']:
                     assert report['findings'] == [finding]
             assert len(receipts) == count + (3 if outcome else 2)
+def test_paired_corrections():
+    """跨镜共同修改不可单独采用。"""
+    assert not (BACKEND / '.env').exists()
+    replies = Replies()
+    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+        worker = launch()
+        read, _ = setup_script(client, worker, TEXT)
+        scenes = [dict(id='mill', items=[dict(id='a', kind='action', text=TEXT),
+                                         dict(id='b', kind='action', text='门合拢。'),
+                                         dict(id='c', kind='action', text='远处秘密')])]
+        chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
+                                                       structured_script=dict(scenes=scenes))))
+        path = CHAPTER + '/shooting-plans/' + str(uuid4())
+        save = dict(edit_token=str(uuid4()), name='清晨', basis_version=chapter['basis_version'])
+        data(client.put(path, json=dict(save, revision=0)))
+        for index, key in enumerate('abc'):
+            shot = dict(id=str(uuid4()), item_ids=[key], intent='静', picture=['厂房', '门动', '远处秘密'][index],
+                        technique='手持', duration=3)
+            data(client.put(path, json=dict(save, revision=index+1, add_shot=shot)))
+        initial = data(client.get(path))
+        target, neighbor, distant = initial['shots']
+        url = path + '/direction-tasks'
+        body = dict(edit_token=save['edit_token'], revision=4, storyboard=True, target='mill', request_id=str(uuid4()),
+                    shot_review=dict(focus='sound', shot_id=target['id'], correction='遗漏汽笛'))
+        pair = [dict(shot_id=target['id'], focus='sound'), dict(shot_id=neighbor['id'], focus='blocking')]
+
+        def propose(location, append, group, revision=4):
+            replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(append=append)), 'stop'),
+                                  (json.dumps(dict(findings=[], resolved=True)), 'stop')])
+            request = dict(body, request_id=str(uuid4()), revision=revision,
+                           shot_review=dict(location, correction='关门衔接', package=group))
+            task = execute(client, worker, client.post(url, json=request))
+            assert task['status'] == 'succeeded'
+            return task['task_id']
+
+        sound = propose(pair[0], '门响', pair)
+        assert client.put(path, json=dict(save, revision=4, adopt_draft=sound)).status_code == 409
+        choice = dict(task_ids=[sound], action='adopt')
+        assert client.put(path, json=dict(save, revision=4, corrections=choice)).status_code == 409
+        assert data(client.get(path)) == initial
+        action = propose(pair[1], '门关紧', pair)
+        payload = dict(save, revision=4, corrections=dict(choice, task_ids=[sound, action]))
+        data(client.put(path, json=payload))
+        assert data(client.get(path))['shots'] == [dict(target, sound='门响'), dict(neighbor, picture='门动；门关紧'), distant]
+        assert len(receipts) == 7
+        data(client.put(path, json=payload))
+        before = data(client.get(path))
+        one = propose(pair[0], '余音', [], 5)
+        two = propose(dict(shot_id=distant['id'], focus='sound'), '远处回响', [], 5)
+        batch = dict(task_ids=[one, two], action='defer', reason='等声音核对')
+        for invalid in (dict(batch, reason=' '), dict(batch, task_ids=[one, one]), dict(batch, task_ids=[])):
+            assert client.put(path, json=dict(save, revision=5, corrections=invalid)).status_code == 422
+        data(client.put(path, json=dict(save, revision=5, corrections=batch)))
+
+        def metadata(key):
+            return data(client.get('/api/v1/film/tasks/' + key + '/result'))['metadata']
+
+        for key in (one, two):
+            assert metadata(key)['choice'] == dict(action='defer', reason='等声音核对')
+        alternative = propose(pair[0], '余音', [], 6)
+        decline = dict(task_ids=[alternative], action='reject', reason='无需余音')
+        data(client.put(path, json=dict(save, revision=6, corrections=decline)))
+        assert metadata(one)['choice'] == dict(action='reject', reason='无需余音')
+        assert not metadata(one).get('eligible_shots')
+        assert client.put(path, json=dict(save, revision=7, adopt_draft=one)).status_code == 409
+        assert data(client.get(path))['shots'] == before['shots']
+        duplicate = propose(pair[0], '余音', [], 7)
+        assert not metadata(duplicate).get('eligible_shots')
+        assert metadata(two)['eligible_shots']
+        old = dict(save, revision=7, corrections=dict(task_ids=[two], action='adopt'))
+        data(client.put(path, json=dict(save, revision=7, edit_shot=dict(distant, sound='手写风声'))))
+        assert client.put(path, json=old).status_code == 409
+        assert client.put(path, json=dict(old, revision=8)).status_code == 409
+        assert data(client.get(path))['shots'][2]['sound'] == '手写风声'
+        assert len(receipts) == 19
+
+        for parts in ([pair[0]], [pair[1], pair[1]], [pair[0], dict(pair[1], shot_id=str(uuid4()))]):
+            invalid = dict(body, revision=8, request_id=str(uuid4()), shot_review=dict(body['shot_review'], package=parts))
+            assert client.post(url, json=invalid).status_code == 422
+        first = propose(pair[0], '小雨', [], 8)
+        last = propose(dict(shot_id=distant['id'], focus='sound'), '脚步', [], 8)
+        data(client.put(path, json=dict(save, revision=8, corrections=dict(choice, task_ids=[first, last]))))
+        assert [row['sound'] for row in data(client.get(path))['shots']] == ['门响；小雨', '', '手写风声；脚步']
+        assert len(receipts) == 25

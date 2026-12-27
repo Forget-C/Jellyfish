@@ -9,14 +9,15 @@ import { usePlanDraft } from './planDraft'
 import { ApiError, FilmService, type TaskResultRead, type SoundDecision, type PlanRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
-import type { usePlanName } from './ShootingPlanName'
+import type { ShotChange, usePlanName } from './ShootingPlanName'
 
 type Part = { alternatives?: string[]; story_change?: string; status: string; target: string; text: string; excerpt?: string; sound?: SoundDecision }
 type Result = { split: boolean; place: string; basis?: string; applicable: string[]; requests?: number; taskId: string; revision: number; parts: Record<string, Part> }
 
 /** 组合授权仍按场次和条目分别归属，复用项不进入请求。 */
-export function ShootingTeam({ adoptDraft, projectId, latestTask, locate, directionTask, draftKey, plan, scenes, work, waits, order, editing, busy, start, adopt }: {
+export function ShootingTeam({ choose: chooseCorrections, adoptDraft, projectId, latestTask, locate, directionTask, draftKey, plan, scenes, work, waits, order, editing, busy, start, adopt }: {
   projectId: string
+  choose: (change: ShotChange) => Promise<boolean>
   adoptDraft: (id: string, structure?: boolean) => Promise<boolean>
   latestTask?: string
   locate: (focus: DesignFocus) => void
@@ -177,7 +178,7 @@ export function ShootingTeam({ adoptDraft, projectId, latestTask, locate, direct
   const canAdopt = result && Object.keys(result.parts).some(key => usable(key) && result.parts[key].status === 'candidate')
   const disabled = busy || running
   return <>
-  {plan && <ShootingProgress adoptDraft={adoptDraft} locate={locate} latestTask={latestTask} plan={plan} work={work} directionTask={directionTask} disabled={disabled || editing}
+  {plan && <ShootingProgress choose={chooseCorrections} adoptDraft={adoptDraft} locate={locate} latestTask={latestTask} plan={plan} work={work} directionTask={directionTask} disabled={disabled || editing}
     review={pending ? undefined : task => void generate(undefined, task)} />}
   <section aria-label={t('专业协作')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>

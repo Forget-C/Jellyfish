@@ -14,3 +14,18 @@
 - [ ] 第一段计划生成八秒、使用七秒，第二段生成和使用均五秒。总使用十二秒，计划生成十三秒，余量一秒，素材实际时长未知。
 - [ ] 第一段余量只保持状态，不多敲或提前转身。第二段按第三声已落、尚未转身接续，不重放第三声。
 - [ ] 展示余量、重叠、费用及后期影响供核对，未知费用不计零。有满足创作要求的准确时长方案时优先避免余量，不执行裁剪。
+
+## Comments
+
+从 defae1147 起步，已同步 85c01f383。33 主拍法手动接点已可用。沿用已确认的浏览器、公开 API 与 S02a 无模型 V1 规则边界。保留原分母。
+
+1. E-04 合成剧本指定十二秒连续跟拍，第七秒敲完第三声。公开模型配置为文生视频 720p、5 或 8 秒。手工拆段和输入接点，原镜不拆。智能判断接点另见 35。
+2. 按使用范围匹配生成时长，输入 0–7 和 7–12，回执为 8 和 5。按连续使用范围展示共用 12、生成 13、余量 1 秒。实际时长未知。无模型 V1 另试第一段生成 7 秒、5 秒和前段使用至第八秒造成重叠，均 422 且独立重读不变。
+3. 共享状态为第三声已落、尚未转身。手工记录 3 和 0 次，尾部保持姿态、不多敲或提前转身，后段不重放。核对文字安排，未验证真实动作或声音。
+4. 固定接点，匹配满足使用范围的最短声明秒数。后段 5 秒可准确匹配，未选 8 秒。计划使用区间连续无重叠，提示核对未知费用、额外时长、后期裁剪和节奏，不做裁剪。未覆盖跨拍法或已制作素材。
+
+首轮时长选项断言遇换行，兼容空白后定位匹配按钮超时。增加匹配后得到 8、5，重开缺少计划使用总时长。补齐汇总后同步集成触发热更新，后续编辑等待超时。调整摄影方向样例时同文案命中隐藏选项，改用独立方向文字。TypeScript 两次提示可空数组，改用 flatMap，ESLint 宽松相等改为严格比较。
+
+复建在无 .env 的独立树，backend 下 uv sync --offline --frozen，根目录 Node 24.22.1、pnpm 10.34.10 执行 pnpm --dir front install --offline --frozen-lockfile。backend 下 .venv/bin/python -m pytest --noconftest -q tests/agent_validation/test_plan_margin.py tests/directing/test_plan_video.py tests/agent_validation/test_plan_split.py 共 16 过。根目录确认本机 37134、38134 空闲，执行 `CANVAS_TEST_PYTHON="$PWD/backend/.venv/bin/python" node front/tests/planShot.browser.mjs --margin`，33 回归改 --segments 用 37133、38133。
+
+34.1 至 34.4 在上述手工样本通过。--margin 章 5f1ebb76、方案 7e3571c0、镜 d8c82af3 修订 3，桌面与 375px 重开，独立读取相同。--segments 修订 5 回归通过。两轮画布、任务、分析、方向和媒体计数无增量。阶段视频正向对照另验，真实语义和费用未验，未观测用量未知。pnpm --dir front run typecheck 和 pnpm --dir front exec eslint src/pages/aiStudio/chapter/components/ShotVideo.tsx 通过，Vite 原警告仍在。本票七次浏览器临时目录和进程已清理。无项目后端应用、公共契约、迁移、共享执行变化，未跑全仓、MySQL、真实服务。

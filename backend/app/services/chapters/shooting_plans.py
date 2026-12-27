@@ -376,6 +376,43 @@ async def _adopt_structure(db, chapter, plan, body):
 
 
 
+async def _choose_corrections(db, chapter, plan, body):
+    """先以同一初态核实整批。按镜合并不同字段后再写入，避免后一项还原前一项。"""
+    from app.services.chapters.plan_direction import checked_draft, correction_key, owned_direction_task
+    choice = body.corrections
+    groups = {}
+    edits = {}
+    records = dict(plan.design_data.get("_adopted_drafts", {}))
+    choices = dict(plan.design_data.get("_correction_choices", {}))
+    for key in choice.task_ids:
+        task = await owned_direction_task(db, chapter, plan, key)
+        meta = task.input_snapshot['task_public_metadata']
+        if not meta.get('correction') or key in records:
+            raise HTTPException(409, "请核对尚未采用的局部修正")
+        shot, = await checked_draft(db, chapter, plan, key, batch=True)
+        location = (shot['id'], meta['inspection'])
+        package = frozenset((part['shot_id'], part['focus']) for part in meta.get('package', []))
+        if package:
+            groups.setdefault((meta['correction'], package), set()).add(location)
+        changes = edits.setdefault(shot['id'], {})
+        field = 'sound' if location[1] == 'sound' else 'picture'
+        if field in changes:
+            raise HTTPException(409, "同一位置请选择一份候选")
+        changes[field] = shot[field]
+        if choice.action == 'adopt':
+            records[key] = dict(batch=True, revision=plan.revision, ids=[shot['id']])
+        choices[key] = dict(key=correction_key(task), action=choice.action, reason=choice.reason)
+    if any(package != locations for (_, package), locations in groups.items()):
+        raise HTTPException(409, "请共同核对配套修改")
+    for row in plan.shots if choice.action == 'adopt' else ():
+        if changes := edits.get(row['id']):
+            shot = PlanShot.model_validate({**row, **changes})
+            _change_shot(plan, body.model_copy(update=dict(corrections=None, edit_shot=shot)))
+    plan.design_data = dict(plan.design_data, _adopted_drafts=records,
+                            _correction_choices=choices,
+                            _last_corrections=dict(revision=plan.revision, choice=choice.model_dump()))
+
+
 async def _adopt_draft(db, chapter, plan, body):
     """一次采用不覆盖人工镜头。按原回执次序保存去向，重复提交不再分配编号。"""
     from app.services.chapters.plan_direction import checked_draft
@@ -465,7 +502,7 @@ async def _select_video(db, plan, choice):
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    shot_actions = (body.plan_still, body.plan_video, body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
+    shot_actions = (body.corrections, body.plan_still, body.plan_video, body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
     actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
@@ -527,12 +564,15 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         if any(shot_actions) and not same_content:
             raise HTTPException(409, "请先保存方案变化")
         if body.adopt_draft and (record := (plan.design_data or {}).get("_adopted_drafts", {}).get(body.adopt_draft)):
-            if record["revision"] == body.revision == plan.revision - 1:
+            if not record.get("batch") and record["revision"] == body.revision == plan.revision - 1:
                 return plan
             raise HTTPException(409, "这份草案已采用，请核对正式镜头")
         replay = False
         if body.plan_still and body.revision + 1 == plan.revision:
             replay = body.plan_still.model_dump(mode="json") in (plan.design_data or {}).get("_still_positions", [])
+        if body.corrections and body.revision + 1 == plan.revision:
+            replay = (plan.design_data or {}).get("_last_corrections") == dict(
+                revision=body.revision, choice=body.corrections.model_dump())
         if body.plan_video and body.revision + 1 == plan.revision:
             positions = (plan.design_data or {}).get("_video_positions", [])
             previous_positions = [row for row in positions if row["shot_id"] == str(body.plan_video[0].shot_id)]
@@ -562,6 +602,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             await _adopt_structure(db, chapter, plan, body)
         elif body.merge_shots:
             _merge_shots(plan, body)
+        elif body.corrections:
+            await _choose_corrections(db, chapter, plan, body)
         elif body.adopt_draft:
             await _adopt_draft(db, chapter, plan, body)
         elif body.split_shot:
