@@ -95,3 +95,23 @@ def test_plan_staging():
         data(edit_refs('none', 'review'))
         assert not data(client.get(files + file_id))['plan_locations']
         assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']
+
+        def scene_reference(file):
+            design = dict(scene_id='room', object_id='script:lin', purposes=['subject'], members=[], relations=[],
+                          reference_file_id=file, reference_note='体态')
+            data(client.put(path, json=dict(base, revision=data(client.get(path))['revision'], object_design=design)))
+
+        scene_reference(file_id)
+        selected = dict(ref, source='scene')
+        data(edit_refs('none', selected))
+        image = BytesIO()
+        Image.new('RGB', (2, 2), 'white').save(image, format='PNG')
+        other = data(client.post(files + 'upload', data=dict(project_id='project'),
+                                 files={'file': ('front.png', image.getvalue(), 'image/png')}))['id']
+        scene_reference(other)
+        players = data(client.get(path))['shots'][-1]['staging']['players']
+        assert [p['reference'] for p in players] == ['none', selected]
+        data(edit_refs(dict(ref, file_id=other), selected))
+        assert len(data(client.get(files + other))['plan_locations']) == 2
+        assert len(data(client.get(path + '/discard-preview'))['plan']['references']) == 3
+        assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']
