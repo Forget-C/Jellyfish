@@ -1247,12 +1247,18 @@ async def test_visible_reply_precedes_completion_and_survives_reconnect(canvas_c
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-@pytest.mark.parametrize('decision,required,limit,reported', [
-    ('continue', 20, 524288, True), ('continue', 270, 524288, True), ('defer', 270, 524288, True),
-    ('continue', 270, 524289, True), ('continue', 270, 524289, False),
+@pytest.mark.parametrize('decision,required,limit,reported,hard,increment,seconds', [
+    ('continue', 20, 524288, True, 1800, 0, 220),
+    ('continue', 270, 524288, True, 1800, 80, 300),
+    ('continue', 270, 524288, True, 360, 60, 280),
+    ('defer', 270, 524288, True, 1800, 80, 300),
+    ('continue', 270, 524289, True, 1800, 80, 300),
+    ('continue', 270, 524289, False, 1800, 80, 300),
 ])
 async def test_budget_question_preserves_design_and_requires_explicit_continuation(
-        canvas_client, monkeypatch, decision, required, limit, reported):
+        canvas_client, monkeypatch, decision, required, limit, reported, hard, increment, seconds):
+    from app.services.execution_limits import OPERATION_LIMITS
+    monkeypatch.setitem(OPERATION_LIMITS, 'seconds', hard)
     from app.services.chat import execution_budget
 
     elapsed = 0
@@ -1297,6 +1303,12 @@ async def test_budget_question_preserves_design_and_requires_explicit_continuati
     question = paused['detail']['question']
     mode = 'new_turn' if required > 220 else 'same_turn'
     assert question['continuation'] == mode
+    if mode == 'new_turn':
+        assert f'仅发起人可批准本次设计追加 {increment} 秒活跃时间' in question['text']
+        assert f'新轮次最多 {seconds} 秒' in question['text']
+        assert f'操作累计上限 {hard} 秒' in question['text']
+    else:
+        assert '本轮剩余 220 秒，不追加额度' in question['text']
     endpoint = url + '/turns/source-budget/answer'
     body = {'question_id': question['id'], 'answer': '继续' if decision == 'continue' else '暂缓'}
     ambiguous = await canvas_client.post(endpoint, json=body)
@@ -1334,7 +1346,7 @@ async def test_budget_question_preserves_design_and_requires_explicit_continuati
     assert len(prompts) == (2 if decision == 'continue' else 1)
     if decision == 'continue':
         model_input = json.dumps(prompts[-1], ensure_ascii=False)
-        assert ('剩余 300 秒' if mode == 'new_turn' else '剩余 220 秒') in model_input
+        assert f'剩余 {seconds} 秒' in model_input
         assert '初步设计' in model_input
         if mode == 'new_turn':
             assert question['text'] in model_input and question['id'] in model_input

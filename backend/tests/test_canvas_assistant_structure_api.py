@@ -1369,7 +1369,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize('scenario,used,pause', [
     ('cycle', 3, False), ('repeat', 2, False), ('repeat', 2, True), ('malformed', 3, False),
-    ('cycle', 3, True), ('regression', 3, True),
+    ('cycle', 3, True), ('regression', 3, True), ('repeat', 2, 'successor'),
 ])
 async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
     canvas_client, monkeypatch, scenario, used, pause,
@@ -1396,7 +1396,10 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
         index = len(responses)
         if not receipts:
             call = ('read', 'read_canvas', {})
-        elif pause and index == 1 and 'preview-choice' not in receipts:
+        elif pause == 'successor' and index == used and 'attempt-1' in receipts:
+            call = ('preview-choice', 'ask_canvas_question', {'question': '继续其他设计吗？', 'continue_for': 'preview',
+                    'preview_scope': responses['attempt-1']['preview_attempts'][0]['scope']})
+        elif pause is True and index == 1 and 'preview-choice' not in receipts:
             call = ('preview-choice', 'ask_canvas_question', {'question': '要继续尝试预演吗？', 'options': ['继续']})
         elif index <= used:
             bad = {'title': f'问题重试 {index}', 'changes': [{'kind': 'edit_field', 'change': {
@@ -1439,10 +1442,13 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
         refreshed = (await read_canvas_chat_snapshot(canvas_client, path)).json()['data']['history']
         question = refreshed['pending_question']
         session = canvas_chat_url(path)
-        admitted = await canvas_client.post(session + '/turns/preview-budget/answer',
-                                           json={'question_id': question['id'], 'answer': '继续'})
+        reply = {'question_id': question['id'], 'answer': '继续'}
+        if pause == 'successor':
+            assert question['continuation'] == 'new_turn'
+            reply['continuation'] = 'continue'
+        admitted = await canvas_client.post(session + '/turns/preview-budget/answer', json=reply)
         assert admitted.status_code == 202, admitted.text
-        completed = await wait_for_chat_event(canvas_client, session, 'preview-budget', 'turn.completed',
+        completed = await wait_for_chat_event(canvas_client, session, admitted.json()['data']['turn_id'], 'turn.completed',
                                               after=admitted.json()['data']['cursor'])
         exchange = completed['detail']
     first_attempt = responses['attempt-0']['preview_attempts'][-1]
@@ -1465,6 +1471,8 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
     assert stopped['scope'] == first_attempt['scope']
     assert {key: value for key, value in stopped.items() if key != 'scope'} == {'group': 1, 'limit': 3, 'used': used, 'remaining': 0,
                        'reason': 'unchanged' if repeated else 'limit_reached'}
+    if pause == 'successor':
+        return
     assert design in exchange['reply']
     assert [group['title'] for group in exchange['proposal']['groups']] == ['镜头备注']
 

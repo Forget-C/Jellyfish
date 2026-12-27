@@ -44,7 +44,7 @@ from app.schemas.generation_canvas import CanvasDocument, CanvasRead, VideoModel
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
 from app.services.generation_canvas.assistant_execution import (
     IncompleteCanvasReply, NO_FOLLOWUP, accept_turn, configure_output, preview_repair, require_new_intent, start_canvas_read,
-    start_evidence_tool,
+    start_evidence_tool, time_offer,
 )
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
 from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
@@ -1128,7 +1128,7 @@ class CanvasAssistant:
         if resuming and pending.get('validated_preview'):
             session.pending_request = {**session.pending_request, 'validated_preview': pending['validated_preview']}
         if continuation:
-            carried = continuation[1].model_copy(update={'attempt_state': {}, 'preview_attempts': ()})
+            carried = continuation[1]
             session.pending_request = {**session.pending_request, 'validated_preview': carried.model_dump(mode='json'),
                                        'continuation': True}
         elif resuming and pending.get('continuation'):
@@ -1614,6 +1614,7 @@ class CanvasAssistant:
             choices = candidate_options(candidates, pending.get('context') or {})
             question = question.model_copy(update={'options': list(choices), 'card_selection': True})
             pending = {**pending, 'card_choices': choices}
+        used = budget.used_seconds
         if continue_for is not None:
             if continue_for == 'preview':
                 recent_scopes = {receipt.get('scope') for receipt in preview.preview_attempts if receipt.get('scope')}
@@ -1621,8 +1622,17 @@ class CanvasAssistant:
                 usage = preview.attempt_state.get(scope)
                 exhausted = bool(usage and usage.reason)
             else:
-                exhausted = continue_for > budget.remaining_seconds
-            question = question.model_copy(update={'continuation': 'new_turn' if exhausted else 'same_turn'})
+                exhausted = continue_for > budget.limit_seconds - used
+            if exhausted:
+                offer = time_offer(pending['execution_progress'], used, MODEL_DEADLINE_SECONDS)
+                pending = {**pending, 'time_offer': offer}
+                terms = (f"仅发起人可批准本次设计追加 {offer['seconds']} 秒活跃时间。"
+                         f"新轮次最多 {offer['deadline']} 秒，只做预演。操作累计上限 {offer['hard']} 秒，"
+                         "预演次数不重置，不授权重发未确认的请求。")
+            else:
+                terms = f'本轮剩余 {int(budget.limit_seconds - used)} 秒，不追加额度。'
+            question = question.model_copy(update={'continuation': 'new_turn' if exhausted else 'same_turn',
+                                                   'text': f'{question.text} {terms}'})
         if pending.get('validated_preview'):
             question = question.model_copy(update={
                 'preview': CanvasAssistantReadOnlyPreview(id=preview.preview_id, revision=preview.plan.revision,
@@ -1640,7 +1650,7 @@ class CanvasAssistant:
         questions = {**execution.get('questions', {}), question.id: question.text}
         session.pending_request = {**pending, 'progress': progress, 'question': question.model_dump(mode='json'),
                                    'execution_progress': {**execution, 'questions': questions},
-                                   'execution_budget': {'used_seconds': budget.used_seconds}}
+                                   'execution_budget': {'used_seconds': used}}
         exchange = self._question_exchange(command, session, session.pending_request, question)
         publish_events(self.db, session, exchange, 'question.asked')
         await self.db.flush()

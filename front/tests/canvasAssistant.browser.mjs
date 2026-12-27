@@ -1619,6 +1619,8 @@ try {
       await panel.getByRole('button', { name: '发送消息' }).click()
       const question = panel.getByRole('form', { name: '创作问题' })
       await question.getByText('要继续完成这份设计吗？').waitFor()
+      await question.getByText('仅发起人可批准本次设计追加 80 秒活跃时间').waitFor()
+      await question.getByText('新轮次最多 300 秒，只做预演。操作累计上限 1800 秒').waitFor()
       await panel.getByText('已有的缓慢推镜设计。', { exact: true }).waitFor()
       const query = canvas.project_id ? '?project_id=' + canvas.project_id : ''
       const inspect = () => readCanvasChat(canvas.id, query)
@@ -1651,6 +1653,12 @@ try {
         await finished.getByText('待修正的画布操作', { exact: true }).waitFor()
       } else assert.equal(await panel.getByText('继续上一轮未完成的设计（只做预演）', { exact: true }).count(), 0)
       await finished.getByRole('region', { name: '修改预演' }).getByText('续接可保留的改动', { exact: true }).waitFor()
+      const originalAnswer = (await receipt).request()
+      const replay = await fetch(originalAnswer.url(), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: originalAnswer.postData(),
+      })
+      assert.equal(replay.status, 202)
+      assert.deepEqual((await replay.json()).data, admitted)
       const source = (await inspect()).turns.find(turn => turn.request_id === oldId)
       assert.equal(source.question_answers.at(-1).question_id, paused.pending_question.id)
       assert.equal(source.question_answers.at(-1).continuation, continueWork ? 'continue' : 'defer')
