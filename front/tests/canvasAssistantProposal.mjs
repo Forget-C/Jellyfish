@@ -43,7 +43,12 @@ export async function verifyPendingProposal({
     assert.deepEqual(preview.issues, [])
     assert.deepEqual(preview.proposal, turn.proposal)
   }
-  if (singleCard) assert.match(await decision.innerText(), /快速推近 → 缓慢推近/)
+  if (singleCard) {
+    assert.deepEqual(turn.approval_audit ?? [], [])
+    assert.deepEqual(turn.proposal_issues ?? [], [])
+    assert.match(await decision.innerText(), /快速推近 → 缓慢推近/)
+    await decision.getByText('本卡', { exact: true }).waitFor()
+  }
   const edits = turn.proposal.groups.flatMap(group => {
     assert.equal(group.state, 'pending')
     assert.deepEqual(group.review_cards, ['target'])
