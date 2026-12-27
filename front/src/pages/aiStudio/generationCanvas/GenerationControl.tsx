@@ -1,3 +1,4 @@
+import type { LocateFromDrawer } from './useDrawerLocation'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Checkbox, Empty, Flex } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
@@ -25,7 +26,7 @@ export type ProductionContext = {
   runs: CanvasSnapshot['runs']
   nodes: Record<string, CanvasNodeRead>
   outputs?: Record<string, CanvasResolvedOutput[]>
-  onLocate: (id: string, reveal?: boolean) => void
+  onLocate: LocateFromDrawer
 }
 
 /** 按选中范围核对当前制作关系和已保存的实际输入。 */

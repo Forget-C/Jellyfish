@@ -102,6 +102,7 @@
 .generation-stage .generation-surface { position: absolute; inset: 0; height: auto; border-color: var(--wb-border); background: var(--wb-canvas); background-image: radial-gradient(var(--wb-border) 1px, transparent 1px), var(--wb-background-image, none); background-size: 24px 24px, 100% 100%; }
 .generation-stage .generation-connection-reason { position: absolute; z-index: 5; bottom: 56px; left: 12px; max-width: calc(100% - 24px); color: var(--wb-muted); background: var(--wb-surface); border-radius: var(--wb-radius); padding: 4px 8px; }
 .generation-feedback { flex: none; max-height: 24dvh; overflow-y: auto; }
+.generation-feedback > [role="status"]:has(> button) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: fit-content; padding: 4px 8px; background: var(--wb-surface); color: var(--wb-text); border: 1px solid var(--wb-border); border-radius: var(--wb-radius); }
 .generation-feedback > [aria-label="运行连接"] { display: block; color: var(--wb-muted); font-size: 12px; }
 .generation-history-host { position: absolute; z-index: 6; right: 12px; top: 12px; max-width: min(640px, calc(100% - 24px)); max-height: calc(100% - 100px); overflow-y: auto; background: var(--wb-surface); border-radius: var(--wb-radius); }
 .generation-empty { margin: auto; }

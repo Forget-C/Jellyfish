@@ -119,7 +119,7 @@ export interface CanvasModelCardActionContext {
 }
 
 /** 独立画布编辑适配：候选关系与文档持久化，几何沿用公共布局缓存。 */
-function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history, document, onChange, readonly = false, runtime, inspectTarget, diagnostics, editingStatus, savedRevision, savedDocument, layoutPolicy, renderModelCardAction, renderModelCardMenu, modelCardSources, assistantLayout, onAssistantSelection, assistantHighlight, cardLocation }: { refreshForLink?: () => Promise<boolean>; assistantHighlight?: AssistantHighlight; cardLocation?: { cardId: string; serial: number; reveal?: boolean }; assistantLayout?: MutableRefObject<AssistantLayoutEditor | undefined>; onAssistantSelection?: (ids: string[]) => void; renderModelCardMenu?: (context: CanvasModelCardMenuContext) => ReactNode; modelCardSources?: (card: GenerationCard, document: CanvasDocument) => CanvasSourceItem[]; layoutPolicy?: GenerationCanvasLayoutPolicy; history?: { canUndo?: boolean; canUndoArrangement?: boolean; record: (undo: () => void, redo: () => void) => void; undo: () => void; redo: () => void }; onCatalogReady?: (catalog: CanvasCatalog) => void; primaryHost?: HTMLElement | null; contentHistory?: ReactNode; savedDocument?: CanvasDocument; savedRevision?: number; document: CanvasDocument; onChange: (next: CanvasDocument, arrangement?: CanvasArrangementChange) => void; readonly?: boolean; inspectTarget?: CanvasInspectTarget; diagnostics?: CanvasDiagnostic[]; editingStatus?: ReactNode; renderModelCardAction?: (context: CanvasModelCardActionContext) => ReactNode; runtime?: { outputs: Record<string, CanvasResolvedOutput[]>; outputsVerified?: boolean; runs: CanvasRunRead[]; nodes: Record<string, CanvasNodeRead>; busyCards: Set<string>; checking?: string; disabled: boolean; precheck: (id: string) => void } }) {
+function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history, document, onChange, readonly = false, runtime, inspectTarget, diagnostics, editingStatus, savedRevision, savedDocument, layoutPolicy, renderModelCardAction, renderModelCardMenu, modelCardSources, assistantLayout, onAssistantSelection, assistantHighlight, cardLocation }: { refreshForLink?: () => Promise<boolean>; assistantHighlight?: AssistantHighlight; cardLocation?: { cardId: string; serial: number; reveal?: boolean; remember?: (restore: () => void) => void }; assistantLayout?: MutableRefObject<AssistantLayoutEditor | undefined>; onAssistantSelection?: (ids: string[]) => void; renderModelCardMenu?: (context: CanvasModelCardMenuContext) => ReactNode; modelCardSources?: (card: GenerationCard, document: CanvasDocument) => CanvasSourceItem[]; layoutPolicy?: GenerationCanvasLayoutPolicy; history?: { canUndo?: boolean; canUndoArrangement?: boolean; record: (undo: () => void, redo: () => void) => void; undo: () => void; redo: () => void }; onCatalogReady?: (catalog: CanvasCatalog) => void; primaryHost?: HTMLElement | null; contentHistory?: ReactNode; savedDocument?: CanvasDocument; savedRevision?: number; document: CanvasDocument; onChange: (next: CanvasDocument, arrangement?: CanvasArrangementChange) => void; readonly?: boolean; inspectTarget?: CanvasInspectTarget; diagnostics?: CanvasDiagnostic[]; editingStatus?: ReactNode; renderModelCardAction?: (context: CanvasModelCardActionContext) => ReactNode; runtime?: { outputs: Record<string, CanvasResolvedOutput[]>; outputsVerified?: boolean; runs: CanvasRunRead[]; nodes: Record<string, CanvasNodeRead>; busyCards: Set<string>; checking?: string; disabled: boolean; precheck: (id: string) => void } }) {
   const uiText = useUiText()
   const promptEditing = useContext(PromptEditingActiveContext)
   const [outputAction,setOutputAction] = useState<{mode:'cover'|'download';outputs:DownloadOutput[]}>()
@@ -572,6 +572,13 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   })
   const locateCardFromPanel = useRef<(id: string) => void>()
   locateCardFromPanel.current = cardId => {
+    if (cardLocation?.remember) {
+      const previous = layout.view.transform
+      cardLocation.remember(() => {
+        layout.setView(view => ({ ...view, transform: previous }))
+        setSourceGroupId(sourceGroupId)
+      })
+    }
     const stack = stackFor(cardId)
     const group = groups.find(item => item.collapsed && item.card_ids?.includes(cardId))
     if (cardLocation?.reveal && !stack) {
@@ -695,6 +702,10 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     connectionLayout.setSides(previous => ({ ...previous, ...Object.fromEntries(missing.map(edge => [edge.id, defaultSides(layout.view.positions[edge.source_card] || { x: 0, y: 0 }, layout.view.positions[edge.target_card] || { x: 0, y: 0 })])) }))
   }, [edges, layout, connectionLayout])
   const transform = layout.view.transform
+  const [reportReturn, setReportReturn] = useState<{ check: string; target: string; trigger: HTMLElement; view: typeof transform }>()
+  useEffect(() => {
+    if (reportReturn && detailId !== reportReturn.target) setReportReturn(undefined)
+  }, [detailId, reportReturn])
   const currentTransform = useRef(transform); currentTransform.current = transform
   const viewport = useCanvasViewport(document.id, transform, update => layout.setView(previous => ({ ...previous,
     transform: typeof update === 'function' ? update(previous.transform) : update })), { x: 2000, y: 1800 })
@@ -1615,6 +1626,17 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
       return <AssociationInspectionContext.Provider key={detailCard.id} value={{
         request: associationRequest,
       }}><EditorContainer sourceFocus={source} diagnosticFocus={control?.selector && diagnosticTarget ? { selector: control.selector, serial: diagnosticTarget.serial } : undefined} editableTitle={isReferenceDesign(detailCard) && 'name' in detailCard} typeLabel={cardTitles[detailCard.type || 'content.text']} onReveal={revealEditor} suppressed={detailsSuppressed || creationView.current?.cardId === detailCard.id} cardType={detailCard.type} focusLayout={isDescriptionCard(detailCard) || detailCard.type?.startsWith('reference.') || detailCard.type?.startsWith('model.') || focusCardTypes.includes(detailCard.type || '')} modality={cardDefinitions[detailCard.type || '']?.modality} material={isDescriptionCard(detailCard) || detailCard.type?.startsWith('model.') || detailCard.type?.startsWith('reference.')} forceModal={sourceStack || isCheck || detailCard.type?.startsWith('direction.')} longForm={longForm} key={detailCard.id} anchor={window.document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(detailCard.id)}"]`)} layoutKey={`${transform.x}:${transform.y}:${transform.scale}:${JSON.stringify(point(detailCard.id))}`} expandRequest={expandRequest?.id === detailCard.id ? expandRequest.serial : undefined} title={('name' in detailCard && detailCard.name) || cardTitles[detailCard.type || 'content.text'] || uiText("卡片详情")} status={detailReadonly ? uiText('只读') : editingStatus} open={detailCard.id === detailId && (sourceStack || !stackFor(detailCard.id))} onClose={() => { if (promptEditing) return; setSourceFocus(current => current?.cardId === detailCard.id ? undefined : current); setDesignFieldTarget(undefined); setDetailId(current => current === detailCard.id ? undefined : current) }} trigger={detailTrigger}>
+        {reportReturn?.target === detailCard.id && <Button size="small" disabled={promptEditing} onClick={() => {
+          if (!cards.some(row => row.id === reportReturn.check)) {
+            setReason(uiText('验收卡已不可用'))
+            setReportReturn(undefined)
+            return
+          }
+          layout.setView(view => ({ ...view, transform: reportReturn.view }))
+          setDesignFieldTarget(undefined)
+          navigateInspection.current(reportReturn.check)
+          requestAnimationFrame(() => reportReturn.trigger.focus({ preventScroll: true }))
+        }}>{uiText('返回检查报告')}</Button>}
         {!sourceStack && !desktop && !isReferenceDesign(detailCard) && !isDescriptionCard(detailCard) && !detailCard.type?.startsWith('model.') && !detailCard.type?.startsWith('reference.') && !focusCardTypes.includes(detailCard.type || '') && detailCard.type !== 'review.check' && <Space wrap><Button onClick={() => setActiveCategory('基础卡')}>{uiText("卡片")}</Button><Button disabled={readonly} onClick={event => startAccessibleConnection(detailCard.id, 'right', event.currentTarget)}>{uiText("连接到…")}</Button></Space>}
         {control?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的正文片段已不可用。")}</div>}
         {designDestination?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的设计字段或引用已不可用。")}</div>}
@@ -2139,7 +2161,14 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
             onUndoDesign={history?.canUndo && !readonly ? history.undo : undefined} onChange={updateCard} savedCard={savedDocument?.cards?.find(row => row.id === card.id)} savedRevision={savedRevision}
             documentPending={!!editingStatus} disabled={readonly} editorOpen={detailId === card.id} models={checkModels} modelOutputs={runtime?.outputs}
             reportTarget={diagnosticTarget?.cardId === card.id ? diagnosticTarget : undefined}
-            onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }}>
+            onLocateDesign={(cardId, fieldId) => {
+              const trigger = window.document.activeElement
+              if (trigger instanceof HTMLElement && trigger.closest('.generation-check-report')) {
+                setReportReturn({ check: card.id, target: cardId, trigger, view: transform })
+              }
+              setDesignFieldTarget({ cardId, fieldId, serial: Date.now() })
+              navigateInspection.current(cardId)
+            }}>
             {cardNode}{renderEditor(card)}
           </CheckCardSession>
         })}
