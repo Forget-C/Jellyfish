@@ -1098,7 +1098,13 @@ try {
   await page.waitForURL('**/canvases/' + pending.canvas_id)
   await page.getByText('章节原文', { exact: true }).first().waitFor()
   const { document: unified } = await request(api + '/api/v1/studio/generation-canvases/' + pending.canvas_id + query)
-  assert.equal(unified.storyboard.objects.length, context ? 1 : 3)
+  // 无项目参考的这条路径未确认任何对象，三次模型补漏均不得自动采用。
+  assert.equal(unified.storyboard.objects.length, context ? 1 : 0)
+  if (!context) {
+    assert.equal(unified.storyboard.shots.length, 3)
+    for (const shot of unified.storyboard.shots) assert.deepEqual(shot.object_ids, [])
+    assert.ok(!unified.cards.some(card => card.type === 'content.character'))
+  }
   if (context) {
     const [shared] = unified.storyboard.objects
     assert.equal(unified.cards.filter(c => c.type === 'content.character').length, 1)

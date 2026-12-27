@@ -12,7 +12,7 @@ import { useUiText } from '../../../../uiText'
 import type { usePlanName } from './ShootingPlanName'
 
 type Part = { alternatives?: string[]; story_change?: string; status: string; target: string; text: string; excerpt?: string; sound?: SoundDecision }
-type Result = { place: string; basis?: string; applicable: string[]; requests?: number; taskId: string; revision: number; parts: Record<string, Part> }
+type Result = { split: boolean; place: string; basis?: string; applicable: string[]; requests?: number; taskId: string; revision: number; parts: Record<string, Part> }
 
 /** 组合授权仍按场次和条目分别归属，复用项不进入请求。 */
 export function ShootingTeam({ projectId, latestTask, locate, directionTask, draftKey, plan, scenes, work, waits, order, editing, busy, start, adopt }: {
@@ -83,13 +83,14 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
     let cursor: string | null | undefined
     do {
       const { data: page } = await FilmService.listTasksApiV1FilmTasksGet({
-        targetType: 'shooting_direction', targetId: plan.id, cursor,
+        projectId, targetType: 'shooting_direction', targetId: plan.id, cursor,
       })
       if (!page) throw new Error(t('读取任务失败'))
       for (const row of page.items) {
+        if (row.source?.chapter_id !== plan.chapter_id) continue
         const { data } = await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: row.task_id })
         const meta = data?.metadata
-        if (meta?.plan_id === plan.id && meta.collaboration_request &&
+        if (meta?.plan_id === plan.id && meta.chapter_id === plan.chapter_id && meta.collaboration_request &&
           (pending ? pending === meta.collaboration_request : !target || target === meta.target)) return data
       }
       cursor = page.next_cursor
@@ -131,12 +132,13 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
       if (!data) return
       if (!data.metadata?.collaboration_request) throw new Error(t('读取任务失败'))
       remember()
-      if (data.status === 'succeeded' && data.result?.parts) {
-        const receipt: Result = { taskId, place: data.metadata.place_id ?? '', basis: data.metadata.basis_version,
+      if (['succeeded', 'failed'].includes(data.status) && data.result?.parts) {
+        if (data.status === 'failed') setNotice(data.error || t('失败'))
+        const receipt: Result = { taskId, split: data.metadata.split === true, place: data.metadata.place_id ?? '', basis: data.metadata.basis_version,
           revision: data.metadata.review_revision, applicable: data.metadata.applicable_parts ?? [],
           parts: data.result.parts, requests: data.usage?.plan?.requests }
         setResult(receipt)
-        if (authorized === receipt.revision && authorized === data.metadata.revision &&
+        if (data.status === 'succeeded' && authorized === receipt.revision && authorized === data.metadata.revision &&
           data.metadata.collaboration_request === requestId && data.result.status === 'candidate') {
           await accept.current?.(receipt)
         }
@@ -146,10 +148,10 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
       setNotice(apiErrorMessage(error))
     } finally { setRunning(false) }
   }
-  const apply = async ({ parts, taskId, applicable, place: placeId }: Result) => {
+  const apply = async ({ parts, taskId, applicable, place: placeId }: Result, only?: string) => {
     const next = { statement: '', decisions: {}, ...current }
     for (const [key, part] of Object.entries(parts)) {
-      if (part.status !== 'candidate' || !applicable.includes(key)) continue
+      if (part.status !== 'candidate' || !applicable.includes(key) || (only && key !== only)) continue
       if (key === 'art') next.art = { ...next.art, [part.target]: { text: part.text, place_id: placeId } }
       if (key === 'camera') next.camera = { ...next.camera, [part.target]: { text: part.text, video_ratio: plan?.requirements?.video_ratio?.trim() ?? '' } }
       if (key === 'sound' && part.sound) next.sound = { ...next.sound, [part.target]: part.sound }
@@ -232,6 +234,10 @@ export function ShootingTeam({ projectId, latestTask, locate, directionTask, dra
           ? t('受阻') : part.status === 'unnecessary' ? t('无需设计') : t('失败')}</strong> {part.excerpt} · {part.text}
         {part.sound && Object.entries(part.sound).map(([field, value]) =>
           field !== 'layers' && value ? <span key={field}> · {value}</span> : null)}
+        {part.status === 'candidate' && usable(key) &&
+          Object.keys(result.parts).filter(k => usable(k) && result.parts[k].status === 'candidate').length > 1 &&
+          !(key === 'camera' && result.parts.art?.status === 'candidate' && result.split) &&
+          <Button size="small" disabled={disabled} onClick={() => void apply(result, key)}>{t('仅采用此项')}</Button>}
       </p>)}
       {result && !canAdopt && Object.values(result.parts).some(row => row.status === 'candidate') && <span role="status">{t('依据已变化，仅可比较')}</span>}
       {result && Object.values(result.parts).some(row => row.status === 'candidate') &&

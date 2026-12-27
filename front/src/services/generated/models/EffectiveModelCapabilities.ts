@@ -25,6 +25,7 @@ export type EffectiveModelCapabilities = {
     direct_result?: boolean;
     remote_task?: boolean;
     remote_cancel?: boolean;
+    context_window?: (number | null);
     max_input_tokens?: (number | null);
     max_output_tokens?: (number | null);
     builtin_defaults?: Array<string>;

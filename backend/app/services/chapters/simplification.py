@@ -122,7 +122,7 @@ def _received_text(task, accepted):
     call = state["calls"][identity]
     text = receipt["text"]
     if request["basis"] != accepted.context.basis:
-        raise DispatchDenied("task_basis_changed", "原任务依据已变化，无法恢复精简稿")
+        raise DispatchDenied("task_basis_changed", "原任务依据已变化，无法恢复原答复")
     if (request["operation"] != accepted.context.operation_id or request["finish_reason"] != "stop"
             or call["status"] != "success" or call["ref"]["call_id"] != identity
             or set(call["ref"]["scope"]) != accepted.context.scope):
@@ -140,12 +140,35 @@ def recover_simplification(task, principal):
         text = _received_text(task, accepted)
     except (ProviderDataError, KeyError, ValueError, TypeError, AttributeError) as exc:
         raise DispatchDenied("execution_progress_invalid", "原执行进展或答复引用不可用，已停止恢复") from exc
+    if task.kind != "script_simplify":
+        return _restore_editor_candidate(task, text), "valid"
     response = ProviderChatResult([ProviderChatEvent("completed", text=text, finish_reason="stop")], None)
     validation, failure = validate_simplification(response)
     if failure:
         raise failure
     result = ScriptSimplificationResult.model_validate_json(response.choices[0].text).model_dump()
     return result, validation
+
+
+def _restore_editor_candidate(task, text):
+    """只核验收到的冻结答复。不得构建模型、重发或放松选区检查。"""
+    from app.services.one_shot_agents import CHAPTER_IDEA, SCRIPT_CONSISTENCY, SCRIPT_REPAIR
+    from app.services.chapters.script_operations import check_consistency, optimize_source, validate_repair_input
+
+    snapshot = task.input_snapshot
+    operation = {op.key: op for op in (CHAPTER_IDEA, SCRIPT_CONSISTENCY, SCRIPT_REPAIR)}[task.kind]
+    if snapshot.get("agent_output_version") != operation.version:
+        raise ProviderDataError("task_agent_version_unavailable")
+    inputs = operation.input_type.model_validate(snapshot["agent_input"]).model_dump(mode="json")
+    if operation is CHAPTER_IDEA:
+        result = operation.output_type.model_validate_json(text)
+    elif operation is SCRIPT_CONSISTENCY:
+        result = check_consistency(None, inputs, received=text)
+    else:
+        inputs["source_explanations"] = validate_repair_input(
+            inputs["script_text"], inputs["consistency"], inputs["source_explanations"])
+        result = optimize_source(None, inputs, received=text)
+    return result.model_dump()
 
 
 def deliver_simplification(result, worker_id, *, validation=None, checkpoint=None):
@@ -158,7 +181,8 @@ def deliver_simplification(result, worker_id, *, validation=None, checkpoint=Non
         if checkpoint is not None and checkpoint != task.execution_progress:
             from app.services.llm.task_dispatch import DispatchDenied
             raise DispatchDenied("execution_progress_invalid", "恢复期间执行进展已变化，已暂停交付")
-        _check_fields(result)
+        if task.kind == "script_simplify":
+            _check_fields(result)
         decision = verify(accepted, ExecutionFeedback(verified=accepted.scope, deliverable=accepted.scope))
         if not decision.outcome or not decision.outcome.goal_met:
             raise ProviderDataError(decision.reason)

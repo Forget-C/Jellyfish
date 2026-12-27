@@ -41,6 +41,7 @@ def describe_model(
             text_outputs=text_outputs,
             image_inputs=image and profile.image_inputs,
             video_inputs=video and profile.video_inputs,
+            context_window=profile.context_window,
             max_input_tokens=profile.max_input_tokens or profile.context_window,
             max_output_tokens=profile.max_output_tokens,
         )
@@ -66,6 +67,7 @@ def describe_model(
         non_streaming=non_streaming,
         native_streaming=stream,
         direct_result=non_streaming and profile.direct_result,
+        context_window=profile.context_window,
         max_input_tokens=profile.max_input_tokens or profile.context_window,
         max_output_tokens=profile.max_output_tokens,
     )

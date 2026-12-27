@@ -147,6 +147,26 @@ def respond(request, decide):
     return json.dumps(decide(key, part))
 
 
+def test_split_interrupted_after_art(case):
+    """第一项已校验，下一项遭明确拒绝。终态保留可单独采用的美术，不能自动补发。"""
+    direction = dict(statement='隐去身份', decisions={})
+    data(case.write(0, direction=direction))
+    case.queue.extend([(lookup, 'tool_calls'),
+                       (lambda request: json.dumps(proposal(scope(request), '冷色走廊')), 'stop'),
+                       ('{}', 400)])
+    case.total += 3
+    task = execute(case.client, case.worker, case.submit(dict(TEAM, collaboration='split')))
+    assert task['status'] == 'failed'
+    assert task['result']['parts']['art']['status'] == 'candidate'
+    assert task['metadata']['split'] and 'art' in task['metadata']['applicable_parts']
+    assert task['metadata']['review_revision'] == 1
+    assert [entry['http'] for entry in case.receipts[case.initial:]] == [200, 200, 400]
+    assert case.read()['direction'] == direction
+    art = dict(direction, art=dict(hall=dict(text='冷色走廊', place_id='')))
+    data(case.write(1, direction=art, direction_task_id=task['task_id']))
+    assert case.read()['direction']['art']['hall']['text'] == '冷色走廊'
+
+
 def test_partial(case):
     direction = dict(statement='隐去身份', decisions={})
     data(case.write(0, direction=direction))

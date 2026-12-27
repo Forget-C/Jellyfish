@@ -1637,6 +1637,10 @@ class HarnessProvider(BaseChatModel):
             control['classification_tools'] = [tool['function']['name'] for tool in kwargs.get('tools', [])]
             control['classification_prompt'] = messages[0].content
             return ChatResult(generations=[ChatGeneration(message=self._controlled.invoke(messages))])
+        if '你负责整章原文分析' in messages[0].content:
+            response = self._controlled.invoke(messages)
+            message = AIMessage(content=response.content, response_metadata={'finish_reason': 'stop'})
+            return ChatResult(generations=[ChatGeneration(message=message)])
         if kwargs.get('tools'):
             control['harness_invocations'] = control.get('harness_invocations', 0) + 1
             inputs = json.loads(next(message.content for message in reversed(messages) if message.type == 'human'))
@@ -1705,6 +1709,10 @@ class HarnessProvider(BaseChatModel):
 
 
 def controlled_model(**params):
+    from app.services.directing.task_budget import active_budget
+    # 划分时的缺口补分析也使用真实的 Deep Agents 入口。
+    if getattr(active_budget.get(), 'kind', None) == 'directing_divide':
+        return HarnessProvider(**params)
     if os.getenv("CANVAS_TEST_SOURCE_REVIEW") or os.getenv('CANVAS_BROWSER_ANALYSIS'):
         return HarnessProvider(**params)
     if params.get('streaming') and params.get('callbacks') and 'http_async_client' in params:
@@ -2034,8 +2042,10 @@ async def prepare():
         db.add(Model(id=model_id, name=model_id if database_url else 'controlled-text', provider_id=provider_id, category='text',
                      params={'temperature': 0.2}, capability_profile={'tool_calling': {'declaration': 'supported'}} if assistant else
                      {'max_input_tokens': int(os.environ['CANVAS_TEST_INPUT_TOKENS'])} if os.getenv('CANVAS_TEST_INPUT_TOKENS') else None))
+        # 章节交付的无参考分支也会显式选择视频型号核对分镜编号，不请求真实视频。
         if ((storyboard_video_fixture and not storyboard_planning_fixture) or storyboard_design_stacks
-                or os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1'):
+                or os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1'
+                or os.environ.get('CANVAS_TEST_CONTEXT') == '0'):
             db.add(Provider(tenant_id="default", id='story-video-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
             await db.flush()
             db.add(Model(id='story-video-model', name='viduq2', category='video', provider_id='story-video-provider'))

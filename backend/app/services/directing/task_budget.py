@@ -514,7 +514,7 @@ class ChapterBudget(ExecutionBudget):
             check_reservation(self.usage, 'input', self.usage['input'] + estimate - self.task_limits['input'])
             raise BudgetExceeded('任务输入 Token 额度不足', 'task', 'input')
         remaining = self.task_limits['output'] - self.usage['output'] - self.usage.get('pending_output', 0)
-        if self.source_basis:
+        if self.source_basis or self.kind == 'shooting_direction':
             if estimate > self.input_cap or self.context_window and estimate >= self.context_window:
                 raise BudgetExceeded('模型上下文容量不足')
             if self.context_window:
@@ -791,7 +791,7 @@ class BudgetedModel:
                 status = error.response.status_code
                 self.budget.provider_unavailable = status in (401, 403, 429) or status >= 500
                 # 明确拒绝未生成输出，只释放输出预留。服务端故障和超时仍按提交未知处理。
-                if self.budget.source_basis and 400 <= status < 500 and status != 408:
+                if self.budget.persist and 400 <= status < 500 and status != 408:
                     asyncio.run_coroutine_threadsafe(self.budget.persist(False), self.loop).result()
                 raise
         self.budget.finish_request(response, self.budget.estimate)

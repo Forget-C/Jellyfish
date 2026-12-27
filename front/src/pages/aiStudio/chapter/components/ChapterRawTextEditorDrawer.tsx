@@ -3773,7 +3773,7 @@ function ChapterEditor({
                           const excerpt = it.excerpt ?? ''
                           const anchor = it.evidence?.[0]
                           const start = rawText.indexOf(excerpt)
-                          const span = anchor?.chunk_id === 'source' && anchor.start_char != null && anchor.end_char != null
+                          const span = anchor?.chunk_id === 'source' && typeof anchor.start_char === 'number' && typeof anchor.end_char === 'number'
                             ? { start: anchor.start_char, end: anchor.end_char }
                             : start >= 0 && start === rawText.lastIndexOf(excerpt)
                               ? selectionSpan(rawText, start, start + excerpt.length) : undefined

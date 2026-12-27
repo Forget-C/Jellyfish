@@ -127,7 +127,8 @@ async def render_draft_preview(db, *, entity_type, resource, view_angle, options
         if options.mode == "edit":
             await _bind_edit_source(db, look, look_image_id, view_angle, options)
         elif options.references is None:
-            options.references = [AssetPromptReference.model_validate(item) for item in look.references or []]
+            # 长期参考只供选择，未明确选择时不随本次请求外发。
+            options.references = []
     image = SimpleNamespace(view_angle=view_angle, prompt_overrides={}, file_id=None)
     if image_id is not None:
         image = await db.get(spec.image_model, image_id)

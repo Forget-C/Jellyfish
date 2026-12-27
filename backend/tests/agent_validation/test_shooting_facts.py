@@ -39,7 +39,8 @@ def test_absent_owner():
 
 
 def plan(script):
-    return SimpleNamespace(structured_script=script.model_dump(), shooting_order=[s.id for s in script.scenes],
+    return SimpleNamespace(manual_objects=[], arrangements={}, object_designs=[], shared_looks=[],
+                           structured_script=script.model_dump(), shooting_order=[s.id for s in script.scenes],
                            direction={}, requirements={})
 
 

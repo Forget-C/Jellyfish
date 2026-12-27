@@ -13,5 +13,15 @@ class DirectingOutputError(ValueError):
         self.storyboard_structure: dict | None = None
 
 
+class InterruptedDirection(Exception):
+    """协作的后续调用中断，已核对的独立部分仍可由本人选择。"""
+
+    def __init__(self, rejected: bool):
+        super().__init__('模型拒绝本项请求，请核对后再试' if rejected else
+                         '模型请求结果未核实，重试可能重复计费，请先核对原请求')
+        self.code = 'submission_failed' if rejected else 'chapter_request_unknown'
+        self.result: dict | None = None
+
+
 class AnalysisBasisChanged(DirectingOutputError):
     """正式依据失效需终止整次分析，不能按局部输出缺口继续。"""

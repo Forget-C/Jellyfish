@@ -834,7 +834,14 @@ def supplement_division(llm, inputs):
     reading = inputs.understanding
     text = inputs.script_text
     rows = reading.get('classifications', [])
-    spans = list(gaps(text, rows, [[0, len(text)]]))
+    # 与划分前展示的缺口范围一致，跳过两端的空白，保留原文坐标和段间换行。
+    spans = []
+    for start, end in gaps(text, rows, [[0, len(text)]]):
+        while start < end and text[start].isspace():
+            start += 1
+        while start < end and text[end - 1].isspace():
+            end -= 1
+        spans.append([start, end])
     if not spans:
         return reading
     request = AnalysisInput(raw_text=text, explanations=inputs.source_explanations,

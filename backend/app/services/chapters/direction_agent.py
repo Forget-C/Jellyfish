@@ -6,13 +6,14 @@ from contextvars import copy_context
 from pathlib import Path
 from typing import Literal
 
+from httpx import HTTPStatusError, TransportError
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.schemas.studio.shooting_plans import ObjectProposal, BlockingDecision, EditingDecision, SoundDecision
-from app.services.directing.errors import DirectingOutputError
+from app.services.directing.errors import DirectingOutputError, InterruptedDirection
 from app.services.directing.task_budget import BudgetedModel
 from app.services.generation_canvas.assistant_skills import skill_catalog
 
@@ -294,9 +295,13 @@ def _design(llm, scope):
             raise DirectingOutputError('组合设计超出授权范围')
     if scope.parts:
         parts = {}
+        interrupted = None
 
         def decide(key):
+            nonlocal interrupted
             part = scope.parts[key]
+            if interrupted:
+                return dict(status='blocked', target=part.target, text='前一请求已中断，未继续发送')
             try:
                 # 同次拆分只有摄影可参考已校验的美术候选。
                 art = parts.get('art') if key == 'camera' else None
@@ -305,6 +310,12 @@ def _design(llm, scope):
                 return _validate(part, key, content).model_dump()
             except DirectingOutputError as exc:
                 return dict(status='failed', target=part.target, text=str(exc))
+            except (ConnectionError, TransportError, HTTPStatusError) as exc:
+                if not any(item['status'] == 'candidate' for item in parts.values()):
+                    raise
+                rejected = isinstance(exc, HTTPStatusError) and 400 <= exc.response.status_code < 500 and exc.response.status_code != 408
+                interrupted = InterruptedDirection(rejected)
+                return dict(status='failed', target=part.target, text=str(interrupted))
 
         if 'art' in scope.parts:
             parts['art'] = decide('art')
@@ -322,8 +333,12 @@ def _design(llm, scope):
         status = 'candidate' if any(row['status'] == 'candidate' for row in parts.values()) else 'blocked'
         if all(row['status'] == 'unnecessary' for row in parts.values()):
             status = 'unnecessary'
-        return DirectionResult(target=scope.target, status=status, text='分项核对',
-                               excerpt=scope.scenes[0]['items'][0]['text'], parts=parts)
+        result = DirectionResult(target=scope.target, status=status, text='分项核对',
+                                 excerpt=scope.scenes[0]['items'][0]['text'], parts=parts)
+        if interrupted:
+            interrupted.result = result.model_dump()
+            raise interrupted
+        return result
     key = scope.profession()
     content = _ask(llm, scope, [key])
     check = None

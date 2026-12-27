@@ -2,6 +2,34 @@
 from hashlib import sha256
 import json
 
+from app.schemas.structured_script import AdoptedScript
+from app.services.chapters.production_objects import enumerate_objects
+
+
+def production_for_plan(plan):
+    """按方案的剧本和人工安排枚举实际参与对象。"""
+    return enumerate_objects(AdoptedScript.model_validate(plan.structured_script),
+                             plan.manual_objects, plan.arrangements)
+
+
+def visual_materials(plan, target, production, reveal_check):
+    """外发、采用和复查共享同一投影。未引用的造型不改变当前场。"""
+    objects = []
+    for obj in production:
+        uses = [row.model_dump(mode="json", exclude_defaults=True) for row in obj.uses if row.scene_id == target]
+        if uses:
+            objects.append(dict(id=obj.id, name=obj.name, source=obj.source, uses=uses))
+    # 仅在单独核对揭示时授权读取用途文字，始终排除参考文件。
+    fields = {'scene_id', 'object_id', 'purposes', 'total', 'members', 'relations', 'look_id', 'variation', 'choice'}
+    if reveal_check:
+        fields.add('reference_note')
+    designs = [{key: value for key, value in row.items() if key in fields}
+               for row in plan.object_designs or [] if row['scene_id'] == target]
+    look_ids = {row.get('look_id') for row in designs}
+    look_ids.update(use.get('look_id') for obj in objects for use in obj['uses'])
+    looks = [row for row in plan.shared_looks or [] if row['id'] in look_ids]
+    return dict(objects=objects, designs=designs, looks=looks)
+
 
 def _digest(value):
     return sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -55,11 +83,12 @@ def _dependencies(part, key, scene, direction):
     return {name: _digest(value) for name, value in inputs.items()}
 
 
-def _inputs(script, direction, requirements):
+def _inputs(plan, direction, requirements, *, reveal_target=None, production=None):
     """本场例外取代该处共同决定。声音和走位只使用单条，其他专业查阅所在场次。"""
     decisions = {key: group["text"] for group in direction.get("shared", []) for key in group["targets"]}
     decisions.update(direction.get("decisions", {}))
-    for scene in script["scenes"]:
+    prior = (plan.design_data or {}).get("_basis", {})
+    for scene in plan.structured_script["scenes"]:
         sid = scene["id"]
         items = [item["id"] for item in scene["items"]]
         for part, keys in (("art", [sid]), ("camera", [sid]), ("editing", [sid]), ("sound", items), ("blocking", items),
@@ -69,24 +98,34 @@ def _inputs(script, direction, requirements):
                     continue
                 targets = [sid, key] if part in ("sound", "blocking") else [sid, *items]
                 used = {target: decisions[target] for target in targets if target in decisions}
+                visual = {}
+                if part in ("art", "camera"):
+                    if production is None:
+                        production = production_for_plan(plan)
+                    reveal = part == "camera" and (sid == reveal_target or "reveal" in prior.get(part, {}).get(key, {}))
+                    visual["objects"] = _digest(visual_materials(plan, sid, production, reveal))
+                    if reveal:
+                        sounds = direction.get("sound", {})
+                        visual["reveal"] = _digest([direction.get("editing", {}).get(sid),
+                                                   {item: sounds[item] for item in items if item in sounds}])
                 yield part, key, {
+                    **visual,
                     **_dependencies(part, key, scene, direction),
                     "direction": _digest([direction.get("statement", ""), used]),
                     "requirements": _digest(_requirements(part, requirements or {}, targets)),
                 }
 
 
-def adopted_basis(plan, previous, direction, requirements):
+def adopted_basis(plan, previous, direction, requirements, *, reveal_target=None):
     """只更新这次采用的成果，旧稿首次修改时从修改前的有效决定取得基线。"""
-    script = plan.structured_script
     saved = (plan.design_data or {}).get("_basis", {})
     old = {}
-    for part, key, inputs in _inputs(script, previous or {}, plan.requirements):
+    for part, key, inputs in _inputs(plan, previous or {}, plan.requirements):
         # 旧稿缺少新增的依赖时，从修改前补齐，不刷新已有基线。
         old.setdefault(part, {})[key] = {**inputs, **saved.get(part, {}).get(key, {})}
     basis = {}
     current = requirements.model_dump() if requirements else plan.requirements
-    for part, key, inputs in _inputs(script, direction, current):
+    for part, key, inputs in _inputs(plan, direction, current, reveal_target=reveal_target):
         if direction[part][key] == (previous or {}).get(part, {}).get(key):
             inputs = old.get(part, {}).get(key, inputs)
         basis.setdefault(part, {})[key] = inputs
@@ -98,11 +137,11 @@ def adopted_basis(plan, previous, direction, requirements):
     return result
 
 
-def design_reviews(plan):
+def design_reviews(plan, production=None):
     """按当前位置重算，恢复原值时自动解除相应提示。"""
     reviews = {}
     basis = (plan.design_data or {}).get("_basis", {})
-    for part, key, inputs in _inputs(plan.structured_script, plan.direction or {}, plan.requirements):
+    for part, key, inputs in _inputs(plan, plan.direction or {}, plan.requirements, production=production):
         saved = basis.get(part, {}).get(key, {})
         changes = [name for name, value in inputs.items() if name in saved and saved[name] != value]
         if changes:

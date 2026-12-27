@@ -36,6 +36,12 @@ async def test_split_candidate_is_local_to_its_collaboration():
     assert await matching_inputs(None, 'project', current, scope, answer.model_dump()) == ['art', 'camera', 'sound']
     separate = await requested_scope(None, 'project', current, 'room', False, None, '', profession='camera')
     assert '冷色墙面' not in separate.model_dump_json()
+    db, chapter, task_id = receipt_session(scope, answer)
+    sound_choice = PlanDirection(sound={'offer': dict(layers='脚步')}).model_dump()
+    await check_choice(db, chapter, current, task_id, sound_choice)
+    with pytest.raises(HTTPException, match='共同采用'):
+        await check_choice(db, chapter, current, task_id, PlanDirection(camera={
+            'room': dict(text=answer.parts['camera']['text'], video_ratio='')}).model_dump())
     current.requirements['art_requirements'] = '暖色'
     assert await matching_inputs(None, 'project', current, scope, answer.model_dump()) == ['sound']
     db, chapter, task_id = receipt_session(scope, answer)
@@ -206,7 +212,9 @@ def test_waiting_is_limited_to_one_direct_source():
 
 def test_camera_reviews_only_changed_scene_blocking_until_restored():
     current = sample()
-    current.structured_script['scenes'].append(dict(id='later', participants=[], items=[]))
+    current.structured_script['scenes'].append(dict(current.structured_script['scenes'][0],
+                                                    id='later', participants=[], items=[dict(current.structured_script['scenes'][0]['items'][0],
+                                                    id='later-item', participant_ids=[], participation={})]))
     current.direction = PlanDirection(
         camera={key: dict(text='跟随', video_ratio='') for key in ('room', 'later')},
         blocking={'offer': dict(trigger='伸手', outcome='none', moves=[
@@ -265,3 +273,37 @@ async def test_sound_space_needs_current_place_access_even_when_visual_decisions
     with pytest.raises(HTTPException) as revoked:
         await requested_scope(db, 'project', current, 'offer', False, None, '', profession='sound')
     assert revoked.value.status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('rejected', [False, True])
+async def test_partial_transport_retains_authorized_art(rejected):
+    import httpx
+    from app.services.directing.errors import InterruptedDirection
+
+    current = sample()
+    scope = await collaboration_scope(None, 'project', current, 'offer', True, None)
+    first = AIMessage(content='', tool_calls=[dict(name='read_direction_scope', args={}, id='read')])
+    error = httpx.HTTPStatusError('rejected', request=None, response=httpx.Response(400)) if rejected else httpx.ReadTimeout('unknown')
+    transport = Mock()
+    transport.invoke.side_effect = [first, AIMessage(content=json.dumps(proposal('room', '灰墙'))), error]
+    with pytest.raises(InterruptedDirection) as stopped:
+        direct(transport, scope)
+    assert transport.invoke.call_count == 3
+    assert stopped.value.code == ('submission_failed' if rejected else 'chapter_request_unknown')
+    assert stopped.value.result['parts']['art']['text'] == '灰墙'
+    assert stopped.value.result['parts']['camera']['status'] == 'failed'
+
+
+def test_only_used_look_changes_trigger_review():
+    current = sample()
+    current.direction = PlanDirection(art={'room': dict(text='灰墙', place_id='')}).model_dump()
+    current.shared_looks = [dict(id='winter', name='冬衣'), dict(id='summer', name='短衫')]
+    current.object_designs = [dict(scene_id='room', object_id='young', look_id='winter')]
+    current.design_data = adopted_basis(current, {}, current.direction, None)
+    current.shared_looks[1]['name'] = '衬衫'
+    assert not design_reviews(current)
+    current.shared_looks[0]['name'] = '黑色冬衣'
+    assert design_reviews(current) == {'art': {'room': ['objects']}}
+    current.shared_looks[0]['name'] = '冬衣'
+    assert not design_reviews(current)

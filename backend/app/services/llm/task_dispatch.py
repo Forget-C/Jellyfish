@@ -1,6 +1,7 @@
 """按任务绑定在实际发送前重验原成员、执行权和模型，不向提供方传递主体。"""
 
 import asyncio
+import json
 from dataclasses import replace
 
 from fastapi import HTTPException
@@ -183,7 +184,7 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
         async with access.session() as db:
             try:
                 current = await resolve_task_model_execution(
-                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task),
+                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task) or task.kind == 'shooting_direction',
                 )
             except ProviderDataError as error:
                 raise DispatchDenied("task_model_unavailable", "原模型已停用或接入已变化") from error
@@ -243,6 +244,11 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                 if limit > budget.options[budget.output_key]:
                     raise DispatchDenied("task_limit_exceeded", "实际请求超出已批准额度")
 
+                if task.kind == 'shooting_direction':
+                    # 最终报文还包含工具定义及模型参数，不能只检查组装前的消息。
+                    size = len(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode())
+                    if size > budget.input_cap or budget.context_window and size + limit > budget.context_window:
+                        raise DispatchDenied("task_limit_exceeded", "模型上下文容量不足")
                 if chapter_entry(task):
                     from app.services.chapters.analysis import verify_analysis_basis
                     try:

@@ -221,6 +221,14 @@ if __name__ == '__main__':
         # Independent deployment identity for the overlapping Worker processes.
         os.environ.pop('JELLYFISH_DEV_RUNTIME_DIR')
         sys.setprofile(exit_after_job)
+    if sys.argv[1] == 'editor-received':
+        from app.services.llm.task_dispatch import settle_model
+
+        def stop_after_settlement(frame, event, value):
+            if event == 'return' and frame.f_code is settle_model.__code__ and isinstance(value, tuple):
+                os._exit(81)
+
+        sys.setprofile(stop_after_settlement)
     if sys.argv[1] in ('simplification-received', 'simplification-unsaved', 'simplification-graceful',
                        'simplification-reserved', 'simplification-validated'):
         from app.services.chapters.simplification import deliver_simplification, validate_simplification

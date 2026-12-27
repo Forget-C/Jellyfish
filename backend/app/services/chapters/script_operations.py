@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from app.chains.agents import ConsistencyCheckerAgent, ScriptOptimizerAgent
 from app.core.integrations.media_provider import ProviderDataError
 from app.schemas.skills.common import EvidenceSpan
-from app.schemas.skills.script_processing import CheckedRepair, ScriptConsistencyCheckResult, ScriptConsistencyIssue
+from app.schemas.skills.script_processing import CheckedRepair, ScriptConsistencyCheckResult, ScriptConsistencyIssue, ScriptOptimizationResult
 from app.schemas.source_explanations import SOURCE_POLICY_VERSION
 from app.services.story_facts.coverage import Selection, Span, locate_selections
 from app.services.chapters.explanations import source_version, validate_explanations
@@ -28,9 +28,8 @@ def _source_anchor(text: str, issue: ScriptConsistencyIssue) -> EvidenceSpan:
     return EvidenceSpan(chunk_id="source", start_char=location[0], end_char=location[1], quote=issue.excerpt)
 
 
-def check_consistency(llm, run_args: dict[str, Any]) -> ScriptConsistencyCheckResult:
+def check_consistency(llm, run_args: dict[str, Any], *, received: str | None = None) -> ScriptConsistencyCheckResult:
     """执行 consistency 的冻结输入，只返回生成结果。"""
-    agent = ConsistencyCheckerAgent(llm)
     text = str(run_args.get("script_text") or "")
     explanations = run_args.get('source_explanations') or []
     validate_explanations(explanations, text)
@@ -40,7 +39,10 @@ def check_consistency(llm, run_args: dict[str, Any]) -> ScriptConsistencyCheckRe
         adopted = item['source_version'] == version and item.get('policy_version') == SOURCE_POLICY_VERSION
         (valid if adopted else pending).append(item)
     scope = {'adopted': valid, 'review_only': pending}
-    result = agent.extract(script_text=text, explanations=json.dumps(scope, ensure_ascii=False))
+    if received is None:
+        result = ConsistencyCheckerAgent(llm).extract(script_text=text, explanations=json.dumps(scope, ensure_ascii=False))
+    else:
+        result = ConsistencyCheckerAgent.parse_received(received)
     required = {index for index, line in enumerate(text.split("\n"), 1) if line.strip()}
     checked = result.checked_lines
     if (checked is None or len(set(checked)) != len(checked) or not set(checked) <= required
@@ -126,11 +128,10 @@ def repair_scope(source: str, issues: list[dict]) -> RepairScope:
     return RepairScope(source, merged)
 
 
-def optimize_source(llm, run_args: dict[str, Any]) -> CheckedRepair:
+def optimize_source(llm, run_args: dict[str, Any], *, received: str | None = None) -> CheckedRepair:
     """执行 optimize 的冻结输入，只返回生成结果。"""
-    agent = ScriptOptimizerAgent(llm)
     try:
-        result = agent.extract(
+        result = ScriptOptimizationResult.model_validate_json(received) if received is not None else ScriptOptimizerAgent(llm).extract(
             script_text=str(run_args.get("script_text") or ""),
             consistency_json=json.dumps(dict(run_args.get("consistency") or {}), ensure_ascii=False),
             explanations=json.dumps(run_args.get("source_explanations") or [], ensure_ascii=False),

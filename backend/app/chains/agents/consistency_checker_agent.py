@@ -68,13 +68,19 @@ class ConsistencyCheckerAgent(AgentBase[ScriptConsistencyCheckResult]):
                 or response.tool_calls or response.invalid_tool_calls
                 or not isinstance(response.content, str) or not response.content.strip()):
             raise ProviderDataError(incomplete)
+        return self.parse_received(response.content)
+
+    @staticmethod
+    def parse_received(content: str) -> ScriptConsistencyCheckResult:
+        """正常送达和重启恢复使用同一套完整答复检查。"""
+        incomplete = "一致性检查返回不完整，请重新检查"
         try:
-            data = json.loads(response.content)
+            data = json.loads(content)
         except ValueError as exc:
             raise ProviderDataError(incomplete) from exc
         if isinstance(data, dict) and not {"issues", "has_issues", "checked_lines"} <= data.keys():
             raise ProviderDataError(incomplete)
         try:
-            return self.output_model.model_validate(data, strict=True)
+            return ScriptConsistencyCheckResult.model_validate(data, strict=True)
         except ValueError as exc:
             raise ProviderDataError("一致性检查结果无效，请重新检查") from exc

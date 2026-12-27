@@ -135,6 +135,7 @@ class EffectiveModelCapabilities(BaseModel):
     direct_result: bool = False
     remote_task: bool = False
     remote_cancel: bool = False
+    context_window: int | None = None
     max_input_tokens: int | None = None
     max_output_tokens: int | None = None
     builtin_defaults: list[str] = Field(default_factory=list)

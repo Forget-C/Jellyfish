@@ -172,6 +172,13 @@ def require_task_initiator(db: AsyncSession, task: Task) -> None:
         raise HTTPException(409, detail="task_request_conflict")
 
 
+def recoverable_editor(task):
+    """精简保留原有未知回执处理，其余单答复只恢复已经结算的完整响应。"""
+    return task.kind == "script_simplify" or (
+        task.kind in EDITOR_OPERATIONS and bool((task.execution_progress or {}).get("received"))
+    )
+
+
 class TaskService:
     """统一管理创建、领取、远端观察、取消、结果与终态。"""
 
@@ -646,7 +653,7 @@ class TaskService:
         if active and state.get('active_since_ms'):
             state = analysis_activity(state, root)
         self._save_model_state(task, root, state)
-        if active and keep_text and reason == "stop":
+        if active and (keep_text or task.kind in EDITOR_OPERATIONS) and reason == "stop":
             text = response.choices[0].text
             task.execution_progress["received"] = dict(
                 call_id=ref.call_id, text=text, digest=receipt_digest(task, ref.call_id, text),
@@ -1144,6 +1151,8 @@ class TaskService:
             state = analysis_activity(state, root)
             state.pop('active_since_ms')
             self._save_model_state(row, root, state)
+        if row.kind in EDITOR_OPERATIONS and "received" in (row.execution_progress or {}):
+            row.execution_progress = {key: value for key, value in row.execution_progress.items() if key != "received"}
         save_usage(row)
         if editor_usage := active_editor_usage.get():
             if receipt := editor_usage.receipt(row.id, row.kind, row.execution_progress):
@@ -1425,7 +1434,7 @@ class TaskService:
             or_(Task.execution_mode == TaskExecutionMode.direct, Task.provider_task_id.is_(None)),
         )))
         for row in rows:
-            if row.kind == "script_simplify":
+            if recoverable_editor(row):
                 await self.requeue_simplification(row.id, worker_id=row.worker_instance_id)
                 continue
             if await self.requeue_storyboard(row.id, worker_id=row.worker_instance_id, stopped=False):
@@ -1437,9 +1446,9 @@ class TaskService:
         return len(rows)
 
     async def requeue_simplification(self, task_id: str, *, worker_id: str | None) -> None:
-        """停机和接管使用相同的恢复检查，禁止从头再次发送精简请求。"""
+        """停机和接管使用相同的恢复检查，禁止从头再次发送编辑请求。"""
         current = await self._lock(task_id)
-        if not current or current.kind != "script_simplify" or current.status != TaskStatus.running:
+        if not current or not recoverable_editor(current) or current.status != TaskStatus.running:
             return
         if current.worker_instance_id != worker_id:
             return

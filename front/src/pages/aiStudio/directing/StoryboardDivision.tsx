@@ -489,7 +489,7 @@ export function DivisionEditor({ actions, initial, initialFocus, projectId, chap
   }
   const wide = Grid.useBreakpoint().md
   const scopeNotice = !running && (automatic || (!candidate && !revised)) && !readOnly && <Alert type="info" role="note"
-        message={!missingAnalysis.length ? uiText("智能划分将复用已有理解，无需补分析。")
+        message={!missingAnalysis.length || (failed && analysis?.retry_reuses_analysis) ? uiText("智能划分将复用已有理解，无需补分析。")
           : missingAnalysis.length === 1 && missingAnalysis[0].start === 0 && missingAnalysis[0].end === chars.length
             ? uiText("智能划分将先补分析全文，共用本次操作额度。")
             : <>{uiText("智能划分将先补分析 {{count}} 处缺口，共用本次操作额度。", { count: missingAnalysis.length })}

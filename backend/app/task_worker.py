@@ -32,7 +32,7 @@ from app.services.chat.lab_access import reply_reservation
 from app.services.chat.laboratory import recover_turn
 from app.core.db import async_session_maker, close_db
 from app.core.dev_runtime import process_identity
-from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS
+from app.core.contracts.generation import TRACKED_IMAGE_TARGETS
 from app.core.contracts.provider_media import REMOTE_TASK_ACCESS_STATUSES, RemoteTaskReference
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_execution import ModelExecutionBasis
@@ -51,7 +51,7 @@ from app.models.llm import Model, ModelCategoryKey, Provider
 from app.models.generation_canvas import CanvasRunNode
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
-from app.services.directing.errors import DirectingOutputError
+from app.services.directing.errors import DirectingOutputError, InterruptedDirection
 from app.services.chapters.editor_usage import EDITOR_OPERATIONS, EditorUsage, active_editor_usage
 from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, SourceQuestion, active_budget
 from app.services.directing.review_revision import ReviewRevisionService
@@ -101,7 +101,7 @@ from app.services.studio.experiment_messages import ExperimentMessageDraft, appe
 from app.core.contracts.text_generation import TEXT_CHAT_PUBLIC_FIELD, TextChatOutput
 from app.services.task_text import public_text_batches
 from app.services.task_service import (
-    RECOVERING_SIMPLIFICATION, REMOTE_CANCEL_SENT,
+    RECOVERING_SIMPLIFICATION, REMOTE_CANCEL_SENT, recoverable_editor,
     CANVAS_MEDIA_PROCESSING, MEDIA_KINDS, SUBMISSION_UNKNOWN, TASK_KINDS, WAITING_TASK_STAGES, TaskService, utcnow,
 )
 
@@ -136,10 +136,6 @@ class WorkerLimits:
     request_seconds: int = 120
     execution_seconds: int = 1800
     tracking_seconds: int = 86400
-
-
-# 定妆照沿用人物图片的外发确认规则，任务和归档目标仍分别处理。
-_TRACKED_IMAGE_TARGETS = APPEARANCE_IMAGE_TARGETS | {"character_look_image_slot"}
 
 
 def _tracks_kling_external_id(task: Task) -> bool:
@@ -389,7 +385,7 @@ class TaskWorker:
                     async with self.sessions() as db:
                         source_admission(task, db.access.principal)
                 if task.kind not in MEDIA_KINDS:
-                    if task.kind == "script_simplify" and task.stage == RECOVERING_SIMPLIFICATION:
+                    if task.kind in EDITOR_OPERATIONS and task.stage == RECOVERING_SIMPLIFICATION:
                         await self._recover_simplification(task)
                     elif task.kind == CANVAS_MEDIA_PROCESSING:
                         from app.services.generation_canvas.media_processing import execute_processing
@@ -502,7 +498,7 @@ class TaskWorker:
                 if current is not None and not detached_storyboard and not (
                         current.execution_mode == "remote" and current.provider_task_id):
                     service = TaskService(db)
-                    if current.kind == "script_simplify":
+                    if recoverable_editor(current):
                         await service.requeue_simplification(task_id, worker_id=self.worker_id)
                     elif (not await service.requeue_storyboard(task_id, worker_id=self.worker_id)
                           and not await service.mark_provider_submission_unknown(task_id)):
@@ -530,6 +526,16 @@ class TaskWorker:
                 await self._stop_chapter_budget(task_id, active_budget.get().time_error)
             elif not await self._preserve_unknown_submission(task_id):
                 await self._fail(task_id, "execution_timeout", "任务执行超时")
+        except InterruptedDirection as error:
+            try:
+                access = await verify_execution(self, task, recording_result=True)
+            except DispatchDenied as denied:
+                await self._fail(task_id, denied.code, str(denied))
+            else:
+                async with access.session() as db, db.begin():
+                    current = await db.get(Task, task_id, with_for_update=True)
+                    if current and current.worker_instance_id == self.worker_id and current.status == TaskStatus.running:
+                        await TaskService(db).finish(task_id, error_code=error.code, error=str(error), result=error.result)
         except ContinuityNotReady as error:
             await self._fail(task_id, "continuity_changed", str(error))
         except DirectingOutputError as error:
@@ -592,7 +598,7 @@ class TaskWorker:
 
     async def _invoke_media(self, task, provider, inp, tracks_external_id):
         """仅在创建调用处区分明确拒绝和回执不明，后续下载、保存错误仍按对应阶段处理。"""
-        appearance = task.target_type in _TRACKED_IMAGE_TARGETS
+        appearance = task.target_type in TRACKED_IMAGE_TARGETS
         # 同步图片没有远端号。外发前持久化边界，断线或进程退出后不能推断为未提交。
         if appearance and task.execution_mode == TaskExecutionMode.direct:
             async with self.sessions.begin() as db:
@@ -643,7 +649,7 @@ class TaskWorker:
             task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
             if task and (task.execution_state or {}).get('request_state') == 'pending':
                 return await TaskService(db).requeue_storyboard(task_id, worker_id=self.worker_id)
-            if task is None or (task.execution_mode != "remote" and task.target_type not in _TRACKED_IMAGE_TARGETS):
+            if task is None or (task.execution_mode != "remote" and task.target_type not in TRACKED_IMAGE_TARGETS):
                 return False
             return bool(task.provider_task_id) or await TaskService(db).mark_provider_submission_unknown(task_id)
 

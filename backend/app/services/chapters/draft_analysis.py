@@ -14,7 +14,7 @@ from app.models.studio import Chapter
 from app.models.task import Task
 from app.services.chapters.storyboard_context import DraftShootingNote
 from app.services.chapters.storyboard_note_extraction import extracted_notes
-from app.services.chapters.storyboards import DivisionEdit, DraftScene, SourceNote, load_draft, save_division
+from app.services.chapters.storyboards import DivisionEdit, DraftScene, SourceNote, load_draft, read_draft, save_division
 from app.services.directing.division_coverage import STRUCTURE_LINE
 from app.services.one_shot_agents import CHAPTER_DIVISION
 from app.services.one_shot_tasks import submit_one_shot_task
@@ -30,6 +30,7 @@ class DivisionAnalysis(Contract):
     source_notes: list[SourceNote]
     shooting_notes: list[DraftShootingNote]
     uncertain_scene_ids: list[str]
+    retry_reuses_analysis: bool = False
     _clues: dict[str, list[DivisionClue]] = PrivateAttr(default_factory=dict)
     _summaries: dict[str, str] = PrivateAttr(default_factory=dict)
 
@@ -74,14 +75,16 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
     previous = await db.scalar(select(Task).where(
         Task.project_id == project_id, Task.kind == CHAPTER_DIVISION.key, Task.target_type == 'storyboard_division',
         Task.target_id == f'{draft.id}:{edit.revision}', Task.status == 'failed').with_for_update())
-    pending = previous and (previous.storyboard_interaction or {}).get('request_state') == 'pending'
+    # 迟到响应只结算用量，不能撤销已向用户告知的重复计费风险。
+    pending = previous and (previous.error_code == 'chapter_request_unknown'
+                            or (previous.storyboard_interaction or {}).get('request_state') == 'pending')
     if accept_duplicate_charge_for != (previous.id if pending else None):
         raise HTTPException(409, '请核对原划分任务并确认重复计费风险')
     request = edit.model_dump(mode="json")
     if pending:
         request['accept_duplicate_charge_for'] = previous.id
-    if previous and (previous.storyboard_interaction or {}).get('analysis', {}).get('completed') == inputs.understanding:
-        # 补分析已入方案，重试仍沿用同一操作的冻结输入与已用额度。
+    if previous and ((previous.execution_state or {}).get('analysis') or {}).get('completed') == inputs.understanding:
+        # 已采用过补分析的旧方案重试仍沿用同一操作的冻结输入与已用额度。
         inputs.understanding = previous.input_snapshot['agent_input']['understanding']
     if previous and previous.input_snapshot['agent_input'] != inputs.model_dump(mode='json'):
         previous = None
@@ -177,6 +180,17 @@ def _check_boundaries(raw, result, notes, current):
     return merged
 
 
+def _retry_reuses_analysis(task, draft):
+    """失败不写回草稿，只向同依据重试提示可复用，不公开中间内容。"""
+    if task.status != 'failed' or not ((task.execution_state or {}).get('analysis') or {}).get('completed'):
+        return False
+    current = read_draft(draft)
+    inputs = task.input_snapshot['agent_input']
+    return (inputs['script_text'] == current.raw_text and inputs['source_version'] == current.source_version
+            and inputs['understanding'] == (current.adopted_understanding or {})
+            and inputs['source_explanations'] == [item.model_dump(mode='json') for item in current.current_explanations])
+
+
 async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUID) -> DivisionAnalysis | None:
     """按 Worker 核验摘录时相同的顺序定位，重复文本从上一场之后查找。"""
     draft = await load_draft(db, project_id, chapter_id, draft_id)
@@ -260,6 +274,7 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
                     review.append(scene.id)
             explanations = [note for note in explanations if not removed.intersection(note.scene_ids or [])]
     analysis = DivisionAnalysis(task_id=task.id, status=task.status, candidates=candidates, review_scene_ids=review,
+                                retry_reuses_analysis=_retry_reuses_analysis(task, draft),
                                 source_notes=notes, uncertain_scene_ids=uncertain, shooting_notes=explanations)
     if candidates:
         analysis._clues = {item.id: clues[item.id] for item in candidates}

@@ -59,11 +59,19 @@ try {
     request_id: crypto.randomUUID(), model_id: 'story-image-model', view_angle: 'LEFT',
   } })
   assert.equal(missingActor.status(), 422, await missingActor.text())
-  const preview = await send(studio + '/generation-prompts/assets/draft/render', {
+  const previewRequest = {
     asset_type: 'character', look_id: work.id, actual_actor_id: null, model_id: 'story-image-model', view_angle: 'LEFT',
-    resource: { id: role.id, name: role.name, project_id: id, description: role.description },
+    resource: { id: role.id, name: role.name, project_id: id, description: role.description,
+      references: [{ file_id: green.file_id, role: 'identity' }] },
+  }
+  const render = studio + '/generation-prompts/assets/draft/render'
+  const omitted = await send(render, previewRequest)
+  assert.deepEqual(omitted.recommended_media.references, [])
+  const preview = await send(render, {
+    ...previewRequest,
     references: [{ file_id: chosen.file_id, role: 'design' }],
   })
+  assert.deepEqual(preview.recommended_media.references.map(item => item.file_id), [chosen.file_id])
   const submit = { model_id: 'story-image-model', view_angle: 'LEFT', expected_render_id: preview.render_id,
     references: [{ file_id: chosen.file_id, role: 'design' }] }
   for (const change of [

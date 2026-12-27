@@ -192,6 +192,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         if not body.revision or body.requirements is None:
             raise HTTPException(422, "核对项目要求需提交已有方案的修订与完整要求")
         await _check_project(db, chapter, body.expected_project_requirements)
+    reveal_target = None
     direction = body.direction.model_dump() if body.direction else None
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
     if body.object_review and not plan:
@@ -243,7 +244,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             from app.services.chapters.plan_direction import check_choice
             if not same_order or not same_requirements:
                 raise HTTPException(409, "请先保存方案变化")
-            await check_choice(db, chapter, plan, body.direction_task_id, direction, body.exclude_story_change)
+            reveal_target = await check_choice(db, chapter, plan, body.direction_task_id, direction, body.exclude_story_change)
         plan.name = body.name
         plan.revision += 1
     else:
@@ -324,7 +325,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             if set(direction.get("reasons", {})) - (set(shared) & direction["decisions"].keys()):
                 raise HTTPException(422, "仅共同设计的局部例外可以填写原因")
     if direction is not None:
-        plan.design_data = adopted_basis(plan, previous, direction, body.requirements)
+        plan.design_data = adopted_basis(plan, previous, direction, body.requirements, reveal_target=reveal_target)
     if not body.revision:
         db.add(plan)
     if body.requirements is not None:
@@ -335,10 +336,18 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     return plan
 
 
+def preview_production_objects(chapter, basis_version):
+    """仅预览与当前正式稿一致的制作对象。"""
+    current = ChapterRead.model_validate(chapter)
+    if current.basis_version != basis_version:
+        raise HTTPException(409, "正式章节已更新，请先核对差异")
+    return enumerate_objects(current.structured_script) if current.structured_script else []
+
+
 def detail(plan: ShootingPlan) -> PlanRead:
     """按方案持有的剧本恢复直接列入和手动添加的制作对象。"""
     result = PlanRead.model_validate(plan)
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
-    result.design_reviews = design_reviews(plan)
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
+    result.design_reviews = design_reviews(plan, result.production_objects)
     return result

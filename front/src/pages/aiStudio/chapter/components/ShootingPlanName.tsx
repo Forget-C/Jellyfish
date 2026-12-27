@@ -10,6 +10,14 @@ import { ApiError, StudioChaptersService, type ObjectReview, type DirectionReque
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
+// 保存回执与提交稿按字段比较，服务端可按契约次序返回对象属性。列表顺序仍有意义。
+function decisionText(value: unknown) {
+  return JSON.stringify(value, (_, part) =>
+    part && typeof part === 'object' && !Array.isArray(part)
+      ? Object.fromEntries(Object.keys(part).sort().map(key => [key, part[key]]))
+      : part)
+}
+
 /** 新建时分配一次编号。未知回执先查同一目标，避免在断网后另建。 */
 export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: PlanRead['structured_script']['scenes'] = [], project?: ProjectRead) {
   const t = useUiText()
@@ -137,11 +145,11 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
           Object.keys(art).length !== Object.keys(direction.art ?? {}).length ||
           Object.entries(direction.art ?? {}).some(([id, row]) => row.text !== art[id]?.text || row.place_id !== art[id]?.place_id) ||
           direction.statement !== data.direction?.statement ||
-          JSON.stringify(direction.cues ?? {}) !== JSON.stringify(data.direction?.cues ?? {}) ||
-          JSON.stringify(direction.continuity ?? []) !== JSON.stringify(data.direction?.continuity ?? []) ||
-          JSON.stringify(direction.blocking ?? {}) !== JSON.stringify(data.direction?.blocking ?? {}) ||
-          JSON.stringify(direction.spaces ?? []) !== JSON.stringify(data.direction?.spaces ?? []) ||
-          JSON.stringify(direction.shared ?? []) !== JSON.stringify(data.direction?.shared ?? []) ||
+          decisionText(direction.cues ?? {}) !== decisionText(data.direction?.cues ?? {}) ||
+          decisionText(direction.continuity ?? []) !== decisionText(data.direction?.continuity ?? []) ||
+          decisionText(direction.blocking ?? {}) !== decisionText(data.direction?.blocking ?? {}) ||
+          decisionText(direction.spaces ?? []) !== decisionText(data.direction?.spaces ?? []) ||
+          decisionText(direction.shared ?? []) !== decisionText(data.direction?.shared ?? []) ||
           Object.keys(reasons).length !== Object.keys(direction.reasons ?? {}).length ||
           Object.entries(direction.reasons ?? {}).some(([key, text]) => reasons[key] !== text) ||
           Object.keys(actual).length !== Object.keys(expected).length ||

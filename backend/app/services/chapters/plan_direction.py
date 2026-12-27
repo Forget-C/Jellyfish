@@ -12,7 +12,8 @@ from app.models.task import Task
 from app.schemas.studio.shooting_plans import ObjectQuestion
 
 from app.services.chapters.direction_agent import DirectionScope
-from app.services.chapters.shooting_plans import blocking_positions, detail, performance_targets, project_place, read
+from app.services.chapters.shooting_plans import blocking_positions, performance_targets, project_place, read
+from app.services.chapters.plan_impact import production_for_plan, visual_materials
 from app.services.chapters.plan_editor import require_editor
 from app.services.one_shot_agents import PLAN_DIRECTION
 from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request
@@ -213,23 +214,10 @@ async def requested_scope(db, project_id, plan, target, redo, art_place, suggest
     if profession not in ('art', 'camera'):
         return scope
     place = await project_place(db, project_id, art_place) if art_place else None
-    objects = []
-    for obj in detail(plan).production_objects:
-        uses = [row.model_dump(mode="json", exclude_defaults=True) for row in obj.uses if row.scene_id == target]
-        if uses:
-            objects.append(dict(id=obj.id, name=obj.name, source=obj.source, uses=uses))
-    # 仅在单独核对揭示时授权读取用途文字，始终排除参考文件。
-    fields = {'scene_id', 'object_id', 'purposes', 'total', 'members', 'relations', 'look_id', 'variation', 'choice'}
-    if reveal_check:
-        fields.add('reference_note')
-    designs = [{key: value for key, value in row.items() if key in fields}
-               for row in plan.object_designs or [] if row['scene_id'] == target]
-    look_ids = {row.get('look_id') for row in designs}
-    look_ids.update(use.get('look_id') for obj in objects for use in obj['uses'])
-    looks = [row for row in plan.shared_looks or [] if row['id'] in look_ids]
+    materials = visual_materials(plan, target, production_for_plan(plan), reveal_check)
     if profession == 'camera':
         direction = plan.direction or {}
-        scope.camera = dict(objects=objects, designs=designs, looks=looks,
+        scope.camera = dict(**materials,
                             environment=direction.get('art', {}).get(target, {}).get('text'),
                             previous=direction.get('camera', {}).get(target))
         if reveal_check:
@@ -249,7 +237,7 @@ async def requested_scope(db, project_id, plan, target, redo, art_place, suggest
                               if key in ('creative_direction', 'directing_requirements', 'cinematography_requirements',
                                          'style_reference', 'visual_style', 'video_ratio') and value}
         return scope
-    scope.art = dict(place=place, objects=objects, designs=designs, looks=looks)
+    scope.art = dict(place=place, **materials)
     scope.requirements = {key: value for key, value in scope.requirements.items()
                           if key in ('creative_direction', 'directing_requirements', 'art_requirements',
                                      'style_reference', 'visual_style') and value}
@@ -296,10 +284,12 @@ def _work(scope):
     return set()
 
 
-async def _require_independent(db, plan_id, scope):
+async def _require_independent(db, chapter, plan_id, scope):
     """章锁下检查每个在途任务，避免协作与单项重复受理。"""
     requested = _work(scope)
     active = await db.scalars(select(Task).where(
+        Task.project_id == chapter.project_id,
+        Task.input_snapshot['task_public_metadata']['chapter_id'].as_string() == chapter.id,
         Task.target_type == 'shooting_direction', Task.target_id == plan_id, Task.kind == PLAN_DIRECTION.key,
         Task.target_removed.is_(False), Task.status.in_((TaskStatus.queued, TaskStatus.running))))
     for row in active:
@@ -308,11 +298,18 @@ async def _require_independent(db, plan_id, scope):
             raise HTTPException(409, 'task_target_busy')
 
 
+def _reviewable(task):
+    return task.status == 'succeeded' or (
+        task.status == 'failed' and task.error_code in ('chapter_request_unknown', 'submission_failed')
+        and bool((task.result or {}).get('parts')))
+
+
 async def owned_direction_task(db, chapter, plan, task_id):
     from app.services.task_service import require_task_access, require_task_initiator
     task = await db.get(Task, task_id)
-    if (not task or task.kind != PLAN_DIRECTION.key or task.target_id != plan.id
-            or task.project_id != chapter.project_id or task.status != 'succeeded'):
+    if (not task or task.kind != PLAN_DIRECTION.key or not _reviewable(task)
+            or (task.project_id, task.target_id) != (chapter.project_id, plan.id)
+            or task.input_snapshot['task_public_metadata']['chapter_id'] != chapter.id):
         raise HTTPException(409, '没有可采用的导演候选')
     require_task_initiator(db, task)
     await require_task_access(db, chapter.project_id, task_id=task.id)
@@ -370,7 +367,7 @@ async def submit_direction(db, chapter, plan_id, body):
                                       body.suggestion, reveal_check=body.reveal_check, profession=profession)
     if body.coordinate_from:
         await _coordinate(db, chapter, plan, scope, body.coordinate_from)
-    await _require_independent(db, plan.id, scope)
+    await _require_independent(db, chapter, plan.id, scope)
     metadata = dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision, basis_version=plan.basis_version)
     if scope.parts:
         # 发起人可经只读任务回执核对丢失的受理响应，不必再次提交。
@@ -447,8 +444,9 @@ async def review_direction(db, task_id, metadata):
         raise HTTPException(404, '找不到协作任务')
     scope = DirectionScope.model_validate(task.input_snapshot['agent_input'])
     parts = scope.parts or {scope.profession(): scope}
+    metadata['split'] = scope.split
     metadata['design_targets'] = {key: part.target for key, part in parts.items()}
-    if task.status != 'succeeded':
+    if not _reviewable(task):
         return
     matched = await matching_inputs(db, chapter.project_id, plan, scope, task.result or {})
     metadata.update(review_revision=plan.revision, applicable_parts=matched)
@@ -467,6 +465,7 @@ async def check_choice(db, chapter, plan, task_id, direction, exclude_story_chan
         if meta['chapter_id'] != chapter.id or not matched or result.get('status') != 'candidate':
             raise HTTPException(409, '协作依据已变化，请重新核对')
         expected = dict(statement='', decisions={}) | (plan.direction or {})
+        selected = set()
         for key, part in scope.parts.items():
             row = result['parts'][key]
             if key not in matched or row['status'] != 'candidate':
@@ -477,8 +476,13 @@ async def check_choice(db, chapter, plan, task_id, direction, exclude_story_chan
                 value = dict(video_ratio=part.requirements.get('video_ratio', '').strip(), text=row['text'].strip())
             else:
                 value = dict(place_id=(part.art['place'] or {}).get('id', ''), text=row['text'].strip())
-            expected[key] = {**expected.get(key, {}), part.target: value}
-        if expected != direction or expected == plan.direction:
+            if direction.get(key, {}).get(part.target) == value:
+                selected.add(key)
+                expected[key] = {**expected.get(key, {}), part.target: value}
+        if (scope.split and 'camera' in selected and 'art' not in selected
+                and result['parts'].get('art', {}).get('status') == 'candidate'):
+            raise HTTPException(409, '摄影依赖同批美术，请共同采用')
+        if not selected or expected != direction or expected == plan.direction:
             raise HTTPException(409, '仅可采用获准的独立结果')
         return
     art_place = (scope.art['place'] or {}).get('id', '') if scope.art else None
@@ -512,7 +516,7 @@ async def check_choice(db, chapter, plan, task_id, direction, exclude_story_chan
         camera = {**current.get('camera', {}), target: row}
         if direction != dict(current, statement=statement, decisions=decisions, camera=camera):
             raise HTTPException(409, '仅可采用所选场次的摄影候选')
-        return
+        return target if 'reveal' in scope.camera else None
     if scope.art:
         art = {**current.get('art', {}), target: dict(place_id=art_place, text=result['text'].strip())}
         if direction != dict(current, statement=statement, decisions=decisions, art=art):

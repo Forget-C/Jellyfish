@@ -46,6 +46,8 @@ APPEARANCE_IMAGE_TARGETS = frozenset({
     GenerationTargetKind.appearance_candidate, GenerationTargetKind.library_appearance_candidate,
     GenerationTargetKind.actor_portrait,
 })
+# 生成请求未知时需跟踪原调用，归档也按同一组目标查回。
+TRACKED_IMAGE_TARGETS = APPEARANCE_IMAGE_TARGETS | {"character_look_image_slot"}
 
 
 class GenerationOperation(str, Enum):

@@ -16,4 +16,5 @@ export type DivisionAnalysis = {
     source_notes: Array<SourceNote>;
     shooting_notes: Array<DraftShootingNote>;
     uncertain_scene_ids: Array<string>;
+    retry_reuses_analysis?: boolean;
 };
