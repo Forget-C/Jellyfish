@@ -145,6 +145,21 @@ async def _missing_clues(db, project_id, draft, inputs):
     return (_clue_scope(draft, targets), basis, retained) if targets else (inputs, basis, [])
 
 
+async def clue_basis_current(db, task):
+    """发送前重核草稿实际选中的正文及解释，不因无关的对象编辑废弃线索。"""
+    from app.services.chapters.storyboards import read_draft
+    from app.services.studio.project_access import require_chapter
+
+    row = await db.get(StoryboardDraft, task.target_id)
+    if not row or row.stage != 'configure':
+        return False
+    chapter = await require_chapter(db, row.chapter_id, 'execute')
+    if chapter.project_id != task.project_id:
+        return False
+    inputs = clue_input(read_draft(row))
+    return inputs is not None and sha256(inputs.model_dump_json().encode()).hexdigest() == task.input_snapshot.get('clue_key')
+
+
 async def current_clue_task(db, project_id, draft, key, lock=False):
     """同一份输入仅投影最新重试，不把历史失败带到新版划分。"""
     retry = aliased(Task)

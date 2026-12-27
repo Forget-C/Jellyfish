@@ -238,6 +238,13 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                 return on_dispatch_loop(receive)
             if budget:
                 budget.check()
+                if task.target_type == 'storyboard_clues':
+                    from app.services.chapters.storyboard_objects import clue_basis_current
+                    try:
+                        if not await clue_basis_current(db, task):
+                            raise DispatchDenied('task_basis_changed', '全章线索依据已变化，请核对后重新提交')
+                    except HTTPException as exc:
+                        raise DispatchDenied() from exc
                 try:
                     limit = output_limit(body)
                 except ProviderDataError as error:
