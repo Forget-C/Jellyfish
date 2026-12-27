@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 from collections import defaultdict
 
 from sqlalchemy import select, text
@@ -11,6 +12,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.scripts.character_originals import original_records, verify
 from app.config import settings
 from app.models import Character, CharacterImage, CharacterLook, FileItem, Project
 
@@ -33,6 +35,7 @@ async def inventory(connection, tenant_id, project_id):
     if not project or tuple(project) != (tenant_id, project_id):
         raise ValueError
 
+    positions = []
     fixed = defaultdict(list)
     dependencies = defaultdict(list)
     for statement in (
@@ -43,6 +46,8 @@ async def inventory(connection, tenant_id, project_id):
         for character_id, references, *look in await connection.execute(statement):
             for position, ref in enumerate(references or [], 1):
                 location = {"character_id": character_id, "look_id": look[0] if look else None, "position": position}
+                positions.append({**location, "file_id": ref.get("file_id"), "source_kind": ref.get("source_kind"),
+                                  "source_id": ref.get("source_id"), "source_image_id": ref.get("source_image_id")})
                 if ref.get("source_kind") == "character":
                     dependencies[ref.get("source_image_id")].append(location)
                 elif ref.get("file_id"):
@@ -67,15 +72,18 @@ async def inventory(connection, tenant_id, project_id):
             decision, reason = "candidate", "仅拟解除旧档案成员，保留原件和固定参考，其他使用与原件仍需核实"
         members.append({**row, "fixed_references": fixed[row.file_id], "member_references": dependent,
                         "decision": decision, "reason": reason})
-    return {"tenant_id": tenant_id, "project_id": project_id, "members": members}
+    report = {"tenant_id": tenant_id, "project_id": project_id, "members": members}
+    await original_records(connection, report, positions)
+    return report
 
 
 async def main():
     """只接受指定项目的只读清单请求，错误不回显连接或业务载荷。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["inventory"])
+    parser.add_argument("action", choices=["inventory", "verify"])
     parser.add_argument("--tenant-id", required=True)
     parser.add_argument("--project-id", required=True)
+    parser.add_argument("--api-port", type=int)
     args = parser.parse_args()
     try:
         engine = create_async_engine(inventory_url(), isolation_level="REPEATABLE READ")
@@ -85,7 +93,9 @@ async def main():
                 result = await inventory(connection, args.tenant_id, args.project_id)
         finally:
             await engine.dispose()
-    except (ValueError, SQLAlchemyError, TypeError, AttributeError):
+        if args.action == "verify":
+            verify(result, json.load(sys.stdin), args.api_port)
+    except (ValueError, SQLAlchemyError, TypeError, AttributeError, KeyError):
         parser.error("请核实专用合成库、租户、项目及参考数据")
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
