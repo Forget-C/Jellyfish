@@ -40,7 +40,11 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   await button('生成控制').click({ timeout: 4000 })
   const drawer = page.getByRole('complementary', { name: '生成控制' })
-  await drawer.getByText('开门', { exact: true }).click()
+  const expandShot = async () => {
+    const group = drawer.getByRole('button', { name: '开门' })
+    if (await group.getAttribute('aria-expanded') === 'false') await group.click()
+  }
+  await expandShot()
   await drawer.getByText('关键图 2', { exact: true }).waitFor()
   await drawer.getByText('尚未建卡').waitFor()
   await drawer.getByText('日光', { exact: true }).waitFor()
@@ -86,7 +90,7 @@ try {
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
   await page.locator('article[data-card-id="door"]').waitFor()
   await button('生成控制').click()
-  await drawer.getByText('开门', { exact: true }).click()
+  await expandShot()
   await drawer.getByRole('article').getByText('等待素材', { exact: true }).waitFor({ timeout: 4000 })
   await page.locator('article[data-card-id="sun"]').waitFor({ state: 'hidden' })
   const check = name => drawer.getByRole('checkbox', { name, exact: true })
@@ -141,7 +145,7 @@ try {
   await drawer.locator('img').waitFor()
   assert.equal(await drawer.getByRole('article').getByText('等待素材').count(), 0)
   assert.deepEqual(writes, [])
-  await drawer.getByText('开门', { exact: true }).click()
+  await expandShot()
   await check('选择开门').check()
   await drawer.getByText('已选 1 张，筛选外 0 张').waitFor()
   assert.ok(await check('选择日光').isChecked())
@@ -171,7 +175,7 @@ try {
   assert.equal((await send(controls)).media_calls.length, 1)
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
   await button('生成控制').click()
-  await drawer.getByText('开门', { exact: true }).click()
+  await expandShot()
   await drawer.getByText('已产出，勾选将重做，可能再次计费').waitFor()
   await check('选择未生成项').check()
   assert.equal(await check('选择日光').isChecked(), false)
@@ -190,7 +194,7 @@ try {
   await send(path, { request_id: crypto.randomUUID(), expected_revision: batch.revision, document: batch.document }, 'PUT')
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
   await button('生成控制').click()
-  await drawer.getByText('开门', { exact: true }).click()
+  await expandShot()
   for (const name of ['日光', '前段', '后段']) await check('选择' + name).check()
   const targets = []
   page.on('request', request => {
