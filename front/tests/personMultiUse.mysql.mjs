@@ -116,6 +116,29 @@ try {
       const params = new URL(tab.url()).searchParams
       assert.equal(params.get('file'), file_id)
       assert.equal(params.get(key), value)
+      if (value === member.id) {
+        await tab.getByText(/衍生自.*林渡.*工装/).waitFor()
+        await tab.getByRole('button', { name: '查看来源' }).click()
+        const original = tab.getByRole('img', { name: '来源图片 ' + image.id })
+        await original.evaluate(node => node.decode())
+        assert.ok((await original.getAttribute('src')).includes(file_id))
+        const [source] = await Promise.all([
+          tab.waitForEvent('popup'), tab.getByRole('link', { name: '定位原套' }).click(),
+        ])
+        try {
+          await source.getByText('文件定位', { exact: true }).waitFor()
+          const address = new URL(source.url())
+          assert.ok(address.pathname.includes(role.id))
+          assert.equal(address.searchParams.get('look'), work.id)
+          assert.equal(address.searchParams.get('member'), image.id)
+          assert.equal(address.searchParams.get('file'), file_id)
+        } finally {
+          await source.close()
+        }
+        await tab.bringToFront()
+        await original.waitFor()
+        await tab.getByText('文件定位', { exact: true }).waitFor()
+      }
       if (key === 'reference') await tab.getByText(/身份参考 · 图片/).waitFor()
     } finally {
       await tab.close()
