@@ -38,7 +38,11 @@ try {
     const path = actors + '/' + source_id
     const active = kind === 'active'
     const source = await send(path)
-    assert.equal(source.source_character_id, 'legacy-role')
+    // 合成旧档没有角色反向入库记录，不能仅凭同号重建的角色公开旧编号。
+    assert.equal(source.source_character_id, null)
+    assert.equal(source.source_id, null)
+    assert.equal(source.source_kind, 'character')
+    if (!active) assert.equal(source.description, '')
     assert.equal(source.details_editable, active)
     if (kind === 'pending') {
       assert.equal(source.hair, '旧黑发')

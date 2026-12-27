@@ -1759,6 +1759,13 @@ async def lifespan(_app):
                 from io import BytesIO
                 from PIL import Image
 
+                # 旧版、切换后和重启后的 Worker 共用测试进程持有的提供方和请求账本。
+                if port := os.getenv('PORTRAIT_LOCAL_PORT'):
+                    async with httpx.AsyncClient(trust_env=False) as local:
+                        response = await local.request(
+                            request.method, f'http://127.0.0.1:{int(port)}{request.url.path}', content=request.content,
+                        )
+                        return httpx.Response(response.status_code, content=response.content)
                 if cutover:
                     assert request.url.host == 'fixture.test'
                     if cutover == 'vidu' and request.url.path.endswith('/cancel'):

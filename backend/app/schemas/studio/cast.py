@@ -119,6 +119,13 @@ class ActorRead(SourceInfo, ActorFields, ActorBase):
 
     thumbnail: str = Field("", description="缩略图下载地址")
 
+    @model_validator(mode="after")
+    def _effective_description(self) -> Self:
+        """保留原始字段供首次核对，派生描述仅供已生效的演员资料复用。"""
+        if self.origin != "created" and not self.details_editable:
+            self.description = ""
+        return self
+
 
 class CharacterBase(BaseModel):
 

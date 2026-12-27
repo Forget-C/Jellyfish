@@ -127,10 +127,8 @@ def _resolve_edit_options(options: AssetPromptOptions, image_row: Any) -> AssetP
 
 
 def prompt_description(entity_type, asset):
-    """旧上传和角色转化演员的外貌须首次确认后才能参与生成。"""
-    if entity_type == "actor" and not asset.details_editable and (
-        asset.origin == "upload" or asset.source_character_id
-    ):
+    """图片来源演员的外貌须首次确认后才能参与生成。"""
+    if entity_type == "actor" and asset.origin != "created" and not asset.details_editable:
         return ""
     return asset.description
 

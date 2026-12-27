@@ -571,3 +571,38 @@ async def test_portrait_creation_preserves_first_default_and_checks_files(client
     rows = (await client.get(base + "/entities/actor/new/images")).json()["data"]["items"]
     assert [row["file_id"] for row in rows if row["is_primary"]] == [second]
     assert [row["file_id"] for row in rows if row["is_view_default"]] == [first]
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_actor_without_role_needs_full_review(client_db):
+    """历史图片演员失去角色来源后，仍由本人资料的首次保存决定是否生效。"""
+    from app.models.studio import Actor
+    client, sessions = client_db
+    async with sessions() as db:
+        db.add(Actor(id="legacy", name="历史演员", origin="project", hair="旧发色"))
+        await db.commit()
+    path = "/api/v1/studio/entities/actor/legacy"
+    upload = await client.post("/api/v1/studio/files/upload", files={"file": ("actor.png", PNG, "image/png")})
+    file_id = upload.json()["data"]["id"]
+    image = await client.post(path + "/images", json={"file_id": file_id, "view_angle": "FRONT", "is_primary": True})
+    preview = f"/api/v1/studio/generation-prompts/assets/actor/legacy/slots/{image.json()['data']['id']}/render"
+    rendered = await client.post(preview, json={})
+    assert rendered.status_code == 200, rendered.text
+    assert "旧发色" not in rendered.json()["data"]["execution_prompt"]
+    fields = {"details_editable": True, "age_appearance": "30岁", "expected_settings": {"age_appearance": None}}
+    assert (await client.patch(path, json=fields)).status_code == 409
+    locked = (await client.get(path)).json()["data"]
+    assert not locked["details_editable"] and locked["hair"] == "旧发色"
+    derived = await client.post(path + "/derive", json={
+        "id": "derived", "name": "衍生演员", "project_id": None, "hair": "旧发色",
+        "expected_actor_fields": {"hair": "旧发色"},
+    })
+    assert derived.status_code == 422, derived.text
+    assert locked["description"] == ""
+    fields["hair"] = None
+    fields["expected_settings"]["hair"] = "旧发色"
+    opened = await client.patch(path, json=fields)
+    assert opened.status_code == 200, opened.text
+    reopened = (await client.get(path)).json()["data"]
+    assert reopened["details_editable"] and reopened["hair"] is None
+    assert reopened["age_appearance"] == "30岁"

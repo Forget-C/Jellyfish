@@ -18,12 +18,12 @@ export function ActorDerivation({ source, pictures, onCreated, onClose, onDenied
   const { options } = useProjectStyleOptions()
   const [requestId] = useState(() => crypto.randomUUID())
   const [name, setName] = useState(source.name)
-  const [tags, setTags] = useState(source.tags ?? [])
   const active = source.origin === 'created' || source.details_editable
+  const [tags, setTags] = useState(active ? source.tags ?? [] : [])
   const [facts, setFacts] = useState(() => pickAssetFacts('actor', active ? source : {}))
   const [extra, setExtra] = useState(active ? source.supplementary_info ?? '' : '')
-  const [visual, setVisual] = useState(source.visual_style ?? '现实')
-  const [style, setStyle] = useState<string>(source.style ?? '真人都市')
+  const [visual, setVisual] = useState(active && source.visual_style || '现实')
+  const [style, setStyle] = useState<string>(active && source.style || '真人都市')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const review = useActorCopyReview(undefined, pictures)
@@ -42,7 +42,7 @@ export function ActorDerivation({ source, pictures, onCreated, onClose, onDenied
     // 只核对实际沿用的非空值，独立填写的资料不依赖来源后续修改。
     const values = { ...facts, supplementary_info: extra, tags, visual_style: visual, style }
     const expected = Object.fromEntries(Object.entries(values).filter(([key, value]) =>
-      value && (!Array.isArray(value) || value.length) && JSON.stringify(value) === JSON.stringify(basis[key as keyof Resource])))
+      active && value && (!Array.isArray(value) || value.length) && JSON.stringify(value) === JSON.stringify(basis[key as keyof Resource])))
     try {
       await StudioEntitiesService.deriveActor({ entityId: source.id, requestBody: {
         id: requestId, expected_actor_fields: expected, expected_profile_images: review.photos, project_id: source.project_id ?? null, name: name.trim(), ...facts,
