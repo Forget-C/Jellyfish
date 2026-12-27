@@ -311,8 +311,8 @@ class TaskService:
             # 只有显式追加才获得新额度。重试沿用累计用量，阶段回执仍按任务分列。
             state = previous.execution_state or {}
             usage = {k: v for k, v in state.get('budget_usage', {}).items() if k != 'stages'}
-            if target_type == 'storyboard_division':
-                # 明确确认重复计费后的新任务沿用已耗及请求次数。未决输出仍占原任务和操作，
+            if target_type == 'storyboard_division' or storyboard_entry(row):
+                # 关联任务沿用已耗及请求次数。未决输出仍占原任务和操作，
                 # 不能再占用新任务的输出窗口，也不能由新任务结算。
                 for field in ('pending_requests', 'pending_input', 'pending_output'):
                     usage.pop(field, None)
@@ -1458,7 +1458,7 @@ class TaskService:
         row.execution_state = {**row.execution_state, 'request_state': 'pending' if pending else 'received',
                                       'used_seconds': budget.used_seconds,
                                       'claim_start_used_seconds': budget.previously_used}
-        if budget.source_basis or budget.division_input:
+        if budget.source_basis or budget.division_input or row.input_snapshot.get("storyboard_limits"):
             # 进程被杀时接管者没有原 Worker 的计量上下文，保留发送事务的两层占用。
             if pending:
                 row.execution_state['dispatch_budget'] = budget.report()

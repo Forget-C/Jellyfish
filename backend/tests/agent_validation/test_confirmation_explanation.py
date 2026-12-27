@@ -1,6 +1,7 @@
 """确认卡直接解释沿用当前任务额度，未确认意见不改变草案。"""
 from functools import partial
 import json
+import sqlite3
 from uuid import uuid4
 
 import pytest
@@ -23,7 +24,7 @@ def test_explain_pending_card(limit):
     continuation = [('', 'unknown') if intent == 'unknown' else
                     (json.dumps(dict(intent=intent, reply=reply)), 'stop') for _, intent, reply in cases]
     handler = partial(card_provider, gate=None, continuation=continuation)
-    with workload(False, worker_env=task_cap(limit), provider_handler=handler) as (client, _, receipts, launch):
+    with workload(False, worker_env=task_cap(limit), provider_handler=handler) as (client, database, receipts, launch):
         data(client.patch(CHAPTER, json=dict(raw_text=SOURCE, expected_basis_version=data(client.get(CHAPTER))['basis_version'])))
         task, read, path = workbench_run(client)
         worker = launch()
@@ -41,6 +42,17 @@ def test_explain_pending_card(limit):
             if count == 5:
                 assert client.post(path, json=dict(command, draft_revision='stale')).status_code == 409
                 assert len(receipts) == 4
+                if limit is None:
+                    # 原解释落库后阻断会话写入。再次提交同一意见只能补交回执。
+                    with sqlite3.connect(database) as db:
+                        db.execute("""CREATE TRIGGER stop_card BEFORE UPDATE OF storyboard_interaction ON tasks
+                                      BEGIN SELECT RAISE(ABORT, 'interrupted'); END""")
+                    assert client.post(path, json=command).status_code == 500
+                    assert len(receipts) == 5
+                    assert read()[1]['messages'] == history['messages']
+                    with sqlite3.connect(database) as db:
+                        db.execute('DROP TRIGGER stop_card')
+                    print(task, command['feedback_id'], 'interrupted')
             if limit and count > limit:
                 assert client.post(path, json=command).status_code == 409
                 assert len(receipts) == limit
