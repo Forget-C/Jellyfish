@@ -27,7 +27,7 @@ function DesignSummary({ metadata, title, rows, emptyHint, measuring, summaryRef
         <dt title={row.label}>{row.label}</dt>
         {measuring ? definition : <Tooltip title={row.text} trigger={['hover', 'focus']} overlayStyle={{ pointerEvents: 'none' }}>{definition}</Tooltip>}
       </div>
-    })}</dl> : empty && <div className="visual-design-empty"><strong>{uiText("尚未填写")}{title}</strong>{emptyHint && <p>{emptyHint}</p>}</div>}
+    })}</dl> : empty && <div className="visual-design-empty"><strong>{uiText("尚未填写{{title}}", { title: uiText(title) })}</strong>{emptyHint && <p>{emptyHint}</p>}</div>}
   </section>
 }
 

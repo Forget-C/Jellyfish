@@ -2,11 +2,12 @@ import { openCardList } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+const matrix = process.env.CANVAS_LAYOUT_MATRIX === '1'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's10a-free-trial-', port: 29393, apiPort: 28393, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
+  prefix: 's10a-free-trial-', port: matrix ? 29395 : 29393, apiPort: matrix ? 28395 : 28393, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
 })
 try {
-  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const page = await device({ hasTouch: matrix, viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const button = name => page.getByRole('button', { name, exact: true })
@@ -148,4 +149,18 @@ try {
     body: { prompt: checked.input.text, model: checked.model.name, size: '1024x1024', n: index ? 3 : 1, response_format: 'url' },
   })))
   console.log(id, first.id, second.id)
+  if (matrix) {
+    const { trialLayout, pendingLayout } = await import('./trialLayout.mjs')
+    const layout = await send(path)
+    layout.document.cards[0].prompt.segments[0].text = '日落湖面。'.repeat(120) + '片尾'
+    layout.document.cards.push({ id: 'exit', type: 'direction.shot', name: '离开',
+      production_positions: [{ position_id: 'end', purpose: 'segment' }] })
+    await save(layout)
+    const baseline = await send(path)
+    await trialLayout(page, left, right)
+    assert.equal((await send(path)).revision, baseline.revision)
+    const draft = await device({ hasTouch: true, viewport: { width: 767, height: 800 } })
+    await pendingLayout(draft, origin)
+    assert.deepEqual(await prompts(), ['晨光', '夕阳'])
+  }
 } finally { await cleanup() }
