@@ -852,7 +852,8 @@ try {
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
-  if (proposalOnly || refreshOnly || process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY || process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
+  if (proposalOnly || refreshOnly || process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY ||
+    process.env.CANVAS_ASSISTANT_PARAMETER_ONLY || process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
     // 在独立页面预热 Vite，实测页面仍执行原 8 秒限制。
     const warmup = await browser.newPage()
     await warmup.goto('http://127.0.0.1:' + webPort + '/canvases')
