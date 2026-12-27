@@ -103,9 +103,29 @@ def check_shot_staging(plan, shot):
                 raise HTTPException(422, "该条目已记录同一交接，请只在实际换手的镜头填写")
 
 
+def _validate_carry(plan, direction, order):
+    """按剧本条目、参与者核对，不按拍摄顺序指定前场。"""
+    items = {item["id"]: (scene["id"], item.get("participant_ids", []))
+             for scene in plan.structured_script["scenes"] for item in scene["items"]}
+    seen = set()
+    for row in direction.get("carry", []):
+        target, people = items.get(row["target"], (None, []))
+        source = items.get(row["source"], (None, []))[0]
+        key = (row["source"], row["target"], row["participant"], row["subject"])
+        if key in seen:
+            raise HTTPException(422, "重复的承接说明")
+        seen.add(key)
+        if row in (plan.direction or {}).get("carry", []):
+            continue
+        if (not source or source == target or target not in order or row["participant"] not in people
+                or not row["participant"]):
+            raise HTTPException(422, f"请核对{row['subject']}的来源、后场与参与者")
+
+
 def _validate_continuity(plan, direction, order):
     """按留存剧本的引用和拆项原位核对，移出范围后仅允许保留旧记录。"""
     script = plan.structured_script
+    _validate_carry(plan, direction, order)
     edges = (script.get("conversion") or {}).get("continuity", [])
     items = {item["id"]: (scene["id"], item.get("piece") or {})
              for scene in script["scenes"] for item in scene["items"]}

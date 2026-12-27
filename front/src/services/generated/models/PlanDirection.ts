@@ -7,6 +7,7 @@ import type { BlockingDecision } from './BlockingDecision';
 import type { CameraDecision } from './CameraDecision';
 import type { ContinuityNote } from './ContinuityNote';
 import type { EditingDecision } from './EditingDecision';
+import type { PlanCarry } from './PlanCarry';
 import type { SharedCue } from './SharedCue';
 import type { SharedDirection } from './SharedDirection';
 import type { ShootingSpace } from './ShootingSpace';
@@ -16,6 +17,7 @@ import type { SoundDecision } from './SoundDecision';
  */
 export type PlanDirection = {
     cues?: Record<string, SharedCue>;
+    carry?: Array<PlanCarry>;
     continuity?: Array<ContinuityNote>;
     blocking?: Record<string, BlockingDecision>;
     editing?: Record<string, EditingDecision>;

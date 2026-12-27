@@ -53,6 +53,9 @@ def _designs(source, target, positions):
         if keys and not row["conflict"]:
             result.setdefault("spaces", []).append(dict(row, targets=keys))
     looks = {row["id"] for row in target.shared_looks or []}
+    for row in data.get("carry", []):
+        if row["target"] in positions:
+            result.setdefault("carry", []).append(row)
     for note in data.get("continuity", []):
         if note["edge"]["target"] in positions and (not note.get("look_id") or note["look_id"] in looks):
             result.setdefault("continuity", []).append(note)
