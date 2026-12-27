@@ -32,28 +32,70 @@ def test_limits_and_minimum_work():
             assert not plan(limited)['processable']
 
 
+def respond_segment(request):
+    from .handover import passage
+
+    data = json.loads(request['messages'][-1]['content'])
+    if 'review' in data:
+        assert data['events']
+        return '{"links":[]}'
+    text = data['raw_text']
+    row = passage(text, text[0] + '进场')
+    row['events'][0]['audience'] = text[0]
+    return json.dumps(dict(classifications=[row]), ensure_ascii=False)
+
+
+@pytest.mark.parametrize('draft,update', [(True, False), (True, True), (False, True)])
+def test_long_draft_and_update(draft, update):
+    from uuid import uuid4
+    from tests.simplification_baseline import workload
+    from .controlled import CHAPTER, provider
+    from .test_admission import execute
+
+    parts = [letter * 6000 + '。' for letter in '甲乙']
+    raw = ''.join(parts)
+    replies = iter([(respond_segment, 'stop')] * 3)
+    legacy = {'JELLYFISH_SOURCE_AGENT': '0', 'SOURCE_VARIANT': 'legacy'}
+    with workload(replies, legacy_env=legacy, provider_handler=provider) as (client, _, calls, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        before = read()
+        body = dict(request_id='segments')
+        if draft:
+            endpoint = CHAPTER.removesuffix('/chapter') + '/drafts/analysis/tasks'
+            body.update(project_id='project', draft_id=str(uuid4()), raw_text=raw)
+        else:
+            endpoint = CHAPTER + '/analysis/tasks'
+            client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=before['basis_version'])).raise_for_status()
+            body.update(basis_version=read()['basis_version'])
+        if update:
+            body.update(scope='update', spans=[dict(start=0, end=len(raw))])
+        task = execute(client, launch(), client.post(endpoint, json=body))
+        assert task['status'] == 'succeeded', task.get('error')
+        first, second, review = [json.loads(c['request']['messages'][-1]['content']) for c in calls]
+        assert [first['raw_text'], second['raw_text']] == parts
+        assert 'review' in review and len(review['events']) == 2
+        result = task['result']
+        assert result['budget']['task']['limits']['requests'] == result['budget']['task']['used']['requests'] == 3
+        assert [row['excerpt'] for row in result['classifications']] == parts
+        if draft:
+            assert result['draft_id'] == body['draft_id'] and read() == before
+        else:
+            assert [row['excerpt'] for row in read()['source_classifications']] == parts
+
+
 @pytest.mark.parametrize('request_cap', [None, 2])
 def test_public_segment_forecast(request_cap):
     from tests.simplification_baseline import workload
     from .controlled import CHAPTER, provider, task_cap
-    from .handover import passage
     from .test_admission import execute
-
-    def respond(request):
-        data = json.loads(request['messages'][-1]['content'])
-        if 'review' in data:
-            assert data['events']
-            return '{"links":[]}'
-        text = data['raw_text']
-        row = passage(text, text[0] + '进场')
-        row['events'][0]['audience'] = text[0]
-        return json.dumps(dict(classifications=[row]), ensure_ascii=False)
 
     cap = request_cap or 3
     for letters in ('甲', '甲乙', '甲乙丙丁'):
         parts = [letter * 6000 + '。' for letter in letters]
         spans = [[i * 6001, (i + 1) * 6001] for i in range(len(parts))]
-        with workload(iter([(respond, 'stop')] * 5), worker_env=task_cap(request_cap),
+        with workload(iter([(respond_segment, 'stop')] * 5), worker_env=task_cap(request_cap),
                       provider_handler=provider) as (client, _, calls, launch):
             def read():
                 return client.get(CHAPTER).raise_for_status().json()['data']
