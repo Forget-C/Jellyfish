@@ -152,8 +152,8 @@ async def setup_video(runtime, provider='volcengine', segments=None, can_run=Tru
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['sqlite', 'mysql'], indirect=True)
-@pytest.mark.parametrize('named', [False, True])
-async def test_actual_worker_video_frame_fields_and_every_poll_keep_original_target(runtime, image_storage, monkeypatch, named):
+@pytest.mark.parametrize(('named', 'restore'), [(False, False), (True, False), (False, True)])
+async def test_actual_worker_video_frame_fields_and_every_poll_keep_original_target(runtime, image_storage, monkeypatch, named, restore):
     accepted, preview = await setup_video(runtime, named=named)
     rejected = await runtime.client.delete(runtime.url, params={**canvas_params(runtime.url), **({'expected_revision': 2})})
     assert rejected.status_code == 409 and rejected.json()['detail']['code'] == 'RUN_SCOPE_BUSY'
@@ -190,8 +190,16 @@ async def test_actual_worker_video_frame_fields_and_every_poll_keep_original_tar
         async with runtime.sessions.begin() as db:
             selected = await db.get(Provider, runtime.provider_id)
             selected.api_key = 'changed'
-            model = await db.get(Model, runtime.model_id)
-            model.name = 'changed'
+            if named:
+                model = await db.get(Model, runtime.model_id)
+                model.name = 'changed'
+        if restore:
+            video_card = next(card for card in changed['cards'] if card['id'] == 'v')
+            video_card['config']['seconds'] = 5
+            changed['display_titles'] = {'card:v': '改名后恢复原时长'}
+            restored = await runtime.client.put(runtime.url, json={
+                'request_id': 'restore-video', 'expected_revision': 3, 'document': changed})
+            assert restored.status_code == 200, restored.text
         clock[0] += timedelta(seconds=1)
         await worker.tick()
         await asyncio.gather(*worker.jobs.values())
@@ -211,12 +219,18 @@ async def test_actual_worker_video_frame_fields_and_every_poll_keep_original_tar
     assert image_storage['generated/' + accepted['task_ids'][0] + '/0'][0] == video_bytes
     state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
     node = state['runs'][0]['nodes'][0]
-    assert node['status'] == 'succeeded' and node['result_set_id'] and node['current_output_updated']
-    video = state['current_outputs']['v'][0]
-    assert video['result_set_id'] == node['result_set_id'] and video['basis_current'] and video['available']
+    assert node['status'] == 'succeeded' and node['result_set_id']
+    assert node['current_output_updated'] is restore
+    if restore:
+        published, = state['current_outputs']['v']
+        assert published['result_set_id'] == node['result_set_id'] and published['basis_current']
+    else:
+        assert 'v' not in state['current_outputs']
+    video, = node['outputs']
+    assert video['result_set_id'] == node['result_set_id'] and video['available']
     assert node['basis']['card']['config']['seconds'] == 5
     reopened = (await runtime.client.get(runtime.url)).json()['data']['document']
-    assert next(card for card in reopened['cards'] if card['id'] == 'v')['config']['seconds'] is None
+    assert next(card for card in reopened['cards'] if card['id'] == 'v')['config']['seconds'] == (5 if restore else None)
     saved = await runtime.client.get(runtime.url + f"/runs/{accepted['run_id']}/nodes/{node['id']}/outputs/0/content")
     assert saved.status_code == 200, saved.text
     assert saved.json()['data']['type'] == 'content.video'
@@ -1053,7 +1067,7 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
     assert [(q.method, q.url.path, q.url.params['task_ids']) for q in queries if q.url.host != 'media.test'] == [('GET', '/tasks', 'mock-omni-id')]
     node = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs'][-1]['nodes'][0]
     if outcome == 'success':
-        assert node['status'] == 'succeeded' and node['current_output_updated'] and len(node['outputs']) == 1
+        assert node['status'] == 'succeeded' and not node['current_output_updated'] and len(node['outputs']) == 1
     else:
         assert node['status'] == 'failed' and '参考素材数量超出限制' in node['error_message']
 
