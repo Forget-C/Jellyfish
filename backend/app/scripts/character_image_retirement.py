@@ -78,6 +78,13 @@ async def slot_tasks(connection, tenant_id, project_id, rows):
     return tasks, uncertain
 
 
+def _untouched(row):
+    """只放行旧版默认创建且从未编辑、从未选作默认的空槽。"""
+    return (row.prompt_overrides == {} and row.width is None and row.height is None
+            and row.version_id == 1 and not row.is_primary and not row.is_view_default
+            and row.format == "png" and row.quality_level == "LOW" and row.view_angle == "FRONT")
+
+
 async def inventory(connection, tenant_id, project_id):
     """在同一只读快照内逐位置区分独立文件参考和仍指向旧角色成员的参考。"""
     project = (await connection.execute(select(Project.tenant_id, Project.id).where(
@@ -106,6 +113,8 @@ async def inventory(connection, tenant_id, project_id):
     statement = select(
         Character.id.label("character_id"), Character.default_actor_id.label("actor_id"),
         CharacterImage.id.label("member_id"), CharacterImage.view_angle, CharacterImage.is_primary,
+        CharacterImage.prompt_overrides, CharacterImage.width, CharacterImage.height, CharacterImage.version_id,
+        CharacterImage.format, CharacterImage.quality_level,
         CharacterImage.is_view_default, CharacterImage.file_id.is_(None).label("empty"),
         FileItem.id.label("file_id"), FileItem.size_bytes,
     ).join(CharacterImage, CharacterImage.character_id == Character.id).outerjoin(
@@ -140,13 +149,17 @@ async def inventory(connection, tenant_id, project_id):
             decision, reason = "blocked", "仍有参考依赖旧成员"
         elif row.character_id in blocked_roles:
             decision, reason = "blocked", "选角指向失效对象或其他范围，需单独核对"
+        elif row.empty and not _untouched(row):
+            decision, reason = "review", "空槽含人工设置、编辑历史或默认选择，请核对原始资料"
         elif row.empty:
             decision, reason = "candidate", "无文件、任务或已知使用的旧空槽，待批准"
         elif not row.file_id or row.size_bytes is None:
             decision, reason = "review", "原件信息不足，需人工核实"
         else:
             decision, reason = "candidate", "仅拟解除旧档案成员，保留原件和固定参考，其他使用与原件仍需核实"
-        members.append({**row, "tasks": linked, "scene_references": scene_refs, "draft_references": draft_refs,
+        public = {key: value for key, value in row.items()
+                  if key not in ("prompt_overrides", "width", "height", "version_id", "format", "quality_level")}
+        members.append({**public, "tasks": linked, "scene_references": scene_refs, "draft_references": draft_refs,
                         "fixed_references": fixed[row.file_id], "member_references": dependent,
                         "decision": decision, "reason": reason})
     report = {"tenant_id": tenant_id, "project_id": project_id, "members": members}

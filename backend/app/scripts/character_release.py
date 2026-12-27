@@ -1,4 +1,4 @@
-"""只提交合成项目核实过原件、归属和使用的单个非主图。数据库权限和执行批准由维护方单独提供。"""
+"""只提交合成项目核实过的单个非主图或无依赖空槽。数据库权限和执行批准由维护方单独提供。"""
 import json
 import os
 from datetime import datetime
@@ -17,16 +17,19 @@ def _check_access(plan, operator):
     scope = plan["scope"]
     project = scope["project_id"]
     keep = plan["keep"]
+    file_id = keep["file_id"] or keep["permission_file_id"]
     try:
         with httpx.Client(base_url=f"http://127.0.0.1:{scope['api_port']}", trust_env=False) as client:
             user = client.get("/api/v1/users/me").raise_for_status().json()["data"]
-            detail = client.get("/api/v1/studio/files/" + keep["file_id"]).raise_for_status().json()["data"]
+            detail = client.get("/api/v1/studio/files/" + file_id).raise_for_status().json()["data"]
     except httpx.HTTPError as error:
         raise ValueError from error
     if (user["user_id"] != operator or user["tenant_id"] != scope["tenant_id"]
-            or detail["id"] != keep["file_id"] or sorted(detail["projects"]) != keep["project_ids"]
+            or detail["id"] != file_id or sorted(detail["projects"]) != keep["project_ids"]
             or project not in detail["removal_project_ids"]):
         raise ValueError
+    if keep["file_id"] is None:
+        return
     if sorted(detail["task_locations"], key=lambda task: task["task_id"]) != keep["task_locations"]:
         raise ValueError
     _check_locations(plan, detail)

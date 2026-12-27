@@ -14,7 +14,7 @@ async function start(resume) {
   const runtime = await (resume ? storyRuntime : old.storyRuntime)({
     env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', PORTRAIT_CUTOVER: resume ? 'resume' : 'kling',
       PORTRAIT_TAKEOVER: '1' },
-    prefix: 's05a5_t28-', port: 28428, apiPort: 29428,
+    prefix: 's05a5_t28-', port: process.env.CHECK_EMPTY ? 28435 : 28428, apiPort: process.env.CHECK_EMPTY ? 29435 : 29428,
   })
   const page = await runtime.device({ viewport: { width: 1440, height: 900 } })
   const controls = runtime.api + '/test/runtime-controls'
@@ -59,7 +59,9 @@ async function waitFor(read, task, expected) {
 }
 let before, reference, digest, empty, unused, unusedBytes, waiting, known
 const samples = []
-let referenceBytes
+let referenceBytes, clean, annotated, afterRelease
+const extra = crypto.randomUUID()
+const uncast = studio + '/entities/character/' + extra
 try {
   await send(studio + '/projects', { id: project_id, name: '切换前', style: '真人都市' })
   await send(studio + '/entities/character', { id, project_id, name: '许蓝' })
@@ -96,6 +98,12 @@ try {
   } })
   unused = await send(role + '/images', { file_id: (await uploaded.json()).data.id, view_angle: 'LEFT' })
   empty = await send(role + '/images', {})
+  if (process.env.CHECK_EMPTY) {
+    await send(studio + '/entities/character', { id: extra, project_id, name: '未选角测试角色' })
+    annotated = await send(uncast + '/images', { prompt_overrides: { background_instruction: '保留这条手写说明' } })
+    clean = await send(uncast + '/images', {})
+    log({ clean, annotated })
+  }
   referenceBytes = buffer
   await page.goto(api + '/test/runtime-controls')
   for (const [reply, color, status] of [
@@ -276,6 +284,22 @@ for (const restart of [false, true]) {
     const response = await tab.request.get(studio + '/files/' + reference + '/download')
     assert.ok(response.ok())
     assert.deepEqual(await response.body(), referenceBytes)
+    if (clean) {
+      assert.equal((await read(uncast)).default_actor_id, null)
+      assert.equal(member(annotated.id).decision, 'review')
+      assert.match(member(annotated.id).reason, /人工/)
+      assert.ok(!JSON.stringify(report).includes('保留这条手写说明'))
+      if (!restart) {
+        assert.equal(member(clean.id).decision, 'candidate')
+        const { releaseEmpty } = await import('./releaseEmpty.mjs')
+        afterRelease = await releaseEmpty({ current, report, clean, annotated, project_id, reference,
+          referenceBytes, inventory })
+      }
+      assert.deepEqual(inventory(), afterRelease)
+      const preserved = (await read(uncast + '/images')).items
+      assert.deepEqual(preserved.map(item => item.id), [annotated.id])
+      assert.equal(preserved[0].prompt_overrides.background_instruction, '保留这条手写说明')
+    }
     const final = await control()
     assert.deepEqual(final.calls, [])
     assert.deepEqual(final.media_calls, restart ? [] : calls)
