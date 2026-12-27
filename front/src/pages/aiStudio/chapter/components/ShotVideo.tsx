@@ -69,6 +69,7 @@ function forSave(row: VideoPosition): VideoPosition {
   const s = row.segment
   if (!s) return row
   return { ...row, segment: {
+    ...(s.bridge && { bridge: s.bridge }),
     action: s.action?.trim() ?? '', count: s.count ?? null, dialogue: s.dialogue?.trim() ?? '',
     pause: s.pause?.trim() ?? '', sound: s.sound?.trim() ?? '', sources: s.sources ?? [],
   } }
@@ -86,6 +87,8 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
   const saved = plan.video_positions?.filter(row => row.shot_id === shot.id) ?? []
   const scene = plan.structured_script.scenes.find(s => s.items.some(item => shot.item_ids.includes(item.id)))
   const model = scene && plan.video_models?.[scene.id]
+  const images = [...new Set(plan.still_positions?.flatMap(item =>
+    item.shot_id === shot.id && item.file_id ? [item.file_id] : []))]
   const [picking, setPicking] = useState<VideoPosition>()
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -109,7 +112,7 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
     setFailed(false)
     const approach = crypto.randomUUID()
     const initial = source ? source.map((v): VideoPosition => ({
-      ...v, approach_id: approach, segment: { ...v.segment, sources: [v.position.position_id] },
+      ...v, approach_id: approach, segment: { ...v.segment, bridge: undefined, sources: [v.position.position_id] },
       position: { ...v.position, position_id: crypto.randomUUID(), purpose: source.length === 1 ? 'video' : 'segment' },
     })) : saved
     setLoading(true)
@@ -139,6 +142,16 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
         <br />{[row.position.start, row.segment.action, row.segment.dialogue, row.segment.pause, row.segment.sound,
           row.position.end, row.position.handoff].filter(Boolean).join(' · ')}
         {' · '}{t('承担次数')} {row.segment.count ?? t('未知')}
+      </span>}
+      {row.position.purpose === 'segment' && row !== saved[saved.length - 1] && <span style={{ display: 'block', overflowWrap: 'anywhere' }}>
+        {t('计划使用终点')} {row.end_seconds} {t('秒')} · {row.position.end} · {t('文件末帧待核对')}
+        {row.segment?.bridge && <>
+          <br />{!('position_id' in row.segment.bridge || 'file_id' in row.segment.bridge) ? t('等待人工选帧') :
+            'position_id' in row.segment.bridge ? <>{t('动态取文件末帧，等待前段输出')} · {row.segment.bridge.position_id}</> :
+            <>{t('替代画面')} · {row.segment.bridge.file_id}
+              {!images.includes(row.segment.bridge.file_id) && t('请核对图片来源')}</>}
+          <br />{t('起始图与结束图是制作安排，首帧与尾帧是输入用途。未批准后段首帧输入')}
+        </>}
       </span>}
       {!model && <strong>{t('仅保留设计，视频安排暂不使用')}</strong>}
     </p>)}
@@ -172,6 +185,7 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
         </div>
         const modes = VIDEO_MODES.filter(([key]) => cap.video_modes?.[key]?.supported)
         const rule = cap.video_modes?.[row.mode]
+        const bridge = row.segment?.bridge
         const update = (values: Partial<VideoPosition>) => setRows(rows.map(entry => entry === row ? { ...entry, ...values } : entry))
         const choices = videoOutputChoices(row, cap, row.mode)
         return <div key={row.position.position_id}>
@@ -210,6 +224,24 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
           <p><SegmentDuration row={row} /></p>
           <SegmentEditor rows={rows} index={i} busy={busy} change={parts =>
             setRows(parts.map(part => part.segment ? part : { ...part, segment: {} }))} />
+          {i < rows.length - 1 && <label>{t('承接画面来源')}
+            <select style={{ maxWidth: '100%' }} value={bridge && 'file_id' in bridge ? 'image:' + bridge.file_id : bridge?.kind ?? ''}
+              onChange={e => {
+                const value = e.target.value
+                update({ segment: { ...row.segment, bridge: !value ? undefined :
+                  value === 'manual' ? { kind: 'manual' } :
+                  value === 'last_frame' ? { kind: 'last_frame', position_id: row.position.position_id } :
+                  { kind: 'alternative', file_id: value.slice(6) } } })
+              }}>
+              <option value="">{t('未指定')}</option>
+              <option value="manual">{t('等待人工选帧')}</option>
+              <option value="last_frame">{t('动态取本段输出的文件末帧')}</option>
+              {bridge && 'file_id' in bridge && !images.includes(bridge.file_id) &&
+                <option disabled value={'image:' + bridge.file_id}>{t('请核对图片来源')}</option>}
+              {images.map(id => <option key={id} value={'image:' + id}>{t('替代画面')} · {id}</option>)}
+            </select>
+            {t('替代画面可从本镜图片制作位置选取，仅作承接依据')}
+          </label>}
           {choices.secondsIssue && <p role="alert">{t(choices.secondsIssue)}</p>}
         </div>
       })}

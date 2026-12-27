@@ -5,8 +5,9 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const still = process.argv.includes('--still')
 const local = process.argv.includes('--local-handoff')
 const handoff = local || process.argv.includes('--handoff')
+const bridge = process.argv.includes('--bridge')
 const videoPrompt = process.argv.includes('--video-prompt')
-const margin = videoPrompt || handoff || process.argv.includes('--margin')
+const margin = bridge || videoPrompt || handoff || process.argv.includes('--margin')
 const alternative = process.argv.includes('--alternative')
 const mixed = process.argv.includes('--mixed')
 const segments = mixed || alternative || process.argv.includes('--segments')
@@ -18,14 +19,14 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: uses ? 37143 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: uses ? 38143 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
 try {
   console.log(output)
   const page = await device()
-  if (videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
+  if (bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -171,7 +172,7 @@ try {
   assert.equal(result.shots.length, 1)
   assert.deepEqual(result.shots[0].item_ids, ['dawn'])
   await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
-  if (still) {
+  if (still || bridge) {
     const buffer = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1])
     const upload = await page.request.post(studio + '/files/upload', { multipart: {
       project_id: 'canvas-project', file: { name: 'mill.png', mimeType: 'image/png', buffer: Buffer.from(buffer, 'base64') },
@@ -179,7 +180,7 @@ try {
     assert.ok(upload.ok(), await upload.text())
     const file = (await upload.json()).data.id
     const expected = result.shots
-    const purposes = ['start_frame', 'end_frame', 'key_frame', 'image', 'external']
+    const purposes = bridge ? ['start_frame', 'end_frame', 'image'] : ['start_frame', 'end_frame', 'key_frame', 'image', 'external']
     for (const purpose of purposes) {
       await page.getByRole('button', { name: '图片与外部制作', exact: true }).click({ timeout: 5000 })
       await page.getByLabel('制作用途').selectOption(purpose)
@@ -199,6 +200,15 @@ try {
       assert.deepEqual(await send(detail), result)
       await page.getByRole('button', { name: '保存制作位置' }).waitFor({ state: 'hidden' })
     }
+    assert.deepEqual(result.shots, expected)
+    assert.deepEqual(result.video_positions, [])
+    assert.deepEqual(result.still_positions.map(row => row.position.purpose), purposes)
+    assert.equal(new Set(result.still_positions.map(row => row.position.position_id)).size, purposes.length)
+    if (still) assert.equal(result.still_positions[4].source, '外拍组')
+    assert.equal(result.still_positions.find(row => row.position.purpose === 'image').file_id, file)
+  }
+  if (still) {
+    const purposes = result.still_positions.map(row => row.position.purpose)
     for (const [i, purpose] of purposes.slice(0, 4).entries()) {
       const field = page.getByLabel('图片提示词正文').nth(i)
       await field.waitFor({ timeout: 4000 })
@@ -219,12 +229,6 @@ try {
     assert.equal(await first.inputValue({ timeout: 1500 }), '本地草稿')
     await page.getByRole('button', { name: /取\s*消/ }).click()
     assert.equal(await first.inputValue(), '本地草稿')
-    assert.deepEqual(result.shots, expected)
-    assert.deepEqual(result.video_positions, [])
-    assert.deepEqual(result.still_positions.map(row => row.position.purpose), purposes)
-    assert.equal(new Set(result.still_positions.map(row => row.position.position_id)).size, 5)
-    assert.equal(result.still_positions[3].file_id, file)
-    assert.equal(result.still_positions[4].source, '外拍组')
   }
   if (video) {
     assert.equal(result.video_models.mill, 'story-video-model')
@@ -234,6 +238,7 @@ try {
       await page.getByLabel('接点秒数').fill('7')
       await page.getByLabel('共享动作接点').fill('第三声已落，尚未转身')
       await page.getByLabel('承接方式').fill('保持姿态，不多敲或提前转身')
+      if (bridge) await page.getByLabel('承接画面来源').selectOption('last_frame', { timeout: 3000 })
       await page.getByLabel('声音起止').first().fill('第七秒结束第三声')
       await page.getByLabel('声音起止').last().fill('不重放第三声')
       if (videoPrompt) {
@@ -271,6 +276,24 @@ try {
       await invalid([{ ...shared, file_id: 'wrong' }], /422.*原件/)
       await invalid(Array(8).fill(shared), /422.*超出/)
       result = saved
+    }
+    if (bridge) {
+      const [first] = result.video_positions
+      assert.deepEqual(first.segment.bridge, { kind: 'last_frame', position_id: first.position.position_id })
+      assert.deepEqual(await send(detail), result)
+      for (const value of ['manual', 'image:' + result.still_positions[2].file_id]) {
+        await click('直配视频')
+        assert.ok(await page.getByRole('button', { name: '拆分本段' }).first().isDisabled())
+        assert.ok(await page.getByRole('button', { name: '合并下一段' }).first().isDisabled())
+        await page.getByLabel('承接画面来源').selectOption(value)
+        const updated = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click('保存视频安排')
+        result = (await (await updated).json()).data
+        assert.deepEqual(result.video_positions[0].segment.bridge, value === 'manual' ? { kind: 'manual' } :
+          { kind: 'alternative', file_id: result.still_positions[2].file_id })
+        assert.deepEqual(result.video_positions[1].references, [])
+        assert.deepEqual(await send(detail), result)
+      }
     }
     if (videoPrompt) {
       const texts = page.getByLabel('视频提示词正文')
@@ -542,6 +565,7 @@ try {
       for (const word of ['计划使用 12 秒', local ? '计划生成 15 秒' : '计划生成 13 秒', local ? '制作余量 3 秒' : '制作余量 1 秒', '重叠 0 秒', '费用未知',
         '素材实际时长未知', '后期', '保持姿态，不多敲或提前转身', '不重放第三声']) assert.ok(text.includes(word), word)
     } else if (video) assert.match(text, /整镜视频.*0.*4.5.*5.*费用未知/)
+    if (bridge) for (const word of ['计划使用终点 7 秒', '第三声已落，尚未转身', '文件末帧', '替代画面', '起始图', '结束图', '未批准后段首帧输入']) assert.ok(text.includes(word), word)
     if (alternative) assert.ok(text.includes('正式采用备选'), text)
     if (design) assert.ok(text.includes('已确认例外') && text.includes('门框遮挡'))
     assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))

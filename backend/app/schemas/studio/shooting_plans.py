@@ -336,6 +336,23 @@ class PlanVideoSelection(BaseModel, extra="forbid", str_strip_whitespace=True):
     model_id: str | None = Field(min_length=1, description="模型编号，null 明确仅做设计")
 
 
+class PendingBridge(BaseModel, extra="forbid"):
+    """只保留接点要求，等待人工选帧。"""
+    kind: Literal["manual"]
+
+
+class OutputBridge(BaseModel, extra="forbid"):
+    """动态取本段未来输出的文件末帧，不代表已选取。"""
+    kind: Literal["last_frame"]
+    position_id: str = Field(min_length=1)
+
+
+class AlternativeBridge(BaseModel, extra="forbid"):
+    """固定选用本镜图片计划中的项目原件，仅作视觉承接依据。"""
+    kind: Literal["alternative"]
+    file_id: str = Field(min_length=1, max_length=64)
+
+
 class SegmentNotes(BaseModel, extra="forbid", str_strip_whitespace=True):
     """在镜内使用范围记录声画和实际发生次数。来源只追溯拆合，不绑定素材。"""
     action: str = ""
@@ -344,6 +361,7 @@ class SegmentNotes(BaseModel, extra="forbid", str_strip_whitespace=True):
     pause: str = ""
     sound: str = ""
     sources: list[str] = Field(default_factory=list)
+    bridge: PendingBridge | OutputBridge | AlternativeBridge | None = Field(None, exclude_if=lambda value: value is None)
 
 
 class VideoImageSource(BaseModel, extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation"):
@@ -360,7 +378,7 @@ class VideoImageInput(BaseModel, extra="forbid", str_strip_whitespace=True):
     sources: list[VideoImageSource] = Field(min_length=1)
 
 
-class VideoPosition(BaseModel, extra="forbid", allow_inf_nan=False, str_strip_whitespace=True, json_schema_mode_override="validation"):
+class VideoPosition(BaseModel, json_schema_mode_override="validation", extra="forbid", allow_inf_nan=False, str_strip_whitespace=True):
     """主拍法沿用镜头 UUID。起止为镜内秒，生成时长可包含余量。"""
     shot_id: UUID
     approach_id: UUID
