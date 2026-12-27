@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const staging = process.argv.includes('--staging')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: 37102, apiPort: 38102,
+  prefix: 's09a-shot-', port: staging ? 37106 : 37102, apiPort: staging ? 38106 : 38102,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -24,7 +25,14 @@ try {
   await click('保存')
   assert.ok((await saved).ok())
   const scenes = [{ id: 'mill', location: '工厂', items: [{ id: 'dawn', kind: 'action', text: raw }] }]
-  await send(path, { structured_script: { scenes } }, 'PATCH')
+  const script = { scenes }
+  if (staging) {
+    script.objects = [{ id: 'lin', name: '林渡', origin: 'manual' }]
+    scenes[0].participants = ['桌左', '桌右'].map((position, i) =>
+      ({ id: 'player' + i, object_id: 'lin', name: '林渡', position }))
+    scenes[0].items[0] = { id: 'dawn', kind: 'action', text: '林渡递表，另一位林渡接住。', participant_ids: ['player0', 'player1'] }
+  }
+  await send(path, { structured_script: script }, 'PATCH')
   const list = url + '&canvases=' + id
   await page.goto(list)
   await click('新建拍摄方案')
@@ -44,7 +52,22 @@ try {
   await click('手写一镜')
   await page.getByLabel('镜头剧本位置').selectOption('dawn')
   const fields = { 创作意图: '以远声衬出寂静', 画面: '清晨空厂', 声音: '远处一声汽笛', 拍法: '固定机位留白', 预计秒数: '4.5' }
+  if (staging) Object.assign(fields, { 画面: '递接特写', 创作意图: '交代流向', 动作阶段: '接表', 承接要求: '保持桌边站位' })
   for (const [label, value] of Object.entries(fields)) await page.getByLabel(label, { exact: true }).fill(value)
+  if (staging) {
+    await click('安排林渡 · 桌左')
+    await click('安排林渡 · 桌右')
+    for (const [label, values] of Object.entries({ 局部称呼: ['青年', '老年'], 持物: ['右手松开', '左手持表'], 动作: ['松手', '接住'] })) {
+      for (const [i, value] of values.entries()) await page.getByLabel(label, { exact: true }).nth(i).fill(value)
+    }
+    await click('记录交接')
+    await page.getByLabel('交接物品').fill('怀表')
+    await page.getByLabel('交接时点').fill('第二秒')
+    await page.getByLabel('递出者').selectOption('player0')
+    await page.getByLabel('接收者').selectOption('player1')
+    await page.getByLabel('递出用手').fill('右手')
+    await page.getByLabel('接收用手').fill('左手')
+  }
   assert.deepEqual(await send(detail), initial)
   const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
   await click('保存镜头')
@@ -61,7 +84,7 @@ try {
   for (const session of [page, other]) {
     const region = session.getByRole('region', { name: '文字分镜' })
     const text = await region.innerText()
-    for (const word of [...Object.values(fields), raw, '固定全景']) assert.ok(text.includes(word), word)
+    for (const word of [...Object.values(fields), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [raw]), '固定全景']) assert.ok(text.includes(word), word)
     assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
   }
   assert.deepEqual(await storyboardRequests(other, controls).send(detail), result)
