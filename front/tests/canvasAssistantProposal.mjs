@@ -20,11 +20,13 @@ export async function verifyPendingProposal({
   const turn = await readTurn()
   const duration = singleCard === 'duration'
   assert.equal(turn.text, duration ? durationRequest : namedEdit || '把这张卡的推近放慢')
+  const attempts = singleCard === 'attempts'
   const text = singleCard === 'text'
+  const requestCount = attempts ? 6 : text ? 1 : 3
   const original = singleCard ? '快速推近' : '已保存正文'
-  assert.equal(requests.length, text ? 1 : 3)
+  assert.equal(requests.length, requestCount)
   const tools = messages => messages.filter(message => message.role === 'tool')
-  assert.deepEqual(requests.map(messages => tools(messages).map(tool => tool.name)),
+  assert.deepEqual(requests.slice(0, 3).map(messages => tools(messages).map(tool => tool.name)),
     text ? [[]] : [[], ['read_canvas'], ['read_canvas', 'preview_canvas_changes']])
   const read = JSON.parse(text
     ? requests[0].findLast(item => item.role === 'user').content.match(/本轮画布参考数据：\n(.+)\n\n用户请求：/)[1]
@@ -40,8 +42,16 @@ export async function verifyPendingProposal({
   assert.equal(read.revision, turn.context.revision)
   assert.equal(read.cards.find(card => card.id === 'target').prompt.segments[0].text, original)
   if (!text) {
-    const preview = JSON.parse(tools(requests[2])[1].content)
-    if (duration) {
+    const preview = JSON.parse(tools(requests.at(-1)).at(-1).content)
+    if (attempts) {
+      const receipts = tools(requests.at(-1)).slice(1).map(tool => JSON.parse(tool.content))
+      const reports = receipts.map(item => item.preview_attempts[0])
+      assert.deepEqual(reports.map(item => [item.used, item.remaining]), [[1, 2], [2, 1], [3, 0], [3, 0]])
+      assert.equal(new Set(reports.map(item => item.scope)).size, 1)
+      assert.deepEqual(preview.issues, turn.proposal_issues)
+      assert.equal(preview.issues[0].message, receipts[2].issues[0].message)
+      assert.match(await panel.innerText(), /已预演 3 次，其中自动修正 2 次/)
+    } else if (duration) {
       assert.deepEqual(preview.issues, turn.proposal_issues)
       assert.deepEqual(preview.preview_attempts.map(item => [item.group, item.remaining]), [[1, 2], [3, 2]])
       assert.deepEqual(preview.issues.map(item => [item.group, item.operation, item.field]), [
@@ -53,7 +63,7 @@ export async function verifyPendingProposal({
     } else assert.deepEqual(preview.issues, [])
     assert.deepEqual(preview.proposal, turn.proposal)
   }
-  if (singleCard && !duration) {
+  if (singleCard && !duration && !attempts) {
     assert.deepEqual(turn.approval_audit ?? [], [])
     assert.deepEqual(turn.proposal_issues ?? [], [])
     assert.match(await decision.innerText(), /快速推近 → 缓慢推近/)
@@ -90,9 +100,9 @@ export async function verifyPendingProposal({
   await open()
   await checkDecision()
   assert.deepEqual((await readTurn()).proposal, turn.proposal)
-  if (duration) assert.deepEqual((await readTurn()).proposal_issues, turn.proposal_issues)
+  if (duration || attempts) assert.deepEqual((await readTurn()).proposal_issues, turn.proposal_issues)
   assert.deepEqual(await readCard(), card)
-  assert.equal(requests.length, text ? 1 : 3)
+  assert.equal(requests.length, requestCount)
   console.log(canvas.id, id, turn.proposal.groups.map(group => group.id))
 }
 
