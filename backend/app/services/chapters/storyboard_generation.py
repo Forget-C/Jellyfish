@@ -18,6 +18,7 @@ from app.models.directing import StoryboardDraft, revision_created_at
 from app.services.directing.storyboard_dialogue import storyboard_snapshot
 from app.models.generation_canvas import GenerationCanvas
 from app.models.llm import ModelCategoryKey, Provider
+from app.services.execution_limits import OPERATION_LIMITS
 from app.services.studio.file_usages import upsert_file_usage
 from app.models.studio import Chapter, Character, Prop, Scene
 from app.core.tenant_access import request_initiator
@@ -741,6 +742,15 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         Task.project_id == canvas.project_id, Task.initiator_user_id == request_initiator(db),
         Task.input_snapshot['canvas_id'].as_string() == canvas.id,
         Task.input_snapshot['operation_root'].as_string().is_not(None)).limit(1))
+    if authorization and root:
+        # 前场可能刚好用完额度。锁内读取已结算与在途占用，实际请求仍由共享执行层预占。
+        operation = await db.get(Task, root, with_for_update=True, populate_existing=True)
+        if not operation:
+            raise HTTPException(409, '分镜操作已失效')
+        state = operation.execution_state or {}
+        usage = dict(state.get('operation_usage', {}), seconds=sum(state.get('operation_seconds', {}).values()))
+        if any(usage.get(key, 0) >= OPERATION_LIMITS[key] for key in ('requests', 'seconds', 'input', 'output')):
+            raise HTTPException(409, '分镜操作额度已用尽')
     return await TaskService(db).submit(
         inputs=[('prepared-reference', index, file_id) for index, file_id in enumerate(files)],
         kind=STORYBOARD_KIND, title=f'生成分镜 · {scene.title}', target_type='storyboard_draft',
