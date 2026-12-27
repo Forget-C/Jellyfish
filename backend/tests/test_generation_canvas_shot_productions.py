@@ -14,9 +14,10 @@ async def test_shot_productions_roundtrip_without_changing_generation(runtime):
     document = runtime.document
     document['cards'].extend([
         {'id': 'shot', 'type': 'direction.shot', 'visible_result': {'text': '未写入正文', 'state': 'fact'},
+         'production_positions': [{'position_id': 'p1', 'purpose': 'segment'}],
          'productions': [{'model_card_id': 'm', 'role': 'text'}, {'model_card_id': 'still', 'role': 'start_frame'},
-                         {'model_card_id': 'b', 'role': 'segment'}, {'model_card_id': 'alt', 'role': 'alternative'},
-                         {'model_card_id': 'a', 'role': 'segment'}]},
+                         {'model_card_id': 'b', 'role': 'segment', 'position_id': 'p1'}, {'model_card_id': 'alt', 'role': 'alternative'},
+                         {'model_card_id': 'a', 'role': 'segment', 'position_id': 'p1'}]},
         {'id': 'still', 'type': 'model.image'},
         *[{'id': key, 'type': 'model.video'} for key in ('a', 'b', 'alt')],
     ])
@@ -102,3 +103,18 @@ async def test_other_shot_reuses_result_after_original_shot_removed(runtime):
     assert snapshot['runs'][0]['nodes'][0]['text'] == '独立结果'
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'm'})).json()['data']
     assert preview['can_run'] and preview['input']['text'] == 'Frozen prompt'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('position_id', ['missing', 'video'])
+async def test_attempt_requires_matching_position_in_same_shot(runtime, position_id):
+    document = runtime.document
+    document['cards'].extend([
+        {'id': 'shot', 'type': 'direction.shot',
+         'production_positions': [{'position_id': 'video', 'purpose': 'segment'}],
+         'productions': [{'model_card_id': 'still', 'role': 'start_frame', 'position_id': position_id}]},
+        {'id': 'still', 'type': 'model.image'},
+    ])
+    response = await save(runtime, document, 1, 'invalid-position')
+    assert response.status_code == 422
+    assert (await runtime.client.get(runtime.url)).json()['data']['revision'] == 1
