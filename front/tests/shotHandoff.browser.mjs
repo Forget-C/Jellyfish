@@ -27,6 +27,7 @@ try {
   const front = document.cards.find(card => card.id === 'rain')
   front.config = { ...front.config, seconds: 8 }
   front.input_bindings = []
+  document.input_order = { rain: { first_frame: ['first_frame'], last_frame: ['last_frame'] } }
   for (const [port, color] of [['first_frame', 'red'], ['last_frame', 'magenta']]) {
     const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=128x128',
       '-frames:v', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1'])
@@ -35,6 +36,8 @@ try {
     } })
     assert.ok(upload.ok(), await upload.text())
     document.cards.push({ id: port, type: 'content.image', file_id: (await upload.json()).data.id })
+    document.edges ??= []
+    document.edges.push({ id: port, source_card: port, source_port: 'image', target_card: 'rain', target_port: port })
     front.input_bindings.push({ id: port, input_port: port,
       source: { canvas_id: id, card_id: port, port_id: 'image', position: 0 } })
   }
