@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const batch = process.argv.includes('--batch-writing')
+const migration = process.argv.includes("--migration")
+const batch = migration || process.argv.includes('--batch-writing')
 const writing = batch || process.argv.includes('--writing')
 const dynamic = process.argv.includes('--dynamic')
 const editPrompt = process.argv.includes('--edit-prompt')
@@ -25,7 +26,7 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: batch ? 37154 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: batch ? 38154 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: migration ? 37162 : batch ? 37154 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: migration ? 38162 : batch ? 38154 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -811,6 +812,27 @@ try {
     const attempts = (await send(controls)).direction_calls.slice(-6)
     assert.deepEqual(attempts.filter(row => row.at(-1).includes('"storyboard"')).map(row =>
       JSON.parse(row.at(-1)).storyboard.writing.position.start_seconds), [7, 7, 7])
+    if (migration) {
+      await click('拆镜')
+      await page.getByLabel('切点说明').fill('第三声落下')
+      await page.getByLabel('切点秒数').fill('7')
+      await page.getByText('制作成果对应', { exact: true }).waitFor({ timeout: 3000 })
+      await click('取消拆镜')
+      assert.deepEqual(await send(detail), finished)
+      await click('拆镜')
+      await page.getByLabel('切点说明').fill('第三声落下')
+      await page.getByLabel('切点秒数').fill('7')
+      const change = async name => {
+        const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click(name)
+        const response = await saved
+        assert.ok(response.ok(), await response.text())
+        return storyboardRequests(other, controls).send(detail)
+      }
+      const split = await change('确认拆镜')
+      assert.deepEqual(split.video_positions.map(v => [v.shot_id, v.start_seconds, v.end_seconds]), [
+        [split.shots[0].id, 0, 7], [split.shots[1].id, 0, 5]])
+    }
   } else if (writing) {
     const imagePrompt = page.getByLabel('图片提示词正文').locator('xpath=ancestor::fieldset[1]')
     await imagePrompt.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
