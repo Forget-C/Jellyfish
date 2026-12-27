@@ -661,7 +661,9 @@ const provider = createHttpServer(async (request, response) => {
       const target = { kind: 'video_prompt_segment', segment_id: 'text' }
       const edit = { card_id: card.id, target, text: '缓慢推近' }
       const operation = readCoverageOnly ? preview(['target', 'other'].map(card_id => ({
-        title: card_id + '推近速度', changes: [editChange({ ...edit, card_id })],
+        title: card_id + '推近速度', changes: [editChange({ ...edit, card_id,
+          target: { ...target, segment_id: draft.cards.find(item => item.id === card_id).prompt.segments[0].id },
+        })],
       }))) : preview(card.prompt?.segments?.some(segment => segment.id === 'path') ? [
         { title: '推进轨迹', changes: [editChange(edit), editChange({ card_id: card.id,
           target: { kind: 'video_prompt_segment', segment_id: 'path' }, text: '直线' })] },
