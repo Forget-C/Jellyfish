@@ -1,10 +1,12 @@
+import { ScriptLink, ShotLink } from './PlanLocation'
+import type { DesignFocus } from './designFocus'
 import { bridgeCondition } from './videoDraft'
 import type { PlanRead, StillPosition, VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { purposes } from './ShotStill'
 
 /** 正式成果独立于历史任务回执，缺正文时不采用编辑器内的规则预填。 */
-export function UndeliveredProgress({ plan }: { plan: PlanRead }) {
+export function UndeliveredProgress({ plan, locate }: { plan: PlanRead; locate: (focus: DesignFocus) => void }) {
   const t = useUiText()
   const body = ({ shot_id, approach_id, position }: VideoPosition | StillPosition) => {
     const saved = plan.position_prompts?.find(row => row.shot_id === shot_id && row.approach_id === approach_id &&
@@ -20,6 +22,7 @@ export function UndeliveredProgress({ plan }: { plan: PlanRead }) {
       return <div key={index}>
         {t(issue.review ? '待核对' : '存在冲突')} · {scene < 0 ? t('整个方案') : t('第 {{count}} 场', { count: scene + 1 })}
         {' · '}{t(issue.reason)} · {t(issue.next_step)}
+        <ScriptLink id={issue.target} plan={plan} locate={locate} />
       </div>
     })}
     {plan.shots.map((shot, index) => {
@@ -31,7 +34,7 @@ export function UndeliveredProgress({ plan }: { plan: PlanRead }) {
       return <article key={shot.id}>
         <b>{scenes.join('、')} · {t('第 {{count}} 镜', { count: index + 1 })} · {shot.intent} · {
           stills.length || main.length ? t('已规划') : t('仅设计，可继续安排制作')
-        }</b>
+        }</b> <ShotLink id={shot.id} plan={plan} locate={locate} />
         {stills.map(row => <div key={row.position.position_id}>
           {t(purposes[row.position.purpose as keyof typeof purposes])} · {row.position.intent} · {
             row.position.purpose === 'external' ? row.source : <>

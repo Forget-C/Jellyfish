@@ -198,7 +198,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
     {plan && <p>{t('正在编辑拍摄方案，保存不会改动当前画布设计。试拍和画布修改也不会自动写回方案。')}</p>}
     {plan && !!plan.shots?.length && <details>
       <summary>{t('查看未交付成果')}</summary>
-      <UndeliveredProgress plan={plan} />
+      <UndeliveredProgress plan={plan} locate={setFocus} />
     </details>}
     {ownership.status}
     {ownership.paused && <>

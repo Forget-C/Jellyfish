@@ -1,3 +1,4 @@
+import { ScriptLink, ShotLink } from './PlanLocation'
 import { WritingCandidate } from './PromptWriting'
 import type { ShotChange } from './ShootingPlanName'
 import { StructureReview } from './ShotStructure'
@@ -92,14 +93,7 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
       focused.current = selected.task_id
     }
   }, [selected])
-  const shotLink = (id: string) => {
-    const index = plan.shots?.findIndex(row => row.id === id) ?? -1
-    if (index < 0) return <span key={id}>{t('原镜头已变化，请重新核对')}</span>
-    return <Button key={id} size="small" onClick={event => {
-      event.currentTarget.focus()
-      locate({ part: 'shot', target: id })
-    }}>{t('定位第 {{count}} 镜', { count: index + 1 })}</Button>
-  }
+  const shotLink = (id: string) => <ShotLink key={id} id={id} plan={plan} locate={locate} />
   const script = plan.structured_script
   const pending = pendingScriptTargets(script)
   const direction = plan.direction
@@ -239,7 +233,9 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
           {task.result?.draft_review?.findings.map((issue: DraftFinding, index: number) =>
             <p key={index}><b>{severity[issue.severity]}</b> · {positions.get(issue.target) || issue.target} · {
               issue.target === scene.id ? t('第 {{count}} 场', { count: number }) : issue.position ? task.metadata?.inspected_shots?.[issue.position - 1] || t('第 {{count}} 镜', { count: issue.position }) : t('缺少承担镜头')
-            }<br />{[issue.basis, issue.reason, issue.impact, issue.next_step].join(' · ')}</p>)}
+            }
+              {!issue.position && <ScriptLink id={issue.target} plan={plan} locate={locate} />}
+              <br />{[issue.basis, issue.reason, issue.impact, issue.next_step].join(' · ')}</p>)}
           {task.metadata?.choice?.action !== 'reject' && (task.result?.shots ?? task.metadata?.draft_checkpoint?.shots)?.map((shot: Omit<PlanShot, 'id'>, index: number) =>
             <p key={index}>{plan.adopted_drafts?.[task.task_id] &&
               (plan.shots?.some(row => row.id === plan.adopted_drafts?.[task.task_id]?.[index]) ? t('已采用') : t('待核对'))} {t('第 {{count}} 镜', { count: index + 1 })} · {shot.item_ids.map(id => positions.get(id) || id).join(' · ')}<br />

@@ -1,3 +1,4 @@
+import { ScriptLink, ShotLink } from './PlanLocation'
 import { usePlanDraft } from './planDraft'
 import { ProductionImpact } from './ProductionImpact'
 import { PromptImpact } from './PromptImpact'
@@ -48,9 +49,22 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
   const [deleting, setDeleting] = useState<string>()
   const [filter, setFilter] = useState('')
   const [destination, setDestination] = useState<string>()
+  const [excerpt, setExcerpt] = useState<{ id: string; origin: HTMLElement }>()
+  const excerptRef = useRef<HTMLElement>(null)
+  useDesignFocus('script-item', id => {
+    setVisit(undefined)
+    if (document.activeElement instanceof HTMLElement) setExcerpt({ id, origin: document.activeElement })
+  }, false, '')
+  useLayoutEffect(() => {
+    if (excerpt) {
+      excerptRef.current?.focus()
+      excerptRef.current?.scrollIntoView({ block: 'center' })
+    }
+  }, [excerpt])
   const [visit, setVisit] = useState<{ id: string; origin: HTMLElement; filter: string }>()
   const [promptId, setPromptId] = useState<string>()
   useDesignFocus('shot', (id, prompt) => {
+    setExcerpt(undefined)
     setPromptId(prompt)
     const origin = document.activeElement
     if (origin instanceof HTMLElement) setVisit({ id, origin, filter })
@@ -99,8 +113,9 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
     {shot.duration > shot.limit_seconds && <strong role="alert">{t('超出时限')}</strong>}
   </>
   const positions = plan.structured_script.scenes.flatMap((scene, n) => scene.items.map((item, i) => ({
-    id: item.id, story: scene.story_time, order: plan.shooting_order.indexOf(scene.id) + 1, scene: scene.id, text: t('第 {{count}} 场', { count: n + 1 }) + ' · ' + (i + 1) + ' · ' + item.text,
+    id: item.id, content: item.text, story: scene.story_time, order: plan.shooting_order.indexOf(scene.id) + 1, scene: scene.id, text: t('第 {{count}} 场', { count: n + 1 }) + ' · ' + (i + 1) + ' · ' + item.text,
   })))
+  const anchor = positions.findIndex(row => row.id === excerpt?.id)
   const options = positions.filter(row => plan.shooting_order.includes(row.scene))
   const source = (id: string, shot: PlanShot) => {
     const position = positions.find(row => row.id === id)
@@ -179,14 +194,8 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
         {plan.shot_issues.map((item, i) => <p key={i} style={{ overflowWrap: 'anywhere' }}>
           <strong>{item.review ? t('待核对') : t('存在冲突')} · {t(item.reason)}</strong>
           {' · '}{positions.find(row => row.id === item.target)?.text ?? (item.target || t('明确总时长'))}
-          {item.shot_ids.map(id => {
-            const index = shots.findIndex(row => row.id === id)
-            return index < 0 ? <span key={id}>{t('原镜头已变化，请重新核对')}</span>
-              : <Button key={id} size="small" onClick={event => {
-                event.currentTarget.focus()
-                locate({ part: 'shot', target: id })
-              }}>{t('定位第 {{count}} 镜', { count: index + 1 })}</Button>
-          })}
+          <ScriptLink id={item.target} plan={plan} locate={locate} />
+          {item.shot_ids.map(id => <ShotLink key={id} id={id} plan={plan} locate={locate} />)}
           <br />{item.impact} · {t(item.next_step)}
         </p>)}
       </details>
@@ -196,6 +205,16 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
       {typeof exact === 'number' && <> · {t('明确总时长')} · {exact} {t('秒')}
         {total !== exact && <strong role="alert">{t('待核对')}</strong>}</>}
     </p>}
+    {excerpt && <section ref={excerptRef} tabIndex={-1} aria-label={t('剧本位置')}>
+      {anchor < 0 ? t('原设计位置已变化，请在当前方案中重新选择。') :
+        positions.slice(Math.max(0, anchor - 1), anchor + 2).map(row =>
+          <p key={row.id}>{row.id === excerpt.id ? <mark>{row.content}</mark> : row.text}</p>)}
+      <Button size="small" onClick={() => {
+        setExcerpt(undefined)
+        excerpt.origin.focus()
+        excerpt.origin.scrollIntoView({ block: 'center' })
+      }}>{t('返回定位处')}</Button>
+    </section>}
     {!!shots.length && <label>{t('按剧本位置查镜头')}
       <select disabled={!!draft || !!operation || !!deleting || !!applying || busy} style={{ width: '100%', minHeight: 36 }} value={filter}
         onChange={e => setFilter(e.target.value)}>
