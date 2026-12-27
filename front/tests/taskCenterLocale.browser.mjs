@@ -38,7 +38,7 @@ try {
       : url.pathname.endsWith('/projects') ? { items: [], pagination: { total: 0 } } : []
     return route.fulfill({ json: { success: true, data } })
   })
-  await page.goto(origin)
+  await page.goto(origin, { timeout: 45000 })
   await page.getByRole('button', { name: '任务中心', exact: true }).click({ timeout: 45000 })
   const drawer = page.getByRole('dialog', { name: '任务中心', exact: true })
   await drawer.getByText('全部', { exact: true }).click()

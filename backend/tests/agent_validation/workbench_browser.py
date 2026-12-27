@@ -22,7 +22,11 @@ def run(kind):
         ('answer', '核对交谈时的站位。'), ('clarify', '请说明要调整的站位。')]]
     answers.extend(revision_responses(correction, False)[1:] if kind == 'modify' else [stream('保留原草案。')])
     handler = provider if failed else partial(card_provider, gate=None, continuation=answers)
-    with workload(iter(failure_responses(False)) if failed else False, provider_handler=handler) as (client, db, receipts, launch):
+    if failed:
+        # 浏览器先询问再明确修复，API 对照另测将询问误判成修改。
+        answers = failure_responses(False)
+        answers[2] = (json.dumps(dict(intent='answer', reply='可以补齐关联。')), 'stop')
+    with workload(iter(answers) if failed else False, provider_handler=handler) as (client, db, receipts, launch):
         def get(path):
             return data(client.get(path))
 
