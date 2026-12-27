@@ -26,6 +26,7 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
     await accept(runtime)
     images = [solid_png((i, 0, 0)) for i in (40, 80, 120, 160)]
     calls = []
+    truncate = None
 
     def provider(request):
         if request.url.host != 'vision.test':
@@ -33,8 +34,10 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
         content = json.loads(request.content)['messages'][1]['content']
         calls.append(base64.b64decode(content[1]['image_url']['url'].split(',')[1]))
         item, = json.loads(content[0]['text'])['requirements']
+        assert '画面为红色' in item['text']
+        finish = 'length' if calls[-1] == truncate else 'stop'
         answer = {'item_id': item['item_id'], 'outcome': 'conforming', 'message': '可见红色', 'visible_evidence': '画面左上方为红色'}
-        return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
+        return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': finish, 'message': {
             'role': 'assistant', 'content': json.dumps({'results': [answer]})}}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as transport:
@@ -102,9 +105,28 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
             (await client.post(checks + f"/reports/{first['id']}/cancel")).raise_for_status()
             await advance()
             by_id = {row['id']: row for row in (await client.get(checks + '/reports')).json()['data']}
+            single_report = by_id[report['id']]
+            assert single_report['product']['file_id'] == node['outputs'][2]['file_id']
+            assert single_report['results'][0]['outcome'] == 'conforming'
             assert by_id[first['id']]['executions'][0]['status'] == 'cancelled'
             assert by_id[second['id']]['executions'][0]['status'] == 'succeeded'
             assert len(calls) == 7 and calls[-1] == images[1]
+
+            # 完整 JSON 也不能覆盖截断回执，另一份独立报告仍可用。
+            truncate = images[0]
+            accepted = (await client.post(batch + '/runs', json={
+                **pair, 'request_id': 'truncated'})).raise_for_status().json()['data']
+            await advance()
+            await advance()
+            assert sorted(calls[7:]) == sorted(images[:2])
+            history = (await client.get(checks + '/reports')).raise_for_status().json()['data']
+            by_id = {entry['id']: entry for entry in history}
+            failed, usable = [by_id[entry['id']] for entry in accepted]
+            assert failed['executions'][0]['status'] == 'failed' and not failed['results']
+            assert usable['executions'][0]['status'] == 'succeeded'
+            result, = usable['results']
+            assert result['outcome'] == 'conforming' and result['boundary']
+            assert result['observed_media'][0]['file_id'] == usable['product']['file_id']
 
             # 按位置跟随重新生成，旧预览须重新确认，受理后的记录不被新结果改写。
             candidate = (await client.get(url + '/cards/check/outputs')).json()['data']['candidates'][1]
@@ -126,10 +148,11 @@ async def test_batch_check_counts_one_input_four_outputs_and_one_import(runtime,
             assert row['current'] and row['product']['position'] == 1 and row['target_card_id'] == 'image'
             chosen = {'request_id': row['key'], **body, 'keys': [row['key']], 'expected_calls': 1}
             assert (await client.post(batch + '/runs', json={**chosen, 'keys': [old['key']]})).status_code == 409
-            assert len(calls) == 7
+            assert len(calls) == 9
             report, = (await client.post(batch + '/runs', json=chosen)).raise_for_status().json()['data']
             assert report['product']['file_id'] == row['product']['file_id']
             await advance()
-            assert calls[7:] == [images[1]]
+            assert calls[9:] == [images[1]]
+
         finally:
             worker.text_pool.shutdown(wait=False)
