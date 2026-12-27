@@ -38,3 +38,4 @@ CANVAS_TEST_PYTHON="$PWD/backend/.venv/bin/python" node front/tests/planShot.bro
 ```
 
 13+1 通过，目标 Pylint 10，类型检查、ESLint、浏览器通过。沿用 Vite 样式、动态导入及 Node 弃用警告。37164、38164 启动前空闲，退出后已释放，隔离库和 Worker 随测试退出。
+本票独立依赖、三个浏览器缓存、临时日志与 lint 缓存已清理。
