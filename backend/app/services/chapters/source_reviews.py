@@ -38,6 +38,49 @@ def planned_requests(reviews, exclude=None):
     return sum(1 + bool(item.get("protect_owner")) for task_id, item in reviews.items() if task_id != exclude)
 
 
+def _request_layers(root, row, task_limit, operation_limit):
+    layers = {}
+    for name, task, field, limit in (
+        ("task", row, "budget_usage", task_limit),
+        ("operation", root, "operation_usage", operation_limit),
+    ):
+        usage = (task.execution_state or {}).get(field, {})
+        pending = usage.get("pending_requests", 0)
+        settled = usage.get("requests", 0) - pending
+        layers[name] = BudgetLayer({"requests": limit}, {"requests": settled}, {"requests": pending})
+    return layers
+
+
+def guard_storyboard(root, row, budget, *, tool=None):
+    """与修正请求同事务保留复查。只有原场进入复查阶段才能转占。"""
+    reviews = (root.execution_progress or {}).get("reviews", {})
+    used = (root.execution_state or {}).get("operation_usage", {})
+    limits = budget.operation_limits
+    repair = tool == "repair_storyboard_issue"
+    if repair and used.get("corrections", 0) >= limits["corrections"]:
+        raise BudgetExceeded("操作总预算：自主修正轮次已达上限", "operation", "corrections")
+    # 退出本轮而没有可用修改时不再等待复查。别场的预留不能一同释放。
+    recheck = not tool and row.stage == "rechecking_storyboard"
+    if not recheck and not budget.local:
+        save_review(root, row.id, None)
+    elif not recheck and not tool and row.id not in reviews:
+        save_review(root, row.id, dict(key=row.id, kind="review"))
+    reviews = (root.execution_progress or {}).get("reviews", {})
+    plan = {row.id: NecessaryStep({"requests": 1}, "review")} if row.id in reviews else {}
+    layers = _request_layers(root, row, budget.requests, limits["requests"])
+    others = planned_requests(reviews, row.id)
+    view = ExecutionBudget(layers, plan=plan, other_planned={"requests": others})
+    key = row.id if recheck and plan else None
+    decision = reserve_budget(view, {"requests": 1}, step=key)
+    if decision.reason != "allow":
+        if decision.checks["task", "requests"].gap:
+            raise BudgetExceeded("任务模型请求次数已达上限", "task", "requests")
+        reason = "已预留必要复核请求" if others or plan else "模型请求次数已达上限"
+        raise BudgetExceeded(f"操作总预算：{reason}", "operation", "requests")
+    if key:
+        save_review(root, row.id, None)
+
+
 def reserve_review(root, row, budget):
     """在章节首次占用请求的事务中转占，最终报文仍须核准。"""
     reviews = (root.execution_progress or {}).get("reviews")
@@ -46,15 +89,7 @@ def reserve_review(root, row, budget):
     step = reviews.get(row.id)
     key = step["key"] if step else None
     remaining = planned_requests(reviews, row.id)
-    layers = {}
-    for name, task, field, limits in (
-        ("task", row, "budget_usage", budget.task_limits),
-        ("operation", root, "operation_usage", budget.operation_limits),
-    ):
-        usage = (task.execution_state or {}).get(field, {})
-        pending = usage.get("pending_requests", 0)
-        settled = usage.get("requests", 0) - pending
-        layers[name] = BudgetLayer({"requests": limits["requests"]}, {"requests": settled}, {"requests": pending})
+    layers = _request_layers(root, row, budget.task_limits["requests"], budget.operation_limits["requests"])
     plan = {}
     if step:
         received = budget.review_message and key == review_key(*budget.review_message)
