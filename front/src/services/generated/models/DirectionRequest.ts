@@ -3,6 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 export type DirectionRequest = {
+    /**
+     * 仅生成指定场次的待审文字分镜，不写入正式镜头
+     */
+    storyboard?: boolean;
     object_question?: ('missing' | 'group' | 'independent' | 'appearance' | null);
     /**
      * 仅为指定剧本条目生成走位候选

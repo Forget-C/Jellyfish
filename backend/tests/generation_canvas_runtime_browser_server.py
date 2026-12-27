@@ -147,6 +147,11 @@ class ControlledModel:
                 return AIMessage(content='', usage_metadata=usage, tool_calls=[dict(id='scope', name='read_direction_scope', args={})],
                                  response_metadata={'finish_reason': 'tool_calls'})
             scope = json.loads(messages[-1].content)
+            if 'storyboard' in scope:
+                item = scope['scenes'][0]['items'][0]
+                shot = dict(item_ids=[item['id']], picture='晨光下空厂', sound='远处一声汽笛', intent='以声衬静',
+                            technique=scope['storyboard']['design']['camera']['text'] + '留白', duration=4)
+                return AIMessage(content=json.dumps(dict(shots=[shot]), ensure_ascii=False))
             if 'objects' in scope:
                 proposals = [dict(name='木椅', reason='需要特写'), dict(name='花瓶', reason='易碎道具')]
                 if scope['objects']['question'] == 'independent':

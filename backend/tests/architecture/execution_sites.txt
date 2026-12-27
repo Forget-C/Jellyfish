@@ -40,6 +40,9 @@ services/chapters/source_lookup.py review agent.invoke
 services/chapters/source_lookup.py review build_chat_agent
 services/chapters/source_lookup.py review_segments llm.invoke
 services/chapters/storyboard_batches.py _ask llm.invoke
+services/chapters/storyboard_draft.py decide llm.invoke
+services/chapters/storyboard_draft.py generate_draft agent.invoke
+services/chapters/storyboard_draft.py generate_draft build_chat_agent
 services/chat/analysis_tools.py _simplify SCRIPT_SIMPLIFICATION.invoke
 services/chat/analysis_tools.py _simplify SCRIPT_SIMPLIFICATION.invoke
 services/chat/analysis_tools.py simplify_script build_provider_agent_model
