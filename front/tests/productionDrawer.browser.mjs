@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 's10a-production-drawer-', port: 19338, apiPort: 18338, env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
+})
+try {
+  const page = await device()
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const project = 'canvas-project'
+  const query = '?project_id=' + project
+  const chapter = studio + '/chapters/retained'
+  await send(studio + '/chapters', { id: 'retained', project_id: project, title: '旧雨', index: 1, raw_text: '月下雨停。' })
+  const { id, document } = await send(chapter + '/canvases' + query + '&request_id=' + crypto.randomUUID(), undefined, 'POST')
+  const path = studio + '/generation-canvases/' + id + query
+  const shot = { id: 'door', type: 'direction.shot', name: '开门',
+    production_positions: [{ position_id: 'first', purpose: 'start_frame' }, { position_id: 'second', purpose: 'key_frame' }],
+    productions: [{ model_card_id: 'sun', position_id: 'first', role: 'start_frame' }] }
+  await send(path, { request_id: crypto.randomUUID(), expected_revision: 0,
+    document: { ...document, cards: [...document.cards, shot, { id: 'sun', type: 'model.image' }],
+      display_titles: { 'card:sun': '日光' } } }, 'PUT')
+  await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  await page.locator('article[data-card-id="door"]').waitFor()
+  const writes = []
+  page.on('request', request => {
+    if (request.url().includes('/generation-canvases/') && request.method() !== 'GET') writes.push(request.url())
+  })
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('生成控制').click({ timeout: 4000 })
+  const drawer = page.getByRole('complementary', { name: '生成控制' })
+  await drawer.getByText('开门', { exact: true }).click()
+  await drawer.getByText('关键图 2', { exact: true }).waitFor()
+  await drawer.getByText('尚未建卡').waitFor()
+  await drawer.getByText('日光', { exact: true }).waitFor()
+  await drawer.getByRole('button', { name: '查看成果' }).click()
+  await page.getByText('没有符合筛选条件的文件').waitFor()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('dialog', { name: '画布成果' }).getByRole('button', { name: '生成控制' }).click()
+  await page.getByRole('dialog', { name: '生成控制' }).getByText('日光', { exact: true }).waitFor()
+  await button('定位原卡').click()
+  await page.locator('.generation-card-editor:visible').waitFor()
+  assert.deepEqual(writes, [])
+  const receipts = await send(controls)
+  assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
+  console.log('Production drawer passed', id)
+} finally { await cleanup() }

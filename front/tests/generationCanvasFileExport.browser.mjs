@@ -32,8 +32,8 @@ async function publish(canvas, runId, items) {
   const db = new DatabaseSync(database)
   try {
     db.exec('PRAGMA busy_timeout = 8000; BEGIN IMMEDIATE')
-    const insertFile = db.prepare("INSERT INTO files(id,type,name,storage_key,tags,content_type,created_at) VALUES (?,'image',?,?,'[]','image/png',?)")
-    for (const { id, name, order } of items) insertFile.run(id, name, 'fixture/' + id + '.png', '2026-12-01 00:00:' + String(order).padStart(2, '0'))
+    const insertFile = db.prepare("INSERT INTO files(tenant_id,owner_user_id,id,type,name,storage_key,tags,content_type,created_at) VALUES ('default','admin',?,'image',?,?,'[]','image/png',?)")
+    for (const { id, name, order } of items) insertFile.run(id, name, 'files/' + id + '.png', '2026-12-01 00:00:' + String(order).padStart(2, '0'))
     db.prepare("INSERT INTO generation_canvas_runs(id,canvas_id,lifecycle,revision) VALUES (?,?,'finished',0)").run(runId, canvas.id)
     const nodeId = runId + '-node'
     const results = items.map(({ id }, position) => ({
@@ -89,12 +89,14 @@ try {
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
-  page.setDefaultTimeout(8000)
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  // 先加载画布列表，隔离首次 Vite 模块转换与画布请求计时。
+  await page.goto(origin + '/canvases')
+  await page.getByRole('button', { name: /新建画布/ }).waitFor()
+  page.setDefaultTimeout(8000)
   await page.goto(origin + '/canvases/' + canvas.id)
-  await page.getByRole('button', { name: '更多操作', exact: true }).click()
-  await page.getByRole('button', { name: '画布文件', exact: true }).click()
-  const panel = page.getByRole('complementary', { name: '画布文件' })
+  await page.getByRole('button', { name: '画布成果', exact: true }).click()
+  const panel = page.getByRole('complementary', { name: '画布成果' })
   const select = () => panel.getByRole('checkbox', { name: '选择 镜头', exact: true })
   const exportButton = count => panel.getByRole('button', { name: '导出所选（' + count + '）', exact: true })
   const download = async count => {

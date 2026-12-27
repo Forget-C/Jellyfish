@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Empty, Select, Spin } from 'antd'
-import { ArrowLeftOutlined, FileImageOutlined, FolderOpenOutlined, PlayCircleOutlined, SoundOutlined } from '@ant-design/icons'
+import { ControlOutlined, ArrowLeftOutlined, FileImageOutlined, FolderOpenOutlined, PlayCircleOutlined, SoundOutlined } from '@ant-design/icons'
 import { currentLanguage } from '../../../i18n'
 import { useUiText } from '../../../uiText'
 import { WorkbenchButton as Button, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
@@ -13,24 +13,31 @@ import { FileOwnership } from '../files/components/FileOwnership'
 import { CanvasFileUsages } from './CanvasFileUsages'
 import { ImageCardPreview } from './ImageContentCardSummary'
 import { PlaybackContent } from './MediaContentEditor'
+import { GenerationControl, type ProductionContext } from './GenerationControl'
 
 type UsageStatus = 'in_use' | 'unused'
 
 const mediaLabels = { image: '图片', video: '视频', audio: '音频' } as const
 const mediaIcons = { image: FileImageOutlined, video: PlayCircleOutlined, audio: SoundOutlined }
 
-export function CanvasFiles({ canvasId, projectId, chapterId, menuTrigger, savedRevision, publication, onLocate }: {
-  canvasId: string
+export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publication, onLocate, onInspect, ...context }: ProductionContext & {
   projectId: string
   chapterId?: string
-  menuTrigger: HTMLButtonElement | null
   savedRevision: number | undefined
   publication: string
-  onLocate: (cardId: string) => void
+  onInspect: (id: string) => void
 }) {
+  const canvasId = canvas.id
   const uiText = useUiText()
   const exportState = useCanvasFileExport(canvasId, projectId)
-  const [open, setOpen] = useState(false)
+  const [view, setView] = useState<'control' | 'files'>()
+  const [expanded, setExpanded] = useState<string[]>([])
+  const trigger = useRef<HTMLElement>()
+  const controlScroll = useRef(0)
+  const fileScroll = useRef({ queryKey: '', top: 0 })
+  const fileList = useRef<HTMLUListElement>(null)
+  const open = view === 'files'
+  const control = view === 'control'
   const [mediaType, setMediaType] = useState<FileType>()
   const [sourceCardId, setSourceCardId] = useState<string>()
   const [usageStatus, setUsageStatus] = useState<UsageStatus>()
@@ -45,6 +52,13 @@ export function CanvasFiles({ canvasId, projectId, chapterId, menuTrigger, saved
   const listArea = useRef<HTMLElement>(null)
   const queryKey = JSON.stringify([mediaType, sourceCardId, usageStatus, page])
   const currentResult = result?.key === queryKey ? result.data : undefined
+
+  useLayoutEffect(() => {
+    const list = fileList.current
+    if (!list || !open) return
+    list.scrollTop = fileScroll.current.queryKey === queryKey ? fileScroll.current.top : 0
+    return () => { fileScroll.current = { queryKey, top: list.scrollTop } }
+  }, [open, queryKey])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -85,17 +99,40 @@ export function CanvasFiles({ canvasId, projectId, chapterId, menuTrigger, saved
   const sourceName = (source: CanvasFileSource) => source.deleted
     ? uiText('{{name}} · 来源卡已删除', { name: source.name })
     : source.name
-  const close = () => { previewTrigger.current = undefined; setOpen(false); setPreview(undefined) }
+  const close = () => { previewTrigger.current = undefined; setView(undefined); setPreview(undefined) }
   const locate = (cardId: string) => { close(); onLocate(cardId) }
   const formattedTime = new Intl.DateTimeFormat(currentLanguage(), { dateStyle: 'medium', timeStyle: 'short' })
 
+  const title = uiText(control ? '生成控制' : '画布成果')
+  const uniqueSource = preview?.sources.length === 1 ? preview.sources[0] : undefined
+  const selected = preview ? uniqueSource?.deleted ? undefined : uniqueSource?.card_id : sourceCardId
+  const showControl = () => {
+    const owner = selected && canvas.cards?.find(card => 'productions' in card && card.productions?.some(item => item.model_card_id === selected))
+    if (owner && !expanded.includes(owner.id)) setExpanded([...expanded, owner.id])
+    setView('control')
+  }
   return <>
-    <Button variant="quiet" icon={<FolderOpenOutlined />} data-menu-close aria-expanded={open}
-      onClick={open ? close : () => setOpen(true)}>{uiText('画布文件')}</Button>
-    <WorkbenchDetails drawer expandable ariaLabel={uiText('画布文件')} title={preview?.name ?? uiText('画布文件')}
-      open={open} onClose={close} trigger={menuTrigger || undefined}
-      headerLeading={preview && <WorkbenchIconButton variant="quiet" icon={<ArrowLeftOutlined />}
-        label={uiText('返回画布文件')} onClick={() => setPreview(undefined)} />}>
+    <WorkbenchIconButton variant="quiet" label={uiText('生成控制')} icon={<ControlOutlined />} aria-expanded={control}
+      onClick={event => { trigger.current = event.currentTarget; if (control) close(); else showControl() }} />
+    <WorkbenchIconButton variant="quiet" label={uiText('画布成果')} icon={<FolderOpenOutlined />} aria-expanded={open}
+      onClick={event => { trigger.current = event.currentTarget; if (open) close(); else setView('files') }} />
+    <WorkbenchDetails drawer expandable ariaLabel={title} title={open && preview ? preview.name : title}
+      open={!!view} onClose={close} trigger={trigger.current}
+      headerLeading={<>
+        {open && preview && <WorkbenchIconButton variant="quiet" icon={<ArrowLeftOutlined />}
+          label={uiText('返回画布文件')} onClick={() => setPreview(undefined)} />}
+        <Button size="small" onClick={control ? () => setView('files') : showControl}>{uiText(control ? '画布成果' : '生成控制')}</Button>
+      </>}>
+      {control && <GenerationControl {...context} canvas={canvas} onLocate={id => { close(); onInspect(id) }} expanded={expanded}
+        selected={selected} scroll={controlScroll}
+        toggle={id => setExpanded(expanded.includes(id) ? expanded.filter(key => key !== id) : [...expanded, id])}
+        onResults={id => {
+          setPreview(undefined)
+          setSourceCardId(id)
+          setPage(1)
+          if (id !== sourceCardId) exportState.clearSelection()
+          setView('files')
+        }} />}
       {open && <>
         {preview && <section ref={previewArea} tabIndex={-1} className="generation-drawer-media generation-files-preview" aria-label={uiText('媒体预览')}>
           {preview.media_type === 'image'
@@ -118,6 +155,8 @@ export function CanvasFiles({ canvasId, projectId, chapterId, menuTrigger, saved
             <Select aria-label={uiText('来源卡片')} value={sourceCardId || ''}
               classNames={{ popup: { root: 'generation-file-source-options' } }} options={[
               { value: '', label: uiText('全部来源') },
+              ...(sourceCardId && !result?.data.sources.some(source => source.card_id === sourceCardId)
+                ? [{ value: sourceCardId, label: canvas.display_titles?.['card:' + sourceCardId] || uiText('生成卡') }] : []),
               ...(result?.data.sources || []).map(source => ({ value: source.card_id, label: sourceName(source) })),
             ]} onChange={value => { setSourceCardId(value || undefined); setPage(1); exportState.clearSelection() }} />
             <Select<UsageStatus | ''> aria-label={uiText('使用状态')} value={usageStatus ?? ''} options={[
@@ -132,7 +171,7 @@ export function CanvasFiles({ canvasId, projectId, chapterId, menuTrigger, saved
             } />}
           {currentResult && <>
               <small role="status">{uiText('共 {{count}} 项文件', { count: currentResult.pagination.total })}</small>
-              {currentResult.items.length ? <ul className="generation-files-list">
+              {currentResult.items.length ? <ul ref={fileList} className="generation-files-list">
                 {currentResult.items.map(file => {
                   const Icon = mediaIcons[file.media_type]
                   const thumbnail = resolveAssetUrl(file.thumbnail) ?? (file.media_type === 'image' ? buildFileDownloadUrl(file.file_id) : undefined)
