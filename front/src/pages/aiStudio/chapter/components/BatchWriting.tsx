@@ -135,7 +135,7 @@ export function BatchWriting({ plan, save, disabled }: {
             {stale && <p role="alert">{t('依据已变，请重新决定')}</p>}
             <p>{t('候选待确认')}</p>
             <PromptPreview row={position} designs={plan.shot_designs?.[prompt.shot_id] ?? []} text={candidate.text}
-              busy={disabled || pending || stale} draft={design.text} label="批量编写候选"
+              busy={disabled || pending || stale} draft={design.text} label={t('批量编写候选')}
               setEdit={text => update({ ...results, [key]: { ...result, candidate: { ...candidate, text } } })} />
             {candidate.references?.map((ref, i) => <div key={i}>{i + 1} · {ref.participant_id} · {ref.purpose} · {ref.file_id}</div>)}
             <Button disabled={disabled || pending || stale || !candidate.text.trim()} onClick={async () => {

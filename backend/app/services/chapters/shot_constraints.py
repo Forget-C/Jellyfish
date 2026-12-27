@@ -2,6 +2,7 @@
 from collections import defaultdict
 
 from app.schemas.studio.shooting_plans import ShotIssue
+from app.services.chapters.shot_timing import speaker_names
 
 
 def issue(target, ids, reason, impact, step, *, review=False):
@@ -155,8 +156,7 @@ def _delivery(plan, actual):
             if item.kind == "dialogue":
                 if not any(b.kind == "dialogue" and b.item_id == item.id for shot in rows for b in shot.beats):
                     yield issue(item.id, ids, "未安排正式对白", item.text, "安排对白并核对字位")
-                names = [p.name for p in scene.participants if p.id in item.participation
-                         and "speaker" in item.participation[p.id].roles]
+                names = speaker_names(scene, item)
                 speaker = item.attributes.get("speaker")
                 if names and speaker and speaker != "、".join(names):
                     yield issue(item.id, ids, "发声者不一致", f'{speaker} / {"、".join(names)}', "核对正式剧本发声者")

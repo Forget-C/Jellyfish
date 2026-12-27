@@ -58,7 +58,7 @@ export function ShotDesigns({ shot, plan, apply, locate, navigatingDisabled, bus
       <p>{row.changed && <strong>{t('待核对')} · </strong>}
         {row.status ? t(statuses[row.status]) : t('待安排')}
         {other >= 0 && ' · ' + label(other + 1)} {row.note}
-        {row.cue_start != null && <> · {t('镜内起点')} {row.cue_start} {t('秒')}</>}</p>
+        {row.cue_start !== null && row.cue_start !== undefined && <> · {t('镜内起点')} {row.cue_start} {t('秒')}</>}</p>
       <Space wrap>
         <Button size="small" disabled={busy || !!draft || !available} onClick={() => open(row)}>{t('调整本镜落实')}</Button>
         <Button size="small" disabled={busy || navigatingDisabled || !available}

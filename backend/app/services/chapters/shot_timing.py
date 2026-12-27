@@ -14,6 +14,12 @@ def check_beats(plan, incoming):
             raise HTTPException(422, "请选择本镜正式对白范围")
 
 
+def speaker_names(scene, item):
+    """按正式参与者顺序署名，只取本条承担发声职责的人物。"""
+    return [p.name for p in scene.participants if p.id in item.participation
+            and "speaker" in item.participation[p.id].roles]
+
+
 def shot_timing(plan):
     """以参与职责识别说话人，不从画内人物猜测。"""
     items = {item.id: (scene, item) for scene in plan.structured_script.scenes for item in scene.items}
@@ -36,8 +42,7 @@ def shot_timing(plan):
             if beat.kind != "dialogue":
                 continue
             scene, item = items[beat.item_id]
-            names = [p.name for p in scene.participants if p.id in item.participation
-                     and "speaker" in item.participation[p.id].roles]
+            names = speaker_names(scene, item)
             speaker = "、".join(names) or item.attributes.get("speaker") or "发声者待核对"
             row.lines.append(f"{speaker} · {item.text[beat.first-1:beat.last]}")
             prior = previous.get(item.id)

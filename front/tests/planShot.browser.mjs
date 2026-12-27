@@ -718,23 +718,49 @@ journey: try {
     assert.match(affected, /0–7.*缺正文/)
     await remove.getByRole('button', { name: /取\s*消/ }).click()
     assert.deepEqual(await send(detail), result)
-    await selected.click()
-    await remove.getByRole('button', { name: '移出并保留成果' }).click()
-    const saveScope = async order => {
-      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
-      await click('保存方案')
+    const removeScene = async () => {
+      await selected.click()
+      await remove.getByRole('button', { name: '移出并保留成果' }).click()
+    }
+    const saveScope = async (order, change) => {
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT' &&
+        r.request().postDataJSON().shooting_order?.length === order.length, { timeout: 10000 })
+      await change()
       assert.ok((await saved).ok())
-      const read = await send(detail)
       await page.getByText('方案已保存', { exact: true }).waitFor({ timeout: 3000 })
+      const read = await send(detail)
       assert.deepEqual(read.shooting_order, order)
       for (const key of ['shots', 'still_positions', 'video_positions', 'position_prompts']) assert.deepEqual(read[key], result[key])
       result = read
     }
-    await saveScope([])
+    await saveScope([], removeScene)
+    await saveScope(['mill'], () => selected.click())
+    // 服务已移出，暂扣回执，原窗立即勾回。晚到的回执不能覆盖新选择。
+    const held = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const pattern = '**/' + plan.id
+    const delayRemoval = async route => {
+      if (route.request().method() !== 'PUT' || route.request().postDataJSON().shooting_order.length) return route.continue()
+      const response = await route.fetch()
+      held.resolve(response.ok())
+      await release.promise
+      await route.fulfill({ response })
+    }
+    await page.route(pattern, delayRemoval)
+    await saveScope(['mill'], async () => {
+      await removeScene()
+      await page.getByText('保存中…', { exact: true }).first().waitFor({ timeout: 5000 })
+      try {
+        assert.ok(await held.promise)
+        assert.deepEqual((await send(detail)).shooting_order, [])
+        await selected.click({ timeout: 3000 })
+      } finally { release.resolve() }
+    })
+    await page.unroute(pattern, delayRemoval)
+    await saveScope([], removeScene)
     await click('返回画布列表')
     await click(plan.name)
-    await selected.click()
-    await saveScope(['mill'])
+    await saveScope(['mill'], () => selected.click())
     await click('返回画布列表')
     await click('放弃方案 ' + plan.name)
     const discard = page.getByRole('dialog', { name: '放弃拍摄方案' })
