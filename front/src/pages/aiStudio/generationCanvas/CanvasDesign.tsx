@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Flex, Input, Select } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
-import type { CanvasDocument, CanvasStoryboardScene, ShotDesignCard } from '../../../services/generated'
+import type { CanvasDocument, CanvasSnapshot, ImageModelCard, TextModelCard, VideoModelCard, PromptInstruction, PromptDocument, CanvasStoryboardScene, ShotDesignCard } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 
 export const departments = {
@@ -65,7 +65,34 @@ export function CardDesign({ doc, id }: { doc: CanvasDocument; id: string }) {
     heading={shot.id === id ? undefined : shot.name || t('镜头')} />)}</div>
 }
 
-export function CanvasDesign({ doc, disabled, onChange }: {
+type Decision = '更新' | '保留原文' | '解除引用' | '暂缓核对'
+
+function uses(segment: NonNullable<PromptDocument['segments']>[number], doc: CanvasDocument, role: string): segment is PromptInstruction {
+  return segment.kind === 'instruction' && segment.command === '画布共同要求' && !segment.references?.length &&
+    segment.parameters?.canvas_id === doc.id && segment.parameters.role === role
+}
+
+// 暂缓只标注复核，显式引用仍按共同要求展开。保留则把当前位置固定为普通文字。
+function decide(doc: CanvasDocument, role: string, initial: string, decisions: Map<PromptInstruction, Decision>): CanvasDocument {
+  return { ...doc, cards: doc.cards?.map(card => {
+    if (!('prompt' in card) || !card.prompt?.segments) return card
+    const segments = card.prompt.segments.flatMap<NonNullable<PromptDocument['segments']>[number]>(segment => {
+      if (!uses(segment, doc, role)) return [segment]
+      const choice = decisions.get(segment)
+      if (!choice) return [segment]
+      if (choice === '解除引用') return []
+      if (choice === '保留原文') return [{ kind: 'text', id: segment.id, text: initial }]
+      const parameters = { ...segment.parameters }
+      if (choice === '暂缓核对') parameters.review_from = parameters.review_from ?? initial
+      else delete parameters.review_from
+      return [{ ...segment, parameters }]
+    })
+    return { ...card, prompt: { segments } }
+  }) }
+}
+
+export function CanvasDesign({ doc, disabled, onChange, outputs }: {
+  outputs?: CanvasSnapshot['current_outputs']
   doc: CanvasDocument; disabled: boolean; onChange: (doc: CanvasDocument) => void
 }) {
   const t = useUiText()
@@ -74,7 +101,9 @@ export function CanvasDesign({ doc, disabled, onChange }: {
   const [role, setRole] = useState('cinematography')
   const [draft, setDraft] = useState<string>()
   const [preview, setPreview] = useState(false)
-  const reset = () => { setDraft(undefined); setPreview(false) }
+  const [choices, choose] = useState(new Map<PromptInstruction, Decision>())
+  const [promoting, promote] = useState(false)
+  const reset = () => { choose(new Map()); promote(false); setDraft(undefined); setPreview(false) }
   const close = () => { reset(); setOpen(false) }
   const all = shots(doc)
   const title = (shot: ShotDesignCard) => shot.name || t('镜头') + ' ' + (all.indexOf(shot) + 1)
@@ -89,9 +118,20 @@ export function CanvasDesign({ doc, disabled, onChange }: {
   const scope = scopes.find(s => s.key === key) || scopes[0]
   const initial = values(scope)?.[role] || ''
   const text = draft ?? initial
+  const common = scope.owner === doc
   const next = preview ? apply(doc, scope, role, text.trim()) : doc
-  const changed = preview ? shots(next).flatMap((shot, i) =>
-    JSON.stringify(effective(doc, all[i], role, t)) !== JSON.stringify(effective(next, shot, role, t)) ? [title(all[i])] : []) : []
+  const models = (doc.cards || []).filter((card): card is ImageModelCard | TextModelCard | VideoModelCard => 'prompt' in card)
+  const name = (id: string) => doc.display_titles?.['card:' + id] || id
+  const dynamic = common ? models.flatMap(card => (card.prompt?.segments || []).flatMap((segment, i) =>
+    uses(segment, doc, role) ? [{ card, segment, index: i + 1 }] : [])) : []
+  const decisions = new Map(dynamic.map(({ segment }) => [segment, choices.get(segment) || '更新' as Decision]))
+  const lines = common && promoting ? models.flatMap(card => (card.prompt?.segments || []).flatMap(segment =>
+    segment.kind === 'text' ? (segment.text || '').split(/(?<=[。！？!?])|\n/).map(line => line.trim()).filter(Boolean)
+      .map(line => ({ card, line })) : [])) : []
+  const changedShots = preview ? shots(next).flatMap((shot, i) =>
+    JSON.stringify(effective(doc, all[i], role, t)) !== JSON.stringify(effective(next, shot, role, t)) ? [all[i]] : []) : []
+  const basis = models.filter(card => card.prompt_basis?.some(entry => changedShots.some(shot =>
+    entry.card_id === shot.id)))
   return <>
     <Button variant="quiet" data-menu-close onClick={() => setOpen(true)}>{t('专业设计')}</Button>
     <WorkbenchModal open={open} title={t('专业设计')} onCancel={close} footer={<Button onClick={close}>{t('完成')}</Button>}>
@@ -102,16 +142,48 @@ export function CanvasDesign({ doc, disabled, onChange }: {
         </Flex>
         <Select aria-label={t('专业')} value={role} options={Object.entries(departments).map(([value, label]) => ({ value, label: t(label) }))}
           onChange={value => { reset(); setRole(value) }} />
+        {common && !disabled && !preview && <>
+          <Button aria-pressed={promoting} onClick={() => promote(!promoting)}>{t('提为共同要求')}</Button>
+          {promoting && <Flex vertical style={{ maxHeight: '22vh', overflowY: 'auto' }}>
+            {lines.length ? lines.map(({ card, line }, i) => <Flex key={i} align="center" gap="small">
+              {name(card.id)}
+              <Button variant="quiet" onClick={() => { setDraft(line); promote(false) }}>{line}</Button>
+            </Flex>) : t('暂无可提取的正文')}
+          </Flex>}
+        </>}
         <Input.TextArea aria-label={t('设计要求')} rows={3} value={text} readOnly={disabled || preview}
           placeholder={t('清空后采用可解除此项要求')} onChange={e => setDraft(e.target.value)} />
         {!disabled && (preview ? <>
-          <div>{t('创作依据变化，不修改生成输入')}</div>
-          <div aria-label={t('影响镜头')}>{changed.join('、') || t('无')}</div>
+          <div>{t(dynamic.length ? '仅动态引用随共同要求更新，暂缓核对仍跟随更新' : '创作依据变化，不修改生成输入')}</div>
+          {basis.map(card => <div key={card.id}>{t('创作依据')} · {name(card.id)}</div>)}
+          {dynamic.map(({ card, segment, index }) => <Flex vertical key={JSON.stringify([card.id, segment.id])}>
+            <strong>{name(card.id)} · {index} · {t('动态输入')}</strong>
+            <span>{initial || t('来源缺失')} → {decisions.get(segment) === '保留原文' ? initial :
+              decisions.get(segment) === '解除引用' ? t('解除引用') : text.trim() || t('来源缺失')}</span>
+            {decisions.get(segment) !== '保留原文' && outputs?.[card.id]?.map(output => output.file_id &&
+              <span key={output.file_id}>{t('关联成果')} · {output.file_id}</span>)}
+            <Flex wrap gap="small">
+              {(['更新', '保留原文', '解除引用', '暂缓核对'] as const).map(action =>
+                <Button key={action} aria-pressed={decisions.get(segment) === action}
+                  variant={decisions.get(segment) === action ? 'secondary' : 'quiet'}
+                  disabled={action === '保留原文' && !initial}
+                  onClick={() => choose(new Map(choices).set(segment, action))}>{t(action)}</Button>)}
+            </Flex>
+          </Flex>)}
+          <div aria-label={t('影响镜头')}>{changedShots.map(title).join('、') || t('无')}</div>
           <Flex gap="small">
             <Button onClick={reset}>{t('取消预览')}</Button>
-            <Button variant="primary" onClick={() => { onChange(next); reset() }}>{t('采用设计')}</Button>
+            <Button variant="primary" onClick={() => { onChange(dynamic.length ? decide(next, role, initial, decisions) : next); reset() }}>{t('采用设计')}</Button>
           </Flex>
         </> : <Button disabled={text.trim() === initial.trim()} onClick={() => setPreview(true)}>{t('预览影响')}</Button>)}
+        {!preview && dynamic.map(({ card, segment, index }) => {
+          const from = segment.parameters?.review_from
+          if (typeof from !== 'string' || from === initial) return null
+          return <Flex key={JSON.stringify([card.id, segment.id])} gap="small" wrap>
+            {t('暂缓核对')} · {name(card.id)} · {index} · {from} → {initial || t('来源缺失')}
+            <Button disabled={disabled} onClick={() => onChange(decide(doc, role, initial, new Map([[segment, '更新']])))}>{t('确认更新')}</Button>
+          </Flex>
+        })}
         <strong>{preview ? t('采用后有效设计') : t('有效设计')}</strong>
         {shots(next).map((shot, i) => <div key={shot.id}>{title(all[i])}<Summary doc={next} shot={shot} /></div>)}
       </Flex>
