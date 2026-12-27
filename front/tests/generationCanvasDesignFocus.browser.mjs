@@ -89,7 +89,7 @@ try {
     assert.equal(await detail.getByRole('button', { name: /预设|高级设置|对比|应用|示例/ }).count(), 0)
     if (id === 'shot') {
       const labels = await detail.getByRole('textbox', { name: /内容$/ }).evaluateAll(fields => fields.map(field => field.getAttribute('aria-label')))
-      assert.deepEqual(labels, ['可见结果内容', '叙事作用内容', '声音内容', '预计时长内容'])
+      assert.deepEqual(labels, ['可见结果内容', '叙事作用内容', '预计时长内容', '声音内容'])
       assert.equal(await detail.getByRole('region', { name: '镜头制作' }).evaluate(node => !!(node.compareDocumentPosition(document.querySelector('[aria-label="预计时长内容"]')) & Node.DOCUMENT_POSITION_PRECEDING)), true)
     }
     if (id === 'shot') {

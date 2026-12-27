@@ -31,7 +31,7 @@ try {
   const id = page.url().split('/').at(-1)
   const read = () => send(studio + '/generation-canvases/' + id + '?project_id=canvas-project')
   await openCardList(page, '设计与验收')
-  await button('镜头卡').click()
+  await page.getByRole('navigation', { name: '添加卡片' }).getByRole('button', { name: '镜头卡', exact: true }).click()
   await page.locator('[data-card-id][data-selected="true"]').press('Enter')
   await page.getByRole('textbox', { name: '可见结果内容', exact: true }).fill('门缓缓打开')
   await button('编辑镜头名称').click()
@@ -90,12 +90,12 @@ try {
   const freeId = page.url().split('/').at(-1)
   for (const picture of ['抬手', '推门']) {
     await openCardList(page, '设计与验收')
-    await button('镜头卡').click()
+    await page.getByRole('navigation', { name: '添加卡片' }).getByRole('button', { name: '镜头卡', exact: true }).click()
     await page.locator('[data-card-id][data-selected="true"]').press('Enter')
     await page.getByRole('textbox', { name: '可见结果内容', exact: true }).fill(picture)
     await button('关闭详情').click()
   }
-  const second = page.locator('[data-card-type="direction.shot"]').filter({ hasText: '推门' })
+  const second = page.locator('article[data-card-id][data-card-type="direction.shot"]').filter({ hasText: '推门' })
   const grip = await second.locator('header').boundingBox()
   const beforeMove = await second.evaluate(node => node.offsetTop)
   await page.mouse.move(grip.x + 18, grip.y + 12)
