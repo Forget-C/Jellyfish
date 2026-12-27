@@ -283,10 +283,13 @@ async def test_mixed_waits(question_provider, tmp_path, videos):
             report = inventory(url)['canvases'][canvas]
             assert 'verify_pending_turn' in report['block'] and report['pending'] == 'question'
             full = [*args, '--pending', question.request_id, '--tasks', *active]
-            sql("UPDATE storyboard_drafts SET waiting_authorizations=JSON_ARRAY('extra') WHERE id='draft'", SOURCE)
-            before = dump(SOURCE)
-            extra = subprocess.run([*full, '--plan'], env=maintenance, capture_output=True, text=True)
-            assert extra.returncode and 'scope changed' in extra.stderr and dump(SOURCE) == before
+            for extra in ([None], [''], ['  '], ['open', None], ['extra']):
+                sql(f"UPDATE storyboard_drafts SET waiting_authorizations='{json.dumps(extra)}' WHERE id='draft'", SOURCE)
+                before = dump(SOURCE)
+                rejected = subprocess.run([*full, '--plan'], env=maintenance, capture_output=True, text=True)
+                assert rejected.returncode and 'scope changed' in rejected.stderr and dump(SOURCE) == before, extra
+                item = inventory(url)['drafts']['draft']
+                assert item['block'] == ([] if extra == ['extra'] else ['verify_authorization'])
             sql("UPDATE storyboard_drafts SET waiting_authorizations=NULL WHERE id='draft'", SOURCE)
             sql("UPDATE tasks SET provider_task_id=NULL WHERE id='video'", SOURCE)
             before = dump(SOURCE)

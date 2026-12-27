@@ -68,8 +68,8 @@ def pending_queue(rows, report):
             item = report['tasks'][row.id]
             linked = item['batch'] or item['root'] or item['children'] or row.retry_of_task_id
             # 有原受理的独立媒体继续按原编号跟踪，不随旧章节中断，也不能夹带待接续状态。
-            if (row.status == 'running' and 'remote_receipt' in item['keep'] and row.provider_id
-                    and not linked and row.execution_progress is None and not row.storyboard_interaction):
+            tracked_media = row.status == 'running' and 'remote_receipt' in item['keep'] and row.provider_id
+            if tracked_media and not linked and row.execution_progress is None and not row.storyboard_interaction:
                 continue
             state = records(row.storyboard_interaction)
             legacy = state.keys() == {'resume'} and standalone_step(state['resume'])

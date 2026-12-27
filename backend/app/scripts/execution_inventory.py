@@ -94,7 +94,10 @@ async def storyboard_links(db, tasks, projects):
         for scene, target in records(row.task_ids).items():
             link(tasks, entry, target, f'draft:{row.id}:{scene}', row.id)
         entry['release'] = legacy_waits(row)
-        if row.waiting_authorizations and not isinstance(row.waiting_authorizations, list):
+        # 旧等待只接受明确的场次编号，不能把过滤后的空列表当作没有授权。
+        waits = row.waiting_authorizations
+        if waits is not None and waits != {} and (
+                not isinstance(waits, list) or any(not isinstance(key, str) or not key.strip() for key in waits)):
             entry['block'].append('verify_authorization')
     revisions = select(DirectingRevision.id, DirectingRevision.source_task_id, Sequence.chapter_id).join(
         Sequence, Sequence.id == DirectingRevision.sequence_id)
