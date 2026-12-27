@@ -133,9 +133,11 @@ def selected_storyboards(limit, timing=None):
             assert retry != ids['a']
             wait_for(worker, lambda: all(run['status'] in ('failed', 'succeeded') for run in read()['runs']))
             result = next(run for run in submit()['runs'] if run['scene_id'] == 'a')
-            assert result['review_status'] == 'passed', result
-            assert len(receipts) == 3 and len(sent) == 2
-            assert data(client.get('/api/v1/film/tasks/' + retry + '/result'))['usage']['plan']['requests'] == 3
+            # 触限重试沿用原场次额度，不能替用户追加一次复核。
+            assert result['status'] == 'failed' and result['review_status'] != 'passed', result
+            assert len(receipts) == len(sent) == 2
+            retried = data(client.get('/api/v1/film/tasks/' + retry + '/result'))
+            assert retried['error_code'] == 'chapter_budget_exhausted'
 
 
 @pytest.mark.parametrize('action', ['repair', 'reject', 'pending'])

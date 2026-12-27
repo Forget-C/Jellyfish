@@ -312,9 +312,7 @@ class ChapterBudget(ExecutionBudget):
                 task.target_type != 'directing_sequence' and (task.execution_progress or {}).get('objects_basis')):
             budget.plan_id = budget.operation_root
         budget.is_draft = bool((snapshot.get('task_public_metadata') or {}).get('draft_id'))
-        if snapshot.get('budget_extension'):
-            budget.base_stage = 'additional'
-        elif task.retry_of_task_id or snapshot.get('review_retry_from') or (snapshot.get('chapter_request') or {}).get('retry_task_id'):
+        if task.retry_of_task_id or snapshot.get('review_retry_from') or (snapshot.get('chapter_request') or {}).get('retry_task_id'):
             budget.base_stage = 'retry'
         elif snapshot.get('chapter_revision_from') or (task.execution_state or {}).get('resume'):
             budget.base_stage = 'additional'

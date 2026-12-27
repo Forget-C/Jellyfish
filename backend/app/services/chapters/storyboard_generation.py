@@ -937,13 +937,9 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
                     checkpoint.pop('storyboard_structure', None)
                 state = previous.storyboard_interaction or {}
                 if (checkpoint.get('repair_details') or {}).get('status') == 'attempted':
-                    # 局部动作未核验前保存的是原稿，明确追加后只重开这次未完成的处理。
+                    # 局部动作未核验前保存的是原稿，重试仍保留已尝试的范围。
                     checkpoint['review'] = checkpoint.pop('review_repair')['report']
                     checkpoint.pop('repair_details')
-                    if task.input_snapshot['budget_extension'] and (repair := state.get('repair')):
-                        # 进入局部修正即登记范围。额度耗尽时只释放这次尚未完成的范围。
-                        attempted = [scope for scope in repair.get('attempted_scopes', []) if scope != repair['scope']]
-                        state = {**state, 'repair': {**repair, 'attempted_scopes': attempted}}
                 if document := checkpoint.get('document'):
                     checkpoint['document'] = {**document, 'storyboard': {**document['storyboard'], 'task_id': task.id}}
                 TaskService.restore_storyboard_retry(task, body.model_dump(mode='json'), checkpoint, state)

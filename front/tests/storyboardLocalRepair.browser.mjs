@@ -13,8 +13,8 @@ try {
   const { send } = storyboardRequests(page, controls)
   const button = name => page.getByRole('button', { name, exact: true })
   const chapters = studio + '/chapters'
-  for (const independent of [false, true]) {
-    const title = independent ? '保留其他镜头的问题' : '放弃产生新问题的修正'
+  for (const [independent, exhausted] of [[false, false], [true, false], [true, true]]) {
+    const title = exhausted ? '额度耗尽保留草稿' : independent ? '保留其他镜头的问题' : '放弃产生新问题的修正'
     const path = chapters + '/planning/storyboard-drafts/' + crypto.randomUUID()
     const query = '?project_id=canvas-project'
     const read = () => send(path + query)
@@ -36,7 +36,7 @@ try {
     const descriptions = ['林渡站在镜前', '倒影里是少年', '两人同时抬手']
     const advice = { ...conflict, kind: 'suggestion', requirements: '可再弱化反光', repair_targets: [] }
     await send(controls, { storyboard_repair_release: true, local_review: {
-      deplete: independent ? { input_tokens: 100, output_tokens: 65536, total_tokens: 65636 } : null,
+      deplete: exhausted ? { input_tokens: 100, output_tokens: 65536, total_tokens: 65636 } : null,
       initial: independent ? [conflict, newIssue] : [conflict], recheck: independent ? [advice] : [newIssue],
     },
       group_shots: { [raw]: ['mirror', 'reflection', 'hands'].map((id, i) => ({
@@ -47,14 +47,20 @@ try {
     await button('画布').click()
     await page.getByRole('region', { name: '创建中' }).getByText(title).click()
     await button('生成本场分镜').click()
-    if (independent) {
+    if (exhausted) {
       await button('查看本场限额').click()
       const scope = page.getByRole('dialog', { name: '本场达到限额' })
       assert.match(await scope.innerText(), /拍摄要求固定机位/)
-      const { local_review } = await send(controls)
-      await send(controls, { local_review: { ...local_review, deplete: null } })
-      await scope.getByRole('button', { name: '追加额度并继续' }).click()
-      await button('查看本场限额').waitFor({ state: 'hidden' })
+      assert.match(await scope.innerText(), /重试不会增加额度/)
+      assert.equal(await scope.getByRole('button', { name: '追加额度并继续' }).count(), 0)
+      const stopped = (await read()).runs[0]
+      const prior = await send(controls)
+      await scope.getByRole('button', { name: '结束本次处理' }).click()
+      await page.reload()
+      await button('查看本场限额').waitFor()
+      assert.equal((await read()).runs[0].task_id, stopped.task_id)
+      assert.equal((await send(controls)).storyboard_repair_calls, prior.storyboard_repair_calls)
+      continue
     }
     for (let i = 0; i < 100; i++) {
       const run = (await read()).runs[0]
