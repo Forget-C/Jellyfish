@@ -4,6 +4,8 @@ import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
 const adjacent = process.argv.includes('--adjacent')
 const review = adjacent || process.argv.includes('--review')
+const defer = process.argv.includes('--defer')
+const pause = review && (defer || process.argv.includes('--pause'))
 const report = '第1段声音断裂，敲门声遗漏，建议补写'
 const requests = []
 const late = process.argv.includes('--late')
@@ -12,6 +14,10 @@ const release = Promise.withResolvers()
 const assistant = await startAssistant(async (messages, turn) => {
   requests.push(JSON.stringify(messages))
   const tools = turn.filter(m => m.role === 'tool')
+  if (pause && tools.length === 1) return { role: 'assistant', tool_calls: [{
+    id: 'consent', type: 'function', index: 0, function: { name: 'ask_canvas_question',
+      arguments: JSON.stringify({ question: '继续核对敲门声吗？', continue_for: 1 }) },
+  }] }
   if (review && tools.length) return { role: 'assistant', content: report }
   if (late && tools.length >= 2) {
     started.resolve()
@@ -58,8 +64,37 @@ async function exercise() {
     await page.getByRole('menuitem', { name: '审查提示词' }).click({ timeout: 5000 })
     if (adjacent) await page.getByRole('checkbox', { name: '同时审查下一段' }).check({ timeout: 5000 })
     await button('开始审查').click()
+    if (pause) {
+      const form = page.getByRole('form', { name: '创作问题' })
+      await form.getByText('继续核对敲门声吗？').waitFor({ timeout: 8000 })
+      const history = async () => (await send(studio + '/chat/sessions/canvas/' + id + '/snapshot')).history
+      const before = await history()
+      const revision = (await send(path)).revision
+      assert.equal(before.pending_progress.execution_budget.running, false)
+      await page.reload()
+      await button('打开画布助手').click()
+      await form.getByText('继续核对敲门声吗？').waitFor()
+      await form.getByText(/本轮剩余 \d+ 秒.*已完成 1 项工具调用/).waitFor({ timeout: 3000 })
+      assert.equal(requests.length, 2)
+      const reopened = await history()
+      assert.equal(reopened.pending_request.request_id, before.pending_request.request_id)
+      assert.deepEqual(reopened.pending_progress.execution_budget, before.pending_progress.execution_budget)
+      await form.getByRole('button', { name: defer ? '暂缓' : '继续本轮' }).click()
+      if (defer) {
+        await form.waitFor({ state: 'hidden' })
+        await page.reload()
+        await button('打开画布助手').click()
+        const finished = await history()
+        assert.ok(!finished.pending_request)
+        assert.equal(finished.turns.at(-1).request_id, before.pending_request.request_id)
+        assert.equal((await send(path)).revision, revision)
+        assert.equal(requests.length, 2)
+        console.log('Prompt review deferred', id)
+        return
+      }
+    }
     await page.getByText(report, { exact: true }).waitFor()
-    assert.equal(requests.length, 2)
+    assert.equal(requests.length, pause ? 3 : 2)
     for (const value of ['专业技能 video-generation', '手写雨夜', '敲三次后转身', '遗漏', '重复', '状态跳变', '时序', '声音断裂', '对象错配'])
       assert.ok(requests.join('').includes(value), value)
     for (const value of ['门铃骤响', '追到街边']) assert.equal(requests.join('').includes(value), adjacent)
@@ -70,7 +105,7 @@ async function exercise() {
     await button('打开画布助手').click()
     await page.getByText(report, { exact: true }).waitFor()
     assert.equal((await send(path)).revision, saved.revision)
-    assert.equal(requests.length, 2)
+    assert.equal(requests.length, pause ? 3 : 2)
     const receipts = await send(controls)
     assert.deepEqual([receipts.check_calls, receipts.media_calls], [[], []])
     console.log('Prompt review passed', id)

@@ -31,7 +31,7 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
     if task.target_type != 'canvas_node':
         return
     denied = task.status == 'failed' and task.error_code == 'task_access_denied'
-    # 领取被拒时只同步原节点失败，不读取 Task 的输入、结果或追加部分成果。
+    # 撤权时只允许更新原任务对应的节点。
     node = await db.get(CanvasRunNode, task.target_id, populate_existing=True)
     if node is None or (denied and node.task_id != task.id):
         return
@@ -63,10 +63,11 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
     if delta:
         node.text += delta
     terminal = node.status in TERMINAL
-    if terminal and not denied:
-        if task.result and isinstance(task.result.get('text'), str):
+    if terminal:
+        # 撤权后不读取任务结果。此前已登记的媒体仍属历史，原件读取另行鉴权。
+        if not denied and task.result and isinstance(task.result.get('text'), str):
             node.text = task.result['text']
-        if node.text:
+        if not denied and node.text:
             node.outputs = [CanvasResolvedOutput(source=OutputIdentity(canvas_id=node.canvas_id, card_id=node.card_id,
                 port_id='text', position=0), modality='text', text=node.text).model_dump()]
         if task.kind in ('image_generation', 'video_generation'):

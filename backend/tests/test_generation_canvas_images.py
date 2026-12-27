@@ -819,9 +819,12 @@ async def test_image_revoke_while_downloading_preserves_only_registered_history(
     member = Membership()
     grant = Grant()
     downloads = []
+    submissions = 0
 
     def provider(request):
+        nonlocal submissions
         if request.method == 'POST':
+            submissions += 1
             return httpx.Response(200, json={'data': [{'url': f'https://images.test/{i}'} for i in range(3)]})
         downloads.append(request.url.path)
         if request.url.path == '/1':
@@ -845,6 +848,7 @@ async def test_image_revoke_while_downloading_preserves_only_registered_history(
         finally:
             worker.text_pool.shutdown(wait=False)
     assert downloads == ['/0', '/1']
+    assert submissions == 1
     state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
     node = state['runs'][0]['nodes'][0]
     assert node['status'] == 'failed' and not node['current_output_updated']

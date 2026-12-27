@@ -24,3 +24,8 @@
 - `node front/tests/canvasMediaAccess.browser.mjs`（19227、18227）通过，自由画布 257824156a64421c9da8677263d33edc。同租户其他普通成员及跨租户同名主体读取文档和运行 404，未返回备注和文件号。两项目使用依据失去其一时仅展示剩余项目，最后依据失效后原件与详情 404，卡片与连线保留，输出不可用。原作者仍可读取自己的画布文本备注，不能凭备注下载。恢复其中一处后重新读取字节一致。这里使用既有项目文件，不是 06 所需的试拍向项目借用。
 - 未覆盖实际请求在途至发布、重试及接管每个时点的撤权、多窗口同时切换权限、恢复后复用旧令牌、自由画布专属只读角色或所有媒体类型。保留原验收框。
 - `pnpm --dir front run typecheck` 通过。backend 空环境复用解释器，`python -m pylint app` 10.00/10（沙箱禁止写统计缓存）。首次 pytest 受本地监听限制且命中上述回执校验错误。修后允许回环监听执行 `python -m pytest -q tests/test_task_worker_access.py tests/test_generation_canvas_runs.py tests/test_canvas_file_borrow.py`，62 通过，未配置 JELLYFISH_TEST_MYSQL_URL 的 9 个参数跳过。全量回归留集成核验。
+
+## 87 集成回归修复
+
+- 在独立工作树用空环境和同一解释器执行 `python -m pytest -q tests/test_generation_canvas_images.py -k image_revoke_while_downloading`。3d074dc0d 两例通过，68f47415d 两例均在原 851 行期望 1 实得 0。87 初版撤权时跳过全部终态成果处理，导致第 1 张已登记原件未出现在历史。修正为保留既有 TaskOutput 身份，不读取撤权任务的 result，不发布当前输出。原件仍按当前文件权限检查。
+- 沿用公开画布 API、Worker、受控图片 HTTP 与隔离文件边界。会员资格失效、项目撤权两例及文本流撤权共 3 通过。第二张下载中撤权，两次 Worker 轮次共一次生成 POST，只请求第 1、2 张，第 3 张未取回。恢复后只有第 1 张历史可读、字节一致且删除受保护。其余图片测试 28 通过，3 个 MySQL 参数无独立库配置跳过。未验证真实服务或在途费用。

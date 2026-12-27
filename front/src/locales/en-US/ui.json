@@ -2751,6 +2751,7 @@
   "卡面标题": "Card title",
   "开启新轮次继续": "Continue in a new turn",
   "继续本轮": "Continue this turn",
+  "本轮剩余 {{seconds}} 秒，已完成 {{count}} 项工具调用": "Time left this turn: {{seconds}} s · Completed tool calls: {{count}}",
   "暂缓": "Defer",
   "都不是，补充描述": "None of these. Add a description",
   "参考待更新": "References pending refresh",
