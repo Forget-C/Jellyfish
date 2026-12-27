@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { PlanShot } from './PlanShot';
 /**
- * 一次切点产生两镜，局部设计按来源指定后镜承担，其余归前镜。
+ * 一次切点产生两镜，未定的声画落点留待拆分后指定，其余局部设计默认归前镜。
  */
 export type SplitShot = {
     kind: 'action' | 'dialogue' | 'sound' | 'time' | 'script';

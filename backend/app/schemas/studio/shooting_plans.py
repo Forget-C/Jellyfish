@@ -294,7 +294,7 @@ class ShotCut(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 
 class SplitShot(ShotCut):
-    """一次切点产生两镜，局部设计按来源指定后镜承担，其余归前镜。"""
+    """一次切点产生两镜，未定的声画落点留待拆分后指定，其余局部设计默认归前镜。"""
     shot_id: UUID
     parts: list[PlanShot] = Field(min_length=2, max_length=2)
     second_designs: list[str] = Field(default_factory=list)
@@ -304,6 +304,8 @@ class ShotSplitRecord(ShotCut):
     """保留原画面和约束，供连续拆镜后回看。"""
     original: PlanShot
     children: list[UUID]
+    unassigned_cues: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v,
+                                             description="拆分当时归属不明的声画来源及原说明，当前状态见分镜核对")
 
 
 DesignStatus = Literal["here", "elsewhere", "production", "exception", "conflict"]

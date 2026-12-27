@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const flash = process.argv.includes('--flash')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-constraints-', port: 37110, apiPort: 38110,
+  prefix: 's09a-constraints-', port: flash ? 37123 : 37110, apiPort: flash ? 38123 : 38110,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -23,14 +24,14 @@ try {
   const saved = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')
   await click('保存')
   assert.ok((await saved).ok())
-  const items = [{ id: 'knock', kind: 'action', text: '敲门三声' }, { id: 'turn', kind: 'action', text: '转身' }]
+  const items = [{ id: 'knock', kind: 'action', text: flash ? '窗边闪光一次' : '敲门三声' }, { id: 'turn', kind: 'action', text: '转身' }]
   await send(path, { structured_script: { scenes: [{ id: 'mill', location: '工厂', items }] } }, 'PATCH')
   const detail = path + '/shooting-plans/' + crypto.randomUUID()
   const edit_token = crypto.randomUUID()
   const base = { edit_token, name: '敲门', basis_version: (await send(path)).basis_version }
-  const placements = [0, 1, 2].map(start => ({ ordinal: start + 1, position: '门外', start, duration: 1, replay: false }))
-  await send(detail, { ...base, revision: 0, direction: { cues: { knock: { count: 3, after: '', placements } } } }, 'PUT')
-  const shot = { id: crypto.randomUUID(), item_ids: ['knock'], duration: 3, intent: '等待', technique: '固定', sound: '敲击' }
+  const placements = flash ? [{ ordinal: 1, position: '窗边', start: 1, duration: 0.2, replay: false }] : [0, 1, 2].map(start => ({ ordinal: start + 1, position: '门外', start, duration: 1, replay: false }))
+  await send(detail, { ...base, revision: 0, direction: { cues: { knock: { count: placements.length, after: '', placements } } } }, 'PUT')
+  const shot = { id: crypto.randomUUID(), item_ids: ['knock'], duration: 3, intent: '等待', technique: '固定', sound: flash ? '风声' : '敲击' }
   const plan = await send(detail, { ...base, revision: 1, add_shot: shot }, 'PUT')
   await send(detail + '/editor', { edit_token, action: 'release' })
   const before = await send(controls)
@@ -47,8 +48,8 @@ try {
   assert.match(await check(), /缺少承担镜头.*转身/)
   assert.match(await check(), /缺少第 1 次/)
   await region.getByRole('button', { name: '调整本镜落实' }).first().click()
-  await region.getByLabel('镜内起点').fill('0')
-  await region.getByLabel('本镜说明').fill('第一声敲门')
+  await region.getByLabel('镜内起点').fill(flash ? '1' : '0')
+  await region.getByLabel('本镜说明').fill(flash ? '闪光仅一次' : '第一声敲门')
   const response = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
   await click('保存本镜决定')
   assert.deepEqual((await (await response).json()).data, await send(detail))
@@ -56,8 +57,35 @@ try {
   await click('敲门')
   const reopened = await check()
   assert.doesNotMatch(reopened, /缺少第 1 次/)
-  assert.match(reopened, /缺少第 2 次/)
-  assert.match(reopened, /缺少第 3 次/)
+  if (flash) {
+    const commit = async name => {
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click(name)
+      assert.deepEqual((await (await saved).json()).data, await send(detail))
+    }
+    await click('拆镜')
+    await region.getByLabel('切点秒数').fill('1')
+    await region.getByLabel('切点说明').fill('闪光时切')
+    assert.match(await region.innerText(), /拆镜后落点待定/)
+    await commit('确认拆镜')
+    await click('返回画布列表')
+    await click('敲门')
+    assert.match(await check(), /拆镜后落点待定.*第 1 镜.*第 2 镜\s+窗边 · 闪光仅一次/)
+    const beforeAssignment = await send(detail)
+    const assign = () => region.getByRole('article').nth(1).getByRole('button', { name: '调整本镜落实' }).click()
+    await assign()
+    await region.getByRole('button', { name: /取\s*消$/, exact: true }).click()
+    assert.deepEqual(await send(detail), beforeAssignment)
+    await assign()
+    await region.getByLabel('本镜说明').fill('闪光在后镜')
+    await commit('保存本镜决定')
+    assert.doesNotMatch(await check(), /拆镜后落点待定|缺少第 1 次/)
+    const result = await send(detail)
+    assert.deepEqual(result.shots.map(s => result.shot_designs[s.id][0].status), [null, 'here'])
+  } else {
+    assert.match(reopened, /缺少第 2 次/)
+    assert.match(reopened, /缺少第 3 次/)
+  }
   const after = await send(controls)
   for (const key of ['analysis_calls', 'direction_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
   console.log(id, plan.id, (await send(detail)).revision)
