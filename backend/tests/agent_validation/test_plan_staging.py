@@ -176,3 +176,23 @@ def test_plan_staging():
         assert [p['reference'] for p in data(client.get(path))['shots'][-1]['staging']['players']] == [
             'review', ordered[1]]
         assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']
+
+        data(edit_refs(*ordered))
+        key = shots[-1]['id']
+        still = dict(shot_id=key, approach_id=key, position=dict(position_id='portrait', purpose='image',
+                                                                 intent='双人合照', start='', end='', handoff=''))
+        latest = data(client.put(path, json=dict(base, revision=data(client.get(path))['revision'], plan_still=still)))
+        refs = [dict(participant_id='right', **selected), dict(ref, participant_id='left', purpose='主体')]
+        prompt = dict(shot_id=key, approach_id=key, position_id='portrait', purpose='image',
+                      text='林渡与林渡，工程师只被提及', references=refs)
+        request = dict(base, revision=latest['revision'], write_prompt=prompt)
+        saved = data(client.put(path, json=request))
+        assert data(client.put(path, json=request)) == data(client.get(path)) == saved
+        assert saved['position_prompts'][0]['references'] == refs
+        for bad in [refs[0], dict(refs[1], participant_id='owner'), dict(refs[1], file_id=other),
+                    dict(refs[1], purpose='首帧'), dict(refs[1], source='scene'), dict(refs[1], span_id=jump['id'])]:
+            change = dict(prompt, text='图1', references=[refs[0], bad])
+            rejected = client.put(path, json=dict(base, revision=saved['revision'], write_prompt=change))
+            assert rejected.status_code == 422 and '第2项' in rejected.json()['message'], rejected.text
+            assert saved == data(client.get(path))
+        assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']

@@ -639,7 +639,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                     _protect_original(plan, body, plan.shots, row, index)
             apply_design(plan, detail(plan), body.apply_design)
         elif body.write_prompt:
-            _write_prompt(plan, body.write_prompt)
+            await _write_prompt(db, chapter, plan, body.write_prompt)
         elif body.plan_still:
             from app.services.chapters.plan_still import save_still
             await save_still(db, chapter, plan, body.plan_still)
@@ -804,7 +804,7 @@ def detail(plan: ShootingPlan) -> PlanRead:
     return result
 
 
-def _write_prompt(plan, prompt):
+async def _write_prompt(db, chapter, plan, prompt):
     """保存正文与服务端依据，使用方案修订控制重放。"""
     view = detail(plan)
     positions = [*view.still_positions, *view.video_positions,
@@ -818,7 +818,28 @@ def _write_prompt(plan, prompt):
     saved = plan.design_data or {}
     rows = [row for row in saved.get("_position_prompts", []) if any(row[k] != value[k] for k in key)]
     shot = next(row for row in plan.shots if row["id"] == value["shot_id"])
+    await _check_prompt_images(db, chapter, shot, matches[0], value.get("references", []))
     basis = dict(position=matches[0].model_dump(mode="json"), shot=shot,
                  designs=[item.model_dump(mode="json") for item in view.shot_designs.get(shot["id"], [])])
     rows.append(dict(value, basis=basis))
     plan.design_data = dict(saved, _position_prompts=rows, _last_prompt=dict(revision=plan.revision, prompt=value))
+
+
+async def _check_prompt_images(db, chapter, shot, position, references):
+    """显示编号和镜头默认顺序不参与匹配。片段图片只可用于相交的视频范围。"""
+    spans = {(player["participant_id"], span["id"]): span
+             for player in (shot.get("staging") or {}).get("players", []) for span in player.get("spans", [])}
+    choices = {}
+    for _, participant, span_id, image in player_images([shot]):
+        key = (participant, span_id)
+        if span_id and isinstance(position, VideoPosition):
+            span = spans[key]
+            if span["end_seconds"] <= position.start_seconds or span["start_seconds"] >= position.end_seconds:
+                continue
+        choices[key] = {k: v for k, v in image.items() if k != "input_order"}
+    for index, ref in enumerate(references, 1):
+        key = (ref["participant_id"], ref.get("span_id"))
+        expected = choices.pop(key, None)
+        if expected != {k: v for k, v in ref.items() if k not in ("participant_id", "span_id")}:
+            raise HTTPException(422, f"正文素材第{index}项重复或与本位置的成员、原件及用途不符")
+        await require_plan_image(db, chapter, ref["file_id"])

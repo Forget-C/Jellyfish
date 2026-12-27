@@ -759,6 +759,7 @@ export type { PlanVideoSelection } from './models/PlanVideoSelection';
 export type { PlayerImage } from './models/PlayerImage';
 export type { PortraitEditSource } from './models/PortraitEditSource';
 export type { PositionPrompt } from './models/PositionPrompt';
+export type { PositionPromptImage } from './models/PositionPromptImage';
 export type { PositionPromptRead } from './models/PositionPromptRead';
 export type { PreferredLookChoice } from './models/PreferredLookChoice';
 export type { PrepareLook } from './models/PrepareLook';
