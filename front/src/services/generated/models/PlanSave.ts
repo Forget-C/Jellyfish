@@ -9,8 +9,13 @@ import type { ObjectReview } from './ObjectReview';
 import type { ParticipantArrangement } from './ParticipantArrangement';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
+import type { PlanVideoSelection } from './PlanVideoSelection';
 import type { SharedLook } from './SharedLook';
 export type PlanSave = {
+    /**
+     * 省略时新方案使用可规划默认模型，已有方案保持原值
+     */
+    video_selection?: (PlanVideoSelection | null);
     edit_token: string;
     /**
      * 创作者明确排除候选中的剧情变化建议

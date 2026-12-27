@@ -212,7 +212,14 @@ class ReviewedProposal(ObjectProposal):
     selected: bool
 
 
+class PlanVideoSelection(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """创建时选择全方案起点，已有方案只改指定场次。"""
+    scene_id: str | None = Field(None, min_length=1)
+    model_id: str | None = Field(min_length=1, description="模型编号，null 明确仅做设计")
+
+
 class PlanSave(BaseModel):
+    video_selection: PlanVideoSelection | None = Field(None, description="省略时新方案使用可规划默认模型，已有方案保持原值")
     edit_token: UUID
     exclude_story_change: bool = Field(False, strict=True, description="创作者明确排除候选中的剧情变化建议")
     direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用专业候选时传入原任务编号")
@@ -247,6 +254,7 @@ class PlanSummary(PlanIdentity):
 
 
 class PlanRead(PlanIdentity):
+    video_models: dict[str, str | None] = Field(default_factory=dict, description="按正式场次保存的目标模型编号，null 仅做设计")
     requirements: PlanRequirements | None
     chapter_id: str
     basis_version: str

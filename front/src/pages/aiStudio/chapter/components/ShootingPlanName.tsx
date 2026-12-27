@@ -1,3 +1,4 @@
+import { PlanVideo } from './PlanVideo'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { usePlanEditor } from './usePlanEditor'
 import { planDraftKey, usePlanDraft } from './planDraft'
@@ -6,7 +7,7 @@ import { prefill, textFields } from './planRequirements'
 import { RequirementsComparison } from './RequirementsComparison'
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { ApiError, StudioChaptersService, type ObjectReview, type DirectionRequest, type ChapterRead, type ProjectRead, type PlanRequirements, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanRead } from '../../../../services/generated'
+import { ApiError, StudioChaptersService, type PlanVideoSelection, type ObjectReview, type DirectionRequest, type ChapterRead, type ProjectRead, type PlanRequirements, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
@@ -37,6 +38,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
   const resume = outdated ? undefined : restored
   const [reviewing, setReviewing] = useState(!!resume)
   const [latestTask, setLatestTask] = useState<string>()
+  const [initialVideo, setInitialVideo] = useState<PlanVideoSelection>()
   const [plan, setPlan] = useState(initial)
   const ownership = usePlanEditor(chapterId, planId, key, !!plan)
   const { writable, editToken } = ownership
@@ -74,14 +76,15 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     persist(changed ? { revision: plan.revision, name, order: shootingOrder, requirements } : undefined)
     if (!changed) setReviewing(false)
   }, [outdated, plan, changed, name, shootingOrder, requirements, persist, ownership.paused, writable])
-  const save = async ({ check, addition, direction, taskId, excludeStoryChange, arrangement, design, look, decision, review }: {
-    check?: ObjectReview; look?: SharedLook; decision?: ObjectDecision; design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; excludeStoryChange?: boolean; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
+  const save = async ({ video, check, addition, direction, taskId, excludeStoryChange, arrangement, design, look, decision, review }: {
+    video?: PlanVideoSelection; check?: ObjectReview; look?: SharedLook; decision?: ObjectDecision; design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; excludeStoryChange?: boolean; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
   } = {}) => {
     if (!writable || busy || !name.trim() || (reviewing && (check || addition || direction || arrangement || design || look || decision))) return false
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
-    const requestBody = { edit_token: editToken, name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
+    const videoSelection = plan ? video : initialVideo
+    const requestBody = { video_selection: videoSelection, edit_token: editToken, name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
       requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, arrangement }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
@@ -93,6 +96,9 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
         return receipt
       })
       if (!data?.requirements || !matches(data.requirements, requestBody.requirements)) throw new Error(t('保存失败'))
+      if (videoSelection && data.structured_script.scenes.some(scene =>
+        (!videoSelection.scene_id || videoSelection.scene_id === scene.id) &&
+        data.video_models?.[scene.id] !== videoSelection.model_id)) throw new Error(t('保存失败'))
       if (addition && !data.production_objects?.some(obj => obj.source === 'manual' && obj.source_id === addition.id)) {
         throw new Error(t('保存失败'))
       }
@@ -210,6 +216,8 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
           : changed && reviewing ? t('本机暂存，核对后保存')
           : changed && plan ? t('已暂存到本机，尚未保存') : changed ? t('未保存') : plan ? t('方案已保存') : t('尚未创建拍摄方案。')}</span>
       </Space>
+      <PlanVideo plan={plan} initial={initialVideo} disabled={!writable || busy || reviewing || (changed && !!plan)}
+        choose={video => { if (plan) void save({ video }); else setInitialVideo(video) }} />
       {outdated && <details>
         <summary>{t('方案已在别处更新，展开复制旧输入')}</summary>
         <p>{outdated.name}</p>
