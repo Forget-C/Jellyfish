@@ -1,3 +1,4 @@
+import { assignActor } from './lookConfirmations.mjs'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -51,17 +52,43 @@ try {
     const result = await confirmed
     assert.ok(result.ok(), await result.text())
   }
+  const roles = studio + '/entities/character'
+  const role = await send(roles, {
+    id: crypto.randomUUID(), project_id: second.id, name: '林渡', description: '青年船长',
+  })
+  const rolePath = roles + '/' + role.id
+  await assignActor(send, rolePath, two.id)
+  const cast = await send(rolePath)
+  assert.equal(cast.default_actor_id, two.id)
+  const photos = async () => {
+    const result = []
+    for (const actor of [one, samePhoto]) {
+      const [member] = (await send(url(actor.id) + '/images')).items.filter(row => row.file_id)
+      const download = await page.request.get(studio + '/files/' + member.file_id + '/download')
+      assert.ok(download.ok())
+      assert.deepEqual(await download.body(), buffer)
+      result.push(member)
+    }
+    assert.notEqual(result[0].file_id, result[1].file_id)
+    return result
+  }
+  const originals = await photos()
   const group = [local, library, one, two, other, derived, namesake, samePhoto]
   const snapshot = () => Promise.all(group.map(a => send(url(a.id))))
   const start = await snapshot()
-  const open = async (actor, reverse) => {
-    await page.goto(origin + '/projects/' + second.id + '?tab=actors')
-    if (page.viewportSize().width === 390) {
+  const openActor = async actor => {
+    const path = actor.project_id ? '/projects/' + actor.project_id + '?tab=actors' : '/assets?tab=actor'
+    await page.goto(origin + path)
+    if (actor.project_id) {
       const search = page.getByLabel('搜索项目资源', { exact: true })
       await search.fill(actor.name)
       await search.press('Enter')
     }
-    await button(actor.name).click()
+    await page.getByRole(actor.project_id ? 'button' : 'link', { name: actor.name, exact: true }).click()
+    await page.locator('input[value="' + actor.name + '"]').waitFor()
+  }
+  const open = async (actor, reverse) => {
+    await openActor(actor)
     await button('更多操作').click()
     await page.getByRole('menuitem', { name: reverse ? '从导入来源更新项目' : '更新导入来源', exact: true }).click()
     await page.getByText(reverse ? '资产库 · 江涛 → 项目资源 · 江涛乙二' : '项目资源 · 江涛 → 资产库 · 江涛', { exact: true }).waitFor()
@@ -118,7 +145,14 @@ try {
     assert.equal(res.status(), 409, await res.text())
     assert.match(await res.text(), /直接关联/)
   }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  for (const actor of [library, one, two, local]) {
+    await openActor(actor)
+    assert.equal((await send(url(actor.id))).facial_features, actor === local ? '左眉有痣' : '右眉有痣')
+  }
   assert.deepEqual(await snapshot(), end)
+  assert.deepEqual(await send(rolePath), cast)
+  assert.deepEqual(await photos(), originals)
   assert.deepEqual(await send(tasks), before)
 } finally {
   await cleanup()

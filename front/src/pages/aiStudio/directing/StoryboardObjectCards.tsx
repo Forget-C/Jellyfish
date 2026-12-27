@@ -339,6 +339,17 @@ export function ObjectResourceControls({ pickerForm, emptyReference, projectId, 
       else if (await onChoose(null) !== false) setUnpictured(undefined)
     } catch (cause) { setFailure(apiErrorMessage(cause)) }
   }
+  // 旧草稿可核对或清除角色关联，新选图在画布固定到文件。
+  if (item.kind === 'character') return <Space wrap size={4}>
+    <span>{uiText("人物参考图请在画布中选择固定图片")}</span>
+    {assetId && <Button disabled={disabled} onClick={() => void direct()}>{uiText("清除关联")}</Button>}
+    {remove && <StoryboardMenu menu={{ items: [
+      { key: 'remove', label: uiText("删除对象"), danger: true, onClick: remove },
+    ] }}>
+      <Button type="text" disabled={disabled} aria-label={uiText("更多操作：{{name}}", { name: item.name })} icon={<MoreOutlined />} />
+    </StoryboardMenu>}
+    {failure && <Alert type="error" message={failure} />}
+  </Space>
   const choose = { label: uiText(asset || assetId ? "重新选用" : compact ? "选用" : "选用资源"), onClick: () => open('all') }
   const match = { label: uiText("选用同名"), onClick: () => compact && same === false && matches.length === 1 ? void direct(matches[0].id) : open('same') }
   const prepare = { label: uiText("准备图片"), onClick: () => setEditor({ assetId: asset?.id }) }

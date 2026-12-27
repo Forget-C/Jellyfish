@@ -6,6 +6,7 @@ import json
 
 from fastapi import HTTPException
 
+from app.models.studio_assets import needs_detail_confirmation
 from app.services.studio.asset_access import require_asset_scope, verify_actor_member
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -126,7 +127,7 @@ async def update_actor_library_copy(db: AsyncSession, entity_id: str, body: Acto
         library.origin, library.source_kind, library.source_id) == ("project", "actor", project.id)
     imported = (project.origin, project.source_kind, project.source_id) == ("library", "actor", library.id)
     if not (published or imported) or any(
-            actor.origin != "created" and not actor.details_editable for actor in (source, target)):
+            needs_detail_confirmation(actor.origin, actor.details_editable) for actor in (source, target)):
         raise HTTPException(409, "请重新核对直接关联及演员资料")
     _, replay = await claim_person_request(
         db, str(body.request_id), "actor-library-update", source.id, body.model_dump(mode="json", exclude_unset=True),

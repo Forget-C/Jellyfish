@@ -101,11 +101,13 @@ export function DefaultActor({ onBorrow, renderActorEditor, appearance, onAppear
     }).catch(reason => {
       if (!request.isCancelled) {
         setActors([])
-        setError(apiErrorMessage(reason))
+        setError(reason instanceof TypeError
+          ? t('无法加载演员列表，请检查网络后重新打开选角窗口重试。')
+          : apiErrorMessage(reason))
       }
     }).finally(() => { if (!request.isCancelled) setLoading(false) })
     return () => request.cancel()
-  }, [projectId, open, query, page, source])
+  }, [projectId, open, query, page, source, t])
   // 冲突后先拿到当前人选的姓名，才能让用户确认覆盖。
   const awaitingReview = conflict && expected !== null && (current?.id !== expected || current.failed)
   const pending = useRef<{ input: string; id: string } | null>(null)

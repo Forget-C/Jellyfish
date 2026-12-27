@@ -15,74 +15,6 @@ import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioGenerationTasksService {
     /**
-     * 查回旧演员档案照任务
-     * 停写后仅允许原发起人凭相同提交标识及参数查回已有任务。新提交请使用外貌候选或指定演员补图。
-     * @returns ApiResponse_TaskCreatedRead_ Successful Response
-     * @throws ApiError
-     */
-    public static submitActorImageGenerationTaskApiV1StudioGenerationTasksActorsActorIdSlotsSlotIdTasksPost({
-        actorId,
-        slotId,
-        requestBody,
-        idempotencyKey,
-    }: {
-        actorId: string,
-        slotId: number,
-        requestBody: GenerationSubmitRequest,
-        idempotencyKey?: (string | null),
-    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/api/v1/studio/generation-tasks/actors/{actor_id}/slots/{slot_id}/tasks',
-            path: {
-                'actor_id': actorId,
-                'slot_id': slotId,
-            },
-            headers: {
-                'Idempotency-Key': idempotencyKey,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * 查回旧角色档案照任务
-     * 停写后仅允许原发起人凭相同提交标识及参数查回已有任务。有效槽位的新请求返回 409。
-     * @returns ApiResponse_TaskCreatedRead_ Successful Response
-     * @throws ApiError
-     */
-    public static submitCharacterImageGenerationTaskApiV1StudioGenerationTasksCharactersCharacterIdSlotsSlotIdTasksPost({
-        characterId,
-        slotId,
-        requestBody,
-        idempotencyKey,
-    }: {
-        characterId: string,
-        slotId: number,
-        requestBody: GenerationSubmitRequest,
-        idempotencyKey?: (string | null),
-    }): CancelablePromise<ApiResponse_TaskCreatedRead_> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/api/v1/studio/generation-tasks/characters/{character_id}/slots/{slot_id}/tasks',
-            path: {
-                'character_id': characterId,
-                'slot_id': slotId,
-            },
-            headers: {
-                'Idempotency-Key': idempotencyKey,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
      * 提交资产图片任务
      * 绑定道具、场景或服装图片槽位；资产类型仅用于受限路径匹配。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response
@@ -121,7 +53,7 @@ export class StudioGenerationTasksService {
     }
     /**
      * Recover Portrait Delivery
-     * 仅补交原任务已归档的单张图片。演员、视角和追加回执均沿用原任务。
+     * 仅向原演员补交已归档的单张图片。旧演员沿用原槽位和版本，角色档案照不补交。
      * @returns ApiResponse_TaskOutputRead_ Successful Response
      * @throws ApiError
      */
@@ -143,7 +75,7 @@ export class StudioGenerationTasksService {
     }
     /**
      * Recover Appearance Archive
-     * 仅取回已生成的外貌或定妆照原图。重复提交查回同一归档操作，不创建新的提供方任务。
+     * 仅取回已生成的外貌、定妆照或旧人像原图。旧角色只归档。重复提交查回同一归档操作，不创建新的提供方任务。
      * @returns ApiResponse_TaskCreatedRead_ Successful Response
      * @throws ApiError
      */

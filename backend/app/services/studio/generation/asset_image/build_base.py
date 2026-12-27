@@ -7,6 +7,7 @@ from jinja2 import Environment, TemplateError, meta
 from pydantic import Field
 from sqlalchemy import select
 
+from app.models.studio_assets import needs_detail_confirmation
 from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptReference, DISPLAY_FIELDS, validate_display_overrides
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.generation.asset_image.prompt_rules import ASSET_TEMPLATE, PURPOSES, DISPLAY_DEFAULTS, resolve_prompt_references
@@ -127,17 +128,15 @@ def _resolve_edit_options(options: AssetPromptOptions, image_row: Any) -> AssetP
 
 
 def prompt_description(entity_type, asset):
-    """旧上传和角色转化演员的外貌须首次确认后才能参与生成。"""
-    if entity_type == "actor" and not asset.details_editable and (
-        asset.origin == "upload" or asset.source_character_id
-    ):
+    """图片来源演员的外貌须首次确认后才能参与生成。"""
+    if entity_type == "actor" and needs_detail_confirmation(asset.origin, asset.details_editable):
         return ""
     return asset.description
 
 
 async def resolve_source_options(db, entity_type, asset, options):
     """图片来源必须有主体参考，风格属于单次生成而非不可编辑的档案。"""
-    if (asset.origin or "created") == "created" or asset.details_editable:
+    if not needs_detail_confirmation(asset.origin, asset.details_editable):
         if entity_type != "character" and (options.style is not None or options.visual_style is not None):
             raise HTTPException(422, "设定创建对象的风格由档案维护")
         # 制作角色的长期参考仅在本次明确选用时参与生成。

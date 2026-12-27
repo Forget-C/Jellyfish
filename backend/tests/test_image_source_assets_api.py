@@ -288,7 +288,21 @@ async def test_invalid_upload_and_request_conflict(client):
 
 
 @pytest.mark.asyncio
-async def test_role_conversion_permissions_and_generation(client):
+async def test_deleted_role_is_not_an_accessible_source(client):
+    actor = (await client.get("/api/v1/studio/entities/actor/converted")).json()["data"]
+    assert actor["source_kind"] == "character"
+    assert actor["source_character_id"] is None
+    assert actor["source_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_role_conversion_permissions_and_generation(client, client_db):
+    from app.models.studio import Character
+    response = await client.post("/api/v1/studio/projects", json={"id": "p", "name": "原项目", "style": "真人都市"})
+    assert response.status_code == 201
+    async with client_db[1]() as db:
+        db.add(Character(id="role", project_id="p", name="原角色", library_copy_id="converted"))
+        await db.commit()
     assert (await client.get("/api/v1/studio/entities/actor/converted")).json()["data"]["origin"] == "project"
     listed = (await client.get("/api/v1/studio/entities/actor", params={"source": "role_conversion"})).json()["data"]["items"]
     assert [item["id"] for item in listed] == ["converted"]
@@ -557,3 +571,59 @@ async def test_portrait_creation_preserves_first_default_and_checks_files(client
     rows = (await client.get(base + "/entities/actor/new/images")).json()["data"]["items"]
     assert [row["file_id"] for row in rows if row["is_primary"]] == [second]
     assert [row["file_id"] for row in rows if row["is_view_default"]] == [first]
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_actor_without_role_needs_full_review(client_db):
+    """历史图片演员失去角色来源后，仍由本人资料的首次保存决定是否生效。"""
+    from app.models.studio import Actor
+    client, sessions = client_db
+    async with sessions() as db:
+        db.add(Actor(id="legacy", name="历史演员", origin="project", hair="旧发色"))
+        await db.commit()
+    path = "/api/v1/studio/entities/actor/legacy"
+    upload = await client.post("/api/v1/studio/files/upload", files={"file": ("actor.png", PNG, "image/png")})
+    file_id = upload.json()["data"]["id"]
+    image = await client.post(path + "/images", json={"file_id": file_id, "view_angle": "FRONT", "is_primary": True})
+    preview = f"/api/v1/studio/generation-prompts/assets/actor/legacy/slots/{image.json()['data']['id']}/render"
+    rendered = await client.post(preview, json={})
+    assert rendered.status_code == 200, rendered.text
+    assert "旧发色" not in rendered.json()["data"]["execution_prompt"]
+    draft = await client.post("/api/v1/studio/generation-prompts/assets/draft/render", json={
+        "asset_type": "actor", "resource": {"id": "legacy", "name": "历史演员", "hair": "草稿发色"},
+    })
+    assert draft.status_code == 200, draft.text
+    assert draft.json()["data"]["variables_snapshot"]["description"] == ""
+    fields = {"details_editable": True, "age_appearance": "30岁", "expected_settings": {"age_appearance": None}}
+    assert (await client.patch(path, json=fields)).status_code == 409
+    locked = (await client.get(path)).json()["data"]
+    assert not locked["details_editable"] and locked["hair"] == "旧发色"
+    derived = await client.post(path + "/derive", json={
+        "id": "derived", "name": "衍生演员", "project_id": None, "hair": "旧发色",
+        "expected_actor_fields": {"hair": "旧发色"},
+    })
+    assert derived.status_code == 422, derived.text
+    assert locked["description"] == ""
+    fields["hair"] = None
+    fields["expected_settings"]["hair"] = "旧发色"
+    opened = await client.patch(path, json=fields)
+    assert opened.status_code == 200, opened.text
+    reopened = (await client.get(path)).json()["data"]
+    assert reopened["details_editable"] and reopened["hair"] is None
+    assert reopened["age_appearance"] == "30岁"
+
+
+def test_public_contract_retires_person_slot_writes_and_profile_choice():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    studio = "/api/v1/studio/"
+    retired = {
+        "entities/character/{entity_id}/profile-images",
+        "generation-tasks/actors/{actor_id}/slots/{slot_id}/tasks",
+        "generation-tasks/characters/{character_id}/slots/{slot_id}/tasks",
+    }
+    assert not {path for path in retired if "post" in paths.get(studio + path, {})}
+    assert "post" in paths[studio + "generation-tasks/assets/{asset_type}/{asset_id}/slots/{slot_id}/tasks"]
+    assert "post" in paths[studio + "generation-tasks/actor-portraits/{actor_id}"]
+    assert "post" in paths[studio + "entities/character/{character_id}/looks"]

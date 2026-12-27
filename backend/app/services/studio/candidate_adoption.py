@@ -11,7 +11,7 @@ from app.schemas.studio.image_sources import CandidateAdoption
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.entity_images import create_entity_image
 from app.services.studio.person_receipts import claim_person_request
-from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
+from app.services.task_visibility import PORTRAIT_SLOTS, TARGET_COLUMNS, TaskRead, task_reads
 
 
 async def adopt_candidate_photos(db, actor_id: str, request: CandidateAdoption):
@@ -33,7 +33,7 @@ async def adopt_candidate_photos(db, actor_id: str, request: CandidateAdoption):
         source = outputs.get((photo.task_id, photo.ordinal))
         if not source or source.file_id != photo.file_id:
             raise HTTPException(409, f"档案照 {position} 的候选结果不可用，请重新核对")
-        if not replay and source.target_type == "actor_portrait" and await db.scalar(select(ActorImage.id).where(
+        if not replay and source.target_type in PORTRAIT_SLOTS | {"actor_portrait"} and await db.scalar(select(ActorImage.id).where(
                 ActorImage.actor_id == actor.id, ActorImage.file_id == photo.file_id).limit(1)):
             raise HTTPException(409, "该演员已有此档案照，请重新核对")
         try:
@@ -50,6 +50,11 @@ def _adoptable(db, row, actor):
     """改投是另一位演员的新采用，不代替原任务补交，也不能跨项目或库。"""
     if row.project_id != actor.project_id:
         return False
+    if row.target_type in PORTRAIT_SLOTS:
+        # 同范围旧任务可明确采用为新档案照，补入原演员须走原槽位交付。
+        return row.status in TERMINAL_TASK_STATUSES and (
+            row.target_type == "character_image_slot" or row.target_parent_id != actor.id
+        )
     if row.target_type == "actor_portrait":
         return row.status in TERMINAL_TASK_STATUSES and row.target_id != actor.id
     target = "appearance_candidate" if actor.project_id else "library_appearance_candidate"

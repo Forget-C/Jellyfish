@@ -25,6 +25,7 @@ core/integrations/openai/chat.py stream aconnect_sse
 core/integrations/openai/responses.py _request client.send
 dependencies.py ainvoke client.post
 dependencies.py invoke client.post
+scripts/character_originals.py read_original client.stream
 services/chapters/direction_agent.py _ask llm.invoke
 services/chapters/direction_agent.py _ask llm.invoke
 services/chapters/direction_agent.py _ask read_direction_scope.invoke

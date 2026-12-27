@@ -9,6 +9,11 @@ from app.models.base import TimestampMixin
 from app.models.types import ProjectStyle, ProjectVisualStyle
 
 
+def needs_detail_confirmation(origin: str | None, details_editable: bool) -> bool:
+    """新建草稿尚未填入来源默认值，图片来源资产须先确认资料。"""
+    return bool(origin and origin != "created" and not details_editable)
+
+
 class StructuredAssetMixin:
     """从分类设定派生描述，保证摘要、搜索和生成读取相同的资产事实。"""
 

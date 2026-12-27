@@ -98,13 +98,30 @@ try {
       await button('更多操作').click()
       await page.getByRole('menuitem', { name: '进入资产库' }).click()
       await page.getByText('进入资产库 · 独立副本').waitFor()
-      if (photos) await page.getByRole('checkbox', { name: '复制档案照 ' + originals[0].id }).uncheck()
+      if (photos) {
+        await page.getByText('档案照可能保留角色造型，请确认所选图片适合作为库演员档案照。').waitFor({ timeout: 5000 })
+        await page.getByRole('checkbox', { name: '复制档案照 ' + originals[0].id }).uncheck()
+      }
     }
     await preview()
     await button('返回对象').click()
     await button('更多操作').waitFor()
     assert.deepEqual(await snapshot(), before)
     await preview()
+    if (photos) {
+      const primary = originals.find(row => row.is_primary)
+      const other = originals.find(row => !row.is_primary)
+      await send(path + '/images/' + other.id, {
+        is_primary: true, expected_choice: { file_id: other.file_id, view_angle: other.view_angle, primary: primary.id },
+      }, 'PATCH')
+      const stale = page.waitForResponse(r => r.url().endsWith('/publish-to-library') && r.request().method() === 'POST')
+      await button('确认入库').click()
+      assert.equal((await stale).status(), 409)
+      await page.getByText(/请重新核对/).first().waitFor()
+      assert.equal((await send(path)).library_copy_id, null)
+      assert.deepEqual(await send(actors), before[3])
+      assert.equal(await page.getByRole('checkbox', { name: '复制档案照 ' + originals[0].id }).isChecked(), false)
+    }
     const response = page.waitForResponse(r => r.url().endsWith(new URL(path).pathname + '/publish-to-library') && r.request().method() === 'POST')
     await button('确认入库').click()
     const result = await response

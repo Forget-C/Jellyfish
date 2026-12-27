@@ -17,5 +17,8 @@ export type NamedImageReferenceCard = {
     object_id?: (string | null);
     name_binding?: (OutputIdentity | null);
     image_binding?: (ReferenceImageBinding | null);
+    /**
+     * 角色动态来源仅可在原卡沿用，新增角色图片请从图片内容卡固定选用。
+     */
     scene_object_source?: (SceneObjectSource | null);
 };

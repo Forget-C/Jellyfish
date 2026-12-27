@@ -196,6 +196,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
     key = scene_key(draft, scene)
     if assets is None:
         assets = await WorkspaceService(db, project_id).assets(main_only=True)
+    assets = [asset for asset in assets if asset.kind != 'character']
     known = {obj.story_id or obj.id: obj for context in draft.contexts.values() for obj in context.objects}
     looks = {story: {key: profile.get('name', '') for key, profile in draft.appearances.get(story, {}).items()}
              for story in list(known)[:120]}
@@ -882,6 +883,8 @@ async def adopt_objects(db, project_id, draft, edit, context):
         item.appearance_id = choose_appearance(draft, target_story, edit, current, source_story)
         if not item.name.strip():
             raise HTTPException(422, '请填写本场名称')
+        if not old or (old.asset_id, old.image_file_id) != (asset_id, edit.expected_images.get(identity)):
+            storyboard_candidates.check_new_reference(item.kind, asset_id)
         if asset_id and edit.scope == 'references' and edit.object_action == 'adopt':
             # 确认只沿用原批次的参考，主图变化后仍保留失效状态供生成前修复。
             change = staged.get(identity)

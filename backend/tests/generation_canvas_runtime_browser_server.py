@@ -1572,7 +1572,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
+        for key in ('media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1759,6 +1759,13 @@ async def lifespan(_app):
                 from io import BytesIO
                 from PIL import Image
 
+                # 旧版、切换后和重启后的 Worker 共用测试进程持有的提供方和请求账本。
+                if port := os.getenv('PORTRAIT_LOCAL_PORT'):
+                    async with httpx.AsyncClient(trust_env=False) as local:
+                        response = await local.request(
+                            request.method, f'http://127.0.0.1:{int(port)}{request.url.path}', content=request.content,
+                        )
+                        return httpx.Response(response.status_code, content=response.content)
                 if cutover:
                     assert request.url.host == 'fixture.test'
                     if cutover == 'vidu' and request.url.path.endswith('/cancel'):
@@ -1782,6 +1789,13 @@ async def lifespan(_app):
                             call.update(reply=reply, body=json.loads(request.content))
                             if reply == 'lost':
                                 raise httpx.ReadError('controlled submission response loss', request=request)
+                            if reply == 'held_timeout':
+                                # Keep the outbound request open while a maintenance client checks the same input.
+                                while control['media_hold']:
+                                    await asyncio.sleep(.02)
+                                call['returned'] = True
+                            if reply in ('timeout', 'held_timeout'):
+                                raise httpx.ReadTimeout('controlled submission timeout', request=request)
                             if reply == 'missing':
                                 return httpx.Response(200, json={'code': 0, 'data': {}})
                             if reply == 'malformed':
@@ -1826,6 +1840,11 @@ async def lifespan(_app):
                         while control['hold_first_poll']:
                             await asyncio.sleep(.02)
                         call['returned'] = True
+                    elif control.get('hold_next_poll'):
+                        call['next'] = True
+                        while control['hold_next_poll']:
+                            await asyncio.sleep(.02)
+                        call['returned'] = True
                     job = {'id': remote, 'status': 'processing'}
                     if reply := control.pop('media_poll_reply', None):
                         call['reply'] = reply
@@ -1846,7 +1865,8 @@ async def lifespan(_app):
                     message = {"role": "assistant", "content": "清瘦，短发" if extract else "清瘦，利落短发"}
                     return httpx.Response(200, json={"id": "controlled", "model": payload["model"],
                         "choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})
-                control['media_calls'].append({'path': request.url.path, 'body': payload})
+                call = {'path': request.url.path, 'body': payload}
+                control['media_calls'].append(call)
                 if control.pop('media_submit_reply', None) == 'lost':
                     raise httpx.ReadError('controlled submission response loss', request=request)
                 if control['media_fail_next']:
@@ -1872,6 +1892,9 @@ async def lifespan(_app):
                     Image.new('RGB', (80 + ordinal, 96), (0, ordinal * 40, 80)).save(result, 'PNG')
                 else:
                     Image.new('RGB', (72 if look else 64, 96), 'navy' if look else 'teal').save(result, 'PNG')
+                if os.environ.get('RECORD_IMAGE_DIGEST') == '1':
+                    from hashlib import sha256
+                    call['digest'] = sha256(result.getvalue()).hexdigest()
                 return httpx.Response(200, json={'data': [{'b64_json': b64encode(result.getvalue()).decode()}]})
             if storyboard_video_fixture and request.method == 'POST':
                 control['media_calls'].append({'path': request.url.path, 'body': json.loads(request.content)})
@@ -2171,7 +2194,8 @@ if __name__ == '__main__':
                 content_type='video/mp4' if path.suffix == '.mp4' else 'image/png')
 
         storage.get_file_info = get_file_info
-    if cutover != 'resume':
+    # 同版本数据库的旧动态卡由旧版公开 API 制样，新进程只接管隔离库。
+    if cutover != 'resume' and os.getenv('CANVAS_RESUME_HISTORY') != '1':
         asyncio.run(prepare())
     app.router.lifespan_context = lifespan
     app.dependency_overrides[get_db] = database

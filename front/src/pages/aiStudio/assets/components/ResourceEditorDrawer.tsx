@@ -68,6 +68,10 @@ type Props = {
   onKindChange?: (kind: 'character' | 'scene' | 'prop', name: string, description: string) => void
 }
 
+function needsDetailConfirmation(value?: Resource) {
+  return !!value?.origin && value.origin !== 'created' && !value.details_editable
+}
+
 /** 核权中断时卸载人物编辑器及其弹层，恢复后重读正式资料，由本人决定是否恢复本机稿。 */
 export function ResourceEditorDrawer(props: Props) {
   const unavailable = useContext(PageAccessUnavailable)
@@ -101,8 +105,20 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [resource, setResource] = useState<Resource>()
   const [openingDetails, setOpeningDetails] = useState(false)
   const openingUnsaved = openingDetails && !resource?.details_editable
-  const detailsLocked = (!!resource?.source_character_id || resource?.origin === 'upload') && !resource?.details_editable && !openingDetails
-  const imageBased = !resource?.details_editable && !openingDetails && (!!resource?.source_character_id || !!resource?.origin && resource.origin !== 'created')
+  const converted = resource?.origin === 'project' && resource.source_kind === 'character'
+  const [sourceRole, setSourceRole] = useState<Resource>()
+  useEffect(() => {
+    setSourceRole(undefined)
+    const id = resource?.source_character_id
+    if (!id || !open) return
+    let active = true
+    void StudioEntitiesApi.get('character', id).then(({ data }) => {
+      if (active && data?.id === id && data.library_copy_id === resource.id) setSourceRole(data as Resource)
+    }).catch(() => { /* 原项目无法读取时仍可维护库演员。 */ })
+    return () => { active = false }
+  }, [open, resource?.id, resource?.source_character_id])
+  const imageBased = needsDetailConfirmation(resource) && !openingDetails
+  const detailsLocked = imageBased && (resource?.origin === 'upload' || kind === 'actor')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [facts, setFacts] = useState<AssetFacts>({})
@@ -378,7 +394,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       setReferences(saved.references)
       setReferenceNames({})
       setRefreshVersion(version => version + 1)
-      setBaseline(JSON.stringify(!latest.details_editable && latest.origin && latest.origin !== 'created'
+      setBaseline(JSON.stringify(needsDetailConfirmation(latest)
         ? { name: latest.name } : saved))
     }
     const disputed = Object.entries(draft.changes).filter(([key, value]) => {
@@ -530,7 +546,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         initial.references = value.references ?? []
         initial.tags = value.tags ?? []
         initial.name = value.name; initial.description = String(kind === 'character' ? value.description ?? '' : value.supplementary_info ?? '')
-        if (value.details_editable || !value.origin || value.origin === 'created') { initial.visualStyle = value.visual_style; initial.style = value.style }
+        if (!needsDetailConfirmation(value)) { initial.visualStyle = value.visual_style; initial.style = value.style }
         initial.facts = kind === 'character' ? {} : pickAssetFacts(kind, value)
       }
       if (!active) return
@@ -552,7 +568,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       setPublishName(initial.name)
       setName(initial.name); setDescription(initial.description); setFacts(initial.facts)
       setVisualStyle(initial.visualStyle); setStyle(initial.style)
-      setBaseline(JSON.stringify(assetId && !savedResource.current?.details_editable && (savedResource.current?.source_character_id || savedResource.current?.origin && savedResource.current.origin !== 'created') ? { name: initial.name.trim() } : { name: initial.name.trim(), ...(kind === 'character' ? { description: initial.description }
+      setBaseline(JSON.stringify(assetId && needsDetailConfirmation(savedResource.current) ? { name: initial.name.trim() } : { name: initial.name.trim(), ...(kind === 'character' ? { description: initial.description }
         : { ...initial.facts, supplementary_info: initial.description }), ...(kind === 'actor' ? { tags: initial.tags } : {}), visual_style: initial.visualStyle, style: initial.style, references: initial.references }))
     }
     void load().catch(reason => {
@@ -573,7 +589,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     try {
       let response
       if (resource) {
-        const diff = personChanges(comparison, serialized)
+        const diff = personChanges(comparison, serialized, kind === 'actor' && openingUnsaved)
         const update = kind === 'actor' || kind === 'character'
           ? { ...diff.changes, expected_settings: diff.original, ...(!lasting && diff.reselect ? { references, expected_references: JSON.parse(comparison).references ?? [] } : {}) }
           : payload
@@ -1034,7 +1050,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   </div>
   const [referenceNames, setReferenceNames] = useState<Record<string, string>>({})
   const defaultReferences = (): AssetPromptReference[] => {
-    if (imageBased || resource?.source_character_id || resource?.origin === 'upload') {
+    if (imageBased || converted || resource?.origin === 'upload') {
       const main = images.find(image => image.is_primary && image.file_id)
       return main ? [{ file_id: main.file_id!, role: 'design' }] : []
     }
@@ -1229,7 +1245,10 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
             setRoleNote(saved.roleNote)
             setLookNote(saved.lookNote)
             setAppearance(saved.appearance)
-            if (!editSource) setEditingAngles(saved.angles)
+            if (!editSource) {
+              const valid = saved.angles.every(value => angles.some(angle => angle.value === value))
+              setEditingAngles(valid ? saved.angles : [])
+            }
             if (imageModels.some(item => item.id === saved.model)) setSelectedModel(saved.model)
           }}>{uiText('恢复生成设置')}</Button>} />)}
         {editSource &&
@@ -1285,6 +1304,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           }} />}
         <div className="asset-generation-basics">
           {fullDetail && <label>{uiText("图片模型")}<Select className="w-full" aria-label={uiText("图片模型")} value={selectedModel} options={imageModels.map(model => ({ value: model.id, label: model.name }))} onChange={setSelectedModel} />{modelsFailed && <Alert type="error" message={uiText("读取图片模型失败")} action={<Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型列表")}</Button>} />}</label>}
+          {generationLook && !editSource && !editingAngles.length && <Alert type="warning" message={uiText('旧视角已不可用，请重新选择。')} />}
           {editingGeneration.mode !== 'edit' && <div className="asset-generation-angles" role="group" aria-label={uiText("本次生成角度")}><span>{uiText("本次生成角度")}</span><Checkbox.Group options={angles.map(angle => ({ ...angle, label: uiText(angle.label), disabled: (!!generationLook && acceptedAngles.current.has(angle.value)) || (editingAngles.length === 1 && editingAngles[0] === angle.value) }))} value={editingAngles} onChange={values => {
             if (!values.length) return
             if (generationLook && Object.keys(previews).length) setShowPreview(true)
@@ -1522,10 +1542,21 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   </ResourceEditorFrame>
   return <>
     {castCheck}
-    <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={showingEditor} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}</>}
+    <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={showingEditor} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !converted && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || converted) ? <Tag>{converted ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}
+      {sourceRole?.project_id && sourceRole.id === resource?.source_character_id && sourceRole.library_copy_id === resource.id &&
+        <a target="_blank" rel="noopener noreferrer" href={`/projects/${encodeURIComponent(sourceRole.project_id)}/roles/${encodeURIComponent(sourceRole.id)}/edit`}>
+          {uiText("原角色")} · {sourceRole.name}
+        </a>}
+    </>}
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
       backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty || reviewDirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
-      actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
+      actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => {
+        if (kind === 'actor') {
+          if (resource?.visual_style) setVisualStyle(resource.visual_style)
+          if (resource?.style) setStyle(resource.style)
+        }
+        setOpeningDetails(true)
+      } })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
         {kind === 'actor' && !forCasting && resource?.project_id && <Button disabled={dirty || controlsBusy}
           onClick={() => setCreatingRole(true)}>{uiText("用此演员新建制作角色")}</Button>}
         {kind === 'actor' && actorActions.length > 0 && <Dropdown trigger={['click']} menu={{ items: actorActions }}>
@@ -1546,7 +1577,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         <Button loading={busy} disabled={generating || analysisBusy || loadFailed} onClick={createOnly}>{resource || assetId ? uiText("保存设定") : uiText("仅创建")}</Button>
         {kind !== 'character' && kind !== 'actor' && <Button aria-label={generation.mode === 'edit' ? dirty ? uiText("保存并生成修改图片") : uiText("生成修改图片") : !resource ? uiText("创建并生成") : dirty ? uiText("保存并生成") : uiText("生成图片")} type="primary" loading={generating} disabled={busy || analysisBusy || loadFailed || !!activeTasks.length} onClick={() => void generate()}>{generation.mode === 'edit' ? dirty ? uiText("保存并生成修改图片") : uiText("生成修改图片") : !resource ? uiText("创建并生成") : dirty ? uiText("保存并生成") : uiText("生成图片")}{generation.mode !== 'edit' && ` · ${(selectedAngles.length ? selectedAngles : ['FRONT']).map(angleLabel).join('、')}`}</Button>}
       </>)}</Space>}>
-      {(!fullDetail) && <p><Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : resource ? resource.project_id ? uiText("项目专属") : uiText("共享资产") : projectId ? uiText("项目专属") : uiText("共享资产")}</Tag></p>}
+      {(!fullDetail) && <p><Tag>{converted ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : resource ? resource.project_id ? uiText("项目专属") : uiText("共享资产") : projectId ? uiText("项目专属") : uiText("共享资产")}</Tag></p>}
       {!fullDetail && resource?.project_id && page !== 'publish' && <Space wrap>
         {libraryAction}
         {kind !== 'character' && dirty && <span>{uiText("保存设定后可进入资产库。")}</span>}

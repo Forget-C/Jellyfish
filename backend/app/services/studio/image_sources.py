@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 
 from fastapi import HTTPException
+from app.models.studio_assets import needs_detail_confirmation
 from app.services.studio.person_receipts import claim_person_request
 from sqlalchemy import select
 
@@ -29,7 +30,7 @@ def reviewed_actor_fields(source, review: ActorCopyFields, *, with_photos=False)
     if (not with_photos and not ActorFields.model_fields.keys() & fields.keys()) or any(
             not value or (isinstance(value, str) and not value.strip()) for value in fields.values()):
         raise HTTPException(422, "请补充有效的外貌说明或档案照。")
-    if fields and source.origin != "created" and not source.details_editable:
+    if fields and needs_detail_confirmation(source.origin, source.details_editable):
         raise HTTPException(422, "演员外貌说明尚未确认")
     if any(getattr(source, key) != value for key, value in fields.items()):
         raise HTTPException(409, "演员资料已变化，请重新核对")

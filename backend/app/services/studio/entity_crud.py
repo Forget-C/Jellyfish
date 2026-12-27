@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
+from app.models.studio_assets import needs_detail_confirmation
 from app.services.studio.person_receipts import claim_person_request
 
 from app.services.studio.asset_access import require_asset_scope, verify_actor_member
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
 from app.core.contracts.asset_prompts import AssetPromptReference
+from app.core.permissions import PermissionUnavailable
 from app.api.utils import apply_keyword_filter, apply_order, paginate
 from app.schemas.studio.cast import ActorCopyFields
 from app.schemas.studio.profile_images import ReviewedProfileImage
@@ -57,17 +59,28 @@ def _asset_read_payload(obj: Any, thumbnail: str) -> dict[str, Any]:
 async def _filter_project_sources(db, rows: list[dict[str, Any]]) -> None:
     """库副本可独立读取，来源编号仅对仍能查看原项目的成员返回。"""
     sources = [row for row in rows if row["origin"] == "project" and row["source_id"]]
-    if not sources or db.access.principal.membership.is_tenant_admin:
+    if not sources:
         return
     visible = set()
+    readable = {}
     for kind in {row["source_kind"] for row in sources} & {"actor", "character", "scene", "prop", "costume"}:
         model = entity_spec(kind).model
         ids = [row["source_id"] for row in sources if row["source_kind"] == kind]
-        for key, project_id in await db.execute(select(model.id, model.project_id).where(model.id.in_(ids))):
-            if project_id and await allows_project(db, project_id, "read"):
-                visible.add((kind, key))
+        query = select(model.id, model.project_id, model.library_copy_id).where(model.id.in_(ids))
+        for key, project_id, copy_id in await db.execute(query):
+            if not project_id:
+                continue
+            if project_id not in readable:
+                try:
+                    readable[project_id] = await allows_project(db, project_id, "read")
+                except PermissionUnavailable:
+                    readable[project_id] = False
+            if readable[project_id]:
+                # 旧角色编号可被重新使用，只认可当时确实转化出的库演员。
+                visible.add((kind, key, copy_id if kind == "character" else None))
     for row in sources:
-        if (row["source_kind"], row["source_id"]) not in visible:
+        target = row["id"] if row["source_kind"] == "character" else None
+        if (row["source_kind"], row["source_id"], target) not in visible:
             row["source_id"] = None
             if "source_character_id" in row:
                 row["source_character_id"] = None
@@ -241,6 +254,8 @@ async def create_entity(
         source = await db.get(Actor, derived_from, with_for_update=True, populate_existing=True)
         if source is None or source.id != derived_from or source.project_id != link_project_id:
             raise HTTPException(404, "当前范围内找不到来源演员")
+        if derived_fields and derived_fields.model_fields_set and needs_detail_confirmation(source.origin, source.details_editable):
+            raise HTTPException(422, "演员外貌说明尚未确认")
         if derived_fields is not None and any(
             getattr(source, key) != value for key, value in derived_fields.model_dump(exclude_unset=True).items()
         ):
@@ -394,14 +409,20 @@ async def update_entity(
     expected = update_data.pop("expected_settings", {}) if person else {}
     original = update_data.pop("expected_references", None)
     opening = update_data.pop("details_editable", None)
-    can_open = bool(getattr(obj, "source_character_id", None)) or obj.origin == "upload"
+    can_open = obj.origin == "upload" or (entity_type_norm == "actor" and obj.origin != "created")
     if opening is not None and (opening is not True or not can_open):
         raise HTTPException(422, "详情开放后不能重新锁定")
     if can_open and not obj.details_editable and opening is not True:
         raise HTTPException(403, "请先确认开放详情")
     if opening is True:
+        if entity_type_norm == "actor" and not obj.details_editable:
+            # 首次保存会一次性启用整份资料。未回传的历史文字既不默认采用，也不静默清空。
+            fields = [key for key, _ in obj.description_fields]
+            fields.extend(("supplementary_info", "style", "visual_style", "tags"))
+            if any(getattr(obj, key) and key not in update_data for key in fields):
+                raise HTTPException(409, "请核对所有已有的演员资料后再确认")
         obj.details_editable = True
-    if obj.origin != "created" and not getattr(obj, "details_editable", False) and set(update_data) - {"name"}:
+    if needs_detail_confirmation(obj.origin, getattr(obj, "details_editable", False)) and set(update_data) - {"name"}:
         raise HTTPException(403, "图片来源对象仅允许修改名称")
     if "name" in update_data and (obj.origin != "created" or entity_type_norm in {"actor", "character"}):
         update_data["name"] = _resource_name(update_data["name"])

@@ -27,12 +27,13 @@ export function personDrafts(scope: string): PersonDraft[] {
     .sort((a, b) => b.updated - a.updated)
 }
 
-/** 仅存设定中改过的字段和比较依据。长期参考、档案照与已确认人选独立生效。 */
-export function personChanges(baseline: string, serialized: string) {
+/** 首次确认还需核对保留的旧文字，平时仅存改过的字段和比较依据。长期参考、档案照与已确认人选独立生效。 */
+export function personChanges(baseline: string, serialized: string, confirmDetails = false) {
   const saved = JSON.parse(baseline)
   const current = JSON.parse(serialized)
   const changed = Object.entries(current).filter(([key, value]) =>
-    key !== 'references' && JSON.stringify(value) !== JSON.stringify(saved[key]))
+    key !== 'references' && (JSON.stringify(value) !== JSON.stringify(saved[key])
+      || (confirmDetails && key !== 'name' && saved[key]?.length)))
   return {
     reselect: JSON.stringify(saved.references ?? []) !== JSON.stringify(current.references ?? []),
     changes: Object.fromEntries(changed) as Fields,

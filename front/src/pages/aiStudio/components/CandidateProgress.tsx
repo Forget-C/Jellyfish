@@ -84,7 +84,7 @@ export function CandidateProgress({ result, output, onRetry }: {
   </div>
 }
 
-function RetryPhoto({ taskId, label, recover, onRetry }: { taskId: string; label: string; recover: boolean; onRetry?: (id: string) => void }) {
+export function RetryPhoto({ taskId, label, recover, onRetry }: { taskId: string; label: string; recover: boolean; onRetry?: (id: string) => void }) {
   const t = useUiText()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

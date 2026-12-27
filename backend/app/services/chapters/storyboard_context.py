@@ -111,7 +111,7 @@ class SceneContextEdit(AppearanceChoice):
     model_changed: bool = False
     object_task: str | None = None
     object_action: Literal['saved', 'skip', 'adopt', 'refresh', 'discard', 'undo_discard', 'keep', 'add'] = 'saved'
-    choices: dict[str, str | None] = Field(default_factory=dict)
+    choices: dict[str, str | None] = Field(default_factory=dict, description="角色相册仅供原位置核验，新增或改选时请清空旧关联并在画布选择固定图片。")
     expected_impact: dict[str, str | None] | None = Field(
         default=None, description='核对时各场保留的任务 ID，等待授权记为 null。空字典仅允许无影响的修改。')
     expected_images: dict[str, Identity] = Field(default_factory=dict)

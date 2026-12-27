@@ -91,6 +91,19 @@ try {
       assert.equal(await page.locator('.app-shell').getAttribute('data-appearance'), theme)
       assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight]), [width, height])
       await hit(role.name)
+      if (width === 1024 && height === 440) {
+        await page.route('**/entities/actor?*', route => route.abort('failed'), { times: 1 })
+        await hit(cast(t('未选角')))
+        const alert = page.locator('.ant-modal .ant-alert-error')
+        await alert.scrollIntoViewIfNeeded()
+        assert.equal((await alert.innerText()).trim(), language === 'en-US'
+          ? 'Could not load actors. Check your connection and reopen the actor picker to retry.'
+          : '无法加载演员列表，请检查网络后重新打开选角窗口重试。')
+        process.stdout.write(key + ' load error ' + await alert.innerText() + '\n')
+        await page.keyboard.press('Escape')
+        await alert.waitFor({ state: 'hidden' })
+        assert.equal((await send(entity)).default_actor_id, null)
+      }
       const denied = key === '683x384-en-US-mist'
       if (denied) {
         // 只延迟一次真实请求，不改写响应。

@@ -4,7 +4,7 @@ import { LookRegeneration } from '../assets/components/LookRegeneration'
 import { LookTaskDetails } from '../assets/components/LookTaskDetails'
 import { PortraitDelivery } from '../assets/components/PortraitDelivery'
 import { CandidateRegeneration } from '../assets/components/CandidateRegeneration'
-import { CandidateProgress, ImageCancellation } from './CandidateProgress'
+import { CandidateProgress, ImageCancellation, RetryPhoto } from './CandidateProgress'
 import { PortraitChanges } from '../assets/components/PortraitChanges'
 import { portraitViewNames } from '../assets/components/CandidateViews'
 import { CandidateReferences } from '../assets/components/CandidateReferences'
@@ -16,6 +16,11 @@ import { FilmService, type TaskDisplayField, type TaskDisplaySection, type Stage
 import { uiText, useUiText } from '../../../uiText'
 import { GenerationComparison } from '../../../components/GenerationComparison'
 import { MediaPreview } from '../generationCanvas/MediaContentEditor'
+
+const portraitParameters: Record<string, string> = {
+  target_ratio: '目标比例', resolution_profile: '分辨率', count: '图片数量',
+  size: '尺寸', seed: '随机种子', watermark: '水印',
+}
 
 function scalarText(value: unknown, labels?: Record<string, string>): string | undefined {
   if (typeof value === 'string' && value.trim()) return labels && Object.prototype.hasOwnProperty.call(labels, value) ? labels[value] : value
@@ -50,10 +55,11 @@ function renderResultSection(section: TaskDisplaySection, result: TaskResultRead
         {[...result.outputs].sort((left, right) => left.ordinal - right.ordinal).map((output) => <li key={output.ordinal}>
           {output.deleted ? <FileDeletionProgress key={output.file_id} fileId={output.file_id} /> : <MediaPreview fileId={output.file_id} type={output.media_type} />}
           {output.delivery_reason === 'character_profile_retired' &&
-            <Alert type="info" message={uiText("角色档案照已停写，请前往演员详情维护档案照。")} />}
+            <Alert type="info" message={uiText("图片已归档，未写入角色相册或演员相册。")}
+              description={uiText("角色档案照已停写，请前往演员详情维护档案照。")} />}
           <CandidateProgress result={result} output={output} />
-          {result.metadata?.appearance_candidate && !output.deleted && <CandidateDestinations key={output.file_id} fileId={output.file_id}
-              deliveredTo={output.delivery_status === 'published' ? result.metadata.appearance_candidate?.portrait_actor_id : undefined} />}
+          {(result.metadata?.appearance_candidate || result.metadata?.legacy_portrait) && !output.deleted && <CandidateDestinations key={output.file_id} fileId={output.file_id}
+              deliveredTo={output.delivery_status === 'published' ? result.metadata.appearance_candidate?.portrait_actor_id ?? result.metadata.legacy_portrait?.entity_id : undefined} />}
           <PortraitDelivery key={result.task_id} result={result} output={output} refresh={refresh} />
         </li>)}
       </ol>
@@ -148,6 +154,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification,
     })
     return () => { active = false; request.cancel() }
   }, [taskId, revision])
+  const portrait = result?.metadata?.legacy_portrait
   const candidate = result?.metadata?.appearance_candidate
   const sections = result?.presentation?.sections.map((section) => renderResultSection(section, result, () => setRevision(value => value + 1))).filter(Boolean) ?? []
   return <Modal title={uiText("任务结果")} open={open} onCancel={onClose} footer={null} centered width={660} zIndex={1400}>
@@ -166,6 +173,25 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification,
         task.source.project_id && task.source.chapter_id &&
         <StoryboardTaskDialogue taskId={taskId} projectId={task.source.project_id}
           chapterId={task.source.chapter_id} sequenceId={task.source.id} stage={task.stage} workbench={false} />}
+      {portrait && <Descriptions className="my-3 whitespace-pre-wrap [overflow-wrap:anywhere]" size="small" column={1}>
+        <Descriptions.Item label={uiText(portrait.asset_type === 'actor' ? '演员档案照' : '角色档案照')}>
+          {portrait.entity_id} · #{portrait.slot_id} {portrait.target_removed && uiText('已移除')}
+        </Descriptions.Item>
+        <Descriptions.Item label={uiText('最终提示词')}>{portrait.execution_prompt}</Descriptions.Item>
+        <Descriptions.Item label={uiText('图片模型')}>{portrait.model_name || portrait.model_id}</Descriptions.Item>
+        <Descriptions.Item label={uiText('生成参数')}>
+          {Object.entries(portrait.parameters).map(([key, value]) =>
+            uiText(portraitParameters[key] ?? key) + ' ' + (typeof value === 'boolean' ? uiText(value ? '开启' : '关闭') : String(value))
+          ).join(' · ')}
+        </Descriptions.Item>
+        {portrait.references.map((ref: { ordinal: number, file_id: string | null }) =>
+          <Descriptions.Item key={ref.ordinal} label={uiText('参考图') + ' ' + (ref.ordinal + 1)}>
+            {ref.file_id || uiText('不可用')}
+          </Descriptions.Item>)}
+      </Descriptions>}
+      {portrait?.archive_task_id ? <p>{uiText('归档任务')} · {portrait.archive_task_id}</p>
+        : portrait?.can_retrieve !== undefined && <RetryPhoto key={result.task_id} taskId={result.task_id} recover
+            label={portrait.can_retrieve ? uiText('取回原图并重新归档') : uiText('检查留存并重新归档')} />}
       {result.look_basis && <ImageCancellation result={result} />}
       {result.look_basis && <LookTaskDetails basis={result.look_basis} />}
       {result.look_basis && result.status === 'succeeded' && <LookRegeneration key={result.task_id} taskId={result.task_id} basis={result.look_basis} />}
@@ -185,6 +211,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification,
       </Descriptions> : null}
       <PortraitChanges changes={candidate?.portrait_changes} />
       {candidate?.references && <CandidateReferences value={candidate.references} />}
+      {portrait?.execution_prompt && result.status === 'succeeded' && <CandidateRegeneration key={result.task_id} taskId={result.task_id} legacy />}
       {candidate?.direction && result.status === 'succeeded' && <CandidateRegeneration key={result.task_id} taskId={result.task_id} />}
       {!candidate && result.stage === 'submission_unknown' && <Alert type="warning" showIcon
         message={uiText('外发受理未知，请先核实原任务。再次生成可能重复消耗。')} />}

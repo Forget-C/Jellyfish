@@ -9,7 +9,7 @@ const { api, studio, origin, device, cleanup } = await storyRuntime({
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
-  let page = await device({ viewport: { width: 1366, height: 768 } })
+  let page = await device({ hasTouch: true, viewport: { width: 1366, height: 768 } })
   const controls = api + '/test/runtime-controls'
   const { send, track } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', { id: crypto.randomUUID(), name: '潮汐', style: '真人都市' })
@@ -85,6 +85,29 @@ try {
   await button('恢复本机草稿').click()
   await dialog().getByText('已暂存到本浏览器，清除数据或换设备后无法恢复。').waitFor()
   assert.equal(await text('外貌要求').inputValue(), '仅保留在本人资产库')
+  // 保留当前用户经界面保存的定位、文本与版本，只模拟旧端留下的视角。
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(key => localStorage[key].includes('仅保留在本人资产库'))
+    const saved = JSON.parse(localStorage.getItem(key))
+    localStorage.setItem(key, JSON.stringify({ ...saved, views: ['RIGHT'] }))
+  })
+  await page.reload()
+  await page.getByRole('button', { name: '新建演员' }).first().tap()
+  await page.getByRole('button', { name: /^智能创建/ }).tap()
+  await button('恢复本机草稿').press('Enter')
+  await dialog().getByText('已暂存到本浏览器，清除数据或换设备后无法恢复。').waitFor()
+  assert.equal(await text('外貌要求').inputValue(), '仅保留在本人资产库')
+  assert.equal(await button('生成候选').isDisabled(), true)
+  await dialog().getByText('旧视角已不可用，请重新选择。').waitFor()
+  const view = dialog().getByRole('combobox', { name: '视角 1' })
+  await view.press('Enter')
+  await page.getByText('正面', { exact: true }).last().tap()
+  await dialog().getByText('旧视角已不可用，请重新选择。').waitFor({ state: 'hidden' })
+  assert.equal(await button('生成候选').isEnabled(), true)
+  assert.match(await text('最终提示词').inputValue(), /视角：正面/)
+  await button('返回').press('Enter')
+  await page.getByRole('button', { name: '保留本机稿并离开' }).tap()
+  await dialog().waitFor({ state: 'hidden' })
   await send(controls, { subject: ['default', 'artist'] })
   await noDraft(url(project.id))
   await button('找回已提交的候选').click()

@@ -1,10 +1,11 @@
 import { selectImage, assignActor, editLook } from './lookConfirmations.mjs'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', LOOK_ANGLE_FIXTURE: '1' },
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', LOOK_ANGLE_FIXTURE: '1', RECORD_IMAGE_DIGEST: '1' },
   prefix: 's05a4_t41-', port: 25412, apiPort: 25413,
 })
 try {
@@ -32,6 +33,9 @@ try {
   }
   const original = await create('江涛', id)
   const replacement = await create('张晨', id)
+  const replacementAlbum = actors + '/' + replacement.id + '/images'
+  const initialAlbum = await send(replacementAlbum)
+  assert.ok(initialAlbum.items.every(image => !image.file_id))
   const green = await photo(original, 'green', 'FRONT')
   const role = await send(entities + 'character', { id: crypto.randomUUID(), project_id: id,
     name: '林渡', description: '巡夜人', default_actor_id: original.id })
@@ -51,6 +55,7 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   const select = name => page.locator('button[aria-pressed]').getByText(name, { exact: true }).click()
   page.setDefaultTimeout(12000)
+  page.setDefaultNavigationTimeout(30000)
   const open = async () => {
     await page.goto(origin + '/projects/' + id + '?tab=roles')
     await button(role.name).click()
@@ -108,7 +113,10 @@ try {
     const image = row.images.find(item => item.file_id === outputs[0].file_id)
     assert.equal(image.actual_actor.id, original.id)
     const originalFile = await page.request.get(studio + '/files/' + image.file_id + '/download')
-    assert.equal((await originalFile.body()).readUInt32BE(16), 80 + count)
+    assert.equal(originalFile.status(), 200)
+    const digest = createHash('sha256').update(await originalFile.body()).digest('hex')
+    assert.equal(digest, (await calls())[count - 1].digest)
+    process.stdout.write(JSON.stringify({ task_id, digest }) + '\n')
     assert.deepEqual(image.actual_actor, job.generation.actual_actor)
     process.stdout.write(JSON.stringify({ outputs, row }) + '\n')
     return image
@@ -172,6 +180,11 @@ try {
     assert.deepEqual((await current()).images, after.images)
     assert.deepEqual((await read()).find(row => row.id === dinner.id).images, dinner.images)
   }
+  await send(target + '/tasks/' + pending.task_id + '/delivery?file_id=' + late.file_id, {})
+  assert.deepEqual((await current()).images, after.images)
+  assert.deepEqual((await send(entity + '/images')).items, [])
+  assert.deepEqual(await send(replacementAlbum), initialAlbum)
+  assert.deepEqual((await send(controls)).calls, [])
   const completed = await current()
   const conflict = completed.tasks.find(job => job.delivery_status === 'conflicted')
   assert.ok(conflict.archived_file_id)
