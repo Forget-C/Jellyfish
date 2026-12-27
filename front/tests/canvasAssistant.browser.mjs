@@ -1214,17 +1214,18 @@ try {
     assert.equal((await request(checks + '/products')).length, 1)
     const second = await generate('repaired')
     await reopen()
-    await history.getByText(/已应用 ·/).click()
-    await history.getByRole('button', { name: '选择新产物' }).click()
-    await history.getByRole('combobox', { name: '选择新产物' }).click()
-    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: second.run_id.slice(0, 8) }).click()
+    assert.equal(await history.getByRole('button', { name: '选择新产物' }).count(), 0)
+    const nextPath = checks + '/products/' + second.run_id + '/' + second.node_id + '/0'
+    const nextPlan = await request(nextPath)
     assert.equal(reviewCalls.length, 1)
-    await history.getByRole('button', { name: '按原问题复验新产物' }).click()
+    const review = await request(nextPath + '/runs', { request_id: 'second', expected_revision: nextPlan.revision,
+      basis_hash: nextPlan.basis.basis_hash, expected_calls: 1 })
+    await reopen()
     await history.locator('blockquote').filter({ hasText: '右手持伞' }).first().waitFor()
-    const [review, original] = await request(checks + '/reports')
+    const [latest, original] = await request(checks + '/reports')
     assert.equal(original.id, report.id)
-    assert.equal(review.repair_id, original.repairs[0].id)
-    assert.deepEqual(original.repairs[0].review_ids, [review.id])
+    assert.equal(latest.id, review.id)
+    assert.ok(!latest.repair_id && !original.repairs?.length)
     assert.deepEqual(reviewCalls.map(call => call.output_text), ['左手持伞', '右手持伞'])
   } else if (process.env.CANVAS_ASSISTANT_RESET_ONLY) {
     for (const [canvas, width] of [[free, 1440], [scene, 390]]) {

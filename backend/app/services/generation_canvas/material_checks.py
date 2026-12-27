@@ -150,61 +150,6 @@ async def material_entries(checks, context, canvas, card_id, outputs, check_mode
     return entries
 
 
-def review_link(previous, current, target, stamp, link, body):
-    """其他材料变化时，只有确认了所展示的当前组合才能另开验收。"""
-    def version(row):
-        return getattr(row, 'result_set_id', None), row.file_id, getattr(row, 'text', None)
-
-    changed = [version(old) != version(new) for old, new in zip(previous, current, strict=True)]
-    if not any(diff and row.source != target for row, diff in zip(current, changed, strict=True)):
-        return link.id
-    if body.confirmed_basis != stamp:
-        combination = [{'source': row.source.model_dump(mode='json'), 'changed': diff,
-                        'before': version(old), 'after': version(row)}
-                       for old, row, diff in zip(previous, current, changed, strict=True)]
-        raise diagnostic('CHECK_REPAIR_BASIS_CHANGED', '其他材料已变化，请核对当前组合并确认新验收',
-                         {'basis_hash': stamp, 'combination': combination}, status=409, blocks=['check'])
-    return None
-
-
-async def review_materials(post, canvas, context, card_id, original, item, link, body):
-    """按原问题的位置解析当前组合。"""
-    checks = post.checks
-    node = await post.history.output_node(canvas.id, body.run_id, body.node_id, body.position)
-    output = node.outputs[body.position]
-    materials = [row.model_copy() for row in original.materials]
-    target = next((row for row in materials if row.source.card_id == link.target_id and row.source.position == body.position), None)
-    issue = {'card_id': card_id, 'report_id': original.id}
-    if not target or output['source'] != target.source.model_dump(mode='json') or output['modality'] != target.modality:
-        raise diagnostic('CHECK_REPAIR_UNAVAILABLE', '请选择原问题对应的输出位置', issue, blocks=['check'])
-    outputs = await checks.current.current_outputs(canvas, context=context)
-    candidates = {identity_key(row.source): row for row in context.resolve_outputs(card_id, model_outputs=outputs)}
-    for row in materials:
-        candidate = candidates.get(identity_key(row.source))
-        if not candidate or not candidate.available or candidate.modality != row.modality:
-            raise diagnostic('CHECK_REPAIR_UNAVAILABLE', f'{row.token} 当前材料不可用，请补齐后再试',
-                             row.source.model_dump(mode='json'), blocks=['check'])
-        row.text, row.file_id, row.result_set_id = candidate.text, candidate.file_id, candidate.result_set_id
-    card = context.cards[card_id]
-    model, reason = await checks.check_model(card, body.check_model_id)
-    if not model:
-        raise diagnostic('CHECK_REPAIR_UNAVAILABLE', reason, issue, blocks=['check'])
-    for row in materials:
-        if not await _readable(checks, context, row, model, True):
-            raise diagnostic('CHECK_REPAIR_UNAVAILABLE', f'{row.token} 无法读取，请核对文件、权限与模型能力', issue, blocks=['check'])
-    if not fits_capacity(model, materials, [item]):
-        raise diagnostic('CHECK_REPAIR_UNAVAILABLE', '本次复验超出模型输入容量', issue, blocks=['check'])
-    stamp = digest([canvas.id, card_id, canvas.revision, [row.model_dump(mode='json') for row in materials],
-                    item.model_dump(mode='json'), model.model_dump(mode='json')])
-    basis = original.basis.model_copy(update={'revision': canvas.revision, 'basis_hash': stamp,
-        'input': original.basis.input.model_copy(update={'revision': canvas.revision})})
-    entry = CanvasBatchEntry(key=stamp, target_card_id=basis.target_card_id, current=False, revision=canvas.revision,
-        basis=basis, materials=materials, items=[item], check_model_id=body.check_model_id,
-        observation_method='materials', estimated_calls=1)
-    repair_id = review_link(original.materials, materials, target.source, stamp, link, body)
-    return await _submit(checks, canvas.id, card, model, entry, repair_id=repair_id)
-
-
 async def submit_materials(checks, canvas_id, card_id, row, *, single=False):
     canvas = await checks.store.get(canvas_id, lock=True)
     card = next(card for card in CanvasDocument.model_validate(canvas.document).cards if card.id == card_id)
@@ -214,9 +159,9 @@ async def submit_materials(checks, canvas_id, card_id, row, *, single=False):
     return await _submit(checks, canvas_id, card, model, row, single=single)
 
 
-async def _submit(checks, canvas_id, card, model, row, *, repair_id=None, single=False):
+async def _submit(checks, canvas_id, card, model, row, *, single=False):
     report = CanvasCheckReportRead(id=uuid4().hex, check_card_id=card.id, created_at=datetime.now(UTC),
-        scope='item' if single or repair_id else 'all', repair_id=repair_id,
+        scope='item' if single else 'all',
         basis=row.basis, materials=row.materials, items=row.items, results=[], check_model_id=row.check_model_id,
         configuration=check_configuration(card, product=True))
     task = await TaskService(checks.db).submit(kind='canvas_check', project_id=checks.project_id,

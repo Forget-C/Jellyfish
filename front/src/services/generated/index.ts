@@ -413,7 +413,6 @@ export type { CanvasPrecheckRequest } from './models/CanvasPrecheckRequest';
 export type { CanvasProcessingRetry } from './models/CanvasProcessingRetry';
 export type { CanvasRead } from './models/CanvasRead';
 export type { CanvasRename } from './models/CanvasRename';
-export type { CanvasRepairReview } from './models/CanvasRepairReview';
 export type { CanvasResolvedOutput } from './models/CanvasResolvedOutput';
 export type { CanvasResultOrderAnchor } from './models/CanvasResultOrderAnchor';
 export type { CanvasResultScope } from './models/CanvasResultScope';

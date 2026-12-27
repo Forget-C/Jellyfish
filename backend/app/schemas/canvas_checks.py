@@ -259,14 +259,6 @@ class CanvasCheckConfiguration(BaseModel):
     auto_post_check: bool | None = None
 
 
-class CanvasRepairReview(CanvasJointProduct):
-    request_id: str = Field(min_length=1, max_length=64)
-    check_model_id: str = Field(min_length=1, max_length=64)
-    expected_calls: int = Field(ge=1, le=1, strict=True)
-    confirmed_basis: str | None = Field(None, min_length=64, max_length=64)
-    joint_side: Literal['left', 'right'] | None = None
-
-
 class CanvasCheckIssue(BaseModel):
     report_id: str = Field(min_length=1, max_length=64)
     item_id: str = Field(min_length=1, max_length=256)

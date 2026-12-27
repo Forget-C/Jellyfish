@@ -83,9 +83,9 @@ try {
   await choose('手写')
   await page.getByText('左手持伞', { exact: true }).first().waitFor()
   const admissions = []
-  const run = async name => {
+  const run = async (name, scope = page) => {
     const response = page.waitForResponse(r => r.url().includes('/checks/') && r.request().method() === 'POST')
-    await page.getByRole('button', { name, exact: true }).click()
+    await scope.getByRole('button', { name, exact: true }).click()
     const accepted = await response
     const body = accepted.request().postDataJSON()
     assert.equal(body.expected_calls, 1)
@@ -178,13 +178,63 @@ try {
     await editor.filter({ hasText: '雨夜的街道' }).waitFor()
     const original = (await send(endpoint('/checks/check/reports'))).find(row => row.id === image.id)
     assert.deepEqual(original.results, image.results)
-    assert.deepEqual(original.repairs.map(row => [row.item_id, row.state]), [[image.results[0].item_id, 'applied']])
+    assert.ok(!original.repairs?.length)
     assert.equal(requests.length, 4)
     const after = await send(controls)
     assert.deepEqual(after.check_calls, before.check_calls)
     assert.deepEqual(after.media_calls, before.media_calls)
     assert.equal((await send(endpoint('/runtime'))).runs.length, 1)
-    console.log('PASS selected issue repair', id)
+    await page.goto('about:blank')
+    const current = await send(path)
+    current.document.cards.find(card => card.id === 'sun').config.count = 3
+    await send(path, { request_id: crypto.randomUUID(), expected_revision: current.revision, document: current.document }, 'PUT')
+    const preview = await send(endpoint('/precheck'), { card_id: 'sun' })
+    assert.ok(preview.preview_token)
+    const next = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token: preview.preview_token })
+    for (let i = 0; i < 100; i++) {
+      const runs = (await send(endpoint('/runtime'))).runs
+      if (runs.find(row => row.id === next.run_id)?.nodes[0]?.status === 'succeeded') break
+      await page.waitForTimeout(150)
+    }
+    const reassess = async count => {
+      await page.goto(url)
+      await openCanvasCard(page, 'check')
+      await page.getByRole('tab', { name: '产物验收' }).click()
+      await choose('日光')
+      await page.getByRole('combobox', { name: '当前输出' }).click()
+      await page.locator('.ant-select-dropdown:visible').getByText(/当前输出.*位置 3$/).click()
+      await page.getByText(/产物 1 份.*预计调用 1 次/).waitFor()
+      assert.equal((await send(controls)).check_calls.length, count)
+    }
+    await reassess(3)
+    const full = await run('检查所选产物')
+    assert.equal(full.results.length, 2)
+    await page.goto('about:blank')
+    await reassess(4)
+    const partial = await run('重新检查此项', page.locator('.generation-check-item').filter({ hasText: '核对伞面花纹' }))
+    assert.equal(partial.results.length, 1)
+    assert.ok(admissions[4].body.item_id)
+    await page.reload()
+    await openCanvasCard(page, 'check')
+    await page.getByRole('tab', { name: '检查记录' }).click()
+    const rows = await send(endpoint('/checks/check/reports'))
+    assert.equal(rows.length, 5)
+    assert.equal(new Set(rows.map(row => row.id)).size, 5)
+    for (const row of [image, full, partial]) assert.deepEqual(rows.find(item => item.id === row.id).results, row.results)
+    for (const row of [full, partial]) {
+      assert.equal(row.product.run_id, next.run_id)
+      assert.equal(row.product.position, 2)
+      assert.equal(row.basis.input.text, '雨夜的街道')
+      assert.ok(!row.repair_id)
+    }
+    const calls = (await send(controls)).check_calls
+    assert.equal(calls.length, 5)
+    assert.deepEqual(calls.slice(2).map(row => row.pixels), [[[0, 128, 128]], [[255, 215, 0]], [[255, 215, 0]]])
+    assert.equal(calls[3].requirements.length, 2)
+    assert.equal(calls[4].requirements.length, 1)
+    assert.match(JSON.stringify(calls[4].requirements), /核对伞面花纹/)
+    assert.doesNotMatch(JSON.stringify(calls[4].requirements), /确认光线/)
+    console.log('PASS selected issue repair and independent reassessments', id)
   } else {
     await page.getByRole('button', { name: '画布成果', exact: true }).click()
     const results = page.getByRole('complementary', { name: '画布成果' })

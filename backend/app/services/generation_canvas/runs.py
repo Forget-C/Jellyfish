@@ -1,6 +1,5 @@
 """供普通后端调用方使用的运行、检查与成果协议。"""
 
-from functools import partial
 from typing import Protocol
 
 from sqlalchemy import select
@@ -14,7 +13,7 @@ from app.core.contracts.task import OperationSource
 from app.models.generation_canvas import CanvasCheckReport
 from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.execution_basis import digest
-from app.schemas.canvas_checks import CanvasRepairReview, CanvasJointChoices, CanvasJointPreview, CanvasJointRequest, CanvasJointRun
+from app.schemas.canvas_checks import CanvasJointChoices, CanvasJointPreview, CanvasJointRequest, CanvasJointRun
 from app.services.generation_canvas.batch_checks import CanvasBatchChecks
 from app.schemas.canvas_checks import CanvasBatchEntry, CanvasBatchRun, CanvasQualityCategory, CanvasCheckReportRead, CanvasCheckRequest, CanvasPostCheckRequest
 from app.schemas.generation_canvas import (
@@ -24,7 +23,6 @@ from app.schemas.generation_canvas import (
 from app.schemas.task import TaskCreatedRead
 from app.services.generation_canvas.checks import CanvasChecks
 from app.services.generation_canvas.historical_content import CanvasHistoricalContent
-from app.services.generation_canvas.check_repairs import review_repair
 from app.services.generation_canvas.joint_checks import CanvasJointChecks
 from app.services.generation_canvas.post_checks import CanvasPostChecks
 from app.services.generation_canvas.runtime import CanvasRuntime
@@ -85,10 +83,6 @@ class CanvasCheckRuns(Protocol):
         ...
 
     async def run_check(self, canvas_id: str, card_id: str, body: CanvasCheckRequest) -> CanvasCheckReportRead:
-        ...
-
-    async def review_repair(self, canvas_id: str, card_id: str, report_id: str,
-                            repair_id: str, body: CanvasRepairReview) -> CanvasCheckReportRead:
         ...
 
     async def joint_choices(self, canvas_id: str, card_id: str) -> CanvasJointChoices:
@@ -245,10 +239,6 @@ class _ScopedCanvasCheckRuns:
 
     async def run_check(self, canvas_id: str, card_id: str, body: CanvasCheckRequest) -> CanvasCheckReportRead:
         return await self._submit(self.checks.run, canvas_id, card_id, body)
-
-    async def review_repair(self, canvas_id: str, card_id: str, report_id: str,
-                            repair_id: str, body: CanvasRepairReview) -> CanvasCheckReportRead:
-        return await self._submit(partial(review_repair, self), canvas_id, card_id, report_id, repair_id, body)
 
     async def joint_choices(self, canvas_id: str, card_id: str) -> CanvasJointChoices:
         return await self.joint.choices(canvas_id, card_id)

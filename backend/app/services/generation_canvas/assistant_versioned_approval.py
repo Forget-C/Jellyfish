@@ -27,7 +27,6 @@ from app.services.generation_canvas.approval_tools import (
 )
 from app.services.generation_canvas.approval_upgrade import expired_approval, require_unexpired_approval
 from app.services.generation_canvas.approved_edits import CanvasEditApprovals, execute_assistant_edit_request
-from app.services.generation_canvas.check_repairs import record_repair
 from app.services.generation_canvas.assistant_approval import automatic_approval_allowed, explicit_canvas_effects
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, reusable_history
 from app.services.studio.project_access import require_project
@@ -710,7 +709,6 @@ async def decide_proposal_version(
     for decision, evidence in choices:
         record_assistant_edit_decision(db, session, turn, decision, evidence)
         if decision.action == 'reject':
-            await record_repair(db, turn, groups=decision.group_ids, state='rejected')
             await _close_rejected_retry_conflict(db, session, turn, decision.group_ids)
             await advance_waiting_assistant_generation(db, project_id, canvas_id, source_id,
                 assistant_edit_result(turn, decision, ()), list(decision.group_ids))

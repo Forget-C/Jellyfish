@@ -369,7 +369,7 @@ class CanvasPostChecks:
             raise diagnostic('CHECK_ESTIMATE_CHANGED', '预计调用次数已变化，请重新确认', target, status=409, blocks=['check'])
         return await self.write_product_report(canvas_id, card, preview, requirements, model, item_id=request.item_id)
 
-    async def write_product_report(self, canvas_id, card, preview, requirements, model, *, item_id=None, report_id=None, repair_id=None):
+    async def write_product_report(self, canvas_id, card, preview, requirements, model, *, item_id=None, report_id=None):
         """Create a fixed product report and admit its grouped tasks atomically."""
         selected, omitted = select_check_items(preview.items, item_id)
         if not preview.items:
@@ -379,7 +379,7 @@ class CanvasPostChecks:
                     and item.enabled and item.availability == 'unavailable']
         content = preview.content if isinstance(preview, CanvasContentCheckPreview) else None
         product = None if content else preview.product
-        report = CanvasCheckReportRead(id=report_id or uuid4().hex, check_card_id=card.id, repair_id=repair_id, created_at=datetime.now(UTC),
+        report = CanvasCheckReportRead(id=report_id or uuid4().hex, check_card_id=card.id, created_at=datetime.now(UTC),
             scope='item' if item_id is not None else 'all', basis=preview.basis, product=product, content=content,
             items=selected if item_id else selected + retained, results=[], omitted=omitted, check_model_id=card.check_model_id,
             configuration=check_configuration(card, product=True),
