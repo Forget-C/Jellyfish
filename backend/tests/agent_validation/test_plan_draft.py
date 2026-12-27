@@ -24,11 +24,15 @@ def test_plan_draft():
         save = dict(edit_token=token, name='清晨', basis_version=chapter['basis_version'])
         camera = dict(mill=dict(video_ratio='', text='固定全景'), later=dict(video_ratio='', text='快速推进'))
         data(client.put(path, json=dict(save, revision=0, direction=dict(statement='保留空寂', camera=camera))))
+        manual = dict(id=str(uuid4()), item_ids=['dawn'], intent='保留人工版本', picture='微光',
+                      technique='人工全景', duration=5)
+        data(client.put(path, json=dict(save, revision=1, add_shot=manual)))
         initial = data(client.get(path))
+        assert initial['shots'][0]['id'] == manual['id']
         shot = dict(item_ids=['dawn'], picture='晨光下空厂', sound='远处一声汽笛', intent='以声衬静',
                     technique='固定全景留白', duration=4)
         replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop')])
-        body = dict(edit_token=token, request_id=str(uuid4()), revision=1, storyboard=True, target='mill')
+        body = dict(edit_token=token, request_id=str(uuid4()), revision=2, storyboard=True, target='mill')
         url = path + '/direction-tasks'
         accepted = client.post(url, json=body)
         data(accepted)
@@ -43,7 +47,7 @@ def test_plan_draft():
         assert replies.paths == ['/v1/chat/completions'] * 3
         for row in receipts[1:]:
             text = json.dumps(row['request'], ensure_ascii=False)
-            assert '车门' not in text and '快速推进' not in text
+            assert all(phrase not in text for phrase in ('车门', '快速推进', '人工版本'))
             assert [t['function']['name'] for t in row['request']['tools']] == ['read_direction_scope']
         feedback = receipts[-1]['request']['messages'][-1]
         assert feedback['role'] == 'tool' and feedback['tool_call_id'] == 'read'

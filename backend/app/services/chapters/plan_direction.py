@@ -213,7 +213,6 @@ async def requested_scope(db, project_id, plan, target, redo, art_place, suggest
         design['space'] = await adopted_space(db, project_id, direction, target)
         scope.storyboard = dict(design=design, **visual_materials(plan, target, production_for_plan(plan), False))
         scope.requirements = {k: v for k, v in scope.requirements.items() if v and k != 'target_video_model'}
-        return scope
     if scope.editing:
         scope.requirements = {key: value for key, value in scope.requirements.items()
                               if key in ('creative_direction', 'directing_requirements', 'editing_requirements',
