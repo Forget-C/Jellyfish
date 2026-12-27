@@ -56,7 +56,7 @@ def editor_admission(task: Task, principal: Principal) -> ExecutionDecision:
     return decision
 
 
-def editor_reservation(params, capability, worker_id):
+def editor_reservation(params, capability, worker_id, *, lab_control):
     """原文编辑沿用章节输出上限和提供方更小的单次限制。"""
     ceiling = min(OUTPUT_LIMIT, capability.max_output_tokens or OUTPUT_LIMIT)
     if not any(key in params for key in OUTPUT_KEYS):
@@ -70,6 +70,9 @@ def editor_reservation(params, capability, worker_id):
         if any(isinstance(body.get(key), int) and body[key] > ceiling for key in OUTPUT_KEYS):
             raise ProviderDataError("output_limit_exceeded")
         admission = editor_admission(task, principal)
+        if task.target_type == "experiment_session":
+            # 实验室后台任务按当前锁内的任务进展复核前一笔回执，不借用提交轮次的额度。
+            return reserve_model(task, root, admission, body, capability, worker_id, reserve=lab_control(task))
         return reserve_model(task, root, admission, body, capability, worker_id)
 
     return reserve

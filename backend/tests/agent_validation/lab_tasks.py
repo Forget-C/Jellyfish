@@ -33,7 +33,7 @@ async def test_task_survives_lost_tool_receipt(lab, local_agent):
         return [msg for msg in messages if msg['role'] == 'task']
 
     async def send(key):
-        response = await client.post(url + '/turns', json={'request_id': key, 'text': '后台精简'})
+        response = await client.post(url + '/turns', json={'request_id': key, 'text': '后台精简\n' + TEXT})
         assert response.status_code == 202, response.text
 
     def revoke(_request):
@@ -110,3 +110,43 @@ async def test_task_survives_lost_tool_receipt(lab, local_agent):
             for layer in row.payload['_execution_progress']['layers'].values():
                 assert layer['settled']['tools'] == 1 and layer['settled']['requests'] == count
     print(session, first['task_id'], second['task_id'], len(requests))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('changed_key', [False, True])
+async def test_worker_recovers_original_analysis_acceptance(lab, local_agent, monkeypatch, changed_key):
+    from tests.agent_validation.lab_safety import setup, state, tool
+    from tests.lab_interruption import interrupt_next_request
+    from tests.test_lab_stream_execution import take_over
+
+    client, url = lab
+    _, requests, cases, endpoint = local_agent
+    await setup(client, endpoint)
+    call = tool('submit_analysis_task', operation='script_simplify', script_text=TEXT)
+    cases.extend([(call, 'tool_calls'), ('受理回执', 'stop')])
+    body = {'request_id': 'verify', 'text': '后台精简\n' + TEXT}
+    resume = interrupt_next_request(client, 1, before_save=True)
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    await resume()
+    history = (await client.get(url + '/snapshot')).json()['data']['history']
+    task, = [m for m in history['messages'] if m['role'] == 'task']
+    task_id = task['task_id']
+    assert (await client.post('/api/v1/film/tasks/' + task_id + '/cancel', json={})).is_success
+    if changed_key:
+        async with client.canvas_sessions.begin() as db:
+            row = await db.get(Task, task_id)
+            row.input_snapshot = {**row.input_snapshot, 'agent_request_id': 'conflict'}
+    await take_over(client, monkeypatch)
+    end = await wait_for_chat_event(client, url, 'verify', 'turn.completed', 'turn.failed')
+    history = (await client.get(url + '/snapshot')).json()['data']['history']
+    original, = [m for m in history['messages'] if m['role'] == 'task']
+    assert original['task_id'] == task_id and original['status'] == 'cancelled'
+    if changed_key:
+        assert end['type'] == 'turn.failed' and end['payload']['error_code'] == 'LAB_CHECKPOINT_CONFLICT'
+        assert len(requests) == 1
+    else:
+        assert end['type'] == 'turn.completed' and len(requests) == 2
+        assert json.loads(requests[-1]['request']['messages'][-1]['content']) == {
+            'operation': 'script_simplify', 'task_id': task_id, 'status': 'queued', 'reused': False}
+    assert (await state(client, url, body))['layers']['operation']['settled']['tools'] == 1

@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, ty
 import { CompressOutlined, MessageOutlined, PlusOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { Suggestion } from '@ant-design/x'
 import { Alert, Button, Input, Upload } from 'antd'
+import { AssistantSkillDetails } from '../../generationCanvas/AssistantSkillDetails'
 import { ExperimentHistory } from '../components/ExperimentHistory'
 import { WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../../components/workbench/WorkbenchChatTurn'
 import { WorkbenchChatChoice, WorkbenchChatDecision, WorkbenchChatDecisionEntry } from '../../../../components/workbench/WorkbenchChatDecision'
@@ -32,6 +33,19 @@ type Props = {
   onResetClosed: () => void
   ensureSession: (kind: 'chat') => Promise<ExperimentSessionRead>
   render: (parts: { history: ReactNode; composer: ReactNode; hasMessages: boolean; resetConversation?: () => void; overlays?: ReactNode }) => ReactNode
+}
+
+function AnalysisTaskCancel({requested, onCancel}: {requested: boolean; onCancel: () => Promise<boolean>}) {
+  const uiText = useUiText()
+  const [pending, setPending] = useState(false)
+  async function cancel() {
+    setPending(true)
+    try { await onCancel() }
+    finally { setPending(false) }
+  }
+  return <Button type="text" size="small" disabled={pending || requested} onClick={() => void cancel()}>
+    {uiText(requested ? '正在取消' : '取消任务')}
+  </Button>
 }
 
 function ChatModelChoice({kind, value, disabled, onChange, footer}: {
@@ -148,7 +162,9 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
   const upload = useExperimentReferenceUpload<string>(() => {}, uiText('上传失败'))
   const { resetUpload } = upload
   const errorText = useCallback((detail?: string) => detail === 'ASSISTANT_MODEL_INPUT_UNSUPPORTED' ? uiText('主聊天模型无法理解此素材，请更换模型后发送') :
+      detail === 'LAB_CHECKPOINT_CONFLICT' ? uiText('执行记录不一致，请核对原任务和工具结果后再继续。') :
       detail === 'ASSISTANT_CONTEXT_LIMIT_EXCEEDED' ? uiText('内容超出当前模型的上下文上限，请缩小分析范围或切换助手模型。') :
+      detail === 'CHAT_ARTIFACT_UNAVAILABLE' ? uiText('无法确定可修订的历史产物，请指定本会话中可用的图片或视频') :
       detail === 'CHAT_TOOL_MODEL_REQUIRED' ? uiText('请选择支持工具调用的主聊天模型') :
       detail === 'CHAT_IMAGE_MODEL_REQUIRED' ? uiText('请先选择图片模型') :
       detail === 'CHAT_VIDEO_MODEL_REQUIRED' ? uiText('请先选择视频模型') :
@@ -205,7 +221,6 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
   }, [conversationGeneration, resetUpload, snapshot])
 
   const sending = submitting || lifecycle.commandPending
-  const draftLocked = resetting || ((submitting || lifecycle.busy) && !lifecycle.reconnecting && !lifecycle.uncertain)
   useExperimentLeaveStatus(Boolean(text.trim() || files.length))
 
   const selectModel = async (kind: ModelKind, value: string) => {
@@ -329,30 +344,33 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
       const { data } = await FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({
         taskId, requestBody: { reason: 'user_cancelled' },
       })
-      return Boolean(data)
+      if (data?.task_id !== taskId) return false
+      await lifecycle.refresh()
+      return data.cancel_requested || data.status === 'cancelled'
     } catch (error) { report(error); return false }
   }
   const renderMessage = (row: ExperimentMessageRead, hasLead: boolean) => {
     const receipt = row.media_receipt
     if (row.task_id && row.role === 'task') {
+      const reason = receipt?.error || row.payload?.error
+      const error = (receipt?.status ?? row.status) === 'cancelled' && reason === 'user_cancelled' ? undefined : reason
       if (row.payload?.modality === 'analysis') {
         const active = row.status === 'queued' || row.status === 'running'
         const { simplified_script_text: text, simplification_summary: summary } = row.payload.result ?? {}
         const taskId = row.task_id
         return <div className="experiment-media-task">
           <ExperimentTaskStatus status={row.status ?? undefined} progress={row.payload.progress} />
-          {active && <Button type="text" size="small" disabled={Boolean(row.payload.cancel_requested)} onClick={() => void cancelTask(taskId)}>
-            {uiText(row.payload.cancel_requested ? '正在取消' : '取消任务')}
-          </Button>}
+          {active && <AnalysisTaskCancel key={taskId} requested={Boolean(row.payload.cancel_requested)}
+            onCancel={() => cancelTask(taskId)} />}
           {row.status === 'succeeded' && typeof text === 'string' && <p style={{whiteSpace: 'pre-wrap'}}>{text}</p>}
           {row.status === 'succeeded' && typeof summary === 'string' && <p>{summary}</p>}
-          {typeof row.payload.error === 'string' && <p className="experiment-result-error">{row.payload.error}</p>}
+          {typeof error === 'string' && <p className="experiment-result-error">{error}</p>}
         </div>
       }
       const kind = mediaKind(row)
       const urls = receipt?.artifacts?.filter(file => !file.deleted).flatMap(file => buildFileDownloadUrl(file.file_id) ?? []) ?? []
       return <ExperimentMediaTask kind={kind} hideActivityLabel={hasLead} receipt={receipt ?? undefined} status={receipt?.status ?? row.status ?? undefined}
-        progress={receipt?.progress} error={receipt?.error || row.payload?.error} urls={urls}
+        progress={receipt?.progress} error={error} urls={urls}
         unavailable={(lifecycle.reconnecting || lifecycle.uncertain) && (receipt?.status === 'running' || receipt?.status === 'queued')}
         onRetry={() => void lifecycle.refresh()}
         sourceUrl={row.payload?.source_file_id ? buildFileDownloadUrl(row.payload.source_file_id) : undefined}
@@ -415,6 +433,7 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
     history: <ExperimentHistory messageCount={messages.length || Number(hasMessages)} emptyDescription={uiText('暂无会话消息')}>
       {messages.map(row => {
         const calls = callsForReply(row)
+        const loads = row.payload?.skill_loads
         return <Fragment key={row.id}>
           {firstActiveMedia?.id === row.id && partialReply}
           <ExperimentMessageBubble
@@ -422,9 +441,15 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
               ? row.payload?.modality === 'analysis' ? '原文精简' : mediaKind(row) === 'video' ? '视频生成' : '图片生成' : '模型')}
             footer={row.role === 'assistant' && !row.payload?.tool_error
               ? <WorkbenchChatReplyFooter text={row.content}
-                details={calls.length > 0 ? <WorkbenchChatToolCalls calls={calls} /> : undefined}
+                details={calls.length > 0 || loads?.length ? <>
+                  {calls.length > 0 && <WorkbenchChatToolCalls calls={calls} />}
+                  {loads?.length > 0 && <AssistantSkillDetails turn={{skill_loads: loads}} />}
+                </> : undefined}
                 {...toolDisclosure(row.payload?.turn_id)} /> : undefined}
-            status={<ExperimentElapsed milliseconds={turnElapsed(row)} />}
+            status={<>
+              {row.role === 'assistant' && row.status === 'stopped' && <small role="status">{uiText('助手已停止')}</small>}
+              <ExperimentElapsed milliseconds={turnElapsed(row)} />
+            </>}
             tone={row.role === 'user' ? 'user' : 'assistant'} result={row.role === 'task'}
             media={row.role === 'task' && row.payload?.modality !== 'analysis'
               ? {kind: mediaKind(row), receipt: row.media_receipt ?? undefined, hideElapsed: true} : undefined}>
@@ -462,18 +487,18 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
         icon={<CompressOutlined aria-hidden="true" />} title={uiText('压缩对话')} aria-label={uiText('压缩对话')}
         loading={compaction.running} disabled={compactionBlocked || compaction.running || saving}
         onClick={() => void compaction.compact()} />}
-      addAction={<Upload accept="image/*,video/*" disabled={draftLocked || upload.uploading} showUploadList={false} beforeUpload={file => {
+      addAction={<Upload accept="image/*,video/*" disabled={resetting || upload.uploading} showUploadList={false} beforeUpload={file => {
         void upload.uploadFile(file, 'chat', saved => editFiles(old => [...old, saved]))
         return false
       }}><Button type="text" className="experiment-add-trigger" icon={<PlusOutlined />} title={uiText('添加素材')}
-        aria-label={uiText('添加素材')} disabled={draftLocked || upload.uploading} /></Upload>}
+        aria-label={uiText('添加素材')} disabled={resetting || upload.uploading} /></Upload>}
       stopAction={stoppableTurn ? {
         label: uiText('停止回复'), loading: lifecycle.stopping, disabled: lifecycle.stopping,
         onClick: () => void stop(),
       } : undefined}
       feedback={(files.length || feedback || (compactionAvailable && compaction.notice)) ? <>
         {files.length > 0 && <div className="experiment-chat-attachments">
-          {files.map(file => <Button key={file.id} disabled={draftLocked} title={file.name}
+          {files.map(file => <Button key={file.id} disabled={resetting} title={file.name}
             aria-label={uiText('移除{{label}}：{{name}}', { label: uiText('素材'), name: file.name })}
             icon={file.type === 'image' ? <ExperimentReferenceImage id={file.id} name={file.name} /> : <VideoCameraOutlined />}
             onClick={() => editFiles(old => old.filter(f => f.id !== file.id))}><span>{file.name}</span> ×</Button>)}
@@ -483,7 +508,7 @@ export function LabChatMode({ sessionId, sessionTitle, onResetClosed, ensureSess
       </> : null}>
       <Suggestion block items={['/imagegen', '/videogen'].map(value => ({ label: value, value }))} onSelect={value => editText(value + ' ')}>
         {({ onTrigger, onKeyDown, open }) => <Input.TextArea aria-label={uiText('聊天消息')} placeholder={uiText('输入消息，或添加素材')}
-          variant="borderless" className="experiment-prompt-input" autoSize={{ minRows: 1, maxRows: 6 }} disabled={draftLocked} value={text}
+          variant="borderless" className="experiment-prompt-input" autoSize={{ minRows: 1, maxRows: 6 }} disabled={resetting} value={text}
           onChange={event => { editText(event.target.value); onTrigger(event.target.value === '/' ? undefined : false) }}
           onKeyDown={event => { if (open) onKeyDown(event) }}
           onPressEnter={event => { if (!open && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />}

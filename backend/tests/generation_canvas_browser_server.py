@@ -73,8 +73,9 @@ def configure_media_storage():
             path = file_path(key)
             path.write_bytes(data.read())
             path.with_suffix('.mime').write_text(kwargs.get('content_type') or 'application/octet-stream')
-        async def download_file(*, key):
-            return file_path(key).read_bytes()
+        async def download_file(*, key, max_bytes=None):
+            with file_path(key).open('rb') as stream:
+                return stream.read(max_bytes)
         async def get_file_info(*, key):
             path = file_path(key)
             if not path.is_file():

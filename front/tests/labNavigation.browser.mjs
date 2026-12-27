@@ -107,7 +107,7 @@ try {
     return respond([])
   })
 
-  await page.goto(origin + '/lab?mode=image')
+  await page.goto(origin + '/lab?mode=image', { timeout: 30000 })
   await page.getByRole('button', { name: '用户与语言设置' }).click()
   await page.getByRole('menuitem', { name: 'English', exact: true }).click()
   await page.setViewportSize({ width: 375, height: 812 })
@@ -154,6 +154,11 @@ try {
   await page.waitForURL(url => url.searchParams.get('mode') === 'text')
   await page.getByRole('button', { name: '选择聊天类型', exact: true }).click()
   await page.keyboard.press('Escape')
+  // 在首提之前读取的列表晚于首提回执返回，不能移除刚创建的会话。
+  let releaseList
+  lookupImage = new Promise(resolve => { releaseList = resolve })
+  await page.reload()
+  await history.getByText('正在读取会话…', { exact: true }).waitFor()
   assert.equal(created, 0)
   await page.getByRole('button', { name: /选择模型/ }).click()
   await page.getByRole('button', { name: /验收文本模型/ }).waitFor()
@@ -174,8 +179,12 @@ try {
     await route.fallback()
   }, { times: 1 })
   await textInput.press('Enter')
+  await page.getByText('验收回复', { exact: true }).waitFor()
+  releaseList()
+  lookupImage = undefined
   await page.waitForURL(url => url.searchParams.get('session') === 'new-text')
   await page.getByText('验收回复', { exact: true }).waitFor()
+  await history.getByRole('button', { name: '新文本会话', exact: true }).and(page.locator('[aria-current="page"]')).waitFor()
   assert.ok(observedWaiting)
   assert.equal(await waitingForModel.isVisible(), false)
   await page.getByRole('button', { name: '复制正文', exact: true }).waitFor()
@@ -233,6 +242,16 @@ try {
     { mode: 'image', sessionId: 'image-24', prompt: '图片实验输入' },
     { mode: 'video', sessionId: 'video-1', prompt: '视频实验输入' },
   ])
+
+  failedType = 'video'
+  await page.goto(origin + '/lab?session=video-1')
+  await page.getByRole('alert').getByText('视频会话读取失败', { exact: true }).waitFor()
+  assert.equal(await page.getByRole('textbox', { name: '聊天消息' }).count(), 0, '目标未核实不能在原地址误发新聊天')
+  await history.getByRole('button', { name: '图片历史 1', exact: true }).waitFor()
+  failedType = undefined
+  await page.getByRole('button', { name: '重试', exact: true }).click()
+  await page.getByRole('textbox', { name: '视频提示词', exact: true }).waitFor()
+  assert.equal(mediaRequests.length, 2)
 
   failedType = 'video'
   await page.goto(origin + '/')

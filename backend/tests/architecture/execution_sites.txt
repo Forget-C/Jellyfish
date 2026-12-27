@@ -37,6 +37,8 @@ services/chapters/source_lookup.py review agent.invoke
 services/chapters/source_lookup.py review build_chat_agent
 services/chapters/source_lookup.py review_segments llm.invoke
 services/chapters/storyboard_batches.py _ask llm.invoke
+services/chat/analysis_tools.py _simplify SCRIPT_SIMPLIFICATION.invoke
+services/chat/analysis_tools.py _simplify SCRIPT_SIMPLIFICATION.invoke
 services/chat/analysis_tools.py simplify_script build_provider_agent_model
 services/chat/commands.py send CanvasAssistant(worker_db, project or '').send
 services/chat/commands.py send laboratory.send
@@ -47,9 +49,10 @@ services/chat/laboratory.py answer_turn send
 services/chat/laboratory.py compact build_provider_agent_model
 services/chat/laboratory.py inspect_artifact model.ainvoke
 services/chat/laboratory.py inspect_artifact model.astream
-services/chat/laboratory.py prepare build_provider_agent_model
+services/chat/laboratory.py _bound_chat_model build_provider_agent_model
 services/chat/laboratory.py recover_turn send
 services/chat/laboratory.py select_tools checkpoint.invoke
+services/chat/laboratory.py summarize client.ainvoke
 services/chat/laboratory.py send agent.ainvoke
 services/chat/laboratory.py send agent.astream
 services/chat/laboratory.py send build_chat_agent

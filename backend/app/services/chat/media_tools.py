@@ -13,39 +13,97 @@ from app.core.contracts.generation import (
     GenerationSubmitRequest, GenerationTarget, GenerationTargetKind, ImageGenerationOperationInput, VideoGenerationOperationInput,
 )
 from app.core.contracts.media import ImageMediaInput, MediaReference, VideoFrameMediaReferences, VideoMediaInput
+from app.core.contracts.storage import StorageFailure
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession, ExperimentSessionEvent
+from app.models.task import Task, TaskOutput
 from app.schemas.interaction import ChatToolCall
+from app.services.generation_canvas.assistant_media import resolve_assistant_media
 from app.services.generation.gate import GenerationEntityGate
 from app.services.generation.submission import GenerationSubmitter
 from app.services.studio.experiment_messages import (
-    ExperimentMessageDraft, append_experiment_messages, lock_experiment_session, read_experiment_messages,
+    LAB_TOOL_RESULTS_KEY, ExperimentMessageDraft, append_experiment_messages, lock_experiment_session, read_experiment_messages,
 )
 from app.services.studio.media_receipts import media_task_receipts, publish_media_fact, recorded_media_task_receipt
 from app.services.studio.session_events import append_session_event
 from app.services.task_queries import TaskQueries
 
 
-from app.services.chat.lab_access import admit_task_tool, verify_member
+from app.services.chat.artifact_revisions import historical_artifacts, user_turn, verify_inspected_outputs, verify_revision_source
+from app.services.chat.turn_recovery import record_acceptance
+from app.services.chat.lab_access import admit_turn_tool, verify_member
 from app.services.studio.experiment_access import require_experiment
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
+
+
+_FRAME_UNAVAILABLE = '首帧图片不可用，视频未提交。请核对图片任务状态或重新选择可用的首帧。'
 
 
 class ChatTurnStopped(Exception):
     """The active tool loop was ended through the session stop operation."""
 
+
+async def _verify_turn_frame(db, session, file_id):
+    """同轮首帧必须仍是原工具已归档的同一份输出。"""
+    turn = await user_turn(db, session.id, session.active_turn)
+    matches = [(key, result['task_id']) for key, result in turn.payload.get(LAB_TOOL_RESULTS_KEY, {}).items()
+               if file_id in result.get('artifact_ids', ())]
+    if len(matches) != 1:
+        raise HTTPException(422, _FRAME_UNAVAILABLE)
+    call_id, task_id = matches[0]
+    accepted = session.chat_execution.get('accepted_tasks', {}).get(call_id, {})
+    receipt = await recorded_media_task_receipt(db, session.id, session.active_turn, task_id, status='succeeded')
+    if not receipt or accepted.get('task_id') != task_id:
+        raise HTTPException(422, _FRAME_UNAVAILABLE)
+    ordinals = [item.ordinal for item in receipt[1].artifacts
+                if item.file_id == file_id and item.media_type == 'image' and not item.deleted]
+    current = await db.scalars(select(TaskOutput.ordinal).join(Task, Task.id == TaskOutput.task_id).where(
+        Task.id == task_id, Task.status == 'succeeded', Task.target_type == 'experiment_session',
+        Task.target_id == session.id, Task.target_removed.is_(False),
+        Task.initiator_user_id == session.chat_execution['initiator'], TaskOutput.file_id == file_id,
+    ).with_for_update())
+    if len(ordinals) != 1 or current.all() != ordinals:
+        raise HTTPException(422, _FRAME_UNAVAILABLE)
+
+
+async def _verify_frame(db, session, file_id, artifacts):
+    """跨轮复用核对本轮提供的原归档，同轮生成核对实际交还的工具结果。"""
+    selected = [a for a in artifacts if a.file_id == file_id]
+    if selected:
+        current = await historical_artifacts(db, session.id, session.active_turn, selected_file=file_id)
+        if len(selected) != 1 or current != selected or selected[0].modality != 'image':
+            raise HTTPException(422, _FRAME_UNAVAILABLE)
+    else:
+        await _verify_turn_frame(db, session, file_id)
+    # 归档映射存在时，实际文件仍可能失效。这里只探读一个字节，完整素材仍由 Worker 加载。
+    files = await resolve_assistant_media(db, None, [file_id], lock=True)
+    frame = files.get(file_id)
+    if not frame or frame.file_type != 'image':
+        raise HTTPException(422, _FRAME_UNAVAILABLE)
+    try:
+        if not await frame.backend.download_file(key=frame.storage_key, max_bytes=1):
+            raise HTTPException(422, _FRAME_UNAVAILABLE)
+    except StorageFailure as error:
+        raise HTTPException(422, _FRAME_UNAVAILABLE) from error
+
+
 class LaboratoryMediaTools:
     """Keep tool call identity, accepted task and user-visible receipt in the same transaction."""
 
-    def __init__(self, sessions, session_id, turn_id, models, file_ids, owner, conversation_generation, references):
+    def __init__(self, sessions, session_id, turn_id, models, file_ids, owner, conversation_generation, references, artifacts):
         self.sessions = sessions
         self.session_id = session_id
         self.turn_id = turn_id
         self.owner = owner
         self.conversation_generation = conversation_generation
         self.models = models
-        self.file_ids = set(file_ids)
+        self.artifacts = artifacts
+        archived = {a.file_id for a in artifacts}
+        # 历史产物也作为附件传入时仍需重查原任务。
+        self.direct_attachments = frozenset(file_ids) - archived
+        self.file_ids = archived.union(file_ids)
         self.references = references
         self._recovered_tool_starts: dict[str, datetime] = {}
+        self._continued_waits: set[str] = set()
 
     async def require_active(self, db):
         await verify_member(db.access)
@@ -55,6 +113,7 @@ class LaboratoryMediaTools:
         if (session.active_turn != self.turn_id or execution.get('owner') != self.owner
                 or execution.get('initiator') != db.access.principal.user.user_id):
             raise ChatTurnStopped()
+        await verify_inspected_outputs(db, session)
         return session
 
     async def report_tool(self, **fields):
@@ -87,8 +146,9 @@ class LaboratoryMediaTools:
         ).order_by(ExperimentSessionEvent.cursor.desc()).limit(1))
         return ChatToolCall.model_validate(payload) if payload else None
 
-    async def pause_tool(self, db, call_id):
+    async def pause_tool(self, db, session, call_id):
         """Freeze the current segment in the same transaction that publishes the question."""
+        await admit_turn_tool(db, session, self, value='effect', question_id=call_id)
         previous = await self._latest_tool(db, call_id)
         if previous and previous.active_since:
             elapsed = max(0, round((datetime.now(UTC) - previous.active_since).total_seconds() * 1000))
@@ -100,23 +160,29 @@ class LaboratoryMediaTools:
         if previous is None:
             previous = await self._latest_tool(db, update.id)
         if live and update.state == 'started' and previous and previous.state == 'started' and previous.active_since:
-            # The replacement worker is still waiting on the original execution.
+            # 使用原开始事件匹配后续回执，中断期间是否持续等待还要核对正式任务。
             self._recovered_tool_starts[update.id] = previous.active_since
             return
-        if update.state in ('completed', 'failed') and (recovered := self._recovered_tool_starts.pop(update.id, None)):
-            elapsed = max(0, round((datetime.now(UTC) - recovered).total_seconds() * 1000))
-            update = update.model_copy(update={'started_at': recovered, 'duration_ms': elapsed})
+        recovered = self._recovered_tool_starts.pop(update.id, None)
+        if recovered:
+            update = update.model_copy(update={'started_at': recovered})
         if call := advance_tool_call(previous, update, live=live):
+            if recovered:
+                # 普通工具中断后无法证明旧段耗时，不能把停机空档显示成工具工作。
+                duration = None
+                if update.id in self._continued_waits:
+                    duration = (previous.duration_ms or 0) + max(0, round((datetime.now(UTC) - recovered).total_seconds() * 1000))
+                call = call.model_copy(update={'duration_ms': duration})
             await append_session_event(db, self.session_id, self.turn_id, f'tool.{call.state}', {
                 **call.model_dump(mode='json'),
                 'occurred_at': datetime.now(UTC).isoformat(),
             })
 
-    async def execute(self, call_id, name, modality, request, submit_only, *, source_file_id=None):
+    async def execute(self, call_id, name, modality, request, submit_only, *, source=None):
         identity = {'turn_id': self.turn_id, 'tool_call_id': call_id, 'tool': name, 'model_id': request.model_id,
                     'parameters': request.operation_input.model_dump(mode='json', exclude_none=True)}
-        if source_file_id:
-            identity['source_file_id'] = source_file_id
+        if source:
+            identity.update(source_file_id=source.file_id, source_task_id=source.task_id, source_ordinal=source.ordinal)
         async with self.sessions.begin() as db:
             session = await self.require_active(db)
             row = await db.scalar(select(ExperimentMessage).where(
@@ -124,7 +190,13 @@ class LaboratoryMediaTools:
                 ExperimentMessage.payload['turn_id'].as_string() == self.turn_id,
                 ExperimentMessage.payload['tool_call_id'].as_string() == call_id))
             if row is None:
-                await admit_task_tool(db, session, self)
+                if source:
+                    await verify_revision_source(db, self.session_id, source, request)
+                elif isinstance(request.media, VideoMediaInput) and request.media.frames.first:
+                    frame_id = request.media.frames.first.file_id
+                    if frame_id not in self.direct_attachments:
+                        await _verify_frame(db, session, frame_id, self.artifacts)
+                await admit_turn_tool(db, session, self, value='effect', media_kind=None if source else modality.value)
                 args = GenerationCommand(
                     modality=modality, operation=GenerationOperation(request.operation_input.kind),
                     delivery=GenerationDelivery.async_polling,
@@ -132,6 +204,7 @@ class LaboratoryMediaTools:
                     request=request)
                 accepted = await GenerationSubmitter(entity_gate=GenerationEntityGate()).submit_async(db, args)
                 task_id = accepted.task_id
+                await record_acceptance(db, session, call_id, task_id)
                 messages = await append_experiment_messages(db, session_id=self.session_id, drafts=[ExperimentMessageDraft(
                     role='task', task_id=task_id, content=name,
                     payload={**identity, 'modality': modality.value, 'submit_only': submit_only})])
@@ -157,6 +230,8 @@ class LaboratoryMediaTools:
                     if receipt.status in ('failed', 'cancelled'):
                         return ToolMessage(content=json.dumps(public), name=name, tool_call_id=call_id, status='error')
                     return public
+            if call_id in self._recovered_tool_starts:
+                self._continued_waits.add(call_id)
             await asyncio.sleep(0.3)
 
     def image(self):
@@ -192,9 +267,9 @@ class LaboratoryMediaTools:
             if not self.models.video:
                 raise HTTPException(422, 'CHAT_VIDEO_MODEL_REQUIRED')
             media = None
-            if first_frame_id:
+            if first_frame_id is not None:
                 if first_frame_id not in self.file_ids:
-                    raise HTTPException(422, 'Unknown first frame')
+                    raise HTTPException(422, _FRAME_UNAVAILABLE)
                 media = VideoMediaInput(frames=VideoFrameMediaReferences(
                     first=MediaReference(file_id=first_frame_id, media_kind='image')))
             request = GenerationSubmitRequest(

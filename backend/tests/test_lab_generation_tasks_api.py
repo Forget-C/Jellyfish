@@ -46,10 +46,10 @@ class _DummyDB:
     def get_bind(self):
         return SimpleNamespace(dialect=SimpleNamespace(name='postgresql'))
 
-    async def get(self, _model, _session_id, *, with_for_update):  # noqa: ANN001
+    async def get(self, _model, _session_id, *, with_for_update, populate_existing):  # noqa: ANN001
         """返回已存在的实验会话。"""
 
-        assert with_for_update
+        assert with_for_update and populate_existing
         return self.session
 
     async def commit(self) -> None:

@@ -31,8 +31,8 @@ async def test_chain_uses_archived_image_as_video_frame(canvas_client, monkeypat
     blobs = {}
     async def upload(*, key, data, **_):
         blobs[key] = data.read()
-    async def download(*, key):
-        return blobs[key]
+    async def download(*, key, max_bytes=None):
+        return blobs[key][:max_bytes]
     async def head(**_):
         raise ClientError({'Error': {'Code': 'NoSuchKey'}}, 'HeadObject')
     monkeypatch.setattr('app.core.storage.upload_file', upload)

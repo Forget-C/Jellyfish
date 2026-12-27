@@ -203,7 +203,7 @@ async def test_interrupted_reply_excluded_from_next_request(lab, segments, reaso
 
 
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-@pytest.mark.parametrize('boundary', ['message', 'event', 'changed'])
+@pytest.mark.parametrize('boundary', ['message', 'event', 'changed', 'conflict', 'wrong_basis', 'missing', 'receipt'])
 async def test_worker_finishes_saved_reply_once(lab, segments, monkeypatch, boundary, tmp_path):
     client, url = lab
     server, requests, release = segments
@@ -215,7 +215,10 @@ async def test_worker_finishes_saved_reply_once(lab, segments, monkeypatch, boun
     with sqlite3.connect(tmp_path / "canvas.db") as conn:
         target = ("experiment_messages WHEN NEW.role='assistant' AND NEW.status='completed'"
                   if boundary == 'message' else "experiment_session_events WHEN NEW.kind='turn.completed'")
-        conn.execute(f"CREATE TRIGGER block_finish BEFORE INSERT ON {target} "
+        trigger = ("UPDATE OF chat_execution ON experiment_sessions "
+                   "WHEN json_type(NEW.chat_execution,'$.received')='object'"
+                   if boundary == 'receipt' else f'INSERT ON {target}')
+        conn.execute(f"CREATE TRIGGER block_finish BEFORE {trigger} "
                      "BEGIN SELECT RAISE(ABORT, 'interrupted'); END")
     interrupted = Event()
 
@@ -229,21 +232,42 @@ async def test_worker_finishes_saved_reply_once(lab, segments, monkeypatch, boun
     await wait_for_chat_event(client, url, 'saved', 'message.updated')
     assert await asyncio.to_thread(interrupted.wait, 5)
     pending = (await client.get(url + '/snapshot')).json()['data']
-    assert pending['history']['messages'][-1]['payload']['reply_status'] == 'received'
+    if boundary != 'receipt':
+        assert pending['history']['messages'][-1]['payload']['reply_status'] == 'received'
     assert pending['history']['active_turn'] == 'saved'
     assert (await client.post(url + '/turns', json=body)).status_code == 202
     with sqlite3.connect(tmp_path / "canvas.db") as conn:
         conn.execute("DROP TRIGGER block_finish")
+        # 收紧到仅容纳原请求。缺失正文另保留可用余额，证明接管不会重发。
+        if boundary != 'missing':
+            conn.execute("UPDATE experiment_messages SET payload=json_set(payload,"
+                         "'$._execution_progress.layers.operation.limits.requests',1,"
+                         "'$._execution_progress.layers.task.limits.requests',1) WHERE role='user'")
+        if boundary == 'conflict':
+            conn.execute("UPDATE experiment_sessions SET chat_execution=json_set(chat_execution,"
+                         "'$.received.text','冲突正文')")
+        elif boundary == 'missing':
+            conn.execute("UPDATE experiment_sessions SET chat_execution=json_remove(chat_execution,'$.received')")
+        elif boundary == 'wrong_basis':
+            conn.execute("UPDATE experiment_messages SET payload=json_set(payload,"
+                         "'$._execution_progress.requests.' || json_extract(payload,"
+                         "'$._execution_progress.reply_request') || '.basis', 'other') WHERE role='user'")
     async with client.canvas_sessions.begin() as db:
         if boundary == 'changed':
             (await db.get(Model, 'lab-text')).name = 'different'
     await take_over(client, monkeypatch)
     events = await read_chat_events(client, url, after=pending['cursor'])
     end, = events
-    assert end['type'] == ('turn.failed' if boundary == 'changed' else 'turn.completed')
+    valid = boundary in ('message', 'event')
+    assert end['type'] == ('turn.completed' if valid else 'turn.failed')
     saved = (await client.get(url + '/snapshot')).json()['data']['history']
-    assert saved['messages'][-1]['content'] == end['payload']['text'] == (
-        '' if boundary == 'changed' else '阵' + '雨' * 256)
+    expected = '阵' + '雨' * 256 if valid else ''
+    if boundary in ('conflict', 'wrong_basis', 'missing'):
+        assert end['payload']['error_code'] == 'LAB_REPLY_INCOMPLETE'
+    if boundary == 'receipt':
+        assert end['payload']['error_code'] == 'LAB_DISPATCH_UNKNOWN'
+        expected = pending['history']['partial_reply']
+    assert saved['messages'][-1]['content'] == end['payload']['text'] == expected
     assert (await client.post(url + '/turns', json=body)).status_code == 202
     assert await read_chat_events(client, url, after=pending['cursor']) == events
     assert len(requests) == 1

@@ -17,7 +17,7 @@ from app.schemas.studio.experiment_sessions import (
     ExperimentSessionUpdate,
     LabType,
 )
-from app.services.chat.laboratory import clear_legacy_history, pending_compactions
+from app.services.chat.laboratory import clear_legacy_history, pending_dispatches
 from app.services.studio.experiment_messages import has_active_experiment_tasks
 
 router = APIRouter()
@@ -78,7 +78,10 @@ async def delete_experiment_session(session_id: str, db: AsyncSession = Depends(
     has_task = await has_active_experiment_tasks(db, session_id)
     if session.active_turn or has_task:
         raise HTTPException(status_code=409, detail="Session with generation tasks cannot be deleted")
-    if await pending_compactions(db, session):
+    pending = await pending_dispatches(db, session)
+    if any('reply_input' in state for state in pending.values()):
+        raise HTTPException(409, 'LAB_DISPATCH_UNKNOWN')
+    if pending:
         raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
     await db.delete(session)
     await db.commit()

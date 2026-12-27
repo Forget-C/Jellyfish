@@ -164,7 +164,14 @@ try {
         return route.fulfill({status:422,json:{message:'测试失败'}})
       }
     }
-    if (url.pathname.endsWith('/stop')) { active = false; if (exerciseStop) cursor++ }
+    if (url.pathname.endsWith('/stop')) {
+      active = false
+      if (exerciseStop) {
+        cursor++
+        savedFailure = [{id:'stopped', role:'assistant', content:'已保存的半段', status:'stopped',
+          payload:{turn_id:activeId, reason:'user_requested'}}]
+      }
+    }
     const snapshot = {question, tool_calls: savedCalls, partial_reply:partialReply, session_id: existing.id, cursor, models: {text: 'T', image: 'I'}, messages: savedFailure.length ? savedFailure : failedTurn ? [{id:'failed', role:'assistant', content:'失败', status:'failed', payload:{turn_id:failedTurn}}] : [], capabilities: ['compact'], active_turn: active ? activeId : null}
     if (url.pathname.endsWith('/snapshot')) {
       assert.equal(url.pathname, '/api/v1/studio/chat/sessions/chat/chat/snapshot')
@@ -255,6 +262,10 @@ try {
   const pick = page.getByRole('region', {name:'选择要修订的产物'})
   const artifact = pick.getByRole('button', {name:/雨夜二/})
   await artifact.waitFor()
+  assert.equal(await composer.isEditable(), true, '等待选择时可以编辑下一稿')
+  await composer.fill('等待作答时的新草稿')
+  await composer.press('Enter')
+  assert.equal(requests.length, 2)
   assert.equal(await compact.isDisabled(), true)
   assert.ok(await compact.evaluate(el => {
     const bounds = el.getBoundingClientRect()
@@ -273,6 +284,8 @@ try {
   assert.ok(await pick.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))
   await artifact.press('Space')
   await page.getByText('续答已完成', {exact: true}).waitFor()
+  assert.equal(await composer.inputValue(), '等待作答时的新草稿')
+  assert.equal(requests.length, 2)
   await page.setViewportSize(desktop)
   assert.deepEqual(selected, {question_id: 'pick', file_id: 'v2'})
   await page.getByRole('button', {name: '调用详情', exact: true}).click()
@@ -307,8 +320,13 @@ try {
   await streamBlocked
   await composer.fill('挂起后停止')
   await page.getByRole('button', {name:'发送', exact:true}).click()
+  await stop.waitFor()
+  await composer.fill('停止后继续')
+  await composer.press('Enter')
   await stop.click()
-  await composer.fill('停止后继续', {timeout: 2000})
+  await page.getByText('已保存的半段', {exact:true}).waitFor()
+  await page.getByRole('status').filter({hasText:'助手已停止'}).waitFor()
+  assert.equal(await composer.inputValue(), '停止后继续')
   const nextSend = page.waitForResponse(r => r.url().endsWith('/turns') && r.status() === 202)
   await page.getByRole('button', {name:'发送', exact:true}).click()
   await nextSend
@@ -452,6 +470,10 @@ try {
   assert.equal(await page.getByText('正在生成视频', {exact:true}).count(),0)
   const activeDetails = page.getByRole('button', {name:'正在调用 生成视频'})
   await activeDetails.click()
+  await composer.fill('视频生成时的新草稿')
+  await composer.press('Enter')
+  assert.equal(await composer.inputValue(), '视频生成时的新草稿')
+  assert.equal(await stop.isVisible(), true)
   await page.getByText('video-wait', {exact:true}).waitFor()
   assert.equal(await waiting.isVisible(), false)
   savedCalls['media-turn'] = [{...videoCall, state:'completed', duration_ms: 1500}]
@@ -460,6 +482,8 @@ try {
   await page.reload()
   await progress.waitFor()
   assert.equal(await activeDetails.count(), 0, 'task progress can outlive the tool call')
+  await composer.fill('视频任务独立运行')
+  assert.equal(await send.isEnabled(), true)
   await replyArticle.getByRole('button', {name:'调用详情'}).click()
   await replyArticle.getByText('1.5 秒', {exact:true}).waitFor()
   await replyArticle.waitFor()
@@ -519,6 +543,18 @@ try {
   const analysisCard = page.getByRole('article').filter({hasText:'原文精简'})
   const analysisCancel = analysisCard.getByRole('button', {name:'取消任务', exact:true})
   await analysisCancel.waitFor()
+  const cancelUrl = '**/api/v1/film/tasks/analysis-run/cancel'
+  let captureCancel
+  const cancelRequest = new Promise(resolve => { captureCancel = resolve })
+  await page.route(cancelUrl, route => captureCancel(route), { times: 1 })
+  await analysisCancel.click()
+  const pendingCancel = await cancelRequest
+  assert.equal(pendingCancel.request().method(), 'POST')
+  assert.equal(await analysisCancel.isDisabled(), true, '不能在取消回执到达前重复提交')
+  await pendingCancel.abort()
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('button'))
+    .some(button => button.textContent.includes('取消任务') && !button.disabled))
+  assert.equal(await analysisCard.getByText('已取消').count(), 0)
   await page.getByText(submittedAnalysis.content, {exact:true}).waitFor()
   const result = {simplified_script_text:'归档的精简文本', simplification_summary:'已删去重复段落'}
   activityFrames.push({session_id:existing.id, turn_id:activeId, cursor:++cursor, category:'scene',
@@ -529,6 +565,11 @@ try {
   assert.equal(await analysisCard.count(), 1)
   assert.equal(await analysisCancel.count(), 0)
   assert.equal(await page.getByText(submittedAnalysis.content, {exact:true}).count(), 1)
+
+  savedFailure = [{...queuedAnalysis, status:'cancelled', payload:{...queuedAnalysis.payload, error:'user_cancelled'}}, submittedAnalysis]
+  await page.reload()
+  await analysisCard.getByText('已取消', {exact:true}).waitFor()
+  assert.equal(await analysisCard.getByText('user_cancelled').count(), 0)
 
 } finally {
   await cleanup()

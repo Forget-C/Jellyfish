@@ -1,9 +1,10 @@
 import { uiText, useUiText } from '../../../../uiText'
 import { useExperimentLeaveStatus } from '../ExperimentLeaveGuard'
-import { forwardRef, useImperativeHandle, useCallback, useEffect, useRef, useState, type ChangeEvent, type RefCallback } from 'react'
+import { forwardRef, useImperativeHandle, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type RefCallback } from 'react'
 import { Alert, Button, Empty, Input, Modal, Spin } from 'antd'
 import { CloseOutlined, FolderOpenOutlined, UploadOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import type { FileRead, VideoGenerationOptionsRead } from '../../../../services/generated'
+import { useReferenceName } from '../hooks/useExperimentLibrary'
 import { useExperimentReferenceUpload } from '../hooks/useExperimentReferenceUpload'
 import { buildFileDownloadUrl } from '../../assets/utils'
 import { ExperimentReferenceSummary, type ReferenceSummaryItem } from './ExperimentReferenceSummary'
@@ -144,9 +145,14 @@ export const VideoExperimentReferences = forwardRef<ExperimentReferenceHandle, P
     {file.type === 'video' ? <VideoCameraOutlined aria-hidden="true" /> : <ExperimentReferenceImage id={file.id} name={file.name} />}
   </button>
 
+  const referenceIds = useMemo(() => [
+    ...Object.values(value.frames).filter((id): id is string => Boolean(id)),
+    ...value.subjects.flatMap(subject => subject.media.map(media => media.id)),
+  ], [value.frames, value.subjects])
+  const referenceName = useReferenceName(files, referenceIds)
   const row = (id: string, label: string, remove: () => void, context = label) => {
     const file = files.find(item => item.id === id)
-    const name = file?.name ?? id
+    const name = referenceName(id)
     return <li key={id} className="experiment-reference-row">
       {file && thumbnail(file, label, context)}
       <span className="experiment-reference-name" title={name}>{name}</span>
@@ -186,14 +192,13 @@ export const VideoExperimentReferences = forwardRef<ExperimentReferenceHandle, P
     ...frameSlots.flatMap(slot => {
       const id = value.frames[slot]
       if (!id) return []
-      const file = files.find(item => item.id === id)
-      const name = file?.name ?? id
+      const name = referenceName(id)
       return [{ key: slot, id, name, label: `${uiText(frameLabels[slot])}：${name}`, kind: 'image' as const,
         badge: uiText({ first: "首", last: "尾", key: "关" }[slot]), target: { slot, kind: 'image' as const } }]
     }),
     ...value.subjects.flatMap(subject => subject.media.map((media, index) => {
       const file = files.find(item => item.id === media.id)
-      const name = file?.name ?? media.id
+      const name = referenceName(media.id)
       return { key: `${subject.id}:${media.id}`, id: media.id, name, label: uiText("主体 {{value1}} · 第 {{value2}} 项：{{value3}}", { value1: subject.name, value2: index + 1, value3: name }),
         kind: media.kind, thumbnail: file?.thumbnail, target: { subjectId: subject.id, kind: media.kind } }
     })),

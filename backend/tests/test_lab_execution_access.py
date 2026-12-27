@@ -55,7 +55,7 @@ async def test_tool_response_requires_original_member(lab, local_agent):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-@pytest.mark.parametrize('change', ['revoked', 'model', 'unchanged'])
+@pytest.mark.parametrize('change', ['revoked', 'model', 'unchanged', 'rotation', 'disabled', 'service', 'capability', 'default'])
 async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, change):
     import asyncio
     from datetime import timedelta
@@ -73,8 +73,13 @@ async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, chang
 
     async def delayed(**binding):
         if not entered.is_set():
-            entered.set()
-            await release.wait()
+            # 受理前也要核实成员。仅在持久化轮次可见后模拟执行中断。
+            from app.models.experiment_sessions import ExperimentSession
+            async with client.canvas_sessions() as db:
+                active = (await db.get(ExperimentSession, url.rsplit('/', 1)[1])).active_turn
+            if active == 'interrupted':
+                entered.set()
+                await release.wait()
         return await resolve(**binding)
 
     monkeypatch.setattr(identity, 'resolve', delayed)
@@ -85,18 +90,33 @@ async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, chang
     try:
         await asyncio.wait_for(entered.wait(), 4)
         identity.valid = change != 'revoked'
-        if change == 'model':
-            from app.models.llm import Model
-            async with client.canvas_sessions.begin() as db:
-                (await db.get(Model, 'lab-text')).name = 'different-model'
+        from app.models.llm import Model, ModelSettings
+        async with client.canvas_sessions.begin() as db:
+            provider = await db.get(Provider, 'canvas-provider')
+            model = await db.get(Model, 'lab-text')
+            if change == 'model':
+                model.name = 'different-model'
+            elif change == 'rotation':
+                provider.api_key = 'rotated-local-only'
+            elif change == 'disabled':
+                provider.status = 'disabled'
+            elif change == 'service':
+                provider.base_url = endpoint + '/other'
+            elif change == 'capability':
+                model.capability_profile = {'tool_calling': {'declaration': 'unsupported'}}
+            elif change == 'default':
+                (await db.get(ModelSettings, 1)).default_text_model_id = 'lab-text'
         clock = turn_recovery.now
         monkeypatch.setattr(turn_recovery, 'now', lambda: clock() + timedelta(minutes=2))
         await worker.tick()
         await asyncio.gather(*list(worker.chat_jobs.values()))
-        assert len(receipts) == (1 if change == 'unchanged' else 0)
+        allowed = change in ('unchanged', 'rotation', 'default')
+        assert len(receipts) == int(allowed)
+        if allowed:
+            assert receipts[0]['request']['model'] == 'selected-lab-text'
         identity.valid = True
         event = await wait_for_chat_event(client, url, 'interrupted', 'turn.failed', 'turn.completed')
-        assert event['type'] == ('turn.completed' if change == 'unchanged' else 'turn.failed')
+        assert event['type'] == ('turn.completed' if allowed else 'turn.failed')
     finally:
         release.set()
         await asyncio.sleep(.1)
@@ -196,6 +216,9 @@ async def test_replay_receipt_belongs_to_the_admitting_member(lab, local_agent):
                          membership=TenantMembership(tenant_id='default', is_tenant_admin=True))
 
     identity.current = other_admin
+    assert (await client.get(url + '/snapshot')).is_success
+    answer = await client.post(url + '/turns/turn-1/answer', json={'question_id': 'choice', 'file_id': 'original'})
+    assert answer.status_code == 403, answer.text
     for text in ('天气', '改文'):
         assert (await client.post(url + '/turns', json=body | {'text': text})).status_code == 403
     assert len(receipts) == 1
@@ -275,3 +298,94 @@ async def test_changed_compaction_model_cannot_publish_stale_summary(lab, local_
         result = await attempt
     assert len(receipts) == 5
     assert result.status_code == 409, result.text
+
+
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('status', [403, 503])
+async def test_membership_rechecked_before_lab_actions(lab, local_agent, status):
+    """入口已识别用户，但按原绑定复核时可能暂不可用或已失权。"""
+    from app.core.identity import IdentityUnavailable, InvalidMembership
+
+    client, url = lab
+    identity, receipts, _, _ = local_agent
+    original = identity.resolve
+    before = (await client.get(url + '/snapshot')).json()['data']
+
+    async def unavailable(**binding):
+        raise IdentityUnavailable if status == 503 else InvalidMembership
+
+    identity.resolve = unavailable
+    special = url.replace('/sessions/chat/', '/sessions/lab/')
+    for method, route, body in (
+        ('GET', url + '/snapshot', None),
+        ('GET', url + '/events?follow=false', None),
+        ('POST', url + '/turns', {'request_id': 'denied', 'text': '不应受理'}),
+        ('PATCH', special + '/models', {'text': 'canvas-text'}),
+        ('POST', special + '/turns/unknown/stop', None),
+        ('POST', url + '/compact', None),
+        ('POST', url + '/reset', None),
+    ):
+        response = await client.request(method, route, json=body)
+        assert response.status_code == status, (route, response.text)
+    identity.resolve = original
+    assert (await client.get(url + '/snapshot')).json()['data'] == before
+    assert not receipts
+
+
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_reply_waits_for_identity_without_resending(lab, local_agent):
+    import asyncio
+    from app.core.identity import IdentityUnavailable
+    from tests.chat_events import wait_for_chat_event
+
+    client, url = lab
+    identity, receipts, cases, endpoint = local_agent
+    async with client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).base_url = endpoint
+
+    resolve = identity.resolve
+
+    checked = asyncio.Event()
+
+    async def unavailable_once(**binding):
+        identity.resolve = resolve
+        checked.set()
+        raise IdentityUnavailable
+
+    def temporarily_unavailable(_request):
+        identity.resolve = unavailable_once
+        return '保留这次答复'
+
+    cases.append((temporarily_unavailable, 'stop'))
+    result = await client.post(url + '/turns', json={'request_id': 'once', 'text': '仅执行一次'})
+    assert result.status_code == 202
+    await asyncio.wait_for(checked.wait(), 5)
+    event = await wait_for_chat_event(client, url, 'once', 'turn.failed', 'turn.completed')
+    assert event['type'] == 'turn.completed', event
+    history = (await client.get(url + '/snapshot')).json()['data']['history']['messages']
+    assert history[-1]['content'] == '保留这次答复'
+    assert len(receipts) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+async def test_cleared_media_submission_cannot_recreate_a_cancelled_task(canvas_client, local_agent):
+    _, receipts, _, endpoint = local_agent
+    async with canvas_client.canvas_sessions.begin() as db:
+        source = await db.get(Provider, 'canvas-provider')
+        source.api_key, source.base_url = 'local-only', endpoint
+    sessions = '/api/v1/studio/experiment-sessions'
+    session = (await canvas_client.post(sessions, json={'lab_type': 'image'})).json()['data']['id']
+    url = '/api/v1/studio/chat/sessions/image/' + session
+    body = {'model_id': 'canvas-image', 'execution_prompt': '生成图片',
+            'operation_input': {'kind': 'image_generation', 'target_ratio': '1:1', 'count': 1}}
+    headers = {'Idempotency-Key': 'original'}
+    assert (await canvas_client.post(url + '/turns', json=body, headers=headers)).status_code == 202
+    history = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
+    task = '/api/v1/film/tasks/' + history['messages'][-1]['task_id']
+    assert (await canvas_client.post(task + '/cancel', json={})).is_success
+    assert (await canvas_client.delete(f'{sessions}/{session}/messages')).is_success
+    assert (await canvas_client.post(url + '/turns', json=body, headers=headers)).status_code == 409
+    assert (await canvas_client.get(task + '/result')).json()['data']['status'] == 'cancelled'
+    assert not (await canvas_client.get(url + '/snapshot')).json()['data']['history']['messages']
+    assert not receipts

@@ -45,6 +45,7 @@ from app.services.chapters.source_execution import (
     chapter_entry, finish_source, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
     consistent_source_usage, track_source, transfer_exploration,
 )
+from app.services.chat.lab_activity import analysis_activity, split_operation, start_analysis
 from app.services.chat.tool_calls import close_unconfirmed_calls
 
 WAITING_EXTRACTIONS = 'waiting_extractions'
@@ -469,6 +470,7 @@ class TaskService:
         )
         if result.rowcount:
             row = await self.db.get(Task, task_id, populate_existing=True)
+            start_analysis(row)
             if ChapterBudget.applies(row):
                 state = row.execution_state or {}
                 row.execution_state = {**state, 'request_state': 'ready',
@@ -614,33 +616,35 @@ class TaskService:
     def _save_model_state(task, root, state):
         """关联重试只在首任务保存操作层，避免多份累计出现分歧。"""
         if root is not task:
-            original = root.execution_progress
+            state, original = split_operation(state, root.execution_progress)
             pending = set(original.get("pending_tasks", []))
             pending.discard(task.id)
             if has_pending_dispatch(state):
                 pending.add(task.id)
-            root.execution_progress = {
-                **original, "pending_tasks": sorted(pending),
-                "layers": {**original.get("layers", {}), "operation": state["layers"].pop("operation")},
-            }
+            root.execution_progress = {**original, "pending_tasks": sorted(pending)}
         task.execution_progress = state
 
     async def reserve_model_request(self, task, reserve, body, retry):
         """调用方已在本事务锁定并核对任务，预占与重试依据一并保存。"""
         root = await operation_owner(self.db, task)
         state, ref = reserve(task, root, self.db.access.principal, body)
+        if state.get('active_since_ms'):
+            state = analysis_activity(state, root)
         state["requests"][ref.call_id].update(retry)
         self._save_model_state(task, root, state)
         return ref
 
     async def record_model_response(self, task_id, ref, response, *, keep_text):
         """迟到只结算原调用，当前领取者的完整答复可在检查点恢复。"""
-        task = await self.db.get(Task, task_id, with_for_update=True)
+        # 同一会话可能已读过终态，持锁后必须按最新结算记录核对迟到回执。
+        task = await self.db.get(Task, task_id, with_for_update=True, populate_existing=True)
         if not task:
             raise ProviderDataError("claim_expired")
         active = task.worker_instance_id == ref.owner and task.status == TaskStatus.running and not task.cancel_requested_at
         root = await operation_owner(self.db, task)
         state, reason = settle_request(task.execution_progress, ref, response, active, layers=model_layers(task, root))
+        if active and state.get('active_since_ms'):
+            state = analysis_activity(state, root)
         self._save_model_state(task, root, state)
         if active and keep_text and reason == "stop":
             text = response.choices[0].text
@@ -1132,6 +1136,14 @@ class TaskService:
             if deliver is not None:
                 await deliver(self.db, row)
             status = TaskStatus.succeeded
+        if (row.execution_progress or {}).get('active_since_ms') and row.kind == 'script_simplify':
+            root = await operation_owner(self.db, row)
+            state = dict(row.execution_progress)
+            if root is not row:
+                state['layers'] = {**state.get('layers', {}), 'operation': root.execution_progress['layers']['operation']}
+            state = analysis_activity(state, root)
+            state.pop('active_since_ms')
+            self._save_model_state(row, root, state)
         save_usage(row)
         if editor_usage := active_editor_usage.get():
             if receipt := editor_usage.receipt(row.id, row.kind, row.execution_progress):
@@ -1431,6 +1443,9 @@ class TaskService:
             return
         if current.worker_instance_id != worker_id:
             return
+        if (current.execution_progress or {}).get('active_since_ms'):
+            # 只沿用停机前已持久化的预占或回执时间。
+            current.execution_progress = {k: v for k, v in current.execution_progress.items() if k != 'active_since_ms'}
         if current.cancel_requested_at:
             await self.finish(task_id, cancelled=True)
             return

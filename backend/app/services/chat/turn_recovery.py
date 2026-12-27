@@ -1,5 +1,7 @@
 """A leased, durable model-step journal for the active laboratory tool loop."""
 import asyncio
+import json
+from hashlib import sha256
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, UTC
 from uuid import uuid4
@@ -12,6 +14,10 @@ from sqlalchemy import select, update
 from app.core.identity import InvalidMembership, MissingIdentity, UnknownUser
 from app.core.tenant_access import TenantAccess
 from app.models.experiment_sessions import ExperimentSession
+from app.models.task import Task
+from app.services.chat.lab_activity import activity_start
+from app.services.chat.lab_operations import checkpoint_time
+from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, LAB_TOOL_RESULTS_KEY
 from app.services.studio.session_events import append_session_event
 from app.services.task_claim import scheduler_session
 
@@ -25,23 +31,100 @@ def lease_end():
 
 
 def new_execution(initiator):
-    return {'initiator': initiator, 'owner': uuid4().hex, 'steps': []}
+    return {'initiator': initiator, 'owner': uuid4().hex, 'steps': [], 'active_since_ms': activity_start()}
 
 
-async def claim(db, session_id, turn_id, *, paused=False):
+async def record_acceptance(db, session, call_id, task_id, receipt=None):
+    """与正式任务及消息同事务，固定受理时的输入和引用。媒体已有原受理事件。"""
+    execution = session.chat_execution
+    snapshot = await db.scalar(select(Task.input_snapshot).where(Task.id == task_id))
+    reference = {'task_id': task_id, 'input': checkpoint_digest(snapshot)}
+    if receipt:
+        reference['receipt'] = receipt.model_dump(mode='json')
+    tasks = {**execution.get('accepted_tasks', {}), call_id: reference}
+    session.chat_execution = {**execution, 'accepted_tasks': tasks}
+
+
+def checkpoint_digest(value):
+    """JSON 列的字段顺序可能变化，按稳定顺序核实原决定和送达内容。"""
+    return sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _verified_steps(execution, progress):
+    # 接管不能凭列表位置推定模型已下过这条指令。核实实收回包绑定的决定及次序。
+    expected = {}
+    for key, request in progress.get('requests', {}).items():
+        if 'step_digest' not in request:
+            continue
+        if (request.get('finish_reason') != 'tool_calls' or progress['calls'].get(key, {}).get('status') != 'success'
+                or request.get('operation') != progress['operation_id'] or request.get('basis') != progress['input']):
+            return False
+        expected[request.get('step_index')] = request['step_digest']
+    return expected == {index: checkpoint_digest(step) for index, step in enumerate(execution['steps'])}
+
+
+def _verified_results(execution, original, tasks, calls):
+    records = original.payload.get(LAB_TOOL_RESULTS_KEY, {})
+    progress = original.payload[LAB_PROGRESS_KEY]
+    if not _verified_steps(execution, progress):
+        return False
+    if execution.get('result_digests', {}) != {key: checkpoint_digest(record) for key, record in records.items()}:
+        return False
+    for key, record in records.items():
+        if record['tool'] != calls.get(key) or record.get('task_id') != tasks.get(key, {}).get('task_id'):
+            return False
+        if (delivery := record.get('delivered_by')) and progress['calls'].get(delivery, {}).get('status') != 'success':
+            return False
+    return True
+
+
+async def matches_checkpoint(db, session, history, original):
+    """接管先检查原调用、受理引用、任务卡和正式归属。工具结果可能尚未保存。"""
+    execution = session.chat_execution
+    tasks = execution.get('accepted_tasks', {})
+    cards = [row for row in history if row.role == 'task' and row.payload.get('turn_id') == session.active_turn]
+    calls = {call['id']: call['name'] for step in execution['steps'] for call in step['tool_calls']}
+    if len(cards) != len(tasks) or not _verified_results(execution, original, tasks, calls):
+        return False
+    if not tasks:
+        return True
+    rows = await db.execute(select(Task.id, Task.kind, Task.input_snapshot).where(
+        Task.id.in_([card.task_id for card in cards]), Task.target_type == 'experiment_session', Task.target_id == session.id,
+        Task.tenant_id == session.tenant_id, Task.initiator_user_id == execution['initiator'],
+        Task.target_removed.is_(False),
+    ))
+    facts = {key: (kind, checkpoint_digest(snapshot)) for key, kind, snapshot in rows}
+    for row in cards:
+        key = row.payload.get('tool_call_id')
+        modality = row.payload.get('modality')
+        tool = 'submit_analysis_task' if modality == 'analysis' else row.payload.get('tool')
+        kind = 'script_simplify' if modality == 'analysis' else f'{modality}_generation'
+        ref = tasks.get(key, {})
+        if not tool or calls.get(key) != tool or ref.get('task_id') != row.task_id:
+            return False
+        if facts.get(row.task_id) != (kind, ref.get('input')):
+            return False
+    return True
+
+
+async def claim(db, session_id, turn_id, *, paused=False, previous_owner=None):
     """Acquire an abandoned execution. A paused question is claimed only by its answer."""
     session = await db.get(ExperimentSession, session_id, with_for_update=True, populate_existing=True)
-    if (not session or session.active_turn != turn_id or not session.chat_execution
+    if not session or session.lab_type != 'chat' or session.active_turn != turn_id:
+        return None
+    if (not session.chat_execution or session.chat_execution.get('owner') != previous_owner
             or session.chat_execution.get('initiator') != db.access.principal.user.user_id):
         return None
     deadline = session.chat_lease_until
-    if not (paused if deadline is None else deadline <= now()):
+    if (deadline is None) != paused or (deadline is not None and deadline > now()):
         return None
     owner = uuid4().hex
     acquired = await db.execute(update(ExperimentSession).where(
         ExperimentSession.id == session_id, ExperimentSession.active_turn == turn_id,
         ExperimentSession.chat_lease_until == deadline,
-    ).values(chat_execution={**session.chat_execution, 'owner': owner}, chat_lease_until=lease_end()))
+        ExperimentSession.chat_execution['owner'].as_string() == previous_owner,
+    ).values(chat_execution={**session.chat_execution, 'owner': owner, 'active_since_ms': activity_start()},
+             chat_lease_until=lease_end()))
     await db.commit()
     return owner if acquired.rowcount else None
 
@@ -111,6 +194,7 @@ async def heartbeat(sessions, session_id, turn_id, owner):
                 ).values(chat_lease_until=lease_end()))
                 if not result.rowcount:
                     return
+                await checkpoint_time(db, await db.get(ExperimentSession, session_id))
 
     task = asyncio.create_task(renew())
     try:
@@ -123,16 +207,18 @@ async def heartbeat(sessions, session_id, turn_id, owner):
 async def abandoned(sessions):
     """调度仅发现到期轮次的原绑定，未能还原发起人的旧轮次不自动恢复。"""
     initiator = ExperimentSession.chat_execution['initiator'].as_string()
+    owner = ExperimentSession.chat_execution['owner'].as_string()
     async with sessions() as db:
         return (await db.execute(select(
-            ExperimentSession.id, ExperimentSession.active_turn, ExperimentSession.tenant_id, initiator,
+            ExperimentSession.id, ExperimentSession.active_turn, ExperimentSession.tenant_id, initiator, owner,
         ).where(
+            ExperimentSession.lab_type == 'chat', owner.is_not(None),
             ExperimentSession.tenant_id.is_not(None), initiator.is_not(None),
             ExperimentSession.active_turn.is_not(None), ExperimentSession.chat_lease_until <= now(),
         ).order_by(ExperimentSession.chat_lease_until).limit(8))).all()
 
 
-async def restore_access(worker, session_id, turn_id, tenant_id, initiator):
+async def restore_access(worker, session_id, turn_id, tenant_id, initiator, previous_owner):
     """重查原绑定后才可读对话。暂不可核实时保留轮次，明确失权只终止过期执行。"""
     async with worker.sessions() as db:
         engine = db.bind
@@ -146,6 +232,7 @@ async def restore_access(worker, session_id, turn_id, tenant_id, initiator):
             stopped = await db.execute(update(ExperimentSession).where(
                 ExperimentSession.id == session_id, ExperimentSession.active_turn == turn_id,
                 ExperimentSession.chat_execution['initiator'].as_string() == initiator,
+                ExperimentSession.chat_execution['owner'].as_string() == previous_owner,
                 ExperimentSession.chat_lease_until <= now(),
             ).values(active_turn=None, chat_lease_until=None, chat_execution=None))
             if stopped.rowcount:

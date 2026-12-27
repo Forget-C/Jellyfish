@@ -13,10 +13,18 @@ class LabModels(BaseModel):
     video: str | None = None
 
 
+class LabOperationLink(BaseModel):
+    """明确指定同稿接续或独立重做。服务端重新核实原轮次与执行资格。"""
+
+    turn_id: str = Field(min_length=1, max_length=64, pattern=r'^[a-zA-Z0-9_-]+$')
+    intent: Literal['continue', 'redo']
+
+
 class LabChatCommand(BaseModel):
     request_id: str = Field(min_length=1, max_length=64, pattern=r'^[a-zA-Z0-9_-]+$')
     text: str = Field(min_length=1)
     file_ids: list[str] = Field(default_factory=list)
+    operation_link: LabOperationLink | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ArtifactOption(BaseModel):

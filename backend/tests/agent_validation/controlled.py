@@ -54,6 +54,16 @@ def provider(receipts, case, *, usage=None):
                 return
             if callable(content):
                 content = content(request)
+            if delivery == 'chunks':
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.end_headers()
+                for delta, reason in content:
+                    chunk = {'choices': [{'index': 0, 'delta': delta, 'finish_reason': reason}]}
+                    self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
+                if content and content[-1][1]:
+                    self.wfile.write(b'data: [DONE]\n\n')
+                return
             message = dict(role="assistant", content=content)
             if delivery == 'tool_calls' or (delivery in ('length', 'refusal', 'content_filter') and isinstance(content, list)):
                 # 分项取材时允许同一回复携带上一职责的阶段输出。

@@ -71,11 +71,11 @@ def save_ledger(state, ledger):
     }
 
 
-def reserve_model(task, root, admission, body, capability, worker_id):
+def reserve_model(task, root, admission, body, capability, worker_id, *, reserve=reserve_work):
     """沿用任务领取、撤销状态与已保存的累计。"""
     return reserve_request(
         task.execution_progress, admission, body, capability, worker_id, task.worker_instance_id,
-        cancelled=task.id if task.cancel_requested_at else None, layers=model_layers(task, root),
+        cancelled=task.id if task.cancel_requested_at else None, layers=model_layers(task, root), reserve=reserve,
     )
 
 
@@ -87,7 +87,8 @@ def output_limit(body):
     return limits[0]
 
 
-def reserve_request(state, admission, body, capability, owner, claim, *, cancelled=None, input_estimate=None, layers=None):
+def reserve_request(state, admission, body, capability, owner, claim, *, cancelled=None,
+                    input_estimate=None, layers=None, reserve=reserve_work):
     """按最终报文预占，未指定业务估算时按 UTF-8 字节估算。"""
     output = output_limit(body)
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
@@ -110,7 +111,7 @@ def reserve_request(state, admission, body, capability, owner, claim, *, cancell
                         cancelled_task=cancelled)
     source, size = input_estimate or ("utf8_bytes", len(payload))
     tokens = TokenRequest(0, size, 0, 0, 0, 0, 0, output)
-    reserved = reserve_work(admission, ledger, facts, WorkRequest(ref, tokens=tokens))
+    reserved = reserve(admission, ledger, facts, WorkRequest(ref, tokens=tokens))
     if reserved.decision.action != "continue":
         raise ProviderDataError(reserved.decision.reason)
     state = save_ledger(state, reserved.ledger)
@@ -177,6 +178,9 @@ def settle_request(state, ref, response, active, *, layers=None):
     state = {**state, "requests": deepcopy(state["requests"])}
     ledger = CallLedger(ExecutionBudget(layers or _LAYERS.validate_python(state["layers"])),
                         _CALLS.validate_python(state["calls"]))
+    record = ledger.calls.get(ref.call_id)
+    if not record or record.ref != ref or ref.call_id not in state["requests"]:
+        raise ProviderDataError("unmatched")
     reason = _finish_reason(response)
     if isinstance(response, str):
         result = record_call(ledger, ref, "failed" if response == "unavailable" else response)
@@ -184,22 +188,35 @@ def settle_request(state, ref, response, active, *, layers=None):
         usage = response_usage(response, state["requests"][ref.call_id])
         event = {"stop": "success", "refusal": "rejected", "content_filter": "rejected",
                  "tool_calls": "success", "rate_limited": "rate_limited"}.get(reason, "failed")
-        result = record_call(ledger, ref, event if active else "late", usage=usage)
+        if not active and record.status not in ("reserved", "unsent") and not record.pending:
+            # 已终结的原调用只允许补充实报，不能用迟到正文覆盖原结果或重新估算。
+            reason = state["requests"][ref.call_id]["finish_reason"]
+            usage = TokenUsage(usage.input, usage.output, usage.cached, usage.cost_micros)
+            event = record.status
+        elif not active:
+            event = "late"
+        result = record_call(ledger, ref, event, usage=usage)
     if result.reason in ("conflict", "unmatched"):
         raise ProviderDataError(result.reason)
     state["requests"][ref.call_id]["finish_reason"] = reason
     return save_ledger(state, result.ledger), reason
 
 
-def execute_turn_tool(state, admission, claim, *, value):
-    """已核参工具进入执行时在同一锁内预占并记一次，后续模型独立申请。"""
+def turn_tool_ledger(state, admission, claim, *, value):
+    """按同一轮次和最新操作累计复核工具，读取本身不产生调用。"""
     context = admission.context
     budget = admission.policy.bound(ExecutionBudget(_LAYERS.validate_python(state["layers"])))
-    ledger = CallLedger(budget, _CALLS.validate_python(state["calls"]))
-    ref = CallRef(uuid4().hex, context.claim_id, "tool", scope=context.scope)
+    ledger = CallLedger(budget, _CALLS.validate_python(state.get("calls", {})))
     facts = Eligibility(principal=context.principal, operation_id=context.operation_id, scope=context.scope,
                         current_claim=claim, access=True, approved=True, edit=value == "effect")
-    reserved = reserve_work(admission, ledger, facts, WorkRequest(ref, tool_value=value))
+    return ledger, facts
+
+
+def execute_turn_tool(state, admission, claim, *, value, reserve=reserve_work):
+    """已核参工具进入执行时在同一锁内预占并记一次，后续模型独立申请。"""
+    ledger, facts = turn_tool_ledger(state, admission, claim, value=value)
+    ref = CallRef(uuid4().hex, admission.context.claim_id, "tool", scope=admission.context.scope)
+    reserved = reserve(admission, ledger, facts, WorkRequest(ref, tool_value=value))
     if reserved.decision.action != "continue":
         raise ProviderDataError(reserved.decision.reason)
     return save_ledger(state, record_call(reserved.ledger, ref, "executed").ledger)
