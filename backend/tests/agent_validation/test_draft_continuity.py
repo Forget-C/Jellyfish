@@ -13,15 +13,15 @@ from .test_shooting_single import seed_reference
 
 
 @pytest.mark.parametrize('case', ['rule', 'conflict', 'insufficient_basis', 'suggestion', 'clean', 'limited',
-                                  'describe', 'neighbor', 'repair', 'new_conflict', 'overshoot'])
+                                  'describe', 'neighbor', 'repair', 'repair_last', 'repair_limited', 'new_conflict', 'overshoot'])
 def test_draft_continuity(case):
     assert not (BACKEND / '.env').exists()
     first, second = '镜1：固定机位，右手举伞。', '镜2：特写伞柄。'
     raw = first + second
     sent = []
-    limit = 1 if case == 'limited' else None
+    limit = {'limited': 1, 'repair_limited': 4, 'repair_last': 5}.get(case)
     beat = '镜头推进' if case == 'rule' else '右手举伞'
-    repair = case in ('repair', 'new_conflict', 'overshoot')
+    repair = case in ('repair', 'repair_last', 'repair_limited', 'new_conflict', 'overshoot')
     close = '左手握伞' if repair or case == 'conflict' else '伞柄特写'
     findings = {
         'conflict': ('hold.beat 右手举伞与 close.beat 左手握伞之间没有换手动作', '保持右手握伞'),
@@ -96,10 +96,20 @@ def test_draft_continuity(case):
         if repair:
             print(usage['plan'], original['issues'])
             assert usage['plan']['requests'] == len(receipts)
+            if case == 'repair_limited':
+                assert len(receipts) == 3
+                assert usage['plan']['corrections'] == 0
+                assert original['review_status'] == 'pending'
+                assert original['shot_supplements'] == [[beat], [close]]
+                assert not any('repair_targets' in req for req in sent)
+                return
+            passed = case in ('repair', 'repair_last')
+            if passed:
+                assert len(receipts) == 5
             assert usage['plan']['corrections'] == 1
             assert original['shots'] == [first, second]
-            assert original['review_status'] == ('passed' if case == 'repair' else 'pending')
-            assert original['shot_supplements'] == [[beat], ['右手握伞' if case == 'repair' else close]]
+            assert original['review_status'] == ('passed' if passed else 'pending')
+            assert original['shot_supplements'] == [[beat], ['右手握伞' if passed else close]]
             if case == 'overshoot':
                 assert original['issues'][0]['requirements'] == findings['conflict'][0]
                 return
