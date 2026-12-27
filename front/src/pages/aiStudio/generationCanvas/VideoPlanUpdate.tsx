@@ -11,7 +11,7 @@ export function appliedVideo({ model_id, config, first_frame }: ShotVideoPlan): 
 }
 
 // 只比较计划实际改变的字段。没有可靠依据时保留整张卡，绝不从当前值补造旧依据。
-function reconcile(document: CanvasDocument, card: VideoModelCard, plan: ShotVideoPlan, prior?: AppliedVideoConfig | null, adopt = false) {
+function reconcile(document: CanvasDocument, card: VideoModelCard, plan: ShotVideoPlan, prior?: AppliedVideoConfig | null, adopt = false, preview = false) {
   if (!prior && !adopt) return '缺少上次应用依据'
   const config = { ...card.config }
   let changed = false
@@ -44,7 +44,7 @@ function reconcile(document: CanvasDocument, card: VideoModelCard, plan: ShotVid
     }
     next.input_bindings = bindings.filter(item => item !== binding)
     if (frame) next.input_bindings.splice(binding ? bindings.indexOf(binding) : bindings.length, 0, {
-      id: binding?.id ?? crypto.randomUUID(), input_port: 'first_frame',
+      id: binding?.id ?? (preview ? '' : crypto.randomUUID()), input_port: 'first_frame',
       source: { canvas_id: document.id, card_id: frame.card_id, port_id: 'image', position: 0 },
     })
     changed = true
@@ -54,24 +54,18 @@ function reconcile(document: CanvasDocument, card: VideoModelCard, plan: ShotVid
   return next
 }
 
-export function VideoPlanUpdate({ document, shot, onChange, close }: {
-  document: CanvasDocument; shot: ShotDesignCard; onChange: ApplyArrangement; close: () => void
-}) {
-  const t = useUiText()
-  const [choices, choose] = useState<Record<string, 'keep' | 'apply'>>({})
-  let kept = 0
-  const productions = [...(shot.productions || [])]
-  const cards: VideoModelCard[] = []
+export function videoChanges(document: CanvasDocument, shot: ShotDesignCard) {
+  const productions = shot.productions || []
   const positions = shot.production_positions || []
-  const rows = positions.map(({ video_plan, position_id }, index) => {
-    if (!video_plan) return null
+  return positions.flatMap(({ video_plan, position_id }, index) => {
+    if (!video_plan) return []
     // 与只规划入口一致，额外尝试不参与。
     const at = productions.findIndex(item => item.position_id === position_id)
     const link = productions[at]
     const card = document.cards?.find((item): item is VideoModelCard => item.id === link?.model_card_id && item.type === 'model.video')
-    if (!card) return null
-    const result = reconcile(document, card, video_plan, link.applied_video)
-    if (!result) return null
+    if (!card) return []
+    const result = reconcile(document, card, video_plan, link.applied_video, false, true)
+    if (!result) return []
     const proposal = appliedVideo(video_plan)
     const source = card.input_bindings?.find(item => item.input_port === 'first_frame')?.source
     const image = document.cards?.find(item => item.id === source?.card_id)
@@ -85,10 +79,26 @@ export function VideoPlanUpdate({ document, shot, onChange, close }: {
     const basis = link.applied_video
     const signature = JSON.stringify([values(basis), values(current), values(proposal)])
     const conflict = typeof result === 'string'
-    if (conflict && signature === link.kept_video) return null
+    if (conflict && signature === link.kept_video) return []
+    return [{ index, at, position_id, card, video_plan, result, proposal, current, basis, signature, conflict }]
+  })
+}
+
+export function VideoPlanUpdate({ document, shot, onChange, close }: {
+  document: CanvasDocument; shot: ShotDesignCard; onChange: ApplyArrangement; close: () => void
+}) {
+  const t = useUiText()
+  const [choices, choose] = useState<Record<string, 'keep' | 'apply'>>({})
+  let kept = 0
+  const productions = [...(shot.productions || [])]
+  const cards: VideoModelCard[] = []
+  const positions = shot.production_positions || []
+  const rows = videoChanges(document, shot).map(({ index, at, position_id, card, video_plan, result, proposal, current, basis, signature }) => {
+    const conflict = typeof result === 'string'
+    const link = productions[at]
     const key = JSON.stringify([position_id, card.id, signature])
     const choice = choices[key]
-    const candidate = conflict ? reconcile(document, card, video_plan, basis, true) : result
+    const candidate = reconcile(document, card, video_plan, basis, conflict)
     if (conflict && choice === 'keep') {
       kept++
       productions[at] = { ...link, kept_video: signature }

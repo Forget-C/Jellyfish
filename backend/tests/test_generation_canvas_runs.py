@@ -1300,3 +1300,17 @@ async def test_run_selection_preserves_accepted_items_and_rechecks_material_chan
     assert busy[0]['status'] == 'busy'
     runs = (await client.get(url + '/runtime')).json()['data']['runs']
     assert [run['id'] for run in runs] == [result[0]['receipt']['run_id']]
+    rejected = {key: items[1][key] for key in ('request_id', 'preview_token')}
+    lookup = await client.post(url + '/run-receipt', json=rejected)
+    assert lookup.status_code == 409
+    assert lookup.json()['detail']['code'] == 'PREVIEW_STALE'
+    assert lookup.json()['detail']['target']['rejected_card'] == 'other'
+    wrong = await client.post(url + '/run-receipt', json={**rejected, 'preview_token': items[0]['preview_token']})
+    assert wrong.json()['detail']['code'] == 'IDEMPOTENCY_CONFLICT'
+    assert (await client.post(url + '/run-receipt', json={**rejected, 'request_id': 'missing'})).json()['data'] is None
+    other['prompt']['segments'][0]['text'] = document['cards'][0]['prompt']['segments'][0]['text']
+    assert (await client.put(url, json={'request_id': 'restore', 'expected_revision': 3, 'document': document})).status_code == 200
+    assert (await client.post(endpoint, json=items)).json()['data'] == result
+    fresh = (await client.post(url + '/precheck', json={'card_id': 'other'})).json()['data']
+    retry = {**items[1], 'request_id': 'retry', 'preview_token': fresh['preview_token']}
+    assert (await client.post(endpoint, json=[retry])).json()['data'][0]['status'] == 'accepted'

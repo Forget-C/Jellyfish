@@ -60,7 +60,8 @@ try {
   const open = async () => {
     await page.reload()
     await page.locator('article[data-card-id="door"]').press('Enter')
-    await button('只规划').click()
+    await button('更多制作操作').click()
+    await page.getByRole('menuitem', { name: '只规划', exact: true }).click()
   }
   await open()
   await page.getByText(/需要创作判断/).waitFor()

@@ -2,7 +2,10 @@
 import logging
 
 from fastapi import HTTPException
-from app.core.tenant_access import TenantAccess
+from app.core.tenant_access import TenantAccess, request_initiator
+from app.models.generation_canvas import CanvasPreview, CanvasRunReceipt
+from app.services.generation_canvas.execution_basis import digest
+from app.services.generation_canvas.store import CanvasStore
 from app.schemas.generation_canvas import CanvasRunSubmit, CanvasSelectionItem, CanvasSelectionResult
 from app.services.generation_canvas.errors import CanvasDomainError, diagnostic
 from app.services.generation_canvas.lifecycle import canvas_lifecycle
@@ -24,12 +27,24 @@ async def submit_selection(access: TenantAccess, project_id: str, canvas_id: str
                 await canvas_lifecycle(db, project_id).ensure_access(canvas_id)
                 if project_id:
                     await require_project(db, project_id, 'execute')
-                receipt = await CanvasRuntime(db, project_id).submit(canvas_id, command, selection_card=item.card_id)
-                result = CanvasSelectionResult(card_id=item.card_id, status='accepted', receipt=receipt)
+                # 先锁画布，再用保存点隔离可能已创建的运行。明确拒绝与成功共用请求身份。
+                await CanvasStore(db, project_id).get(canvas_id, lock=True)
+                try:
+                    async with db.begin_nested():
+                        receipt = await CanvasRuntime(db, project_id).submit(canvas_id, command, selection_card=item.card_id)
+                    result = CanvasSelectionResult(card_id=item.card_id, status='accepted', receipt=receipt)
+                except CanvasDomainError as exc:
+                    status = {'RUN_SCOPE_BUSY': 'busy', 'PREVIEW_STALE': 'stale'}.get(exc.detail['code'], 'blocked')
+                    result = CanvasSelectionResult(card_id=item.card_id, status=status, message=exc.detail['message'])
+                    preview = await db.get(CanvasPreview, command.preview_token)
+                    if (preview and preview.canvas_id == canvas_id and preview.card_id == item.card_id
+                            and not await db.get(CanvasRunReceipt, (canvas_id, command.request_id))):
+                        exc.detail['target'] = {**exc.detail['target'], 'rejected_card': item.card_id}
+                        db.add(CanvasRunReceipt(
+                            canvas_id=canvas_id, request_id=command.request_id,
+                            request_hash=digest(command.model_dump(exclude={'request_id'})),
+                            response={'rejection': exc.detail, 'initiator': request_initiator(db)}))
                 await db.commit()
-        except CanvasDomainError as exc:
-            status = {'RUN_SCOPE_BUSY': 'busy', 'PREVIEW_STALE': 'stale'}.get(exc.detail['code'], 'blocked')
-            result = CanvasSelectionResult(card_id=item.card_id, status=status, message=exc.detail['message'])
         except HTTPException:
             result = CanvasSelectionResult(card_id=item.card_id, status='blocked', message='无法受理，请核实访问权限')
         except Exception:

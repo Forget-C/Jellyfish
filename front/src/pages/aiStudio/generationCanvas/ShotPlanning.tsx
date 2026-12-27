@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react'
-import { Checkbox, Flex, Input, InputNumber, Select } from 'antd'
+import { Checkbox, Dropdown, Flex, Input, InputNumber, Select } from 'antd'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { StudioGenerationCanvasesService as Canvases, type CanvasCompiledInput, type CanvasModelOption, type ShotDesignCard, type ShotVideoPlan, type ShotProductionPosition, type VideoModelCard, type VideoModelConfig } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
 import { VIDEO_MODES } from '../models/MediaCapabilityFields'
-import { VideoPlanUpdate, appliedVideo } from './VideoPlanUpdate'
+import { VideoPlanUpdate, appliedVideo, videoChanges } from './VideoPlanUpdate'
 import { ShotJoin } from './ShotJoin'
 import { CanvasModelSelect } from './CanvasModelSelect'
-import { roleByPurpose } from './ShotProductions'
+import { productionLabels, roleByPurpose } from './ShotProductions'
 import type { GenerationCard } from './graphRules'
 import { type ApplyArrangement, externalSourceTitle, positionLabels } from './ShotPositions'
 import { buildFileDownloadUrl } from '../assets/utils'
@@ -50,8 +50,9 @@ function ActualDuration({ file, title }: { file?: string | null; title?: string 
   </small>
 }
 
-function PlanningDialog({ savedRevision, documentPending, shot, document, modelOutputs, defaultModelId, defaultImageModelId, onChange, create, close }: Props & { create: boolean; close: () => void }) {
+function PlanningDialog({ onWrite, savedRevision, documentPending, shot, document, modelOutputs, defaultModelId, defaultImageModelId, onChange, create, close }: Props & { onWrite: (ids: string[]) => void; create: boolean; close: () => void }) {
   const t = useUiText()
+  const [write, setWrite] = useState(false)
   const [models, setModels] = useState<CanvasModelOption[]>()
   const [previews, setPreviews] = useState<Record<string, CanvasCompiledInput | null>>({})
   const [failed, setFailed] = useState(false)
@@ -313,6 +314,10 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
         return { ...card, id }
       })
       onChange(updated, { cards, productions })
+      if (write) {
+        onWrite(cards.map(card => card.id))
+        return
+      }
     }
     close()
   }
@@ -331,7 +336,10 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     </WorkbenchButton>
   </WorkbenchDialogActions>}>
     <Flex vertical gap="middle">
-      {create ? t('只创建已核实模型的缺项，不调用智能规划、不编写、不制作。') : t('先核对能力，主动请求后才进行智能规划，不建卡、不制作。')}
+      {create ? t('只创建已核实模型的缺项，不调用智能规划、不制作。') : t('先核对能力，主动请求后才进行智能规划，不建卡、不制作。')}
+      {create && missing && <Checkbox checked={write} onChange={event => setWrite(event.target.checked)}>
+        {t('创建后进入编写，仅针对新卡，确认前不写入正文')}
+      </Checkbox>}
       {create && !missing && <span>{t('无需新增生成卡')}</span>}
       <small>{t('费用未知')} · {t('提示词限制未知')}</small>
       <span>{t('预计')} {seconds(estimate)} · {t('使用')} {seconds(use)} · {t('计划生成')} {seconds(generated)} · {t('余量')} {margin ?? '—'} {t('秒')}</span>
@@ -351,15 +359,70 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
   </WorkbenchModal>
 }
 
-export function ShotPlanning(props: Props) {
+export function ShotPlanning(props: Props & Pick<CardRendererProps, 'onLocateProduction'> & { alternative: boolean }) {
   const t = useUiText()
-  const [open, setOpen] = useState<'create' | 'plan' | 'update'>()
+  const { shot, document, alternative, onLocateProduction } = props
+  const [open, setOpen] = useState<'create' | 'plan' | 'update' | 'write' | 'view'>()
+  const [created, setCreated] = useState<string[]>()
+  const positions = shot.production_positions || []
+  const ids = new Set(positions.map(position => position.position_id))
+  // 旧卡未指定位置时，只在当前拍法中提供定位，不能据此视为已补齐。
+  const links = (shot.productions ?? []).filter(link => link.position_id ? ids.has(link.position_id) : !alternative)
+  const changes = videoChanges(document, shot)
+  const missing = positions.some(position => roleByPurpose[position.purpose] && !position.external_sources?.length &&
+    !links.some(link => link.position_id === position.position_id))
+  const action = changes.some(change => change.conflict) ? '查看差异'
+    : !positions.length && !links.length ? '规划制作'
+    : missing ? links.some(link => link.position_id) ? '补齐生成卡' : '创建生成卡'
+    : changes.length ? '更新生成卡' : links.length ? '查看生成卡' : '规划制作'
+  const close = () => { setOpen(undefined); setCreated(undefined) }
+  const targets = links.filter(link => open === 'view' || link.role !== 'text' && (!created || created.includes(link.model_card_id)))
+  // 建卡成功且新卡已出现在正式的制作关系中，再进入该卡的同一编写窗口。
+  const single = open === 'write' && created?.length === 1 && targets.length === 1 ? targets[0].model_card_id : undefined
+  useEffect(() => {
+    if (!single) return
+    setOpen(undefined)
+    setCreated(undefined)
+    onLocateProduction?.(single, true)
+  }, [single, onLocateProduction])
+  const locate = (id: string, write: boolean) => {
+    close()
+    onLocateProduction?.(id, write)
+  }
+  const choose = (mode: 'write' | 'view') => {
+    const available = mode === 'view' ? links : links.filter(link => link.role !== 'text')
+    if (available.length === 1) locate(available[0].model_card_id, mode === 'write')
+    else setOpen(mode)
+  }
   return <>
     <Flex wrap gap="small">
-      <WorkbenchButton variant="primary" onClick={() => setOpen('create')}>{t('规划并创建')}</WorkbenchButton>
-      <WorkbenchButton variant="quiet" onClick={() => setOpen('plan')}>{t('只规划')}</WorkbenchButton>
-      <WorkbenchButton variant="quiet" onClick={() => setOpen('update')}>{t('更新配置')}</WorkbenchButton>
+      <WorkbenchButton variant="primary" onClick={() => {
+        if (action === '查看生成卡') choose('view')
+        else setOpen(action === '查看差异' || action === '更新生成卡' ? 'update' : 'create')
+      }}>{t(action)}</WorkbenchButton>
+      <Dropdown trigger={['click']} menu={{ items: [
+        { key: 'create', label: t('规划并创建'), onClick: () => setOpen('create') },
+        { key: 'plan', label: t('只规划'), onClick: () => setOpen('plan') },
+        { key: 'update', label: t('更新配置'), onClick: () => setOpen('update') },
+        { key: 'write', label: t('编写提示词'), onClick: () => choose('write') },
+      ] }}><WorkbenchButton variant="quiet">{t('更多制作操作')}</WorkbenchButton></Dropdown>
     </Flex>
-    {open === 'update' ? <VideoPlanUpdate {...props} close={() => setOpen(undefined)} /> : open && <PlanningDialog {...props} create={open === 'create'} close={() => setOpen(undefined)} />}
+    {open === 'write' || open === 'view' ? <WorkbenchModal open title={t(open === 'write' ? '选择编写目标' : '查看生成卡')}
+      onCancel={close} footer={<WorkbenchButton onClick={close}>{t('取消')}</WorkbenchButton>}>
+      <Flex vertical gap="small">
+        {!targets.length && <>
+          {t('请先创建生成卡或关联已有生成卡')}
+          <WorkbenchButton onClick={() => setOpen('create')}>{t('规划并创建')}</WorkbenchButton>
+        </>}
+        {targets.map(link => {
+          const at = positions.findIndex(position => position.position_id === link.position_id)
+          return <WorkbenchButton key={link.model_card_id} onClick={() => locate(link.model_card_id, open === 'write')}>
+            {t(productionLabels[link.role])} {at >= 0 && at + 1} · {link.model_card_id.slice(0, 8)}
+          </WorkbenchButton>
+        })}
+      </Flex>
+    </WorkbenchModal> : open === 'update' ? <VideoPlanUpdate {...props} close={close} />
+      : open && <PlanningDialog {...props} create={open === 'create'} close={close}
+        onWrite={ids => { setCreated(ids); setOpen('write') }} />}
   </>
 }

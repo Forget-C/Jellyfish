@@ -53,7 +53,8 @@ async function exercise() {
   const editor = page.getByRole('textbox', { name: '模型正文', exact: true })
   if (late) {
     await started.promise
-    await button('编辑提示词').click()
+    await button('提示词操作').click()
+    await page.getByRole('menuitem', { name: '编辑提示词', exact: true }).click()
     await button('继续编辑').click()
     await page.getByRole('dialog', { name: '编辑提示词' }).waitFor({ state: 'hidden' })
     await editor.fill('等待时手写街道')

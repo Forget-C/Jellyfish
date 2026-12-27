@@ -109,7 +109,8 @@ try {
   }
   for (const file of [photo, clip, ref]) assert.equal((await page.request.delete(studio + '/files/' + file)).status(), 409)
   await open()
-  await button('只规划').click()
+  await button('更多制作操作').click()
+  await page.getByRole('menuitem', { name: '只规划', exact: true }).click()
   assert.ok(await button('拆分片段').isDisabled())
   await page.getByText(/动态色块 · 实长 1 秒/).waitFor({ timeout: 5000 })
   await button('取消').last().click()
