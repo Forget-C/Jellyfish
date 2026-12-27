@@ -7,9 +7,12 @@ from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import HumanMessage
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.services.automatic_approval import AutomaticReviewer, AutomaticReviewEvidence, AutomaticReviewVerdict
 from app.models.llm import ModelCategoryKey
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess
+from app.services.generation_canvas.assistant_execution import configure_output, reserve_approval
+from app.services.llm.model_capabilities import effective_chat_capabilities
 from app.services.llm.resolver import build_provider_agent_model, get_model_by_category, get_provider_by_model_or_id
 
 REVIEW_PROMPT = (
@@ -25,7 +28,7 @@ REVIEW_PROMPT = (
 async def review_without_tools(request, handler):
     """Keep the reviewer read-only even when the main model supports tools."""
     response = await handler(request.override(tools=[], tool_choice=None))
-    if any(message.tool_calls for message in response.result):
+    if any(message.tool_calls or message.invalid_tool_calls for message in response.result):
         raise ValueError('Unexpected tool call in automatic approval review')
     return response
 
@@ -44,15 +47,18 @@ def canvas_approval_reviewer(sessions: async_sessionmaker[AsyncSession], model_i
             revision = await validate(db, evidence)
             model = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=model_id)
             provider = await get_provider_by_model_or_id(db, model)
+            caps = effective_chat_capabilities(model, provider, ModelCapabilityProfile.model_validate(model.capability_profile or {}))
             dispatch = guard.dispatch(model, provider)
 
         async def authorize(body):
+            await dispatch(body)
             async with sessions() as current:
                 if await validate(current, evidence) != revision:
                     raise ValueError('审批依据已变化')
-            await dispatch(body)
+                return await reserve_approval(guard, current, body, caps, model_id, evidence)
 
-        client = build_provider_agent_model(model=model, provider=provider, thinking=False, authorize=authorize)
+        client = build_provider_agent_model(model=model, provider=provider, thinking=False, authorize=authorize,
+                                            configure=lambda params: configure_output(params, caps))
         facts = evidence.model_dump(mode='json', exclude={'previous_decisions': {'__all__': {'actor_id'}}})
         return await _review_with_agent(client, facts)
 

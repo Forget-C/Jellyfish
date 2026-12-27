@@ -196,7 +196,8 @@ class _CanvasAutomaticPolicy:
         return AutomaticApprovalBasis(
             authority_revision=f'{session.approval_revision}:{canvas.revision}', actor_id=access.actor_id,
             user_request=turn.text, effects=effects, allowed_effects=frozenset(allowed), explicit_effects=explicit,
-            evidence={'diff': group.model_dump(mode='json'), 'targets': turn.context['target_card_ids']},
+            evidence={'diff': group.model_dump(mode='json'), 'authority': 'canvas_edit',
+                      'targets': sorted({effect.target_id for effect in effects})},
         )
 
 
@@ -227,7 +228,7 @@ def _http_error(error: ApprovalError):
 async def _automatic_decisions(db, sessions, project_id, turn, request, groups):
     canvas_id, source_id, model_id = turn.canvas_id, turn.request_id, turn.model_id
     await db.rollback()
-    guard = CanvasAgentAccess(db.access, project_id, canvas_id, None, (), ())
+    guard = CanvasAgentAccess(db.access, project_id or None, canvas_id, None, (), ())
     policy = _CanvasAutomaticPolicy(guard, source_id)
     access = canvas_operator_access(canvas_id, source='automatic')
 

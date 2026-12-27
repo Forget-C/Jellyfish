@@ -1036,7 +1036,7 @@ async def test_canvas_approval_mode_is_persisted_per_canvas(canvas_client):
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('action', ['edit', 'preview-only', 'edit-conflict', 'edit-write-conflict', 'delete', 'release', 'delete-with-extra'])
+@pytest.mark.parametrize('action', ['edit', 'replacement', 'preview-only', 'edit-conflict', 'edit-write-conflict', 'delete', 'release', 'delete-with-extra'])
 async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_client, monkeypatch, action):
     canvas = (await canvas_client.post('/canvases', json={'name': '自动审批'})).json()['data']
     url = f"/canvases/{canvas['id']}"
@@ -1052,7 +1052,8 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     preview_only = action == 'preview-only'
     conflict = action == 'edit-conflict'
     write_conflict = action == 'edit-write-conflict'
-    if conflict or write_conflict or preview_only:
+    replacement = action == 'replacement'
+    if conflict or write_conflict or preview_only or replacement:
         action = 'edit'
     if action == 'release':
         # 独立素材绑定可单独解除，不涉及删除提示词正文片段。
@@ -1076,13 +1077,14 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
               'delete': {'kind': 'delete_card'},
               'release': {'kind': 'release_binding', 'binding_id': 'selected-image'}}[action]
     original_send = httpx.AsyncClient.send
+    reviews = []
 
     async def respond(client, request, **kwargs):
         if request.url.host != 'example.test':
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
         if any('独立的画布审批复核员' in item['content'] for item in body['messages'] if item['role'] == 'system'):
-            assert not extra_change, 'unauthorized effects reached the independent reviewer'
+            reviews.append(json.loads(body['messages'][-1]['content']))
             assert not body.get('tools')
             return httpx.Response(200, request=request, json={
                 'id': 'independent-review', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
@@ -1123,25 +1125,30 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
         assert rejected.status_code == 200, rejected.text
     assert (await canvas_client.get(url)).json()['data']['revision'] == revision
 
+    assert not reviews
     request = {'edit': '把这张卡的推近放慢', 'delete': '删除这张卡', 'release': '解除这条引用'}[action]
     if extra_change:
         request = '删除 target'
+    if replacement:
+        request = '替换这张卡的已有提示词为缓慢推近'
     if preview_only:
         request += '，先给我看改动'
     explicit = await observe_canvas_turn(canvas_client, assistant, json={'request_id': 'explicit', 'context': initial, 'text': request})
     assert explicit.receipt.status_code == 202, explicit.receipt.text
-    if preview_only:
+    if preview_only or replacement:
         assert explicit.detail['automatic_approval'] is False
         assert explicit.detail['generation'] is None
         assert explicit.detail['proposal']['state'] == 'pending'
         denied = await canvas_client.post(canvas_chat_action_url(assistant, '/proposals/explicit'), json=decision)
         assert denied.status_code == 409, denied.text
+        assert not reviews
         assert (await canvas_client.get(url)).json()['data']['revision'] == revision
         return
     if extra_change:
         assert len(explicit.detail['proposal']['groups'][0]['edits']) == 2, explicit.receipt.text
         denied = await canvas_client.post(canvas_chat_action_url(assistant, '/proposals/explicit'), json=decision)
         assert denied.status_code == 409, denied.text
+        assert not reviews
         assert (await canvas_client.get(url)).json()['data']['document']['cards'][1]['text'] == '保持原文'
         return
     assert explicit.detail['automatic_approval'] is True
@@ -1166,6 +1173,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     approval = await canvas_client.post(canvas_chat_action_url(assistant, '/proposals/explicit'), json=decision)
     assert approval.status_code == (409 if conflict else 200), approval.text
     turn = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][1]
+    assert [item['group_id'] for item in reviews] == ([] if conflict else ['1'])
     if conflict:
         assert turn['approval_audit'] is None and turn['proposal']['state'] == 'pending'
     elif write_conflict:
@@ -1195,7 +1203,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('case', ['unavailable', 'reject', 'withdraw', 'regrant', 'new-revision'])
+@pytest.mark.parametrize('case', ['unavailable', 'truncated', 'reject', 'withdraw', 'regrant', 'new-revision'])
 async def test_independent_review_does_not_override_user_or_canvas_changes(canvas_client, monkeypatch, case):
     from asyncio import Event, create_task, wait_for
 
@@ -1223,7 +1231,8 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
         messages = body['messages']
         tools = {item['tool_call_id'] for item in messages if item['role'] == 'tool'}
         answer = {'role': 'assistant', 'content': '修改建议已准备'}
-        if any('独立的画布审批复核员' in item['content'] for item in messages if item['role'] == 'system'):
+        reviewing_request = any('独立的画布审批复核员' in item['content'] for item in messages if item['role'] == 'system')
+        if reviewing_request:
             assert not body.get('tools')
             reviewer_entered.set()
             await release_reviewer.wait()
@@ -1238,7 +1247,8 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
             }]}
         return httpx.Response(200, request=request, json={
             'id': 'review-answer', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
-            'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop',
+            'choices': [{'index': 0, 'finish_reason': 'length' if reviewing_request and case == 'truncated'
+                         else 'tool_calls' if 'tool_calls' in answer else 'stop',
                          'message': answer}],
         })
 
@@ -1271,7 +1281,7 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
         result = await reviewing
     current = (await canvas_client.get(url)).json()['data']
     assert current['document']['cards'][0]['prompt']['segments'][0]['text'] == '快速推近'
-    if case == 'unavailable':
+    if case in ('unavailable', 'truncated'):
         assert result.status_code == 200, result.text
         assert result.json()['data']['automatic_review']['status'] == 'unavailable'
         assert (await canvas_client.post(proposal_url, json=choice)).json() == result.json()
@@ -1329,6 +1339,9 @@ async def test_assistant_prepare_acceptance_card_without_running(canvas_client, 
         })
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    if decision == 'approve':
+        enabled = await canvas_client.patch(url + '/assistant/approval', json={'approval_mode': 'automatic'})
+        assert enabled.status_code == 200
     response = await observe_canvas_turn(canvas_client, append_canvas_path(url, '/assistant'), json={
         'request_id': 'prepare', 'text': '只准备验收要求，检查持伞动作，不执行',
         'context': {'draft': doc, 'revision': revision, 'scope': 'canvas', 'card_ids': []},
@@ -1342,6 +1355,13 @@ async def test_assistant_prepare_acceptance_card_without_running(canvas_client, 
         review = next(card for card in reads[0]['cards'] if card['id'] == 'check')
         assert [item['source'] for item in review['check_candidates']] == [source]
     assert (await canvas_client.get(url)).json()['data']['revision'] == revision
+    if decision == 'approve':
+        assert response.detail['automatic_approval'] is False
+        blocked = await canvas_client.post(canvas_chat_action_url(url, '/proposals/prepare'), json={
+            'action': 'approve', 'approval_mode': 'automatic', 'expected_revision': revision, 'group_ids': ['1'],
+        })
+        assert blocked.status_code == 409, blocked.text
+        assert (await canvas_client.get(url)).json()['data']['revision'] == revision
     result = await canvas_client.post(canvas_chat_action_url(url, '/proposals/prepare'), json={
         'action': decision, 'expected_revision': revision,
     })

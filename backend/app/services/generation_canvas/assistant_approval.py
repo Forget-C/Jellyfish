@@ -92,7 +92,9 @@ def _matches_edit_request(change, command, document, context):
     if not _FIELD.fullmatch(edit) or not shot_request_matches(edit, document, change.card_id):
         return False
     target = change.target
-    if not isinstance(target, VideoPromptSegmentEdit) or not re.search(r'提示词|推近|拉远|运镜|\bprompt\b', edit, re.I):
+    # 整段提示词须由用户采用。自动审批只允许明确的局部运镜调整。
+    if (not isinstance(target, VideoPromptSegmentEdit) or re.search(r'提示词|\bprompt\b', edit, re.I)
+            or not (_PUSH.search(edit) or _PULL.search(edit) or '运镜' in edit)):
         return False
     if (_PUSH.search(edit) and _PULL.search(change.after)) or (_PULL.search(edit) and _PUSH.search(change.after)):
         return False

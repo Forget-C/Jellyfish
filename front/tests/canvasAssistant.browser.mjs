@@ -40,6 +40,7 @@ execFileSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi
 const clip = await readFile(clipPath)
 const videoRequests = []
 const reviewCalls = []
+const approvalReviews = []
 const reviewInputs = []
 const prompts = []
 const stopOnly = process.env.CANVAS_ASSISTANT_STOP_ONLY
@@ -168,11 +169,13 @@ const provider = createHttpServer(async (request, response) => {
   }
   if (messages.some(message => message.role === 'system' && message.content.includes('独立的画布审批复核员'))) {
     assert.equal(tools, undefined)
+    if (singleCard === 'automatic') approvalReviews.push(JSON.parse(messages.at(-1).content))
     response.writeHead(200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify({
       id: 'approval-review', object: 'chat.completion', created: 1, model,
       choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant',
-        content: '{"decision":"approve","reason":"删除请求明确指向当前卡片"}' } }],
+        content: singleCard === 'automatic' ? '{"decision":"approve","reason":"当前卡推近减速"}'
+          : '{"decision":"approve","reason":"删除请求明确指向当前卡片"}' } }],
     }))
     return
   }
@@ -2755,16 +2758,58 @@ try {
     if (singleCard) {
       const before = (await (await fetch(url)).json()).data
       await open()
-      if (batchOnly || ['native', 'duration', 'attempts', 'cycle', 'unchanged'].includes(singleCard)) {
+      if (batchOnly || ['native', 'automatic', 'duration', 'attempts', 'cycle', 'unchanged'].includes(singleCard)) {
         await panel.getByRole('combobox', { name: '助手模型' }).click()
         await page.locator('.ant-select-item-option').getByText('browser-tool-model · 可读画布与提出修改', { exact: true }).click()
         await panel.getByText('browser-tool-model', { exact: true }).waitFor()
+      }
+      if (singleCard === 'automatic') {
+        approvalReviews.length = 0
+        await panel.getByRole('combobox', { name: '审批模式' }).click()
+        await page.locator('.ant-select-item-option').getByText('自动审批明确请求', { exact: true }).click()
+        await panel.locator('.ant-select-content').filter({ hasText: '自动审批' }).waitFor()
       }
       proposalRequests.length = 0
       const admission = page.waitForResponse(response =>
         response.request().method() === 'POST' && response.url().includes('/' + canvas.id + '/turns'))
       await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(singleCard === 'unchanged' ? unchangedRequest : batchOnly ? batchRequest : singleCard === 'duration' ? durationRequest : '把这张卡的推近放慢')
       await panel.getByRole('button', { name: '发送消息' }).click()
+      if (singleCard === 'automatic') {
+        const response = await admission
+        assert.equal(response.status(), 202)
+        const { turn_id } = (await response.json()).data
+        await panel.getByRole('status', { name: '画布执行结果' }).last().getByText(/已写入 1/).waitFor()
+        assert.equal(approvalReviews.length, 1)
+        const [review] = approvalReviews
+        assert.equal(review.evidence.authority, 'canvas_edit')
+        assert.deepEqual(review.evidence.targets, ['target'])
+        assert.equal(review.user_request, '把这张卡的推近放慢')
+        assert.deepEqual(review.previous_decisions, [])
+        assert.equal(review.version, turn_id)
+        assert.equal(review.group_id, '1')
+        assert.deepEqual(review.evidence.diff.differences, [{
+          path: ['cards', 'target', 'prompt', 'segments', 'text', 'text'],
+          before: { exists: true, value: '快速推近' }, after: { exists: true, value: '缓慢推近' },
+        }])
+        const reader = await page.context().browser().newContext()
+        try {
+          const history = (await (await reader.request.get(canvasChatApi + '/' + canvas.id + '/snapshot')).json()).data.history
+          const saved = history.turns.find(turn => turn.request_id === turn_id)
+          assert.equal(saved.proposal.groups[0].state, 'applied')
+          assert.deepEqual(saved.approval_audit.map(item => [item.mode, item.outcome, item.group_ids]),
+            [['automatic', 'applied', ['1']]])
+          const current = (await (await reader.request.get(url)).json()).data
+          assert.equal(current.document.cards.find(card => card.id === 'target').prompt.segments[0].text, '缓慢推近')
+          assert.deepEqual(current.document.cards.filter(card => card.id !== 'target'),
+            before.document.cards.filter(card => card.id !== 'target'))
+          assert.equal(proposalRequests.length, 4)
+          assert.equal(videoRequests.length, 0)
+          console.log('automatic', canvas.id, turn_id)
+        } finally {
+          await reader.close()
+        }
+        continue
+      }
       if (singleCard === 'unchanged') {
         const response = await admission
         assert.equal(response.status(), 202)
