@@ -83,13 +83,19 @@ try {
     const { task } = record
     const archive = studio + '/generation-tasks/appearance-tasks/' + task + '/archive'
     const owner = ['default', 'admin']
-    await control({ subject: ['default', 'reader'] })
-    assert.equal((await page.request.post(archive)).status(), 404)
+    for (const subject of [['default', 'reader'], ['other', 'admin']]) {
+      await control({ subject })
+      const rejected = await page.request.post(archive)
+      assert.equal(rejected.status(), 404)
+      assert.ok(!(await rejected.text()).includes(record.data.execution_prompt))
+    }
     await control({ subject: owner, denied_actions: ['execute'] })
     assert.equal((await page.request.post(archive)).status(), 403)
     await control({ subject: owner, denied_actions: record.fault.media_upload_loss ? ['update'] : [] })
     const before = await read(current, task)
     assert.deepEqual(before.outputs, [])
+    const testPause = record === records[0]
+    if (testPause) await control({ hold_first_poll: true })
     await history(task)
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url().endsWith('/' + task + '/archive'), { timeout: 8000 }),
@@ -97,6 +103,18 @@ try {
     ])
     assert.equal(response.status(), 201, await response.text())
     const child = (await response.json()).data.task_id
+    if (testPause) {
+      await until(async () => (await control()).media_calls.at(-1)?.held)
+      log({ child, polling: Date.now() })
+      await control({ subject: owner, unavailable_actions: ['execute'], hold_first_poll: false })
+      await until(async () => (await control()).unavailable_checks >= 2)
+      const paused = await read(current, child)
+      log({ child, paused: Date.now(), stage: paused.stage, calls: (await control()).media_calls })
+      assert.equal(paused.stage, 'checking_access')
+      assert.deepEqual(paused.outputs, [])
+      assert.deepEqual((await control()).media_calls.map(c => c.poll), ['remote-0'])
+      await control({ subject: owner })
+    }
     await until(async () => (await read(current, child)).status === 'succeeded')
     assert.equal((await send(archive, {})).task_id, child)
     const replay = await page.request.post(record.url, { data: record.data, headers: record.headers })
@@ -137,7 +155,7 @@ try {
     record.file = output.file_id
     record.child = child
     record.output = (await read(current, child)).outputs[0]
-    log({ task, child, output, origin })
+    log({ task, child, output, origin, observed: Date.now() })
   }
   const actors = studio + '/entities/actor'
   const actor = await send(actors, { project_id, id: crypto.randomUUID(), name: '齐海' })
@@ -150,9 +168,19 @@ try {
     assert.deepEqual(await photos(), [])
   }
   await denied({ ...data, images: [images[0], { ...images[1], file_id: records[2].file }] }, 409)
+  await control({ subject: ['other', 'admin'] })
+  const foreign = await page.request.post(append, { data })
+  assert.equal(foreign.status(), 404, await foreign.text())
+  assert.ok(!(await foreign.text()).includes(records[0].data.execution_prompt))
+  await control({ subject: ['default', 'admin'], unavailable_actions: ['update'] })
+  await denied(data, 503)
   await control({ subject: ['default', 'admin'], denied_actions: ['update'] })
   await denied(data, 403)
   await control({ subject: ['default', 'reader'] })
+  const readable = await page.request.get(studio + '/files/' + records[2].file + '/download')
+  assert.equal(readable.status(), 200)
+  assert.equal(createHash('sha256').update(await readable.body()).digest('hex'), records[2].digest)
+  await denied({ ...data, images: [{ ...images[0], task_id: records[2].child, file_id: records[2].file }] }, 403)
   await denied(data, 403)
   await control({ subject: ['default', 'admin'] })
   const members = await send(append, data)
