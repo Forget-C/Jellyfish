@@ -217,7 +217,7 @@ export function CanvasFiles({ canvas, onChange, projectId, chapterId, savedRevis
         </section>}
         <section ref={listArea} tabIndex={-1} className="generation-files" hidden={!!preview} aria-label={uiText('画布文件列表')}>
           {!!shots.length && <Button size="small" aria-pressed={picking} onClick={() => setPicking(!picking)}>{uiText('镜头选片')}</Button>}
-          {picking && shots.length ? <ShotSelections canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
+          {picking && shots.length ? <ShotSelections onLocate={locate} canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
           <div className="generation-files-filters">
             <Select aria-label={uiText('媒体类型')} value={mediaType ?? ''} options={[
               { value: '', label: uiText('全部类型') },
