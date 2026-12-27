@@ -185,6 +185,48 @@ async def _validate_spaces(db, chapter, plan, direction, order):
                     await project_place(db, chapter.project_id, art["place_id"])
 
 
+def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
+    """只按稳定编号定位，呈现镜号仅用于决定写入位置。已删除的编号不能重新指向别镜。"""
+    shots = list(plan.shots)
+    saved = dict(plan.design_data or {})
+    retired = saved.get("_retired_shots", [])
+    incoming = body.add_shot or body.edit_shot
+    key = str(incoming.id if incoming else body.move_shot or body.delete_shot)
+    index = next((i for i, row in enumerate(shots) if row["id"] == key), None)
+    if body.add_shot:
+        if index is not None or key in retired:
+            raise HTTPException(409, "镜头编号已占用")
+        index = len(shots)
+        shot = {}
+    else:
+        if index is None:
+            raise HTTPException(409, "镜头已不存在")
+        shot = shots.pop(index)
+    if incoming:
+        # 未提交的人工时限沿用原值，只有明确提交 null 才清除。
+        if body.edit_shot and "limit_seconds" not in incoming.model_fields_set:
+            incoming = incoming.model_copy(update={"limit_seconds": shot.get("limit_seconds")})
+        if body.edit_shot and shot.get("original_number") != incoming.original_number:
+            raise HTTPException(422, "不能改写原稿镜号")
+        allowed = {item["id"] for scene in plan.structured_script["scenes"] if scene["id"] in plan.shooting_order
+                   for item in scene["items"]}
+        keys = incoming.item_ids
+        if keys != shot.get("item_ids") and (len(set(keys)) != len(keys) or not allowed.issuperset(keys)):
+            raise HTTPException(422, "请选择拍摄范围内的剧本条目，每条仅选一次")
+        shot = incoming.model_dump(mode="json")
+    if body.delete_shot:
+        saved["_retired_shots"] = [*retired, key]
+        if key in saved.get("_shot_designs", {}):
+            saved["_shot_designs"] = {sid: rows for sid, rows in saved["_shot_designs"].items() if sid != key}
+    else:
+        if body.shot_position:
+            index = body.shot_position - 1
+        if index > len(shots):
+            raise HTTPException(422, "镜号超出呈现范围")
+        shots.insert(index, shot)
+    plan.design_data = dict(saved, _shots=shots)
+
+
 async def _select_video(db, plan, choice):
     """仅新选时核验规划能力。已固定的场次不因接入条件改变而重新选模。"""
     if choice is None:
@@ -212,7 +254,10 @@ async def _select_video(db, plan, choice):
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    actions = (body.apply_design, body.add_shot, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
+    shot_actions = (body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
+    if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
+        raise HTTPException(422, "请为插入或移动指定呈现镜号")
+    actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
     if sum(bool(value) for value in actions) > 1:
         raise HTTPException(422, "请分别保存镜头、导演决定、制作对象、参与安排、用途与制作取舍")
     choice = body.video_selection
@@ -225,7 +270,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     reveal_target = None
     direction = body.direction.model_dump() if body.direction else None
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
-    if (body.apply_design or body.add_shot) and (not plan or not body.revision):
+    if any(shot_actions) and (not plan or not body.revision):
         raise HTTPException(422, "请先保存方案再添加镜头")
     if body.object_review and not plan:
         raise HTTPException(422, "请先创建方案并补查")
@@ -268,29 +313,20 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         same_content = same_choice and body.name == plan.name and same_order and same_direction and same_requirements
         same_arrangements = arrangements is None or arrangements == plan.arrangements
         same_design = designs == (plan.object_designs or []) and shared == (plan.shared_looks or [])
-        if body.add_shot:
-            shot = body.add_shot.model_dump(mode="json")
-            if not same_content:
-                raise HTTPException(409, "请先保存方案变化")
-            if any(row["id"] == shot["id"] for row in plan.shots):
-                if shot in plan.shots:
-                    return plan
-                raise HTTPException(409, "镜头编号已占用")
-        if not any((body.apply_design, body.add_shot, body.object_review, body.add_object)) and same_design and body.revision + 1 == plan.revision and same_content and same_arrangements:
+        if any(shot_actions) and not same_content:
+            raise HTTPException(409, "请先保存方案变化")
+        if body.add_shot and body.revision + 1 == plan.revision:
+            position = body.shot_position or len(plan.shots)
+            if position and position <= len(plan.shots) and plan.shots[position - 1] == body.add_shot.model_dump(mode="json"):
+                return plan
+        if not any((*shot_actions, body.object_review, body.add_object)) and same_design and body.revision + 1 == plan.revision and same_content and same_arrangements:
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
         if body.apply_design:
-            if not same_content:
-                raise HTTPException(409, "请先保存方案变化")
             apply_design(plan, detail(plan), body.apply_design)
-        if body.add_shot:
-            allowed = {item["id"] for scene in plan.structured_script["scenes"] if scene["id"] in plan.shooting_order
-                       for item in scene["items"]}
-            keys = body.add_shot.item_ids
-            if len(set(keys)) != len(keys) or not allowed.issuperset(keys):
-                raise HTTPException(422, "请选择拍摄范围内的剧本条目，每条仅选一次")
-            plan.design_data = dict(plan.design_data or {}, _shots=[*plan.shots, shot])
+        elif any(shot_actions):
+            _change_shot(plan, body)
         if body.object_review:
             if not same_content:
                 raise HTTPException(409, "请单独保存补查取舍")

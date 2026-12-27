@@ -20,6 +20,13 @@ export type PlanSave = {
     video_selection?: (PlanVideoSelection | null);
     apply_design?: (ApplyDesign | null);
     add_shot?: (PlanShot | null);
+    edit_shot?: (PlanShot | null);
+    move_shot?: (string | null);
+    delete_shot?: (string | null);
+    /**
+     * 插入或移动后的呈现镜号，从 1 起。新增省略则追加
+     */
+    shot_position?: (number | null);
     edit_token: string;
     /**
      * 创作者明确排除候选中的剧情变化建议
