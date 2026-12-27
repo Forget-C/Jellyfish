@@ -8902,6 +8902,8 @@
   "输入已变化，旧候选仅供对照。": "The input changed. This proposal is now read-only.",
   "保留此项": "Keep current item",
   "采用此项": "Use proposed item",
+  "候选已过期，请重新核对": "Draft expired. Review again.",
+  "发起时正文": "Prompt when requested",
   "编辑候选": "Edit proposal",
   "预览所选修改": "Preview selected changes",
   "应用所选到本机稿": "Apply selection to local draft",

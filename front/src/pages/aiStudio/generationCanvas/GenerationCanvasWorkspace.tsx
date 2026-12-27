@@ -450,10 +450,10 @@ function OwnedCanvasWorkspace({
             return saved
           }}
           selectedCards={selectedCards.filter(id => document.cards?.some(card => card.id === id))}
-          applyManual={(cardId, text) => {
+          applyManual={async (cardId, text) => {
             // Refuse late writes after an intervening edit, including an open prompt editor.
             let applied = false
-            change(previous => {
+            const saved = await editor.commitManualPrompt(current.revision, previous => {
               if (previous !== document || activePromptDrafts.current.size) return previous
               return { ...previous, cards: previous.cards?.map(card => {
                 if (card.id !== cardId || !('prompt' in card)) return card
@@ -465,7 +465,8 @@ function OwnedCanvasWorkspace({
                   ? { ...next, generated_prompt: { ...card.generated_prompt, edit_confirmed: true } } : next
               }) }
             })
-            return applied
+            if (saved && applied) runtime.invalidate(previewOpen)
+            return saved && applied
           }}
           readDraft={() => {
             const active = new Map([...activePromptDrafts.current.values()].map(read => {

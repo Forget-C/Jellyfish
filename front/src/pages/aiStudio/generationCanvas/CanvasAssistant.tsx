@@ -83,7 +83,7 @@ function assistantSendError(detail: unknown): AssistantSendError {
 
 export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   canvasId: string
-  applyManual: (cardId: string, text: string) => boolean
+  applyManual: (cardId: string, text: string) => Promise<boolean>
   writePrompt?: Ref<WritePrompt>
   askRepair?: Ref<AskCheckRepair>
   basisAnalysis?: Ref<(cardId: string, sourceId: string) => void>
@@ -1192,7 +1192,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
               try {
                 if (!await rejectProposal(turn.request_id, [groupId])) throw new Error()
                 if (!isCurrentConversation()) return
-                if (!applyManual(cardId, text)) setConfirmationHint(uiText('已拒绝原建议，画布状态变化，未写入编辑稿。'))
+                if (!await applyManual(cardId, text) && isCurrentConversation()) setConfirmationHint(uiText('已拒绝原建议，画布状态变化，未写入编辑稿。'))
                 await refreshDecision()
               } catch {
                 setConfirmationHint(uiText('请重新读取审批结果并核对画布。'))

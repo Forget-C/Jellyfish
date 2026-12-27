@@ -48,6 +48,7 @@ const settingsSave = (requestId?: string) => requestId?.startsWith('settings:') 
 const rejectedSave = (reason: unknown, settings = false): reason is ApiError => reason instanceof ApiError &&
   ([400, 409, 422].includes(reason.status) || (settings && reason.status === 404))
 const renameSave = (requestId?: string) => requestId?.startsWith('rename:') === true
+const manualPromptSave = (requestId?: string) => requestId?.startsWith('manual-prompt:') === true
 const visualContinuitySave = (requestId?: string) => requestId?.startsWith('visual-continuity:') === true
 const initialStoryboardSave = (requestId: string) => requestId.startsWith('storyboard:')
 /** 仅已核实的分镜应用回执可为布局提供应用前文档。 */
@@ -344,13 +345,16 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
         if (s !== state.current) return false
         const failedDocument = s.pending?.document
         const settings = settingsSave(s.pending?.request_id)
-        if (rejectedSave(reason, settings)) {
+        // A denied manual adoption must not be retried when edit access returns.
+        const deniedManual = manualPromptSave(s.pending?.request_id) && reason instanceof ApiError &&
+          [401, 403, 404].includes(reason.status)
+        if (rejectedSave(reason, settings) || deniedManual) {
           const staged = !!s.initialBefore
           s.pending = undefined
           if (staged) {
             s.initialBefore = undefined; setInitialApplying(false)
           }
-          if (reason.status === 409 && (!staged || settings)) {
+          if (reason instanceof ApiError && reason.status === 409 && (!staged || settings)) {
             s.conflict = true
             setConflict(true)
             try {
@@ -400,7 +404,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       let assistantAppliedGroups: string[] | undefined
       let recovered = saved.document
       const command = saved.pending
-      let staged = !!command && (!!command.draftAssistantApproval || renameSave(command.request_id) || settingsSave(command.request_id) || initialStoryboardSave(command.request_id) || visualContinuitySave(command.request_id) || !!command.scene || !!command.assistantProposalId)
+      let staged = !!command && (!!command.draftAssistantApproval || renameSave(command.request_id) || settingsSave(command.request_id) || initialStoryboardSave(command.request_id) || visualContinuitySave(command.request_id) || manualPromptSave(command.request_id) || !!command.scene || !!command.assistantProposalId)
       let recoveredSettings: CanvasSettingsChanges | undefined
       if (command) {
         try {
@@ -673,6 +677,8 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     setInitialApplying(true); persist()
     return save()
   }
+  const commitManualPrompt = (revision: number, transform: (before: CanvasDocument) => CanvasDocument) =>
+    commitTransformedDocument(revision, `manual-prompt:${crypto.randomUUID()}`, transform)
   const commitVisualContinuity = (revision: number, requestId: string, transform: (before: CanvasDocument) => CanvasDocument) =>
     commitTransformedDocument(revision, `visual-continuity:${requestId}`, transform)
   const commitAssistantLayoutGroup = (revision: number, group: NonNullable<CanvasDocument['groups']>[number]) =>
@@ -752,7 +758,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
   }
   const past = history.current.past
   const lastChange = history.current.scope === key ? past[past.length - 1] : undefined
-  return { refreshForLink, assistantUndone: undoLabels?.key === key ? undoLabels.ids : [], handoffStoryboardApplication, canUndoArrangement: !!lastChange && 'document' in lastChange && !!lastChange.arrangement, saveDiagnostic, configureCatalog, takeover, current, document, edit, recordAction, save, saveForAssistant, saving, initialApplying, storyboardApplication, applyInitialCandidate, applyReviewedCandidate, prepareReview, prepareCommittedEdit, commitVisualContinuity, commitAssistantLayoutGroup, commitAssistantProposal, retireAssistantRecovery, dirty, error: error === '此画布已不可用' ? uiText(error) : error, storageError: storageError === '本地恢复记录无法读取；未覆盖服务器内容' ? uiText(storageError) : storageError, recovery, alternate, switchRecovery, viewingOld: state.current.draftKey === key + ':previous',
+  return { refreshForLink, assistantUndone: undoLabels?.key === key ? undoLabels.ids : [], handoffStoryboardApplication, canUndoArrangement: !!lastChange && 'document' in lastChange && !!lastChange.arrangement, saveDiagnostic, configureCatalog, takeover, current, document, edit, recordAction, save, saveForAssistant, saving, initialApplying, storyboardApplication, applyInitialCandidate, applyReviewedCandidate, prepareReview, prepareCommittedEdit, commitManualPrompt, commitVisualContinuity, commitAssistantLayoutGroup, commitAssistantProposal, retireAssistantRecovery, dirty, error: error === '此画布已不可用' ? uiText(error) : error, storageError: storageError === '本地恢复记录无法读取；未覆盖服务器内容' ? uiText(storageError) : storageError, recovery, alternate, switchRecovery, viewingOld: state.current.draftKey === key + ':previous',
     checkedReceipt, unconfirmed, conflict, conflictServer, restore, reload, ownership, requestLeave, needsLeaveProtection, renameSceneCanvas, pendingRename, commitSettings, pendingSettings, settingsDraft, clearSettingsDraft: () => setSettingsDraft(undefined),
     undo: () => travel('past'), redo: () => travel('future'), canUndo: history.current.scope === key && !!history.current.past.length, canRedo: history.current.scope === key && !!history.current.future.length }
 }
