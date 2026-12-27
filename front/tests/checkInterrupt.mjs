@@ -1,3 +1,4 @@
+import { approveRelease } from './characterApproval.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createServer } from 'node:http'
@@ -40,10 +41,10 @@ export async function checkInterrupt({ samples, api, send, project_id, role, bas
     const rehearsal = await run('rehearse', { ...input, plan }, { JELLYFISH_REHEARSAL_APPROVAL: plan.digest })
     const request = { ...input, plan, rehearsal, operator: 'admin' }
     const backup = process.env.JELLYFISH_BROWSER_OUTPUT + '/interrupt.json'
-    const approval = { JELLYFISH_RELEASE_APPROVAL: 'release:admin:' + plan.digest, JELLYFISH_RELEASE_BACKUP: backup }
+    const approval = approveRelease(plan, backup)
     for (const point of [1, 2]) {
       interrupt = point
-      await assert.rejects(run('release', request, { ...approval, JELLYFISH_RELEASE_BACKUP: backup + point }),
+      await assert.rejects(run('release', request, approveRelease(plan, backup + point)),
         e => e.signal === 'SIGKILL')
       assert.deepEqual(baseline(), input)
       assert.deepEqual(await read(), before)
@@ -55,8 +56,8 @@ export async function checkInterrupt({ samples, api, send, project_id, role, bas
     assert.deepEqual(after[1].projects, before[1].projects)
     assert.deepEqual(after[2], before[2])
     await assert.rejects(run('release', request, { ...approval, JELLYFISH_RELEASE_BACKUP: backup + 'retry' }), { code: 2 })
-    const restore = () => run('restore', request, {
-      JELLYFISH_RESTORE_APPROVAL: 'restore:admin:' + plan.digest, JELLYFISH_RELEASE_BACKUP: backup,
+    const restore = (path = backup) => run('restore', request, {
+      JELLYFISH_RESTORE_APPROVAL: 'restore:admin:' + plan.digest + ':' + path, JELLYFISH_RELEASE_BACKUP: path,
     })
     await send(controls, { subject: ['default', 'admin'], denied_actions: ['delete'] })
     await assert.rejects(restore(), { code: 2 })
@@ -66,6 +67,14 @@ export async function checkInterrupt({ samples, api, send, project_id, role, bas
     await assert.rejects(restore(), { code: 2 })
     assert.deepEqual(await read(), before)
     assert.deepEqual(baseline(), input)
+    const next = backup + '.new'
+    await assert.rejects(run('release', request, approval), { code: 2 })
+    await assert.rejects(run('release', request, { ...approval, JELLYFISH_RELEASE_BACKUP: next }), { code: 2 })
+    assert.deepEqual(await read(), before)
+    assert.equal((await run('release', request, approveRelease(plan, next))).removed_member, member.id)
+    assert.deepEqual(await read(), after)
+    assert.equal((await restore(next)).restored_member, member.id)
+    assert.deepEqual(await read(), before)
     await release()
     const [look] = await send(role + '/looks')
     await editLook(send, role + '/looks/' + look.id, { description: '保留后续编辑' })

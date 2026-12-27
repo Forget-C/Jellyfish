@@ -1,3 +1,4 @@
+import { approveRelease } from './characterApproval.mjs'
 // 在旧库预留独立核权文件和可退出的空位。真实任务的目标始终单独核实。
 import assert from 'node:assert/strict'
 import { promisify } from 'node:util'
@@ -49,10 +50,8 @@ function approved(current, slot) {
   const input = baseline(current)
   const plan = run(current, 'plan', slot.id, input)
   const rehearsal = run(current, 'rehearse', slot.id, { ...input, plan }, { JELLYFISH_REHEARSAL_APPROVAL: plan.digest })
-  return { plan, release: () => run(current, 'release', slot.id, { ...input, plan, rehearsal, operator: 'admin' }, {
-    JELLYFISH_RELEASE_APPROVAL: 'release:admin:' + plan.digest,
-    JELLYFISH_RELEASE_BACKUP: process.env.JELLYFISH_BROWSER_OUTPUT + '/race-' + slot.id + '.json',
-  }) }
+  const approval = approveRelease(plan, process.env.JELLYFISH_BROWSER_OUTPUT + '/race-' + slot.id + '.json')
+  return { plan, release: () => run(current, 'release', slot.id, { ...input, plan, rehearsal, operator: 'admin' }, approval) }
 }
 export async function before(current, record) {
   const { plan, release } = approved(current, empty)

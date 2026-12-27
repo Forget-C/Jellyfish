@@ -1,3 +1,4 @@
+import { approveRelease } from './characterApproval.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
@@ -23,10 +24,9 @@ export async function checkRelease({ next, report, project_id, role, side, hashe
     await assignActor(next.send, role, actor)
     await editLook(next.send, suite, { description: '新工装' })
     trace('stale release')
-    assert.throws(() => run('release', { ...input, plan: old, rehearsal: receipt, operator: 'admin' }, {
-      JELLYFISH_RELEASE_APPROVAL: 'release:admin:' + old.digest,
-      JELLYFISH_RELEASE_BACKUP: process.env.JELLYFISH_BROWSER_OUTPUT + '/stale.json',
-    }), error => error.status === 2 && !error.stdout)
+    const staleApproval = approveRelease(old, process.env.JELLYFISH_BROWSER_OUTPUT + '/stale.json')
+    assert.throws(() => run('release', { ...input, plan: old, rehearsal: receipt, operator: 'admin' }, staleApproval),
+      error => error.status === 2 && !error.stdout)
     trace('refused')
     assert.deepEqual(await next.send(role + '/images'), before.images)
     const looks = await next.send(role + '/looks')
@@ -40,7 +40,7 @@ export async function checkRelease({ next, report, project_id, role, side, hashe
   const rehearsal = run('rehearse', { ...baseline, plan }, { JELLYFISH_REHEARSAL_APPROVAL: plan.digest })
   const request = { ...baseline, plan, rehearsal, operator: 'admin' }
   const backup = process.env.JELLYFISH_BROWSER_OUTPUT + '/member.json'
-  const approved = { JELLYFISH_RELEASE_APPROVAL: 'release:admin:' + plan.digest, JELLYFISH_RELEASE_BACKUP: backup }
+  const approved = approveRelease(plan, backup)
   const refused = e => e.status === 2 && !e.stdout && !/mysql\+|private-sentinel/.test(e.stderr)
   const reject = (data = request, env = approved) => assert.throws(() => run('release', data, env), refused)
   const open = async ({ page, origin }) => {
@@ -63,7 +63,7 @@ export async function checkRelease({ next, report, project_id, role, side, hashe
   await open(next)
   reject(request, { JELLYFISH_REHEARSAL_APPROVAL: plan.digest })
   reject({ ...request, rehearsal: null })
-  reject(request, { ...approved, JELLYFISH_RELEASE_BACKUP: backup + '/missing' })
+  reject(request, approveRelease(plan, backup + '/missing'))
   const controls = next.api + '/test/runtime-controls'
   await next.send(controls, { subject: ['default', 'reader'] })
   reject()

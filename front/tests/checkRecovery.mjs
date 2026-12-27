@@ -10,6 +10,8 @@ export function checkRecovery({ report, project_id, api, side, front, hashes }) 
     env: { ...process.env, JELLYFISH_CHARACTER_RETIREMENT_URL: process.env.CANVAS_BROWSER_DATABASE_URL,
       JELLYFISH_REHEARSAL_APPROVAL: approval } }))
   const plan = run('plan', baseline)
+  assert.match(plan.loss, /正式提交.*移除.*默认关系/)
+  assert.match(plan.recovery.method, /演练.*回滚.*独立批准.*恢复/)
   assert.equal(plan.scope.revision, 'c08023000001')
   assert.equal(plan.scope.project_id, project_id)
   assert.equal(plan.scope.api_port, Number(new URL(api).port))

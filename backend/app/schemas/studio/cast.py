@@ -8,6 +8,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.models.studio_assets import needs_detail_confirmation
 from app.schemas.studio.cast_images import ActorViewAngle
 from app.schemas.studio.asset_fields import ActorFields
 from app.schemas.studio.profile_images import ReviewedProfileImage
@@ -122,7 +123,7 @@ class ActorRead(SourceInfo, ActorFields, ActorBase):
     @model_validator(mode="after")
     def _effective_description(self) -> Self:
         """保留原始字段供首次核对，派生描述仅供已生效的演员资料复用。"""
-        if self.origin != "created" and not self.details_editable:
+        if needs_detail_confirmation(self.origin, self.details_editable):
             self.description = ""
         return self
 

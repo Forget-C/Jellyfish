@@ -151,13 +151,13 @@ async def recovery_plan(connection, args, report, request):
         "scope": target,
         "remove": {key: member[key] for key in ("character_id", "member_id", "view_angle", "is_view_default")},
         "keep": {key: member[key] for key in ("file_id", "fixed_references")},
-        "loss": "仅在事务内移除这一旧成员及其角度默认关系，原件与固定参考不变",
-        "recovery": {"row_sha256": digest(row), "method": "原位按完整行恢复并比对，随后回滚整个事务"},
+        "loss": "正式提交会移除这一旧成员及其角度默认关系，原件与固定参考不变",
+        "recovery": {"row_sha256": digest(row), "method": "演练按完整行原位恢复并比对后回滚。正式解除另需批准，提交后须独立批准并核对私有备份和当前使用才能恢复"},
         "inventory_sha256": digest(report),
         "retained_sha256": await retained_digest(connection, member, args.project_id),
     }
     if member["empty"]:
-        plan["loss"] = "仅移除这个无图空槽，不改动文件和其他成员"
+        plan["loss"] = "正式提交会移除这个无图空槽，不改动文件和其他成员"
         plan["keep"].update(_permission_file(report, request))
     else:
         plan["keep"]["original"] = member["original"]

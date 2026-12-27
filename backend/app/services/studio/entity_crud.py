@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
+from app.models.studio_assets import needs_detail_confirmation
 from app.services.studio.person_receipts import claim_person_request
 
 from app.services.studio.asset_access import require_asset_scope, verify_actor_member
@@ -253,7 +254,7 @@ async def create_entity(
         source = await db.get(Actor, derived_from, with_for_update=True, populate_existing=True)
         if source is None or source.id != derived_from or source.project_id != link_project_id:
             raise HTTPException(404, "当前范围内找不到来源演员")
-        if derived_fields and derived_fields.model_fields_set and source.origin != "created" and not source.details_editable:
+        if derived_fields and derived_fields.model_fields_set and needs_detail_confirmation(source.origin, source.details_editable):
             raise HTTPException(422, "演员外貌说明尚未确认")
         if derived_fields is not None and any(
             getattr(source, key) != value for key, value in derived_fields.model_dump(exclude_unset=True).items()
@@ -421,7 +422,7 @@ async def update_entity(
             if any(getattr(obj, key) and key not in update_data for key in fields):
                 raise HTTPException(409, "请核对所有已有的演员资料后再确认")
         obj.details_editable = True
-    if obj.origin != "created" and not getattr(obj, "details_editable", False) and set(update_data) - {"name"}:
+    if needs_detail_confirmation(obj.origin, getattr(obj, "details_editable", False)) and set(update_data) - {"name"}:
         raise HTTPException(403, "图片来源对象仅允许修改名称")
     if "name" in update_data and (obj.origin != "created" or entity_type_norm in {"actor", "character"}):
         update_data["name"] = _resource_name(update_data["name"])

@@ -26,6 +26,7 @@ export function PortraitDelivery({ result, output, refresh }: {
     !['succeeded', 'failed', 'cancelled'].includes(result.status)) return null
   const angle: keyof typeof portraitViewNames = basis?.view?.angle ?? 'UNKNOWN'
   const adopt = mode === 'adopt'
+  const recoverSlot = !adopt && legacy?.asset_type === 'actor'
   const invalid = !target || target.id === actorId || target.photos.some(row => row.file_id === output.file_id)
   const show = (action: 'recover' | 'adopt') => {
     setError('')
@@ -67,7 +68,8 @@ export function PortraitDelivery({ result, output, refresh }: {
       maskClosable={false} keyboard={!busy} cancelButtonProps={{ disabled: busy }}
       confirmLoading={busy} okText={adopt ? t('确认补入档案') : t('确认补交')} onOk={submit}>
       <p>{adopt ? t('选择另一位演员。原交付记录不变，不会重新生成。') : t('仅补交已归档的原图，不会重新生成。')}</p>
-      <p className="break-all">{t('输出')} #{output.ordinal + 1} · {output.file_id} · {t(portraitViewNames[angle])}</p>
+      <p className="break-all">{t('输出')} #{output.ordinal + 1} · {output.file_id}{!recoverSlot && <> · {t(portraitViewNames[angle])}</>}</p>
+      {recoverSlot && <p className="break-all">{t('原槽位')} #{legacy.slot_id} · {t('仅填入仍为空且版本未变的原槽位，保留原槽位视角。不会新增照片或覆盖已有图片，可能成为主图或视角默认图。')}</p>}
       <p className="break-all">{t('原目标')} · {legacy ? legacy.entity_id : <>{basis?.actor?.name} · {actorId}</>}</p>
       {adopt && <>
         <CandidateActorPicker projectId={projectId ?? undefined} disabled={busy} value={target}

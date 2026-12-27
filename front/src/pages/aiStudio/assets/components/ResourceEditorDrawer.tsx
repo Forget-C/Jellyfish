@@ -68,6 +68,10 @@ type Props = {
   onKindChange?: (kind: 'character' | 'scene' | 'prop', name: string, description: string) => void
 }
 
+function needsDetailConfirmation(value?: Resource) {
+  return !!value?.origin && value.origin !== 'created' && !value.details_editable
+}
+
 /** 核权中断时卸载人物编辑器及其弹层，恢复后重读正式资料，由本人决定是否恢复本机稿。 */
 export function ResourceEditorDrawer(props: Props) {
   const unavailable = useContext(PageAccessUnavailable)
@@ -113,8 +117,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     }).catch(() => { /* 原项目无法读取时仍可维护库演员。 */ })
     return () => { active = false }
   }, [open, resource?.id, resource?.source_character_id])
-  const detailsLocked = (resource?.origin === 'upload' || (kind === 'actor' && !!resource?.origin && resource.origin !== 'created')) && !resource?.details_editable && !openingDetails
-  const imageBased = !resource?.details_editable && !openingDetails && (!!resource?.origin && resource.origin !== 'created')
+  const imageBased = needsDetailConfirmation(resource) && !openingDetails
+  const detailsLocked = imageBased && (resource?.origin === 'upload' || kind === 'actor')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [facts, setFacts] = useState<AssetFacts>({})
@@ -390,7 +394,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       setReferences(saved.references)
       setReferenceNames({})
       setRefreshVersion(version => version + 1)
-      setBaseline(JSON.stringify(!latest.details_editable && latest.origin && latest.origin !== 'created'
+      setBaseline(JSON.stringify(needsDetailConfirmation(latest)
         ? { name: latest.name } : saved))
     }
     const disputed = Object.entries(draft.changes).filter(([key, value]) => {
@@ -542,7 +546,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         initial.references = value.references ?? []
         initial.tags = value.tags ?? []
         initial.name = value.name; initial.description = String(kind === 'character' ? value.description ?? '' : value.supplementary_info ?? '')
-        if (value.details_editable || !value.origin || value.origin === 'created') { initial.visualStyle = value.visual_style; initial.style = value.style }
+        if (!needsDetailConfirmation(value)) { initial.visualStyle = value.visual_style; initial.style = value.style }
         initial.facts = kind === 'character' ? {} : pickAssetFacts(kind, value)
       }
       if (!active) return
@@ -564,7 +568,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       setPublishName(initial.name)
       setName(initial.name); setDescription(initial.description); setFacts(initial.facts)
       setVisualStyle(initial.visualStyle); setStyle(initial.style)
-      setBaseline(JSON.stringify(assetId && !savedResource.current?.details_editable && (savedResource.current?.origin && savedResource.current.origin !== 'created') ? { name: initial.name.trim() } : { name: initial.name.trim(), ...(kind === 'character' ? { description: initial.description }
+      setBaseline(JSON.stringify(assetId && needsDetailConfirmation(savedResource.current) ? { name: initial.name.trim() } : { name: initial.name.trim(), ...(kind === 'character' ? { description: initial.description }
         : { ...initial.facts, supplementary_info: initial.description }), ...(kind === 'actor' ? { tags: initial.tags } : {}), visual_style: initial.visualStyle, style: initial.style, references: initial.references }))
     }
     void load().catch(reason => {

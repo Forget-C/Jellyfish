@@ -1,3 +1,4 @@
+import { approveRelease } from './characterApproval.mjs'
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
@@ -68,8 +69,7 @@ export async function checkReleaseRace({ send, studio, page, api, project_id, ro
       input.plan = run('plan')
       env.JELLYFISH_REHEARSAL_APPROVAL = input.plan.digest
       input.rehearsal = run('rehearse')
-      env.JELLYFISH_RELEASE_APPROVAL = 'release:admin:' + input.plan.digest
-      env.JELLYFISH_RELEASE_BACKUP = process.env.JELLYFISH_BROWSER_OUTPUT + '/' + kind + first + '.json'
+      Object.assign(env, approveRelease(input.plan, process.env.JELLYFISH_BROWSER_OUTPUT + '/' + kind + first + '.json'))
       let child
       const approve = () => {
         if (!child.stdin.writableEnded) child.stdin.end(JSON.stringify({ ...input, operator: 'admin' }))

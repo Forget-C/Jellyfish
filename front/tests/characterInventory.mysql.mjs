@@ -215,7 +215,7 @@ try {
     const { verifyOriginals } = await import('./verifyOriginals.mjs')
     await verifyOriginals({ report, project_id, page, send, api, file, side, front, original, digest, hashes })
   }
-  await page.goto(origin + '/projects/' + project_id + '?tab=roles')
+  await page.goto(origin + '/projects/' + project_id + '?tab=roles', { timeout: 60000 })
   await page.getByRole('button', { name: '林渡', exact: true }).click()
   await page.locator('input[value="林渡"]').waitFor()
   assert.deepEqual(await snapshot(), before)

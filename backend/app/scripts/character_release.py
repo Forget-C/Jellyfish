@@ -61,40 +61,53 @@ def _check_locations(plan, detail, restoring):
         raise ValueError
 
 
-def _backup(plan, row):
-    """独占创建私有备份，落盘并读回核对。出现中断时文件存在不表示事务已提交。"""
+def _approved_backup(plan, operator, action):
+    """批准绑定动作、执行人、计划和独占备份绝对路径。恢复只能使用本次批准的原备份。"""
     path = Path(os.environ["JELLYFISH_RELEASE_BACKUP"])
-    if not path.is_absolute():
+    approval = os.environ.get(f"JELLYFISH_{action.upper()}_APPROVAL")
+    if (not operator or not path.is_absolute() or path.resolve() != path
+            or approval != f"{action}:{operator}:{plan['digest']}:{path}"):
         raise ValueError
+    return path
+
+
+def _read_backup(stream, plan):
+    """解除试插与正式恢复都须先匹配计划和完整行摘要，再还原时间字段。"""
+    saved = json.load(stream)
+    if saved["plan"] != plan or digest(saved["row"]) != plan["recovery"]["row_sha256"]:
+        raise ValueError
+    row = saved["row"]
+    for key in ("created_at", "updated_at"):
+        row[key] = datetime.fromisoformat(row[key])
+    return row
+
+
+def _backup(path, plan, row):
+    """独占创建私有备份，落盘并读回核对。出现中断时文件存在不表示事务已提交。"""
     with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600), "w+") as stream:
         json.dump({"plan": plan, "row": row}, stream, default=str)
         stream.flush()
         os.fsync(stream.fileno())
         stream.seek(0)
-        saved = json.load(stream)
-        if saved["plan"] != plan or digest(saved["row"]) != plan["recovery"]["row_sha256"]:
-            raise ValueError
+        restored = _read_backup(stream, plan)
     directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(directory)
     finally:
         os.close(directory)
-    restored = saved["row"]
-    for key in ("created_at", "updated_at"):
-        restored[key] = datetime.fromisoformat(restored[key])
     return restored
 
 
 async def release(connection, plan, row, request):
     """重新批准同一演练对象，保留完整行后仅解除这一处。其他消费场景另行核实。"""
     operator = request["operator"]
-    if (not operator or request["plan"] != plan
-            or request["rehearsal"] != {"restored_member": row["id"], "rolled_back": True, "digest": plan["digest"]}
-            or os.environ["JELLYFISH_RELEASE_APPROVAL"] != f"release:{operator}:{plan['digest']}"):
+    path = _approved_backup(plan, operator, "release")
+    if (request["plan"] != plan
+            or request["rehearsal"] != {"restored_member": row["id"], "rolled_back": True, "digest": plan["digest"]}):
         raise ValueError
     await _check_project(connection, plan)
     _check_access(plan, operator)
-    saved = _backup(plan, row)
+    saved = _backup(path, plan, row)
     table = CharacterImage.__table__
     removed = await connection.execute(table.delete().where(table.c.id == row["id"]))
     if removed.rowcount != 1:
@@ -122,24 +135,18 @@ async def prepare_restore(connection, args, request):
     """仅试插已核准的备份行。重建完整清单并通过在线核权之前禁止提交。"""
     plan = request["plan"]
     operator = request["operator"]
-    approval = os.environ.get("JELLYFISH_RESTORE_APPROVAL")
-    if (not operator or approval != f"restore:{operator}:{plan['digest']}"
-            or digest({key: value for key, value in plan.items() if key != "digest"}) != plan["digest"]):
+    path = _approved_backup(plan, operator, "restore")
+    if digest({key: value for key, value in plan.items() if key != "digest"}) != plan["digest"]:
         raise ValueError
     if (plan["scope"] != await scope(connection, args)
             or plan["remove"]["member_id"] != args.member_id
             or request["rehearsal"] != {"restored_member": args.member_id, "rolled_back": True,
                                         "digest": plan["digest"]}):
         raise ValueError
-    path = Path(os.environ["JELLYFISH_RELEASE_BACKUP"])
-    if not path.is_absolute() or not path.is_file() or path.stat().st_mode & 0o077:
+    if not path.is_file() or path.stat().st_mode & 0o077:
         raise ValueError
-    saved = json.loads(path.read_text(encoding="utf-8"))
-    if saved["plan"] != plan or digest(saved["row"]) != plan["recovery"]["row_sha256"]:
-        raise ValueError
-    row = saved["row"]
-    for key in ("created_at", "updated_at"):
-        row[key] = datetime.fromisoformat(row[key])
+    with path.open(encoding="utf-8") as stream:
+        row = _read_backup(stream, plan)
     await connection.execute(CharacterImage.__table__.insert().values(**row))
 
 

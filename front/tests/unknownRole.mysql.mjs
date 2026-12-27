@@ -96,7 +96,9 @@ try {
   const uploaded = await page.request.post(studio + '/files/upload', { multipart: {
     project_id, file: { name: 'unused.png', mimeType: 'image/png', buffer: unusedBytes },
   } })
-  unused = await send(role + '/images', { file_id: (await uploaded.json()).data.id, view_angle: 'LEFT' })
+  unused = await send(role + '/images', {
+    ...(process.env.CHECK_EMPTY ? { prompt_overrides: { background_instruction: '有图手写说明' } } : {}),
+    file_id: (await uploaded.json()).data.id, view_angle: 'LEFT' })
   empty = await send(role + '/images', {})
   if (process.env.CHECK_EMPTY) {
     await send(studio + '/entities/character', { id: extra, project_id, name: '未选角测试角色' })
@@ -286,13 +288,16 @@ for (const restart of [false, true]) {
     assert.deepEqual(await response.body(), referenceBytes)
     if (clean) {
       assert.equal((await read(uncast)).default_actor_id, null)
+      assert.equal(member(unused.id).decision, 'review')
+      assert.deepEqual(member(unused.id).review_fields, ['prompt_overrides'])
+      assert.ok(!JSON.stringify(report).includes('有图手写说明'))
       assert.equal(member(annotated.id).decision, 'review')
       assert.match(member(annotated.id).reason, /人工/)
       assert.ok(!JSON.stringify(report).includes('保留这条手写说明'))
       if (!restart) {
         assert.equal(member(clean.id).decision, 'candidate')
         const { releaseEmpty } = await import('./releaseEmpty.mjs')
-        afterRelease = await releaseEmpty({ current, report, clean, annotated, project_id, reference,
+        afterRelease = await releaseEmpty({ current, report, clean, annotated, unused, unusedBytes, project_id, reference,
           referenceBytes, inventory })
       }
       assert.deepEqual(inventory(), afterRelease)

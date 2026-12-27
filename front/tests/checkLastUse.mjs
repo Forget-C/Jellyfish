@@ -1,3 +1,4 @@
+import { approveRelease } from './characterApproval.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 
@@ -23,10 +24,8 @@ export async function checkLastUse({ samples, hashes, role, project_id, send, ap
     const input = baseline()
     const plan = run(member, 'plan', input)
     const rehearsal = run(member, 'rehearse', { ...input, plan }, { JELLYFISH_REHEARSAL_APPROVAL: plan.digest })
-    const result = run(member, 'release', { ...input, plan, rehearsal, operator: 'admin' }, {
-      JELLYFISH_RELEASE_APPROVAL: 'release:admin:' + plan.digest,
-      JELLYFISH_RELEASE_BACKUP: process.env.JELLYFISH_BROWSER_OUTPUT + '/member-' + member.id + '.json',
-    })
+    const approval = approveRelease(plan, process.env.JELLYFISH_BROWSER_OUTPUT + '/member-' + member.id + '.json')
+    const result = run(member, 'release', { ...input, plan, rehearsal, operator: 'admin' }, approval)
     assert.equal(result.removed_member, member.id)
     const after = await send(file)
     assert.equal(after.usage_status, status)

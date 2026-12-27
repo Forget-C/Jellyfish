@@ -57,7 +57,7 @@ try {
       const calls = (await control()).media_calls
       log({ task, fault, calls: calls.slice(-3) })
       assert.ok(calls.at(-1).download)
-      records.push({ task, kind, images, fault, url, headers, data, initial: await send(images), digest: calls.at(-1).digest })
+      records.push({ slot, task, kind, images, fault, url, headers, data, initial: await send(images), digest: calls.at(-1).digest })
     }
   }
   if (race) await race.seed(oldRuntime, project_id)
@@ -139,6 +139,12 @@ try {
       await control({ subject: owner })
       await history(child)
       await button('恢复原交付').click()
+      const confirmation = page.getByRole('dialog').filter({ has: button('确认补交') })
+      const text = await confirmation.innerText()
+      assert.ok(text.includes('原槽位 #' + record.slot.id), text)
+      assert.match(text, /保留原槽位视角/)
+      assert.match(text, /不会新增照片或覆盖已有图片/)
+      assert.doesNotMatch(text, /未知|未指定|角度未定/)
       const pending = race && race.delivery(current, records[0])
       if (race) log({ deliveryStart: Date.now() })
       const [confirmed] = await Promise.all([
@@ -158,6 +164,10 @@ try {
       assert.deepEqual(photos.items.map(i => i.file_id), record.initial.items.map(i => i.file_id))
     } else {
       assert.equal((await read(current, child)).outputs[0].delivery_status, 'published')
+      const filled = photos.items.find(item => item.id === record.slot.id)
+      assert.equal(filled.file_id, output.file_id)
+      assert.equal(filled.view_angle, record.slot.view_angle)
+      assert.equal(photos.items.length, record.initial.items.length)
       assert.deepEqual(photos.items.filter(i => i.file_id).map(i => i.file_id), [output.file_id])
     }
     record.file = output.file_id
