@@ -17,7 +17,7 @@ from app.models.studio import Chapter
 from app.task_worker import TaskWorker
 from tests.directing.test_api import client_for
 from tests.directing.test_store import database
-from tests.test_generation_canvas_images import image_storage  # noqa: F401
+from tests.test_generation_canvas_images import image_storage, result_png  # noqa: F401
 
 
 @pytest.mark.asyncio
@@ -47,11 +47,12 @@ async def test_storyboard_optional_empty_reference_and_explicit_media_admission(
     monkeypatch.setattr('app.task_worker.build_langchain_chat', ControlledText)
     bootstrap_all_registries()
     calls = []
+    original_image = result_png(b'actual-image-fixture')
 
     def external(request):
         calls.append(request)
         if request.url.host == 'image.test':
-            return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(b'actual-image-fixture').decode()}]})
+            return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(original_image).decode()}]})
         if request.method == 'POST':
             return httpx.Response(200, json={'task_id': 'fixture-video'})
         if request.url.host == 'video.test':
@@ -147,7 +148,11 @@ async def test_storyboard_optional_empty_reference_and_explicit_media_admission(
                     await asyncio.sleep(.12)
                 assert node['status'] == 'succeeded', node
                 assert node['card_id'] == first and second not in runtime['current_outputs']
-                assert runtime['current_outputs'][first][0]['file_id']
+                file_id = runtime['current_outputs'][first][0]['file_id']
+                assert file_id
+                if modality == 'image':
+                    download = await client.get(f'/api/v1/studio/files/{file_id}/download')
+                    assert download.status_code == 200 and download.content == original_image
                 posts = [call for call in calls if call.method == 'POST']
                 assert len(posts) == 1
                 body = json.loads(posts[0].content)
