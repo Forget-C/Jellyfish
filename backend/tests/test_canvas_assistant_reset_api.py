@@ -127,6 +127,9 @@ async def test_reset_replaces_the_conversation_in_both_canvas_kinds(canvas_clien
     if lost:
         assert compact.status_code == 409 and 'CHAT_COMPACTION_BUSY' in compact.text, compact.text
         assert summary_calls == 2
+        again = await canvas_client.post(session_url + '/reset', headers=headers)
+        assert again.status_code == 409, again.text
+        assert again.json()['detail']['code'] == 'CANVAS_ASSISTANT_RECEIPT_PENDING'
     else:
         assert compact.is_success and compact.json()['data'] is True, compact.text
         assert summary_calls == 3
@@ -164,6 +167,9 @@ async def test_canvas_reset_waits_for_the_active_reply_and_discards_late_provide
         assert stopped.is_success, stopped.text
         new = await canvas_client.post(session + '/reset')
         assert new.is_success, new.text
+        retry = await canvas_client.post(session + '/turns', headers={'X-Conversation-Generation': '1'},
+                                         json={'request_id': 'repeat', 'text': '正在执行的回复'})
+        assert retry.status_code == 409, retry.text
     finally:
         release.set()
     snapshot = (await canvas_client.get(session + '/snapshot')).json()['data']

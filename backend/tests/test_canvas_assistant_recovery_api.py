@@ -294,7 +294,7 @@ async def test_reset_keeps_the_applied_group_and_file_use(canvas_client, monkeyp
     assert saved['revision'] == before['revision'] + 1
     assert len(_video_bindings(saved['document'])['direct']) == 1
     usages = _data(await client.get('/files/' + file_id))['usages']
-    assert usages
+    assert any(item['usage_kind'] == 'canvas_content' for item in usages)
     cleared = _data(await client.post(session + '/reset', params=params))
     assert cleared['history']['turns'] == []
     for old in (choice, {**choice, 'group_ids': [second['id']], 'decision_id': 'second-choice'}):
