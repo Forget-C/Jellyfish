@@ -21,6 +21,10 @@ export type PlanShot = {
     beats?: Array<(ShotBeat | DialogueBeat)>;
     source_ranges?: Record<string, ShotSourceRange>;
     /**
+     * 本镜已确认局部重做
+     */
+    redesigned?: boolean;
+    /**
      * 原稿指定镜号，创建后保留
      */
     original_number?: (string | null);

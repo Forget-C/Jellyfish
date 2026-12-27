@@ -11,7 +11,7 @@ import { ApiError, StudioChaptersService, type PlanVideoSelection, type ObjectRe
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
-export type ShotChange = Pick<PlanSave, 'add_shot' | 'edit_shot' | 'move_shot' | 'shot_position' | 'delete_shot'>
+export type ShotChange = Pick<PlanSave, 'add_shot' | 'edit_shot' | 'move_shot' | 'confirm_original' | 'shot_position' | 'delete_shot'>
 
 /** 断网后独立重读也要核对完整列表，不能将另一编辑者的同修订写入视为成功。 */
 function expectedShots(before: PlanShot[], change: ShotChange) {
