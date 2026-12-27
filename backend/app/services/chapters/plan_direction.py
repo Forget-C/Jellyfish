@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.core.contracts.task import TaskStatus
+from app.core.tenant_access import request_initiator
 from app.models.task import Task
 from app.schemas.studio.shooting_plans import ObjectQuestion
 
@@ -24,9 +25,11 @@ Profession = Literal['storyboard', 'direction', 'art', 'camera', 'sound', 'editi
 
 
 class ShotReview(BaseModel, extra='forbid'):
-    """只读核对方案内已保存的镜头，不产生可采用的候选。"""
+    """默认只读核对已保存镜头。单镜补漏需明确授权，并独立复查。"""
     focus: Literal['all', 'coverage', 'direction', 'camera', 'art', 'performance', 'blocking', 'editing', 'sound']
     shot_id: UUID | None = None
+    correction: str | None = Field(None, min_length=1, max_length=500,
+                                   description='本镜遗漏问题与已有尝试。仅 sound 补声音或 blocking 补动作收尾，采用后才改稿。')
     scenes: list[str] = Field(default_factory=list, description="除 target 外同时审查的场次")
 
 
@@ -35,7 +38,7 @@ class DirectionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     structure: StructureRequest | None = None
     wait_for_scene: str | None = Field(None, min_length=1, description='单独授权等待指定前场正式分镜齐备后自动生成一次本场草案')
-    storyboard: bool = Field(False, description='生成待审文字分镜，指定 shot_review 时仅读取已保存分镜')
+    storyboard: bool = Field(False, description='生成待审文字分镜，指定 shot_review 时核对已保存分镜')
     object_question: ObjectQuestion | None = None
     blocking: bool = Field(False, description="仅为指定剧本条目生成走位候选")
     performance: bool = Field(False, description="单独生成指定剧本参与者的本场表演")
@@ -431,6 +434,9 @@ async def _inspection(db, project_id, plan, scope, review):
     """仅目标镜头进入问题定位表，相邻位置只作交接证据。"""
     if (review.shot_id and review.scenes) or len(set([scope.target, *review.scenes])) != len(review.scenes) + 1:
         raise HTTPException(422, '请选择一个镜头或不重复的场次')
+    if review.correction is not None and (
+            not review.correction.strip() or not review.shot_id or review.focus not in ('sound', 'blocking') or scope.redo):
+        raise HTTPException(422, '请指定一个镜头和需要补回的声音或动作收尾')
     for target in review.scenes:
         part = await requested_scope(db, project_id, plan, target, False, None, '', profession='storyboard')
         scene = part.scenes[0]
@@ -464,6 +470,36 @@ async def _inspection(db, project_id, plan, scope, review):
     scope.storyboard.pop('redo_ids', None)
     scope.storyboard['inspection'] = dict(focus=review.focus, shots=shots, coverage=coverage,
                                           neighbors=[plan.shots[i] for i in neighbors])
+    if review.correction:
+        if set(shots[0]['item_ids']) != items:
+            raise HTTPException(422, '跨场镜头需要人工核对')
+        scope.storyboard['inspection']['correction'] = review.correction
+        scope.storyboard = {key: scope.storyboard[key] for key in ('design', 'inspection', 'review')}
+        for key in ('art', 'camera'):
+            scope.storyboard['design'].pop(key, None)
+
+
+async def _attempts(db, chapter, plan, review):
+    """仅沿用本人对本版同一遗漏的尝试，不转交其他创作者或其他问题的材料。"""
+    meta = Task.input_snapshot['task_public_metadata']
+    user = request_initiator(db)
+    prior = await db.scalars(select(Task).where(
+        Task.project_id == chapter.project_id, Task.target_type == 'shooting_direction',
+        Task.kind == PLAN_DIRECTION.key, Task.target_id == plan.id, Task.initiator_user_id == user,
+        Task.target_removed.is_(False), Task.status == TaskStatus.succeeded,
+        meta['chapter_id'].as_string() == chapter.id, meta['revision'].as_integer() == plan.revision,
+        meta['inspection'].as_string() == review.focus, meta['correction'].as_string() == review.correction,
+        Task.input_snapshot['agent_request']['shot_review']['shot_id'].as_string() == str(review.shot_id)
+    ).order_by(Task.created_at.desc(), Task.id.desc()))
+    attempts = []
+    field = 'sound' if review.focus == 'sound' else 'picture'
+    for task in prior:
+        if task.initiator_user_id != user or task.input_snapshot['agent_request']['shot_review']['correction'] != review.correction:
+            continue
+        result = task.result or {}
+        attempts.append(dict(candidate=next((row[field] for row in result.get('shots', [])), None),
+                             reasons=[row['reason'] for row in result.get('draft_review', {}).get('findings', [])]))
+    return attempts
 
 
 async def submit_direction(db, chapter, plan_id, body):
@@ -506,6 +542,8 @@ async def submit_direction(db, chapter, plan_id, body):
         attach_structure(plan, scope, body.structure)
     if body.shot_review:
         await _inspection(db, chapter.project_id, plan, scope, body.shot_review)
+        if body.shot_review.correction:
+            scope.storyboard['inspection']['attempts'] = await _attempts(db, chapter, plan, body.shot_review)
     if body.coordinate_from:
         await _coordinate(db, chapter, plan, scope, body.coordinate_from)
     await _require_independent(db, chapter, plan.id, scope)
@@ -522,6 +560,8 @@ async def submit_direction(db, chapter, plan_id, body):
         metadata['storyboard_model'] = model_id
         if body.shot_review:
             metadata['inspection'] = body.shot_review.focus
+            if body.shot_review.correction:
+                metadata['correction'] = body.shot_review.correction
             metadata['review_scenes'] = [body.target, *body.shot_review.scenes]
         if body.wait_for_scene:
             from app.services.chapters.plan_wait import authorize_wait
@@ -579,6 +619,10 @@ async def _current_scope(db, project_id, plan, scope):
     if request := (scope.storyboard or {}).get("structure"):
         attach_structure(plan, actual, StructureRequest.model_validate(request))
     # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
+    if scope.storyboard and (inspection := scope.storyboard.get('inspection')):
+        await _inspection(db, project_id, plan, actual, ShotReview(
+            focus=inspection['focus'], shot_id=inspection['shots'][0]['id'], correction=inspection['correction']))
+        actual.storyboard['inspection']['attempts'] = inspection['attempts']
     if scope.storyboard and (previous := scope.storyboard.get('predecessor')):
         from app.services.chapters.plan_wait import predecessor
         actual.storyboard['predecessor'] = predecessor(plan, previous['scene'], target)
@@ -626,11 +670,18 @@ async def checked_draft(db, chapter, plan, task_id):
     task = await owned_direction_task(db, chapter, plan, task_id)
     scope = DirectionScope.model_validate(task.input_snapshot['agent_input'])
     result = task.result or {}
-    if not scope.storyboard or scope.storyboard.get('inspection') or not await matching_inputs(db, chapter.project_id, plan, scope, result):
+    inspection = (scope.storyboard or {}).get('inspection')
+    if inspection and (not inspection.get('correction')
+                       or task.input_snapshot['task_public_metadata']['revision'] != plan.revision):
+        raise HTTPException(409, '只可采用当前版本的局部修正')
+    if not scope.storyboard or not await matching_inputs(db, chapter.project_id, plan, scope, result):
         raise HTTPException(409, '分镜依据已变化，请重新核对')
     eligible = _eligible_shots(scope, result)
     if not eligible:
         raise HTTPException(409, '没有通过核对的分镜')
+    if inspection:
+        field = 'sound' if inspection['focus'] == 'sound' else 'picture'
+        return [{**inspection['shots'][0], field: result['shots'][0][field]}]
     return [shot if i in eligible else None for i, shot in enumerate(result['shots'], 1)]
 
 
@@ -651,6 +702,8 @@ async def review_direction(db, task_id, metadata):
     if not _reviewable(task):
         return
     if inspection := (scope.storyboard or {}).get('inspection'):
+        if inspection.get('correction') and metadata['revision'] == plan.revision:
+            metadata['eligible_shots'] = _eligible_shots(scope, task.result or {})
         metadata.update(review_revision=plan.revision, inspection=inspection['focus'],
                         inspected_shots=[row['id'] for row in inspection['shots']],
                         applicable_parts=['single'] if metadata['revision'] == plan.revision else [])

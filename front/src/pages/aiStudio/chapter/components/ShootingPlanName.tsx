@@ -134,7 +134,14 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
       } else if (shot?.adopt_draft) {
         const ids = data.adopted_drafts?.[shot.adopt_draft]?.filter(Boolean)
         const appended = data.shots?.slice(plan?.shots?.length ?? 0).map(row => row.id)
-        if (!ids?.length || decisionText(ids) !== decisionText(appended)) throw new Error(t('保存失败'))
+        const previous = plan?.shots?.find(row => row.id === ids?.[0])
+        if (ids?.length === 1 && previous) {
+          const updated = data.shots?.find(row => row.id === previous.id)
+          const field = updated?.sound !== previous.sound ? 'sound' : 'picture'
+          const expected = plan?.shots?.map(row => row.id === previous.id ? { ...row, [field]: updated?.[field] } : row)
+          if (!updated?.[field]?.startsWith(previous[field] || '') || updated[field] === previous[field] ||
+            decisionText(expected) !== decisionText(data.shots)) throw new Error(t('保存失败'))
+        } else if (!ids?.length || decisionText(ids) !== decisionText(appended)) throw new Error(t('保存失败'))
       } else if (shot && decisionText(data.shots) !== decisionText(expectedShots(plan?.shots ?? [], shot))) {
         throw new Error(t('保存失败'))
       }

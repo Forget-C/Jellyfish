@@ -387,6 +387,11 @@ async def _adopt_draft(db, chapter, plan, body):
         if not row:
             ids.append(None)
             continue
+        if 'id' in row:
+            shot = PlanShot.model_validate(row)
+            _change_shot(plan, body.model_copy(update=dict(adopt_draft=None, edit_shot=shot)))
+            ids.append(str(shot.id))
+            continue
         number = next((numbers[key] for key in row["item_ids"] if numbers[key]), None)
         shot = PlanShot(id=uuid4(), original_number=number, **row)
         _change_shot(plan, body.model_copy(update=dict(adopt_draft=None, add_shot=shot)))

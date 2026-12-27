@@ -133,9 +133,16 @@ def generate_draft(llm, scope):
     inspection = scope.storyboard.get('inspection')
     name = 'plan-shot-review' if inspection else 'plan-storyboard'
     instruction = '调用 read_direction_scope 查阅一次，仅审查 inspection。' if inspection else '请完成本场文字分镜草案。'
+    correction = (inspection or {}).get('correction')
+    if correction:
+        name = 'plan-shot-correction'
+        instruction = '调用 read_direction_scope 查阅一次，仅补本镜遗漏。'
     reply, prompt = _read_and_propose(llm, scope, name, instruction)
     if inspection:
         coverage = inspection['coverage']
+        if correction:
+            shots, review = _correct(llm, scope, reply.text, inspection)
+            return shots, _control(llm, scope, None, frozenset(coverage)), review
         gaps = _coverage_gaps(scope, coverage) if inspection['focus'] in ('all', 'coverage') else []
         review = _read_review(reply, gaps, coverage)
         return [], _control(llm, scope, None, frozenset(coverage)), review
@@ -146,6 +153,34 @@ def generate_draft(llm, scope):
     covered = frozenset(key for shot in shots for key in shot.item_ids)
     review = review_draft(llm, scope, shots) if scope.storyboard.get('review') else None
     return shots, _control(llm, scope, None, covered), review
+
+
+def _correct(llm, scope, text, inspection):
+    """仅服务端组装候选，不能用模型提供的编号或整镜覆盖原稿。"""
+    original = inspection['shots'][0]
+    field = 'sound' if inspection['focus'] == 'sound' else 'picture'
+    try:
+        proposal = json.loads(text)
+    except ValueError:
+        proposal = {}
+    addition = proposal.get('append') if isinstance(proposal, dict) else None
+    previous = original.get(field, '')
+    if (not isinstance(addition, str) or not addition.strip() or set(proposal) != {'append'}
+            or addition.strip() in previous):
+        reason = proposal.get('decision') if isinstance(proposal, dict) else None
+        finding = Finding(target=original['item_ids'][0], position=1, severity='uncertain',
+                          basis=inspection['correction'], reason=reason.strip() if isinstance(reason, str)
+                          and reason.strip() else '没有独立有效的补充', impact='原稿保持不变', next_step='请人工取舍')
+        return [], DraftReview(findings=[finding], complete=False)
+    candidate = DraftShot.model_validate(original, extra='ignore').model_dump()
+    candidate[field] = '；'.join(filter(None, (previous, addition.strip())))
+    shots = [DraftShot.model_validate(candidate)]
+    review = review_draft(llm, scope, shots)
+    if not review.complete and not review.findings:
+        review.findings.append(Finding(target=original['item_ids'][0], position=1, severity='uncertain',
+                                       basis=inspection['correction'], reason='未能确认问题已完全解决',
+                                       impact='原稿保持不变', next_step='请人工核对候选与邻镜'))
+    return shots, review
 
 
 def _validate(scope, text):
@@ -277,6 +312,9 @@ def review_draft(llm, scope, shots):
                         reason='未分配各条声画范围', impact='无法核实交接位置', next_step='逐项补齐声画范围')
                 for index, shot in enumerate(shots, 1) if len(shot.item_ids) > 1 and not shot.source_ranges)
     gaps.extend(_timing_findings(scope, shots, coverage))
+    correction = scope.storyboard.get('inspection', {}).get('correction')
+    if correction:
+        checks['correction'] = correction
     checks['findings'] = [gap.model_dump() for gap in gaps]
     payload = dict(checks=checks, basis=scope.model_dump(mode='json'), shots=[shot.model_dump() for shot in shots])
     skill = skill_catalog(Path(__file__).with_name('skills'))['plan-shot-review']
@@ -284,10 +322,10 @@ def review_draft(llm, scope, shots):
         _control(llm, scope, 'model')
     reply = llm.invoke([SystemMessage(content=skill.instructions()),
                         HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
-    return _read_review(reply, gaps, coverage)
+    return _read_review(reply, gaps, coverage, correction)
 
 
-def _read_review(reply, gaps, coverage):
+def _read_review(reply, gaps, coverage, correction=None):
     review = DraftReview(findings=gaps, complete=False)
     if reply.tool_calls or reply.invalid_tool_calls or reply.response_metadata.get('finish_reason', 'stop') != 'stop':
         return review
@@ -297,7 +335,10 @@ def _read_review(reply, gaps, coverage):
         return review
     if not isinstance(data, dict) or not isinstance(data.get('findings'), list):
         return review
-    review.complete = set(data) == {'findings'}
+    if correction:
+        review.complete = data.pop('resolved', None) is True and set(data) == {'findings'}
+    else:
+        review.complete = set(data) == {'findings'}
     for row in data['findings']:
         try:
             finding = Finding.model_validate(row)
