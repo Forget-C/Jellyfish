@@ -330,7 +330,7 @@ const provider = createHttpServer(async (request, response) => {
     const draft = result && JSON.parse(result.content)
     const draftText = Array.isArray(turns.at(-1)) ? turns.at(-1)[0]?.text : turns.at(-1)
     const requestDraftCard = draftText?.startsWith('新增潮水文本卡')
-    const requestEdit = ['把这张卡的推近放慢', '把当前选中卡片的推近放慢'].includes(turns.at(-1))
+    const requestEdit = ['把这张卡的推近放慢', '把整张画布中这张卡的推近放慢', '把当前选中卡片的推近放慢'].includes(turns.at(-1))
     const reference = Array.isArray(turns.at(-1)) && turns.at(-1).find(block => block.text?.startsWith('参考素材 1 '))
     const layoutRequest = typeof turns.at(-1) === 'string' && turns.at(-1).startsWith('把布局卡')
     const useSkill = ['只从摄影角度看', '/shot-staging 只从摄影角度看'].includes(turns.at(-1))
@@ -2607,7 +2607,8 @@ try {
     await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('分析原卡片')
     await panel.getByRole('button', { name: '发送消息' }).click()
     await panel.getByText('文字模型找到了当前草稿', { exact: true }).waitFor()
-    assert.ok(['target', 'other'].every(id => observed.at(-1).target_card_ids.includes(id)))
+    assert.deepEqual(observed.at(-1).target_card_ids, ['target'])
+    assert.deepEqual(observed.at(-1).cards.map(card => card.id), ['target'])
     assert.equal(observed.at(-1).cards[0].prompt.segments[0].text, '只在本地编辑器看到')
     await page.getByRole('button', { name: '取消编辑', exact: true }).click()
     await panel.getByRole('button', { name: '关闭画布助手' }).click()
@@ -2864,7 +2865,7 @@ try {
         await panel.locator('.ant-select-content').filter({ hasText: name === '自动审批明确请求' ? '自动审批' : name }).waitFor()
       }
       await setMode('自动审批明确请求')
-      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('把这张卡的推近放慢')
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('把整张画布中这张卡的推近放慢')
       await panel.getByRole('button', { name: '发送消息' }).click()
       // 模糊指代不能替两张同名卡作决定。先拒绝，再明确指定当前选区。
       const manual = await openDecision()
