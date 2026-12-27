@@ -171,6 +171,11 @@ export async function deliver({ device, url, api, studio, path, expected, limite
 }
 
 async function verifyDirection(page, send, path, limited, controls, url, device) {
+  if (process.argv.includes('--undelivered')) {
+    const settings = new URL('/api/v1/llm/model-settings', path).href
+    const { default_text_model_id } = await send(settings)
+    await send(settings, { default_text_model_id, default_video_model_id: 'story-video-model' }, 'PUT')
+  }
   const button = name => page.getByRole('button', { name, exact: true })
   const list = url + '&canvases=' + (await send(path)).id
   await page.goto(list)
@@ -292,7 +297,12 @@ async function verifyTextPlan({ device, page, send, path, controls, list, actual
   const saved = await send(detail)
   const fresh = await device()
   const read = storyboardRequests(fresh, controls).send
-  await fresh.goto(list)
+  if (process.argv.includes('--undelivered')) {
+    const chapters = new URL(list)
+    chapters.searchParams.delete('canvases')
+    await fresh.goto(chapters.href)
+    await fresh.getByRole('row').filter({ hasText: '车间' }).getByRole('button', { name: '画布', exact: true }).click()
+  } else await fresh.goto(list)
   await fresh.getByRole('button', { name: actual.name, exact: true }).click()
   await fresh.getByLabel('本次工作第 1 场').check()
   await fresh.getByLabel('拟交付第 1 场').check()
@@ -317,5 +327,52 @@ async function verifyTextPlan({ device, page, send, path, controls, list, actual
   assert.deepEqual(end.direction_calls, initial.direction_calls)
   assert.deepEqual(end.analysis_calls, initial.analysis_calls)
   assert.deepEqual(end.media_calls, [])
+  if (process.argv.includes('--undelivered')) await verifyUndelivered(fresh, read, detail, controls, saved, scene)
   await fresh.close()
+}
+
+async function verifyUndelivered(page, read, detail, controls, saved, scene) {
+  const api = new URL(detail).origin
+  const canvases = api + '/api/v1/studio/generation-canvases'
+  const before = await read(controls)
+  const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 5000 })
+  const save = async name => {
+    const receipt = page.waitForResponse(r => r.url().endsWith(new URL(detail).pathname) && r.request().method() === 'PUT')
+    await click(name)
+    const response = await receipt
+    assert.ok(response.ok(), await response.text())
+    const result = (await response.json()).data
+    assert.deepEqual(await read(detail), result)
+    return result
+  }
+  assert.equal((await read(canvases)).pagination.total, 0)
+  await click('手写一镜')
+  await page.getByLabel('镜头剧本位置').selectOption(scene.items[0].id)
+  const fields = { 创作意图: '工程师站定，明确车间内外空间', 画面: '车间门框外，工程师站定', 声音: '车间外微风', 拍法: '门侧中景', 预计秒数: '5' }
+  for (const [label, value] of Object.entries(fields)) await page.getByLabel(label, { exact: true }).fill(value)
+  const shot = await save('保存镜头')
+  assert.equal(shot.shots[0].intent, fields.创作意图)
+  await click('直配视频')
+  await page.getByLabel('生成秒数').fill('5')
+  await page.getByLabel('本镜起始状态').fill('工程师站在车间外')
+  await page.getByLabel('本镜结束状态').fill('工程师仍在车间外')
+  await save('保存视频安排')
+  const prompt = await page.getByLabel('视频提示词正文').first().inputValue({ timeout: 5000 })
+  assert.match(prompt, /工程师站在车间外.*门侧中景.*车间外微风.*工程师仍在车间外/s)
+  const result = await save('保存视频正文')
+  assert.equal(result.video_positions.length, 1)
+  assert.equal(result.position_prompts.length, 1)
+  assert.equal(result.position_prompts[0].text, prompt)
+  await click('返回画布列表')
+  await click(saved.name)
+  assert.equal(await page.getByLabel('视频提示词正文').first().inputValue(), prompt)
+  assert.deepEqual(await read(detail), result)
+  assert.deepEqual(result.direction, saved.direction)
+  assert.deepEqual(result.structured_script, saved.structured_script)
+  assert.equal((await read(canvases)).pagination.total, 0)
+  const after = await read(controls)
+  for (const key of ['direction_calls', 'analysis_calls']) assert.deepEqual(after[key], before[key])
+  assert.deepEqual(after.video_posts, [])
+  assert.deepEqual(after.media_calls, [])
+  console.log('重开未交付', result.id, result.revision, prompt)
 }

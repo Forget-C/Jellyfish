@@ -74,7 +74,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 'chapter-single-', port: process.argv.includes('--publication') ? 36258 : 35600 + suffix,
   apiPort: process.argv.includes('--publication') ? 39258 : 38600 + suffix,
   env: { ...singleEnv,
-    ...(process.argv.includes('--direction') && { PORTRAIT_BROWSER_FIXTURE: '1' }),
+    ...(process.argv.includes('--direction') && { PORTRAIT_BROWSER_FIXTURE: '1', ...(process.argv.includes('--undelivered') && { CANVAS_TEST_CONTEXT: '0' }) }),
     ...(scriptDelivery && { CANVAS_BROWSER_NOVEL: JSON.stringify({ [raw]: scriptPlan(raw) }) }),
     CANVAS_BROWSER_FACTS: JSON.stringify(submission),
     CANVAS_BROWSER_OUTLINE: JSON.stringify(review ? { summary: '工程师在车间外。', events: [1] } : outline) },

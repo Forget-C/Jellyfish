@@ -10,7 +10,8 @@ const stale = process.argv.includes('--stale-writing')
 const compare = process.argv.includes('--compare-writing')
 const batch = compare || migration || stale || process.argv.includes('--batch-writing')
 const dynamic = process.argv.includes('--dynamic')
-const correction = process.argv.includes('--prompt-correction')
+const night = process.argv.includes('--night-journey')
+const correction = night || process.argv.includes('--prompt-correction')
 const review = layouts || correction || process.argv.includes('--prompt-review')
 const writing = batch || review || process.argv.includes('--writing')
 const resume = process.argv.includes('--continue')
@@ -79,6 +80,7 @@ journey: try {
     }
   }
   if (layouts) scenes[0].items[0].text += '远处汽笛第三声落下，再看向走廊。'.repeat(22) + '对白末尾'
+  if (night) scenes[0].items[0].text = '夜入工厂，林渡递表后敲门三声，第三声在第七秒结束，随后转身问“谁在那儿”，门框遮挡走廊尽头的人。'
   await send(path, { structured_script: script }, 'PATCH')
   const list = url + '&canvases=' + id
   if (video) {
@@ -130,6 +132,7 @@ journey: try {
   if (margin) Object.assign(fields, { 创作意图: '完整呈现敲门与转身', 画面: '门前背影', 声音: '第七秒第三声落下', 拍法: '连续跟拍', 预计秒数: '12' })
   if (staging) Object.assign(fields, { 画面: '递接特写', 创作意图: '交代流向', 动作阶段: '接表', 承接要求: '保持桌边站位' })
   if (images) Object.assign(fields, { 画面: '递接特写，青年不露脸', 声音: '把表交给江涛。' })
+  if (night) Object.assign(fields, { 画面: '夜入工厂，门框遮挡走廊尽头的人', 声音: '三声敲击，第七秒第三声落下', 创作意图: '第三声结束再转身，暂不揭示身份' })
   for (const [label, value] of Object.entries(fields)) await page.getByLabel(label, { exact: true }).fill(value)
   if (staging) {
     await click('安排林渡 · 桌左')
@@ -333,7 +336,13 @@ journey: try {
       assert.match(await page.getByRole('group', { name: /主拍法/ }).innerText(), /5 \/ 8\s+秒/)
       await page.getByRole('button', { name: '按使用范围匹配生成时长' }).click({ timeout: 3000 })
       assert.deepEqual(await page.getByLabel('生成秒数').evaluateAll(inputs => inputs.map(i => i.value)), ['8', '5'])
-    } else await page.getByLabel('生成秒数').fill('5')
+    } else {
+      await page.getByLabel('生成秒数').fill('5')
+      if (!segments && !uses) {
+        await page.getByLabel('本镜起始状态').fill('空厂静默', { timeout: 3000 })
+        await page.getByLabel('本镜结束状态').fill('汽笛渐远')
+      }
+    }
     assert.match(await page.getByRole('group', { name: /主拍法/ }).innerText(), /提示词限制未知/)
     const updated = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
     await click('保存视频安排')
@@ -563,7 +572,12 @@ journey: try {
         local ? [[0, 2, 5, 0], [2, 7, 5, 3], [7, 12, 5, 0]] : [[0, 7, 8, 3], [7, 12, 5, 0]])
       assert.equal(result.video_positions.at(-2).position.end, '第三声已落，尚未转身')
       assert.equal(result.video_positions.at(-1).position.start, '第三声已落，尚未转身')
-    } else assert.equal(result.video_positions[0].seconds, 5)
+    } else {
+      assert.equal(result.video_positions[0].seconds, 5)
+      if (!segments && !uses) {
+        assert.match(await page.getByLabel('视频提示词正文').inputValue(), /起始状态：空厂静默.*结束状态：汽笛渐远/s)
+      }
+    }
     assert.deepEqual(result, await send(detail))
   }
   if (segments) {
@@ -1429,6 +1443,14 @@ journey: try {
         prompt.basis.position.start_seconds === 0 ? rule : secondText
       assert.deepEqual(reread.position_prompts.find(row => row.position_id === prompt.position_id), { ...prompt, text })
     }
+    if (night) {
+      await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+      const preview = page.getByRole('region', { name: '交付准备预览' })
+      assert.match(await preview.innerText(), /已规划.*已有正文/s)
+      await click('取消拟交付')
+      assert.deepEqual(await send(detail), reread)
+      assert.equal(reread.shots[0].intent, fields.创作意图)
+    }
     console.log(id, plan.id, original.position_id, changed.revision, reread.revision, '智能编写与混合采用')
   }
   if (follow) {
@@ -1601,6 +1623,7 @@ journey: try {
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
   if (!handoff && !writing) assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   const after = await send(controls)
+  if (night) assert.deepEqual(after.video_posts, [])
   if (handoff || writing) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + (batch ? 10 : correction ? 11 : review ? 8 : writing ? 4 : 2))
   else assert.deepEqual(after.direction_calls, before.direction_calls)
   for (const key of ['analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
