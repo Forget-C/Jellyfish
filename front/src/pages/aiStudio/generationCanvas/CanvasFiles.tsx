@@ -1,3 +1,4 @@
+import { ShotOriginals } from './ShotOriginals'
 import { useDrawerLocation } from './useDrawerLocation'
 import { ShotHandoff } from './ShotHandoff'
 import { ShotPreview } from './ShotPreview'
@@ -54,7 +55,8 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
   const fileList = useRef<HTMLUListElement>(null)
   const open = view === 'files'
   const control = view === 'control'
-  const [design, setDesign] = useState(false)
+  const [overlay, setOverlay] = useState<'design' | 'originals'>()
+  const design = overlay === 'design'
   const [picking, setPicking] = useState(false)
   const [grouped, setGrouped] = useState(false)
   const shots = (canvas.cards ?? []).filter((card): card is ShotDesignCard => card.type === 'direction.shot')
@@ -226,10 +228,12 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
         </section>}
         <section ref={listArea} tabIndex={-1} className="generation-files" hidden={!!preview} aria-label={uiText('画布文件列表')}>
           {!!shots.length && <div className="generation-files-filters">
-            <Button size="small" aria-pressed={design} onClick={() => setDesign(!design)}>{uiText('设计预览')}</Button>
-            <Button size="small" aria-pressed={!design && picking} onClick={() => { setDesign(false); setPicking(design || !picking) }}>{uiText('镜头选片')}</Button>
+            <Button size="small" aria-pressed={design} onClick={() => setOverlay(design ? undefined : 'design')}>{uiText('设计预览')}</Button>
+            <Button size="small" aria-pressed={!overlay && picking} onClick={() => { setOverlay(undefined); setPicking(!!overlay || !picking) }}>{uiText('镜头选片')}</Button>
+            <Button size="small" aria-pressed={overlay === 'originals'} onClick={() => setOverlay(overlay === 'originals' ? undefined : 'originals')}>{uiText('原件交接')}</Button>
           </div>}
-          {design && shots.length ? <ShotPreview runs={context.runs} canvas={canvas} selectedCards={selectedCards} catalog={context.catalog} outputs={context.outputs} />
+          {overlay === 'originals' && shots.length ? <ShotOriginals canvas={canvas} projectId={projectId} />
+            : design && shots.length ? <ShotPreview runs={context.runs} canvas={canvas} selectedCards={selectedCards} catalog={context.catalog} outputs={context.outputs} />
             : picking && shots.length ? <ShotSelections catalog={context.catalog} outputs={context.outputs} onLocate={locate} canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
           <div className="generation-files-filters">
             <Select aria-label={uiText('媒体类型')} value={mediaType ?? ''} options={[
