@@ -766,6 +766,8 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             reason = 'existing'
         if key in omitted:
             reason = 'capacity'
+        if key in result.get('expired_batches', ()):
+            reason = 'expired'
         entries.append(dict(detail_of=details.get(key), duplicate_of=duplicates.get(key), id=key, scene=scene, task=item['task'], story=story, appearance=look,
                             name=item['name'], excerpt=item['excerpt'], evidence=evidence.get(key, ''), reason=reason, **suggestions.get(key, {})))
     for key, saved in task.input_snapshot.get('manual_basis', {}).items():

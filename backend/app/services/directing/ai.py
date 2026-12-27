@@ -49,8 +49,8 @@ RESULT_CONTRACTS = {
 }
 
 
-def generate_directing_result(kind: str, llm, args: dict):
-    """在 Worker 有界线程执行，返回严格结构，绝不由模型直接批准或覆盖工作单。"""
+def directing_messages(kind: str, args: dict):
+    """构造发送和整理分批共用的初始指令、输出约束与输入。"""
 
     contract = RESULT_CONTRACTS[kind]
     instruction = {
@@ -219,6 +219,12 @@ def generate_directing_result(kind: str, llm, args: dict):
                       + json.dumps(contract.model_json_schema(), ensure_ascii=False)),
         HumanMessage(content=json.dumps(model_args, ensure_ascii=False)),
     ]
+    return messages, contract
+
+
+def generate_directing_result(kind: str, llm, args: dict):
+    """在 Worker 有界线程执行，返回严格结构，绝不由模型直接批准或覆盖工作单。"""
+    messages, contract = directing_messages(kind, args)
     structure_saved = args.get('structure_resume') if kind == STORYBOARD_KIND else None
     if structure_saved:
         from app.services.directing.storyboard_structure import structure_feedback
