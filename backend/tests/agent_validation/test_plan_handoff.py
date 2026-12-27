@@ -9,32 +9,37 @@ from .test_script_batches import setup_script
 from .test_shooting_factory import TEXT, Replies, observe, lookup, data
 
 
+def prepare_handoff(client, worker):
+    read, _ = setup_script(client, worker, TEXT)
+    scenes = [dict(id="mill", location="工厂", items=[dict(id="gate", kind="action", text="敲三声后转身")])]
+    chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()["basis_version"],
+                                                   structured_script=dict(scenes=scenes))))
+    modes = dict(text_to_video=dict(supported=True, ratios=["16:9"], duration_by_resolution={"720p": [5, 8]}))
+    data(client.post("/api/v1/llm/models", json=dict(id="video", name="12秒", category="video",
+         provider_id="provider", capability_profile=dict(video_modes=modes))))
+    path = CHAPTER + "/shooting-plans/" + str(uuid4())
+    save = dict(edit_token=str(uuid4()), name="门外", basis_version=chapter["basis_version"])
+    data(client.put(path, json=dict(save, revision=0, video_selection=dict(model_id="video"))))
+    key = str(uuid4())
+    shot = dict(id=key, item_ids=["gate"], intent="求援", picture="敲三声后转身", technique="连续跟拍", duration=12)
+    data(client.put(path, json=dict(save, revision=1, add_shot=shot)))
+    states = ["举手", "第二声后，手向门移动", "第三声已落，尚未转身", "背向门"]
+    parts = [dict(shot_id=key, approach_id=key, model_id="video", mode="text_to_video",
+                  ratio="16:9", resolution="720p", start_seconds=start, end_seconds=end, seconds=5,
+                  position=dict(position_id=f"p{i}", purpose="segment", start=states[i], end=states[i+1]),
+                  segment=dict(count=count, dialogue=line, pause="停半秒" if i == 1 else ""))
+             for i, (start, end, count, line) in enumerate([(0, 5, 2, ""), (5, 7, 1, "开"), (7, 12, 0, "门")])]
+    initial = data(client.put(path, json=dict(save, revision=2, plan_video=parts)))
+    choice = dict(shot_id=key, reason="第三声后接续", ends=[7, 12])
+    return path, save, key, parts, initial, choice, states, modes
+
+
 def test_handoff():
     assert not (BACKEND / ".env").exists()
     replies = Replies()
     with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
         worker = launch()
-        read, _ = setup_script(client, worker, TEXT)
-        scenes = [dict(id="mill", location="工厂", items=[dict(id="gate", kind="action", text="敲三声后转身")])]
-        chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()["basis_version"],
-                                                       structured_script=dict(scenes=scenes))))
-        modes = dict(text_to_video=dict(supported=True, ratios=["16:9"], duration_by_resolution={"720p": [5, 8]}))
-        data(client.post("/api/v1/llm/models", json=dict(id="video", name="12秒", category="video",
-             provider_id="provider", capability_profile=dict(video_modes=modes))))
-        path = CHAPTER + "/shooting-plans/" + str(uuid4())
-        save = dict(edit_token=str(uuid4()), name="门外", basis_version=chapter["basis_version"])
-        data(client.put(path, json=dict(save, revision=0, video_selection=dict(model_id="video"))))
-        key = str(uuid4())
-        shot = dict(id=key, item_ids=["gate"], intent="求援", picture="敲三声后转身", technique="连续跟拍", duration=12)
-        data(client.put(path, json=dict(save, revision=1, add_shot=shot)))
-        states = ["举手", "第二声后，手向门移动", "第三声已落，尚未转身", "背向门"]
-        parts = [dict(shot_id=key, approach_id=key, model_id="video", mode="text_to_video",
-                      ratio="16:9", resolution="720p", start_seconds=start, end_seconds=end, seconds=5,
-                      position=dict(position_id=f"p{i}", purpose="segment", start=states[i], end=states[i+1]),
-                      segment=dict(count=count, dialogue=line, pause="停半秒" if i == 1 else ""))
-                 for i, (start, end, count, line) in enumerate([(0, 5, 2, ""), (5, 7, 1, "开"), (7, 12, 0, "门")])]
-        initial = data(client.put(path, json=dict(save, revision=2, plan_video=parts)))
-        choice = dict(shot_id=key, reason="第三声后接续", ends=[7, 12])
+        path, save, key, parts, initial, choice, states, modes = prepare_handoff(client, worker)
         replies.queue.extend([(lookup, "tool_calls"), (json.dumps(choice), "stop")])
         request = dict(edit_token=save["edit_token"], request_id=str(uuid4()), revision=3, storyboard=True,
                        target="mill", structure=dict(action="handoff", ids=[key], guidance="不要重放第三声"))
