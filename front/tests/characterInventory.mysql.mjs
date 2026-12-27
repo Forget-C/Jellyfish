@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { storyboardRequests } from './browser-runtime.mjs'
+import { editLook } from './lookConfirmations.mjs'
+import { migratePortraitFixture } from './portraitCutover.mjs'
+import { storyRuntime } from './story-runtime.mjs'
+
+process.env.S05A_NO_GENERATION = '1'
+const url = process.env.CANVAS_BROWSER_DATABASE_URL
+assert.match(url ?? '', /^mysql\+aiomysql:\/\/[^/?#]+@127\.0\.0\.1:\d+\/jellyfish_check_s05a5_\w+$/)
+assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
+const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-runtime.mjs')
+async function start(phase) {
+  const runtime = await (phase === 'before' ? old.storyRuntime : storyRuntime)({
+    prefix: 's05a5-t01-', port: 25402, apiPort: 25403,
+    env: { PORTRAIT_CUTOVER: phase, CHAPTER_IDENTITY_TEST: '1' },
+  })
+  const page = await runtime.device({})
+  return { ...runtime, page, ...storyboardRequests(page, runtime.api + '/test/runtime-controls') }
+}
+const project_id = crypto.randomUUID()
+const id = crypto.randomUUID()
+const first = await start('before')
+const role = first.studio + '/entities/character/' + id
+const files = first.studio + '/files/'
+let front, side, original, look
+try {
+  await first.send(first.studio + '/projects', { id: project_id, name: '甲', style: '真人都市' })
+  await first.send(first.studio + '/entities/character', { id, project_id, name: '林渡', description: 'private-sentinel' })
+  const picture = async color => {
+    await first.page.setContent('<body style="background:' + color + '">')
+    return { name: color + '.png', mimeType: 'image/png', buffer: await first.page.screenshot() }
+  }
+  for (const angle of ['FRONT', 'RIGHT']) {
+    const file = await picture(angle === 'FRONT' ? 'green' : 'orange')
+    const upload = await first.page.request.post(files + 'upload', { multipart: { project_id, file } })
+    assert.ok(upload.ok(), await upload.text())
+    const file_id = (await upload.json()).data.id
+    side = await first.send(role + '/images', { file_id, view_angle: angle })
+    if (angle === 'FRONT') front = side
+    original = file.buffer
+  }
+  assert.equal(side.is_primary, false)
+  const created = await first.page.request.post(role + '/looks', { multipart: {
+    request_id: crypto.randomUUID(), name: '工装', view_angle: 'FRONT', file: await picture('blue'),
+  } })
+  assert.ok(created.ok(), await created.text())
+  look = (await created.json()).data
+  await editLook(first.send, role + '/looks/' + look.id, { references: [
+    { file_id: side.file_id, role: 'identity' },
+    { file_id: front.file_id, role: 'identity', source_kind: 'character', source_id: id,
+      source_image_id: front.id, view_angle: 'FRONT' },
+  ] })
+} finally { await first.cleanup() }
+
+migratePortraitFixture()
+const next = await start('resume')
+try {
+  const { page, send, api, origin } = next
+  const file = files + side.file_id
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+  const snapshot = async () => {
+    const download = await page.request.get(file + '/download')
+    assert.equal(download.status(), 200)
+    const bytes = await download.body()
+    assert.deepEqual(bytes, original)
+    assert.equal(digest(bytes), digest(original))
+    const info = await send(file)
+    assert.equal(info.size_bytes, bytes.length)
+    assert.deepEqual(info.projects, { [project_id]: '甲' })
+    assert.equal(info.asset_locations.length, 2)
+    assert.ok(info.asset_locations.some(item => item.asset_id === id && item.image_id === side.id))
+    assert.ok(info.asset_locations.some(item => item.look_id === look.id && item.reference_role === 'identity'
+      && item.source_image_id === null))
+    const looks = await send(role + '/looks')
+    assert.equal(looks.find(item => item.id === look.id).references[0].file_id, side.file_id)
+    const images = await send(role + '/images')
+    assert.ok(images.items.some(item => item.id === side.id && item.file_id === side.file_id))
+    const character = await send(role)
+    assert.equal(character.default_actor_id, null)
+    const tasks = await send(api + '/api/v1/film/tasks?project_id=' + project_id)
+    assert.deepEqual(tasks.items, [])
+    const controls = api + '/test/runtime-controls'
+    await send(controls, { subject: ['default', 'reader'], denied_projects: [project_id] })
+    for (const target of [file, file + '/download', role + '/looks', role + '/images']) {
+      const denied = await page.request.get(target)
+      assert.ok([403, 404].includes(denied.status()), target + ' ' + denied.status())
+      assert.ok(!(await denied.text()).includes(side.file_id))
+    }
+    await send(controls, { subject: ['default', 'admin'] })
+    return { info, images, looks, character, tasks }
+  }
+  const before = await snapshot()
+  const inventory = (tenant = 'default', database = url) => execFileSync(process.env.CANVAS_TEST_PYTHON, [
+    '-m', 'app.scripts.character_image_retirement', 'inventory', '--tenant-id', tenant, '--project-id', project_id,
+  ], { cwd: new URL('../../backend/', import.meta.url), encoding: 'utf8', stdio: 'pipe',
+    env: { ...process.env, JELLYFISH_CHARACTER_RETIREMENT_URL: database } })
+  for (const run of [() => inventory('other'), () => inventory('default', url + '?charset=utf8mb4'),
+    () => inventory('default', '')]) {
+    assert.throws(run, error => error.status === 2 && !error.stdout && !error.stderr.includes(side.file_id)
+      && !error.stderr.includes('mysql+'))
+  }
+  const report = inventory()
+  assert.equal(inventory(), report)
+  assert.doesNotMatch(report, /private-sentinel|mysql\+|storage_key|fixture-private/)
+  const { members } = JSON.parse(report)
+  const blocked = members.find(item => item.member_id === front.id)
+  assert.equal(blocked.decision, 'blocked')
+  assert.deepEqual(blocked.member_references, [{ character_id: id, look_id: look.id, position: 2 }])
+  const row = members.find(item => item.member_id === side.id)
+  assert.equal(row.character_id, id)
+  assert.equal(row.actor_id, null)
+  assert.equal(row.view_angle, 'RIGHT')
+  assert.equal(row.file_id, side.file_id)
+  assert.equal(row.size_bytes, original.length)
+  assert.deepEqual(row.fixed_references, [{ character_id: id, look_id: look.id, position: 1 }])
+  assert.equal(row.decision, 'candidate')
+  await page.goto(origin + '/projects/' + project_id + '?tab=roles')
+  await page.getByRole('button', { name: '林渡', exact: true }).click()
+  await page.locator('input[value="林渡"]').waitFor()
+  assert.deepEqual(await snapshot(), before)
+} finally { await next.cleanup() }

@@ -101,8 +101,20 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [resource, setResource] = useState<Resource>()
   const [openingDetails, setOpeningDetails] = useState(false)
   const openingUnsaved = openingDetails && !resource?.details_editable
-  const detailsLocked = (!!resource?.source_character_id || resource?.origin === 'upload') && !resource?.details_editable && !openingDetails
-  const imageBased = !resource?.details_editable && !openingDetails && (!!resource?.source_character_id || !!resource?.origin && resource.origin !== 'created')
+  const converted = resource?.origin === 'project' && resource.source_kind === 'character'
+  const [sourceRole, setSourceRole] = useState<Resource>()
+  useEffect(() => {
+    setSourceRole(undefined)
+    const id = resource?.source_character_id
+    if (!id || !open) return
+    let active = true
+    void StudioEntitiesApi.get('character', id).then(({ data }) => {
+      if (active && data?.id === id && data.library_copy_id === resource.id) setSourceRole(data as Resource)
+    }).catch(() => { /* 原项目无法读取时仍可维护库演员。 */ })
+    return () => { active = false }
+  }, [open, resource?.id, resource?.source_character_id])
+  const detailsLocked = (converted || resource?.origin === 'upload') && !resource?.details_editable && !openingDetails
+  const imageBased = !resource?.details_editable && !openingDetails && (!!resource?.origin && resource.origin !== 'created')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [facts, setFacts] = useState<AssetFacts>({})
@@ -552,7 +564,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       setPublishName(initial.name)
       setName(initial.name); setDescription(initial.description); setFacts(initial.facts)
       setVisualStyle(initial.visualStyle); setStyle(initial.style)
-      setBaseline(JSON.stringify(assetId && !savedResource.current?.details_editable && (savedResource.current?.source_character_id || savedResource.current?.origin && savedResource.current.origin !== 'created') ? { name: initial.name.trim() } : { name: initial.name.trim(), ...(kind === 'character' ? { description: initial.description }
+      setBaseline(JSON.stringify(assetId && !savedResource.current?.details_editable && (savedResource.current?.origin && savedResource.current.origin !== 'created') ? { name: initial.name.trim() } : { name: initial.name.trim(), ...(kind === 'character' ? { description: initial.description }
         : { ...initial.facts, supplementary_info: initial.description }), ...(kind === 'actor' ? { tags: initial.tags } : {}), visual_style: initial.visualStyle, style: initial.style, references: initial.references }))
     }
     void load().catch(reason => {
@@ -1034,7 +1046,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   </div>
   const [referenceNames, setReferenceNames] = useState<Record<string, string>>({})
   const defaultReferences = (): AssetPromptReference[] => {
-    if (imageBased || resource?.source_character_id || resource?.origin === 'upload') {
+    if (imageBased || converted || resource?.origin === 'upload') {
       const main = images.find(image => image.is_primary && image.file_id)
       return main ? [{ file_id: main.file_id!, role: 'design' }] : []
     }
@@ -1522,7 +1534,12 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   </ResourceEditorFrame>
   return <>
     {castCheck}
-    <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={showingEditor} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}</>}
+    <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={showingEditor} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !converted && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || converted) ? <Tag>{converted ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}
+      {sourceRole?.project_id && sourceRole.id === resource?.source_character_id && sourceRole.library_copy_id === resource.id &&
+        <a target="_blank" rel="noopener noreferrer" href={`/projects/${encodeURIComponent(sourceRole.project_id)}/roles/${encodeURIComponent(sourceRole.id)}/edit`}>
+          {uiText("原角色")} · {sourceRole.name}
+        </a>}
+    </>}
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
       backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty || reviewDirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
       actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
@@ -1546,7 +1563,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         <Button loading={busy} disabled={generating || analysisBusy || loadFailed} onClick={createOnly}>{resource || assetId ? uiText("保存设定") : uiText("仅创建")}</Button>
         {kind !== 'character' && kind !== 'actor' && <Button aria-label={generation.mode === 'edit' ? dirty ? uiText("保存并生成修改图片") : uiText("生成修改图片") : !resource ? uiText("创建并生成") : dirty ? uiText("保存并生成") : uiText("生成图片")} type="primary" loading={generating} disabled={busy || analysisBusy || loadFailed || !!activeTasks.length} onClick={() => void generate()}>{generation.mode === 'edit' ? dirty ? uiText("保存并生成修改图片") : uiText("生成修改图片") : !resource ? uiText("创建并生成") : dirty ? uiText("保存并生成") : uiText("生成图片")}{generation.mode !== 'edit' && ` · ${(selectedAngles.length ? selectedAngles : ['FRONT']).map(angleLabel).join('、')}`}</Button>}
       </>)}</Space>}>
-      {(!fullDetail) && <p><Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : resource ? resource.project_id ? uiText("项目专属") : uiText("共享资产") : projectId ? uiText("项目专属") : uiText("共享资产")}</Tag></p>}
+      {(!fullDetail) && <p><Tag>{converted ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : resource ? resource.project_id ? uiText("项目专属") : uiText("共享资产") : projectId ? uiText("项目专属") : uiText("共享资产")}</Tag></p>}
       {!fullDetail && resource?.project_id && page !== 'publish' && <Space wrap>
         {libraryAction}
         {kind !== 'character' && dirty && <span>{uiText("保存设定后可进入资产库。")}</span>}

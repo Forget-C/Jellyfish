@@ -1,0 +1,94 @@
+"""仅盘点指定合成项目的角色旧图与角色、套别参考。候选项不代表获准执行。"""
+import argparse
+import asyncio
+import json
+import os
+import re
+from collections import defaultdict
+
+from sqlalchemy import select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.config import settings
+from app.models import Character, CharacterImage, CharacterLook, FileItem, Project
+
+
+def inventory_url():
+    """禁止默认连接、应用同名库、远程库或通过连接参数改写目标。"""
+    url = make_url(os.environ.get("JELLYFISH_CHARACTER_RETIREMENT_URL", ""))
+    if (url.drivername != "mysql+aiomysql" or url.host != "127.0.0.1" or not url.port or url.query):
+        raise ValueError
+    if (not re.fullmatch(r"jellyfish_check_s05a5_[a-zA-Z0-9_]+", url.database or "")
+            or url.database.casefold() == (make_url(settings.database_url).database or "").casefold()):
+        raise ValueError
+    return url
+
+
+async def inventory(connection, tenant_id, project_id):
+    """在同一只读快照内逐位置区分独立文件参考和仍指向旧角色成员的参考。"""
+    project = (await connection.execute(select(Project.tenant_id, Project.id).where(
+        Project.id == project_id, Project.tenant_id == tenant_id))).first()
+    if not project or tuple(project) != (tenant_id, project_id):
+        raise ValueError
+
+    fixed = defaultdict(list)
+    dependencies = defaultdict(list)
+    for statement in (
+        select(Character.id, Character.references).where(Character.project_id == project_id).order_by(Character.id),
+        select(CharacterLook.character_id, CharacterLook.references, CharacterLook.id).join(Character).where(
+            Character.project_id == project_id).order_by(CharacterLook.id),
+    ):
+        for character_id, references, *look in await connection.execute(statement):
+            for position, ref in enumerate(references or [], 1):
+                location = {"character_id": character_id, "look_id": look[0] if look else None, "position": position}
+                if ref.get("source_kind") == "character":
+                    dependencies[ref.get("source_image_id")].append(location)
+                elif ref.get("file_id"):
+                    fixed[ref["file_id"]].append(location)
+
+    statement = select(
+        Character.id.label("character_id"), Character.default_actor_id.label("actor_id"),
+        CharacterImage.id.label("member_id"), CharacterImage.view_angle, CharacterImage.is_primary,
+        FileItem.id.label("file_id"), FileItem.size_bytes,
+    ).join(CharacterImage, CharacterImage.character_id == Character.id).outerjoin(
+        FileItem, (FileItem.id == CharacterImage.file_id) & (FileItem.tenant_id == tenant_id)
+        & FileItem.deleted_at.is_(None) & FileItem.delete_requested_at.is_(None),
+    ).where(Character.project_id == project_id).order_by(CharacterImage.id)
+    members = []
+    for row in (await connection.execute(statement)).mappings():
+        dependent = dependencies[row.member_id]
+        if dependent:
+            decision, reason = "blocked", "仍有参考依赖旧成员"
+        elif not row.file_id or row.size_bytes is None:
+            decision, reason = "review", "空槽或原件信息不足，需人工核实"
+        else:
+            decision, reason = "candidate", "仅拟解除旧档案成员，保留原件和固定参考，其他使用与原件仍需核实"
+        members.append({**row, "fixed_references": fixed[row.file_id], "member_references": dependent,
+                        "decision": decision, "reason": reason})
+    return {"tenant_id": tenant_id, "project_id": project_id, "members": members}
+
+
+async def main():
+    """只接受指定项目的只读清单请求，错误不回显连接或业务载荷。"""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["inventory"])
+    parser.add_argument("--tenant-id", required=True)
+    parser.add_argument("--project-id", required=True)
+    args = parser.parse_args()
+    try:
+        engine = create_async_engine(inventory_url(), isolation_level="REPEATABLE READ")
+        try:
+            async with engine.connect() as connection:
+                await connection.execute(text("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"))
+                result = await inventory(connection, args.tenant_id, args.project_id)
+        finally:
+            await engine.dispose()
+    except (ValueError, SQLAlchemyError, TypeError, AttributeError):
+        parser.error("请核实专用合成库、租户、项目及参考数据")
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
