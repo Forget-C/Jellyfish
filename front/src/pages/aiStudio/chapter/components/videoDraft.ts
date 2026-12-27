@@ -1,4 +1,4 @@
-import type { PlanShot, VideoPosition } from '../../../../services/generated'
+import type { PlanRead, PlanShot, VideoPosition } from '../../../../services/generated'
 import { draftDesignPrompt } from '../../designPrompt'
 
 /** 拆分时复制的整镜意图可能包含下一段动作，只取本段明确安排。 */
@@ -28,4 +28,18 @@ export function missingLine(text: string, draft: string) {
     if (found < 0) return line
     index = found + value.length
   }
+}
+
+/** 承接要求保存在前段。绑定原件不代表后段首帧已获准提交。 */
+export function bridgeCondition(plan: PlanRead, previous?: VideoPosition) {
+  const bridge = previous?.segment?.bridge
+  if (!bridge) return
+  if ('still_id' in bridge) {
+    const source = plan.still_positions?.find(item =>
+      item.shot_id === previous.shot_id && item.position.position_id === bridge.still_id)
+    return { bound: !!source?.file_id, label: !source ? '请核对图片来源'
+      : source.file_id ? '动态承接图片已绑定，请核对首帧输入' : '动态承接等待图片' }
+  }
+  if ('file_id' in bridge) return { bound: true, label: '固定承接图片已指定，请核对首帧输入' }
+  return { bound: false, label: 'position_id' in bridge ? '等待前段输出的文件末帧' : '等待人工选帧' }
 }

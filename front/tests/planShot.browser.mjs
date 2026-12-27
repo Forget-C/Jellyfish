@@ -109,6 +109,7 @@ journey: try {
   const [plan] = await send(path + '/shooting-plans')
   const detail = path + '/shooting-plans/' + plan.id
   const initial = await send(detail)
+  assert.equal(plan.storyboard_scene_count, 0)
   const before = await send(controls)
   const canvases = await send(studio + '/generation-canvases')
   const tasks = await send(api + '/api/v1/film/tasks')
@@ -202,6 +203,7 @@ journey: try {
     await page.getByRole('group', { name: '编辑镜头' }).getByRole('button', { name: '取消', exact: true }).click()
   }
   assert.deepEqual(result.direction, initial.direction)
+  assert.equal((await send(path + '/shooting-plans'))[0].storyboard_scene_count, images ? 0 : 1)
   if (images) {
     if (spans) {
       const [a, b] = result.shots[0].staging.players
@@ -255,7 +257,23 @@ journey: try {
     if (still) assert.equal(result.still_positions[4].source, '外拍组')
     assert.equal(result.still_positions.find(row => row.position.purpose === 'image').file_id, file)
   }
+  const progress = async session => {
+    const toggle = session.getByText('查看未交付成果', { exact: true })
+    await toggle.click({ timeout: 5000 })
+    const region = session.getByRole('region', { name: '未交付成果' })
+    const text = await region.innerText({ timeout: 5000 })
+    assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
+    await toggle.click()
+    return text
+  }
   if (still) {
+    await click('返回画布列表')
+    await click(plan.name)
+    const planned = await progress(page)
+    assert.match(planned, /第 1 镜.*已规划/)
+    assert.match(planned, /起始图.*缺正文.*待素材/)
+    assert.match(planned, /独立图片.*缺正文.*已指定素材/)
+    assert.match(planned, /外部制作.*外拍组/)
     const purposes = result.still_positions.map(row => row.position.purpose)
     for (const [i, purpose] of purposes.slice(0, 4).entries()) {
       const field = page.getByLabel('图片提示词正文').nth(i)
@@ -275,7 +293,7 @@ journey: try {
     await click('图片与外部制作')
     await page.getByLabel('制作用途').waitFor()
     assert.equal(await first.inputValue({ timeout: 1500 }), '本地草稿')
-    await page.getByRole('button', { name: /取\s*消/ }).click()
+    await page.getByRole('button', { name: /^取\s*消$/ }).click()
     assert.equal(await first.inputValue(), '本地草稿')
   }
   if (video) {
@@ -399,7 +417,13 @@ journey: try {
       await page.getByText(/动态跟随替代画面.*等待图片/).first().waitFor({ timeout: 4000 })
       const pending = page.locator('p').filter({ hasText: /7–12 秒.*动态承接等待图片/ })
       await pending.waitFor({ timeout: 3000 })
+      const progressBefore = await progress(page)
+      assert.match(progressBefore, /0–7 秒.*缺正文/)
+      assert.match(progressBefore, /7–12 秒.*已有正文.*待素材/)
       await changeStill(true)
+      const progressAfter = await progress(page)
+      assert.match(progressAfter, /7–12 秒.*已有正文.*已指定素材.*核对首帧/)
+      assert.equal(progressAfter.match(/0–7 秒.*/)[0], progressBefore.match(/0–7 秒.*/)[0])
       await page.locator('p').filter({ hasText: /7–12 秒.*动态承接图片已绑定/ }).waitFor({ timeout: 3000 })
       await changeStill(false)
       await pending.waitFor({ timeout: 3000 })
@@ -661,7 +685,7 @@ journey: try {
       assert.ok(item.text.endsWith('晨光'))
     }
     for (const row of result.still_positions) {
-      const text = await page.getByText(row.position.intent, { exact: false }).first().innerText()
+      const text = await page.getByRole('region', { name: '文字分镜' }).locator('span').filter({ hasText: '汽笛前' }).filter({ hasText: row.position.intent }).first().innerText()
       assert.ok(text.includes('汽笛前') && text.includes(row.source || row.file_id || '待补素材'), text)
     }
   }
@@ -728,7 +752,18 @@ journey: try {
   }
   const other = await device({ viewport: { width: 375, height: 768 } })
   await other.goto(list)
+  if (!video && !staging && !design) {
+    await other.getByText(/已完成分镜 1 场.*已交付 0 场/).waitFor({ timeout: 6000 })
+  }
   await other.getByRole('button', { name: plan.name, exact: true }).click()
+  if (!video && !staging && !design) {
+    const saved = await progress(other)
+    if (still) {
+      assert.equal(saved.match(/已有正文/g)?.length, 4)
+      assert.equal(saved.match(/待素材/g)?.length, 3)
+      assert.doesNotMatch(saved, /缺正文/)
+    } else assert.match(saved, /第 1 镜.*仅设计/)
+  }
   for (const session of [page, other]) {
     const region = session.getByRole('region', { name: '文字分镜' })
     const text = await region.innerText()
@@ -1038,6 +1073,17 @@ journey: try {
     for (const prompt of result.position_prompts) {
       assert.deepEqual(partial.position_prompts.find(p => p.position_id === prompt.position_id),
         prompt.position_id === imageId ? { ...prompt, text: '桌左青年，柔光' } : prompt)
+    }
+    if (!migration) {
+      await other.reload()
+      await other.getByRole('button', { name: plan.name, exact: true }).click()
+      const kept = await progress(other)
+      assert.match(kept, /未安排正式对白/)
+      assert.match(kept, /7–12 秒.*已有正文/)
+      assert.equal(kept.match(/已有正文/g)?.length, 3)
+      assert.equal(await other.getByLabel('图片提示词正文').inputValue(), '桌左青年，柔光')
+      assert.deepEqual(await storyboardRequests(other, controls).send(detail), partial)
+      assert.equal((await send(controls)).direction_calls.length, (before.direction_calls?.length ?? 0) + 4)
     }
     const retry = panel.getByRole('button', { name: '仅重试此位置' })
     for (const issue of [/正文不能为空/, /核对说明和代号列表/]) {

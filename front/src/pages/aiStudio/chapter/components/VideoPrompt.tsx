@@ -8,7 +8,7 @@ import { usePromptImages } from './PromptImages'
 import { useContext, useRef, useState } from 'react'
 import type { PlanRead, PlanShot, VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-import { videoDraft } from './videoDraft'
+import { bridgeCondition, videoDraft } from './videoDraft'
 import type { ShotChange } from './ShootingPlanName'
 
 export function VideoPrompt({ row, previous, shot, plan, busy, save, model }: {
@@ -44,14 +44,7 @@ export function VideoPrompt({ row, previous, shot, plan, busy, save, model }: {
   const draft = videoDraft(row, shot)
   const problem = model !== row.model_id ? '模型已变更，请重新核对' : draft.issue
   const text = edit ?? saved?.text ?? draft.text ?? ''
-  // 承接要求记在前段。仅展示当前解析结果，不能据此添加后段输入或改写已存正文。
-  const bridge = previous?.segment?.bridge
-  const source = bridge && 'still_id' in bridge && plan.still_positions?.find(item =>
-    item.shot_id === shot_id && item.position.position_id === bridge.still_id)
-  const condition = bridge && ('still_id' in bridge
-    ? !source ? '请核对图片来源' : source.file_id ? '动态承接图片已绑定，请核对首帧输入' : '动态承接等待图片'
-    : 'position_id' in bridge ? '等待前段输出的文件末帧'
-    : 'file_id' in bridge ? '固定承接图片已指定，请核对首帧输入' : '等待人工选帧')
+  const condition = bridgeCondition(plan, previous)?.label
   return <div style={{ overflowWrap: 'anywhere' }}>
     <p>{row.start_seconds}–{row.end_seconds} {t('秒')} · {t('视频提示词')} · {t(edit !== undefined || images.changed ? '尚未保存' : saved ? '已保存' : '按设计编写')}
       {' · '}{t('提示词限制未知')}{problem && <strong> · {t(problem)}</strong>}
