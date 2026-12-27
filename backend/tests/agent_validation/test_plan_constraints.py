@@ -62,9 +62,12 @@ async def test_locate_missing_shot(tmp_path):
         assert gap["target"] == "turn" and gap["reason"] == "缺少承担镜头"
         assert gap["shot_ids"] == [first["id"], last["id"]]
         assert gap["impact"] and gap["next_step"]
+        listing = CHAPTER + "/shooting-plans"
+        assert (await client.get(listing)).json()["data"][0]["storyboard_scene_count"] == 0
         fixed = await put(add_shot=shot("turn", "转身"), shot_position=2)
         assert not fixed.get("shot_issues")
         assert fixed["shots"][::2] == saved["shots"]
+        assert (await client.get(listing)).json()["data"][0]["storyboard_scene_count"] == 1
 
 
 @pytest.mark.asyncio
