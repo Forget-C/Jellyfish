@@ -10,8 +10,12 @@ FIRST = '兄弟走到桌边站定。'
 SECOND = '两人面对面交谈。'
 
 
-@pytest.mark.parametrize('legal', [True, False])
-def test_production_segments(legal):
+@pytest.mark.parametrize('scenario', ['legal', 'conflict', 'later', 'edited', 'retry'])
+def test_production_segments(scenario):
+    legal = scenario != 'conflict'
+    later = scenario in ('later', 'edited', 'retry')
+    unavailable = scenario == 'retry'
+    drafts = []
     assert not (BACKEND / '.env').exists()
     first, second = (FIRST, SECOND) if legal else ('从零到第六秒，' + FIRST, '随后两人连续交谈四秒。')
     source = first + second
@@ -31,12 +35,21 @@ def test_production_segments(legal):
                                    designs=[dict(card_id=item['card']['id'], placement='before') for item in inputs['designs']]))
         if 'storyboard_draft' in inputs:
             return json.dumps(dict(issues=[]))
+        drafts.append(source)
         return json.dumps(dict(shots=[dict(id='conversation', excerpt=source, estimated_seconds=10)]))
 
     paths = []
 
     def observe(receipts, case):
         class Listener(stream_provider(receipts, case)):
+            def do_POST(self):
+                if unavailable and len(receipts) == 2:
+                    size = int(self.headers['Content-Length'])
+                    receipts.append(dict(request=json.loads(self.rfile.read(size)), size=size, http=400))
+                    self.send_error(400, 'Planning unavailable')
+                    return
+                super().do_POST()
+
             def parse_request(self):
                 parsed = super().parse_request()
                 if parsed:
@@ -63,20 +76,58 @@ def test_production_segments(legal):
         scene = post(DIRECTING + '/sequences', title='店内', position=0, source_version=get(DIRECTING)['source_version'],
                      span=dict(start=0, end=len(source)))
         tasks = DIRECTING + '/sequences/' + scene['id'] + '/storyboards'
-        accepted = post(tasks, request_id='plan', name='分镜', text_model_id='model', production_model_id=target['id'],
-                        basis_token=get(tasks + '/basis')['token'], interactive=True)
+        accepted = post(tasks, request_id='plan', name='分镜', text_model_id='model', production_model_id=None if later else target['id'],
+                        pending_modality='video', basis_token=get(tasks + '/basis')['token'], interactive=True)
         assert not paths
         task = accepted['task_id']
         detail = tasks + '/' + task
         worker = launch()
-        wait_for(worker, lambda: get(detail)['status'] in ('failed', 'succeeded') or
-                 get(detail)['stage'] == 'awaiting_storyboard_answer')
-        result = get(detail)
-        canvas = get('/api/v1/studio/generation-canvases/' + accepted['canvas_id'] + '?project_id=project')
+        canvas_path = '/api/v1/studio/generation-canvases/' + accepted['canvas_id'] + '?project_id=project'
+
+        def finish(path):
+            wait_for(worker, lambda: get(path)['status'] in ('failed', 'succeeded') or
+                     get(path)['stage'] == 'awaiting_storyboard_answer')
+            return get(path)
+
+        result = finish(detail)
+        canvas = get(canvas_path)
+        offset = 0
+        if later:
+            [design] = canvas['document']['storyboard']['shots']
+            assert not design['model_card_ids'] and result['production_base_revision'] == canvas['revision']
+            offset = len(receipts)
+            print(task, 'design', offset)
+            assert get('/api/v1/film/tasks/' + task + '/result')['usage']['plan']['requests'] == offset
+            production = detail + '/production'
+            command = dict(request_id='later', expected_revision=canvas['revision'], production_model_id=target['id'])
+            if scenario == 'edited':
+                next(c for c in canvas['document']['cards'] if c['id'] == design['card_id'])['name'] = '修改镜头'
+                edited = client.put(canvas_path, json=dict(request_id='edited', expected_revision=canvas['revision'],
+                                                           document=canvas['document'])).raise_for_status().json()['data']
+                command['expected_revision'] = edited['revision']
+                denied = client.post(production, json=command)
+                assert denied.status_code == 409 and '已修改' in denied.text
+                assert len(paths) == offset and get(canvas_path)['revision'] == edited['revision']
+                return
+            task = post(production, **command)['task_id']
+            assert post(production, **command)['task_id'] == task
+            detail = tasks + '/' + task
+            result = finish(detail)
+            if unavailable:
+                assert result['status'] == 'failed', result
+                assert get(canvas_path)['document'] == canvas['document']
+                unavailable = False
+                basis = get(detail + '/retry/basis')
+                assert basis['production_only']
+                task = post(detail + '/retry', request_id='retry', basis_token=basis['basis']['token'])['task_id']
+                result = finish(tasks + '/' + task)
+            canvas = get(canvas_path)
+            assert drafts == [source]
+            assert canvas['document']['storyboard']['shots'][0]['shot_id'] == design['shot_id']
         print(task, result['status'], [r['size'] for r in receipts])
         assert paths == [('POST', '/v1/chat/completions')] * len(receipts)
         assert receipts and all(r['request']['model'] == 'gpt-4o' for r in receipts)
-        assert get('/api/v1/film/tasks/' + task + '/result')['usage']['plan']['requests'] == len(receipts)
+        assert get('/api/v1/film/tasks/' + task + '/result')['usage']['plan']['requests'] == len(receipts) - offset
         if legal:
             assert result['review_state'] == 'passed', result
             [shot] = canvas['document']['storyboard']['shots']
