@@ -49,7 +49,12 @@ def stream_provider(receipts, case):
                 self.send_error(400)
                 return
             text = case(request) if callable(case) else reply(request, case)
-            chunk = dict(choices=[dict(index=0, delta=dict(content=text), finish_reason='stop')])
+            if isinstance(text, list):
+                delta = dict(tool_calls=[dict(item, index=i) for i, item in enumerate(text)])
+                finish = 'tool_calls'
+            else:
+                delta, finish = dict(content=text), 'stop'
+            chunk = dict(choices=[dict(index=0, delta=delta, finish_reason=finish)])
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
