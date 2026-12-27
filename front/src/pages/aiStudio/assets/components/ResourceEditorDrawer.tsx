@@ -1241,7 +1241,10 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
             setRoleNote(saved.roleNote)
             setLookNote(saved.lookNote)
             setAppearance(saved.appearance)
-            if (!editSource) setEditingAngles(saved.angles)
+            if (!editSource) {
+              const valid = saved.angles.every(value => angles.some(angle => angle.value === value))
+              setEditingAngles(valid ? saved.angles : [])
+            }
             if (imageModels.some(item => item.id === saved.model)) setSelectedModel(saved.model)
           }}>{uiText('恢复生成设置')}</Button>} />)}
         {editSource &&
@@ -1297,6 +1300,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           }} />}
         <div className="asset-generation-basics">
           {fullDetail && <label>{uiText("图片模型")}<Select className="w-full" aria-label={uiText("图片模型")} value={selectedModel} options={imageModels.map(model => ({ value: model.id, label: model.name }))} onChange={setSelectedModel} />{modelsFailed && <Alert type="error" message={uiText("读取图片模型失败")} action={<Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型列表")}</Button>} />}</label>}
+          {generationLook && !editSource && !editingAngles.length && <Alert type="warning" message={uiText('旧视角已不可用，请重新选择。')} />}
           {editingGeneration.mode !== 'edit' && <div className="asset-generation-angles" role="group" aria-label={uiText("本次生成角度")}><span>{uiText("本次生成角度")}</span><Checkbox.Group options={angles.map(angle => ({ ...angle, label: uiText(angle.label), disabled: (!!generationLook && acceptedAngles.current.has(angle.value)) || (editingAngles.length === 1 && editingAngles[0] === angle.value) }))} value={editingAngles} onChange={values => {
             if (!values.length) return
             if (generationLook && Object.keys(previews).length) setShowPreview(true)
