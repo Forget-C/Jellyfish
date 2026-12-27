@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Checkbox, Empty, Flex } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
-import type { CanvasSelectionResult, CanvasPrecheck, CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, CanvasSnapshot, ImageModelCard, ShotDesignCard, TextModelCard, VideoModelCard } from '../../../services/generated'
+import type { CanvasPrecheck, CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, CanvasSnapshot, ImageModelCard, ShotDesignCard, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { sourceKey } from './promptRules'
@@ -9,12 +9,12 @@ import { RunPreview } from './RunPreview'
 import { productionLabels } from './ShotProductions'
 import { arrangedPositions, externalSourceTitle, positionText } from './ShotPositions'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
-import { activeNode, canvasNodeStatusLabels, resultOnlyInHistory } from './useGenerationCanvasRuntime'
+import { type SelectionResult, activeNode, canvasNodeStatusLabels, resultOnlyInHistory } from './useGenerationCanvasRuntime'
 
 type Model = ImageModelCard | TextModelCard | VideoModelCard
 export type ProductionContext = {
-  selection?: CanvasSelectionResult[]
-  submitSelection: (items?: CanvasPrecheck[]) => Promise<void>
+  selection?: SelectionResult[]
+  submitSelection: (items?: CanvasPrecheck[], skipped?: SelectionResult[]) => Promise<void>
   checkCards?: (ids: string[]) => Promise<CanvasPrecheck[] | undefined>
   checking: boolean
   canvas: CanvasDocument
@@ -187,7 +187,7 @@ export function GenerationControl({ selection, submitSelection, checkCards, chec
   }
 
   const unresolved = selection?.some(item => item.status === 'unknown')
-  const statusLabels = { accepted: '已受理', busy: '占用中', stale: '输入过期', blocked: '受阻', unknown: '待核实' }
+  const statusLabels = { skipped: '未提交', accepted: '已受理', busy: '占用中', stale: '输入过期', blocked: '受阻', unknown: '待核实' }
   if (review && checkCards && review.length === checked.length &&
       review.every(({ card_id }, index) => card_id === checked[index] && byId.has(card_id))) {
     const entries = review.map(preview => {
@@ -220,7 +220,11 @@ export function GenerationControl({ selection, submitSelection, checkCards, chec
       <span>{t('费用未知')}</span>
       <Button disabled={checking || unresolved || !entries.some(item => item.allowed)} onClick={() => {
         setReview(undefined)
-        void submitSelection(entries.filter(item => item.allowed).map(item => item.preview))
+        void submitSelection(entries.filter(item => item.allowed).map(item => item.preview),
+          entries.filter(item => !item.allowed).map(({ preview }) => ({
+            card_id: preview.card_id, status: 'skipped',
+            message: preview.diagnostics?.find(issue => issue.blocks.includes('run'))?.message ?? t('未就绪'),
+          })))
       }}>{t('确认生成就绪项')}</Button>
       <Button onClick={() => setReview(undefined)}>{t('取消核对')}</Button>
       {entries.map(({ preview, card, shot, position, state, allowed }) => <details key={card.id}>

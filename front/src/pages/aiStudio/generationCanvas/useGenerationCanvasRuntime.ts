@@ -20,7 +20,8 @@ type RuntimeSnapshot = CanvasSnapshot & { outputScope?: string }
 const empty = (): RuntimeSnapshot => ({ cursor: 0, runs: [], current_outputs: {} })
 const describe = (reason: unknown) => reason instanceof ApiError && reason.body?.data?.code
   ? `${reason.body.data.code}: ${reason.body.data.message}` : '请求结果未知，请核实原请求；不会自动重复生成'
-type Selection = { commands: CanvasSelectionItem[], results: CanvasSelectionResult[] }
+export type SelectionResult = CanvasSelectionResult | { card_id: string, status: 'skipped', message: string }
+type Selection = { commands: CanvasSelectionItem[], results: SelectionResult[] }
 type Pending = { cardId: string; command: CanvasRunSubmit }
 
 /** Runtime is an observation projection, never an editable CanvasDocument. Unknown
@@ -146,7 +147,7 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
     finally { if (s === state.current) { s.checking = false; setChecking(undefined) } }
   }
   // 先持久化原请求。断线后只用单卡回执接口查询，绝不补交。
-  const submitSelection = async (items?: CanvasPrecheck[]) => {
+  const submitSelection = async (items?: CanvasPrecheck[], skipped: SelectionResult[] = []) => {
     const s = state.current
     if (!canvasId || s.scope !== scope || s.submitting || s.checking || s.pending || storageBlocked) return
     if (items && (!items.length || unresolved || !canEdit() || items.some(item => !item.can_run || !item.preview_token))) return
@@ -156,10 +157,11 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
     s.submitting = true
     setSubmitting(true)
     setError('')
-    const remember = (results: CanvasSelectionResult[]) => {
+    const remember = (results: SelectionResult[]) => {
       if (s !== state.current) return
-      storeCanvasItem(selectionKey, { commands, results })
-      setSelection({ commands, results })
+      const record = { commands, results: [...results, ...skipped] }
+      storeCanvasItem(selectionKey, record)
+      setSelection(record)
     }
     try {
       if (items) {
@@ -179,6 +181,9 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
         }
       }
     } catch (reason) {
+      if (items && reason instanceof ApiError && [403, 404, 422].includes(reason.status)) {
+        remember(commands.map(({ card_id }) => ({ card_id, status: 'blocked' })))
+      }
       if (s === state.current) setError(describe(reason))
     } finally {
       if (s === state.current) { s.submitting = false; setSubmitting(false); refreshSnapshot() }

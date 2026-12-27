@@ -212,16 +212,28 @@ try {
   assert.equal((await send(endpoint('/runtime'))).runs.length, 1)
   assert.equal((await send(controls)).media_calls.length, 1)
   await button('核对本次生成').click()
-  const selection = page.waitForResponse(response => response.url().includes('/run-selection?'))
+  // 等真实提交落库后中断一次响应，恢复只能查询原请求。
+  let accepted, items
+  const submissions = []
+  page.on('request', request => {
+    if (request.url().includes('/run-selection?')) submissions.push(request.postDataJSON())
+  })
+  await page.route('**/run-selection?*', async route => {
+    items = route.request().postDataJSON()
+    accepted = (await (await route.fetch()).json()).data
+    await route.abort()
+  }, { times: 1 })
+  const lost = page.waitForEvent('requestfailed', request => request.url().includes('/run-selection?'))
   await button('确认生成就绪项').click({ timeout: 5000 })
-  const response = await selection
-  const items = response.request().postDataJSON()
+  await lost
   assert.deepEqual(items.map(item => item.card_id).sort(), ['daytime', 'sun'])
-  const accepted = (await response.json()).data
   assert.deepEqual(accepted.map(item => item.status), ['accepted', 'accepted'])
-  await drawer.getByText('已受理', { exact: true }).first().waitFor({ timeout: 5000 })
   await page.reload()
   await button('生成控制').click()
+  await button('核实运行请求').click({ timeout: 5000 })
+  await drawer.getByText('已受理', { exact: true }).nth(1).waitFor({ timeout: 5000 })
+  await drawer.getByText('未提交', { exact: true }).waitFor({ timeout: 3000 })
+  assert.equal(submissions.length, 1)
   let nodes
   for (let i = 0; i < 120; i++) {
     const { runs } = await send(endpoint('/runtime'))
