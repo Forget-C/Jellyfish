@@ -12,4 +12,3 @@ export type CanvasSelectionResult = {
     receipt?: (CanvasRunAccepted | null);
     message?: (string | null);
 };
-

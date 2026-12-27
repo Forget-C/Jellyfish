@@ -10,4 +10,3 @@ export type CanvasSelectionItem = {
     preview_token: string;
     card_id: string;
 };
-
