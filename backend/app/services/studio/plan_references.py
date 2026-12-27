@@ -68,25 +68,27 @@ async def plan_references(db, ids: set[str], project_id: str | None = None) -> l
                 ))
         item_scenes = {item["id"]: scene["id"] for scene in script["scenes"] for item in scene["items"]}
         shot_scenes = {shot["id"]: item_scenes.get(shot["item_ids"][0], "") for shot in rows or []}
-        for row, file_id, purpose in production_images(stills, videos, alternatives):
+        for row, file_id, purpose in production_images(shot_scenes, stills, videos, alternatives):
             if file_id in ids:
                 result.append(FilePlanLocation(
                     file_id=file_id, project_id=project, chapter_id=chapter, chapter_title=title,
-                    plan_id=plan, plan_name=name, scene_id=shot_scenes.get(row["shot_id"], ""),
+                    plan_id=plan, plan_name=name, scene_id=shot_scenes[row["shot_id"]],
                     shot_id=row["shot_id"], object_id=row["position"]["position_id"], purpose=purpose,
                 ))
     return result
 
 
-def production_images(stills, videos, alternatives):
+def production_images(current, stills, videos, alternatives):
     """仅追踪实际图片。按镜和位置解析动态承接，未到的输出不登记。"""
     sources = {}
     for row in stills or []:
-        if file_id := row.get("file_id"):
+        if row["shot_id"] in current and (file_id := row.get("file_id")):
             sources[row["shot_id"], row["position"]["position_id"]] = file_id
             yield row, file_id, "图片安排"
     for group in [videos or [], *(take["positions"] for take in alternatives or [])]:
         for row in group:
+            if row["shot_id"] not in current:
+                continue
             bridge = (row.get("segment") or {}).get("bridge") or {}
             if bridge.get("kind") == "alternative":
                 yield row, bridge["file_id"], "固定承接"

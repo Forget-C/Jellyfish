@@ -654,6 +654,21 @@ try {
       result = changed
     }
   }
+  if (follow) {
+    await click('核对原件')
+    const preview = page.getByRole('img', { name: '承接原件' })
+    await preview.waitFor({ timeout: 5000 })
+    await preview.evaluate(image => image.decode())
+    const file = result.still_positions[2].file_id
+    assert.ok((await preview.getAttribute('src')).includes(file))
+    await click('删除镜头')
+    const removed = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('确认删除镜头')
+    assert.ok((await removed).ok())
+    assert.deepEqual((await send(detail)).shots, [])
+    assert.deepEqual((await send(studio + '/files/' + file)).plan_locations, [])
+    assert.deepEqual((await send(detail + '/discard-preview')).plan.references, [])
+  }
   // 公开接口也允许只建文字方案，不能把本机预填的项目要求写回空要求。
   await click('返回画布列表')
   const empty = path + '/shooting-plans/' + crypto.randomUUID()
