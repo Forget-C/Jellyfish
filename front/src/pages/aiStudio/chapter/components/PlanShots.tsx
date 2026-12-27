@@ -1,3 +1,4 @@
+import { ShotSplit, SplitOrigin } from './ShotSplit'
 import { ShotBeats } from './ShotBeats'
 import { ShotStagingFields, stagingForSave } from './ShotStagingFields'
 import { OriginalShots, originalItems } from './OriginalShots'
@@ -23,10 +24,11 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
   const [applying, setApplying] = useState<string>()
   const [draft, setDraft] = useState<PlanShot>()
   const [position, setPosition] = useState<number>()
+  const [splitting, setSplitting] = useState<string>()
   const [deleting, setDeleting] = useState<string>()
   const [filter, setFilter] = useState('')
   const [destination, setDestination] = useState<string>()
-  useDesignFocus('shot', id => { setFilter(''); setDestination(id) }, busy || !!draft || !!deleting || !!applying, '')
+  useDesignFocus('shot', id => { setFilter(''); setDestination(id) }, busy || !!draft || !!splitting || !!deleting || !!applying, '')
   useLayoutEffect(() => {
     if (!destination) return
     const article = document.getElementById('plan-shot-' + destination)
@@ -77,7 +79,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       {range && <><br />{t('声画范围')} · {range.scope}
         {range.handoff && <> · {t('交接位置')} · {range.handoff}</>}</>}
       {camera && <><br />{t('摄影方向')} · {camera.text} {changed && t('待核对')}</>}
-      <Button size="small" disabled={busy || navigatingDisabled || !!draft || !!applying || !!deleting}
+      <Button size="small" disabled={busy || navigatingDisabled || !!draft || !!applying || !!splitting || !!deleting}
         onClick={() => locate({ part: 'objects', target: id })}>{t('核对本镜制作对象')}</Button>
     </p>
   }
@@ -108,7 +110,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
   }
   return <section aria-label={t('文字分镜')}>
     <h4>{t('文字分镜')} · {plan.shots?.length ?? 0}</h4>
-    <OriginalShots plan={plan} disabled={busy || !!draft || !!deleting || !!applying}
+    <OriginalShots plan={plan} disabled={busy || !!draft || !!splitting || !!deleting || !!applying}
       start={(shot, at) => { setFilter(''); setDraft(shot); setPosition(at); reportRisk(true) }} />
     {!!plan.shot_issues?.length && <section aria-label={t('分镜规则核对')}>
       <details>
@@ -127,7 +129,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
         {total !== exact && <strong role="alert">{t('待核对')}</strong>}</>}
     </p>}
     {!!shots.length && <label>{t('按剧本位置查镜头')}
-      <select disabled={!!draft || !!deleting || !!applying || busy} style={{ width: '100%', minHeight: 36 }} value={filter}
+      <select disabled={!!draft || !!splitting || !!deleting || !!applying || busy} style={{ width: '100%', minHeight: 36 }} value={filter}
         onChange={e => setFilter(e.target.value)}>
         <option value="">{t('全部位置')}</option>
         {positions.map(row => <option key={row.id} value={row.id}>{row.text}</option>)}
@@ -137,14 +139,15 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       <strong>{t('第 {{count}} 镜', { count: index + 1 })} · {shot.duration} {t('秒')}</strong>
       {shot.original_number && <> · {t('原稿镜号')} {shot.original_number}</>}
       {timing(shot)}
+      <SplitOrigin plan={plan} shot={shot} />
       <ShotBeats plan={plan} shot={shot} />
       {shot.item_ids.map(id => source(id, shot))}
       <ShotStagingFields plan={plan} shot={shot} />
       {fields.map(field => shot[field] && <p key={field}>{t(labels[field])} · {shot[field]}</p>)}
-      <ShotDesigns plan={plan} shot={shot} busy={busy || !!draft || !!deleting || (!!applying && applying !== shot.id)}
+      <ShotDesigns plan={plan} shot={shot} busy={busy || !!draft || !!splitting || !!deleting || (!!applying && applying !== shot.id)}
         apply={apply} locate={locate} navigatingDisabled={navigatingDisabled}
         reportRisk={active => { setApplying(active ? shot.id : undefined); reportRisk(active) }} />
-      {!draft && !deleting && !applying && <Space wrap>
+      {!draft && !splitting && !deleting && !applying && <Space wrap>
         {!!originalItems(plan, shot).length && <Button disabled={busy} onClick={() => {
           setDraft({ ...shot, redesigned: true }); reportRisk(true)
         }}>{t('重做本镜')}</Button>}
@@ -152,8 +155,11 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
         <Button disabled={busy || !options.length} onClick={() => start(index + 1)}>{t('在此前插入')}</Button>
         {move(shot, index, -1)}
         {move(shot, index, 1)}
+        <Button aria-label={t('拆镜')} disabled={busy} onClick={() => { setSplitting(shot.id); reportRisk(true) }}>{t('拆镜')}</Button>
         <Button danger disabled={busy} onClick={() => setDeleting(shot.id)}>{t('删除镜头')}</Button>
       </Space>}
+      {splitting === shot.id && <ShotSplit plan={plan} shot={shot} busy={busy} save={save}
+        close={() => { setSplitting(undefined); reportRisk(false) }} />}
       {deleting === shot.id && <>
         {shots.map((other, i) => plan.shot_designs?.[other.id]?.some(row => row.other_id === shot.id) &&
           <p key={other.id}>{t('第 {{count}} 镜', { count: i + 1 })} · {t('他镜承担')} · {t('待核对')}</p>)}
@@ -166,7 +172,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
         </Space>
       </>}
     </article>)}
-    {!draft ? <Button disabled={busy || !!applying || !!deleting || !options.length} onClick={() => start()}>
+    {!draft ? <Button disabled={busy || !!applying || !!splitting || !!deleting || !options.length} onClick={() => start()}>
       {t('手写一镜')}</Button> : <fieldset disabled={busy} style={{ minWidth: 0, display: 'grid', gap: 8 }}>
       <legend>{editing ? t('编辑镜头') : t('新镜头，尚未保存')}</legend>
       {!!mapped?.length && <p>{t('核对原稿要求后保存本镜')} · {mapped.map(item =>

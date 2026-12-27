@@ -274,6 +274,24 @@ class PlanShot(ShotContent):
     limit_seconds: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False, description="人工时长上限，独立于预计时长")
 
 
+class ShotCut(BaseModel, extra="forbid", str_strip_whitespace=True):
+    kind: Literal["action", "dialogue", "sound", "time", "script"]
+    note: str = Field(min_length=1)
+
+
+class SplitShot(ShotCut):
+    """一次切点产生两镜，局部设计按来源指定后镜承担，其余归前镜。"""
+    shot_id: UUID
+    parts: list[PlanShot] = Field(min_length=2, max_length=2)
+    second_designs: list[str] = Field(default_factory=list)
+
+
+class ShotSplitRecord(ShotCut):
+    """保留原画面和约束，供连续拆镜后回看。"""
+    original: PlanShot
+    children: list[UUID]
+
+
 DesignStatus = Literal["here", "elsewhere", "production", "exception", "conflict"]
 
 
@@ -305,6 +323,7 @@ class PlanSave(BaseModel):
     apply_design: ApplyDesign | None = None
     add_shot: PlanShot | None = None
     edit_shot: PlanShot | None = None
+    split_shot: SplitShot | None = None
     move_shot: UUID | None = None
     delete_shot: UUID | None = None
     confirm_original: bool = Field(False, strict=True, description="本次已核对原稿保护要求，限所见方案修订")
@@ -369,6 +388,7 @@ class PlanRead(PlanIdentity):
     shot_issues: list[ShotIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
     shot_timing: dict[str, ShotTiming] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shot_designs: dict[str, list[ShotDesign]] = Field(default_factory=dict)
+    shot_splits: list[ShotSplitRecord] = Field(default_factory=list)
     shots: list[PlanShot] = Field(default_factory=list)
     video_models: dict[str, str | None] = Field(default_factory=dict, description="按正式场次保存的目标模型编号，null 仅做设计")
     requirements: PlanRequirements | None
