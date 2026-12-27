@@ -1,20 +1,17 @@
 """独立检查位置正文，另行授权后仅提修正候选，禁止重绑引用。"""
 import json
-from pathlib import Path
 from typing import Literal
 
 from fastapi import HTTPException
-from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 
 from app.models.task import Task
 from app.schemas.studio.shooting_plans import PositionPrompt
-from app.services.generation_canvas.assistant_skills import skill_catalog
 from app.services.chapters.direction_agent import DirectionResult
 from app.services.chapters.plan_writing import Reply, writing_scope
 from app.services.chapters.shooting_plans import detail
-from app.services.chapters.storyboard_draft import _can_retry, _control, _read_and_propose
+from app.services.chapters.storyboard_draft import _can_retry, _control, _read_and_propose, independent_review
 from app.services.directing.errors import DirectingOutputError
 
 
@@ -60,6 +57,12 @@ class Report(BaseModel, extra='forbid'):
     findings: list[Finding]
 
 
+def _positions(scope):
+    """按授权时同步构造的稳定位置列表索引，沿用已有快照结构。"""
+    ids = (item['id'] for item in scope.scenes[0]['items'])
+    return dict(zip(ids, scope.storyboard['prompt_review'], strict=True))
+
+
 def review_prompts(llm, scope):
     """只允许报告本次审查的位置及其实际素材序号。"""
     if scope.storyboard.get("inspection"):
@@ -69,7 +72,7 @@ def review_prompts(llm, scope):
         report = Report.model_validate_json(reply.text)
     except ValidationError as error:
         raise DirectingOutputError('请逐项提供位置、分类、归属、依据及影响') from error
-    positions = {row['position']['position']['position_id']: row for row in scope.storyboard['prompt_review']}
+    positions = _positions(scope)
     for item in report.findings:
         if (item.position not in positions or (item.layer == '引用' and not item.reference)
                 or (item.reference and item.reference > len(positions[item.position]['references']))):
@@ -137,7 +140,7 @@ def correct_prompt(llm, scope):
     draft = board['original']['draft']
     count = board['original']['count']
     position = draft['position_id']
-    row = next(p for p in board['prompt_review'] if p['position']['position']['position_id'] == position)
+    row = _positions(scope)[position]
     codes = [r['code'] for r in row['references']]
     issue = board['inspection']['correction']
     previous = draft['text']
@@ -187,13 +190,8 @@ def _attempt(llm, scope, instruction, codes):
         answer = Reply.model_validate_json(reply.text)
         if answer.codes != codes or any(code in answer.text for code in codes):
             raise DirectingOutputError('请保持授权引用及其顺序')
-        skill = skill_catalog(Path(__file__).with_name('skills'))['plan-prompt-review']
         payload = dict(candidate=answer.text, correction=board['inspection']['correction'], prompts=board['prompt_review'])
-        if not llm.budget.recovering:
-            _control(llm, scope, 'model')
-        llm.budget.storyboard_followups = 0
-        review = llm.invoke([SystemMessage(content=skill.instructions()),
-                             HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
+        review = independent_review(llm, scope, 'plan-prompt-review', payload)
         return answer, Recheck.model_validate_json(review.text)
     except ValidationError as error:
         raise DirectingOutputError('修正或复查不完整，保留原稿') from error

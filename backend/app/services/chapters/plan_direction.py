@@ -1,4 +1,5 @@
 """以方案实际采用的剧本和要求受理导演任务。"""
+from copy import deepcopy
 from hashlib import sha256
 import json
 from typing import Literal, get_args
@@ -276,6 +277,32 @@ def _carry_states(plan, items):
             state['text'] = edge['excerpt']
         states.append(state)
     return states
+
+
+def review_neighbors(plan, scope):
+    """首审只读剧本呈现顺序中的相邻场边界，跨场共用镜不外发。"""
+    scenes = [scene for scene in plan.structured_script['scenes'] if scene['id'] in plan.shooting_order]
+    index = next(i for i, scene in enumerate(scenes) if scene['id'] == scope.target)
+    neighbors = {}
+    for side, pos in (('before', index-1), ('after', index+1)):
+        if not 0 <= pos < len(scenes):
+            continue
+        items = {item['id'] for item in scenes[pos]['items']}
+        shots = reversed(plan.shots) if side == 'before' else plan.shots
+        shot = next((row for row in shots if items.intersection(row['item_ids'])), None)
+        if not shot:
+            continue
+        if not items.issuperset(shot['item_ids']):
+            neighbors[side] = None
+            continue
+        fields = ('id', 'picture', 'sound', 'technique', 'duration', 'beats', 'source_ranges', 'staging')
+        boundary = deepcopy({key: shot[key] for key in fields if key in shot})
+        for player in (boundary.get('staging') or {}).get('players', []):
+            for entry in [player, *player.get('spans', [])]:
+                entry.pop('reference', None)
+        neighbors[side] = boundary
+    if neighbors:
+        scope.storyboard['neighbors'] = neighbors
 
 
 async def requested_scope(db, project_id, plan, target, redo, art_place, suggestion, *, profession: Profession, reveal_check=False):
@@ -575,8 +602,10 @@ async def submit_direction(db, chapter, plan_id, body):
         raise HTTPException(422, '只读审查不能同时授权其他专业或等待生成')
     if body.wait_for_scene and not body.storyboard:
         raise HTTPException(422, '仅分镜可授权等待直接前场')
-    if body.storyboard and not body.writing and (body.coordinate_from or body.suggestion):
-        raise HTTPException(422, '分镜草案仅使用本场已采用的设计')
+    if body.storyboard and not body.writing:
+        if body.coordinate_from or (body.suggestion and any((
+                body.structure, body.shot_review, body.prompt_review, body.prompt_correction))):
+            raise HTTPException(422, '本次建议只适用于分镜生成或正文编写，不混用协调授权')
     if body.reveal_check and (not body.camera or body.coordinate_from):
         raise HTTPException(422, '揭示核对只适用于单项摄影')
     if body.prompt_correction:
@@ -615,6 +644,8 @@ async def submit_direction(db, chapter, plan_id, body):
         if not body.shot_review and not body.structure and not body.writing and not body.prompt_review and not body.prompt_correction:
             from app.services.chapters.plan_wait import require_boards
             require_boards(plan, scope, body.wait_for_scene)
+            if not body.wait_for_scene:
+                review_neighbors(plan, scope)
         from app.models.llm import ModelSettings
         from app.services.llm.model_capabilities import require_storyboard_tools
         model_id = await db.scalar(select(ModelSettings.default_text_model_id))
@@ -746,6 +777,8 @@ async def _current_scope(db, project_id, plan, scope):
     if scope.storyboard and scope.storyboard.get('predecessors'):
         from app.services.chapters.plan_wait import require_boards
         require_boards(plan, actual, recheck=True)
+    if 'neighbors' in (scope.storyboard or {}):
+        review_neighbors(plan, actual)
     actual.problem = scope.problem
     actual.problem_excerpt = scope.problem_excerpt
     actual.excluded = scope.excluded

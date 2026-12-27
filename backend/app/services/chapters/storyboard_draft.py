@@ -91,7 +91,7 @@ def _control(llm, scope, kind, covered=frozenset()):
 
 def _read_and_propose(llm, scope, skill_name, instruction):
     """Deep Agent 限定一次只读查阅和一次提交，共用方案 Worker 的外发及恢复控制。"""
-    feedback = scope.model_dump_json(exclude={'storyboard': {'original'}})
+    feedback = scope.model_dump_json(exclude={'storyboard': {'original', 'neighbors'}})
 
     @tool
     def read_direction_scope() -> str:
@@ -145,6 +145,11 @@ def generate_structure(llm, scope):
 
 
 def generate_draft(llm, scope):
+    """返回候选镜头（仅审查时为空）、执行裁决和审查结果。
+
+    仅在核实进展且获准时追加一次修正。恢复重放沿用原调用额度，
+    新请求须留足复查余量。第二轮未通过时保留首轮候选并合并问题。
+    """
     inspection = scope.storyboard.get('inspection')
     name = 'plan-shot-review' if inspection else 'plan-storyboard'
     instruction = '调用 read_direction_scope 查阅一次，仅审查 inspection。' if inspection else '请完成本场文字分镜草案。'
@@ -288,7 +293,7 @@ def _detail(llm, scope, text, prompt):
     shots = []
     while batches:
         positions = batches.pop(0)
-        payload = dict(basis=scope.model_dump(mode='json'), order=order, positions=positions,
+        payload = dict(basis=scope.model_dump(mode='json', exclude={'storyboard': {'neighbors'}}), order=order, positions=positions,
                        previous=shots[-1].model_dump() if shots else None)
         if not llm.budget.recovering:
             _control(llm, scope, 'model')
@@ -357,6 +362,16 @@ def _coverage_gaps(scope, coverage):
             for scene in scope.scenes for item in scene['items'] if not coverage[item['id']]]
 
 
+def independent_review(llm, scope, skill_name, payload):
+    """分镜与正文复查共用受控请求，使用独立上下文且不追加确认。"""
+    skill = skill_catalog(Path(__file__).with_name('skills'))[skill_name]
+    if not llm.budget.recovering:
+        _control(llm, scope, 'model')
+    llm.budget.storyboard_followups = 0
+    return llm.invoke([SystemMessage(content=skill.instructions()),
+                       HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
+
+
 def review_draft(llm, scope, shots):
     """新上下文只读取授权材料与结构化候选，不沿用生成者的消息。"""
     coverage = {item['id']: [] for item in scope.scenes[0]['items']}
@@ -369,25 +384,33 @@ def review_draft(llm, scope, shots):
                         reason='未分配各条声画范围', impact='无法核实交接位置', next_step='逐项补齐声画范围')
                 for index, shot in enumerate(shots, 1) if len(shot.item_ids) > 1 and not shot.source_ranges)
     gaps.extend(_timing_findings(scope, shots, coverage))
+    for side, neighbor in scope.storyboard.get('neighbors', {}).items():
+        if neighbor is None:
+            position = 1 if side == 'before' else len(shots)
+            gaps.append(Finding(target=shots[position-1].item_ids[0], position=position, severity='uncertain',
+                                basis='跨场共用镜', reason='相邻镜头超出查阅范围', impact='未核对交接',
+                                next_step='请人工核对相邻镜头'))
     correction = scope.storyboard.get('inspection', {}).get('correction')
     if correction:
         checks['correction'] = correction
     checks['findings'] = [gap.model_dump() for gap in gaps]
     payload = dict(checks=checks, basis=scope.model_dump(mode='json'), shots=[shot.model_dump() for shot in shots])
-    skill = skill_catalog(Path(__file__).with_name('skills'))['plan-shot-review']
-    if not llm.budget.recovering:
-        _control(llm, scope, 'model')
-    llm.budget.storyboard_followups = 0
-    reply = llm.invoke([SystemMessage(content=skill.instructions()),
-                        HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
+    reply = independent_review(llm, scope, 'plan-shot-review', payload)
     review = _read_review(reply, gaps, coverage, correction)
+    if None in scope.storyboard.get('neighbors', {}).values():
+        review.complete = False
     if review.progress or review.evidence:
         inspection = scope.storyboard['inspection']
         field = 'sound' if inspection['focus'] == 'sound' else 'picture'
         candidate = getattr(shots[0], field)
         if quote := review.evidence:
-            if (len(quote) >= 2 and quote not in correction and quote not in candidate
-                    and any(quote in row['text'] for row in scope.scenes[0]['items'])):
+            # 只认本镜剧本中的原句。至少一处与遗漏相符，另有未引用的细节，
+            # 仅扩展标点或拼接已有内容不能算新依据。
+            known = [correction, candidate, *(row['candidate'] or '' for row in inspection.get('attempts', []))]
+            pairs = {quote[i:i+2] for i in range(len(quote)-1) if quote[i:i+2].isalnum()}
+            related = any(pair in correction for pair in pairs)
+            novel = any(all(pair not in text for text in known) for pair in pairs)
+            if related and novel and any(quote in row['text'] for row in scope.scenes[0]['items']):
                 review.progress = '新依据：' + quote
         elif quote := review.progress:
             if not (len(quote) >= 2 and quote in correction and quote in candidate

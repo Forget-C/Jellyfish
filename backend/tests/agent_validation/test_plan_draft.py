@@ -99,16 +99,29 @@ def test_plan_draft(route):
         usage = task['usage']['plan']
         assert usage['requests'] == 3 and usage['tools'] == 1 and usage['corrections'] == 0
         print(task['task_id'], usage)
-        for invalid in (dict(camera=True), dict(target=''), dict(target='dawn'), dict(suggestion='改共同方向')):
+        for invalid in (dict(camera=True), dict(target=''), dict(target='dawn'), dict(suggestion='改共同方向', shot_review=dict(focus='all')),
+                        dict(suggestion='长' * 2001)):
             assert client.post(url, json=dict(body, request_id=str(uuid4()), **invalid)).status_code == 422
         replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[dict(shot, item_ids=['end'])])), 'stop')])
         denied = execute(client, worker, client.post(url, json=dict(body, request_id=str(uuid4()))))
         assert denied['status'] == 'failed' and not denied.get('result')
+        if route == 'direct':
+            opening = dict(shot, item_ids=['end'], picture='工厂渐暗', sound='汽笛再响')
+            conflict = dict(finding, target='end', basis='前镜微光', reason='开头光线不接')
+            replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[opening])), 'stop'),
+                                  (json.dumps(dict(findings=[conflict])), 'stop')])
+            follow = execute(client, worker, client.post(url, json=dict(body, target='later', request_id=str(uuid4()))))
+            assert follow['result']['draft_review']['findings'] == [conflict]
+            assert '微光' not in receipts[-2]['request']['messages'][-1]['content']
+            first = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+            assert first['basis']['storyboard']['neighbors']['before']['picture'] == '微光'
+            assert first['shots'] == [opening]
+            assert data(client.get(path)) == initial
         client.patch(MODEL, json=dict(capability_profile=dict(tool_results=False))).raise_for_status()
         unavailable = client.post(url, json=dict(body, request_id=str(uuid4())))
         assert unavailable.status_code == 400 and '工具结果' in unavailable.text
         assert data(client.get(path)) == initial
-        assert len(receipts) == 6
+        assert len(receipts) == (9 if route == 'direct' else 6)
 
 
 def test_mixed_action_batches():
@@ -137,7 +150,8 @@ def test_mixed_action_batches():
         replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(order=order)), 'stop'),
                               (json.dumps(dict(shots=shots[:1])), 'stop'), ('{"shots":[', 'length'),
                               (json.dumps(dict(shots=shots[1:2])), 'stop'), (json.dumps(dict(shots=shots[2:])), 'stop'), review])
-        body = dict(edit_token=token, request_id=str(uuid4()), revision=1, storyboard=True, storyboard_operation_id=str(uuid4()), target='mill')
+        body = dict(edit_token=token, request_id=str(uuid4()), revision=1, storyboard=True, storyboard_operation_id=str(uuid4()), target='mill',
+                    suggestion='保留停顿，先不切反应镜头')
         url = path + '/direction-tasks'
         stop(worker)
         accepted = client.post(url, json=body)
@@ -147,6 +161,7 @@ def test_mixed_action_batches():
         assert paused['metadata']['draft_checkpoint'] == dict(shots=shots[:1], remaining=[2, 3])
         assert data(client.post(url, json=body))['task_id'] == task_id
         assert len(receipts) == 4
+        assert json.loads(receipts[2]['request']['messages'][-1]['content'])['suggestion'] == body['suggestion']
         worker = launch()
         task = execute(client, worker, accepted)
         assert task['status'] == 'succeeded', (task['error_code'], task['error'])
@@ -155,6 +170,7 @@ def test_mixed_action_batches():
         assert task['result']['draft_coverage'] == ['a', 'b', 'c']
         batches = [json.loads(row['request']['messages'][-1]['content']) for row in receipts[3:-1]]
         assert [batch['positions'] for batch in batches] == [[1], [2, 3], [2], [3]]
+        assert all(batch['basis']['suggestion'] == body['suggestion'] for batch in batches)
         assert all(batch['order'] == order and '保留空寂' in str(batch['basis']) for batch in batches)
         evidence = json.loads(receipts[-1]['request']['messages'][-1]['content'])
         assert evidence['shots'] == shots and evidence['checks']['seconds'] == 12
@@ -422,7 +438,7 @@ def test_local_correction():
             assert data(client.post(url, json=request))['task_id'] == stopped['task_id']
             assert len(receipts) == count + (6 if authorize else 3)
             assert data(client.get(path)) == initial
-        for quote, retry in [('编造的证据', False), ('远处一声汽笛', True)]:
+        for quote, retry in [('编造的证据', False), ('清晨', False), ('汽笛', False), ('汽笛。', False), ('远处一声汽笛', True)]:
             request = dict(body, request_id=str(uuid4()), shot_review=dict(body['shot_review'], retry=True))
             count = len(receipts)
             unresolved = dict(findings=[], resolved=False, evidence=quote)
@@ -457,7 +473,7 @@ def test_local_correction():
             launch()
         task = execute(client, worker, accepted)
         assert task['status'] == 'succeeded', task.get('error')
-        assert task['usage']['plan']['corrections'] == 7
+        assert task['usage']['plan']['corrections'] == 10
         assert len(receipts) == baseline + 3 and distant['id'] not in str(receipts) and '远处秘密' not in str(receipts)
         review = json.loads(receipts[-1]['request']['messages'][-1]['content'])
         assert review['shots'][0]['sound'] == '远处汽笛'

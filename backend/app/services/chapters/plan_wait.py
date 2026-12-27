@@ -56,7 +56,7 @@ async def authorize_wait(db, project_id, plan, source, scope):
 
 async def refresh_waits(db, project_id, plan):
     """等待期间不得扩展授权或刷新期限。原任务仅在前场齐备时取得对应镜头。"""
-    from app.services.chapters.plan_direction import matching_inputs
+    from app.services.chapters.plan_direction import matching_inputs, review_neighbors
     for task in await db.scalars(waiting(plan, project_id)):
         snapshot = task.input_snapshot
         meta = snapshot['task_public_metadata']
@@ -72,6 +72,7 @@ async def refresh_waits(db, project_id, plan):
                                          error='等待授权已失效，请核对当前方案后重新授权')
         elif previous:
             scope.storyboard['predecessor'] = previous
+            review_neighbors(plan, scope)
             task.input_snapshot = dict(snapshot, agent_input=scope.model_dump(mode='json'),
                                        task_public_metadata=dict(meta, revision=plan.revision))
             task.stage = 'queued'

@@ -50,6 +50,28 @@ class DirectionScope(BaseModel):
 
     parts: dict[str, 'DirectionScope'] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
+    def storyboard_mode(self):
+        """按原快照识别任务，执行前拒绝混合授权或缺少对应输入的模式。"""
+        board = self.storyboard
+        modes = [key for key in ('prompt_review', 'writing', 'structure') if key in board]
+        if len(modes) > 1:
+            raise DirectingOutputError('请单独授权一种分镜任务')
+        mode = modes[0] if modes else 'draft'
+        required = {
+            'prompt_review': ('prompt_review', 'original'),
+            'writing': ('writing', 'original'),
+            'structure': ('structure', 'shots', 'design'),
+            'draft': ('design',),
+        }
+        if not all(board.get(key) for key in required[mode]):
+            raise DirectingOutputError('分镜任务缺少必要依据')
+        if 'inspection' in board:
+            inspection = board['inspection']
+            fields = ('correction',) if mode == 'prompt_review' else ('focus', 'coverage', 'shots')
+            if mode not in ('draft', 'prompt_review') or not all(inspection.get(key) for key in fields):
+                raise DirectingOutputError('请核对分镜审查范围')
+        return mode
+
     def profession(self):
         """单项授权的专业同时用于执行和回执定位。"""
         return next((key for key in ('storyboard', 'objects', 'blocking', 'editing', 'performance', 'sound', 'camera', 'art')
@@ -228,14 +250,15 @@ def _ask(llm, scope, subjects, candidate=None):
 
 def direct(llm, scope: DirectionScope) -> DirectionResult:
     """组合工作共享一次查阅，各职责仍分别校验原位置和依据。"""
-    if scope.storyboard:
-        if scope.storyboard.get("prompt_review"):
+    if scope.storyboard is not None:
+        mode = scope.storyboard_mode()
+        if mode == "prompt_review":
             from app.services.chapters.prompt_review import review_prompts
             return review_prompts(llm, scope)
-        if scope.storyboard.get("writing"):
+        if mode == "writing":
             from app.services.chapters.plan_writing import write_candidate
             return write_candidate(llm, scope)
-        if scope.storyboard.get("structure"):
+        if mode == "structure":
             from app.services.chapters.storyboard_draft import generate_structure
             proposal = generate_structure(llm, scope)
             return DirectionResult(target=scope.target, status="candidate", excerpt=scope.scenes[0]["items"][0]["text"],

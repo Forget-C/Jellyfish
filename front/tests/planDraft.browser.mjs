@@ -173,11 +173,13 @@ journey: try {
     assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   }
   await verifyReplay(page, '**/direction-tasks', 'POST', body => ({ ...body, target: 'later' }))
-  await verifyReplay(page, '**/' + plan.id, 'PUT', body =>
+  if (replay) await verifyReplay(page, '**/' + plan.id, 'PUT', body =>
     body.adopt_draft && { ...body, adopt_draft: crypto.randomUUID() })
   if (mixed) await send(controls, { report_mode: 'hold-draft' })
+  if (direct) await page.getByRole('textbox', { name: '本次分镜生成建议' }).fill('保留停顿，先不切反应镜头')
   const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'), { timeout: 6000 })
   const [response] = await Promise.all([receipt, approve.click({ timeout: 4000 })])
+  if (direct) assert.equal(response.request().postDataJSON().suggestion, '保留停顿，先不切反应镜头')
   assert.ok(response.ok(), await response.text())
   const task = (await response.json()).data.task_id
   if (direct) {

@@ -475,6 +475,7 @@ function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocke
   const [pending, setPending] = useState(false)
   const [task, setTask] = useState('')
   const [error, setError] = useState('')
+  const [suggestion, setSuggestion] = useState('')
   // 保存并继续时修订先递增，保留同一次授权与失败重试的请求号。
   const saving = useRef(false)
   useEffect(() => {
@@ -491,9 +492,10 @@ function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocke
     setPending(true)
     setError('')
     try {
-      const result = await start(scene, request, false, { storyboard: true, carry, waitForScene: waitForScene || undefined })
+      const result = await start(scene, request, false, { storyboard: true, carry, suggestion: suggestion.trim() || undefined, waitForScene: waitForScene || undefined })
       if (result) {
         setTask(result.taskId)
+        setSuggestion('')
         submitted(result.taskId)
       }
     } catch (cause) {
@@ -504,7 +506,11 @@ function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocke
     }
   }
   return task ? <p role="status">{t('已提交，请在设计进度查看')} · {task.slice(0, 8)}</p> : <>
-    <p>{t('仅发送拟生成场次的剧本、明确引用的前场状态、相关设计与要求。默认文本模型独立审查生成结果，直接细化含审查最多请求三次，含原稿镜号或至少三条的场次先安排再分批细化，含截断续作最多请求三十次。不改正式分镜。')}</p>
+    <label>{t('本次分镜生成建议')}
+      <textarea maxLength={2000} value={suggestion} disabled={disabled || pending}
+        style={{ display: 'block', width: '100%' }} onChange={e => setSuggestion(e.target.value)} />
+    </label>
+    <p>{t('生成时发送本场剧本、明确引用的前场状态、相关设计与要求及本次建议。首审还会读取相邻场次的边界镜头。默认文本模型独立审查生成结果，直接细化含审查最多请求三次，含原稿镜号或至少三条的场次先安排再分批细化，含截断续作最多请求三十次。不改正式分镜。')}</p>
     {reason && <p>{t(reason)} <Button onClick={retry}>{t('重试')}</Button></p>}
     {missing.map(({ subject, source }, i) => <p key={i}>{subject} · {source && t('第 {{count}} 场', { count: scenes.indexOf(source) + 1 })}
       {' '}{t('须补齐正式分镜，覆盖全部条目、拆开跨场共用镜并通过规则核对。')}</p>)}
