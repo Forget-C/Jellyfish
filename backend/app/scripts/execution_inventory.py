@@ -32,6 +32,13 @@ def link(tasks, source, target, reason, source_id):
         task['block'].append('cross_scope:' + source_id)
 
 
+OBJECT_BATCH = {
+    'storyboard_clues': 'directing_chapter_clues',
+    'storyboard_objects': 'directing_object_extract',
+    'storyboard_organization': 'directing_object_organize',
+}
+
+
 def task_item(row, projects):
     result = item(row.tenant_id, row.project_id)
     batch = records(records(row.input_snapshot).get('chapter_batch'))
@@ -41,6 +48,10 @@ def task_item(row, projects):
         result['block'].append('ownership_unknown')
     if row.project_id and projects.get(row.project_id) != row.tenant_id:
         result['block'].append('ownership_unknown')
+    if row.target_type in OBJECT_BATCH:
+        result['keep'].append('object_batch')
+        if not row.project_id or OBJECT_BATCH[row.target_type] != row.kind:
+            result['block'].append('object_scope_unknown')
     if row.result is not None:
         result['keep'].append('result')
     state = records(row.storyboard_interaction)
@@ -51,7 +62,8 @@ def task_item(row, projects):
         if row.provider_task_id:
             result['keep'].append('remote_receipt')
             return result
-    elif row.kind not in ('chapter_analysis', 'directing_divide', 'directing_storyboard', 'directing_object_extract'):
+    elif row.target_type not in OBJECT_BATCH and row.kind not in (
+            'chapter_analysis', 'directing_divide', 'directing_storyboard', 'directing_object_extract'):
         result['block'].append('generation_unknown')
     elif row.execution_progress is not None or not state.keys() & {'resume', 'pending', 'request_state', 'repair'}:
         result['block'].append('generation_unknown')
@@ -167,6 +179,11 @@ async def inventory(db):
     tasks = {row.id: task_item(row, projects) for row in rows}
     for row in rows:
         entry = tasks[row.id]
+        if row.target_type in OBJECT_BATCH:
+            for key in ('clue_task', 'organization_task'):
+                target = records(row.input_snapshot).get(key)
+                if target is not None:
+                    link(tasks, entry, target, key + ':' + row.id, row.id)
         root = entry['root']
         if root:
             link(tasks, entry, root, 'batch:' + row.id, row.id)
