@@ -20,6 +20,7 @@ from app.models.generation_canvas import GenerationCanvas
 from app.models.llm import ModelCategoryKey, Provider
 from app.services.studio.file_usages import upsert_file_usage
 from app.models.studio import Chapter, Character, Prop, Scene
+from app.core.tenant_access import request_initiator
 from app.models.task import Task
 from app.services.chapters.storyboard_objects import expired_references
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasRead, CreativeBasisCard
@@ -734,11 +735,17 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         await upsert_file_usage(db, file_id=file_id, project_id=canvas.project_id,
             chapter_id=canvas.document.fixed_source.chapter_id, usage_kind='canvas_storyboard_source',
             source_ref=f'{canvas.id}:{file_id}')
+    # 草稿锁内按同一发起人和预建画布找回操作，延迟启动或替换场次也不重置累计。
+    root = await db.scalar(select(Task.input_snapshot['operation_root'].as_string()).where(
+        Task.kind == STORYBOARD_KIND, Task.target_type == 'storyboard_draft', Task.target_id == draft.id,
+        Task.project_id == canvas.project_id, Task.initiator_user_id == request_initiator(db),
+        Task.input_snapshot['canvas_id'].as_string() == canvas.id,
+        Task.input_snapshot['operation_root'].as_string().is_not(None)).limit(1))
     return await TaskService(db).submit(
         inputs=[('prepared-reference', index, file_id) for index, file_id in enumerate(files)],
         kind=STORYBOARD_KIND, title=f'生成分镜 · {scene.title}', target_type='storyboard_draft',
         target_id=draft.id, project_id=canvas.project_id, provider_id=model_basis.provider_id,
-        snapshot={**(revision or {}), 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
+        snapshot={**(revision or {}), 'operation_root': root, 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
                   'scene_id': scene.id, 'scene_context': context.model_dump(mode='json'),
                   'object_order': str(time_ns()), 'task_public_metadata': {'draft_id': draft.id},
                   'grouping_sources': await _grouping_sources(db, draft, context),
@@ -900,8 +907,7 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             if body.retry_task_id:
                 # 当前草稿仍指向该任务，沿用已授权快照及检查点，保留已答复的取舍。
                 task, _ = await TaskService(db).retry(previous.id, request_id=previous.id, reject_active=False)
-                task.input_snapshot = {**task.input_snapshot, 'chapter_request': body.model_dump(mode='json'),
-                                       'budget_extension': previous.error_code == 'chapter_budget_exhausted'}
+                task.input_snapshot = {**task.input_snapshot, 'chapter_request': body.model_dump(mode='json')}
                 task.result = {key: value for key, value in (previous.result or {}).items()
                                if key not in ('stop_reason', 'request_limit', 'seconds_limit', 'pending_request')}
                 if not (task.result.get('storyboard_structure') or {}).get('draft'):
@@ -918,11 +924,6 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
                 if document := task.result.get('document'):
                     task.result['document'] = {**document, 'storyboard': {**document['storyboard'], 'task_id': task.id}}
                 task.storyboard_interaction = {key: value for key, value in state.items() if key in ('answers', 'resume', 'repair')}
-                if not task.input_snapshot['budget_extension']:
-                    # 重试沿用已用额度，阶段回执留在原任务，避免方案统计重复结算。
-                    usage = {key: value for key, value in state.get('budget_usage', {}).items() if key != 'stages'}
-                    used = state.get('used_seconds', 0)
-                    task.storyboard_interaction.update(budget_usage=usage, used_seconds=used, previous_task_seconds=used)
             else:
                 task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision,
                                           model_basis=model_basis, clues=clues)

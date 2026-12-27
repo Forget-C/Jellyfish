@@ -17,8 +17,8 @@ from .source_reviews import planned_requests, review_key
 
 
 def interactive_storyboard(task):
-    """工作台交互分镜按指定画布和修订受理。"""
-    return (task.kind == 'directing_storyboard' and task.target_type == 'directing_sequence'
+    """章节候选与工作台交互分镜共用控制，交付沿用各自授权。"""
+    return (task.kind == 'directing_storyboard' and task.target_type in ('directing_sequence', 'storyboard_draft')
             and task.input_snapshot.get('storyboard_request', {}).get('interactive', False))
 
 
@@ -105,6 +105,8 @@ def _basis(task):
         facts.extend([task.kind, task.target_type, snapshot.get("storyboard_limits"), snapshot.get("chapter_id"),
                       snapshot.get("canvas_id"), snapshot.get("interactive_initial_revision"), snapshot.get("run_args"),
                       snapshot.get("storyboard_request"), snapshot.get("review_basis")])
+    if interactive_storyboard(task) and task.target_type == "storyboard_draft":
+        facts.extend([snapshot["scene_id"], snapshot["scene_context"]])
     if workbench_extraction(task):
         facts.extend([task.kind, task.target_type, snapshot.get("extraction_limits"), snapshot.get("chapter_id")])
     elif object_entry(task):
@@ -135,7 +137,7 @@ def _preparation_key(task):
 def freeze_preparation(task, principal, prior):
     """同稿重试沿用原操作。划分使用独立依据，不能取得原文分析策略或创建其待核索引。"""
     task.tenant_id = principal.membership.tenant_id
-    root = task.input_snapshot.get("operation_root") if object_entry(task) else None
+    root = task.input_snapshot.get("operation_root") if object_entry(task) or task.target_type == "storyboard_draft" else None
     task.input_snapshot["operation_root"] = root or prior.get("operation_root", task.id)
     key = _preparation_key(task)
     task.execution_progress = {"format_version": 1, key: {}, key + "_basis": _basis(task)}
@@ -159,7 +161,8 @@ def preparation_admission(task, principal, budget):
                                   ModelCapabilityProfile.model_validate(model.get("capability_profile") or {}),
                                   operation="chat").features
     if storyboard:
-        scope = frozenset({f"{task.target_id}:{snapshot['canvas_id']}:{snapshot['interactive_initial_revision']}"})
+        target = f"{task.target_id}:{snapshot['canvas_id']}:{snapshot['interactive_initial_revision']}"
+        scope = frozenset({target + ":" + snapshot["scene_id"] if task.target_type == "storyboard_draft" else target})
     elif task.target_type == "storyboard_clues":
         scope = frozenset(f"{task.target_id}:{item['scene_id']}" for item in snapshot["agent_input"]["chapter_scenes"])
     elif task.target_type == "storyboard_organization":
