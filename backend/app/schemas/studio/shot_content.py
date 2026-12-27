@@ -4,12 +4,13 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-class PlayerImage(BaseModel, extra="forbid", str_strip_whitespace=True):
+class PlayerImage(BaseModel, extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation"):
     """固定原件和用途，不以图片顺序或人物姓名定位。"""
     file_id: str = Field(min_length=1, max_length=64)
     object_id: str = Field(min_length=1)
     purpose: str = Field(min_length=1, max_length=500)
     source: Literal["shot", "scene"]
+    input_order: int | None = Field(None, strict=True, ge=1, le=2147483647, exclude_if=lambda v: v is None)
 
 
 class ShotPlayer(BaseModel, extra="forbid", str_strip_whitespace=True):
