@@ -562,12 +562,16 @@ class ShotProductionPosition(BaseModel):
     end: str = ''
     handoff: str = ''
     intent: str = ''
+    use_seconds: float | None = Field(
+        default=None, strict=True, gt=0, allow_inf_nan=False, exclude_if=lambda value: value is None,
+        description='预计使用秒数，不含生成余量，不作为成片实长或裁剪指令。',
+    )
     external_sources: list[ShotExternalSource] = Field(default_factory=list, exclude_if=lambda value: not value)
     video_plan: ShotVideoPlan | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode='after')
     def video_position(self):
-        if self.video_plan and self.purpose not in ('video', 'segment'):
+        if (self.video_plan or self.use_seconds is not None) and self.purpose not in ('video', 'segment'):
             raise ValueError('只有视频制作位置可记录视频规划')
         return self
 

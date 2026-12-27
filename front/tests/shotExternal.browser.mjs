@@ -43,7 +43,7 @@ try {
   const photo = await upload('red.png', 'image/png', red)
   const ref = await upload('blue.png', 'image/png', image('blue'))
   const clip = await upload('test.mp4', 'video/mp4', execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi',
-    '-i', 'testsrc2=s=128x128:r=10:d=1', '-c:v', 'libx264', '-threads', '1',
+    '-i', 'testsrc2=s=128x128:r=10:d=1', '-c:v', 'libx264', '-bf', '0', '-threads', '1',
     '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1']))
   const endpoint = studio + '/generation-canvases/' + id + '?project_id=canvas-project'
   const shot = { id: 'door', name: '开门', type: 'direction.shot', production_positions: [
@@ -100,6 +100,11 @@ try {
     assert.match(await rejected.text(), /INVALID_EXTERNAL_SOURCE/)
   }
   for (const file of [photo, clip, ref]) assert.equal((await page.request.delete(studio + '/files/' + file)).status(), 409)
+  await open()
+  await button('只规划').click()
+  assert.ok(await button('拆分片段').isDisabled())
+  await page.getByText(/动态色块 · 实长 1 秒/).waitFor({ timeout: 5000 })
+  await button('取消').last().click()
   await subject('reader')
   await open()
   await page.getByText('外部成果 · 红图', { exact: true }).waitFor()
