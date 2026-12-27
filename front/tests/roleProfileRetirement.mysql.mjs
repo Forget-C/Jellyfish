@@ -11,11 +11,11 @@ try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
-  const project_id = 'canvas-project'
+  const { id: project_id } = await send(studio + '/projects', {
+    id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
+  })
   const roles = studio + '/entities/character'
   const historical = roles + '/object-browser-character'
-  const created = await send(roles, { id: crypto.randomUUID(), name: '林渡', project_id, description: '船长' })
-  const role = roles + '/' + created.id
   const gallery = historical + '/images'
   const before = await send(gallery)
   const [legacy] = before.items
@@ -26,12 +26,10 @@ try {
   }
   await reject(gallery, 'POST', { view_angle: 'FRONT' })
   const actors = studio + '/entities/actor'
-  const actor = await send(actors, { id: crypto.randomUUID(), name: '江涛', project_id })
-  const actorPath = actors + '/' + actor.id
   const button = name => page.getByRole('button', { name, exact: true })
   const click = name => button(name).click()
-  const open = async (name = '林渡') => {
-    await page.goto(origin + '/projects/' + project_id + '?tab=roles')
+  const open = async (name = '林渡', project = project_id) => {
+    await page.goto(origin + '/projects/' + project + '?tab=roles')
     await click(name)
   }
   const picture = color => ({
@@ -46,12 +44,28 @@ try {
     return response.body()
   }
   const legacyBytes = await download(legacy.file_id)
-  await open('已有角色')
+  // 复现 chapterDelivery 带图分支的原请求，拒绝后仍能读回同一成员与原件。
+  assert.equal(legacy.file_id, 'object-browser-image')
+  await reject(gallery + '/' + legacy.id, 'PATCH', { file_id: 'costume-image' })
+  assert.deepEqual(await send(gallery), before)
+  assert.deepEqual(await download(legacy.file_id), legacyBytes)
+  await open('已有角色', 'canvas-project')
   await click('查看多角度图片')
   await page.getByRole('dialog').getByText('主图', { exact: true }).waitFor()
   assert.equal(await page.getByRole('button', { name: /局部修改|设为主图|设为正面默认/ }).count(), 0)
   assert.deepEqual(await send(gallery), before)
   const blue = picture('blue'), red = picture('red'), green = picture('green')
+  await page.goto(origin + '/projects/' + project_id + '?tab=roles')
+  await click('新建制作角色')
+  await page.getByText('角色档案照已停写，请前往演员详情维护档案照。').waitFor()
+  await page.getByRole('button', { name: /^填写设定/ }).click()
+  await page.getByRole('textbox', { name: '名称', exact: true }).fill('林渡')
+  const creation = page.waitForResponse(r => r.url().endsWith('/entities/character') && r.request().method() === 'POST')
+  await click('保存设定')
+  const response = await creation
+  assert.ok(response.ok(), await response.text())
+  const created = (await response.json()).data
+  const role = roles + '/' + created.id
   await open()
   await button('默认演员 · 未选角').waitFor()
   const text = page.getByRole('textbox', { name: '角色设定', exact: true })
@@ -70,13 +84,26 @@ try {
   await page.getByText('待上传', { exact: true }).waitFor()
   await click('保存定妆照')
   await page.getByRole('button', { name: '工装', pressed: true }).waitFor()
-  await click('返回档案照')
+  await open()
+  await button('默认演员 · 未选角').waitFor()
+  assert.equal(await text.inputValue(), '青年船长')
+  assert.deepEqual((await send(actors + '?project_id=' + project_id)).items, [])
+  assert.deepEqual((await send(role + '/images')).items, [])
+  await click('定妆照')
+  await page.getByRole('button', { name: '工装', pressed: true }).waitFor()
+  await click('生成定妆照')
+  await button('本次演员 · 未选角').waitFor()
+  await button('取消').last().click()
+  await open()
   await click('选择参考服装')
   await button('上传参考图').waitFor()
   const upload = page.waitForResponse(r => r.url().includes('/files/upload'))
   await page.locator('.resource-reference-page input[type=file]').setInputFiles(green)
   const reference = (await (await upload).json()).data.id
   await save('保存长期参考')
+  const actor = await send(actors, { id: crypto.randomUUID(), name: '江涛', project_id })
+  const actorPath = actors + '/' + actor.id
+  await open()
   await click('默认演员 · 未选角')
   await page.getByRole('radio', { name: '江涛', exact: true }).check()
   await click('保存选角')
@@ -104,6 +131,7 @@ try {
   assert.ok(saved[8].asset_locations.some(row => row.asset_id === created.id))
   assert.ok(saved[9].asset_locations.some(row => row.asset_id === actor.id))
   assert.equal(saved[0].description, '青年船长')
+  assert.equal((await send(actorPath)).description || '', '')
   assert.equal(saved[0].default_actor_id, actor.id)
   assert.equal(saved[0].references[0].file_id, reference)
   await reject(gallery.replace('/character/', '/Character/'), 'POST', { file_id: photo.file_id, view_angle: 'LEFT' })
@@ -131,7 +159,7 @@ try {
   await click('定妆照')
   await page.getByRole('button', { name: '工装', pressed: true }).waitFor()
   assert.equal(await button('补入档案照').count(), 0)
-  await send(controls, { subject: ['default', 'member'], denied_projects: [project_id] })
+  await send(controls, { subject: ['default', 'member'], denied_projects: [project_id, 'canvas-project'] })
   for (const [url, data] of [[role + '/profile-images', choice], [gallery, { file_id: photo.file_id }]]) {
     const denied = await page.request.post(url, { data })
     assert.ok([403, 404].includes(denied.status()), await denied.text())
