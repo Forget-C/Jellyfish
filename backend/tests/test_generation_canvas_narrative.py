@@ -6,6 +6,7 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
 @pytest.mark.asyncio
 @pytest.mark.parametrize('kind,identity,fields', [
     ('shot', 'shot_id', {'narrative_role': '揭示选择', 'visible_result': '拿起钥匙', 'estimated_duration': '约五秒'}),
+    ('shot', 'shot_id', {'narrative_role': '揭示选择', 'visible_result': '拿起钥匙', 'estimated_duration': '约五秒', 'sound': '钥匙碰响'}),
 ])
 async def test_independent_narrative_cards_keep_complete_fields_and_stable_identity(canvas_client, kind, identity, fields):
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '叙事'})).json()['data']
@@ -24,7 +25,14 @@ async def test_independent_narrative_cards_keep_complete_fields_and_stable_ident
         assert output[0]['payload']['fields'][key]['state'] == 'undecided'
     if identity:
         assert output[1]['payload'] == {'kind': 'narrative_reference', 'category': kind, 'reference_id': 'stable', 'name': '决定'}
-    assert (await canvas_client.get(url)).json()['data']['document']['cards'][0]['name'] == '决定'
+    reopened = (await canvas_client.get(url)).json()['data']['document']['cards'][0]
+    assert reopened['name'] == '决定'
+    if 'sound' in fields:
+        assert reopened['sound']['text'] == '钥匙碰响'
+    else:
+        # 旧镜头重存和发布都不应凭空多出空声音字段。
+        assert 'sound' not in reopened
+        assert 'sound' not in output[0]['payload']['fields']
 
 
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
