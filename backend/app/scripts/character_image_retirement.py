@@ -16,6 +16,7 @@ from app.scripts.character_originals import original_records, verify
 from app.scripts.character_recovery import recovery_plan, rehearse
 from app.scripts.character_people import people_inventory
 from app.config import settings
+from app.models.task import Task
 from app.models.directing import Sequence, StoryboardDraft
 from app.models import Chapter, Character, CharacterImage, CharacterLook, FileItem, Project
 
@@ -57,6 +58,25 @@ async def dynamic_references(connection, project_id):
     return scenes, drafts
 
 
+async def slot_tasks(connection, tenant_id, project_id, rows):
+    """旧槽位编号全表唯一。缺少父链时只阻塞，不披露未核实任务。"""
+    tasks = defaultdict(list)
+    uncertain = set()
+    owners = {str(row.member_id): row.character_id for row in rows}
+    statement = select(
+        Task.id, Task.target_id, Task.project_id, Task.tenant_id, Task.status, Task.stage, Task.error_code,
+        Task.input_snapshot["target_parent_id"].as_string().label("parent"),
+    ).where(Task.target_type == "character_image_slot", Task.target_removed.is_(False),
+            Task.target_id.in_(owners.keys())).order_by(Task.id)
+    for row in await connection.execute(statement):
+        if row.tenant_id != tenant_id or row.project_id not in (None, project_id) or owners[row.target_id] != row.parent:
+            uncertain.add(row.target_id)
+            continue
+        tasks[row.target_id].append({"id": row.id, "status": row.status,
+                                     "stage": row.stage, "error_code": row.error_code})
+    return tasks, uncertain
+
+
 async def inventory(connection, tenant_id, project_id):
     """在同一只读快照内逐位置区分独立文件参考和仍指向旧角色成员的参考。"""
     project = (await connection.execute(select(Project.tenant_id, Project.id).where(
@@ -85,7 +105,7 @@ async def inventory(connection, tenant_id, project_id):
     statement = select(
         Character.id.label("character_id"), Character.default_actor_id.label("actor_id"),
         CharacterImage.id.label("member_id"), CharacterImage.view_angle, CharacterImage.is_primary,
-        CharacterImage.is_view_default,
+        CharacterImage.is_view_default, CharacterImage.file_id.is_(None).label("empty"),
         FileItem.id.label("file_id"), FileItem.size_bytes,
     ).join(CharacterImage, CharacterImage.character_id == Character.id).outerjoin(
         FileItem, (FileItem.id == CharacterImage.file_id) & (FileItem.tenant_id == tenant_id)
@@ -94,22 +114,38 @@ async def inventory(connection, tenant_id, project_id):
     people = await people_inventory(connection, tenant_id, project_id)
     blocked_roles = {item["id"] for item in people["characters"] if item["decision"] == "blocked"}
     scenes, drafts = await dynamic_references(connection, project_id)
+    rows = (await connection.execute(statement)).mappings().all()
+    tasks, uncertain = await slot_tasks(connection, tenant_id, project_id, rows)
     members = []
-    for row in (await connection.execute(statement)).mappings():
+    for row in rows:
         dependent = dependencies[row.member_id]
         scene_refs = scenes[row.character_id] if row.is_primary or row.is_view_default else []
         draft_refs = [ref for ref in drafts[row.character_id] if row.is_primary or ref["file_id"] == row.file_id]
-        if scene_refs or draft_refs:
+        slot = str(row.member_id)
+        linked = tasks[slot]
+        if slot in uncertain:
+            decision, reason = "blocked", "任务归属或父角色尚未核实"
+        elif linked:
+            decision, reason = "blocked", "历史任务仍需旧编号"
+            if any(task["stage"] == "submission_unknown" for task in linked):
+                reason = "外发未知，保留原任务与槽位"
+            elif any(task["status"] in ("running", "queued") for task in linked):
+                reason = "任务在途，保留原槽位"
+            elif all(task["error_code"] == "character_profile_retired" for task in linked):
+                reason = "停止未发，仍保留原任务编号与槽位"
+        elif scene_refs or draft_refs:
             decision, reason = "blocked", "场次对象或分镜草稿仍需核对角色主图或视角默认图"
         elif dependent:
             decision, reason = "blocked", "仍有参考依赖旧成员"
         elif row.character_id in blocked_roles:
             decision, reason = "blocked", "选角指向失效对象或其他范围，需单独核对"
+        elif row.empty:
+            decision, reason = "candidate", "无文件、任务或已知使用的旧空槽，待批准"
         elif not row.file_id or row.size_bytes is None:
-            decision, reason = "review", "空槽或原件信息不足，需人工核实"
+            decision, reason = "review", "原件信息不足，需人工核实"
         else:
             decision, reason = "candidate", "仅拟解除旧档案成员，保留原件和固定参考，其他使用与原件仍需核实"
-        members.append({**row, "scene_references": scene_refs, "draft_references": draft_refs,
+        members.append({**row, "tasks": linked, "scene_references": scene_refs, "draft_references": draft_refs,
                         "fixed_references": fixed[row.file_id], "member_references": dependent,
                         "decision": decision, "reason": reason})
     report = {"tenant_id": tenant_id, "project_id": project_id, "members": members}

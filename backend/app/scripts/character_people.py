@@ -37,10 +37,11 @@ async def people_inventory(connection, tenant_id, project_id):
 
     fields = ("description", "hair_makeup", "costume", "props", "requirements")
     suites = select(
-        CharacterLook.id, CharacterLook.character_id, CharacterLook.preferred,
+        CharacterLook.id, CharacterLook.character_id, CharacterLook.preferred, CharacterLook.awaiting_first_image,
         *(getattr(CharacterLook, key) for key in fields),
     ).join(Character).where(Character.project_id == project_id).order_by(CharacterLook.id)
     looks = [{"id": row.id, "character_id": row.character_id, "preferred": row.preferred,
+              "decision": "keep", "awaiting_first_image": row.awaiting_first_image,
               "review_fields": [key for key in fields if row[key]]}
              for row in (await connection.execute(suites)).mappings()]
     image = CharacterLookImage

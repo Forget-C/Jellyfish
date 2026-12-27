@@ -1,9 +1,10 @@
 // b9ef6511d 与当前版本共用一次性 MySQL、原件目录和受控 Kling 服务。
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { storyboardRequests } from './browser-runtime.mjs'
-import { assignActor } from './lookConfirmations.mjs'
+import { assignActor, editLook } from './lookConfirmations.mjs'
 import { migratePortraitFixture } from './portraitCutover.mjs'
 import { storyRuntime } from './story-runtime.mjs'
 
@@ -13,7 +14,7 @@ async function start(resume) {
   const runtime = await (resume ? storyRuntime : old.storyRuntime)({
     env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', PORTRAIT_CUTOVER: resume ? 'resume' : 'kling',
       PORTRAIT_TAKEOVER: '1' },
-    prefix: 's05a5_t16-', port: 28416, apiPort: 29416,
+    prefix: 's05a5_t28-', port: 28428, apiPort: 29428,
   })
   const page = await runtime.device({ viewport: { width: 1440, height: 900 } })
   const controls = runtime.api + '/test/runtime-controls'
@@ -44,7 +45,7 @@ async function snapshot(read) {
     replacement: await read(studio + '/entities/actor/' + replacement + '/images'),
     gallery: await read(role + '/images'),
     portraits: await read(studio + '/entities/actor/' + actor + '/images'),
-    looks: await read(role + '/looks'),
+    looks: await read(role + '/looks?include_pending=true'),
   }
 }
 async function waitFor(read, task, expected) {
@@ -56,7 +57,7 @@ async function waitFor(read, task, expected) {
   }
   assert.fail(task + ' 未到达 ' + expected)
 }
-let before, reference, digest
+let before, reference, digest, empty, unused, unusedBytes, waiting, known
 const samples = []
 let referenceBytes
 try {
@@ -81,7 +82,20 @@ try {
   await send(role, { references: [{ role: 'identity', source_kind: 'actor', source_id: actor,
     source_image_id: portrait.id, file_id: reference, view_angle: 'FRONT' }] }, 'PATCH')
   await send(studio + '/entities/actor', { id: replacement, project_id, name: '齐海' })
-  await send(role + '/looks/prepare', { name: '风衣', request_id: crypto.randomUUID() })
+  waiting = await send(role + '/looks/prepare', { name: '风衣', request_id: crypto.randomUUID() })
+  const created = await page.request.post(role + '/looks', { multipart: {
+    request_id: crypto.randomUUID(), name: '工装', view_angle: 'FRONT',
+    file: { name: 'work.png', mimeType: 'image/png', buffer: Buffer.from(await image('orange'), 'base64') },
+  } })
+  assert.ok(created.ok(), await created.text())
+  known = (await created.json()).data
+  await editLook(send, role + '/looks/' + known.id, { description: '橙色工装' })
+  unusedBytes = Buffer.from(await image('purple'), 'base64')
+  const uploaded = await page.request.post(studio + '/files/upload', { multipart: {
+    project_id, file: { name: 'unused.png', mimeType: 'image/png', buffer: unusedBytes },
+  } })
+  unused = await send(role + '/images', { file_id: (await uploaded.json()).data.id, view_angle: 'LEFT' })
+  empty = await send(role + '/images', {})
   referenceBytes = buffer
   await page.goto(api + '/test/runtime-controls')
   for (const [reply, color, status] of [
@@ -126,7 +140,7 @@ try {
       })
     } else await waitFor(send, task, status)
   }
-  before = await snapshot(send)
+
   const { media_calls: calls, calls: textCalls } = await initial.control()
   assert.deepEqual(textCalls, [])
   const creates = calls.filter(c => c.submit)
@@ -136,11 +150,35 @@ try {
   samples[4].remote = creates[4].submit
   assert.equal(calls.filter(c => c.download).length, 1)
   samples[3].digest = calls.find(c => c.download).digest
+  await initial.control({ pause_worker: true })
+  const slot = String((await send(role + '/images', {})).id)
+  const url = studio + '/generation-tasks/characters/' + id + '/slots/' + slot + '/tasks'
+  const headers = { 'Idempotency-Key': crypto.randomUUID() }
+  const data = { ...samples[0].data, execution_prompt: '许蓝黑衣' }
+  const queued = await page.request.post(url, { data, headers })
+  assert.equal(queued.status(), 201, await queued.text())
+  const task = (await queued.json()).data.task_id
+  assert.equal((await send(tasks + task + '/status')).status, 'queued')
+  samples.push({ task, slot, url, headers, data, status: 'failed' })
+  before = await snapshot(send)
+  log({ task, slot, empty: empty.id, unused: unused.id })
   log({ id, reference, calls: calls.map(({ body: _, ...rest }) => rest) })
 } finally {
   await initial.cleanup()
 }
 migratePortraitFixture()
+
+const inventory = () => JSON.parse(execFileSync(process.env.CANVAS_TEST_PYTHON, [
+  '-m', 'app.scripts.character_image_retirement', 'inventory', '--tenant-id', 'default', '--project-id', project_id,
+], { cwd: new URL('../../backend/', import.meta.url),
+  env: { ...process.env, JELLYFISH_CHARACTER_RETIREMENT_URL: process.env.CANVAS_BROWSER_DATABASE_URL } }))
+const pending = inventory()
+for (const sample of samples.slice(4)) {
+  const row = pending.members.find(item => item.member_id === Number(sample.slot))
+  assert.equal(row.decision, 'blocked')
+  assert.equal(row.tasks[0].id, sample.task)
+  assert.match(row.reason, /在途/)
+}
 for (const restart of [false, true]) {
   const current = await start(true)
   try {
@@ -176,7 +214,7 @@ for (const restart of [false, true]) {
       assert.ok(receipt.reused)
       const result = await read(tasks + task + '/result')
       assert.equal(result.status, status)
-      if (status === 'failed') assert.equal(result.error_code, 'submission_failed')
+      if (status === 'failed') assert.equal(result.error_code, task === samples[5].task ? 'character_profile_retired' : 'submission_failed')
       if (status !== 'succeeded') assert.deepEqual(result.outputs, [])
       else {
         assert.equal(result.outputs.length, 1)
@@ -206,6 +244,32 @@ for (const restart of [false, true]) {
       await tab.keyboard.press('Escape')
       await detail.waitFor({ state: 'hidden' })
     }
+    const report = inventory()
+    assert.deepEqual(inventory(), report)
+    const member = key => report.members.find(row => row.member_id === Number(key))
+    assert.equal(member(empty.id).decision, 'candidate')
+    assert.deepEqual(member(empty.id).tasks, [])
+    for (const { slot, task, status } of samples) {
+      const row = member(slot)
+      assert.equal(row.decision, 'blocked')
+      const result = await read(tasks + task + '/result')
+      assert.deepEqual(row.tasks, [{ id: task, status, stage: result.stage, error_code: result.error_code ?? null }])
+      if (status === 'running') assert.match(row.reason, /外发未知/)
+      if (task === samples[5].task) assert.match(row.reason, /停止未发/)
+    }
+    assert.equal(member(empty.id).empty, true)
+    assert.equal(member(unused.id).empty, false)
+    assert.equal(member(unused.id).file_id, unused.file_id)
+    assert.deepEqual(member(unused.id).tasks, [])
+    const photo = await tab.request.get(studio + '/files/' + unused.file_id + '/download')
+    assert.ok(photo.ok())
+    assert.deepEqual(await photo.body(), unusedBytes)
+    const look = report.people.looks.find(item => item.id === waiting.id)
+    assert.equal(look.decision, 'keep')
+    assert.equal(look.awaiting_first_image, true)
+    assert.ok(report.people.looks.find(item => item.id === known.id).review_fields.includes('description'))
+    assert.ok(report.people.images.some(item => item.look_id === known.id && item.file_id === known.images[0].file_id))
+    assert.equal(before.looks.find(item => item.id === waiting.id).images.length, 0)
     const records = (await read(tasks + '?project_id=' + project_id)).items
     assert.deepEqual(records.map(row => row.task_id).sort(), samples.map(s => s.task).sort())
     assert.deepEqual(await snapshot(read), before)
