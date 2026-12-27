@@ -50,3 +50,21 @@ python -m pytest -q tests/test_canvas_file_borrow.py tests/test_canvas_access.py
 前端从 front 执行 `node_modules/.bin/tsc --noEmit` 通过。集成回归另发现英文文案遗漏，原报告 21 条，本轮授权界面另 3 条。`3627dc521` 同步补齐 24 条及新增 t 调用的 113 条，`node --test tests/localeResources.test.mjs` 从 1 败变为 2 通。此项只证明资源与插值检查，不代表所有动态文案的英文展示已验收。
 
 `node --test --test-reporter=dot tests/*.test.mjs` 在沙箱内因本地监听 EPERM 和 Chromium 启动受限出现 37 个失败。获准在隔离工作树运行同一命令后，152 项通过，退出码 0。视觉证据夹具测试只验证工具行为，不作人工目检签字。
+
+## 复查 69ae3494f…3699e8f57 追加的两项多稿问题
+
+- **高，同卡混合提案。** 同一张已有单段的视频卡收到整稿 A、整稿 B 和独立时长三个组，首跑有两份正文差异却无单选项，单选数 0，预期 2。`cc77528a6` 仅将同一正文的独立整稿纳入单选。时长另列 8 → 5 秒，默认不选。选择 B 并勾选时长后实际保存 B 和 5 秒，未选稿 A 不进入正文。仍拒绝缺少同目标组处置、自动全批、同时同意两稿三类请求，均为 422，修订不变。
+- **中，第二稿不可编辑。** 首跑选 B 后找不到“编辑候选”。`9ed5b1e8a` 按原卡、目标、候选和原文关联编辑稿，进入时实际显示 B，只有 B 的对比跟随编辑。确认只拒绝同目标原稿，另行用当前画布修订保存整段手改，不代批其他组。混合提案编辑后原时长仍为 8 秒。并发用例在写入前通过公开接口先存另一份手稿，编辑稿请求返回 409，重开保留并发手稿。
+- 复建沿用本页隔离约定，端口 19328 / 18328。每行单独使用临时空库，在根目录运行 `node front/tests/shotPrompt.browser.mjs` 加所列参数。受控文本均为 3 次，进入对比后没有新增模型调用。成功保存的用例覆盖撤销、重做、另一获准会话重读和零媒体、零验收调用。并发用例核对冲突和重开，不计作成功保存。
+
+| 参数 | 合成画布 | 核对结果 |
+|---|---|---|
+| `--mixed --duration` | de850843324a523c9b8330a71fe601ef | 选 B 和 5 秒 |
+| `--alternatives --edit` | e51431858d5e51218c43eabbbfee2632 | 选 B 后编辑、保存并重放同一保存回执 |
+| `--alternatives --manual-conflict` | 9197d4dc40f1529583be7ce132306482 | 并发写入不被覆盖 |
+| `--mixed --edit` | 8f042487bb8c558d8b7762e0a867be42 | 只采用手改，保留 8 秒 |
+| `--mixed` | 6897bdeef5885067b5097ad4855c2c0e | 选 B，不选时长，保留 8 秒 |
+
+另复跑 `--multi`（033a07d7e64254aeac0569848194dc89）和 `--edit`（fc2112ce6386576badd0977275a62328），三卡四稿逐卡选择与原单稿手改均通过。backend 下 `python -m pytest -q tests/test_canvas_assistant_edit_api.py tests/test_canvas_assistant_versioned_api.py -k 'not mysql'` 50 通、2 未选，MySQL 另由浏览器实测。front 下 `node_modules/.bin/tsc --noEmit`、`node --test tests/localeResources.test.mjs`（2 通）通过，目标 ESLint 无错误，浏览器测试有 9 条日志警告。
+
+手改沿用原两步流程。原候选拒绝成功后若修订冲突或失权，新稿可能未保存。未验证跨轮互斥、复合引用编辑、真实模型语义与费用，保留[票据 29](../issues/29-whole-prompt.md)原始未验收记录。
