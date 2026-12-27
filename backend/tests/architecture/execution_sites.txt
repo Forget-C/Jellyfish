@@ -43,7 +43,7 @@ services/chapters/storyboard_batches.py _ask llm.invoke
 services/chat/analysis_tools.py _simplify SCRIPT_SIMPLIFICATION.invoke
 services/chat/analysis_tools.py _simplify SCRIPT_SIMPLIFICATION.invoke
 services/chat/analysis_tools.py simplify_script build_provider_agent_model
-services/chat/commands.py send CanvasAssistant(worker_db, project or '').send
+services/chat/commands.py execute_canvas assistant.send
 services/chat/commands.py send laboratory.send
 services/chat/commands.py send text_trials.send
 services/chat/compaction.py summarize_conversation client.ainvoke
@@ -80,6 +80,7 @@ services/generation_canvas/assistant.py _reply build_chat_agent
 services/generation_canvas/assistant.py _reply build_chat_agent
 services/generation_canvas/assistant.py _reply writer.ainvoke
 services/generation_canvas/assistant.py answer self.send
+services/generation_canvas/assistant.py drain_queue self.send
 services/generation_canvas/assistant_auto_review.py _review_with_agent agent.ainvoke
 services/generation_canvas/assistant_auto_review.py _review_with_agent create_deep_agent
 services/generation_canvas/assistant_auto_review.py review build_provider_agent_model

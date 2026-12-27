@@ -1,6 +1,7 @@
 """Compose the public checkpoint from one profile's committed history."""
 from app.schemas.chat import ChatSessionSnapshot, TrialChatHistory
 from app.services.chat import laboratory
+from app.services.chat.admission import admit_turn
 from app.services.directing.storyboard_dialogue import storyboard_conversation_snapshot, storyboard_session
 from app.services.generation_canvas.assistant import CanvasAssistant
 from app.services.studio import text_trials
@@ -16,7 +17,17 @@ async def stop_canvas_snapshot(db, session_id, project_id, turn_id, conversation
     """Stop the turn before reporting its authoritative history and event position."""
     await CanvasAssistant(db, project_id).stop(session_id, turn_id, conversation_generation=conversation_generation)
     await db.flush()
-    return await canvas_snapshot(db, session_id, project_id)
+    history = await canvas_snapshot(db, session_id, project_id)
+    if history.queue and not history.pending_request:
+        # 等待答复期间没有活动执行者。先提交停止回执，再让原排队指令按序受理。
+        await db.commit()
+
+        async def resume_queue(worker_db, accept):
+            accept()
+            await CanvasAssistant(worker_db, project_id).drain_queue(session_id, conversation_generation)
+
+        await admit_turn(db.access.sessions(), resume_queue)
+    return history
 
 
 async def session_snapshot(db, owner, session_id, page, page_size):

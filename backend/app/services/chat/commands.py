@@ -36,14 +36,34 @@ async def reset(db, session_id, owner, conversation_generation) -> ChatSessionSn
     return await session_snapshot(db, owner, session_id, 1, 50)
 
 
+async def _admit_canvas(db, project, session_id, generation, command, *, answer_to=None):
+    """只有新受理的轮次才推进后续指令，重放不触发执行。"""
+    async def execute_canvas(worker_db, accept):
+        assistant = CanvasAssistant(worker_db, project or '')
+        admitted = False
+
+        def accepted(cursor):
+            nonlocal admitted
+            admitted = True
+            accept(cursor)
+
+        if answer_to is None:
+            await assistant.send(session_id, command, on_accepted=accepted, conversation_generation=generation)
+        else:
+            await assistant.answer(session_id, answer_to, command, on_accepted=accepted, conversation_generation=generation)
+        if admitted:
+            await assistant.drain_queue(session_id, generation)
+
+    return await admit_turn(db.access.sessions(), execute_canvas)
+
+
 async def send(db, session_id, owner, command, idempotency_key, conversation_generation=0):
     """Return the committed receipt while leaving any admitted execution detached."""
     kind, project = owner
     if kind == 'canvas':
         turn_id = command.request_id
         await db.rollback()
-        cursor = await admit_turn(db.access.sessions(), lambda worker_db, accept: CanvasAssistant(worker_db, project or '').send(
-            session_id, command, on_accepted=accept, conversation_generation=conversation_generation))
+        cursor = await _admit_canvas(db, project, session_id, conversation_generation, command)
         if cursor is None:
             cursor = await CanvasAssistant(db, project or '').turn_replay_cursor(session_id, turn_id)
     elif kind == 'chat':
@@ -78,8 +98,7 @@ async def answer(db, session_id, turn_id, owner, command, conversation_generatio
         return ChatTurnReceipt(session_id=session_id, turn_id=turn_id, cursor=cursor)
     await db.rollback()
     if kind == 'canvas':
-        cursor = await admit_turn(db.access.sessions(), lambda worker_db, accept: CanvasAssistant(worker_db, project or '').answer(
-            session_id, turn_id, command, on_accepted=accept, conversation_generation=conversation_generation))
+        cursor = await _admit_canvas(db, project, session_id, conversation_generation, command, answer_to=turn_id)
         if cursor is None:
             turn_id, cursor = await CanvasAssistant(db, project or '').answer_replay(session_id, turn_id, command)
         elif isinstance(cursor, tuple):
