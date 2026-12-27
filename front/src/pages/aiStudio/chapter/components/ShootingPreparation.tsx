@@ -1,3 +1,4 @@
+import { PlanShots } from './PlanShots'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { useLocation } from 'react-router-dom'
 import { DesignLocation, type DesignFocus } from './designFocus'
@@ -102,7 +103,7 @@ export function ShootingPreparation(props: PreparationProps) {
 function PreparationEditor({ directionTask, chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
+  const { latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, addShot, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const { state } = useLocation()
@@ -147,7 +148,8 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   const [cameraRisk, setCameraRisk] = useState(false)
   const [actingRisk, setActingRisk] = useState(false)
   const [cueRisk, setCueRisk] = useState(false)
-  const risk = cueRisk || actingRisk || blockingRisk || editingRisk || soundRisk || spaceRisk || cameraRisk || artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
+  const [shotRisk, setShotRisk] = useState(false)
+  const risk = shotRisk || cueRisk || actingRisk || blockingRisk || editingRisk || soundRisk || spaceRisk || cameraRisk || artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
   useLossWarning(risk)
   const leave = async (next: () => void) => {
     if (busy || (risk && !await confirmPlanDiscard(t('方案尚未保存，放弃修改？')))) return
@@ -256,6 +258,8 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setCameraRisk} />}
     {ready && script && <ShootingArt acting draftKey={key && key + 'acting-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setActingRisk} />}
+    {ready && plan && <PlanShots plan={plan} save={addShot} reportRisk={setShotRisk}
+      busy={busy || reviewing || changed || !ownership.writable} />}
     {ready && plan && <ShootingObjectCheck plan={plan} start={startDirection} save={reviewObjects}
       busy={busy || reviewing || changed || !ownership.writable} />}
     {ready && script && <ShootingObjects projectId={chapter.project_id} draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
