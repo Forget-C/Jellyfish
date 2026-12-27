@@ -5,7 +5,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const still = process.argv.includes('--still')
 const local = process.argv.includes('--local-handoff')
 const handoff = local || process.argv.includes('--handoff')
-const bridge = process.argv.includes('--bridge')
+const follow = process.argv.includes('--follow')
+const bridge = follow || process.argv.includes('--bridge')
 const videoPrompt = process.argv.includes('--video-prompt')
 const margin = bridge || videoPrompt || handoff || process.argv.includes('--margin')
 const alternative = process.argv.includes('--alternative')
@@ -18,7 +19,7 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: follow ? 37145 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: follow ? 38145 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -260,6 +261,12 @@ try {
         assert.deepEqual(result.video_positions[1].references, [])
         assert.deepEqual(await send(detail), result)
       }
+    }
+    if (follow) {
+      const file = result.still_positions[2].file_id
+      const locations = async () => (await send(studio + '/files/' + file)).plan_locations
+      assert.equal((await locations()).length, 2)
+      assert.equal((await send(detail + '/discard-preview')).plan.references.length, 2)
     }
     if (videoPrompt) {
       const texts = page.getByLabel('视频提示词正文')
