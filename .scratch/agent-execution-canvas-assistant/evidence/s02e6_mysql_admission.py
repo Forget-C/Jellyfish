@@ -23,7 +23,8 @@ from tests.simplification_baseline import workload
 BASE = '/api/v1/studio'
 
 
-def race(client, other, db, url, commands, endpoint="/turns"):
+def race(client, other, db, url, commands, endpoint='/turns'):
+    """由第三条连接只占锁，依次确认两个等待线程再释放。"""
     with ThreadPoolExecutor(2) as pool, db.cursor() as cursor:
         lock = ('SELECT id FROM generation_canvases WHERE id=%s FOR UPDATE' if endpoint == '/turns'
                 else 'SELECT canvas_id FROM canvas_assistant_sessions WHERE canvas_id=%s FOR UPDATE')
@@ -40,11 +41,48 @@ def race(client, other, db, url, commands, endpoint="/turns"):
         return first.result(), second.result()
 
 
+def check_waiting(windows, db, url, commands, cases, receipts, member, receipt):
+    """待答时两份同意图队列请求只留一份。回答竞争后只接续一次。"""
+    client, other = windows
+    _wait(lambda: _history(client, url)['pending_question'])
+    pending = _history(client, url)['pending_question']
+    assert other.post(url + '/turns', json=commands[1]).status_code == 409
+    alias = dict(commands[1], request_id='alias')
+    queued, denied = race(*windows, db, url, [commands[1], alias], '/queue')
+    assert queued.status_code == 200 and denied.status_code == 409, (queued.text, denied.text)
+    assert queued.json()['data']['turn_id'] is None
+    state = _history(other, url)
+    assert state['pending_question'] == pending and len(receipts) == 1
+    assert [item['request_id'] for item in state['queue']] == [commands[1]['request_id']]
+    answer = dict(question_id=pending['id'], answer='紧张逼近')
+    endpoint = '/turns/' + receipt['turn_id'] + '/answer'
+    member.write_text('manager')
+    assert other.post(url + endpoint, json=answer).status_code == 403
+    member.write_text('alice')
+    cases.extend([('初稿回复', 'stop'), ('新稿回复', 'stop')])
+    replies = race(*windows, db, url, [answer, answer], endpoint)
+    assert [r.status_code for r in replies] == [202, 202]
+    assert replies[0].json()['data'] == replies[1].json()['data']
+    _wait(lambda: len(_history(client, url)['turns']) == 2)
+    state = _history(other, url)
+    assert not state['queue'] and not state['pending_question']
+    assert [t['text'] for t in state['turns']] == [c['text'] for c in commands]
+    assert [t['reply'] for t in state['turns']] == ['初稿回复', '新稿回复']
+    assert len(receipts) == 3 and '紧张逼近' in str(receipts[1]['request'])
+    assert commands[1]['text'] in str(receipts[2]['request'])
+    assert [t['request_id'] for t in state['turns']] == [c['request_id'] for c in commands]
+    events = [e['type'] for e in _events(client, url)]
+    assert events.count('question.asked') == events.count('queue.admitted') == 1
+    assert events.count('turn.completed') == 2
+
+
 def check(client, other, db, cases, receipts, mode, reverse, files, member):
     canvas = client.post(BASE + '/generation-canvases', json={'name': 's02e6-71'}).raise_for_status().json()['data']
     url = BASE + '/chat/sessions/canvas/' + canvas['id']
     left = dict(request_id='original', text='分析画布氛围甲稿')
     right = left.copy()
+    if mode == 'alias':
+        right.update(request_id='alias')
     if mode == 'text':
         right.update(text='分析画布氛围乙稿')
     if mode == 'files':
@@ -69,6 +107,10 @@ def check(client, other, db, cases, receipts, mode, reverse, files, member):
         if mode == 'same':
             assert responses[1].json()['data'] == receipt
         _wait(lambda: len(receipts) == 1)
+        assert receipt == dict(session_id=canvas['id'], turn_id=commands[0]['request_id'], cursor=0)
+        assert commands[0]['text'] in str(receipts[0]['request'])
+        if mode == 'alias':
+            assert other.post(url + '/queue', json=commands[1]).status_code == 409
         assert client.post(url + '/turns', json=commands[0]).json()['data'] == receipt
         assert _history(client, url)['pending_request']['request_id'] == commands[0]['request_id']
         member.write_text('manager')
@@ -78,32 +120,7 @@ def check(client, other, db, cases, receipts, mode, reverse, files, member):
     finally:
         release.set()
     if mode == 'version':
-        _wait(lambda: _history(client, url)['pending_question'])
-        pending = _history(client, url)['pending_question']
-        assert other.post(url + '/turns', json=commands[1]).status_code == 409
-        alias = dict(commands[1], request_id='alias')
-        queued, denied = race(*windows, db, url, [commands[1], alias], '/queue')
-        assert queued.status_code == 200 and denied.status_code == 409, (queued.text, denied.text)
-        assert queued.json()['data']['turn_id'] is None
-        state = _history(other, url)
-        assert state['pending_question'] == pending and len(receipts) == 1
-        assert [item['request_id'] for item in state['queue']] == [commands[1]['request_id']]
-        answer = dict(question_id=pending['id'], answer='紧张逼近')
-        endpoint = '/turns/' + receipt['turn_id'] + '/answer'
-        member.write_text('manager')
-        assert other.post(url + endpoint, json=answer).status_code == 403
-        member.write_text('alice')
-        cases.extend([('初稿回复', 'stop'), ('新稿回复', 'stop')])
-        replies = race(*windows, db, url, [answer, answer], endpoint)
-        assert [r.status_code for r in replies] == [202, 202]
-        assert replies[0].json()['data'] == replies[1].json()['data']
-        _wait(lambda: len(_history(client, url)['turns']) == 2)
-        state = _history(other, url)
-        assert not state['queue'] and not state['pending_question']
-        assert [t['text'] for t in state['turns']] == [c['text'] for c in commands]
-        assert [t['reply'] for t in state['turns']] == ['初稿回复', '新稿回复']
-        assert len(receipts) == 3 and '紧张逼近' in str(receipts[1]['request'])
-        assert commands[1]['text'] in str(receipts[2]['request'])
+        check_waiting(windows, db, url, commands, cases, receipts, member, receipt)
         print(mode, reverse, receipt, flush=True)
         return
     _wait(lambda: len(_history(client, url)['turns']) == 1)
@@ -111,7 +128,9 @@ def check(client, other, db, cases, receipts, mode, reverse, files, member):
         assert window.post(url + '/turns', json=commands[0]).json()['data'] == receipt
         turn, = _history(window, url)['turns']
         assert turn['text'] == commands[0]['text'] and turn['reply'] == '初稿回复'
-    assert len(receipts) == 1 and commands[0]['text'] in str(receipts[0]['request'])
+    if mode in ('text', 'files'):
+        assert other.post(url + '/turns', json=commands[1]).status_code == 409
+    assert len(receipts) == 1
     assert [e['type'] for e in _events(client, url)].count('turn.accepted') == 1
     if mode == 'files':
         selected, = commands[0]['attachment_file_ids']
@@ -144,7 +163,7 @@ def test_canvas_admission():
                     uploaded = client.post(BASE + '/files/upload', files=image).raise_for_status()
                     files.append(uploaded.json()['data']['id'])
                 with httpx.Client(base_url=client.base_url, trust_env=False) as other:
-                    for mode in ('same', 'text', 'files', 'version'):
+                    for mode in ('same', 'text', 'files', 'alias', 'version'):
                         for reverse in (False, True):
                             receipts.clear()
                             check(client, other, db, cases, receipts, mode, reverse, files, member)
