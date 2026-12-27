@@ -218,6 +218,7 @@ try {
   await page.getByRole('dialog', { name: '任务历史' }).getByRole('row').filter({ hasText: '生成分镜草案' }).first().getByText('查看', { exact: true }).click()
   await verify()
   if (!inspect) await send(api + '/api/v1/llm/models/canvas-runtime-text', { capability_profile: { tool_results: false } }, 'PATCH')
+  const reopened = wait && page.waitForRequest(r => r.url().endsWith('/editor') && r.method() === 'POST' && r.postDataJSON().action === 'open')
   await page.reload()
   await verify()
   if (adopt) {
@@ -253,7 +254,23 @@ try {
     const after = await send(controls)
     assert.equal(after.direction_calls.length, mixed ? 7 : 3)
     assert.ok(!JSON.stringify(after.direction_calls).includes('车门打开'))
-    if (wait) assert.ok(JSON.stringify(after.direction_calls).includes('铁门合拢'))
+    if (wait) {
+      assert.ok(JSON.stringify(after.direction_calls).includes('铁门合拢'))
+      await page.goto('about:blank')
+      const edit_token = crypto.randomUUID()
+      const editor = await send(detail + '/editor', { action: 'open', edit_token, previous_token: (await reopened).postDataJSON().edit_token })
+      assert.ok(editor.writable)
+      const revised = await send(detail, { edit_token, name: initial.name, basis_version: initial.basis_version,
+        revision: initial.revision, edit_shot: { ...initial.shots[0], duration: 6 } }, 'PUT')
+      await send(detail + '/editor', { edit_token, action: 'release' })
+      await page.goto(list)
+      await click(plan.name)
+      await click('查看设计进度')
+      await progress.getByText('分镜草案 · 依据已变化', { exact: true }).waitFor({ timeout: 6000 })
+      assert.equal(await progress.getByRole('button', { name: '采用合格分镜' }).count(), 0)
+      assert.deepEqual(await send(detail), revised)
+      assert.deepEqual((await send(controls)).direction_calls, after.direction_calls)
+    }
     if (carry) {
       for (const term of ['右手受伤', '左手持钥匙']) assert.ok(JSON.stringify(after.direction_calls).includes(term))
     }

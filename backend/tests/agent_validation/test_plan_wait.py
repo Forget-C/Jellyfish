@@ -50,6 +50,10 @@ def test_wait_for_adopted_scene():
         assert data(client.post(endpoint, json=body))['task_id'] == child
         assert client.post(endpoint, json=dict(body, target='shall', wait_for_scene='sdoor',
                                               request_id=str(uuid4()))).status_code == 409
+        cycle = client.post(endpoint, json=dict(body, target='skey', wait_for_scene='sdoor', request_id=str(uuid4())))
+        assert cycle.status_code == 422
+        assert '第 1 场' in cycle.text and '第 2 场' in cycle.text and '循环' in cycle.text
+        assert data(client.get(tasks + child + '/status'))['stage'] == 'waiting_plan_storyboard'
         shot = dict(item_ids=['door'], picture='插入钥匙', intent='开门', technique='近景', sound='', duration=4)
         replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop'),
                               (json.dumps(dict(findings=[])), 'stop')])
