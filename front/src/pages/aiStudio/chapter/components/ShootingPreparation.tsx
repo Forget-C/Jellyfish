@@ -247,6 +247,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       restored={direction.restored} recoverable={!!plan && !direction.failed}
       remember={input => { setDirectionInput(input); direction.persist(input) }}
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
+    <WritingContext.Provider value={{ plan, start: startDirection, submitted: setDraftTask, ...writingAdmission }}>
     <PromptBatch save={savePrompt} disabled={busy || reviewing || changed || !ownership.writable}>
     {ready && script && <ShootingTeam choose={changeShot} adoptDraft={(id, structure) => changeShot(structure ? { adopt_structure: id } : { adopt_draft: id })} editing={risk || editingDirection || !!directionInput} projectId={chapter.project_id} latestTask={latestTask} locate={setFocus} directionTask={draftTask ?? directionTask} waits={waits} scenes={script.scenes} work={work} draftKey={key && key + 'team-request'} plan={plan} order={shootingOrder} start={startDirection}
       busy={busy || reviewing || changed || !ownership.writable} adopt={adopt} />}
@@ -271,13 +272,12 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setActingRisk} />}
     {ready && plan && !!plan.shots?.length && <ShotStructure key={plan.revision} plan={plan} start={startDirection}
       submitted={setDraftTask} disabled={risk || editingDirection || busy || reviewing || changed || !ownership.writable} />}
-    <WritingContext.Provider value={{ plan, start: startDirection, submitted: setDraftTask, ...writingAdmission }}>
     {ready && plan && <BatchWriting key={plan.id} plan={plan} save={changeShot}
       disabled={risk || editingDirection || busy || reviewing || changed || !ownership.writable} />}
     {ready && plan && <PlanShots projectId={chapter.project_id} plan={plan} save={changeShot} apply={applyDesign} locate={setFocus} navigatingDisabled={risk || editingDirection} reportRisk={setShotRisk}
       busy={busy || reviewing || changed || !ownership.writable} />}
-    </WritingContext.Provider>
     </PromptBatch>
+    </WritingContext.Provider>
     {ready && plan && <ShootingObjectCheck locate={setFocus} plan={plan} start={startDirection} save={reviewObjects}
       busy={busy || reviewing || changed || !ownership.writable} />}
     {ready && script && <ShootingObjects projectId={chapter.project_id} draftKey={key && key + 'objects'} reportRisk={setObjectRisk}

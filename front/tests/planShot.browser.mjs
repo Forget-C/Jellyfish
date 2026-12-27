@@ -4,7 +4,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const batch = process.argv.includes('--batch-writing')
 const dynamic = process.argv.includes('--dynamic')
-const review = process.argv.includes('--prompt-review')
+const correction = process.argv.includes('--prompt-correction')
+const review = correction || process.argv.includes('--prompt-review')
 const writing = batch || review || process.argv.includes('--writing')
 const editPrompt = process.argv.includes('--edit-prompt')
 const references = writing || editPrompt || process.argv.includes('--references')
@@ -26,7 +27,7 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: correction ? 37160 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: correction ? 38160 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -881,6 +882,16 @@ try {
       assert.deepEqual(await send(detail), changed)
       assert.equal(await field.inputValue(), injected)
       await page.getByRole('button', { name: '取消编辑' }).first().click()
+      if (correction) {
+        await page.getByRole('button', { name: '授权修正一次' }).first().click({ timeout: 3000 })
+        const receipt = page.getByText(/发现 6 · 解决 1 · 仍存 5 · 新增 0/)
+        await receipt.waitFor({ timeout: 15000 })
+        const candidate = receipt.locator('xpath=ancestor::fieldset[1]')
+        assert.ok((await candidate.innerText()).includes('敲三声'))
+        assert.deepEqual(await send(detail), changed)
+        await candidate.getByRole('button', { name: '保留原稿' }).click()
+        assert.deepEqual(await send(detail), changed)
+      }
     }
     const firstVideo = page.getByLabel('视频提示词正文').first().locator('xpath=ancestor::div[1]')
     await firstVideo.getByRole('button', { name: '按设计重新编写' }).click({ timeout: 3000 })
@@ -994,7 +1005,7 @@ try {
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
   if (!handoff && !writing) assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   const after = await send(controls)
-  if (handoff || writing) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + (batch ? 10 : review ? 8 : writing ? 4 : 2))
+  if (handoff || writing) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + (batch ? 10 : correction ? 11 : review ? 8 : writing ? 4 : 2))
   else assert.deepEqual(after.direction_calls, before.direction_calls)
   for (const key of ['analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
   console.log(id, plan.id, result.shots[0].id, result.revision, batch ? 'batch writing' : writing ? 'writing' : handoff ? 'handoff' : 'manual save and two reads, no extra calls')

@@ -136,6 +136,11 @@ class ControlledModel:
 
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
+        if messages[-1].type == 'human' and messages[-1].content.startswith('{"candidate":') and '"prompts":' in messages[-1].content:
+            control.setdefault('direction_calls', []).append([message.content for message in messages])
+            payload = json.loads(messages[-1].content)
+            resolved = '敲三声' in payload['candidate'] and len(payload['prompts']) == 2
+            return AIMessage(content=json.dumps(dict(resolved=resolved, findings=[])))
         if messages[-1].type == 'human' and messages[-1].content.startswith('{"checks":'):
             control.setdefault('direction_calls', []).append([message.content for message in messages])
             if json.loads(messages[-1].content)['checks'].get('correction'):
@@ -174,6 +179,9 @@ class ControlledModel:
             if 'storyboard' in scope:
                 if prompts := scope['storyboard'].get('prompt_review'):
                     first = prompts[0]['position']['position']['position_id']
+                    if scope['storyboard'].get('inspection'):
+                        return AIMessage(content=json.dumps(dict(text=prompts[0]['text'].replace('敲两声', '敲三声'),
+                            codes=[r['code'] for r in prompts[0]['references']], check='补足次数')))
                     if len(prompts) == 1:
                         findings = [dict(position=first, layer='引用', location='图1', reference=1,
                                          category='设计冲突', evidence='背影来源与正面特写不符', impact='主体姿态错误')]
