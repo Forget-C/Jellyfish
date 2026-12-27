@@ -3,6 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 
+const retry = process.argv.includes('--retry')
 const correct = process.argv.includes('--correct')
 const inspect = process.argv.includes('--inspect')
 const wait = process.argv.includes('--wait')
@@ -15,7 +16,7 @@ const direct = process.argv.includes('--direct')
 const space = process.argv.includes('--space')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-draft-', port: correct ? 37126 : inspect ? 37121 : multi ? 37119 : wait ? 37118 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: correct ? 38126 : inspect ? 38121 : multi ? 38119 : wait ? 38118 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
+  prefix: 's09a-draft-', port: retry ? 37127 : correct ? 37126 : inspect ? 37121 : multi ? 37119 : wait ? 37118 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: retry ? 38127 : correct ? 38126 : inspect ? 38121 : multi ? 38119 : wait ? 38118 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -249,15 +250,16 @@ try {
     console.log('reviewed', original.shots[0].id)
     if (correct) {
       await page.getByLabel('遗漏问题与已有尝试').fill('漏掉汽笛尾声', { timeout: 4000 })
+      if (retry) await page.getByLabel(/有新依据或实质进展/).check({ timeout: 5000 })
       await click('授权补声音并复查')
       await progress.getByText(/汽笛渐弱/).first().waitFor({ timeout: 10000 })
       assert.deepEqual(original, await send(detail))
-      assert.equal((await send(controls)).direction_calls.length, 8)
+      assert.equal((await send(controls)).direction_calls.length, retry ? 11 : 8)
       await progress.getByRole('button', { name: '采用局部修正' }).click({ timeout: 4000 })
       await progress.getByText('已采用 1 镜，待核对 0 镜').nth(1).waitFor({ timeout: 5000 })
       assert.deepEqual((await send(detail)).shots, [{ ...original.shots[0], sound: '远处一声汽笛；汽笛渐弱' }])
       const final = await send(controls)
-      assert.equal(final.direction_calls.length, 8)
+      assert.equal(final.direction_calls.length, retry ? 11 : 8)
       assert.deepEqual(final.media_calls, before.media_calls)
       console.log('corrected', original.shots[0].id)
     }

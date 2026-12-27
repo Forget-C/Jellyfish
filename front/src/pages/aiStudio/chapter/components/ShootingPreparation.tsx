@@ -334,6 +334,7 @@ function AuthorizeReview({ plan, start, submitted, disabled, work }: Omit<DraftA
   const [focus, setFocus] = useState<ShotReview['focus']>('all')
   const [shot, setShot] = useState('')
   const [issue, setIssue] = useState('')
+  const [allowRetry, setAllowRetry] = useState(false)
   const canCorrect = !!shot && work.length === 1 && (focus === 'sound' || focus === 'blocking')
   const correction = canCorrect ? issue.trim() || undefined : undefined
   const [pending, setPending] = useState(false)
@@ -353,6 +354,7 @@ function AuthorizeReview({ plan, start, submitted, disabled, work }: Omit<DraftA
     direction: t('导演'), performance: t('表演'), art: t('美术'), blocking: t('走位'),
   }
   function changed() {
+    setAllowRetry(false)
     setRequest(crypto.randomUUID())
     setReceipt('')
     setError('')
@@ -362,7 +364,7 @@ function AuthorizeReview({ plan, start, submitted, disabled, work }: Omit<DraftA
     setError('')
     try {
       const result = await start(work[0], request, false, {
-        storyboard: true, shotReview: { focus, correction, shot_id: shot || null, scenes: work.slice(1) },
+        storyboard: true, shotReview: { focus, correction, retry: correction && allowRetry ? true : undefined, shot_id: shot || null, scenes: work.slice(1) },
       })
       if (result) {
         setReceipt(result.taskId)
@@ -387,7 +389,11 @@ function AuthorizeReview({ plan, start, submitted, disabled, work }: Omit<DraftA
     <p>{t('审查镜头')} · {numbers(selected)} · {t('仅查阅邻镜')} · {numbers(neighbors)}</p>
     {canCorrect && <label>{t('遗漏问题与已有尝试')} <input value={issue} maxLength={500}
       onChange={e => { changed(); setIssue(e.target.value) }} /></label>}
-    <p>{correction ? t('仅补本镜遗漏，复查候选和邻镜。默认文本模型最多请求三次，费用未知。采用前不改稿。')
+    {correction && <label><input type="checkbox" checked={allowRetry}
+      onChange={e => { changed(); setAllowRetry(e.target.checked) }} />
+      {t('有新依据或实质进展且额度足够时，允许再补一次并复查')}</label>}
+    <p>{correction && allowRetry ? t('只补本镜遗漏，最多修正两次。默认文本模型最多请求六次，费用未知。采用前不改稿。')
+      : correction ? t('仅补本镜遗漏，复查候选和邻镜。默认文本模型最多请求三次，费用未知。采用前不改稿。')
       : t('只读本次工作场次的剧本、设计与要求及上述镜头，不改稿。默认文本模型请求两次，费用未知。')}</p>
     {reason && <p>{t(reason)} <Button onClick={retry}>{t('重试')}</Button></p>}
     {receipt ? <p role="status">{t('已提交，请在设计进度查看')} · {receipt.slice(0, 8)}</p>
