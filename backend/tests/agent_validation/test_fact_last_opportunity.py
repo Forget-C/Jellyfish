@@ -98,3 +98,21 @@ def test_checked_no_additions_ends_without_confirmation():
         assert result['stages'][0]['no_additions'] == empty
         assert result['budget']['task']['used']['requests'] == len(receipts) - 2 == 1
         assert not read()['understanding'].get('events')
+
+
+def test_rechecking_same_event_on_last_request_does_not_adopt_it_twice():
+    raw = '阿旧出场。'
+    with facts_task(raw, request_cap=1) as (read, analyze, event, batch, _, receipts):
+        batch(event(raw))
+        original_task = analyze('story_facts')
+        assert original_task['result']['goal'] == dict(complete=True, adopted_events=[[0, 5]])
+        saved = read()['understanding']['events']
+        assert len(saved) == 1 and len(receipts) == 3
+
+        batch(event(raw))
+        checked = analyze('story_facts')
+        assert checked['task_id'] != original_task['task_id']
+        assert checked['status'] == 'succeeded'
+        assert checked['result']['goal'] == dict(complete=True, adopted_events=[])
+        assert read()['understanding']['events'] == saved
+        assert len(receipts) == 4
