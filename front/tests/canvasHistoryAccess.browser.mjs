@@ -4,14 +4,22 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10a-history-access-', port: 29355, apiPort: 28355, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
 })
 try {
+  await verifyHistory(false)
+  await verifyHistory(true)
+} finally { await cleanup() }
+
+async function verifyHistory(independent) {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
+  const initial = await send(controls)
   const project = 'canvas-project'
-  const query = '?project_id=' + project
+  const query = independent ? '' : '?project_id=' + project
   const chapter = studio + '/chapters/retained'
-  await send(studio + '/chapters', { id: 'retained', project_id: project, title: '旧雨', index: 1, raw_text: '月下雨停。' })
-  const { id, document } = await send(chapter + '/canvases' + query + '&request_id=' + crypto.randomUUID(), undefined, 'POST')
+  if (!independent) await send(studio + '/chapters', { id: 'retained', project_id: project, title: '旧雨', index: 1, raw_text: '月下雨停。' })
+  const { id, document } = independent
+    ? await send(studio + '/generation-canvases', { name: '独立画布删除核对' })
+    : await send(chapter + '/canvases' + query + '&request_id=' + crypto.randomUUID(), undefined, 'POST')
   const path = studio + '/generation-canvases/' + id + query
   const endpoint = suffix => studio + '/generation-canvases/' + id + suffix + query
   for (const key of ['removed', 'unknown', 'active', 'cancel']) {
@@ -43,14 +51,25 @@ try {
   const saved = await send(path)
   saved.document.cards = saved.document.cards.filter(card => card.id !== 'removed')
   await send(path, { document: saved.document, request_id: crypto.randomUUID(), expected_revision: saved.revision }, 'PUT')
+  const deletion = revision => independent ? path + '?expected_revision=' + revision
+    : chapter + '/canvases/' + id + query + '&expected_revision=' + revision
+  const blocked = async (revision, reason) => {
+    const response = await page.request.delete(deletion(revision))
+    const body = await response.text()
+    assert.equal(response.status(), 409, body)
+    assert.match(body, reason)
+  }
+  await blocked(saved.revision, /DELETE_REVISION_CHANGED/)
+  const reviewed = (await send(path)).revision
   await send(controls, { media_submit_reply: 'lost' })
   const unknown = await wait(await start('unknown'), 'submission_unknown')
+  await blocked(reviewed, /RUN_SCOPE_BUSY|CANVAS_TASK_BUSY/)
   await send(controls, { media_hold: true })
   const active = await wait(await start('active'), 'running')
   const queued = await wait(await start('cancel'), 'queued')
   await send(endpoint('/runs/' + queued.run_id + '/nodes/' + queued.id + '/cancel'), undefined, 'POST')
   const cancelled = await wait(queued.run_id, 'cancelled')
-  await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  await page.goto(independent ? origin + '/canvases/' + id : origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
   page.setDefaultTimeout(5000)
   const button = name => page.getByRole('button', { name, exact: true })
   const history = page.getByRole('region', { name: '画布运行历史' })
@@ -74,8 +93,46 @@ try {
     await history.waitFor({ state: 'hidden' })
   }
   assert.equal((await send(endpoint('/runtime'))).runs.length, 5)
-  assert.equal((await send(controls)).media_calls.length, 4)
+  assert.equal((await send(controls)).media_calls.length - initial.media_calls.length, 4)
   await button('更多操作').click()
   assert.equal(await button('运行历史').count(), 0)
+  await send(endpoint('/runs/' + unknown.run_id + '/cancel'), undefined, 'POST')
+  await wait(unknown.run_id, 'tracking_stopped')
+  await blocked(reviewed, /RUN_SCOPE_BUSY|CANVAS_TASK_BUSY/)
+  await send(endpoint('/runs/' + active.run_id + '/cancel'), undefined, 'POST')
+  await send(controls, { media_hold: false })
+  await wait(active.run_id, 'cancelled')
+  const task = node => send(api + '/api/v1/film/tasks/' + node.task_id + '/status')
+  const nodes = [...failed, unknown, active, cancelled]
+  const before = await Promise.all(nodes.map(task))
+  if (independent) {
+    await page.reload()
+    await button('更多操作').click()
+    await button('删除画布').click()
+    const dialog = page.getByRole('dialog', { name: '删除画布' })
+    await dialog.getByText(/独立画布删除核对.*整张画布及其运行历史.*文件及其他使用关系会保留/).waitFor()
+    const removed = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes(id))
+    await dialog.getByRole('button', { name: '确认删除' }).click()
+    assert.equal((await removed).status(), 200)
+  } else {
+    await send(deletion(reviewed), undefined, 'DELETE')
+  }
+  assert.equal((await page.request.get(path)).status(), 404)
+  assert.equal((await page.request.get(endpoint('/runtime'))).status(), 404)
+  for (const [i, node] of nodes.entries()) {
+    if (!independent) {
+      assert.equal((await page.request.get(api + '/api/v1/film/tasks/' + node.task_id + '/status')).status(), 404)
+      continue
+    }
+    const after = await task(node)
+    assert.equal(after.status, before[i].status)
+    assert.ok(after.status)
+  }
+  const traffic = await send(controls)
+  assert.equal(traffic.media_calls.length - initial.media_calls.length, 4)
+  assert.equal(traffic.video_queries?.length ?? 0, 0)
+  assert.equal(traffic.video_downloads?.length ?? 0, 0)
+  assert.deepEqual(traffic.video_cancellations.slice(initial.video_cancellations?.length ?? 0), ['storyboard-video'])
+  await page.close()
   console.log('PASS deleted failed versions, unknown, cancelled, active, five runs and four submissions', id)
-} finally { await cleanup() }
+}

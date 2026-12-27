@@ -1645,10 +1645,11 @@ class TaskService:
             from app.services.generation_canvas.settlement import sync_task_fact
             await sync_task_fact(self.db, row, delta=delta)
         elif row.kind == CANVAS_MEDIA_PROCESSING and row.status in TERMINAL_TASK_STATUSES:
-            from app.services.generation_canvas.events import append_event, event_head
+            from app.services.generation_canvas.events import append_event, event_head, lock_event_canvas
             from app.models.generation_canvas import CanvasEventHead
             canvas_id = row.input_snapshot['canvas_id']
             if await self.db.get(CanvasEventHead, canvas_id):
+                await lock_event_canvas(self.db, canvas_id)
                 await append_event(self.db, await event_head(self.db, canvas_id), 'processor.updated',
                                    payload={'card_id': row.input_snapshot['card_id']})
         elif row.target_type == "experiment_session" and row.kind in MEDIA_KINDS:

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
@@ -15,6 +16,7 @@ try {
   const { id, document } = await send(chapter + '/canvases' + query + '&request_id=' + crypto.randomUUID(), undefined, 'POST')
   const path = studio + '/generation-canvases/' + id + query
   const cards = []
+  const originals = []
   for (const color of ['red', 'blue']) {
     const movie = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi',
       '-i', 'color=' + color + ':s=128x128:r=10:d=1', '-c:v', 'libx264', '-threads', '1',
@@ -23,6 +25,7 @@ try {
       project_id: project, usage_kind: 'generation_upload', file: { name: color + '.mp4', mimeType: 'video/mp4', buffer: movie },
     } })
     assert.ok(video.ok(), await video.text())
+    originals.push(movie)
     cards.push({ id: color, type: 'content.video', file_id: (await video.json()).data.id })
   }
   const segment = (position_id, card) => ({ position_id, purpose: 'segment', start: position_id + '入', end: position_id + '出',
@@ -70,6 +73,45 @@ try {
   await click('撤销操作')
   await saved()
   await check(true)
-  assert.deepEqual((await send(controls)).media_calls, [])
+  await click('画布成果')
+  await click('镜头选片')
+  await click('切回原拍法')
+  await click('确认切换')
+  await saved()
+  await click('镜头选片')
+  await click('画布成果')
+  const before = (await send(path)).document.cards
+  await page.locator('article[data-card-id="door"]').press('Enter')
+  await click('添加备选拍法')
+  await click('替代片段 3')
+  await click('替代片段 2')
+  const preview = page.getByRole('region', { name: '核对重新分段' })
+  await preview.waitFor({ timeout: 5000 })
+  for (const key of ['B入', 'C出', 'red', cards[0].file_id.slice(0, 8)]) assert.ok((await preview.innerText()).includes(key), key)
+  await click('保留原拍法，合为新段')
+  await closeCanvasDetails(page)
+  await saved()
+  const after = (await send(path)).document.cards.find(card => card.id === 'door')
+  const original = before.find(card => card.id === 'door')
+  assert.deepEqual(after.production_positions, original.production_positions)
+  assert.deepEqual(after.alternatives[0], original.alternatives[0])
+  const fresh = after.alternatives[1]
+  assert.deepEqual(fresh.replaces, ['B', 'C'])
+  assert.equal(fresh.production_positions.length, 1)
+  const [part] = fresh.production_positions
+  assert.ok(!['A', 'B', 'C', 'D', 'E'].includes(part.position_id))
+  assert.equal(part.start, 'B入')
+  assert.equal(part.end, 'C出')
+  assert.ok(!part.selection && !part.external_sources?.length && !part.video_plan)
+  await click('撤销操作')
+  await saved()
+  assert.deepEqual((await send(path)).document.cards, before)
+  for (const [index, card] of cards.entries()) {
+    const file = studio + '/files/' + card.file_id
+    assert.deepEqual(await (await page.request.get(file + '/download')).body(), originals[index])
+    assert.equal((await page.request.delete(file)).status(), 409)
+  }
+  const receipts = await send(controls)
+  assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
   console.log('Official arrangement passed', id)
 } finally { await cleanup() }

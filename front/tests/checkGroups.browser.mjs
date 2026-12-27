@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import { browserOutput, chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+
+const fixture = join(await browserOutput('s10a-review-groups-'), 'clip.mp4')
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 's10a-check-groups-', port: 19379, apiPort: 18379,
+  env: { CANVAS_DIRECT_CHECK: '1', CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
+})
+const page = await device()
+const controls = api + '/test/runtime-controls'
+const { send } = storyboardRequests(page, controls)
+try {
+  const query = '?project_id=canvas-project'
+  await send(studio + '/chapters', { id: 'retained', project_id: 'canvas-project', title: '夜雨', index: 1, raw_text: '三声敲击' })
+  const { id, document } = await send(studio + '/chapters/retained/canvases' + query + '&request_id=' + crypto.randomUUID(), undefined, 'POST')
+  const endpoint = suffix => studio + '/generation-canvases/' + id + suffix + query
+  const order = ['turn', 'knock']
+  const position = position_id => ({ position_id, purpose: 'segment' })
+  const videos = [...order, 'alt']
+  const reference = (card_id, port_id, position = 0) => ({ kind: 'reference', id: card_id, source: { canvas_id: id, card_id, port_id, position } })
+  const text = text => ({ kind: 'text', id: 'words', text })
+  const compare = '对照伞面颜色'
+  const action = '第三声敲击后才转身'
+  document.cards.push(
+    { id: 'shot', type: 'direction.shot', production_positions: order.map(position),
+      alternatives: [{ alternative_id: 'another', replaces: 'whole', production_positions: [position('alt')] }],
+      productions: ['alt', 'knock', 'turn'].map(model_card_id => ({ role: 'segment', model_card_id, position_id: model_card_id })) },
+    ...videos.map(id => ({ id, type: 'model.video', model_id: 'story-video-model', config: { seconds: 5, resolution: '720p', ratio: '16:9' },
+      prompt: { segments: [text(id)] } })),
+    { id: 'sun', type: 'model.image', model_id: 'story-image-model', prompt: { segments: [text('晴空')] },
+      config: { count: 3, target_ratio: '16:9', resolution_profile: 'standard' } },
+    { id: 'note', type: 'content.text', text: '青色伞面' },
+    { id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'], acceptance_requirements: [
+      { id: 'light', content: '确认光线' },
+      { id: 'compare', content: compare, stage: 'post', document: { segments: [reference('sun', 'image', 1), reference('note', 'text'), text(compare)] } },
+      { id: 'pattern', content: '核对格纹', stage: 'post', document: { segments: [reference('sun', 'image', 1), reference('note', 'text'), text('核对格纹')] } },
+      { id: 'action', content: action, stage: 'post', document: { segments: [reference('knock', 'video'), reference('turn', 'video'), text(action)] } },
+    ] })
+  document.edges = ['sun', 'note', ...videos].map(source_card => ({ id: 'edge-' + source_card, source_card, source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }))
+  document.input_order = { check: { check_basis: document.edges.map(row => row.id) } }
+  document.display_titles = { 'card:note': '手写', 'card:sun': '日光' }
+  await send(endpoint(''), { request_id: crypto.randomUUID(), expected_revision: 0, document }, 'PUT')
+  const wait = async read => {
+    for (let n = 0; n < 100; n++) {
+      const result = await read()
+      if (result) return result
+      await page.waitForTimeout(150)
+    }
+    assert.fail('未收到正式结果')
+  }
+  const versions = {}
+  for (const [card_id, color] of [['sun'], ['knock', 'red'], ['turn', 'blue'], ['alt', 'green']]) {
+    if (color) execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=' + color + ':s=160x90:r=10:d=3', '-c:v', 'libx264', fixture])
+    const { preview_token, diagnostics } = await send(endpoint('/precheck'), { card_id })
+    assert.ok(preview_token, JSON.stringify(diagnostics))
+    const { run_id } = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token })
+    versions[card_id] = run_id
+    const run = await wait(async () => (await send(endpoint('/runtime'))).runs.find(row => row.id === run_id && row.lifecycle === 'finished'))
+    assert.equal(run.nodes[0].status, 'succeeded', run.nodes[0].error_message)
+  }
+  const choices = await send(endpoint('/checks/check/joint'))
+  assert.deepEqual(choices.segment_order, order)
+  await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  await openCanvasCard(page, 'check')
+  const post = page.getByRole('tab', { name: '产物验收' })
+  await post.click()
+  await page.getByRole('switch', { name: '多选材料' }).click()
+  const plan = page.locator('.generation-check-editor:visible')
+  const check = name => plan.getByRole('checkbox', { name })
+  const submit = plan.getByRole('button', { name: '确认逐份验收' })
+  await check(/日光.*位置 2/).check()
+  await check(/手写/).check()
+  await check(compare).check()
+  await check(action).check()
+  assert.ok(await submit.isDisabled())
+  await plan.getByRole('button', { name: '本次取消该要求' }).click()
+  assert.equal(await check(action).isChecked(), false)
+  await plan.getByText('已选 2 份 · 预计调用 3 次').waitFor()
+  await check(action).check()
+  await plan.getByRole('button', { name: '补齐所需材料' }).click()
+  await plan.getByText('已选 4 份 · 预计调用 4 次').waitFor()
+  assert.deepEqual((await send(controls)).check_calls, [])
+  const accepted = page.waitForResponse(r => r.url().includes('/batch/runs') && r.request().method() === 'POST')
+  await submit.click()
+  const response = await accepted
+  assert.equal(response.request().postDataJSON().expected_calls, 4)
+  assert.equal((await response.json()).data.length, 4)
+  const reports = () => send(endpoint('/checks/check/reports'))
+  const complete = async count => wait(async () => {
+    const rows = await reports()
+    if (rows.some(row => row.executions.some(item => item.status === 'failed'))) assert.fail(JSON.stringify(rows.map(row => row.executions)))
+    return rows.length === count && rows.every(row => row.results.length) && rows
+  })
+  const batch = await complete(4)
+  assert.equal(batch.find(row => row.content)?.results[0].submitted_excerpt, '青色伞面')
+  assert.equal(batch.find(row => row.product)?.product.position, 1)
+  const grouped = batch.filter(row => row.materials?.length)
+  assert.equal(grouped.length, 2)
+  for (const row of grouped) {
+    assert.equal(row.results[0].outcome, 'risk')
+    assert.equal(row.results[0].observed_media.length + (row.results[0].text_evidence?.length || 0), 2)
+  }
+  await page.reload()
+  await openCanvasCard(page, 'check')
+  await post.click()
+  await page.getByRole('combobox', { name: '验收方式' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('衔接检查', { exact: true }).click()
+  await page.getByRole('button', { name: '按制作片段预填' }).click()
+  const clips = page.getByRole('list', { name: '接缝顺序' }).getByRole('listitem')
+  assert.equal(await clips.count(), 2)
+  assert.ok((await clips.first().innerText()).includes(versions.turn.slice(0, 8)))
+  await clips.last().getByRole('button', { name: '上移' }).click()
+  await page.getByRole('button', { name: '核对衔接检查' }).click()
+  await page.getByText(/预计调用 1 次/).first().waitFor()
+  assert.equal((await send(controls)).check_calls.length, 4)
+  await page.getByRole('button', { name: '确认衔接检查' }).click()
+  const all = await complete(5)
+  const seam = all.find(row => row.joint_products?.length)
+  assert.deepEqual(seam.joint_products.map(row => row.run_id), [versions.knock, versions.turn])
+  assert.deepEqual(seam.results[0].observed_media.map(item => item.description), ['红色片尾', '蓝色片头'])
+  assert.match(seam.results[0].boundary, /音轨未核验/)
+  const calls = (await send(controls)).check_calls
+  assert.equal(calls.length, 5)
+  const singles = calls.filter(row => !row.materials && !row.left)
+  assert.equal(singles.length, 2)
+  assert.deepEqual(singles.find(row => row.pixels)?.pixels, [[0, 128, 128]])
+  assert.equal(singles.find(row => row.output_text)?.output_text, '青色伞面')
+  for (const row of singles) assert.match(JSON.stringify(row.requirements), /确认光线/)
+  const pair = calls.find(row => row.materials?.some(item => item.modality === 'text'))
+  assert.deepEqual(pair.pixels, [[0, 128, 128]])
+  assert.equal(pair.materials[1].text, '青色伞面')
+  assert.deepEqual(pair.requirements.map(item => item.original_text), [compare, '核对格纹'])
+  const sequence = calls.find(row => row.materials?.[0].modality === 'video')
+  assert.equal(sequence.requirements[0].original_text, action)
+  for (const row of [sequence, calls[4]]) {
+    assert.equal(row.pixels.length, 2)
+    assert.ok(row.pixels[0][0] > 240 && row.pixels[1][2] > 240)
+  }
+  await page.reload()
+  await openCanvasCard(page, 'check')
+  await page.getByRole('tab', { name: '检查记录' }).click()
+  await page.getByText('接缝待核对', { exact: true }).waitFor()
+  const reopened = await reports()
+  for (const row of all) assert.deepEqual(reopened.find(report => report.id === row.id).results, row.results)
+  await page.goto('about:blank')
+  const switchPlan = async (replaces, expected) => {
+    const draft = await send(endpoint(''))
+    const shot = draft.document.cards.find(card => card.id === 'shot')
+    Object.assign(shot.alternatives[0], { replaces, is_official: true })
+    await send(endpoint(''), { request_id: crypto.randomUUID(), expected_revision: draft.revision, document: draft.document }, 'PUT')
+    assert.deepEqual((await send(endpoint('/checks/check/joint'))).segment_order, expected)
+  }
+  await switchPlan('whole', [])
+  await switchPlan(['turn'], ['alt', 'knock'])
+  assert.equal((await send(controls)).check_calls.length, 5)
+  const current = await send(endpoint(''))
+  current.document.cards.find(row => row.id === 'note').text = '金色格纹'
+  const requirements = current.document.cards.find(row => row.id === 'check').acceptance_requirements
+  for (const row of requirements.filter(item => ['compare', 'pattern'].includes(item.id))) {
+    row.document.segments = [reference('note', 'text'), reference('sun', 'image', 2), text(row.content)]
+  }
+  await send(endpoint(''), { request_id: crypto.randomUUID(), expected_revision: current.revision, document: current.document }, 'PUT')
+  await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  await openCanvasCard(page, 'check')
+  await post.click()
+  await page.getByRole('switch', { name: '多选材料' }).click()
+  await check(compare).check()
+  await plan.getByRole('combobox', { name: '选择验收要求' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText(/核对格纹/).click()
+  await plan.getByRole('button', { name: '补齐所需材料' }).click()
+  await plan.getByText('已选 2 份 · 预计调用 1 次').waitFor()
+  assert.equal((await send(controls)).check_calls.length, 5)
+  const admission = page.waitForResponse(r => r.url().includes('/batch/runs') && r.request().method() === 'POST')
+  await submit.click()
+  const receipt = await admission
+  const body = receipt.request().postDataJSON()
+  assert.equal(body.expected_calls, 1)
+  assert.equal(body.keys.length, 1)
+  assert.ok(body.item_ids[body.keys[0]])
+  const [fresh] = (await receipt.json()).data
+  const updated = await complete(6)
+  const latest = updated.find(row => row.id === fresh.id)
+  assert.equal(latest.scope, 'item')
+  assert.equal(latest.results.length, 1)
+  assert.equal(latest.results[0].item_id, body.item_ids[body.keys[0]])
+  assert.deepEqual(latest.materials.map(row => row.source.card_id), ['note', 'sun'])
+  await page.reload()
+  await openCanvasCard(page, 'check')
+  await page.getByRole('tab', { name: '检查记录' }).click()
+  const final = await reports()
+  for (const row of [...all, latest]) assert.deepEqual(final.find(item => item.id === row.id).results, row.results)
+  const sent = (await send(controls)).check_calls
+  assert.equal(sent.length, 6)
+  assert.deepEqual(sent[5].requirements.map(row => row.original_text), ['核对格纹'])
+  assert.deepEqual(sent[5].materials.map(row => row.modality), ['text', 'image'])
+  assert.equal(sent[5].materials[0].text, '金色格纹')
+  assert.deepEqual(sent[5].pixels, [[255, 215, 0]])
+  console.log('PASS', id)
+} catch (error) {
+  console.log(JSON.stringify((await send(controls)).check_calls).slice(-2000))
+  console.log((await page.locator('body').innerText()).slice(-1200))
+  throw error
+} finally {
+  await cleanup()
+}

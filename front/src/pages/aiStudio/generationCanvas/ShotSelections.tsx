@@ -2,9 +2,12 @@ import { ShotArrangement } from './ShotArrangement'
 import { useState } from 'react'
 import { Flex } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
-import type { CanvasDocument, CanvasSnapshot, ShotDesignCard, ShotProductionPosition, ShotSelection } from '../../../services/generated'
+import type { CanvasCatalog, CanvasDocument, CanvasSnapshot, ShotDesignCard, ShotProductionPosition, ShotSelection } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { arrangedPositions, officialPositions, positionText } from './ShotPositions'
+import { createCanvasOperations } from './canvasOperations'
+import { createGraphRules } from './graphRules'
+import { ShotReferenceChange } from './ShotReferenceChange'
 import { ShotComparison } from './ShotComparison'
 
 type Position = ReturnType<typeof arrangedPositions>[number]
@@ -75,10 +78,11 @@ function OfficialArrangement({ shot, apply }: { shot: ShotDesignCard; apply?: (s
   </Flex>
 }
 
-export function ShotSelections({ canvas, shots, runs, outputs, onChange, onLocate }: {
+export function ShotSelections({ catalog, canvas, shots, runs, outputs, onChange, onLocate }: {
+  catalog?: CanvasCatalog
   outputs?: CanvasSnapshot['current_outputs']
   onLocate: (id: string) => void
-  canvas: CanvasDocument; shots: ShotDesignCard[]; runs: CanvasSnapshot['runs']; onChange?: (doc: CanvasDocument) => void
+  canvas: CanvasDocument; shots: ShotDesignCard[]; runs: CanvasSnapshot['runs']; onChange?: (doc: CanvasDocument | ((current: CanvasDocument) => CanvasDocument)) => void
 }) {
   const t = useUiText()
   const [preview, setPreview] = useState<{ shotId: string; positionId: string; pick: ShotSelection; other?: ShotSelection; key: string }>()
@@ -105,13 +109,16 @@ export function ShotSelections({ canvas, shots, runs, outputs, onChange, onLocat
               {t('对比')} · {choice.file_id.slice(0, 8)}
             </Button>}
         </>
-        const choose = (selection?: ShotSelection) => {
-          if (active) setPreview(undefined)
+        const select = (doc: CanvasDocument, selection?: ShotSelection) => {
           const update = (p: ShotProductionPosition) => p.position_id === item.position_id ? { ...p, selection } : p
-          onChange?.({ ...canvas, cards: canvas.cards?.map(card => card.id !== shot.id ? card : {
+          return { ...doc, cards: doc.cards?.map(card => card.id !== shot.id ? card : {
             ...shot, production_positions: shot.production_positions?.map(update),
             alternatives: shot.alternatives?.map(plan => ({ ...plan, production_positions: plan.production_positions?.map(update) })),
-          }) })
+          }) }
+        }
+        const choose = (selection?: ShotSelection) => {
+          if (active) setPreview(undefined)
+          onChange?.(select(canvas, selection))
         }
         return <Flex vertical gap={6} key={item.position_id}>
           <strong>{positionText(t, item)} · {pick ? t('已选用') + ' ' + label(pick) : t('未选片')}</strong>
@@ -138,6 +145,12 @@ export function ShotSelections({ canvas, shots, runs, outputs, onChange, onLocat
               <Button size="small" disabled={!onChange} onClick={() => choose(choice)}>
                 {t(pick ? '替换为 {{name}}' : '选用 {{name}}', { name: label(choice) })}
               </Button>
+              {onChange && catalog && pick?.modality === 'video' && choice.modality === 'video' && <ShotReferenceChange
+                canvas={canvas} runs={runs} pick={pick} choice={choice} apply={update => onChange(current => {
+                  const next = update(current)
+                  // 同一步补齐固定图连线与端口顺序，避免画布自动整理再占一个撤销步骤。
+                  return next === current ? current : createCanvasOperations(createGraphRules(catalog)).clean(select(next, choice))
+                })} />}
             </Flex>
           })}
         </Flex>

@@ -2,9 +2,16 @@
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.generation_canvas import CanvasEvent, CanvasEventHead
+from app.models.generation_canvas import CanvasEvent, CanvasEventHead, GenerationCanvas
 
 TERMINAL = frozenset({'succeeded', 'failed', 'cancelled', 'blocked'})
+
+
+async def lock_event_canvas(db: AsyncSession, canvas_id: str) -> None:
+    """事件外键检查需要画布共享锁，Worker 与受理都应先锁画布再锁事件头。"""
+    if db.get_bind().dialect.name == 'mysql':
+        await db.scalar(select(GenerationCanvas.id).where(GenerationCanvas.id == canvas_id)
+                        .with_for_update(read=True))
 
 
 async def event_head(db: AsyncSession, canvas_id: str) -> CanvasEventHead:

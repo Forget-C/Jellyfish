@@ -59,7 +59,7 @@ from app.services.generation_canvas.assistant_delegation import CanvasDelegation
 from app.services.generation_canvas.assistant_edits import (
     CanvasAssistantEditDraft, conflict_revision_scope_matches, pending_card_revision, replace_proposed_card, replace_proposed_field, revision_field,
 )
-from app.services.generation_canvas.check_repairs import issue_context, record_repair
+from app.services.generation_canvas.check_repairs import issue_context
 from app.services.generation_canvas.assistant_approval import automatic_approval_allowed
 from app.services.generation_canvas.assistant_questions import (
     CreativeQuestionPending, ask_canvas_question, candidate_options, check_new_question, resume_question, text_candidate_question,
@@ -440,8 +440,6 @@ class CanvasAssistant:
                     ]
                 turn.proposal = proposal
                 await withdraw_canvas_edit(self.db, turn)
-                await record_repair(self.db, turn, groups=[group['id'] for group in proposal.get('groups') or ()],
-                                    state='superseded')
             if turn.layout and turn.layout['state'] in ('proposed', 'waiting'):
                 if turn.layout['state'] == 'proposed' and (turn.approval_requests or {}).get('layout'):
                     await decide_assistant_layout(self.db, self.store.project_id, canvas_id, source_id, 'reject')
@@ -1190,7 +1188,6 @@ class CanvasAssistant:
                                                        decision_key='revision:' + command.request_id)
                         revised_proposal.proposal = {**original, 'state': 'pending' if still_pending else 'superseded',
                                                      'groups': original_groups}
-                        await record_repair(self.db, revised_proposal, groups=revisable_ids, state='superseded')
                         if not still_pending:
                             await update_generation_for_decision(self.db, canvas_id, command.revises, 'superseded')
                         publish_events(self.db, session, await self._exchange(revised_proposal), 'proposal.superseded')
@@ -1249,9 +1246,8 @@ class CanvasAssistant:
                         turn.tool_results = store_layout_tool_reference(turn.tool_results, turn.layout)
                     else:
                         turn.layout = None
-                if context and context.get('check_issue'):
-                    await record_repair(self.db, turn)
-                elif allow_generation and context and not (card_references or conflict_reference or command.revises_group_id):
+                if allow_generation and context and not (
+                        context.get('check_issue') or card_references or conflict_reference or command.revises_group_id):
                     canvas = await self.store.get(canvas_id)
                     authorization = generation_authorization(turn, CanvasDocument.model_validate(canvas.document), canvas.revision)
                     if authorization is not None:
