@@ -566,3 +566,14 @@
   .generation-files-list > li { grid-template-columns: auto minmax(0, 1fr); }
   .generation-file-usage { grid-column: 2; padding: 0 8px 8px; }
 }
+
+.canvas-recovery-document {
+  max-height: 22vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.canvas-recovery-document pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
