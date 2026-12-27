@@ -76,7 +76,10 @@ async def test_assistant_sends_and_retains_only_the_selected_reference_images(re
     assert (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns'] == [result]
     assert (await observe_canvas_turn(canvas_client, url, json=command)).detail == result
     assert len(requests) == 1
+    reversed_files = dict(command, attachment_file_ids=[right, left])
+    assert (await observe_canvas_turn(canvas_client, url, json=reversed_files)).receipt.status_code == 409
     assert (await observe_canvas_turn(canvas_client, url, json=dict(command, attachment_file_ids=[right]))).receipt.status_code == 409
+    assert len(requests) == 1
     assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
     file_details = (await canvas_client.get(f'/files/{left}')).json()['data']
     assert {usage['usage_kind'] for usage in file_details['usages']} == {'canvas_assistant_attachment'}

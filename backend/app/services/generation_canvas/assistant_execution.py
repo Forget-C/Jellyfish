@@ -21,7 +21,7 @@ from app.services.execution_limits import OPERATION_LIMITS
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit
 from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
 from app.services.generation_canvas.store import CanvasStore
-from app.services.llm.execution_ledger import OUTPUT_KEYS, reserve_request, settle_request
+from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch, reserve_request, settle_request
 from app.services.llm.task_dispatch import on_dispatch_loop
 
 
@@ -63,6 +63,24 @@ def _admit(principal, state, owner, caps):
     return decision
 
 
+def _intent(request):
+    """重送同一目标时，换号或切换流式显示都不能解除原调用的未决占用。"""
+    return CanvasStore.command_digest({key: value for key, value in request.items()
+                                       if key not in ('request_id', 'stream_reply')})
+
+
+def require_new_intent(request, pending, turns):
+    """中断轮可能已被其他独立工作归档，仍按原调用的最新回执判定。"""
+    intent = _intent(request)
+    if (pending and _intent(pending['command']) == intent
+            and (not pending.get('failure_reply') or has_pending_dispatch(pending.get('execution_progress')))):
+        raise HTTPException(409, 'Resume the original assistant turn')
+    for turn in turns:
+        progress = turn.execution_progress or {}
+        if progress.get('intent') == intent and has_pending_dispatch(progress):
+            raise HTTPException(409, 'Assistant request still awaiting a receipt')
+
+
 def accept_turn(access, session, request, model_id, caps, deadline, previous):
     """接续可更新本次目标与模型，但不得重置原操作累计或更换受理主体。"""
     principal = access.access.principal
@@ -70,7 +88,7 @@ def accept_turn(access, session, request, model_id, caps, deadline, previous):
                     project_id=access.project_id,
                     scope=f"canvas:{access.canvas_id}:{session.conversation_generation}:{request['request_id']}")
     if previous is None:
-        state = {**identity, 'operation_id': uuid4().hex, 'limits': {**OPERATION_LIMITS, 'seconds': deadline}}
+        state = {**identity, 'intent': _intent(request), 'operation_id': uuid4().hex, 'limits': {**OPERATION_LIMITS, 'seconds': deadline}}
     else:
         state = previous.get('execution_progress')
         if not state:

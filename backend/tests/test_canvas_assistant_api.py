@@ -287,7 +287,7 @@ async def test_assistant_reopens_isolated_canvas_history_and_replays_turn(canvas
     assert original['reply'] == '答复 自由一'
     assert original['model_id'] == 'canvas-text'
     assert (await send(scene_url, 'same-id', '分镜一')).detail['reply'] == '答复 分镜一'
-    assert (await send(free_url, 'same-id', '自由一')).detail == original
+    assert (await send(free_url, 'same-id', '  自由一  ')).detail == original
     assert (await send(free_url, 'same-id', '不同正文')).receipt.status_code == 409
     assert (await send(free_url, 'follow-up', '自由二')).detail['reply'] == '答复 自由二'
     assert prompts == [['自由一'], ['分镜一'], ['自由一', '自由二']]
