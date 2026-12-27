@@ -14,6 +14,7 @@ import { useConfirmationBatch, type ReadyConfirmationBatch } from './useConfirma
 type Decision = 'approve' | 'reject'
 
 export type CardReviewScope = {
+  displayedScope?: () => string | undefined
   disabled: boolean
   choose?: (action: 'approve' | 'revise', text?: string) => boolean
 }
@@ -187,6 +188,7 @@ export function AssistantEditGroups({ groups, versionOf, undone, current, editDi
   const uiText = useUiText()
   const [firstGroupId] = useState(() => groups.find(group => groupIsPending(group, audit))?.id)
   const reviewHeading = useRef<HTMLHeadingElement | null>(null)
+  const reviewContent = useRef<HTMLElement>(null)
   const currentDraft = current()
   const document = currentDraft as CanvasDocument
   const pending = useMemo(() => groups.filter(group => groupIsPending(group, audit)), [groups, audit])
@@ -206,6 +208,14 @@ export function AssistantEditGroups({ groups, versionOf, undone, current, editDi
   useLayoutEffect(() => {
     if (!activeReview || !visible) return
     onReviewScopeChange?.({ disabled: editDisabled || !!activeFeedback,
+      displayedScope: () => {
+        const content = reviewContent.current
+        const version = versionOf?.(activeGroups[0])
+        if (!content || !version || generationCount || batch.needsNewFinalChoice ||
+          activeGroups.some(group => versionOf?.(group) !== version || groupHasChanged(group)) ||
+          content.querySelector('details:not([open])')) return undefined
+        return JSON.stringify([version, activeCardId, activeGroups.map(group => group.id)])
+      },
       choose: (action, text) => {
         if (editDisabled || activeFeedback) return false
         chooseBatchCard(action, text)
@@ -376,7 +386,7 @@ export function AssistantEditGroups({ groups, versionOf, undone, current, editDi
         reviewHeading.current = element
         if (element) element.dataset.approvalReviewHeading = ''
       }} meta={uiText('第 {{step}} / {{total}} 张', { step: batch.index + 1, total: batch.count })}>
-      <section className="canvas-assistant-confirmation-content">
+      <section ref={reviewContent} className="canvas-assistant-confirmation-content">
         <strong>{uiText('当前问题')}</strong>
         <p className="canvas-assistant-confirmation-summary">{activeGroups.some(groupHasChanged) && uiText('画布内容已变化') + ' · '}
           {uiText(activeGroups[0].title)}

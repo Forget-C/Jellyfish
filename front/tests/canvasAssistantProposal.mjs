@@ -201,6 +201,19 @@ export async function verifyApproval({ page, panel, open, admission, canvas, req
   const groups = turn.proposal.groups
   assert.deepEqual(groups.map(group => [group.title, group.state, group.edits.length]),
     [['推近速度', 'pending', 1], ['节奏备注', 'pending', 1], ['镜头连线', 'pending', 3]])
+  const language = process.env.CANVAS_ASSISTANT_LANGUAGE
+  const composer = panel.getByRole('textbox', { name: '给画布助手发消息' })
+  const agree = async () => {
+    await composer.fill('')
+    await composer.fill('全部同意')
+    await composer.press('Enter')
+  }
+  if (language) {
+    await agree()
+    await panel.getByText('请在当前确认卡中选择，完成核对后统一提交。', { exact: true }).waitFor()
+    assert.deepEqual((await inspect()).proposal, turn.proposal)
+    assert.equal(requests.length, 3)
+  }
   let submitted
   const actions = ['同意', '拒绝', '同意']
   for (const [index, group] of groups.entries()) {
@@ -220,13 +233,21 @@ export async function verifyApproval({ page, panel, open, admission, canvas, req
       assert.ok(visible.includes(text), visible)
     }
     assert.deepEqual((await inspect()).proposal, turn.proposal)
+    if (language && index === 1) await composer.fill('全部同意')
+    if (language && index === 2) {
+      // The text still refers to the card just rejected, even with this card fully expanded.
+      await composer.press('Enter')
+      await panel.getByText('请在当前确认卡中选择，完成核对后统一提交。', { exact: true }).waitFor()
+      assert.deepEqual((await inspect()).proposal, turn.proposal)
+    }
     const button = decision.getByRole('button', { name: actions[index], exact: true })
     if (index === 2) {
       [submitted] = await Promise.all([
         page.waitForResponse(response => response.url().includes('/proposals/' + id) && response.request().method() === 'POST'),
-        button.click(),
+        language ? agree() : button.click(),
       ])
-    } else await button.click()
+    } else if (language && index === 0) await agree()
+    else await button.click()
   }
   assert.equal(submitted.status(), 200)
   assert.deepEqual(submitted.request().postDataJSON().confirmation_choices.map(choice => [choice.group_id, choice.action]),
