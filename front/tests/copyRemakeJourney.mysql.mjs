@@ -32,9 +32,10 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   const tasks = api + '/api/v1/film/tasks'
   const originals = new Map()
+  const png = color => execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=96x64', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'])
   const add = async (color, label, actor = local) => {
     await reopen(actor)
-    const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=96x64', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'])
+    const buffer = png(color)
     const chooser = page.waitForEvent('filechooser')
     await button('上传档案照').click()
     await (await chooser).setFiles({ name: '同名.png', mimeType: 'image/png', buffer })
@@ -219,14 +220,43 @@ try {
     await button('定妆照').click()
     await page.locator('button[aria-pressed]').getByText('工装', { exact: true }).click()
   }
-  const actions = ['create', 'append', 'remake', 'trial']
+  const materials = []
+  for (const [kind, name, color] of [['costume', '夹克', 'pink'], ['prop', '眼镜', 'lime']]) {
+    const url = studio + '/entities/' + kind
+    const resource = await send(url, { id: crypto.randomUUID(), project_id: target.id, name })
+    const buffer = png(color)
+    const upload = await page.request.post(studio + '/files/upload', { multipart: {
+      project_id: target.id, file: { name: name + '.png', mimeType: 'image/png', buffer },
+    } })
+    assert.ok(upload.ok(), await upload.text())
+    const file_id = (await upload.json()).data.id
+    const image = await send(url + '/' + resource.id + '/images', { file_id, view_angle: 'FRONT' })
+    materials.push({ kind, name, buffer, image, resource })
+  }
+  const actions = ['create', 'append', 'edit', 'remake', 'trial']
   let count = 0
-  const generate = async (name, actor, angle, withDesign = false) => {
+  const generate = async (name, actor, angle, { withDesign, source } = {}) => {
     const identity = actor === first ? primary : portrait
     const expected = [[identity.file_id, 'identity', originals.get(actor === first ? 'red' : 'coral')]]
     if (withDesign) expected.push([chosen.file_id, 'design', originals.get('yellow')])
-    await button('移除参考：' + actor.name).waitFor()
-    await page.getByLabel('本次附加要求').fill('保留银扣')
+    if (source) {
+      expected.splice(0, 1, [source.file_id, 'design', await download(source)])
+      await page.getByLabel('修改要求').fill('加白边')
+      await page.getByLabel('保持内容').fill('保留银扣')
+    } else {
+      await button('移除参考：' + actor.name).waitFor()
+      await page.getByLabel('本次附加要求').fill('保留银扣')
+    }
+    if (actor === replacement) {
+      for (const item of materials) {
+        await button('添加参考图片').click()
+        await menu(item.kind === 'costume' ? '选择参考服装' : '选择参考道具').click()
+        await page.locator('.resource-reference-toolbar').getByText('项目资源', { exact: true }).click()
+        await button('选择参考资源 ' + item.name).click()
+        await button('应用参考').click()
+        expected.push([item.image.file_id, item.kind, item.buffer])
+      }
+    }
     const rendered = page.waitForResponse(r => r.url().endsWith('/assets/draft/render'))
     await button('预览提示词').click()
     const preview = await rendered
@@ -238,7 +268,12 @@ try {
     assert.match(params, /gpt-image-1/)
     assert.match(params, angle === 'LEFT' ? /侧面.*1 张/ : /正面.*1 张/)
     assert.match(prompt, /保留银扣/)
-    assert.match(prompt, /图 1：身份参考/)
+    if (source) assert.match(prompt, /加白边/)
+    else assert.match(prompt, /图 1：身份参考/)
+    if (actor === replacement) {
+      assert.ok(prompt.includes(withDesign ? '图 3：服装参考' : '图 2：服装参考'))
+      assert.ok(prompt.includes(withDesign ? '图 4：道具参考' : '图 3：道具参考'))
+    }
     if (withDesign) assert.match(prompt, /图 2 造型参考：仅参考造型/)
     const pending = page.waitForResponse(r => r.url().includes(role.id + '/looks/') && r.url().endsWith('/tasks'))
     await button('生成').last().click()
@@ -252,8 +287,18 @@ try {
     assert.equal(input.actual_actor_id, actor.id)
     assert.equal(input.view_angle, angle)
     assert.equal(input.model_id, 'story-image-model')
-    assert.equal(input.references[0].source_id, actor.id)
-    assert.equal(input.references[0].source_image_id, identity.id)
+    if (source) assert.equal(input.look_image_id, source.id)
+    else {
+      assert.equal(input.references[0].source_id, actor.id)
+      assert.equal(input.references[0].source_image_id, identity.id)
+    }
+    if (actor === replacement) {
+      for (const item of materials) {
+        const ref = input.references.find(row => row.role === item.kind)
+        assert.equal(ref.source_id, item.resource.id)
+        assert.equal(ref.source_image_id, item.image.id)
+      }
+    }
     assert.deepEqual(input.references.map(ref => [ref.file_id, ref.role]), expected.map(row => row.slice(0, 2)))
     // 原套可能已显示上一张图的成功提示。只等待本次任务终态，再一次性核对成员和任务。
     const status = tasks + '/' + receipt.task_id + '/status'
@@ -283,8 +328,10 @@ try {
     assert.deepEqual(basis.reference_file_ids, expected.map(row => row[0]))
     assert.equal(job.delivery_status, 'published')
     const record = job.generation
+    assert.equal(job.archived_file_id, record.file_id)
+    assert.equal(result.outputs[0].file_id, record.file_id)
     assert.deepEqual(record.references, input.references.map(ref =>
-      ({ source_kind: null, source_id: null, source_image_id: null, ...ref })))
+      ({ source_kind: null, source_id: null, source_image_id: null, view_angle: null, ...ref })))
     assert.deepEqual(basis.references, record.references)
     assert.equal(record.execution_prompt, prompt)
     const member = look.images.find(row => row.file_id === record.file_id)
@@ -322,6 +369,14 @@ try {
   assert.equal(supplemented.images.length, 2)
   assert.deepEqual(supplemented.images.find(row => row.id === work.images[0].id), work.images[0])
   assert.ok(supplemented.images.every(image => image.actual_actor.id === first.id))
+  const source = supplemented.images.find(image => image.view_angle === 'LEFT')
+  assert.equal(source.is_primary, false)
+  const group = page.getByRole('group').filter({ has: page.locator('img[src*="' + source.file_id + '"]') })
+  await group.getByRole('button', { name: '局部修改', exact: true }).click()
+  await page.getByText('实际演员 · 江涛', { exact: true }).first().waitFor()
+  const adjusted = await generate('工装', first, 'LEFT', { source })
+  assert.equal(adjusted.images.length, 3)
+  for (const old of supplemented.images) assert.deepEqual(adjusted.images.find(row => row.id === old.id), old)
   await page.getByRole('group', { name: '背面图片' }).getByRole('button', { name: '按新人重制' }).click()
   assert.equal(await page.getByLabel('新套名称').inputValue(), '工装 · 张晨')
   await button('保存并配置生成').click()
@@ -333,15 +388,32 @@ try {
   await page.locator('.ant-space').filter({ has: page.locator('img[src*="' + chosen.file_id + '"]') })
     .filter({ has: page.getByRole('checkbox', { name: /江涛.*仅作造型参考/ }) }).last()
     .getByRole('checkbox', { name: /江涛.*仅作造型参考/ }).check()
-  const mixed = await generate('工装', replacement, 'FRONT', true)
+  const mixed = await generate('工装', replacement, 'FRONT', { withDesign: true })
   assert.equal(mixed.id, work.id)
-  assert.equal(mixed.images.length, 3)
-  for (const old of supplemented.images) assert.deepEqual(mixed.images.find(row => row.id === old.id), old)
+  assert.equal(mixed.images.length, 4)
+  for (const old of adjusted.images) assert.deepEqual(mixed.images.find(row => row.id === old.id), old)
   await page.getByText('多人', { exact: true }).first().waitFor()
   const final = await looks()
   assert.equal(final.length, 3)
   for (const saved of [rain, remake]) assert.deepEqual(final.find(row => row.id === saved.id).images, saved.images)
   assert.equal((await send(entity)).default_actor_id, replacement.id)
+  await page.locator('button[aria-pressed]').getByText(remake.name, { exact: true }).click()
+  await page.locator('img[src*="' + remake.images[0].file_id + '"]').first().waitFor()
+  for (const { actor } of updated) await reopen(actor)
+  assert.deepEqual(await snapshot(), updated)
+  assert.deepEqual(await readUniform(), savedUniform)
+  const { review } = await send(path(library) + '/removal')
+  const removed = await page.request.delete(path(library) + '?review=' + review)
+  assert.ok(removed.ok(), await removed.text())
+  assert.equal((await page.request.get(path(library))).status(), 404)
+  await openWork()
+  assert.deepEqual(await looks(), final)
+  for (const i of [0, 2, 3]) {
+    const { actor, photos } = updated[i]
+    await reopen(actor)
+    assert.deepEqual(await rows(actor), photos)
+  }
+  assert.deepEqual(await download(chosen), originals.get('yellow'))
   process.stdout.write(JSON.stringify({ final, role: await send(entity) }) + '\n')
 } finally {
   await cleanup()
