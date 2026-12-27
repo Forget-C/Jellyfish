@@ -8474,6 +8474,8 @@
   "取消选用": "Deselect",
   "正式相册": "Profile photos",
   "任务执行记录": "Task record",
+  "取用原提示词和参考图": "Use original prompt and references",
+  "参考图 {{number}} 不可用，请回到创建入口重新选择。": "Reference {{number}} is unavailable. Go back to Create and choose another image.",
   "请核对任务权限、原演员和参考图。失效图片请回到创建或补图入口重新选择。": "Check task access, the original actor and references. Reselect unavailable images in Create or Add photos.",
   "按原参数再生": "Regenerate with original settings",
   "按最新资料再生": "Regenerate with current details",
