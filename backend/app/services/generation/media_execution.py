@@ -42,6 +42,10 @@ from app.services.studio.files import build_file_service, read_generated_image
 from app.services.studio.file_scope import project_private_file_ids, requires_private_file_filter
 
 
+class MediaSourceRequired(Exception):
+    """本地尚无完整原件，需要重新查询已受理任务的下载位置。"""
+
+
 class MediaPreparationFailed(ProviderDataError):
     """已采用的素材未能准备完成；尚未提交供应商任务。"""
 
@@ -288,13 +292,15 @@ async def _authorized_download(client, output, authorize):
 
 @asynccontextmanager
 async def _open_media_output(
-    client: httpx.AsyncClient, kind: str, output: MediaResult, authorize: Callable[[], Awaitable[None]],
+    client: httpx.AsyncClient, kind: str, output: MediaResult | None, authorize: Callable[[], Awaitable[None]],
 ) -> AsyncIterator[GeneratedOutputSource]:
     """按需读取供应商内容并同时计算 SHA-256，保留可重读的二进制流。"""
     content_type = "image/png" if kind == "image_generation" else "video/mp4"
     with SpooledTemporaryFile(max_size=8 * 1024 * 1024) as target:
         digest = hashlib.sha256()
         size = 0
+        if output is None:
+            raise MediaSourceRequired
         if output.b64_json:
             content = base64.b64decode(output.b64_json, validate=True)
             target.write(content)
@@ -316,7 +322,7 @@ async def _open_media_output(
 
 async def store_media_output(
     sessions: async_sessionmaker[AsyncSession], client: httpx.AsyncClient, *,
-    task_id: str, ordinal: int, kind: str, output: MediaResult, authorize: Callable[[], Awaitable[None]],
+    task_id: str, ordinal: int, kind: str, output: MediaResult | None, authorize: Callable[[], Awaitable[None]],
     verify_image: bool = False,
 ) -> None:
     """将供应商内容来源交给文件服务，保持现有任务错误语义。"""

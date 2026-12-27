@@ -26,7 +26,8 @@ function cardHistory(runs: CanvasRunRead[]) {
 }
 
 /** 历史按原卡片身份分组，筛选与预览只改变阅读位置。 */
-export function RunHistory({ menuTrigger, runs, canvas, catalog, currentOutputs, targetRun, targetNode, disabled, onSave, onCancel, cancelling, onClose }: {
+export function RunHistory({ request, menuTrigger, runs, canvas, catalog, currentOutputs, targetRun, targetNode, disabled, onSave, onCancel, cancelling, onClose }: {
+  request?: HistoryPage
   menuTrigger: HTMLButtonElement | null
   runs: CanvasRunRead[]; canvas: CanvasDocument; catalog?: CanvasCatalog; currentOutputs?: Record<string, CanvasResolvedOutput[]>
   targetRun?: string | null; targetNode?: string | null; disabled: boolean
@@ -61,6 +62,13 @@ export function RunHistory({ menuTrigger, runs, canvas, catalog, currentOutputs,
   const targetKey = targetRun ? JSON.stringify([targetRun, targetNode]) : undefined
   const close = () => { setOpen(false); setPage({}); setFilter('all'); scroll.current = { cards: 0, runs: 0 }; onClose() }
 
+  useEffect(() => {
+    if (!request) return
+    setFilter('all')
+    setPage({ cardId: request.cardId })
+    scroll.current = { cards: 0, runs: 0 }
+    setOpen(true)
+  }, [request])
   useEffect(() => {
     if (!targetKey) { handledTarget.current = undefined; return }
     if (handledTarget.current !== targetKey) setOpen(true)

@@ -52,7 +52,9 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
     if task.cancel_requested_at is not None and node.status not in TERMINAL:
         node.stage = 'cancelling'
     node.error_code, node.error_message = task.error_code, task.error_message
-    if node.stage == 'submission_unknown':
+    if node.stage == 'saving' and (step := (task.execution_progress or {}).get('canvas_output_step')):
+        node.error_message = f'远端生成已完成，原成果{step}中断，将继续收取，不会重新生成。'
+    elif node.stage == 'submission_unknown':
         node.error_message = f'原请求 {task.id} 受理待核实，可能已收费。继续等待不会重发。'
     elif (node.status == 'cancelled' and not task.provider_task_id
           and previous_stage in ('submission_unknown', 'submission_in_flight')):
