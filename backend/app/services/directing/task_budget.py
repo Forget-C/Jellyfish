@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from app.agent_execution.budget import effective_capacity
+from app.core.contracts.model_provider import ProviderStreamStatusError
 from app.services.chat.execution_budget import ExecutionBudget
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.directing.errors import DirectingOutputError
@@ -819,8 +820,8 @@ class BudgetedModel:
             except (ConnectionError, TransportError):
                 self.budget.provider_unavailable = True
                 raise
-            except HTTPStatusError as error:
-                status = error.response.status_code
+            except (HTTPStatusError, ProviderStreamStatusError) as error:
+                status = error.response.status_code if isinstance(error, HTTPStatusError) else error.status_code
                 self.budget.provider_unavailable = status in (401, 403, 429) or status >= 500
                 # 明确拒绝未生成输出，只释放输出预留。服务端故障和超时仍按提交未知处理。
                 if self.budget.persist and 400 <= status < 500 and status != 408:

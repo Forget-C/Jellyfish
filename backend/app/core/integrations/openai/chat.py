@@ -170,6 +170,7 @@ class OpenAICompatibleChat(OpenAIConnection):
                 await receipt(reason)
 
         failure = "unknown"
+        status = None
         try:
             async with self._client_factory() as client, aconnect_sse(
                 client, "POST", self._url, headers=self._headers, params=self._query,
@@ -178,6 +179,8 @@ class OpenAICompatibleChat(OpenAIConnection):
                 failure = "failed" if source.response.is_error else "sent"
                 if source.response.status_code == 429:
                     failure = "rate_limited"
+                if not source.response.is_success:
+                    status = source.response.status_code
                 source.response.raise_for_status()
                 media_type = source.response.headers.get("content-type", "").split(";", 1)[0]
                 if media_type in ("", "text/plain"):
@@ -218,7 +221,7 @@ class OpenAICompatibleChat(OpenAIConnection):
         except (httpx.HTTPError, SSEError, ValueError, TypeError, AttributeError):
             if receipt:
                 await settle_interruption(failure)
-            yield ProviderChatEvent(kind="error", error="Provider stream could not be read")
+            yield ProviderChatEvent(kind="error", error="Provider stream could not be read", http_status=status)
             return
 
         if receipt:

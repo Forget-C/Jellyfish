@@ -231,6 +231,10 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
         return replay
     # 草稿锁内固定可回退的批次。失败和取消只沿用这个指针，不能越过放弃或跳过决定。
     previous = await last_extraction(db, project_id, draft, scene)
+    # 原提交已在上方查回。新请求不能绕过未知回执核实，即使来自单场入口。
+    if previous and (previous.error_code == 'chapter_request_unknown'
+                     or (previous.execution_state or {}).get('request_state') == 'pending'):
+        raise HTTPException(409, '对象提取请求结果未核实，请先核对原任务')
     fallback = candidate_task_id(previous, draft.contexts.get(scene_id))
     batch = draft.candidate_edits.get(scene_id)
     carried = {key: edit.model_dump(mode='json', exclude={'selected'}) for key, edit in batch.items.items()
