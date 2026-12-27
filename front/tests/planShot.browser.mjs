@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const migration = process.argv.includes('--migration')
 const stale = process.argv.includes('--stale-writing')
-const batch = stale || process.argv.includes('--batch-writing')
+const batch = migration || stale || process.argv.includes('--batch-writing')
 const dynamic = process.argv.includes('--dynamic')
 const review = process.argv.includes('--prompt-review')
 const writing = batch || review || process.argv.includes('--writing')
@@ -27,7 +28,7 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: stale ? 37158 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: stale ? 38158 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: stale ? 37158 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: stale ? 38158 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -887,6 +888,93 @@ try {
     const attempts = (await send(controls)).direction_calls.slice(-6)
     assert.deepEqual(attempts.filter(row => row.at(-1).includes('"storyboard"')).map(row =>
       JSON.parse(row.at(-1)).storyboard.writing.position.start_seconds), [7, 7, 7])
+    if (migration) {
+      const savePosition = async button => {
+        const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await button.click()
+        const response = await saved
+        assert.ok(response.ok(), await response.text())
+        return storyboardRequests(other, controls).send(detail)
+      }
+      const manual = page.getByLabel('视频提示词正文').first()
+      await manual.fill((await manual.inputValue()) + '，手写保持三声')
+      await savePosition(page.getByRole('button', { name: '保存视频正文' }).first())
+      await page.getByLabel('替代末段').selectOption('0')
+      await click('新增备选拍法')
+      const source = await savePosition(page.getByRole('button', { name: '保存备选拍法' }))
+      assert.equal(source.alternatives.length, 1)
+      const usage = async () => (await send(studio + '/files/' + image)).plan_locations
+      const originalUsage = await usage()
+      await send(controls, { pause_worker: true })
+      const first = page.getByLabel('视频提示词正文').first().locator('xpath=ancestor::div[1]')
+      await first.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
+      await first.getByLabel('本次编写建议').fill('等候核对')
+      const admission = page.waitForResponse(r => r.url().endsWith('/direction-tasks') && r.request().method() === 'POST')
+      await first.getByRole('button', { name: '授权智能编写' }).click()
+      const taskId = (await (await admission).json()).data.task_id
+      const taskPath = api + '/api/v1/film/tasks/' + taskId + '/result'
+      const task = await send(taskPath)
+      assert.equal(task.status, 'queued')
+      assert.equal(task.metadata.target, source.shots[0].id)
+      await click('拆镜')
+      await page.getByLabel('切点说明').fill('第三声落下')
+      await page.getByLabel('切点秒数').fill('7')
+      await page.getByText('制作成果对应', { exact: true }).waitFor({ timeout: 3000 })
+      await page.getByLabel('制作成果对应').getByText(taskId, { exact: false }).waitFor({ timeout: 3000 })
+      assert.equal(await page.getByLabel('片段动作', { exact: true }).count(), 1)
+      await page.getByLabel('交接物品').fill('另一件道具')
+      const rejected = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('确认拆镜')
+      assert.equal((await rejected).status(), 422)
+      assert.deepEqual(await send(detail), source)
+      assert.deepEqual(await usage(), originalUsage)
+      await click('取消拆镜')
+      assert.deepEqual(await send(detail), source)
+      assert.deepEqual(await usage(), originalUsage)
+      await click('拆镜')
+      await page.getByLabel('切点说明').fill('第三声落下')
+      await page.getByLabel('切点秒数').fill('7')
+      const change = async name => {
+        const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click(name)
+        const response = await saved
+        assert.ok(response.ok(), await response.text())
+        return storyboardRequests(other, controls).send(detail)
+      }
+      const split = await change('确认拆镜')
+      assert.deepEqual(split.video_positions.map(v => [v.shot_id, v.start_seconds, v.end_seconds]), [
+        [split.shots[0].id, 0, 7], [split.shots[1].id, 0, 5]])
+      assert.deepEqual(split.production_history.position_prompts, source.position_prompts)
+      assert.equal(split.alternatives[0].positions[0].shot_id, split.shots[0].id)
+      assert.ok(split.position_prompts.some(p => p.text.includes('手写保持三声')))
+      assert.ok((await usage()).every(row => row.shot_id !== source.shots[0].id))
+      assert.equal(split.shots[1].staging.players[0].spans, undefined)
+      const texts = source.position_prompts.filter(p => p.purpose === 'segment')
+      assert.equal(texts.length, 2)
+      for (const row of texts) assert.deepEqual(split.position_prompts.find(p => p.position_id === row.position_id).text, row.text)
+      await click('与下一镜合并')
+      await page.getByLabel('制作成果对应').waitFor()
+      await click('取消合镜')
+      assert.deepEqual(await send(detail), split)
+      await click('与下一镜合并')
+      const joined = await change('确认合镜')
+      assert.deepEqual(joined.video_positions, source.video_positions.map(v => ({
+        ...v, approach_id: joined.shots[0].id, shot_id: joined.shots[0].id,
+      })))
+      assert.deepEqual(joined.shots[0].staging, source.shots[0].staging)
+      assert.equal(joined.shots[0].duration, 12)
+      assert.equal(joined.alternatives[0].positions[0].shot_id, joined.shots[0].id)
+      assert.ok(joined.position_prompts.some(p => p.text.includes('手写保持三声')))
+      assert.deepEqual((await send(taskPath)).metadata, task.metadata)
+      assert.equal((await send(taskPath)).status, 'queued')
+      await click('拆镜')
+      await page.getByLabel('切点说明').fill('跨段')
+      const cross = await change('确认拆镜')
+      assert.deepEqual(cross.video_positions, [])
+      assert.equal(cross.position_prompts, undefined)
+      assert.deepEqual(cross.production_history.position_prompts.filter(p => p.shot_id === joined.shots[0].id), joined.position_prompts)
+      result = cross
+    }
   } else if (writing && !stale) {
     const imagePrompt = page.getByLabel('图片提示词正文').locator('xpath=ancestor::fieldset[1]')
     await imagePrompt.getByText('智能编写', { exact: true }).click({ timeout: 4000 })

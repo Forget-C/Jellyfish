@@ -10,11 +10,12 @@ from app.models.directing import StoryboardDraft
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
-from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, PositionPromptRead, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
+from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, PositionPromptRead, ProductionHistory, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.plan_references import player_images, require_plan_image
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
+from app.services.chapters.shot_production import migrate_production
 from app.services.chapters.shot_merge import join_designs, join_stages
 from app.services.chapters.shot_constraints import shot_issues
 from app.services.chapters.shot_timing import check_beats, check_split, shot_timing
@@ -361,6 +362,7 @@ def _merge_shots(plan, body):
     for key in (request.first, request.second):
         _change_shot(plan, body.model_copy(update=dict(merge_shots=None, delete_shot=key)))
     _change_shot(plan, body.model_copy(update=dict(merge_shots=None, add_shot=joined, shot_position=index + 1)))
+    migrate_production(plan, originals, [joined])
     record = dict(originals=originals, child=str(joined.id))
     designs = {**plan.design_data.get("_shot_designs", {}), str(joined.id): choices}
     plan.design_data = dict(plan.design_data, _shot_designs=designs,
@@ -489,6 +491,7 @@ def _split_shot(plan, body):
     _change_shot(plan, body.model_copy(update=dict(split_shot=None, delete_shot=split.shot_id)))
     for i, part in enumerate(split.parts):
         _change_shot(plan, body.model_copy(update=dict(split_shot=None, add_shot=part, shot_position=index+i+1)))
+    migrate_production(plan, [original], split.parts)
     children = [str(part.id) for part in split.parts]
     designs = dict(plan.design_data.get("_shot_designs", {}))
     unassigned = {}
@@ -798,6 +801,16 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.design_reviews = design_reviews(plan, result.production_objects)
     result.shot_merges = [ShotMergeRecord.model_validate(row) for row in (plan.design_data or {}).get("_shot_merges", [])]
     result.shot_splits = [ShotSplitRecord.model_validate(row) for row in (plan.design_data or {}).get("_shot_splits", [])]
+    retired = {str(row.original.id) for row in result.shot_splits}
+    retired.update(str(stage.id) for row in result.shot_merges for stage in row.originals)
+    if retired:
+        saved = plan.design_data or {}
+        history = {name: [row for row in saved.get("_" + name, []) if row["shot_id"] in retired]
+                   for name in ("still_positions", "video_positions", "position_prompts")}
+        history["alternatives"] = [row for row in saved.get("_alternatives", [])
+                                   if row["positions"][0]["shot_id"] in retired]
+        if any(history.values()):
+            result.production_history = ProductionHistory.model_validate(history)
     result.shot_timing = shot_timing(result)
     result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
     result.shot_issues = shot_issues(result)

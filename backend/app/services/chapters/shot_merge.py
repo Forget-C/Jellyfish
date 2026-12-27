@@ -1,13 +1,48 @@
 """按所见阶段顺序连续表达，避免从剧本首尾区间误取被调走的镜头。"""
 from fastapi import HTTPException
+from pydantic import ValidationError
+
+from app.schemas.studio.shot_content import ShotStaging
 
 from app.schemas.studio.shooting_plans import PlanShot
 
 
+def _join_staging(first, second):
+    """只合并一致的调度。单次换手保留一次，第二阶段的动作片段转为合镜时间。"""
+    left, right = (row.get("staging") or {} for row in (first, second))
+    conflict = HTTPException(409, "两镜调度不同，请先核对换手、站位和承接再合镜")
+    if left.get("transfer") and right.get("transfer"):
+        raise conflict
+    if left and right and {k: v for k, v in left.items() if k not in ("transfer", "players")} != {
+            k: v for k, v in right.items() if k not in ("transfer", "players")}:
+        raise conflict
+    players = {p["participant_id"]: dict(p) for p in left.get("players", [])}
+    if left and right and players.keys() != {p["participant_id"] for p in right.get("players", [])}:
+        raise conflict
+    for row in right.get("players", []):
+        base = {k: v for k, v in row.items() if k != "spans"}
+        previous = players.setdefault(row["participant_id"], base)
+        if {k: v for k, v in previous.items() if k != "spans"} != base:
+            raise conflict
+        spans = list(previous.get("spans", []))
+        for span in row.get("spans", []):
+            if any(old["id"] == span["id"] for old in spans):
+                raise conflict
+            spans.append(dict(span, start_seconds=round(first["duration"] + span["start_seconds"], 9),
+                              end_seconds=round(first["duration"] + span["end_seconds"], 9)))
+        if spans:
+            previous["spans"] = spans
+    if not left and not right:
+        return None
+    try:
+        return ShotStaging.model_validate(dict(left or right, players=list(players.values()),
+                                                transfer=left.get("transfer") or right.get("transfer")))
+    except ValidationError as exc:
+        raise conflict from exc
+
+
 def join_stages(first, second, request):
     """仅移动第二阶段的镜内坐标。阶段时限保留在原镜记录中。"""
-    if first.get("staging") and second.get("staging") and first["staging"] != second["staging"]:
-        raise HTTPException(409, "两镜调度不同，请先核对换手、站位和承接再合镜")
     if any(row.get("limit_seconds") is not None and max(
             [row["duration"], *(round(b["start"] + b["seconds"], 9) for b in row.get("beats", []))]
             ) > row["limit_seconds"] for row in (first, second)):
@@ -32,7 +67,7 @@ def join_stages(first, second, request):
                     sound=combine(first["sound"], second["sound"]), technique=request.technique,
                     duration=round(first["duration"] + second["duration"], 9),
                     limit_seconds=round(sum(limits), 9) if all(limits) else None,
-                    staging=first.get("staging") or second.get("staging"),
+                    staging=_join_staging(first, second),
                     original_number=first.get("original_number") or second.get("original_number"),
                     redesigned=first.get("redesigned", False) or second.get("redesigned", False))
 
