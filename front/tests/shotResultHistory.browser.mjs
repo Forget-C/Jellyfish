@@ -45,7 +45,7 @@ try {
   assert.equal(blank.status(), 422)
   await save({ revision: 0, document })
   const endpoint = suffix => studio + '/generation-canvases/' + id + suffix + query
-  const generate = async card => {
+  const generate = async (card, partial = false) => {
     const { preview_token, diagnostics } = await send(endpoint('/precheck'), { card_id: card.id })
     assert.ok(preview_token, JSON.stringify(diagnostics))
     const { run_id } = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token })
@@ -55,11 +55,38 @@ try {
       if (run?.lifecycle === 'finished') break
       await new Promise(resolve => setTimeout(resolve, 100))
     }
+    if (partial) return run
     assert.equal(run.nodes[0].status, 'succeeded', run.nodes[0].error_message)
     assert.equal(run.production?.position_id, card.id === 'trial' ? undefined : 'first')
     assert.deepEqual(run.nodes[0].outputs.map(o => o.source.position), card.id === 'sun' ? [0, 1, 2] : [0])
   }
   for (const card of attempts) await generate(card)
+  if (process.argv.includes('--partial')) {
+    const prior = (await send(endpoint('/runtime'))).current_outputs.sun[0].file_id
+    await send(controls, { truncate_second_image: true })
+    const run = await generate(attempts[0], true)
+    assert.equal(run.nodes[0].status, 'failed')
+    assert.equal(run.nodes[0].outputs.length, 1)
+    const partial = run.nodes[0].outputs[0].file_id
+    await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+    await page.getByRole('button', { name: '画布成果', exact: true }).click()
+    const drawer = page.getByRole('complementary', { name: '画布成果' })
+    const button = name => drawer.getByRole('button', { name, exact: true })
+    await button('镜头选片').click()
+    await button('试看 · ' + prior.slice(0, 8)).click()
+    await button('对比 · ' + partial.slice(0, 8)).click({ timeout: 3000 })
+    const images = drawer.locator('img[data-preview-file-id]')
+    await images.nth(1).waitFor()
+    for (const image of await images.all()) await image.evaluate(img => img.decode())
+    await button('对比 · ' + partial.slice(0, 8)).locator('..').getByRole('button', { name: '选用 sun · 结果 1' }).click()
+    await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+    const reopened = (await send(path)).document.cards.find(card => card.id === 'door')
+    assert.equal(reopened.production_positions[0].selection.file_id, partial)
+    const state = await send(endpoint('/runtime'))
+    assert.equal(state.current_outputs.sun[0].file_id, prior)
+    assert.equal(state.runs.find(item => item.id === run.id).nodes[0].status, 'failed')
+    console.log('Partial selection passed')
+  } else {
   const moved = await send(path)
   moved.document.cards.find(card => card.id === 'door').productions.shift()
   moved.document.cards.find(card => card.id === 'street').productions = ['sun', 'trial'].map(model_card_id =>
@@ -319,4 +346,5 @@ try {
   assert.deepEqual(await selected(), pick)
   assert.equal((await send(endpoint('/runtime'))).runs.length, 5)
   console.log('Result history and independent shot selections passed', id)
+  }
 } finally { await cleanup() }

@@ -22,8 +22,10 @@ export function candidates(doc: CanvasDocument, shot: ShotDesignCard, item: Posi
       || place.position_id !== item.position_id || place.purpose !== item.purpose
       || (place.alternative_id ?? undefined) !== alternative) continue
     for (const node of run.nodes) {
-      if (node.status !== 'succeeded' || !node.result_set_id) continue
+      const complete = node.status === 'succeeded' && node.result_set_id
+      const partial = node.status === 'failed' || node.status === 'cancelled'
       for (const output of node.outputs) {
+        if (!complete && !(partial && output.modality === 'image')) continue
         if (!output.file_id || output.available === false || !['image', 'video'].includes(output.modality)) continue
         choices.push({ card_id: node.card_id, run_id: run.id, file_id: output.file_id,
           position: output.source.position, modality: output.modality === 'image' ? 'image' : 'video' })

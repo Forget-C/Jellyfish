@@ -20,7 +20,11 @@ def selected_positions(document):
 
 def _matches(node, key, pick):
     from app.services.generation_canvas.runtime import accepted_production
-    if not node or node.status != 'succeeded' or not node.result_set_id or node.card_id != pick.card_id:
+    if not node or node.card_id != pick.card_id:
+        return False
+    # 失败或取消时仅已完成登记的图片可独立选用。文件权限由保存流程另行核实。
+    partial = node.status in ('failed', 'cancelled') and pick.modality == 'image'
+    if not partial and (node.status != 'succeeded' or not node.result_set_id):
         return False
     place = accepted_production(node)
     if not place or (place.shot_card_id, place.shot_id or place.shot_card_id, place.alternative_id,
