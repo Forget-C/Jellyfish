@@ -1,3 +1,4 @@
+import { ShotStagingFields } from './ShotStagingFields'
 import { Button, Input, Space } from 'antd'
 import type { ShotChange } from './ShootingPlanName'
 import { useState } from 'react'
@@ -64,6 +65,7 @@ export function PlanShots({ plan, busy, save, reportRisk }: {
       {shot.original_number && <> · {t('原稿镜号')} {shot.original_number}</>}
       {timing(shot)}
       {shot.item_ids.map(source)}
+      <ShotStagingFields plan={plan} shot={shot} />
       {fields.map(field => shot[field] && <p key={field}>{t(labels[field])} · {shot[field]}</p>)}
       {!draft && !deleting && <Space wrap>
         <Button disabled={busy} onClick={() => setDraft(shot)}>{t('编辑镜头')}</Button>
@@ -104,6 +106,7 @@ export function PlanShots({ plan, busy, save, reportRisk }: {
       <label>{t('时限秒数')}<Input type="number" min={0} step="any" value={draft.limit_seconds ?? ''}
         onChange={e => update({ limit_seconds: e.target.value === '' ? null : Number(e.target.value) })} /></label>
       {timing(draft)}
+      <ShotStagingFields plan={plan} shot={draft} change={staging => update({ staging })} />
       <Space wrap>
         <Button disabled={busy || (draft.limit_seconds != null && draft.limit_seconds <= 0)
           || (!editing && !options.some(row => row.id === draft.item_ids[0])) || !draft.intent.trim()
