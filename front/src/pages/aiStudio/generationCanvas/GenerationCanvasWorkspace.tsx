@@ -317,6 +317,7 @@ function OwnedCanvasWorkspace({
           editable: management.editable && !editor.recovery && !editor.conflict && !editor.initialApplying })}
         {document && !uncreated && <CanvasFiles onChange={frameDisabled ? undefined : change} key={'files:' + document.id} canvas={document} catalog={catalog.current} nodes={runtime.latestNodes} runs={runtime.snapshot.runs}
           checkCards={ownership.editable && !editor.recovery && !editor.conflict && !runtime.storageBlocked && !runtime.pending && !runtime.submitting && !promptEditors.size ? runtime.checkCards : undefined}
+          cancelNode={ownership.editable && !editor.recovery && !editor.conflict ? runtime.cancel : undefined} cancelling={runtime.cancelling}
           selection={runtime.selection} submitSelection={runtime.submitSelection}
           checking={!!runtime.checking || runtime.submitting}
           outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} projectId={projectId}

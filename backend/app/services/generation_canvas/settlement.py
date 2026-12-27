@@ -37,6 +37,11 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
         # 与文档保存串行，保证复核依据与发布之间不会插入编辑。
         from app.services.generation_canvas.store import CanvasStore
         await CanvasStore(db, task.project_id).get(node.canvas_id, lock=True)
+    elif db.get_bind().dialect.name == 'mysql':
+        # 插入事件的外键检查也会共享锁定画布。与受理一致，先取画布锁再取事件头，
+        # 防止领取、进度或取消与同画布另一张卡的受理相互等待。
+        await db.scalar(select(GenerationCanvas.id).where(GenerationCanvas.id == node.canvas_id)
+                        .with_for_update(read=True))
     head = await event_head(db, node.canvas_id)
     if node.status in TERMINAL:
         return

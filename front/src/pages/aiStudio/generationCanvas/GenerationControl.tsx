@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Checkbox, Empty, Flex } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
+import { CancellationStatus } from './CancellationStatus'
 import type { CanvasPrecheck, CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, CanvasSnapshot, ImageModelCard, ShotDesignCard, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { buildFileDownloadUrl } from '../assets/utils'
@@ -13,6 +14,8 @@ import { type SelectionResult, activeNode, canvasNodeLabel, resultOnlyInHistory 
 
 type Model = ImageModelCard | TextModelCard | VideoModelCard
 export type ProductionContext = {
+  cancelNode?: (runId: string, nodeId: string) => Promise<void>
+  cancelling: Set<string>
   selection?: SelectionResult[]
   submitSelection: (items?: CanvasPrecheck[], skipped?: SelectionResult[]) => Promise<void>
   checkCards?: (ids: string[]) => Promise<CanvasPrecheck[] | undefined>
@@ -26,7 +29,7 @@ export type ProductionContext = {
 }
 
 /** 按选中范围核对当前制作关系和已保存的实际输入。 */
-export function GenerationControl({ selection, submitSelection, checkCards, checking, canvas, catalog, nodes, runs, outputs, onLocate, onPrerequisite, onResults, expanded, toggle, selected, scroll, checked, setChecked, filter, setFilter }: ProductionContext & {
+export function GenerationControl({ cancelNode, cancelling, selection, submitSelection, checkCards, checking, canvas, catalog, nodes, runs, outputs, onLocate, onPrerequisite, onResults, expanded, toggle, selected, scroll, checked, setChecked, filter, setFilter }: ProductionContext & {
   checked: string[]
   setChecked: (ids: string[]) => void
   filter: string
@@ -40,6 +43,10 @@ export function GenerationControl({ selection, submitSelection, checkCards, chec
 }) {
   const t = useUiText()
   const [review, setReview] = useState<CanvasPrecheck[]>()
+  // 取消绑定实际节点，不能将勾选转移到同卡后续的另一轮运行。
+  const [targets, setTargets] = useState<string[]>([])
+  const cancellable = Object.values(nodes).filter(node => node.task_id && activeNode(node) && node.stage !== 'cancelling')
+  const picked = cancellable.filter(node => targets.includes(node.id))
   const canCheck = !!checkCards
   useEffect(() => setReview(undefined), [canvas, checked, canCheck])
   const list = useRef<HTMLDivElement>(null)
@@ -173,6 +180,8 @@ export function GenerationControl({ selection, submitSelection, checkCards, chec
           </Flex>
         })}
         <small>{t(canvasNodeLabel(node) || '尚未生成')} · {outputs ? count ? t('{{count}} 项成果', { count }) : t('尚无成果') : t('正在读取成果')}</small>
+        {node?.task_id && (node.status === 'cancelled' || node.stage === 'cancelling') &&
+          <CancellationStatus key={node.id} node={node} />}
         {state.media && <>
           {state.reason && <small>{t(state.reason)}</small>}
           {state.produced && <small>{t('已产出，勾选将重做，可能再次计费')}</small>}
@@ -250,6 +259,20 @@ export function GenerationControl({ selection, submitSelection, checkCards, chec
   }
 
   return <Flex ref={list} vertical gap="small" className="generation-control">
+    {cancelNode && cancellable.length > 0 && <Flex vertical gap={4}>
+      <strong>{t('正在执行的任务')}</strong>
+      {cancellable.map(node => <Checkbox key={node.id} aria-label={t('取消任务 {{id}}', { id: node.task_id })}
+        checked={targets.includes(node.id)} disabled={cancelling.has(node.id)}
+        onChange={event => setTargets(event.target.checked ? [...targets, node.id] : targets.filter(id => id !== node.id))}>
+        {canvas.display_titles?.['card:' + node.card_id] || node.card_id} · {t(canvasNodeLabel(node) || node.status)} · {node.task_id}
+      </Checkbox>)}
+      <small>{t('已发出的请求可能产生费用。')}</small>
+      {picked.some(node => node.stage === 'submission_unknown') && <small>{t('停止跟踪无法保证远端取消。')}</small>}
+      <Button disabled={!picked.length || picked.some(node => cancelling.has(node.id))} onClick={() => {
+        setTargets([])
+        for (const node of picked) void cancelNode(node.run_id, node.id)
+      }}>{t('取消所选任务（{{count}}）', { count: picked.length })}</Button>
+    </Flex>}
     {selection?.map(item => <div key={item.card_id}>
       {canvas.display_titles?.['card:' + item.card_id] || item.card_id} · <strong>{t(statusLabels[item.status])}</strong>
       {item.message && <p>{item.message}</p>}
