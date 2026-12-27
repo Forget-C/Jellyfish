@@ -187,7 +187,7 @@ export type ApprovalBatchSelection = {
 /** Select independent groups while preserving a single save and undo for the chosen set. */
 export function AssistantEditGroups({ onManual, groups, undone, current, editDisabled, placement,
   readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, onReviewScopeChange, onBatchReady, onFeedback, feedbackState }: {
-  onManual?: (groupId: string, cardId: string, text: string) => Promise<void>
+  onManual?: (groupIds: string[], cardId: string, text: string) => Promise<void>
   groups: CanvasAssistantEditGroup[]
   undone: string[]
   audit?: CanvasAssistantApprovalAudit[] | null
@@ -236,11 +236,12 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
   const noneSelected = (alternatives || selectable) && !selectedGroups.length
   const [draft, setDraft] = useState<{ key: string; text: string }>()
   const [applying, setApplying] = useState(false)
-  const single = groups.length === 1 && activeGroups[0]?.edits.length === 1 ? activeGroups[0] : undefined
+  const single = alternatives ? prompts.find(group => group.id === choice)
+    : groups.length === 1 && activeGroups[0]?.edits.length === 1 ? activeGroups[0] : undefined
   const edit = single?.edits[0]
   const whole = edit && wholePrompt(edit, document)
   const canEdit = !!onManual && !generationCount && !activeFeedback && whole?.editable && whole.text === edit?.before
-  const draftKey = JSON.stringify([single?.id, edit?.before, edit?.after])
+  const draftKey = JSON.stringify([single?.id, edit?.card_id, edit?.target, edit?.before, edit?.after])
   const editing = draft?.key === draftKey
   useLayoutEffect(() => {
     if (visible && activeCardId && !activeFeedback) reviewHeading.current?.focus()
@@ -441,13 +442,13 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
           <p>{uiText('请选择一份正文，采用时将拒绝其余候选。')}</p>
           {prompts.map(group => <div key={group.id}>
             <Radio value={group.id}>{group.title}</Radio>
-            <DraftPreview edit={group.edits[0]} document={document} />
+            <DraftPreview candidate={editing && group === single ? draft.text : undefined} edit={group.edits[0]} document={document} />
           </div>)}
         </Radio.Group>}
-        {independent.length > 0 && <>
+        {!editing && independent.length > 0 && <>
           <small>{uiText('其他改动需单独勾选，未选的改动将被拒绝。')}</small>
           {independent.map(group => <div key={group.id}>
-            <Checkbox disabled={editing || editDisabled || !!activeFeedback} checked={included.includes(group.id)}
+            <Checkbox disabled={editDisabled || !!activeFeedback} checked={included.includes(group.id)}
               onChange={event => setIncluded(event.target.checked ? [...included, group.id] : included.filter(id => id !== group.id))}>
               {uiText('采用{{title}}', { title: group.title })}
             </Checkbox>
@@ -473,6 +474,7 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
       {batch.needsNewFinalChoice && <small>{uiText('待确认范围已变化，请重新核对最后一张卡。')}</small>}
       {editing && single && edit && onManual ? <>
         <p>{uiText('修改主体提示词可能改变分镜表达。镜头卡内容保持不变。')}</p>
+        {alternatives && <p>{uiText('拒绝本卡全部原稿，仅保存编辑后的正文。其他改动仍需另行核对。')}</p>}
         <Input.TextArea aria-label={uiText('编辑候选正文')} value={draft.text} disabled={applying}
           onChange={event => setDraft({ key: draftKey, text: event.target.value })} />
         <WorkbenchButton variant="quiet" disabled={applying} onClick={() => setDraft(undefined)}>{uiText('取消编辑')}</WorkbenchButton>
@@ -480,7 +482,9 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
           disabled={!canEdit || editDisabled || !draft.text.trim() || draft.text === edit.before || draft.text === edit.after}
           onClick={async () => {
             setApplying(true)
-            try { await onManual(single.id, edit.card_id, draft.text) } finally { setApplying(false) }
+            try {
+              await onManual(alternatives ? prompts.map(group => group.id) : [single.id], edit.card_id, draft.text)
+            } finally { setApplying(false) }
           }}>{uiText('拒绝原建议并采用编辑稿')}</WorkbenchButton>
       </> : <>
         {canEdit && edit && <WorkbenchButton variant="quiet" disabled={editDisabled}

@@ -1191,9 +1191,9 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
               groups: groupIds.map(group_id => ({ source_id: turn.request_id, group_id })) }, text, requestId)}
             undone={turn.proposal.groups.filter(group => assistantUndone.includes(turn.request_id + ':' + group.id)).map(group => group.id)}
             current={() => readDraft().draft}
-            onManual={localDraft || turn.generation ? undefined : async (groupId, cardId, text) => {
+            onManual={localDraft || turn.generation ? undefined : async (groupIds, cardId, text) => {
               try {
-                if (!await rejectProposal(turn.request_id, [groupId])) throw new Error()
+                if (!await rejectProposal(turn.request_id, groupIds)) throw new Error()
                 if (!isCurrentConversation()) return
                 if (!await applyManual(cardId, text) && isCurrentConversation()) setConfirmationHint(uiText('已拒绝原建议，画布状态变化，未写入编辑稿。'))
                 await refreshDecision()

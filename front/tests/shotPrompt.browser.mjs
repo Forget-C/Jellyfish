@@ -336,15 +336,26 @@ async function exercise() {
   assert.match(await comparison.first().textContent(), /雨夜的街道/)
   await comparison.first().getByRole('button', { name: '下一处' }).click()
   const revoke = process.argv.includes('--revoke')
-  const manual = revoke || process.argv.includes('--edit')
-  const accepted = alternatives ? '街灯下的雨夜' : manual ? '雨夜的街道，灯光亮起' : '雨夜的街道'
+  const conflict = process.argv.includes('--manual-conflict')
+  const manual = conflict || revoke || process.argv.includes('--edit')
+  const accepted = manual ? '雨夜的街道，灯光亮起' : alternatives ? '街灯下的雨夜' : '雨夜的街道'
   if (manual) {
     await button('编辑候选').click({ timeout: 5000 })
-    await panel.getByRole('textbox', { name: '编辑候选正文' }).fill(accepted)
-    assert.ok((await comparison.first().textContent()).includes(accepted))
+    const candidate = panel.getByRole('textbox', { name: '编辑候选正文' })
+    if (alternatives) assert.equal(await candidate.inputValue(), '街灯下的雨夜')
+    await candidate.fill(accepted)
+    assert.ok((await comparison.nth(alternatives ? 1 : 0).textContent()).includes(accepted))
     assert.equal(await editor.textContent(), '手写雨夜')
     // Switch identity only when the second write reaches the public save boundary.
     const target = '**/generation-canvases/' + id + '?*'
+    if (conflict) await page.route(target, async route => {
+      if (route.request().method() === 'PUT') {
+        const current = await send(path)
+        current.document.cards.find(card => card.id === 'draft').prompt.segments[0].text = '并发保存的手写稿'
+        await send(path, { request_id: crypto.randomUUID(), document: current.document, expected_revision: current.revision }, 'PUT')
+      }
+      await route.continue()
+    })
     if (revoke) await page.route(target, async route => {
       if (route.request().method() === 'PUT') await send(controls, { subject: ['default', 'reader'] })
       await route.continue()
@@ -352,6 +363,17 @@ async function exercise() {
     const write = page.waitForResponse(response =>
       response.request().method() === 'PUT' && response.url().includes('/generation-canvases/' + id))
     await button('拒绝原建议并采用编辑稿').click()
+    if (conflict) {
+      assert.equal((await write).status(), 409)
+      await page.unroute(target)
+      await page.reload()
+      await page.locator('article[data-card-id="draft"]').click()
+      await editor.filter({ hasText: '并发保存的手写稿' }).waitFor({ timeout: 5000 })
+      assert.equal((await send(path)).document.cards.find(card => card.id === 'draft').prompt.segments[0].text, '并发保存的手写稿')
+      assert.equal(requests.length, 3)
+      console.log('Manual draft conflict protected', id)
+      return
+    }
     if (revoke) {
       assert.equal((await write).status(), 403)
       assert.equal(await editor.textContent(), '手写雨夜')
