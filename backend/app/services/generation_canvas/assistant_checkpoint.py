@@ -213,6 +213,32 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             await append_custom_event(db, session, session.pending_request['command']['request_id'], kind, payload)
             await self._commit(db)
 
+    async def bind_tool(self, call_id, digest, *, outcome=None):
+        """Bind each turn-local ID before dispatch, retaining unfinished calls across takeover."""
+        async with self._lock, self._sessions() as db:
+            session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
+            if session is None or session.pending_token != self._token:
+                raise HTTPException(409, 'Canvas assistant reply lease expired')
+            pending = session.pending_request
+            bindings = pending.get('tool_bindings', {})
+            prior = bindings.get(call_id)
+            if prior and prior['digest'] != digest:
+                return {'conflict': True}
+            if not prior and call_id in pending.get('tool_results', {}):
+                # Older receipts have no proof of the original arguments.
+                return {'conflict': True}
+            if prior and outcome is None and not prior.get('paused'):
+                # An evidence call can be charged before its result reaches the graph.
+                executed = pending['execution_progress'].get('tools', {}).values()
+                if ('reply' not in prior and call_id not in pending.get('tool_results', {})
+                        and any(item.get('tool_call_id') == call_id for item in executed)):
+                    raise HTTPException(409, 'Canvas tool result is unavailable')
+                return prior
+            binding = {'digest': digest, **(outcome or {})}
+            session.pending_request = {**pending, 'tool_bindings': {**bindings, call_id: binding}}
+            await self._commit(db)
+            return {}
+
     async def save_tool_result(self, call_id: str, content: str | dict, observed_cards=()):
         """Save the result receipt and publish only its public read coverage."""
         async with self._lock, self._sessions() as db:

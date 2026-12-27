@@ -15,6 +15,7 @@ from openai import APITimeoutError
 from langchain.tools import ToolRuntime
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import ToolException, tool
+from langgraph.errors import GraphInterrupt
 from pydantic import ConfigDict, Field, ValidationError
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1049,8 +1050,10 @@ class CanvasAssistant:
                                    'reference_evidence': reference_evidence,
                                    'execution_budget': {'used_seconds': used, 'active_since': started_at.isoformat()},
                                    'approval_protocol': APPROVAL_PROTOCOL_VERSION}
-        if resuming and pending.get('tool_results'):
-            session.pending_request = {**session.pending_request, 'tool_results': pending['tool_results']}
+        if resuming:
+            for key in ('tool_results', 'tool_bindings'):
+                if key in pending:
+                    session.pending_request[key] = pending[key]
         read_history[command.request_id] = (
             context, dict(session.pending_request.get('tool_results', {})),
             {identity: receipt['result'] for identity, receipt in prior_delegations.items()}, None,
@@ -1873,6 +1876,47 @@ class CanvasAssistant:
                 return response
 
             middleware.append(retain_design_before_tools)
+        if checkpoint and supports_tools:
+            call_locks = {}
+
+            @wrap_tool_call
+            async def replay_canvas_tool(request, handler):
+                call = request.tool_call
+                name, call_id = call['name'], call['id']
+                identity = {'name': name, 'args': call['args']}
+                # Answering a card-selection question can replace the scope of an implicit read.
+                if context and name != 'ask_canvas_question':
+                    identity.update(revision=context.revision, scope=context.scope, targets=context.target_card_ids)
+                digest = CanvasStore.command_digest(identity)
+                async with call_locks.setdefault(call_id, asyncio.Lock()):
+                    await checkpoint.access.verify()
+                    prior = await checkpoint.bind_tool(call_id, digest)
+                    if prior.get('conflict'):
+                        return ToolMessage(content='调用编号已使用，请用新编号发起不同请求。',
+                                           name=name, tool_call_id=call_id, status='error')
+                    if 'reply' in prior:
+                        return ToolMessage(content=prior['reply'], name=name, tool_call_id=call_id,
+                                           status=prior['status'])
+                    saved = tool_results.get(call_id)
+                    if saved is not None:
+                        content = saved['content'] if isinstance(saved, dict) else saved
+                        response = ToolMessage(content=content, name=name, tool_call_id=call_id)
+                        _restore_tool_receipts([response], used_skills, layout_draft, tool_results)
+                        return response
+                    if prior and name in ('request_canvas_check', 'submit_canvas_approval'):
+                        raise HTTPException(409, 'Canvas tool write outcome is unknown')
+                    try:
+                        response = await handler(request)
+                    except GraphInterrupt:
+                        await checkpoint.bind_tool(call_id, digest, outcome={'paused': True})
+                        raise
+                    if (call_id not in tool_results and isinstance(response, ToolMessage)
+                            and isinstance(response.content, str)):
+                        await checkpoint.bind_tool(call_id, digest, outcome={
+                            'reply': response.content, 'status': response.status})
+                    return response
+
+            middleware.append(replay_canvas_tool)
         if supports_tools and (on_phase or model_adapter):
             @wrap_tool_call
             async def observe_proposal_validation(request, handler):
@@ -1920,8 +1964,6 @@ class CanvasAssistant:
             middleware.append(observe_proposal_validation)
         @wrap_tool_call
         async def project_canvas_tool_result(request, handler):
-            if checkpoint:
-                await checkpoint.access.verify()
             name, call_id = request.tool_call['name'], request.tool_call['id']
             saved = tool_results.get(call_id)
             if (layout_draft and name == 'preview_canvas_layout' and isinstance(saved, dict) and saved['name'] == name):
