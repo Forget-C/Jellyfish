@@ -37,6 +37,7 @@ import { readCardReference } from './cardClipboard'
 import './canvasAssistant.css'
 
 function confirmationKind(text: string) {
+  if (/^全部同意[。！!]?$/.test(text)) return 'displayed'
   if (/^(全部确认|同意全部)[。！!]?$/.test(text)) return 'all'
   if (/^确认[。！!]?$/.test(text)) return 'selected'
   if (/^写入画布[。！!]?$/.test(text)) return 'write'
@@ -376,7 +377,12 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
     }
   }, [progress])
 
+  // A typed decision must not follow the queue to a different card or version.
+  const typedScope = useRef<string>()
+  const displayedScope = () => queuedDecisions.length === 1 && activeDecision?.startsWith('approval:')
+    ? cardReviewScopes.current.get(activeDecision.slice(9))?.displayedScope?.() : undefined
   const updateDraft = (value: string) => {
+    if (!draftText) typedScope.current = displayedScope()
     setConfirmationHint(undefined)
     setDraft(value)
     if (!value.trim()) setRepairSource(undefined)
@@ -663,7 +669,9 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
       const activeScope = activeDecision?.startsWith('conflict:') ? conflictReviewScopes.current.get(activeDecision.slice(9))
         : activeDecision?.startsWith('preview:') ? previewReviewScopes.current.get(activeDecision.slice(8))
         : activeDecision?.startsWith('approval:') ? cardReviewScopes.current.get(activeDecision.slice(9)) : undefined
-      if (!batchPending && !submittingBatch && activeScope && !activeScope.disabled && (intent === 'selected' || intent === 'revise')
+      const displayedApproval = intent === 'displayed' && typedScope.current && typedScope.current === displayedScope()
+      if (!batchPending && !submittingBatch && activeScope && !activeScope.disabled
+        && (displayedApproval || intent === 'selected' || intent === 'revise')
         && activeScope.choose?.(intent === 'revise' ? 'revise' : 'approve', intent === 'revise' ? text : undefined)) {
         setDraft('')
         setConfirmationHint(undefined)
