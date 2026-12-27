@@ -1,4 +1,5 @@
 import { Button, Input, Space } from 'antd'
+import { ShotDesigns, type ShotDesignProps } from './ShotDesigns'
 import type { ShotChange } from './ShootingPlanName'
 import { useState } from 'react'
 import type { PlanRead, PlanShot } from '../../../../services/generated'
@@ -8,13 +9,14 @@ const labels = { intent: '创作意图', picture: '画面', sound: '声音', tec
 const fields = Object.keys(labels) as Array<keyof typeof labels>
 
 /** 正式镜头只取自保存回执。重复提交同一稿沿用镜头编号。 */
-export function PlanShots({ plan, busy, save, reportRisk }: {
+export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigatingDisabled }: ShotDesignProps & {
   plan: PlanRead
   busy: boolean
   save: (change: ShotChange) => Promise<boolean>
   reportRisk: (value: boolean) => void
 }) {
   const t = useUiText()
+  const [applying, setApplying] = useState<string>()
   const [draft, setDraft] = useState<PlanShot>()
   const [position, setPosition] = useState<number>()
   const [deleting, setDeleting] = useState<string>()
@@ -22,6 +24,7 @@ export function PlanShots({ plan, busy, save, reportRisk }: {
   const shots = plan.shots ?? []
   const editing = draft && shots.some(row => row.id === draft.id)
   const start = (at?: number) => {
+    setFilter('')
     setPosition(at)
     setDraft({ id: crypto.randomUUID(), item_ids: [], source_ranges: {}, intent: '', technique: '', duration: 0,
       original_number: null, limit_seconds: null })
@@ -60,9 +63,9 @@ export function PlanShots({ plan, busy, save, reportRisk }: {
   const submit = async () => {
     if (!draft) return
     const shot = { ...draft }
-    shot.source_ranges = Object.fromEntries(draft.item_ids.flatMap(id => {
+    shot.source_ranges = Object.fromEntries(draft.item_ids.flatMap((id, index) => {
       const range = draft.source_ranges?.[id]
-      return range?.scope?.trim() ? [[id, { scope: range.scope.trim(), handoff: range.handoff?.trim() ?? '' }]] : []
+      return range?.scope?.trim() ? [[id, { scope: range.scope.trim(), handoff: index < draft.item_ids.length - 1 ? range.handoff?.trim() ?? '' : '' }]] : []
     }))
     for (const field of fields) shot[field] = draft[field]?.trim() ?? ''
     shot.original_number = shot.original_number?.trim() || null
@@ -74,7 +77,7 @@ export function PlanShots({ plan, busy, save, reportRisk }: {
   return <section aria-label={t('文字分镜')}>
     <h4>{t('文字分镜')} · {plan.shots?.length ?? 0}</h4>
     {!!shots.length && <label>{t('按剧本位置查镜头')}
-      <select disabled={!!draft || !!deleting || busy} style={{ width: '100%', minHeight: 36 }} value={filter}
+      <select disabled={!!draft || !!deleting || !!applying || busy} style={{ width: '100%', minHeight: 36 }} value={filter}
         onChange={e => setFilter(e.target.value)}>
         <option value="">{t('全部位置')}</option>
         {positions.map(row => <option key={row.id} value={row.id}>{row.text}</option>)}
@@ -86,15 +89,20 @@ export function PlanShots({ plan, busy, save, reportRisk }: {
       {timing(shot)}
       {shot.item_ids.map(id => source(id, shot))}
       {fields.map(field => shot[field] && <p key={field}>{t(labels[field])} · {shot[field]}</p>)}
-      {!draft && !deleting && <Space wrap>
+      <ShotDesigns plan={plan} shot={shot} busy={busy || !!draft || !!deleting || (!!applying && applying !== shot.id)}
+        apply={apply} locate={locate} navigatingDisabled={navigatingDisabled}
+        reportRisk={active => { setApplying(active ? shot.id : undefined); reportRisk(active) }} />
+      {!draft && !deleting && !applying && <Space wrap>
         <Button disabled={busy} onClick={() => setDraft(shot)}>{t('编辑镜头')}</Button>
         <Button disabled={busy || !options.length} onClick={() => start(index + 1)}>{t('在此前插入')}</Button>
-        <Button aria-label={t('上移')} disabled={busy || !index} onClick={() => void save({ move_shot: shot.id, shot_position: index })}>{t('上移')}</Button>
-        <Button aria-label={t('下移')} disabled={busy || index === shots.length - 1}
+        <Button aria-label={t('上移')} disabled={busy || !!filter || !index} onClick={() => void save({ move_shot: shot.id, shot_position: index })}>{t('上移')}</Button>
+        <Button aria-label={t('下移')} disabled={busy || !!filter || index === shots.length - 1}
           onClick={() => void save({ move_shot: shot.id, shot_position: index + 2 })}>{t('下移')}</Button>
         <Button danger disabled={busy} onClick={() => setDeleting(shot.id)}>{t('删除镜头')}</Button>
       </Space>}
       {deleting === shot.id && <>
+        {shots.map((other, i) => plan.shot_designs?.[other.id]?.some(row => row.other_id === shot.id) &&
+          <p key={other.id}>{t('第 {{count}} 镜', { count: i + 1 })} · {t('他镜承担')} · {t('待核对')}</p>)}
         <p>{t('删除本镜及上述剧本关联，保留剧本和摄影方向')} · {t('此后 {{count}} 镜将重新编号', { count: shots.length - index - 1 })}</p>
         <Space wrap>
           <Button danger disabled={busy} onClick={async () => {
@@ -104,7 +112,7 @@ export function PlanShots({ plan, busy, save, reportRisk }: {
         </Space>
       </>}
     </article>)}
-    {!draft ? <Button disabled={busy || !!deleting || !options.length} onClick={() => start()}>
+    {!draft ? <Button disabled={busy || !!applying || !!deleting || !options.length} onClick={() => start()}>
       {t('手写一镜')}</Button> : <fieldset disabled={busy} style={{ minWidth: 0, display: 'grid', gap: 8 }}>
       <legend>{editing ? t('编辑镜头') : t('新镜头，尚未保存')}</legend>
       <label>{t('原稿镜号')}<Input readOnly={editing} maxLength={64} value={draft.original_number ?? ''}

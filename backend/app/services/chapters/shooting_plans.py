@@ -12,6 +12,7 @@ from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSa
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
+from app.services.chapters.shot_designs import apply_design, shot_designs
 from app.services.chapters.plan_editor import new_editor, require_editor
 from app.services.chapters.production_objects import arranged, check_batch, enumerate_objects, update_designs, validate_designs, validate_looks
 
@@ -222,6 +223,8 @@ def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
         shot = incoming.model_dump(mode="json")
     if body.delete_shot:
         saved["_retired_shots"] = [*retired, key]
+        if key in saved.get("_shot_designs", {}):
+            saved["_shot_designs"] = {sid: rows for sid, rows in saved["_shot_designs"].items() if sid != key}
     else:
         if body.shot_position:
             index = body.shot_position - 1
@@ -258,7 +261,7 @@ async def _select_video(db, plan, choice):
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    shot_actions = (body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
+    shot_actions = (body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
     actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
@@ -327,7 +330,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
-        if any(shot_actions):
+        if body.apply_design:
+            apply_design(plan, detail(plan), body.apply_design)
+        elif any(shot_actions):
             _change_shot(plan, body)
         if body.object_review:
             if not same_content:
@@ -447,4 +452,5 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
     result.design_reviews = design_reviews(plan, result.production_objects)
+    result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
     return result
