@@ -15,6 +15,7 @@ export type FilePlanLocation = {
     shot_id?: (string | null);
     participant_id?: (string | null);
     span_id?: (string | null);
+    position_id?: (string | null);
     scene_id: string;
     object_id: string;
     purpose: string;

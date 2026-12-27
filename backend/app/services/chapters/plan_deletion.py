@@ -24,9 +24,10 @@ async def losses(db, chapter, plan_id=None, *, lock=False):
         return []
     def production_ids(plan):
         design = plan.design_data or {}
-        return [file_id for _, file_id, _ in production_images(
+        return [file_id for _, file_id, _, _ in production_images(
             {shot["id"] for shot in plan.shots},
-            design.get("_still_positions"), design.get("_video_positions"), design.get("_alternatives"))]
+            design.get("_still_positions"), design.get("_video_positions"), design.get("_alternatives"),
+            design.get("_position_prompts"))]
 
     uses = {plan.id: [row['reference_file_id'] for row in plan.object_designs or [] if row.get('reference_file_id')]
             + [ref['file_id'] for _, _, _, ref in player_images(plan.shots)] + production_ids(plan) for plan in plans}
