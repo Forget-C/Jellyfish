@@ -1,3 +1,4 @@
+import { useCanvasPreference } from './useCanvasPreference'
 import { ShotDeletionReview } from './ShotArrangement'
 import { CheckPreparation } from './CheckPreparation'
 import { rememberDetached } from './productionRebuild'
@@ -218,7 +219,10 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     return items
   }, [uiText, document, cardDefinitions, cardTitles])
   const inputLabel = (card: GenerationCard, port: string) => uiText(cardDefinitions[card.type || '']?.inputs.find(item => item.id === port)?.label || portLabels[port] || port)
-  const [displayFilter, setDisplayFilter] = useState<CanvasDisplayFilter>({ group: '', modality: '', problems: false })
+  const [displayFilter, setDisplayFilter] = useCanvasPreference<CanvasDisplayFilter>(document, 'display',
+    { group: '', modality: '', problems: false }, value =>
+      ['', '基础内容', '模型生成', '导演工具箱'].includes(value?.group)
+      && ['', 'text', 'image', 'video', 'audio'].includes(value.modality) && typeof value.problems === 'boolean')
   const [multiSelectMode, setMultiSelectMode] = useState(false)
   const stackMoved = useRef(false)
   const groupDrag = useRef<{ pointer: number; x: number; y: number; transform: { x: number; y: number }; positions: Record<string, { x: number; y: number }> }>()

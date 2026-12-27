@@ -1,3 +1,4 @@
+import { useCanvasPreference } from './useCanvasPreference'
 import { ShotOriginals } from './ShotOriginals'
 import { useDrawerLocation } from './useDrawerLocation'
 import { ShotHandoff } from './ShotHandoff'
@@ -20,7 +21,7 @@ import { PlaybackContent } from './MediaContentEditor'
 import { arrangedPositions, positionLabels, positionText } from './ShotPositions'
 import { ShotSelections } from './ShotSelections'
 import { ResultExtraction } from './ResultExtraction'
-import { GenerationControl, type ProductionContext } from './GenerationControl'
+import { GenerationControl, controlFilters, type ProductionContext } from './GenerationControl'
 
 type UsageStatus = 'in_use' | 'unused'
 
@@ -42,8 +43,9 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
   const exportState = useCanvasFileExport(canvasId, projectId)
   const [view, setView] = useState<'control' | 'files'>()
   const [handoff, setHandoff] = useState<string>()
-  const [expanded, setExpanded] = useState<string[]>([])
-  const [filter, setFilter] = useState('全部')
+  const [expanded, setExpanded] = useCanvasPreference<string[]>(canvas, 'expanded', [],
+    value => Array.isArray(value) && value.every(id => typeof id === 'string'))
+  const [filter, setFilter] = useCanvasPreference(canvas, 'control-filter', '全部', value => controlFilters.includes(value))
   const [checked, setChecked] = useState<string[]>([])
   useEffect(() => {
     const media = new Set(canvas.cards?.filter(card => card.type === 'model.image' || card.type === 'model.video').map(card => card.id))
@@ -51,20 +53,25 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
   }, [canvas.cards])
   const trigger = useRef<HTMLElement>()
   const controlScroll = useRef(0)
-  const fileScroll = useRef({ queryKey: '', top: 0 })
+  const [offset, setOffset] = useCanvasPreference(canvas, 'files-scroll', { queryKey: '', top: 0 },
+    value => typeof value?.queryKey === 'string' && Number.isFinite(value.top) && value.top >= 0)
+  const fileScroll = useRef(offset)
   const fileList = useRef<HTMLUListElement>(null)
   const open = view === 'files'
   const control = view === 'control'
   const [overlay, setOverlay] = useState<'design' | 'originals'>()
   const design = overlay === 'design'
   const [picking, setPicking] = useState(false)
-  const [grouped, setGrouped] = useState(false)
+  const [grouped, setGrouped] = useCanvasPreference(canvas, 'grouped', false, value => typeof value === 'boolean')
   const shots = (canvas.cards ?? []).filter((card): card is ShotDesignCard => card.type === 'direction.shot')
   const shotTitle = (shot: ShotDesignCard) => canvas.display_titles?.['card:' + shot.id] || shot.name || shot.id
-  const [mediaType, setMediaType] = useState<FileType>()
-  const [sourceCardId, setSourceCardId] = useState<string>()
-  const [usageStatus, setUsageStatus] = useState<UsageStatus>()
-  const [page, setPage] = useState(1)
+  const [mediaType, setMediaType] = useCanvasPreference<FileType | undefined>(canvas, 'media', undefined,
+    value => !!value && Object.keys(mediaLabels).includes(value))
+  const [sourceCardId, setSourceCardId] = useCanvasPreference<string | undefined>(canvas, 'source', undefined,
+    value => !!canvas.cards?.some(card => card.id === value))
+  const [usageStatus, setUsageStatus] = useCanvasPreference<UsageStatus | undefined>(canvas, 'usage', undefined,
+    value => value === 'in_use' || value === 'unused')
+  const [page, setPage] = useCanvasPreference(canvas, 'page', 1, value => Number.isSafeInteger(value) && value > 0)
   const [result, setResult] = useState<{ key: string; data: CanvasFilePage }>()
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -76,12 +83,13 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
   const queryKey = JSON.stringify([mediaType, sourceCardId, usageStatus, page])
   const currentResult = result?.key === queryKey ? result.data : undefined
 
+  const hasResult = !!currentResult
   useLayoutEffect(() => {
     const list = fileList.current
     if (!list || !open) return
     list.scrollTop = fileScroll.current.queryKey === queryKey ? fileScroll.current.top : 0
     return () => { fileScroll.current = { queryKey, top: list.scrollTop } }
-  }, [open, queryKey])
+  }, [open, queryKey, hasResult, overlay, picking, handoff])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -110,7 +118,7 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
       if (current) setLoading(false)
     })
     return () => { current = false; request.cancel() }
-  }, [open, canvasId, projectId, mediaType, sourceCardId, usageStatus, page, queryKey, attempt, savedRevision, publication])
+  }, [open, canvasId, projectId, mediaType, sourceCardId, usageStatus, page, queryKey, attempt, savedRevision, publication, setPage])
 
   const formattedTime = new Intl.DateTimeFormat(currentLanguage(), { dateStyle: 'medium', timeStyle: 'short' })
   // 仅按受理快照和实际输出归属。转移、删除或事后关联生成卡均不能改写历史。
@@ -262,7 +270,8 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
           {currentResult && <>
               {!!shots.length && <Button size="small" onClick={() => setGrouped(!grouped)}>{uiText(grouped ? '按文件' : '按分镜')}</Button>}
               <small role="status">{uiText('共 {{count}} 项文件', { count: currentResult.pagination.total })}</small>
-              {currentResult.items.length ? <ul ref={fileList} className="generation-files-list">
+              {currentResult.items.length ? <ul ref={fileList} className="generation-files-list"
+                onScroll={event => setOffset({ queryKey, top: event.currentTarget.scrollTop })}>
                 {groups.filter(group => group.items.length).map(group => <Fragment key={group.id}>
                   {group.title && <li role="presentation"><h4>{group.title}</h4></li>}
                   {group.items.map(({ file, placements }) => {

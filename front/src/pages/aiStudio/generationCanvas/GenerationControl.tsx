@@ -13,6 +13,8 @@ import { arrangedPositions, officialPositions, externalSourceTitle, positionText
 import { useCanvasModelDetails } from './useCanvasModelDetails'
 import { type SelectionResult, activeNode, canvasNodeLabel, resultOnlyInHistory } from './useGenerationCanvasRuntime'
 
+export const controlFilters = ['全部', '图片', '视频', '未生成', '可以生成', '等待素材', '需要处理', '上次失败', '输入变化', '有成果未选片']
+
 type Model = ImageModelCard | TextModelCard | VideoModelCard
 export type ProductionContext = {
   cancelNode?: (runId: string, nodeId: string) => Promise<void>
@@ -313,7 +315,7 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
     <Flex gap="small" wrap align="center">
       <Button disabled={!checkCards || !checked.length || checking || unresolved} onClick={async () => setReview(await checkCards?.(checked))}>{t('核对本次生成')}</Button>
       <select aria-label={t('筛选生成卡')} value={filter} onChange={event => setFilter(event.target.value)}>
-        {['全部', '图片', '视频', '未生成', '可以生成', '等待素材', '需要处理', '上次失败', '输入变化', '有成果未选片'].map(name =>
+        {controlFilters.map(name =>
           <option key={name} value={name}>{t(name)}</option>)}
       </select>
       {checkbox(t('选择未生成项'), visibleIds, t('选择未生成项'))}

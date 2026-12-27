@@ -63,10 +63,15 @@ try {
   await save(moved)
   const results = page.getByRole('complementary', { name: '画布成果' })
   let files = 6
-  const check = async () => {
+  const check = async (restored = false) => {
     await page.getByRole('button', { name: '画布成果', exact: true }).click()
     await results.getByText('共 ' + files + ' 项文件').waitFor({ timeout: 5000 })
-    await results.getByRole('button', { name: '按分镜' }).click()
+    if (restored) {
+      assert.equal(await page.getByRole('switch', { name: '高亮问题卡片' }).getAttribute('aria-checked'), 'true')
+      await results.getByRole('button', { name: '按文件' }).waitFor({ timeout: 4000 })
+      assert.equal(await results.getByRole('checkbox', { checked: true }).count(), 0)
+      assert.equal(await results.locator('[data-preview-file-id]').count(), 0)
+    } else await results.getByRole('button', { name: '按分镜' }).click()
     assert.equal(await results.getByRole('heading', { name: '街道' }).count(), 0)
     await results.getByText(/^开门 · 起始图/).first().waitFor({ timeout: 5000 })
     assert.equal(await results.getByText(/^开门 · 起始图/).count(), files - 2)
@@ -75,7 +80,12 @@ try {
     await results.getByText(/结果 3/).waitFor({ timeout: 3000 })
   }
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  const highlight = tab => tab.getByRole('switch', { name: '高亮问题卡片' })
+  await highlight(page).click()
   await check()
+  await results.getByRole('checkbox').first().click()
+  await page.reload()
+  await check(true)
   const thirdRow = results.locator('li.generation-drawer-row').filter({ hasText: /结果 3/ })
   await thirdRow.locator('summary').click()
   const usage = thirdRow.getByRole('button', { name: /^定位使用卡片/ })
@@ -128,7 +138,7 @@ try {
   removed.document.cards.find(card => card.id === 'street').productions.shift()
   await save(removed)
   await page.reload()
-  await check()
+  await check(true)
   assert.equal(await results.getByText(/来源卡已删除/).count(), 3)
   const original = (await send(endpoint('/runtime'))).runs.find(run => run.nodes[0].card_id === 'sun')
   const third = original.nodes[0].outputs.find(output => output.source.position === 2)
@@ -159,6 +169,7 @@ try {
   const artist = ['default', 'artist']
   await send(controls, { subject: artist })
   await other.goto(page.url())
+  assert.equal(await highlight(other).getAttribute('aria-checked'), 'false')
   await other.getByRole('button', { name: '画布成果', exact: true }).click()
   await other.getByRole('button', { name: '镜头选片' }).click()
   await other.getByText('已选用 sun · 结果 3').waitFor()
@@ -168,8 +179,12 @@ try {
   assert.equal((await selected()).file_id, third.file_id)
   await send(controls, { unavailable_media_key: null, subject: artist })
   assert.equal((await other.request.get(originalUrl)).status(), 200)
-  await send(controls, { subject: artist, denied_projects: [project] })
-  const denied = other.waitForResponse(response => new URL(response.url()).pathname.endsWith('/files/' + third.file_id + '/download'))
+  const originalPath = '/files/' + third.file_id + '/download'
+  await other.route(url => url.pathname.endsWith(originalPath) && url.searchParams.has('preview'), async route => {
+    await send(controls, { subject: artist, denied_projects: [project] })
+    await route.continue()
+  }, { times: 1 })
+  const denied = other.waitForResponse(response => new URL(response.url()).pathname.endsWith(originalPath))
   await panel.getByRole('button', { name: '重试原件' }).click()
   assert.equal((await denied).status(), 404)
   await panel.getByText('选片原件读取失败').waitFor()
@@ -185,7 +200,7 @@ try {
   await other.close()
   await send(controls, { subject: ['default', 'admin'] })
   await page.reload()
-  await check()
+  await check(true)
   await results.getByRole('button', { name: '镜头选片' }).click()
   await send(controls, missing)
   await results.getByRole('button', { name: '试看 · ' + third.file_id.slice(0, 8) }).click()

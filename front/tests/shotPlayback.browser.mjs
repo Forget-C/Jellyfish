@@ -198,9 +198,13 @@ try {
   await player.getByText(/离开.*未选片/).waitFor()
   assert.equal(await player.locator('video').count(), 0)
   await button('全画布').click()
-  await send(controls, { subject: ['default', 'artist'], denied_projects: [project] })
-  const denied = page.waitForResponse(response => response.url().includes('/files/' + first.external_sources[0].file_id + '/download?preview='),
-    { timeout: 4000 })
+  // 在实际原件请求发出前撤权，避免项目轮询先关闭整个画布。
+  const url = '/files/' + first.external_sources[0].file_id + '/download?preview='
+  await page.route(address => address.href.includes(url), async route => {
+    await send(controls, { subject: ['default', 'artist'], denied_projects: [project] })
+    await route.continue()
+  }, { times: 1 })
+  const denied = page.waitForResponse(response => response.url().includes(url), { timeout: 4000 })
   await button('正式连播').click()
   assert.equal((await denied).status(), 404)
   await player.getByText('选片原件读取失败').waitFor({ timeout: 4000 })
@@ -226,5 +230,21 @@ try {
   await saved()
   const undone = (await send(path)).document.cards.find(card => card.id === 'wait')
   assert.ok(!undone.production_positions[1].selection)
+  const openCurrent = async () => {
+    await button('画布成果').click()
+    await button('设计预览').click()
+    await button('正式连播').waitFor()
+    assert.equal(await player.count(), 0)
+    await button('正式连播').click()
+  }
+  await openCurrent()
+  await expectVideo('blue', false)
+  await navigate('暂停连播')
+  await navigate('下一段')
+  await expectVideo('lime', true)
+  await page.reload()
+  await openCurrent()
+  assert.match(await player.locator('strong').innerText(), /lime/)
+  assert.deepEqual((await send(path)).document.cards.find(card => card.id === 'wait'), undone)
   console.log('Official playback passed', id)
 } finally { await cleanup() }
