@@ -229,7 +229,9 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
             <Button size="small" aria-pressed={design} onClick={() => setDesign(!design)}>{uiText('设计预览')}</Button>
             <Button size="small" aria-pressed={!design && picking} onClick={() => { setDesign(false); setPicking(design || !picking) }}>{uiText('镜头选片')}</Button>
           </div>}
-          {design && shots.length ? <ShotPreview runs={context.runs} canvas={canvas} selectedCards={selectedCards} catalog={context.catalog} outputs={context.outputs} />
+          {design && shots.length ? <ShotPreview
+            thumbnails={new Map(currentResult?.items.map(file => [file.file_id, resolveAssetUrl(file.thumbnail)]))}
+            runs={context.runs} canvas={canvas} selectedCards={selectedCards} catalog={context.catalog} outputs={context.outputs} />
             : picking && shots.length ? <ShotSelections catalog={context.catalog} outputs={context.outputs} onLocate={locate} canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
           <div className="generation-files-filters">
             <Select aria-label={uiText('媒体类型')} value={mediaType ?? ''} options={[
