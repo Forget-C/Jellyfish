@@ -32,7 +32,8 @@ try {
   assert.equal(await page.getByRole('button', { name: '撤销操作', exact: true }).isDisabled(), true)
   assert.equal((await send(endpoint)).revision, 1)
   await update('远端甲')
-  await input.fill('本机乙')
+  const localText = '本机乙\n'.repeat(12) + '本机尾行'
+  await input.fill(localText)
   const dialog = page.getByRole('dialog', { name: '核对画布内容' })
   await dialog.waitFor()
   page.once('dialog', prompt => prompt.accept())
@@ -42,6 +43,13 @@ try {
   const server = dialog.getByRole('region', { name: '服务器内容' })
   assert.match(await local.innerText(), /本机乙/)
   assert.match(await server.innerText(), /远端甲/)
+  await local.getByRole('button', { name: '展开正文' }).click()
+  assert.match(await local.innerText(), /本机尾行/)
+  const snapshot = local.getByText('查看完整画布数据')
+  await snapshot.click()
+  assert.equal((await local.innerText()).match(/本机尾行/g)?.length, 1)
+  await local.getByText('返回正文对比').click()
+  await local.getByRole('button', { name: '展开正文' }).waitFor()
   // 已经恢复但还未选择时，关闭页面不能自动把本地稿认作基于新修订的编辑。
   page.once('dialog', prompt => prompt.accept())
   await page.goto('about:blank')
@@ -78,7 +86,7 @@ try {
   await keep.click()
   await dialog.waitFor({ state: 'hidden' })
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
-  assert.equal((await send(endpoint)).document.cards[0].text, '本机乙')
+  assert.equal((await send(endpoint)).document.cards[0].text, localText)
   await openCanvasCard(page, 'note')
   await page.evaluate(() => {
     Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError') }

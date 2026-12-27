@@ -18,6 +18,7 @@ import { RunHistory } from './RunHistory'
 import { CanvasFiles } from './CanvasFiles'
 import { readAssistantHighlight, storeAssistantHighlight, type AssistantHighlight } from './assistantHighlight'
 import { CanvasAssistant } from './CanvasAssistant'
+import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPreview'
 import { CanvasAppearancePicker } from '../../../components/workbench/CanvasAppearancePicker'
 import { WorkbenchTheme } from '../../../components/workbench/WorkbenchTheme'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
@@ -37,20 +38,21 @@ import type { CanvasInspectTarget } from './canvasDiagnosticNavigation'
 /** 优先展示不同卡片的正文，完整快照保留配置、连线和其他非文本差异。 */
 function RecoveryVersion({ label, value, other }: { label: string; value?: CanvasDocument; other?: CanvasDocument }) {
   const uiText = useUiText()
+  const [snapshot, setSnapshot] = useState(false)
   const reference = new Map(other?.cards?.map(card => [card.id, card]))
   return <section aria-label={label}>
     <strong>{label} · {value?.name}</strong>
     {value ? <div className="canvas-recovery-document">
-      {value.cards?.map(card => {
+      <Button variant="quiet" size="small" onClick={() => setSnapshot(current => !current)}>
+        {snapshot ? uiText("返回正文对比") : uiText("查看完整画布数据")}
+      </Button>
+      {snapshot ? <pre>{JSON.stringify(value, null, 2)}</pre> : value.cards?.map(card => {
         if (JSON.stringify(card) === JSON.stringify(reference.get(card.id))) return null
-        return <p key={card.id}>{value.display_titles?.[card.id] || ('name' in card && card.name) || card.id}
-          {card.type === 'content.text' && 'text' in card && <span> · {card.text}</span>}
-        </p>
+        return <div key={card.id}>
+          {value.display_titles?.[`card:${card.id}`] || ('name' in card && card.name) || card.id}
+          {card.type === 'content.text' && 'text' in card && card.text && <CanvasTextPreview text={card.text} label={uiText("正文")} />}
+        </div>
       })}
-      <details>
-        <summary>{uiText("查看完整画布数据")}</summary>
-        <pre>{JSON.stringify(value, null, 2)}</pre>
-      </details>
     </div> : <p>{uiText("未能读取最新内容，保留本地前会再次核对。")}</p>}
   </section>
 }

@@ -149,6 +149,21 @@ try {
   })).status(), 403)
   assert.deepEqual((await get(studio + '/generation-canvases/' + id + query)).document, saved.document)
   assert.equal((await get(path)).canvas_count, 1)
+  // 旧分镜仍保留交付索引，已解除的制作与参与关系不能回到卡片摘要。
+  await subject('admin')
+  await send(studio + '/generation-canvases/' + id + query, {
+    request_id: crypto.randomUUID(), expected_revision: saved.revision, document: {
+      ...saved.document, storyboard: {
+        task_id: null, mode: 'complete', source_version: 'legacy', origins: {},
+        objects: [{ object_id: 'former', description_card_id: 'old', reference_card_id: 'old-ref', story_name: '原参与者' }],
+        shots: [{ shot_id: shot.shot_id, card_id: shot.id, group_id: 'old-group', object_ids: ['former'], model_card_ids: ['old-model'] }],
+      },
+    },
+  }, 'PUT')
+  await reader.reload()
+  await summaryCard.getByLabel('镜号：1', { exact: true }).waitFor()
+  assert.doesNotMatch(await summaryCard.innerText(), /原参与者/)
+  await summaryCard.getByLabel('镜头制作：未安排', { exact: true }).waitFor()
   const receipts = await get(controls)
   assert.deepEqual(receipts.calls, [])
   assert.deepEqual(receipts.check_calls, [])

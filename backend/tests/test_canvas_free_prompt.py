@@ -11,7 +11,12 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-async def test_write_free_prompt(canvas_client, monkeypatch):
+@pytest.mark.parametrize(('intent', 'whole_canvas'), [
+    ('编写提示词，本次建议采用雨夜', False),
+    ('帮我写一版雨夜街景文案', False),
+    ('查看整张画布，帮我写一版雨夜街景文案', True),
+])
+async def test_write_free_prompt(canvas_client, monkeypatch, intent, whole_canvas):
     client = canvas_client
     canvas = (await client.post('/canvases', json={'name': '自由画布'})).json()['data']
     url = f"/canvases/{canvas['id']}"
@@ -47,10 +52,10 @@ async def test_write_free_prompt(canvas_client, monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
     turn = await observe_canvas_turn(client, url + '/assistant', json={
-        'request_id': 'write', 'text': '编写提示词，本次建议采用雨夜',
+        'request_id': 'write', 'text': intent,
         'context': {'draft': saved['document'], 'revision': saved['revision'], 'scope': 'auto', 'card_ids': ['free']}})
-    assert len(received) == 3 and '本次建议采用雨夜' in received[0]
-    assert all('其他卡片私有内容' not in item for item in received)
+    assert len(received) == 3 and intent in received[0]
+    assert any('其他卡片私有内容' in item for item in received) is whole_canvas
     assert turn.detail.get('proposal'), turn.detail
     decision = await client.post(canvas_chat_action_url(url, '/proposals/write'), json={
         'action': 'approve', 'expected_revision': saved['revision']})
