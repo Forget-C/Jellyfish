@@ -678,8 +678,13 @@ class SceneStoryboardService(SceneObjectService):
                          'model_execution_basis': freeze_model_execution(model, provider, config).model_dump(mode='json'),
                          'production_execution_basis': await self._production_execution_basis(production) if production else None}
             fixed, basis = self._canvas_evidence(canvas)
-            # Availability labels belong to confirmation, not frozen model inputs.
-            model_objects = [{key: value for key, value in item.items() if key != 'reference_unavailable'} for item in frozen_objects]
+            model_objects = [{key: value for key, value in item.items() if key not in ('reference_unavailable', 'reference_state')} for item in frozen_objects]
+            if body.interactive:
+                # 只记录本次可用于规划的动态绑定，不冻结主图或改变确认依据。
+                ready = {(obj.id, obj.asset_id) for obj in objects.objects if obj.reference_state == 'ready'}
+                for item in model_objects:
+                    if item.get('asset_id') and (item['id'], item['asset_id']) in ready:
+                        item['reference_state'] = 'ready'
             args = {'mode': body.mode, 'script_text': basis.text, 'source_version': fixed.chapter_version,
                     'source_explanations': fixed.source_explanations, 'source_start': basis.selection_start,
                     'shooting_notes': fixed.shooting_notes,

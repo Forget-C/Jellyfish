@@ -345,3 +345,8 @@ def validate_organization(result, args):
         seconds = [segment.seconds for segment in segments]
         if original['estimated_seconds'] is not None and (None in seconds or sum(seconds) != original['estimated_seconds']):
             raise ValueError('生产分段必须保留原镜头总时长')
+
+
+def has_production_reference(row):
+    """章节采用固定文件，独立工作台按绑定对象动态解析主图。"""
+    return bool(row.get('image_file_id') or row.get('reference_state') == 'ready')
