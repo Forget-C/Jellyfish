@@ -50,6 +50,36 @@ try {
   const front = await add('red', '正面')
   const back = await add('yellow', '背面')
   const excluded = await add('blue', '侧面')
+  const roles = studio + '/entities/character'
+  const sourceRole = await send(roles, {
+    id: crypto.randomUUID(), project_id: project.id, name: '船长', description: '甲专属要求', default_actor_id: local.id,
+  })
+  const sourceLooks = roles + '/' + sourceRole.id + '/looks'
+  const uniform = await send(sourceLooks + '/from-profile', {
+    name: '甲专属制服', request_id: crypto.randomUUID(), actor_id: local.id, profile_image_id: excluded.id, file_id: excluded.file_id,
+  })
+  // 让甲在入库前已有真实任务和归档，避免用空任务列表证明隔离。
+  const sourceTask = await send(sourceLooks + '/' + uniform.id + '/tasks', {
+    request_id: crypto.randomUUID(), view_angle: excluded.view_angle, model_id: 'story-image-model',
+    mode: 'edit', actual_actor_id: local.id, look_image_id: uniform.images[0].id, edit_instruction: '增加银扣',
+  })
+  for (let i = 0; i < 120; i++) {
+    const task = await send(tasks + '/' + sourceTask.task_id + '/status')
+    if (['succeeded', 'failed', 'cancelled'].includes(task.status)) break
+    await page.waitForTimeout(250)
+  }
+  const sourceResult = await send(tasks + '/' + sourceTask.task_id + '/result')
+  assert.equal(sourceResult.status, 'succeeded')
+  const readUniform = async () => (await send(sourceLooks + '?include_pending=true'))[0]
+  const savedUniform = await readUniform()
+  assert.equal(savedUniform.tasks[0].task_id, sourceTask.task_id)
+  assert.equal(savedUniform.tasks[0].delivery_status, 'published')
+  const sourceCalls = (await send(controls)).media_calls
+  assert.equal(sourceCalls.length, 1)
+  assert.deepEqual(Buffer.from(sourceCalls[0].body.images[0].image_url.split(',')[1], 'base64'), originals.get('blue'))
+  process.stdout.write(JSON.stringify({ sourceRole: sourceRole.id, look: uniform.id, task: sourceTask.task_id,
+    file: savedUniform.tasks[0].generation.file_id }) + '\n')
+  const beforeTasks = await send(tasks)
   const target = await send(studio + '/projects', {
     id: crypto.randomUUID(), name: '项目乙', style: '真人都市',
   })
@@ -91,18 +121,58 @@ try {
     actor: await send(path(actor)), photos: await rows(actor),
   })))
   const initial = await snapshot()
+  assert.equal(new Set(initial.flatMap(entry => entry.photos.map(row => row.id))).size, 9)
+  assert.deepEqual(await readUniform(), savedUniform)
+  assert.deepEqual(await send(entity + '/looks'), [])
+  assert.deepEqual((await send(roles + '?project_id=' + target.id)).items.map(row => row.id), [role.id])
+  assert.ok(!JSON.stringify(initial.slice(1)).includes('甲专属'))
   const files = new Set()
   const download = async row => (await page.request.get(studio + '/files/' + row.file_id + '/download')).body()
   for (const [i, { actor, photos }] of initial.entries()) {
     assert.equal(actor.hair, '短发')
     assert.equal(photos.length, i ? 2 : 3)
     for (const row of photos) {
+      assert.equal(row.is_primary, row.view_angle === front.view_angle)
+      assert.equal(row.is_view_default, true)
       assert.ok(!files.has(row.file_id))
       files.add(row.file_id)
       const color = row.view_angle === front.view_angle ? 'red' : row.view_angle === back.view_angle ? 'yellow' : 'blue'
       assert.ok(!i || color !== 'blue')
       assert.deepEqual(await download(row), originals.get(color))
     }
+  }
+  const edit = async (actor, value, previous) => send(path(actor), {
+    facial_features: value, expected_settings: { facial_features: previous },
+  }, 'PATCH')
+  await edit(first, '眉尾浅疤', initial[2].actor.facial_features)
+  const edited = await snapshot()
+  assert.equal(edited[2].actor.facial_features, '眉尾浅疤')
+  for (const i of [0, 1, 3]) assert.deepEqual(edited[i], initial[i])
+  for (const push of [true, false]) {
+    if (!push) await edit(library, '左眉有痣', '眉尾浅疤')
+    const saved = await snapshot()
+    await reopen(first)
+    await button('更多操作').click()
+    await menu(push ? '更新导入来源' : '从导入来源更新项目').click()
+    const direction = push ? '项目资源 · 江涛 → 资产库 · 江涛' : '资产库 · 江涛 → 项目资源 · 江涛'
+    await page.getByText(direction, { exact: true }).waitFor()
+    const face = page.getByRole('region', { name: '五官特征', exact: true })
+    await face.getByRole('button', { name: push ? '采用项目值' : '采用库端值' }).click()
+    await button('预览更新').click()
+    await submit('确认更新', '/' + (push ? first : library).id + '/update-library-copy')
+    const current = await snapshot()
+    const index = push ? 1 : 2
+    for (const i of [0, 1, 2, 3]) {
+      if (i !== index) assert.deepEqual(current[i], saved[i])
+      assert.deepEqual(current[i].photos, initial[i].photos)
+    }
+    assert.equal(current[index].actor.facial_features, push ? '眉尾浅疤' : '左眉有痣')
+    process.stdout.write(JSON.stringify({ direction, target: current[index].actor.id, value: current[index].actor.facial_features }) + '\n')
+  }
+  assert.deepEqual(await send(tasks), beforeTasks)
+  for (const i of [1, 2, 3]) {
+    const actor = initial[i].actor
+    assert.ok(!actor.default_actor_id && !actor.looks?.length && !actor.tasks?.length)
   }
   const open = async () => {
     await page.goto(origin + '/projects/' + target.id + '?tab=roles')
@@ -128,13 +198,15 @@ try {
   assert.equal(work.images[0].actual_actor.profile_image_id, chosen.id)
   assert.equal(work.images[0].file_id, chosen.file_id)
   assert.equal(work.images[0].actual_actor.id, first.id)
-  assert.deepEqual((await send(controls)).media_calls, [])
+  assert.deepEqual((await send(controls)).media_calls, sourceCalls)
   process.stdout.write(JSON.stringify({ work }) + '\n')
   const replacement = await send(actors, { id: crypto.randomUUID(), project_id: target.id, name: '张晨' })
   const portrait = await add('coral', '正面', replacement)
   await add('green', '正面', library)
   await add('purple', '正面', second)
+  await send(path(library), { name: '江涛新名', expected_settings: { name: library.name } }, 'PATCH')
   const updated = await snapshot()
+  assert.deepEqual(updated.map(entry => entry.actor.name), ['江涛', '江涛新名', '江涛', '乙二'])
   assert.deepEqual(updated.map(entry => entry.photos.length), [3, 3, 2, 3])
   assert.deepEqual(updated[2].photos, initial[2].photos)
   const looks = () => send(entity + '/looks?include_pending=true')
@@ -198,7 +270,7 @@ try {
     const job = look.tasks.find(row => row.task_id === receipt.task_id)
     const { media_calls, calls } = await send(controls)
     assert.deepEqual(calls, [])
-    assert.equal(media_calls.length, ++count)
+    assert.equal(media_calls.length, sourceCalls.length + ++count)
     const { body } = media_calls.at(-1)
     process.stdout.write(JSON.stringify({ result, look, body }) + '\n')
     const basis = result.look_basis
