@@ -3,7 +3,8 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const dynamic = process.argv.includes('--dynamic')
-const writing = process.argv.includes('--writing')
+const review = process.argv.includes('--prompt-review')
+const writing = review || process.argv.includes('--writing')
 const editPrompt = process.argv.includes('--edit-prompt')
 const references = writing || editPrompt || process.argv.includes('--references')
 const still = process.argv.includes('--still')
@@ -24,7 +25,7 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -781,7 +782,7 @@ try {
     assert.deepEqual(changed.position_prompts.at(-1), { ...original, text: '桌左青年，侧光' })
     assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
     assert.deepEqual((await send(controls)).media_calls, before.media_calls)
-    const second = page.getByLabel('视频提示词正文').nth(1).locator('..')
+    const second = page.getByLabel('视频提示词正文').nth(1).locator('xpath=ancestor::div[1]')
     await second.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
     await second.getByLabel('本次编写建议').fill('突出转身')
     await second.getByRole('button', { name: '授权智能编写' }).click()
@@ -794,6 +795,32 @@ try {
     assert.ok(JSON.stringify(videoScope).includes('谁在那儿'))
     assert.doesNotMatch(JSON.stringify(videoScope), /每声之间停一秒|翻窗背影|突出青年/)
     assert.deepEqual(await send(detail), changed)
+    if (review) {
+      await imagePrompt.getByText('独立审查正文', { exact: true }).click({ timeout: 3000 })
+      await imagePrompt.getByRole('button', { name: '授权审查单份' }).click()
+      await page.getByText(/背影来源与正面特写不符/).waitFor({ timeout: 15000 })
+      assert.ok((await page.getByText(/背影来源与正面特写不符/).innerText()).includes(original.references[0].file_id))
+      const one = await send(controls)
+      const single = JSON.parse(one.direction_calls.at(-1).at(-1)).storyboard.prompt_review
+      assert.deepEqual(single.map(item => item.text), ['桌左青年，侧光'])
+      const field = page.getByLabel('视频提示词正文').first()
+      const injected = '敲两声就转身，第八秒再敲一声，已在走廊，声音中断'
+      await field.fill(injected)
+      const panel = field.locator('xpath=ancestor::div[1]')
+      await panel.getByText('独立审查正文', { exact: true }).click({ timeout: 3000 })
+      await panel.getByRole('button', { name: /授权审查连续/ }).click()
+      for (const issue of ['漏击', '提前转身', '越界', '跨段重复', '承接跳变', '声音断裂']) {
+        await page.getByText(issue, { exact: true }).waitFor({ timeout: 15000 })
+      }
+      const calls = (await send(controls)).direction_calls
+      const batch = JSON.parse(calls.at(-1).at(-1)).storyboard.prompt_review
+      assert.deepEqual(batch.map(item => item.text), [injected, changed.position_prompts.find(p => p.basis.position.start_seconds === 7).text])
+      assert.ok(batch.every(item => item.capability && item.neighbors.length === 1))
+      assert.doesNotMatch(JSON.stringify(calls.at(-1)), /突出青年|突出转身|桌左青年/)
+      assert.deepEqual(await send(detail), changed)
+      assert.equal(await field.inputValue(), injected)
+      await page.getByRole('button', { name: '取消编辑' }).first().click()
+    }
     console.log(id, plan.id, original.position_id, changed.revision, '智能编写')
   }
   if (follow) {
@@ -879,7 +906,7 @@ try {
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
   if (!handoff && !writing) assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   const after = await send(controls)
-  if (handoff || writing) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + (writing ? 4 : 2))
+  if (handoff || writing) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + (review ? 8 : writing ? 4 : 2))
   else assert.deepEqual(after.direction_calls, before.direction_calls)
   for (const key of ['analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
   console.log(id, plan.id, result.shots[0].id, result.revision, writing ? 'writing' : handoff ? 'handoff' : 'manual save and two reads, no extra calls')
