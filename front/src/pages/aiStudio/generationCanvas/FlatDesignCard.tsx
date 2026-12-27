@@ -44,7 +44,7 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
   const participants = new Map(relations.filter(item => item.id === 'participant').map(item => [item.source, item.text]))
   const models = new Set((card.productions || []).map(item => item.model_card_id))
   const production = [...models].some(id => !document.cards?.some(item => item.id === id))
-    ? uiText('待核对') : models.size ? uiText('已关联') + ' ' + models.size : uiText('未安排')
+    ? uiText('待核对') : models.size ? uiText('已关联') + ' ' + models.size : card.production_positions?.length ? uiText('已安排') + ' ' + card.production_positions.length : uiText('未安排')
   const metadata = [
     { label: uiText('镜号'), text: String(number) },
     { label: uiText('镜头制作'), text: production },

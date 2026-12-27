@@ -41,6 +41,12 @@ try {
   for (const [field, text] of [['叙事作用', '制造悬念'], ['预计时长', '4 秒'], ['声音', '门轴吱响']]) {
     await page.getByRole('textbox', { name: field + '内容', exact: true }).fill(text)
   }
+  for (const purpose of ['起始图', '关键图', '整镜视频', '实拍', '纯声音', '黑场', '后期说明', '视频片段']) {
+    await button('添加制作位置').click()
+    await page.getByRole('menuitem', { name: purpose, exact: true }).click()
+  }
+  const action = { 起始状态: '走廊抬手', 结束状态: '进入门厅', 交接: '第三声敲击', 对应意图: '保持悬念' }
+  for (const [field, text] of Object.entries(action)) await page.getByRole('textbox', { name: field, exact: true }).fill(text)
   await button('关闭详情').click()
   await openCardList(page)
   await button('文本卡').click()
@@ -51,6 +57,26 @@ try {
   await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
   const a = await read()
   const shot = a.document.cards.find(c => c.type === 'direction.shot')
+  const positions = shot.production_positions
+  assert.deepEqual(positions.map(p => p.purpose), ['start_frame', 'key_frame', 'video', 'live_action', 'audio', 'black', 'post', 'segment'])
+  assert.equal(new Set(positions.map(p => p.position_id)).size, 8)
+  assert.equal(a.document.cards.filter(c => c.type === 'direction.shot').length, 1)
+  assert.equal(a.document.cards.filter(c => c.type.startsWith('model.') || c.type === 'review.check').length, 0)
+  const position = { position_id: 'p1', purpose: 'segment' }
+  for (const [invalid, detail] of [
+    [[position, position], /制作位置身份不能重复/],
+    [[{ ...position, position_id: '  ' }], /position_id/],
+    [[{ ...position, purpose: 'unknown' }], /purpose/],
+  ]) {
+    const document = { ...a.document, cards: a.document.cards.map(c => c.id === shot.id ? { ...c, production_positions: invalid } : c) }
+    const response = await page.request.put(studio + '/generation-canvases/' + id + '?project_id=canvas-project', {
+      data: { request_id: crypto.randomUUID(), expected_revision: a.revision, document },
+    })
+    assert.equal(response.status(), 422)
+    const { data } = await response.json()
+    assert.equal(data.code, 'INVALID_DOCUMENT')
+    assert.match(JSON.stringify(data), detail)
+  }
   assert.equal(shot.sound.text, '门轴吱响')
   assert.equal(shot.name, '开门')
   assert.equal(shot.narrative_role.text, '制造悬念')
@@ -83,6 +109,15 @@ try {
   assert.deepEqual(saved.document.cards.find(c => c.id === shot.id), shot)
   assert.deepEqual(saved.document.fixed_source, a.document.fixed_source)
 
+  await page.locator(`article[data-card-id="${shot.id}"]`).press('Enter')
+  await button('视频片段 8').click()
+  await button('上移制作位置').click()
+  await button('关闭详情').click()
+  await button('保存画布').click()
+  await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+  const moved = await read()
+  const reordered = moved.document.cards.find(c => c.id === shot.id).production_positions
+  assert.deepEqual(reordered, [...positions.slice(0, 6), positions[7], positions[6]])
   await button('返回章节画布').click()
   await button('新建画布').click()
   await page.getByRole('menuitem', { name: '新建独立画布（不关联章节）' }).click()
@@ -145,21 +180,21 @@ try {
   const summaryCard = reader.locator(`[data-card-id="${shot.id}"]`)
   await summaryCard.getByLabel('镜号：1', { exact: true }).waitFor()
   await summaryCard.getByLabel('声音：门轴吱响', { exact: true }).waitFor()
-  await summaryCard.getByLabel('镜头制作：未安排', { exact: true }).waitFor()
+  await summaryCard.getByLabel('镜头制作：已安排 8', { exact: true }).waitFor()
   await reader.getByText('项目只读，可复制自己的输入。').waitFor()
   assert.ok(await reader.getByRole('button', { name: '保存画布', exact: true }).isDisabled())
   const query = '?project_id=canvas-project'
   assert.equal((await reader.request.post(path + '/canvases' + query + '&request_id=' + crypto.randomUUID())).status(), 403)
   assert.equal((await reader.request.patch(path + '/canvases/' + id + '/name' + query, {
-    data: { name: '禁止改名', expected_revision: saved.revision },
+    data: { name: '禁止改名', expected_revision: moved.revision },
   })).status(), 403)
-  assert.deepEqual((await get(studio + '/generation-canvases/' + id + query)).document, saved.document)
+  assert.deepEqual((await get(studio + '/generation-canvases/' + id + query)).document, moved.document)
   assert.equal((await get(path)).canvas_count, 1)
   // 旧分镜仍保留交付索引，已解除的制作与参与关系不能回到卡片摘要。
   await subject('admin')
   await send(studio + '/generation-canvases/' + id + query, {
-    request_id: crypto.randomUUID(), expected_revision: saved.revision, document: {
-      ...saved.document, storyboard: {
+    request_id: crypto.randomUUID(), expected_revision: moved.revision, document: {
+      ...moved.document, storyboard: {
         task_id: null, mode: 'complete', source_version: 'legacy', origins: {},
         objects: [{ object_id: 'former', description_card_id: 'old', reference_card_id: 'old-ref', story_name: '原参与者' }],
         shots: [{ shot_id: shot.shot_id, card_id: shot.id, group_id: 'old-group', object_ids: ['former'], model_card_ids: ['old-model'] }],
@@ -169,25 +204,29 @@ try {
   await reader.reload()
   await summaryCard.getByLabel('镜号：1', { exact: true }).waitFor()
   assert.doesNotMatch(await summaryCard.innerText(), /原参与者/)
-  await summaryCard.getByLabel('镜头制作：未安排', { exact: true }).waitFor()
+  await summaryCard.getByLabel('镜头制作：已安排 8', { exact: true }).waitFor()
   assert.equal(await summaryCard.getByLabel(/^场次：/).count(), 0)
   // 只模拟旧交付文档的读回形态。当前关系来自画布绑定，历史索引中已删除的镜头不占镜号。
   const legacy = await read()
   const actors = ['actor', 'missing']
   const scene = { scene_id: 'hall', card_id: card.id, title: '门厅', start: 0, end: 4, task_id: null, shot_ids: [shot.shot_id] }
+  const corridor = { ...scene, scene_id: 'corridor', title: '走廊', card_id: 'corridor-text' }
   const attached = {
     ...legacy.document,
     cards: [...legacy.document.cards.map(item => item.id !== shot.id ? item : {
       ...item, input_bindings: actors.map(key => ({ id: key, input_port: 'participant',
         source: { canvas_id: id, card_id: key, object_id: key, port_id: 'object', position: 0 } })),
-    }), { id: 'actor', type: 'content.character', name: '守门人', text: '戴帽', object_id: 'actor' },
+    }), { id: 'corridor-text', type: 'content.text', text: '走廊抬手' },
+    { id: 'preceding', type: 'direction.shot', name: '空镜' },
+    { id: 'actor', type: 'content.character', name: '守门人', text: '戴帽', object_id: 'actor' },
     { id: 'missing', type: 'reference.character', name: '', object_id: 'missing' }],
     edges: actors.map(key => ({ id: key, source_card: key, source_port: 'object', target_card: shot.id, target_port: 'participant' })),
     input_order: { [shot.id]: { participant: actors } },
-    storyboard: { ...legacy.document.storyboard, scenes: [scene],
+    storyboard: { ...legacy.document.storyboard, scenes: [corridor, scene],
       origins: { [shot.id]: { semantic_key: 'door', sources: [{ card_id: card.id, excerpt: '第三声敲击后转身' }] } },
       shots: [
         { shot_id: 'former-shot', card_id: 'removed', group_id: 'former', object_ids: [], model_card_ids: [] },
+        { shot_id: 'preceding', card_id: 'preceding', group_id: 'before', object_ids: [], model_card_ids: [] },
         ...legacy.document.storyboard.shots,
       ],
     },
@@ -197,12 +236,16 @@ try {
   }, 'PUT')
   await subject('reader')
   await reader.reload()
-  await summaryCard.getByLabel('场次：门厅', { exact: true }).waitFor()
+  await summaryCard.getByLabel('场次：走廊、门厅', { exact: true }).waitFor()
   assert.match(await summaryCard.innerText(), /守门人.*失效来源/)
-  assert.equal(await summaryCard.getByLabel('镜号：1', { exact: true }).count(), 1)
+  assert.equal(await summaryCard.getByLabel('镜号：2', { exact: true }).count(), 1)
+  const crossScene = await get(studio + '/generation-canvases/' + id + query)
+  assert.deepEqual(crossScene.document.cards.find(c => c.id === shot.id).production_positions, reordered)
   await summaryCard.press('Enter')
   await reader.getByLabel('来源：第三声敲击后转身', { exact: true }).waitFor()
   await reader.getByRole('textbox', { name: '声音内容', exact: true }).filter({ hasText: '门轴吱响' }).waitFor()
+  await reader.getByRole('button', { name: '视频片段 7', exact: true }).click()
+  for (const [field, text] of Object.entries(action)) assert.equal(await reader.getByRole('textbox', { name: field, exact: true }).inputValue(), text)
   const receipts = await get(controls)
   assert.deepEqual(receipts.calls, [])
   assert.deepEqual(receipts.check_calls, [])
