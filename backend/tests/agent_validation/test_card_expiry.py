@@ -3,6 +3,7 @@ from contextlib import closing
 from functools import partial
 import json
 import sqlite3
+from pathlib import Path
 from time import sleep
 from uuid import uuid4
 
@@ -12,13 +13,40 @@ from .controlled import BACKEND, CHAPTER, wait_for, workload
 from .test_shooting_card_baseline import DIRECTING, SOURCE, card_provider, data
 
 
+def revocable_api():
+    """隔离服务只替换外部授权策略，保留真实任务和项目鉴权路径。"""
+    from app.api.permissions import get_permission_policy
+    from app.core.permissions import ProjectAccess, SingleUserPermissionPolicy
+    from app.main import app
+
+    class RevocablePolicy(SingleUserPermissionPolicy):
+        async def access_for(self, principal, project_id):
+            access = await super().access_for(principal, project_id)
+            if access == ProjectAccess.OPERATE and (Path.home() / 'read-only').exists():
+                return ProjectAccess.READ
+            return access
+
+    app.dependency_overrides[get_permission_policy] = RevocablePolicy
+    return app
+
+
 @pytest.mark.parametrize('failed', [False, True])
-@pytest.mark.parametrize('case', ['model', 'refusal', 'timeout', 'resolved'])
+@pytest.mark.parametrize('case', ['model', 'refusal', 'timeout', 'resolved', 'canvas', 'revoke'])
 def test_expired_feedback(failed, case):
     assert not (BACKEND / '.env').exists()
 
     def change_model(_request):
         client.patch('/api/v1/llm/models/model', json=dict(name='other')).raise_for_status()
+        return json.dumps(dict(intent='revise'))
+
+    def revoke(_request):
+        (database.parent / 'read-only').touch()
+        return json.dumps(dict(intent='revise'))
+
+    def edit(_request):
+        initial = get(canvas)
+        client.put(canvas, json=dict(request_id='rename', expected_revision=initial['revision'],
+            document=dict(initial['document'], name='人工更名'))).raise_for_status()
         return json.dumps(dict(intent='revise'))
 
     def resolve(_request):
@@ -34,13 +62,15 @@ def test_expired_feedback(failed, case):
         return json.dumps(dict(intent='revise'))
 
     continuation = {
+        'revoke': [(revoke, 'stop')],
+        'canvas': [(edit, 'stop')],
         'model': [(change_model, 'stop')],
         'refusal': [('{', 'stop'), (json.dumps(dict(intent='revise')), 'refusal')],
         'resolved': [(resolve, 'stop')],
         'timeout': [(late, 'stop')],
     }
     handler = partial(card_provider, gate=None, continuation=continuation[case])
-    with workload(failed, provider_handler=handler) as (client, database, receipts, launch):
+    with workload(failed, provider_handler=handler, revocable_access=case == 'revoke') as (client, database, receipts, launch):
         def get(path):
             return data(client.get(path))
 
@@ -48,8 +78,10 @@ def test_expired_feedback(failed, case):
         scene = data(client.post(DIRECTING + '/sequences', json=dict(
             title='店内', position=0, source_version=get(DIRECTING)['source_version'], span=dict(start=0, end=len(SOURCE)))))
         tasks = DIRECTING + '/sequences/' + scene['id'] + '/storyboards'
-        task = data(client.post(tasks, json=dict(request_id='question', name='店内分镜', text_model_id='model',
-            pending_modality='video', basis_token=get(tasks + '/basis')['token'], interactive=True)))['task_id']
+        accepted = data(client.post(tasks, json=dict(request_id='question', name='店内分镜', text_model_id='model',
+            pending_modality='video', basis_token=get(tasks + '/basis')['token'], interactive=True)))
+        task = accepted['task_id']
+        canvas = '/api/v1/studio/generation-canvases/' + accepted['canvas_id'] + '?project_id=project'
         detail = tasks + '/' + task
         chat = '/api/v1/studio/chat/sessions/storyboard/' + task
         worker = launch()
@@ -64,6 +96,7 @@ def test_expired_feedback(failed, case):
                       action='opinion', opinion='改为两人站立交谈。')
         path = chat + '/turns/' + task + '/answer'
         before = len(receipts)
+
         def meter():
             # 仅作补充计量，业务结果由原卡重读及实收验证。
             with closing(sqlite3.connect(database)) as db:
@@ -72,7 +105,7 @@ def test_expired_feedback(failed, case):
             print('feedback', task, case, failed, [(key, call['status'], call['settled'], call['reserved'])
                   for key, state in entries.items() for call in state['calls'].values()])
 
-        expected = {'refusal': ['解析', '拒绝'], 'timeout': ['超时'], 'model': [], 'resolved': []}
+        expected = {'refusal': ['解析', '拒绝'], 'timeout': ['超时'], 'model': [], 'resolved': [], 'canvas': [], 'revoke': []}
         for count, reason in enumerate(expected[case], 1):
             original = dict(answer, feedback_id=str(uuid4()))
             receipt = data(client.post(path, json=original, timeout=30))
@@ -84,12 +117,15 @@ def test_expired_feedback(failed, case):
         if expected[case]:
             meter()
             return
-        for _ in range(2):
-            response = client.post(path, json=answer)
-            assert response.status_code == 409, response.text
+        for command in (answer, answer, dict(answer, feedback_id=str(uuid4()))):
+            response = client.post(path, json=command)
+            assert response.status_code == (403 if case == 'revoke' else 409), response.text
             assert len(receipts) == before + 1
             current = get(chat + '/snapshot')['history']
-            if case == 'model':
+            if case == 'canvas':
+                assert get(canvas)['document']['name'] == '人工更名'
+                assert current['messages'] == history['messages']
+            elif case in ('model', 'revoke'):
                 assert current['messages'] == history['messages']
             elif failed:
                 assert current['failed_suggestion'] == 'closed'
