@@ -70,6 +70,7 @@ try {
   assert.equal(await appearance().inputValue(), '清瘦，短发')
   await suggestion.fill('眉尾有痣，利落短发')
   await button('使用建议').click()
+  await suggestion.waitFor({ state: 'hidden' })
   assert.equal(await appearance().inputValue(), '眉尾有痣，利落短发')
   const tasks = api + '/api/v1/film/tasks'
   const result = id => send(tasks + '/' + id + '/result')

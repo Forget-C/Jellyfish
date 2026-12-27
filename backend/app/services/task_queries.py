@@ -394,6 +394,7 @@ class TaskQueries:
             Task.error_code, Task.error_message, Task.public_text_field, Task.retry_of_task_id,
             Task.input_snapshot["agent_output_version"].as_integer().label("agent_output_version"),
             usage_projection().label("usage"),
+            Task.input_snapshot["analysis_basis"].as_string().label("analysis_basis"),
             Task.input_snapshot["task_public_metadata"].label("public_metadata"),
             Task.input_snapshot["task_result_presentation"].label("presentation"),
         ).where(Task.id.in_(task_ids)))).all()
@@ -428,6 +429,8 @@ class TaskQueries:
                        for task_id, text in pieces.items()}
         results = {task.id: _result_view(task, grouped.get(task.id, []), partial.get(task.id)) for task in tasks}
         # 只为获准查看原输入的发起人投影业务字段，不返回执行配置或凭据。
+        from app.services.studio.asset_task_access import mark_changed_analysis
+        await mark_changed_analysis(self.db, tasks, results)
         look_ids = [task.id for task in tasks if task.target_type == "character_look_image_slot"]
         if look_ids:
             from app.services.studio.look_generation import private_look_bases
