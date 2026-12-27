@@ -10,7 +10,20 @@ process.env.S05A_NO_GENERATION = '1'
 const url = process.env.CANVAS_BROWSER_DATABASE_URL
 assert.match(url ?? '', /^mysql\+aiomysql:\/\/[^/?#]+@127\.0\.0\.1:\d+\/jellyfish_check_s05a5_\w+$/)
 assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
-const audit = process.env.CHECK_SCOPE === '1'
+const upgrade = process.env.CHECK_UPGRADE === '1'
+const audit = upgrade || process.env.CHECK_SCOPE === '1'
+function migrate(directory, ...args) {
+  return execFileSync(process.env.CANVAS_TEST_PYTHON, ['-m', 'alembic', ...args], {
+    cwd: directory, env: { ...process.env, DATABASE_URL: url }, encoding: 'utf8',
+  }).trim()
+}
+const backend = new URL('../../backend/', import.meta.url)
+if (upgrade) {
+  const legacyBackend = process.env.PORTRAIT_OLD_TREE + '/backend'
+  assert.equal(migrate(legacyBackend, 'current'), '')
+  migrate(legacyBackend, 'upgrade', 'head')
+  assert.match(migrate(legacyBackend, 'current'), /^3ea8191c814b /)
+}
 const reuse = process.env.CHECK_REUSE === '1'
 const race = process.env.CHECK_RACE === '1'
 const lastUse = race || reuse || process.env.CHECK_LAST_USE === '1'
@@ -98,13 +111,17 @@ try {
   ] })
 } finally { await first.cleanup() }
 
-migratePortraitFixture()
+if (upgrade) {
+  assert.equal(migrate(backend, 'current'), '3ea8191c814b')
+  migrate(backend, 'upgrade', 'head')
+  assert.match(migrate(backend, 'current'), /^c08023000001 /)
+} else migratePortraitFixture()
 let release
 const next = await start('resume')
 try {
   const { page, send, api, origin } = next
   const file = files + side.file_id
-  const snapshot = async () => {
+  const snapshot = async ({ page, send } = next, count = 2) => {
     const download = await page.request.get(file + '/download')
     assert.equal(download.status(), 200)
     const bytes = await download.body()
@@ -113,7 +130,7 @@ try {
     const info = await send(file)
     assert.equal(info.size_bytes, bytes.length)
     assert.deepEqual(info.projects, ownership ? { [project_id]: '甲', [other]: '乙' } : { [project_id]: '甲' })
-    assert.equal(info.asset_locations.length, 2)
+    assert.equal(info.asset_locations.length, count)
     assert.ok(info.asset_locations.some(item => item.asset_id === id && item.image_id === side.id))
     assert.ok(info.asset_locations.some(item => item.look_id === look.id && item.reference_role === 'identity'
       && item.source_image_id === null))
@@ -241,8 +258,35 @@ try {
     const { checkPeople } = await import('./checkPeople.mjs')
     await checkPeople({ ...next, inventory, project_id, role, side, look })
   }
+  if (upgrade) {
+    const actors = next.studio + '/entities/actor'
+    const actor = await send(actors, { id: crypto.randomUUID(), name: '江涛', project_id })
+    const album = actors + '/' + actor.id + '/images'
+    const photo = { file_id: side.file_id, view_angle: 'RIGHT' }
+    await send(album, photo)
+    const expected = await snapshot(next, 3)
+    const afterAddition = inventory()
+    const images = await send(album)
+    assert.ok(images.items.some(item => item.file_id === side.file_id))
+    release = async runtime => {
+      const replay = await runtime.page.request.post(role + '/images', { data: photo })
+      assert.equal(replay.status(), 409)
+      assert.deepEqual(await runtime.send(album), images)
+      assert.deepEqual(await snapshot(runtime, 3), expected)
+      assert.equal(inventory(), afterAddition)
+      for (const [fileId, hash] of Object.entries(hashes)) {
+        const response = await runtime.page.request.get(files + fileId + '/download')
+        assert.equal(response.status(), 200)
+        assert.equal(digest(await response.body()), hash)
+      }
+    }
+  }
 } finally { await next.cleanup() }
 if (release) {
+  if (upgrade) {
+    migrate(backend, 'upgrade', 'head')
+    assert.match(migrate(backend, 'current'), /^c08023000001 /)
+  }
   if (process.env.CHECK_STALE) execFileSync(process.env.CANVAS_TEST_PYTHON, ['-m', 'alembic', 'upgrade', 'head'], {
     cwd: new URL('../../backend/', import.meta.url), env: { ...process.env, DATABASE_URL: url }, stdio: 'inherit',
   })
