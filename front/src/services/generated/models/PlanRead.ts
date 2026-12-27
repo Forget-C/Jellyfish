@@ -7,6 +7,7 @@ import type { ObjectDesignRead } from './ObjectDesignRead';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
+import type { PositionPromptRead } from './PositionPromptRead';
 import type { ProductionObject } from './ProductionObject';
 import type { ReviewedProposal } from './ReviewedProposal';
 import type { SharedLook } from './SharedLook';
@@ -22,6 +23,7 @@ export type PlanRead = {
     id: string;
     name: string;
     revision: number;
+    position_prompts?: Array<PositionPromptRead>;
     shot_issues?: Array<ShotIssue>;
     shot_timing?: Record<string, ShotTiming>;
     shot_designs?: Record<string, Array<ShotDesign>>;

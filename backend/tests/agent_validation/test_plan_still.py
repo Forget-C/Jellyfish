@@ -39,3 +39,15 @@ async def test_manual_positions_without_video(tmp_path):
         unavailable = dict(base, revision=7, plan_still=dict(image, file_id='image1'))
         assert (await client.put(path, json=unavailable)).status_code == 409
         assert saved == data(await client.get(path))
+
+        prompt = dict(shot_id=key, approach_id=key, position_id='p-image', purpose='image', text='雨中厂门，冷光')
+        write = dict(base, revision=7, write_prompt=prompt)
+        result = data(await client.put(path, json=write))
+        assert result == data(await client.put(path, json=write)) == data(await client.get(path))
+        actual, = result['position_prompts']
+        assert actual['text'] == prompt['text'] and actual['basis']['position'] == image
+        for invalid in [dict(shot_id=str(uuid4())), dict(approach_id=str(uuid4())), dict(position_id='other'),
+                        dict(purpose='key_frame'), dict(text='  '), dict(purpose='external')]:
+            request = dict(base, revision=8, write_prompt=dict(prompt, **invalid))
+            assert (await client.put(path, json=request)).status_code == 422
+        assert result == data(await client.get(path))

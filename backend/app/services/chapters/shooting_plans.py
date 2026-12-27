@@ -10,7 +10,7 @@ from app.models.directing import StoryboardDraft
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
-from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
+from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, PositionPromptRead, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.plan_references import player_images, require_plan_image
 from app.services.studio.project_access import require_project
@@ -533,7 +533,7 @@ async def _select_video(db, plan, choice):
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    shot_actions = (body.plan_alternative, body.choose_alternative, body.corrections, body.plan_still, body.plan_video, body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
+    shot_actions = (body.write_prompt, body.plan_alternative, body.choose_alternative, body.corrections, body.plan_still, body.plan_video, body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
     actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
@@ -599,6 +599,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                 return plan
             raise HTTPException(409, "这份草案已采用，请核对正式镜头")
         replay = False
+        if body.write_prompt and body.revision + 1 == plan.revision:
+            replay = (plan.design_data or {}).get("_last_prompt") == dict(
+                revision=body.revision, prompt=body.write_prompt.model_dump(mode="json"))
         if body.plan_still and body.revision + 1 == plan.revision:
             replay = body.plan_still.model_dump(mode="json") in (plan.design_data or {}).get("_still_positions", [])
         if body.corrections and body.revision + 1 == plan.revision:
@@ -630,6 +633,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                         and body.apply_design.technique != row["technique"]):
                     _protect_original(plan, body, plan.shots, row, index)
             apply_design(plan, detail(plan), body.apply_design)
+        elif body.write_prompt:
+            _write_prompt(plan, body.write_prompt)
         elif body.plan_still:
             from app.services.chapters.plan_still import save_still
             await save_still(db, chapter, plan, body.plan_still)
@@ -774,6 +779,8 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result = PlanRead.model_validate(plan)
     result.adopted_drafts = {key: row["ids"] for key, row in (plan.design_data or {}).get("_adopted_drafts", {}).items()}
     current = {shot["id"] for shot in plan.shots}
+    result.position_prompts = [PositionPromptRead.model_validate(row) for row in
+                               (plan.design_data or {}).get("_position_prompts", []) if row["shot_id"] in current]
     result.still_positions = [StillPosition.model_validate(row) for row in
                               (plan.design_data or {}).get("_still_positions", []) if row["shot_id"] in current]
     result.alternatives = [VideoAlternativeRead.model_validate(row) for row in
@@ -790,3 +797,23 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
     result.shot_issues = shot_issues(result)
     return result
+
+
+def _write_prompt(plan, prompt):
+    """保存正文与服务端依据，使用方案修订控制重放。"""
+    view = detail(plan)
+    positions = [*view.still_positions, *view.video_positions,
+                 *(row for alt in view.alternatives for row in alt.positions)]
+    matches = [row for row in positions if row.shot_id == prompt.shot_id and row.approach_id == prompt.approach_id
+               and row.position.position_id == prompt.position_id and row.position.purpose == prompt.purpose]
+    if len(matches) != 1:
+        raise HTTPException(422, "请核对本镜拍法、位置和制作用途")
+    value = prompt.model_dump(mode="json")
+    key = ("shot_id", "approach_id", "position_id", "purpose")
+    saved = plan.design_data or {}
+    rows = [row for row in saved.get("_position_prompts", []) if any(row[k] != value[k] for k in key)]
+    shot = next(row for row in plan.shots if row["id"] == value["shot_id"])
+    basis = dict(position=matches[0].model_dump(mode="json"), shot=shot,
+                 designs=[item.model_dump(mode="json") for item in view.shot_designs.get(shot["id"], [])])
+    rows.append(dict(value, basis=basis))
+    plan.design_data = dict(saved, _position_prompts=rows, _last_prompt=dict(revision=plan.revision, prompt=value))
