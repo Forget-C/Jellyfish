@@ -52,6 +52,12 @@ class ExistingCardChoice(ToolException):
         super().__init__('请选择沿用的卡片，或明确要求另建副本：' + '、'.join(card_ids))
 
 
+def _missing_detail(missing: set[str]) -> str:
+    ids = json.dumps(sorted(missing), ensure_ascii=False)
+    return (f'本轮尚未核对卡片正文，缺少的 card_ids 为 {ids}。请用 read_canvas 的 detail 视图分批补读，'
+            '保留用户已定选择，取得正文后再预演本组。无读取权限、无正文或仅剩必要复核额度时停止本组并说明缺口。')
+
+
 class _PreviewFieldIssue(ToolException):
     """Locate a field validation result in its original model operation."""
 
@@ -176,9 +182,16 @@ class CanvasAssistantEditDraft:
         if saved is None or self.cards[card_id]['type'] != saved.type:
             raise ToolException('Choose an existing card in the locked scope')
         card = type(saved).model_validate(self.cards[card_id])
-        if isinstance(target, ModelPromptSegmentEdit) and target.basis_ids:
-            if card_id in target.basis_ids or not set(target.basis_ids).issubset(self.observed_basis_ids & self.readable_card_ids):
-                raise _PreviewFieldIssue('change.target', '请先读取本轮实际使用的创作依据正文。')
+        if isinstance(target, ModelPromptSegmentEdit):
+            sources = set(target.basis_ids or ())
+            if target.text_source_id:
+                sources.add(target.text_source_id)
+            if card_id in sources:
+                raise _PreviewFieldIssue('change.target', '目标卡不能作为自身的创作依据，请用户确认其他来源。')
+            if not sources.issubset(self.readable_card_ids):
+                raise _PreviewFieldIssue('change.target', '创作依据不存在或超出本轮可读范围，停止本组，请用户确认可用来源。')
+            if missing := sources - self.observed_basis_ids:
+                raise _PreviewFieldIssue('change.target', _missing_detail(missing))
         if isinstance(target, AcceptanceRequirementEdit) and any(
                 source.card_id not in self.readable_card_ids for source in target.sources):
             raise _PreviewFieldIssue('change.target', '请选择当前范围内的验收候选。')
@@ -201,8 +214,6 @@ class CanvasAssistantEditDraft:
                 normalized = ''
             if target.text_source_id:
                 from app.services.generation_canvas.prompt_revision import source_text
-                if target.text_source_id not in self.observed_basis_ids & self.readable_card_ids:
-                    raise _PreviewFieldIssue('change.target', '请先读取动态引用的来源。')
                 normalized = source_text(self.visible_document, target.text_source_id)
                 if not normalized:
                     raise _PreviewFieldIssue('change.target', '请选择有内容的文本卡。')
@@ -440,8 +451,8 @@ class CanvasAssistantEditDraft:
             required = (operation.card_id,)
         else:
             required = ()
-        if self.unread_card_ids.intersection(required):
-            raise ToolException('请先用 read_canvas 的 detail 视图读取涉及的卡片正文。')
+        if missing := self.unread_card_ids.intersection(required):
+            raise ToolException(_missing_detail(missing))
         if isinstance(operation, (VideoTextUse, VideoCharacterUse)):
             use = operation.model_copy(update={k: references.get(v, v) for k, v in (
                 ('source_card', operation.source_card), ('target_card', operation.target_card))})
