@@ -1,4 +1,4 @@
-"""盘点合成项目旧图、核实原件或演练事务内恢复。候选项不代表获准执行。"""
+"""盘点合成项目旧图、核实原件、演练恢复或单独批准解除。候选项不代表获准执行。"""
 import argparse
 import asyncio
 import json
@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.scripts.character_originals import original_records, verify
 from app.scripts.character_recovery import recovery_plan, rehearse
+from app.scripts.character_release import release
 from app.scripts.character_people import people_inventory
 from app.config import settings
 from app.models.directing import Sequence, StoryboardDraft
@@ -119,34 +120,41 @@ async def inventory(connection, tenant_id, project_id):
 
 
 async def run(connection, args):
-    """除显式演练外一律只读。未确认计划时拒绝演练。"""
-    if args.action == "rehearse":
+    """提交解除使用串行化事务，读锁保持到提交。未确认计划时拒绝执行。"""
+    if args.action == "release":
+        if not os.environ.get("JELLYFISH_RELEASE_APPROVAL") or not os.environ.get("JELLYFISH_RELEASE_BACKUP"):
+            raise ValueError
+        await connection.execute(text("START TRANSACTION"))
+    elif args.action == "rehearse":
         if not os.environ.get("JELLYFISH_REHEARSAL_APPROVAL"):
             raise ValueError
         await connection.execute(text("START TRANSACTION WITH CONSISTENT SNAPSHOT"))
     else:
         await connection.execute(text("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"))
     result = await inventory(connection, args.tenant_id, args.project_id)
-    if args.action in ("plan", "rehearse"):
+    if args.action in ("plan", "rehearse", "release"):
         request = json.load(sys.stdin)
         plan, row = await recovery_plan(connection, args, result, request)
         if args.action == "plan":
             return plan
+        if args.action == "release":
+            return await release(connection, plan, row, request)
         return await rehearse(connection, plan, row, request)
     return result
 
 
 async def main():
-    """仅演练可在回滚事务内写入，错误不回显连接或业务载荷。"""
+    """仅独立批准的解除可以提交，错误不回显连接或业务载荷。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["inventory", "verify", "plan", "rehearse"])
+    parser.add_argument("action", choices=["inventory", "verify", "plan", "rehearse", "release"])
     parser.add_argument("--tenant-id", required=True)
     parser.add_argument("--project-id", required=True)
     parser.add_argument("--api-port", type=int)
     parser.add_argument("--member-id", type=int)
     args = parser.parse_args()
     try:
-        engine = create_async_engine(inventory_url(), isolation_level="REPEATABLE READ")
+        level = "SERIALIZABLE" if args.action == "release" else "REPEATABLE READ"
+        engine = create_async_engine(inventory_url(), isolation_level=level)
         try:
             async with engine.connect() as connection:
                 result = await run(connection, args)
@@ -154,7 +162,7 @@ async def main():
             await engine.dispose()
         if args.action == "verify":
             verify(result, json.load(sys.stdin), args.api_port)
-    except (ValueError, SQLAlchemyError, TypeError, AttributeError, KeyError):
+    except (OSError, ValueError, SQLAlchemyError, TypeError, AttributeError, KeyError):
         parser.error("请核实专用合成库、租户、项目及参考数据")
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
 

@@ -42,7 +42,7 @@ async def recovery_plan(connection, args, report, request):
     if report != request["inventory"]:
         raise ValueError
     target = await scope(connection, args)
-    if args.action == "rehearse" and request["plan"]["scope"] != target:
+    if args.action in ("rehearse", "release") and request["plan"]["scope"] != target:
         raise ValueError
     verify(report, request, args.api_port)
     member = next((row for row in report["members"] if row["member_id"] == args.member_id), None)
@@ -52,7 +52,7 @@ async def recovery_plan(connection, args, report, request):
     table = CharacterImage.__table__
     statement = select(table).where(table.c.id == args.member_id, table.c.character_id == member["character_id"],
                                     table.c.file_id == member["file_id"])
-    if args.action == "rehearse":
+    if args.action in ("rehearse", "release"):
         statement = statement.with_for_update()
     row = dict((await connection.execute(statement)).mappings().one())
     plan = {
