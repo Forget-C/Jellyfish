@@ -303,6 +303,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
         <Button type="primary" disabled={!name.trim() || (!!plan && !changed)} loading={busy}
           onClick={() => void save()}>{t('保存方案')}</Button>
         <span role="status">{busy ? t('保存中…') : !name.trim() ? t('请输入方案名称')
+          : error ? t('保存未确认，请核对正式稿')
           : changed && (failed || outdated) ? t('名称、要求或顺序无法暂存，请立即保存')
           : changed && reviewing ? t('本机暂存，核对后保存')
           : changed && plan ? t('已暂存到本机，尚未保存') : changed ? t('未保存') : plan ? t('方案已保存') : t('尚未创建拍摄方案。')}</span>
