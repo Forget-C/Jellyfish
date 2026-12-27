@@ -541,6 +541,8 @@ class ShotProduction(BaseModel):
     """制作归属不构成素材输入，只有 segment 的相对顺序表示连续制作。"""
     model_config = ConfigDict(extra='forbid')
     model_card_id: str = Field(min_length=1, max_length=64)
+    kept_video: str | None = Field(default=None, min_length=1, max_length=8192,
+                                   exclude_if=lambda value: value is None)
     applied_video: AppliedVideoConfig | None = Field(default=None, exclude_if=lambda value: value is None)
     role: Literal['image', 'start_frame', 'end_frame', 'segment', 'alternative', 'text']
     position_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
