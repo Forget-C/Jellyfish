@@ -565,7 +565,7 @@ async def submit_direction(db, chapter, plan_id, body):
             metadata['review_scenes'] = [body.target, *body.shot_review.scenes]
         if body.wait_for_scene:
             from app.services.chapters.plan_wait import authorize_wait
-            await authorize_wait(db, chapter.project_id, plan, body.wait_for_scene, body.target)
+            await authorize_wait(db, chapter.project_id, plan, body.wait_for_scene, scope)
             metadata['wait_for_scene'] = body.wait_for_scene
         if scope.storyboard['design']['space']:
             metadata.update(uses_space=True, space_scene=body.target)
@@ -585,15 +585,24 @@ async def submit_direction(db, chapter, plan_id, body):
         title='分镜结构建议' if body.structure else '审查已保存分镜' if body.shot_review else '生成分镜草案' if scope.storyboard else '制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
 
 
-async def verify_direction(db, project_id, plan_id, metadata, *, recording_result=False):
+async def verify_direction(db, project_id, plan_id, metadata, *, task_id, recording_result=False):
     """领取和外发前核对修订。回执只供比较，保留归属与权限检查，采用时复核实际依据。"""
     from app.services.studio.project_access import require_chapter
     chapter = await require_chapter(db, metadata['chapter_id'], 'read')
     await require_chapter(db, chapter.id, 'execute')
     plan = await read(db, chapter.id, plan_id)
-    if (chapter.project_id != project_id or plan.id != metadata['plan_id']
-            or (not recording_result and plan.revision != metadata['revision'])):
+    if chapter.project_id != project_id or plan.id != metadata['plan_id']:
         raise HTTPException(409, '方案依据已变化，请重新核对')
+    if not recording_result and plan.revision != metadata['revision']:
+        # 仅带直接前场的分镜授权允许跨修订复核，不改变其他任务的修订保护。
+        if not metadata.get('storyboard_model') or plan.basis_version != metadata['basis_version']:
+            raise HTTPException(409, '方案依据已变化，请重新核对')
+        original = await db.scalar(select(Task.input_snapshot['agent_input']).where(Task.id == task_id))
+        scope = DirectionScope.model_validate(original)
+        board = scope.storyboard or {}
+        if not ((board.get('predecessor') or board.get('predecessors'))
+                and await matching_inputs(db, project_id, plan, scope, {})):
+            raise HTTPException(409, '方案依据已变化，请重新核对')
     if not recording_result and metadata.get('storyboard_model'):
         from app.services.llm.model_capabilities import require_storyboard_tools
         await require_storyboard_tools(db, metadata['storyboard_model'])
@@ -625,10 +634,10 @@ async def _current_scope(db, project_id, plan, scope):
         actual.storyboard['inspection']['attempts'] = inspection['attempts']
     if scope.storyboard and (previous := scope.storyboard.get('predecessor')):
         from app.services.chapters.plan_wait import predecessor
-        actual.storyboard['predecessor'] = predecessor(plan, previous['scene'], target)
+        actual.storyboard['predecessor'] = predecessor(plan, previous['scene'], target, actual.storyboard, recheck=True)
     if scope.storyboard and scope.storyboard.get('predecessors'):
         from app.services.chapters.plan_wait import require_boards
-        require_boards(plan, actual)
+        require_boards(plan, actual, recheck=True)
     actual.problem = scope.problem
     actual.problem_excerpt = scope.problem_excerpt
     actual.excluded = scope.excluded
