@@ -1,3 +1,4 @@
+import { replay, verifyReplay } from './planReplay.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
@@ -9,9 +10,9 @@ const takeover = editFirst || process.argv.includes('--takeover')
 const choices = process.argv.includes('--choices')
 const retry = process.argv.includes('--retry')
 const correct = process.argv.includes('--correct')
-const inspect = takeover || process.argv.includes('--inspect')
+const inspect = replay || takeover || process.argv.includes('--inspect')
 const wait = process.argv.includes('--wait')
-const adopt = takeover || process.argv.includes('--adopt')
+const adopt = replay || takeover || process.argv.includes('--adopt')
 const multi = process.argv.includes('--multi')
 const carry = multi || process.argv.includes('--carry')
 const review = process.argv.includes('--review')
@@ -21,6 +22,7 @@ const space = process.argv.includes('--space')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-draft-', port: takeover ? 37170 : choices ? 37128 : retry ? 37127 : correct ? 37126 : inspect ? 37121 : multi ? 37119 : wait ? 37118 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: takeover ? 38170 : choices ? 38128 : retry ? 38127 : correct ? 38126 : inspect ? 38121 : multi ? 38119 : wait ? 38118 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
+  ...(replay ? { port: 37272, apiPort: 38272 } : {}),
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -170,6 +172,9 @@ journey: try {
     assert.equal(initial.direction.camera.mill.text, '固定全景')
     assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   }
+  await verifyReplay(page, '**/direction-tasks', 'POST', body => ({ ...body, target: 'later' }))
+  await verifyReplay(page, '**/' + plan.id, 'PUT', body =>
+    body.adopt_draft && { ...body, adopt_draft: crypto.randomUUID() })
   if (mixed) await send(controls, { report_mode: 'hold-draft' })
   const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'), { timeout: 6000 })
   const [response] = await Promise.all([receipt, approve.click({ timeout: 4000 })])

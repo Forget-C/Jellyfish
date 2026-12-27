@@ -39,3 +39,8 @@ async def test_split(tmp_path, kind):
         assert saved["shots"] == [left, right, other]
         assert saved["shot_splits"] == [dict(original=shot, kind=kind, note="门关上",
                                              children=[left["id"], right["id"]])]
+        assert data(await client.put(path, json=payload)) == saved
+        removed = data(await client.put(path, json=dict(base, revision=4, delete_shot=right["id"])))
+        assert removed["shots"] == [left, other]
+        assert (await client.put(path, json=payload)).status_code == 409
+        assert data(await client.get(path)) == removed
