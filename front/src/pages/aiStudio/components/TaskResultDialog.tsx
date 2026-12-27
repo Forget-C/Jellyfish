@@ -2,7 +2,7 @@ import { LookRegeneration } from '../assets/components/LookRegeneration'
 import { LookTaskDetails } from '../assets/components/LookTaskDetails'
 import { PortraitDelivery } from '../assets/components/PortraitDelivery'
 import { CandidateRegeneration } from '../assets/components/CandidateRegeneration'
-import { CandidateProgress, ImageCancellation } from './CandidateProgress'
+import { CandidateProgress, ImageCancellation, RetryPhoto } from './CandidateProgress'
 import { PortraitChanges } from '../assets/components/PortraitChanges'
 import { portraitViewNames } from '../assets/components/CandidateViews'
 import { CandidateReferences } from '../assets/components/CandidateReferences'
@@ -182,6 +182,9 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification 
             {ref.file_id || uiText('不可用')}
           </Descriptions.Item>)}
       </Descriptions>}
+      {portrait?.archive_task_id ? <p>{uiText('归档任务')} · {portrait.archive_task_id}</p>
+        : portrait?.can_retrieve !== undefined && <RetryPhoto key={result.task_id} taskId={result.task_id} recover
+            label={portrait.can_retrieve ? uiText('取回原图并重新归档') : uiText('检查留存并重新归档')} />}
       {result.look_basis && <ImageCancellation result={result} />}
       {result.look_basis && <LookTaskDetails basis={result.look_basis} />}
       {result.look_basis && result.status === 'succeeded' && <LookRegeneration key={result.task_id} taskId={result.task_id} basis={result.look_basis} />}
