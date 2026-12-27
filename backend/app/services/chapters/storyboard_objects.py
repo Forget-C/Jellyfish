@@ -267,6 +267,12 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
         organization = await queue_organization(db, project_id, draft, uuid5(request_id, key), [scene_id], None, clues)
         await bind_operation(db, draft, [scene_id], clues, organization)
         organization_task = organization.task_id if organization else None
+    if clues.get('await_clues'):
+        # 局部补查不影响范围外已保留的证据。仍引用同一线索任务和操作累计。
+        source = await db.get(Task, clues['clue_task'])
+        scope = source.input_snapshot['agent_input'].get('chapter_scenes')
+        if scope and not any(item['scene_id'] == scene_id for item in scope):
+            clues = {**clues, 'await_clues': False}
     return await create_one_shot_task(
         db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
         target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
@@ -380,6 +386,14 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
     await load_object_statuses(db, project_id, draft)
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
     payload = body.model_dump(mode='json', exclude_defaults=True)
+    # 每场使用派生标识。先按原提交核对整批，避免改选完全不相交的场次绕过逐场防重。
+    prior = await db.execute(select(
+        Task.input_snapshot['agent_request'], Task.input_snapshot['task_public_metadata']['draft_id'].as_string()
+    ).where(Task.project_id == project_id, Task.kind == SCENE_OBJECT_EXTRACTION.key,
+            Task.target_type == 'storyboard_objects',
+            Task.input_snapshot['agent_request']['request_id'].as_string() == str(body.request_id)))
+    if any(request != payload or owner != draft.id for request, owner in prior):
+        raise HTTPException(409, 'task_request_conflict')
     organization = None
     clues = None
     if body.suggestion_ids and body.suggestion_ids.keys() != body.targets.keys():
