@@ -179,8 +179,12 @@ try {
   assert.equal((await selected()).file_id, third.file_id)
   await send(controls, { unavailable_media_key: null, subject: artist })
   assert.equal((await other.request.get(originalUrl)).status(), 200)
-  await send(controls, { subject: artist, denied_projects: [project] })
-  const denied = other.waitForResponse(response => new URL(response.url()).pathname.endsWith('/files/' + third.file_id + '/download'))
+  const originalPath = '/files/' + third.file_id + '/download'
+  await other.route(url => url.pathname.endsWith(originalPath) && url.searchParams.has('preview'), async route => {
+    await send(controls, { subject: artist, denied_projects: [project] })
+    await route.continue()
+  }, { times: 1 })
+  const denied = other.waitForResponse(response => new URL(response.url()).pathname.endsWith(originalPath))
   await panel.getByRole('button', { name: '重试原件' }).click()
   assert.equal((await denied).status(), 404)
   await panel.getByText('选片原件读取失败').waitFor()

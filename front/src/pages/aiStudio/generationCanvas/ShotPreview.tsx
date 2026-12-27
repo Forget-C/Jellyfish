@@ -102,12 +102,20 @@ function ShotPlayback({ thumbnails, playlist, canvas, runs }: Pick<ProductionCon
   }, [])
   const [active, setActive] = useState(false)
   const [order, setOrder] = useState(() => [...new Set(playlist.map(entry => entry.shot.id))])
-  const [cursor, setCursor] = useState(0)
+  // 只记住单镜头的正式位置。队列内的临时调序、试看素材和播放状态不进入缓存。
+  const [segment, setSegment] = useCanvasPreference<string | undefined>(canvas, 'segment:' + playlist[0].shot.id,
+    undefined, value => typeof value === 'string')
+  const [cursor, setCursor] = useState(() => order.length === 1
+    ? Math.max(0, playlist.findIndex(row => row.item?.position_id === segment)) : 0)
   const [trial, setTrial] = useState<{ pick: ShotSelection; item: NonNullable<PlaybackEntry['item']> }>()
   const [playing, setPlaying] = useState(true)
   const [failed, setFailed] = useState(false)
   const entries = order.flatMap(id => playlist.filter(entry => entry.shot.id === id))
   const entry = entries[cursor]
+  const position = entry?.item?.position_id
+  useEffect(() => {
+    if (active && order.length === 1 && position) setSegment(position)
+  }, [active, order.length, position, setSegment])
   const shotIndex = entry ? order.indexOf(entry.shot.id) : -1
   const first = (index: number) => entries.findIndex(row => row.shot.id === order[index])
   const pick = trial?.pick ?? entry?.item?.selection
