@@ -67,16 +67,21 @@ async def test_sound_lead_and_overlap(tmp_path):
         path, base = await prepare(sessions, client)
         data(await client.put(path, json=base))
         beats = [dict(kind=k, start=s, seconds=d) for k, s, d in [
-            ('voiceover', 0, 4), ('offscreen', 0, 1), ('picture', 1, 2), ('pause', 2, 3)]]
+            ('black', 0, 1), ('voiceover', 0, 4), ('offscreen', 0, 1), ('picture', 1, 2), ('pause', 2, 3)]]
         shot = dict(id=str(uuid4()), item_ids=['gate-item'], intent='留白', picture='黑场', sound='雨声中传来旁白',
-                    technique='渐入', duration=4, limit_seconds=4.5, beats=beats)
+                    technique='渐入', duration=4, limit_seconds=4.5, beats=beats,
+                    staging=dict(phase='听雨', continuity='窗边'))
         data(await client.put(path, json=dict(base, revision=1, add_shot=shot)))
         saved = data(await client.get(path))
         timing = saved['shot_timing'][shot['id']]
         assert timing['estimated'] == 5 and '无法满足时限' in timing['issues']
         only = dict(shot, picture='', duration=5, limit_seconds=6)
-        del only['beats']
+        del only['beats'], only['staging']
         data(await client.put(path, json=dict(base, revision=2, edit_shot=only)))
         after = data(await client.get(path))
         assert after['shots'][0]['beats'] == beats
+        assert after['shots'][0]['staging'] == shot['staging']
         assert not after['shot_timing'][shot['id']]['issues']
+        sound = dict(only, id=str(uuid4()), beats=[dict(kind='sound', start=0, seconds=5)])
+        data(await client.put(path, json=dict(base, revision=3, add_shot=sound)))
+        assert data(await client.get(path))['shots'][1]['beats'] == sound['beats']

@@ -24,6 +24,8 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
   const [deleting, setDeleting] = useState<string>()
   const [filter, setFilter] = useState('')
   const shots = plan.shots ?? []
+  const total = Number(shots.reduce((sum, shot) => sum + shot.duration, 0).toFixed(9))
+  const exact = plan.requirements?.timings?.['']?.exact
   const editing = draft && shots.some(row => row.id === draft.id)
   const start = (at?: number) => {
     setFilter('')
@@ -80,6 +82,11 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
   }
   return <section aria-label={t('文字分镜')}>
     <h4>{t('文字分镜')} · {plan.shots?.length ?? 0}</h4>
+    {!!shots.length && <p>
+      {t('分镜预计合计')} · {total} {t('秒')}
+      {exact != null && <> · {t('明确总时长')} · {exact} {t('秒')}
+        {total !== exact && <strong role="alert">{t('待核对')}</strong>}</>}
+    </p>}
     {!!shots.length && <label>{t('按剧本位置查镜头')}
       <select disabled={!!draft || !!deleting || !!applying || busy} style={{ width: '100%', minHeight: 36 }} value={filter}
         onChange={e => setFilter(e.target.value)}>
