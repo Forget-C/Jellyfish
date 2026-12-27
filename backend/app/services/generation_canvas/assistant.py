@@ -2109,7 +2109,8 @@ class CanvasAssistant:
                         await model_adapter.planning.project_trusted_proposal(db, edit_draft.proposal)
                 if name in (PREVIEW_TOOL, 'preview_canvas_structure') and model_adapter:
                     _use_validated_preview(edit_draft, model_adapter.latest_preview)
-                if checkpoint and model_adapter and (auxiliary or (name == PREVIEW_TOOL and request.tool_call['id'] not in tool_results)):
+                missing_receipt = name == PREVIEW_TOOL and request.tool_call['id'] not in tool_results
+                if checkpoint and model_adapter and (auxiliary or missing_receipt):
                     await checkpoint.save_canvas_preview(model_adapter.latest_preview)
                 return response
 

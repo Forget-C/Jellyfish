@@ -30,7 +30,7 @@ def test_graph_restart():
 
     def held_read(_):
         assert release.wait(10)
-        sleep(1.2)
+        sleep(2.1)
         return _tool('read_canvas')[0]
 
     cases = iter([(held_read, 'tool_calls'), _tool('delegate_canvas_tasks', tasks=[task]), ('由远及近', 'stop'),
@@ -50,6 +50,7 @@ def test_graph_restart():
                 'native_streaming': {'declaration': 'unsupported'},
                 'tool_calling': {'declaration': 'supported'},
             }),))
+            used = 1
             for name, count in [('read_canvas', 1), ('delegate_canvas_tasks', 3), ('preview_canvas_changes', 4)]:
                 with restart() as client:
                     if count == 1:
@@ -86,7 +87,9 @@ def test_graph_restart():
                     progress = _history(client, url)['pending_progress']
                     budget = progress['execution_budget']
                     print(name, len(receipts), budget, flush=True)
-                    assert budget['limit_seconds'] == 300
+                    assert budget['limit_seconds'] == 300 and used <= budget['used_seconds'] < 300
+                    used = budget['used_seconds']
+                    assert budget['remaining_seconds'] == 300 - used
                     assert progress['revision'] == revision and progress['target_card_ids'] == ['target']
                     assert progress['request_id'] == 'graph' and not progress['streaming']
                     assert [r['card_id'] for r in progress['read_cards']] == ['target']
@@ -98,20 +101,36 @@ def test_graph_restart():
             assert client.post(url + '/turns', json=body).json() == receipt
             _wait(lambda: _history(client, url)['pending_question'])
             question = _history(client, url)['pending_question']
+            paused = _history(client, url)['pending_progress']['execution_budget']
+            assert not paused['running'] and used <= paused['used_seconds']
             assert len(receipts) == 5
         with restart() as client:
-            assert _history(client, url)['pending_question'] == question
+            assert client.post(url + '/turns', json=body).json() == receipt
+            state = _history(client, url)
+            assert state['pending_question'] == question and not state['turns']
+            assert state['pending_progress']['execution_budget'] == paused
+            assert len(receipts) == 5
             answer = dict(question_id=question['id'], answer='保持疏离')
             endpoint = url + '/turns/graph/answer'
             accepted = client.post(endpoint, json=answer).raise_for_status().json()
             _wait(lambda: _history(client, url)['turns'])
             turn, = _history(client, url)['turns']
             assert turn['question_answers'] == [answer]
-            print(turn['proposal'], turn['reply'])
-            print([event['type'] for event in _events(client, url)])
-            print([str(r['request']['messages'][-1])[:350] for r in receipts])
             assert len(receipts) == 6
-            assert turn['proposal']['state'] == 'pending'
+            assert turn['request_id'] == 'graph' and turn['proposal']['state'] == 'pending'
+            suggestion, = turn['proposal']['groups']
+            assert suggestion['id'] == '1' and suggestion['review_cards'] == ['target']
+            assert turn['proposal']['before'] == '快速推近' and turn['proposal']['after'] == '缓慢推近'
+            events = _events(client, url)
+            completed = [e['payload']['tool_call_id'] for e in events if e['type'] == 'tool.completed']
+            assert completed == ['read_canvas', 'delegate_canvas_tasks', 'preview_canvas_changes', 'ask_canvas_question']
+            for kind in ('question.asked', 'turn.completed', 'proposal.created', 'canvas.cards_read'):
+                assert sum(e['type'] == kind for e in events) == 1
+            for index, name, content in zip((1, 3, 4, 5), completed, ('快速推近', '由远及近', '缓慢推近', '保持疏离')):
+                feedback = receipts[index]['request']['messages'][-1]
+                assert feedback['tool_call_id'] == name and content in feedback['content']
+            assert json.loads(receipts[2]['request']['messages'][-1]['content'])['任务'] == '安排镜头'
+            print(completed, paused, len(receipts))
         with restart() as client:
             assert client.post(endpoint, json=answer).json() == accepted
             history = _history(client, url)
