@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 // 只核对送审前的事实。保留默认旅程中历史入口的原始断言。
 export async function verifyPendingProposal({
-  page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, requests, decision, entry, namedEdit, singleCard,
+  page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, requests, decision, entry, namedEdit, singleCard, durationRequest,
 }) {
   const accepted = await admission
   assert.equal(accepted.status(), 202)
@@ -18,7 +18,8 @@ export async function verifyPendingProposal({
   await checkDecision()
   const readTurn = async () => (await readCanvasChat(canvas.id)).turns.find(turn => turn.request_id === id)
   const turn = await readTurn()
-  assert.equal(turn.text, namedEdit || '把这张卡的推近放慢')
+  const duration = singleCard === 'duration'
+  assert.equal(turn.text, duration ? durationRequest : namedEdit || '把这张卡的推近放慢')
   const text = singleCard === 'text'
   const original = singleCard ? '快速推近' : '已保存正文'
   assert.equal(requests.length, text ? 1 : 3)
@@ -40,10 +41,19 @@ export async function verifyPendingProposal({
   assert.equal(read.cards.find(card => card.id === 'target').prompt.segments[0].text, original)
   if (!text) {
     const preview = JSON.parse(tools(requests[2])[1].content)
-    assert.deepEqual(preview.issues, [])
+    if (duration) {
+      assert.deepEqual(preview.issues, turn.proposal_issues)
+      assert.deepEqual(preview.preview_attempts.map(item => [item.group, item.remaining]), [[1, 2], [3, 2]])
+      assert.deepEqual(preview.issues.map(item => [item.group, item.operation, item.field]), [
+        [1, 1, 'edit_field.change.text'], [3, 1, 'add_card.card.add_model_card.seconds'],
+      ])
+      const visible = await panel.locator('.canvas-assistant-evidence[open]').allInnerTexts()
+      assert.match(visible.join(' '), /edit_field.change.text/)
+      assert.match(visible.join(' '), /正整数秒.*暂缓.*2\.5/)
+    } else assert.deepEqual(preview.issues, [])
     assert.deepEqual(preview.proposal, turn.proposal)
   }
-  if (singleCard) {
+  if (singleCard && !duration) {
     assert.deepEqual(turn.approval_audit ?? [], [])
     assert.deepEqual(turn.proposal_issues ?? [], [])
     assert.match(await decision.innerText(), /快速推近 → 缓慢推近/)
@@ -55,7 +65,7 @@ export async function verifyPendingProposal({
     return group.edits
   })
   assert.deepEqual(edits.map(edit => [edit.card_id, edit.before, edit.after]), [
-    ['target', original, '缓慢推近'],
+    duration ? ['target', '8', '3'] : ['target', original, '缓慢推近'],
     ...(!singleCard && canvas.project_id ? [['target', '沿走廊', '直线'], ['target', '从窗边开始', '走廊入口']] : []),
   ])
   const response = await fetch(canvasChatApi + '/' + canvas.id + '/events?follow=false')
@@ -80,6 +90,7 @@ export async function verifyPendingProposal({
   await open()
   await checkDecision()
   assert.deepEqual((await readTurn()).proposal, turn.proposal)
+  if (duration) assert.deepEqual((await readTurn()).proposal_issues, turn.proposal_issues)
   assert.deepEqual(await readCard(), card)
   assert.equal(requests.length, text ? 1 : 3)
   console.log(canvas.id, id, turn.proposal.groups.map(group => group.id))
