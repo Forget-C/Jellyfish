@@ -1,6 +1,6 @@
-"""S02e.6 X-07。受控专项实收、主答复核及原调用迟报。"""
+"""S02e.6 X-03、X-07。受控专项实收、主答复核及原调用迟报。"""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler
 import json
@@ -34,9 +34,15 @@ def _provider(requests, report):
                         'name': 'delegate_canvas_tasks', 'arguments': json.dumps({'tasks': tasks}),
                     },
                 }]}
+                message['content'] = '建议远景开场'
             elif len(requests) == 3:
                 message['content'] = '雨景'
-                usage = report
+                if not isinstance(report, str):
+                    usage = report
+            elif report == 'reject-review':
+                message['refusal'] = '无法整理'
+            if (report, len(requests)) in (('before-shot', 2), ('before-review', 3)):
+                usage['completion_tokens'] = 524288
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.end_headers()
@@ -49,18 +55,15 @@ def _provider(requests, report):
     return Provider
 
 
-@pytest.mark.parametrize('report, source', [
-    (None, 'chat_messages+utf8_bytes'),
-    ({'prompt_tokens': 0}, 'utf8_bytes'),
-    ({'completion_tokens': 0}, 'chat_messages'),
-    ({'prompt_tokens': 0, 'completion_tokens': 0}, None),
-    ({'prompt_tokens': 0, 'completion_tokens_details': {'reasoning_tokens': 2}}, None),
-])
-def test_nested_usage(report, source):
+@contextmanager
+def _turn(report):
     with workload(report, provider_handler=_provider, isolated_images=True) as (client, database, requests, _):
+        caps = {"tool_calling": {"declaration": "supported"}}
+        if isinstance(report, str):
+            caps['max_output_tokens'] = 524288
         with closing(sqlite3.connect(database)) as db:
             db.execute("UPDATE models SET capability_profile=? WHERE id='model'",
-                       (json.dumps({"tool_calling": {"declaration": "supported"}}),))
+                       (json.dumps(caps),))
             db.commit()
         base = '/api/v1/studio'
         canvas = client.post(base + '/generation-canvases', json={'name': 's02e6'}).raise_for_status().json()['data']
@@ -78,20 +81,58 @@ def test_nested_usage(report, source):
             sleep(.02)
         else:
             pytest.fail(str([item['type'] for item in events]))
+        yield client, url, body, events, database, requests
+
+
+@pytest.mark.parametrize('case, count', [('before-shot', 2), ('before-review', 3), ('reject-review', 4)])
+def test_nested_stop_keeps_specialist_receipt(case, count):
+    with _turn(case) as (client, url, body, events, _, requests):
+        assert events[-1]['type'] == 'turn.interrupted'
+        assert client.post(url + '/turns', json=body).status_code == 202
+        history = client.get(url + '/snapshot').raise_for_status().json()['data']['history']
+        assert not history['turns']
+        assert len(requests) == count
+        assert {request['model'] for request in requests} == {'gpt-4o'}
+        progress = history['pending_progress']
+        assert '保留雨景' not in progress['reply']
+        shot, = progress['subtasks']
+        assert shot['id'] == 'shot'
+        if count == 2:
+            assert shot['status'] == 'failed'
+        else:
+            assert shot['status'] == 'completed' and shot['result'] == '雨景'
+
+
+@pytest.mark.parametrize('report, source', [
+    (None, 'chat_messages+utf8_bytes'),
+    ({'prompt_tokens': 0}, 'utf8_bytes'),
+    ({'completion_tokens': 0}, 'chat_messages'),
+    ({'prompt_tokens': 0, 'completion_tokens': 0}, None),
+    ({'prompt_tokens': 0, 'completion_tokens_details': {'reasoning_tokens': 2}}, None),
+])
+def test_nested_usage(report, source):
+    with _turn(report) as (client, url, body, events, database, requests):
         assert events[-1]['type'] == 'turn.completed'
-        assert events[-1]['payload']['text'] == '保留雨景'
+        assert events[-1]['payload']['text'] == '建议远景开场\n\n保留雨景'
         assert client.post(url + '/turns', json=body).status_code == 202
         history = client.get(url + '/snapshot').raise_for_status().json()['data']['history']
         turn, = history['turns']
-        assert turn['reply'] == '保留雨景'
+        assert turn['reply'] == '建议远景开场\n\n保留雨景'
         _, first, nested, review = requests
         assert 'delegate_canvas_tasks' in {tool['function']['name'] for tool in first['tools']}
+        assert not nested.get('tools')
+        assert '不得写入画布' in str(nested)
+        assert {request['model'] for request in requests} == {'gpt-4o'}
         assert json.loads(nested['messages'][-1]['content'])['任务'] == '规划雨景'
         assert any('雨景' in m['content'] for m in review['messages'] if m['role'] == 'tool')
         # 只把本次执行保存的真实进展作为无模型 V1 输入，业务结果由事件和重读核验。
         with closing(sqlite3.connect(database)) as db:
             state = json.loads(db.execute('SELECT execution_progress FROM canvas_assistant_turns').fetchone()[0])
         key, = [k for k, request in state['requests'].items() if request.get('specialist')]
+        assert state['requests'][key]['specialist'] == 'shot'
+        assert len(state['requests']) == 4
+        assert {item['model_id'] for item in state['requests'].values()} == {'model'}
+        assert len({item['operation'] for item in state['requests'].values()}) == 1
         usage = state['calls'][key]['usage']
         assert usage['cached'] is usage['cost_micros'] is None
         assert usage['source'] == source
