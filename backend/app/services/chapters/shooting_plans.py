@@ -336,6 +336,46 @@ def _merge_shots(plan, body):
                             _shot_merges=[*plan.design_data.get("_shot_merges", []), record])
 
 
+async def _adopt_structure(db, chapter, plan, body):
+    """重算原镜和专业依据，客户端只能指定任务，不能夹带改写。"""
+    from app.services.chapters.plan_direction import DirectionScope, matching_inputs, owned_direction_task
+    from app.schemas.studio.shooting_plans import ApplyDesign, MergeShots, SplitShot
+    task = await owned_direction_task(db, chapter, plan, body.adopt_structure)
+    scope = DirectionScope.model_validate(task.input_snapshot["agent_input"])
+    proposal = task.result.get("structure")
+    if not proposal or not (scope.storyboard or {}).get("structure") or not await matching_inputs(
+            db, chapter.project_id, plan, scope, task.result):
+        raise HTTPException(409, "请选择当前修订明确授权的结构建议")
+    key = proposal["shot_id"]
+    action = scope.storyboard["structure"]["action"]
+    body = body.model_copy(update=dict(adopt_structure=None, confirm_original=False))
+    ids = [row["id"] for row in plan.shots]
+    shot = plan.shots[ids.index(key)]
+    if action == "cue":
+        source = proposal["source"]
+        apply_design(plan, detail(plan), ApplyDesign(shot_id=key, source=source, status="here",
+                     note=scope.storyboard["cues"][key][source], cue_start=proposal["seconds"]))
+    elif action == "move":
+        _change_shot(plan, body.model_copy(update=dict(move_shot=key, shot_position=ids.index(proposal["destination"])+1)))
+    elif action == "delete":
+        _change_shot(plan, body.model_copy(update=dict(delete_shot=key)))
+    elif action == "merge":
+        merge = MergeShots(first=key, second=proposal["second"], technique=shot["technique"], id=uuid4())
+        _merge_shots(plan, body.model_copy(update=dict(merge_shots=merge)))
+    elif action == "split":
+        parts = [dict(shot, id=uuid4(), duration=d) for d in (proposal["seconds"], shot["duration"]-proposal["seconds"])]
+        split = SplitShot(shot_id=key, parts=parts, kind="time", note=proposal["reason"])
+        _split_shot(plan, body.model_copy(update=dict(split_shot=split)))
+    elif action == "add":
+        extra = PlanShot(id=uuid4(), item_ids=shot["item_ids"], technique=shot["technique"],
+                         intent=proposal["reason"], picture=proposal["picture"], duration=proposal["seconds"])
+        _change_shot(plan, body.model_copy(update=dict(add_shot=extra, shot_position=ids.index(key)+2)))
+        additions = dict(plan.design_data.get("_structure_additions", {}))
+        additions[str(extra.id)] = extra.model_dump(mode="json")
+        plan.design_data = dict(plan.design_data, _structure_additions=additions)
+
+
+
 async def _adopt_draft(db, chapter, plan, body):
     """一次采用不覆盖人工镜头。按原回执次序保存去向，重复提交不再分配编号。"""
     from app.services.chapters.plan_direction import checked_draft
@@ -420,7 +460,7 @@ async def _select_video(db, plan, choice):
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    shot_actions = (body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
+    shot_actions = (body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
     actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
@@ -499,6 +539,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                         and body.apply_design.technique != row["technique"]):
                     _protect_original(plan, body, plan.shots, row, index)
             apply_design(plan, detail(plan), body.apply_design)
+        elif body.adopt_structure:
+            await _adopt_structure(db, chapter, plan, body)
         elif body.merge_shots:
             _merge_shots(plan, body)
         elif body.adopt_draft:

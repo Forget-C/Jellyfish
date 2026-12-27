@@ -17,7 +17,7 @@ type Result = { split: boolean; place: string; basis?: string; applicable: strin
 /** 组合授权仍按场次和条目分别归属，复用项不进入请求。 */
 export function ShootingTeam({ adoptDraft, projectId, latestTask, locate, directionTask, draftKey, plan, scenes, work, waits, order, editing, busy, start, adopt }: {
   projectId: string
-  adoptDraft: (id: string) => Promise<boolean>
+  adoptDraft: (id: string, structure?: boolean) => Promise<boolean>
   latestTask?: string
   locate: (focus: DesignFocus) => void
   directionTask?: string

@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const flash = process.argv.includes('--flash')
+const structure = process.argv.includes('--structure')
+const flash = structure || process.argv.includes('--flash')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-constraints-', port: flash ? 37123 : 37110, apiPort: flash ? 38123 : 38110,
+  prefix: 's09a-constraints-', port: structure ? 37125 : flash ? 37123 : 37110, apiPort: structure ? 38125 : flash ? 38123 : 38110,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -76,9 +77,21 @@ try {
     await assign()
     await region.getByRole('button', { name: /取\s*消$/, exact: true }).click()
     assert.deepEqual(await send(detail), beforeAssignment)
-    await assign()
-    await region.getByLabel('本镜说明').fill('闪光在后镜')
-    await commit('保存本镜决定')
+    if (structure) {
+      await page.getByText('请求结构建议', { exact: true }).click()
+      await page.getByLabel('建议起镜').selectOption(beforeAssignment.shots[0].id)
+      await page.getByLabel('建议止镜').selectOption(beforeAssignment.shots[1].id)
+      await click('授权一次结构建议')
+      await page.getByText(/第 2 镜.*0.5 秒.*切到窗边/).first().waitFor({ timeout: 15000 })
+      await click('暂不采用')
+      assert.deepEqual(await send(detail), beforeAssignment)
+      await click('重新查看建议')
+      await commit('采用这条结构建议')
+    } else {
+      await assign()
+      await region.getByLabel('本镜说明').fill('闪光在后镜')
+      await commit('保存本镜决定')
+    }
     assert.doesNotMatch(await check(), /拆镜后落点待定|缺少第 1 次/)
     const result = await send(detail)
     assert.deepEqual(result.shots.map(s => result.shot_designs[s.id][0].status), [null, 'here'])
@@ -87,6 +100,8 @@ try {
     assert.match(reopened, /缺少第 3 次/)
   }
   const after = await send(controls)
-  for (const key of ['analysis_calls', 'direction_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
+  if (structure) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + 2)
+  else assert.deepEqual(after.direction_calls, before.direction_calls)
+  for (const key of ['analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
   console.log(id, plan.id, (await send(detail)).revision)
 } finally { await cleanup() }

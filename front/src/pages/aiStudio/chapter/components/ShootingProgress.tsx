@@ -1,3 +1,4 @@
+import { StructureReview } from './ShotStructure'
 import { Button, Space } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { FilmService, type PlanRead, type PlanShot, type TaskResultRead } from '../../../../services/generated'
@@ -21,7 +22,7 @@ type Props = {
   work: string[]
   directionTask?: string
   disabled: boolean
-  adoptDraft: (id: string) => Promise<boolean>
+  adoptDraft: (id: string, structure?: boolean) => Promise<boolean>
   latestTask?: string
   review?: (task: TaskResultRead) => void
   locate: (focus: DesignFocus) => void
@@ -156,7 +157,7 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
           : failed ? t('失败') + ' · ' + t('续办待授权') : outcome?.status === 'blocked' ? t('等待前置') + ' · ' + t('待补资料')
           : !current ? t('依据已变化') : unnecessary ? t('无需单独设计') : part === 'storyboard' ? t('待审') : t('待核对')
         rows.set(key, { part, target, state, text: outcome?.text || task.error || '', task,
-          todo: part !== 'objects' && !active && !unnecessary, done: unnecessary })
+          todo: !meta.structure && part !== 'objects' && !active && !unnecessary, done: unnecessary })
       }
     }
     const items = [...rows.values()]
@@ -169,7 +170,8 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
       } · {t('必要待办')} {todos}</strong>
       {waits.map(item => <p key={item.id}>{t('待补资料')} · {item.text}</p>)}
       {items.map(({ part, target, state, text, task }, i) => part === 'storyboard' && task ?
-        <article key={task.task_id}>
+        task.metadata?.structure ? <StructureReview key={task.task_id} plan={plan} task={task} disabled={disabled}
+          adopt={() => void adoptDraft(task.task_id, true)} /> : <article key={task.task_id}>
           <b>{labels[part]} · {state}</b> · {task.task_id.slice(0, 8)}
           {!plan.adopted_drafts?.[task.task_id] && task.metadata?.review_revision === plan.revision &&
             !!task.metadata.eligible_shots?.length &&

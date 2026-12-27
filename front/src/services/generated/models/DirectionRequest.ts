@@ -2,7 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { StructureRequest } from './StructureRequest';
 export type DirectionRequest = {
+    structure?: (StructureRequest | null);
     /**
      * 仅生成指定场次的待审文字分镜，不写入正式镜头
      */

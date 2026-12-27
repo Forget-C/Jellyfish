@@ -1,0 +1,84 @@
+"""结构授权只覆盖所选连续镜头。正式内容由服务器从该修订恢复。"""
+from typing import Literal
+from uuid import UUID
+
+from fastapi import HTTPException
+from pydantic import BaseModel, Field, ValidationError
+
+from app.services.directing.errors import DirectingOutputError
+
+
+class StructureRequest(BaseModel, extra="forbid"):
+    action: Literal["cue", "merge", "move", "split", "add", "delete"]
+    ids: list[UUID] = Field(min_length=1)
+
+
+class Suggestion(BaseModel, extra="forbid", str_strip_whitespace=True):
+    shot_id: UUID
+    reason: str = Field(min_length=1)
+    seconds: float | None = Field(None, ge=0, strict=True, allow_inf_nan=False)
+    source: str | None = None
+    destination: UUID | None = None
+    second: UUID | None = None
+    picture: str | None = Field(None, min_length=1)
+
+
+_FIELDS = {"cue": {"source", "seconds"}, "merge": {"second"}, "move": {"destination"},
+           "split": {"seconds"}, "add": {"seconds", "picture"}, "delete": set()}
+
+
+def attach_structure(plan, scope, request):
+    """仅把拆后仍未落实的时机交给工具，已由范围外承担的也排除。"""
+    from app.services.chapters.shooting_plans import detail
+    ids = [str(key) for key in request.ids]
+    items = {item["id"] for item in scope.scenes[0]["items"]}
+    shots = [shot for shot in plan.shots if shot["id"] in ids and items.issuperset(shot["item_ids"])]
+    if [shot["id"] for shot in shots] != ids or plan.shots.index(shots[-1]) - plan.shots.index(shots[0]) != len(ids)-1:
+        raise HTTPException(422, "请选择本场按现有顺序相邻的镜头")
+    view = detail(plan)
+    used = {row.source for rows in view.shot_designs.values() for row in rows if row.status}
+    cues = {str(child): {source: note for source, note in split.unassigned_cues.items() if source not in used}
+            for split in view.shot_splits for child in split.children if str(child) in ids}
+    if request.action == "cue" and not any(cues.values()):
+        raise HTTPException(409, "请选择拆镜后仍待分配声画时机的镜头")
+    saved = plan.design_data or {}
+    removable = [shot["id"] for shot in shots if saved.get("_structure_additions", {}).get(shot["id"]) == shot
+                 and not saved.get("_shot_designs", {}).get(shot["id"])
+                 and any(other != shot and set(other["item_ids"]).issuperset(shot["item_ids"]) for other in plan.shots)]
+    scope.storyboard = dict(removable=removable, design=scope.storyboard["design"], structure=request.model_dump(mode="json"),
+                            shots=shots, cues=cues, revision=plan.revision)
+
+
+def suggest(scope, text):
+    """模型不得返回任意保存指令或覆盖人工要求。"""
+    basis = scope.storyboard
+    try:
+        row = Suggestion.model_validate_json(text)
+    except ValidationError as exc:
+        raise DirectingOutputError("仅允许指定范围内的结构建议，不能修改拍法或人工要求") from exc
+    key = str(row.shot_id)
+    shot = next((s for s in basis["shots"] if s["id"] == key), None)
+    if not shot:
+        raise DirectingOutputError("仅可选择获准镜头")
+    action = basis["structure"]["action"]
+    values = row.model_dump(mode="json", exclude_none=True)
+    if set(values) != _FIELDS[action] | {"shot_id", "reason"}:
+        raise DirectingOutputError("只允许获准的单项操作，不可改写人工约束")
+    ids = basis["structure"]["ids"]
+    if action == "cue" and (row.source not in basis["cues"].get(key, {}) or row.seconds >= shot["duration"]):
+        raise DirectingOutputError("仅可分配所选镜头待核对的时机，请核对镜内起点")
+    if action == "move" and (str(row.destination) not in ids or str(row.destination) == key):
+        raise DirectingOutputError("调序目的地必须是所选范围内的另一镜")
+    if action == "delete" and key not in basis["removable"]:
+        raise DirectingOutputError("不能删减剧情或人工内容，只能删除仍有其他镜覆盖的未修改补镜")
+    if action == "merge":
+        index = ids.index(key) + 1
+        if ids[index:index+1] != [str(row.second)]:
+            raise DirectingOutputError("只能合并所选范围内的相邻两镜")
+        if basis["shots"][index]["technique"] != shot["technique"]:
+            raise DirectingOutputError("两镜拍法不同，请手工确认连续拍法")
+    if action == "split" and (not 0 < row.seconds < shot["duration"] or shot.get("beats") or shot.get("staging")):
+        raise DirectingOutputError("请选择镜内切点，有调度或声画时段时请手工拆镜")
+    if action == "add" and (not row.seconds or len(shot["item_ids"]) != 1):
+        raise DirectingOutputError("请在单条目镜头后补充正时长镜头")
+    return values

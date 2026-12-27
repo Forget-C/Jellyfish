@@ -1004,6 +1004,7 @@ export type { StoryRelation } from './models/StoryRelation';
 export type { StoryRole } from './models/StoryRole';
 export type { StorySearchBatch } from './models/StorySearchBatch';
 export type { StoryWrite } from './models/StoryWrite';
+export type { StructureRequest } from './models/StructureRequest';
 export type { StyleOption } from './models/StyleOption';
 export type { SuggestionChoice } from './models/SuggestionChoice';
 export type { SupplementSource } from './models/SupplementSource';

@@ -80,7 +80,7 @@ def _control(llm, scope, kind, covered=frozenset()):
     raise DirectingOutputError(f'分镜依据或额度不足，需核对未覆盖的条目 {decision.reason}')
 
 
-def generate_draft(llm, scope):
+def _read_and_propose(llm, scope, skill_name, instruction):
     """Deep Agent 限定一次只读查阅和一次提交，共用方案 Worker 的外发及恢复控制。"""
     @tool
     def read_direction_scope() -> str:
@@ -90,7 +90,7 @@ def generate_draft(llm, scope):
             llm.tool()
         return scope.model_dump_json()
 
-    skill = skill_catalog(Path(__file__).with_name('skills'))['plan-storyboard']
+    skill = skill_catalog(Path(__file__).with_name('skills'))[skill_name]
     prompt = SystemMessage(content=skill.instructions())
     tools = [convert_to_openai_tool(read_direction_scope)]
 
@@ -117,7 +117,20 @@ def generate_draft(llm, scope):
         return ModelResponse(result=[reply])
 
     agent = build_chat_agent(llm.model, tools=[read_direction_scope], middleware=[decide], system_prompt=prompt.content)
-    reply = agent.invoke({'messages': [HumanMessage(content='请完成本场文字分镜草案。')]})['messages'][-1]
+    return agent.invoke({'messages': [HumanMessage(content=instruction)]})['messages'][-1], prompt
+
+
+def generate_structure(llm, scope):
+    """复用同一工具、预算与 Worker 归属检查，只有明确结构授权才进入。"""
+    from app.services.chapters.shot_structure import suggest
+    reply, _ = _read_and_propose(llm, scope, "plan-structure", "请仅提出一次指定的结构建议。")
+    proposal = suggest(scope, reply.text)
+    _control(llm, scope, None, frozenset(row["id"] for row in scope.scenes[0]["items"]))
+    return proposal
+
+
+def generate_draft(llm, scope):
+    reply, prompt = _read_and_propose(llm, scope, "plan-storyboard", "请完成本场文字分镜草案。")
     if scope.storyboard.get('arrange'):
         shots = _detail(llm, scope, reply.text, prompt)
     else:

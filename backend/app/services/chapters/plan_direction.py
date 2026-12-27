@@ -11,6 +11,7 @@ from app.core.contracts.task import TaskStatus
 from app.models.task import Task
 from app.schemas.studio.shooting_plans import ObjectQuestion
 
+from app.services.chapters.shot_structure import StructureRequest, attach_structure
 from app.services.chapters.direction_agent import DirectionScope
 from app.services.chapters.shooting_plans import blocking_positions, performance_targets, project_place, read
 from app.services.chapters.plan_impact import production_for_plan, visual_materials
@@ -24,6 +25,7 @@ Profession = Literal['storyboard', 'direction', 'art', 'camera', 'sound', 'editi
 
 class DirectionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    structure: StructureRequest | None = None
     storyboard: bool = Field(False, description='仅生成指定场次的待审文字分镜，不写入正式镜头')
     object_question: ObjectQuestion | None = None
     blocking: bool = Field(False, description="仅为指定剧本条目生成走位候选")
@@ -430,6 +432,8 @@ async def submit_direction(db, chapter, plan_id, body):
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
     profession = body.single_profession()
+    if body.structure and (not body.storyboard or body.redo):
+        raise HTTPException(422, "结构建议须单独授权")
     if body.storyboard and (body.coordinate_from or body.suggestion):
         raise HTTPException(422, '分镜草案仅使用本场已采用的设计')
     if body.reveal_check and (not body.camera or body.coordinate_from):
@@ -446,6 +450,8 @@ async def submit_direction(db, chapter, plan_id, body):
     else:
         scope = await requested_scope(db, chapter.project_id, plan, body.target, body.redo, body.art_place,
                                       body.suggestion, reveal_check=body.reveal_check, profession=profession)
+    if body.structure:
+        attach_structure(plan, scope, body.structure)
     if body.coordinate_from:
         await _coordinate(db, chapter, plan, scope, body.coordinate_from)
     await _require_independent(db, chapter, plan.id, scope)
@@ -472,7 +478,7 @@ async def submit_direction(db, chapter, plan_id, body):
         metadata.update(place_id=art['place']['id'], place_version=place_version(art['place']))
     return await create_one_shot_task(
         db, **request, inputs=scope, project_id=chapter.project_id, reject_active=False,
-        title='生成分镜草案' if scope.storyboard else '制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
+        title='分镜结构建议' if body.structure else '生成分镜草案' if scope.storyboard else '制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
 
 
 async def verify_direction(db, project_id, plan_id, metadata, *, recording_result=False):
@@ -503,6 +509,8 @@ async def _current_scope(db, project_id, plan, scope):
     actual = await requested_scope(db, project_id, plan, target, scope.redo, art_place, scope.suggestion,
                                    reveal_check='reveal' in (scope.camera or {}),
                                    profession=scope.profession())
+    if request := (scope.storyboard or {}).get("structure"):
+        attach_structure(plan, actual, StructureRequest.model_validate(request))
     # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
     actual.problem = scope.problem
     actual.problem_excerpt = scope.problem_excerpt
@@ -563,6 +571,8 @@ async def review_direction(db, task_id, metadata):
         raise HTTPException(404, '找不到协作任务')
     scope = DirectionScope.model_validate(task.input_snapshot['agent_input'])
     parts = scope.parts or {scope.profession(): scope}
+    if structure := (scope.storyboard or {}).get("structure"):
+        metadata["structure"] = structure
     metadata['split'] = scope.split
     metadata['design_targets'] = {key: part.target for key, part in parts.items()}
     if not _reviewable(task):

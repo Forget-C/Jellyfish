@@ -11,7 +11,7 @@ import { ApiError, StudioChaptersService, type PlanVideoSelection, type ObjectRe
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
-export type ShotChange = Pick<PlanSave, 'adopt_draft' | 'merge_shots' | 'split_shot' | 'add_shot' | 'edit_shot' | 'move_shot' | 'confirm_original' | 'shot_position' | 'delete_shot'>
+export type ShotChange = Pick<PlanSave, 'adopt_structure' | 'adopt_draft' | 'merge_shots' | 'split_shot' | 'add_shot' | 'edit_shot' | 'move_shot' | 'confirm_original' | 'shot_position' | 'delete_shot'>
 
 /** 断网后独立重读也要核对完整列表，不能将另一编辑者的同修订写入视为成功。 */
 function expectedShots(before: PlanShot[], change: ShotChange) {
@@ -120,7 +120,9 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
           data.shots?.find(item => item.id === application.shot_id)?.technique !== application.technique)
           throw new Error(t('保存失败'))
       }
-      if (shot?.merge_shots) {
+      if (shot?.adopt_structure) {
+        if (!plan || data.revision !== plan.revision + 1) throw new Error(t('保存失败'))
+      } else if (shot?.merge_shots) {
         const { first, second, id, technique } = shot.merge_shots
         const expected = [...(plan?.shots ?? [])]
         const index = expected.findIndex(row => row.id === first)
@@ -238,13 +240,13 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     arrange: (value: ParticipantArrangement) => save({ arrangement: value }),
     latestTask, key, plan, busy, changed, reviewing, risk: changed && (!plan || failed || !!outdated), addObject: (addition: ManualObject) => save({ addition }),
     adopt: (direction: PlanDirection, taskId?: string, excludeStoryChange?: boolean) => save({ direction, taskId, excludeStoryChange }), shootingOrder, setShootingOrder,
-    async startDirection(target: string, requestId: string, redo: boolean, options?: { carry?: PlanDirection['carry']; storyboard?: boolean; objectQuestion?: DirectionRequest['object_question']; revealCheck?: boolean; coordinateFrom?: string; collaboration?: 'combined' | 'split'; blocking?: boolean; editing?: boolean; sound?: boolean; artPlace?: string; camera?: boolean; performance?: boolean; suggestion?: string }) {
+    async startDirection(target: string, requestId: string, redo: boolean, options?: { carry?: PlanDirection['carry']; structure?: DirectionRequest['structure']; storyboard?: boolean; objectQuestion?: DirectionRequest['object_question']; revealCheck?: boolean; coordinateFrom?: string; collaboration?: 'combined' | 'split'; blocking?: boolean; editing?: boolean; sound?: boolean; artPlace?: string; camera?: boolean; performance?: boolean; suggestion?: string }) {
       if (!writable || (!plan && !await save())) return
       if (options?.carry && (!plan || !await save({ direction: { ...plan.direction, carry: options.carry } }))) return
       const revision = (plan?.revision ?? 1) + (options?.carry ? 1 : 0)
       const { data } = await StudioChaptersService.generatePlanDirection({
         chapterId, planId, requestBody: { edit_token: editToken, target, revision, redo, request_id: requestId,
-          storyboard: options?.storyboard, object_question: options?.objectQuestion, reveal_check: options?.revealCheck, coordinate_from: options?.coordinateFrom, collaboration: options?.collaboration, blocking: options?.blocking, editing: options?.editing, sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, performance: options?.performance, suggestion: options?.suggestion },
+          structure: options?.structure, storyboard: options?.storyboard, object_question: options?.objectQuestion, reveal_check: options?.revealCheck, coordinate_from: options?.coordinateFrom, collaboration: options?.collaboration, blocking: options?.blocking, editing: options?.editing, sound: options?.sound, art_place: options?.artPlace, camera: options?.camera, performance: options?.performance, suggestion: options?.suggestion },
       })
       if (data) setLatestTask(data.task_id)
       return data && { taskId: data.task_id, revision, reused: data.reused }

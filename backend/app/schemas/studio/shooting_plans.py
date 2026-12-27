@@ -335,6 +335,7 @@ class PlanVideoSelection(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 
 class PlanSave(BaseModel):
+    adopt_structure: str | None = Field(None, min_length=1, max_length=64, description="采用本修订明确授权的结构建议")
     adopt_draft: str | None = Field(None, min_length=1, max_length=64, description="采用已审分镜任务中的合格镜头")
     video_selection: PlanVideoSelection | None = Field(None, description="省略时新方案使用可规划默认模型，已有方案保持原值")
     apply_design: ApplyDesign | None = None

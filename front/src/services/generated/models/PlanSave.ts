@@ -17,6 +17,10 @@ import type { SharedLook } from './SharedLook';
 import type { SplitShot } from './SplitShot';
 export type PlanSave = {
     /**
+     * 采用本修订明确授权的结构建议
+     */
+    adopt_structure?: (string | null);
+    /**
      * 采用已审分镜任务中的合格镜头
      */
     adopt_draft?: (string | null);
