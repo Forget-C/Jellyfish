@@ -68,6 +68,11 @@ export function cloneCard(card: GenerationCard): GenerationCard {
   }
   if ('legacy_criterion' in copy) delete copy.legacy_criterion
   if ('productions' in copy) delete copy.productions
+  if ('production_positions' in copy || 'alternatives' in copy) {
+    for (const plan of [copy, ...(copy.alternatives ?? [])]) {
+      for (const position of plan.production_positions ?? []) delete position.external_sources
+    }
+  }
   if ('origin' in copy) delete copy.origin
   if ('frame_origin' in copy) delete copy.frame_origin
   if ('detached_results' in copy) delete copy.detached_results

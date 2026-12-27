@@ -59,18 +59,38 @@ def narrative_binding_allowed(port, payload):
     return False
 
 
+def _validate_external_sources(shot, cards):
+    """现有内容卡负责文件权限与保护，只有显式指定才计为该位置的成果。"""
+    for plan in (shot, *shot.alternatives):
+        for position in plan.production_positions:
+            allowed = set()
+            if position.purpose in ('start_frame', 'end_frame', 'key_frame', 'external', 'live_action'):
+                allowed.add('content.image')
+            if position.purpose in ('video', 'segment', 'external', 'live_action'):
+                allowed.add('content.video')
+            files = set()
+            for source in position.external_sources:
+                card = cards.get(source.card_id)
+                if (not card or card.type not in allowed or card.uploading
+                        or card.file_id != source.file_id or source.file_id in files):
+                    raise diagnostic('INVALID_EXTERNAL_SOURCE', '请解除重复、失效或用途不符的外部成果',
+                                     {'card_id': shot.id, 'path': ['production_positions', position.position_id]})
+                files.add(source.file_id)
+
+
 def validate_shot_productions(document):
     """制作关系独立于输入连线，同一生成卡仅有一个镜头和用途。"""
-    kinds = {card.id: card.type for card in document.cards}
+    cards = {card.id: card for card in document.cards}
     roles = {'model.image': {'image', 'start_frame', 'end_frame', 'alternative'},
              'model.video': {'segment', 'alternative'}, 'model.text': {'text'}}
     assigned = set()
     for shot in document.cards:
         if shot.type != 'direction.shot':
             continue
+        _validate_external_sources(shot, cards)
         for index, production in enumerate(shot.productions):
             target = {'card_id': shot.id, 'path': ['productions', index]}
-            if production.role not in roles.get(kinds.get(production.model_card_id), ()):
+            if production.role not in roles.get(getattr(cards.get(production.model_card_id), 'type', None), ()):
                 raise diagnostic('INVALID_SHOT_PRODUCTION', '请选择与制作用途匹配的生成卡', target)
             if production.model_card_id in assigned:
                 raise diagnostic('DUPLICATE_SHOT_PRODUCTION', '该生成卡已归属镜头，请先解除原有归属', target)
