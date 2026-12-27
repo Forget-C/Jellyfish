@@ -608,6 +608,7 @@ class ShotProductionPosition(BaseModel):
 class ShotAlternative(BaseModel, extra='forbid'):
     """整镜必须显式指定，避免失效片段意外扩大替代范围。"""
     alternative_id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
+    is_official: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
     replaces: Literal['whole'] | Annotated[list[str], Field(min_length=1)]
     production_positions: list[ShotProductionPosition] = Field(default_factory=list)
 
@@ -617,9 +618,15 @@ def validate_alternatives(positions: list[ShotProductionPosition], alternatives:
     segments = [p.position_id for p in positions if p.purpose == 'segment']
     if len({a.alternative_id for a in alternatives}) != len(alternatives):
         raise ValueError('同一镜头的备选拍法身份不能重复')
+    official = set()
     occupied = {}
     for alternative in alternatives:
         scope = alternative.replaces
+        if alternative.is_official:
+            key = scope if scope == 'whole' else tuple(scope)
+            if key in official or not alternative.production_positions:
+                raise ValueError('同一范围只能指定一种有制作位置的正式拍法')
+            official.add(key)
         if scope == 'whole':
             if any(a.replaces != 'whole' for a in alternatives):
                 raise ValueError('整镜与局部替代范围重叠，请先整理拍法')

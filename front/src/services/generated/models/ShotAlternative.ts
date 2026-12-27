@@ -8,6 +8,7 @@ import type { ShotProductionPosition } from './ShotProductionPosition';
  */
 export type ShotAlternative = {
     alternative_id: string;
+    is_official?: boolean;
     replaces: (string | Array<string>);
     production_positions?: Array<ShotProductionPosition>;
 };
