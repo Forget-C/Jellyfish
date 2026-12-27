@@ -9,12 +9,13 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.contracts.directing.common import Contract
-from app.core.contracts.directing.workspace import DivisionClue, DivisionResult, DivisionTaskInput, SourceSpan
+from app.core.contracts.directing.workspace import DivisionClue, DivisionTaskInput, SourceSpan
 from app.models.studio import Chapter
 from app.models.task import Task
 from app.services.chapters.storyboard_context import DraftShootingNote
 from app.services.chapters.storyboard_note_extraction import extracted_notes
 from app.services.chapters.storyboards import DivisionEdit, DraftScene, SourceNote, load_draft, read_draft, save_division
+from app.services.directing.division_attachments import DraftDivisionResult
 from app.services.directing.division_coverage import STRUCTURE_LINE
 from app.services.one_shot_agents import CHAPTER_DIVISION
 from app.services.one_shot_tasks import submit_one_shot_task
@@ -177,7 +178,9 @@ def _check_boundaries(raw, result, notes, current):
     for note in result.shooting_notes:
         if note.scene_numbers != 'chapter':
             note.scene_numbers = [numbers.get(n, n) for n in note.scene_numbers]
-    return merged
+    failed = {numbers[issue.scene_number] for issue in result.attachment_issues
+              if issue.status == 'failed' and issue.scene_number in numbers}
+    return merged, failed
 
 
 def _retry_reuses_analysis(task, draft):
@@ -209,7 +212,7 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
     if task.status == 'succeeded':
         current = {(item['span']['start'], item['span']['end']): item for item in draft.scenes}
         cursor = 0
-        result = DivisionResult.model_validate(task.result)
+        result = DraftDivisionResult.model_validate(task.result)
         prior = {(item['span']['start'], item['span']['end']): SourceNote.model_validate(item)
                  for item in draft.source_notes or []}
         for index, note in enumerate(result.source_notes):
@@ -227,7 +230,7 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
         notes.extend(note for note in prior.values() if note.manual)
         _cover_structure(draft.raw_text, task.id, notes)
         notes.sort(key=lambda note: note.span.start)
-        suggestions = _check_boundaries(draft.raw_text, result, notes, current)
+        suggestions, failed_clues = _check_boundaries(draft.raw_text, result, notes, current)
         invalid = _invalid_links(suggestions)
         retained = set()
         for index, scene in enumerate(suggestions):
@@ -240,7 +243,7 @@ async def current_analysis(db: AsyncSession, project_id: str, chapter_id: str, d
                 candidates.append(DraftScene(id=f'{task.id}:{index}', title=scene.title[:255],
                                              span=SourceSpan(start=start, end=cursor)))
             candidate = candidates[-1]
-            if scene.needs_review or any(clue.kind == 'question' for clue in scene.clues):
+            if index + 1 in failed_clues or scene.needs_review or any(clue.kind == 'question' for clue in scene.clues):
                 uncertain.append(candidate.id)
             # 同范围沿用身份。旧草稿的实际前场也保留，但不推测其来源。
             manual = candidate.continuity_source == 'manual' or (

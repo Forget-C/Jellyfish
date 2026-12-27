@@ -126,6 +126,8 @@ def checked_division(args, result, analyze):
                      instruction=args['instruction'] + '仅补充这段遗漏原文。局部序号从 1 开始，不扩大全章适用范围。',
                      source_explanations=[item for item in args['source_explanations']
                                           if item.get('start') is None or item['start'] < end and start < item['end']])
+        if args.get('storyboard_division'):
+            local['storyboard_division'] = True
         kept = sorted([*spans[0], *spans[1]])
         ranges_text = '、'.join(f'[{a},{b})' for a, b in kept) or '无'
         diagnosis = f'划分未覆盖 [{start},{end})，可保留范围 {ranges_text}'
@@ -142,6 +144,10 @@ def checked_division(args, result, analyze):
             raise DirectingOutputError(f'{error}。{diagnosis}', error.diagnostics) from error
         except ValueError as error:
             raise DirectingOutputError(f'修正摘录无法定位，{diagnosis}') from error
+        if args.get('storyboard_division'):
+            for issue in patch.attachment_issues:
+                if issue not in result.attachment_issues:
+                    result.attachment_issues.append(issue)
         _insert(result, patch, *(sum(right <= start for _, right in ranges) for ranges in spans))
         spans = restore_division_excerpts(args, result)
         updated = _gaps(raw, spans)

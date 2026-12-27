@@ -23,6 +23,7 @@ from app.models.directing import DirectingRevision
 from app.models.llm import ModelCategoryKey, Provider
 from app.models.task import Task
 from app.models.studio import Character, Scene, Prop, ProjectSceneLink, ProjectPropLink
+from app.services.directing.division_attachments import draft_division, finish_attachments
 from app.services.directing.division_coverage import checked_division, restore_division_excerpts
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.scene_objects import OBJECT_EXTRACTION_KIND, extraction_scope, object_candidates, repair_extraction, storyboard_extraction
@@ -256,7 +257,10 @@ def generate_directing_result(kind: str, llm, args: dict):
                         'issues': structure_issues + [reason], 'options': choices, 'decision_reason': reason, 'attempt_issues': [reason],
                         'draft_issues': (structure_saved or structure_failed)['draft_issues']}
                     raise failure
-            result = contract.model_validate_json(text, context={"require_shot_participants": kind == "directing_design"})
+            if kind == 'directing_divide' and args.get('storyboard_division'):
+                result = draft_division(text, local='source_start' in args)
+            else:
+                result = contract.model_validate_json(text, context={"require_shot_participants": kind == "directing_design"})
             if kind == STORYBOARD_KIND:
                 if structure_original:
                     from app.services.directing.storyboard_structure import validate_structure_repair
@@ -336,7 +340,8 @@ def generate_directing_result(kind: str, llm, args: dict):
                     budget.correct('semantic')
                 return generate_directing_result(kind, llm, patch)
 
-            return checked_division(args, result, correct)
+            checked = checked_division(args, result, correct)
+            return finish_attachments(checked) if args.get('storyboard_division') else checked
         restore_division_excerpts(args, result)
     if kind == "directing_review":
         if result.occurrences != ReviewPacket.model_validate(args["packet"]).occurrences or result.roles != args["packet"]["roles"]:
