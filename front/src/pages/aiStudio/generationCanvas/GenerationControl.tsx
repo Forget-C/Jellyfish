@@ -59,11 +59,13 @@ export function GenerationControl({ selection, submitSelection, checkCards, chec
   // 更晚的失败或取消不能抹掉先前的成功记录。
   const completed = new Set(runs.flatMap(run => run.nodes.filter(node =>
     node.status === 'succeeded' || node.result_set_id || node.outputs.length).map(node => node.card_id)))
+  const selectedPositions = new Set<string>()
   const exceptions = new Map<string, string>()
   for (const shot of shots) {
     const positions = arrangedPositions(shot)
     for (const link of shot.productions ?? []) {
       const position = positions.find(item => item.position_id === link.position_id)
+      if (position?.selection) selectedPositions.add(link.model_card_id)
       const reason = !position ? '制作目标待核实'
         : position.external_sources?.length ? '外部成果仍保留，另行尝试'
           : position.alternative ? '备选尝试，不切换拍法'
@@ -111,7 +113,7 @@ export function GenerationControl({ selection, submitSelection, checkCards, chec
       可以生成: ready, 等待素材: waiting, 需要处理: !!incomplete || node?.status === 'blocked',
       上次失败: node?.status === 'failed',
       输入变化: current.some(item => item.basis_current === false) || resultOnlyInHistory(node, current),
-      有成果未选片: media && [...current, ...(node?.outputs ?? [])].some(item => !!item.file_id && item.available !== false),
+      有成果未选片: media && !selectedPositions.has(card.id) && [...current, ...(node?.outputs ?? [])].some(item => !!item.file_id && item.available !== false),
     }
     return [card.id, { references, text, ready, media, automatic, reason, produced, pending, visible: matches[filter] }]
   }))

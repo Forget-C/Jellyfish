@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's10a-result-history-', port: 29354, apiPort: 28354, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
+  prefix: 's10a-result-history-', port: 29356, apiPort: 28356, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -60,6 +60,7 @@ try {
     await results.getByText('共 6 项文件').waitFor({ timeout: 5000 })
     await results.getByRole('button', { name: '按分镜' }).click()
     assert.equal(await results.getByRole('heading', { name: '街道' }).count(), 0)
+    await results.getByText(/^开门 · 起始图/).first().waitFor({ timeout: 5000 })
     assert.equal(await results.getByText(/^开门 · 起始图/).count(), 4)
     await results.getByText('外部成果 · 开门 · 起始图 1').waitFor()
     await results.getByRole('heading', { name: '未关联' }).waitFor()
@@ -75,11 +76,74 @@ try {
   await check()
   assert.equal(await results.getByText(/来源卡已删除/).count(), 3)
   const original = (await send(endpoint('/runtime'))).runs.find(run => run.nodes[0].card_id === 'sun')
+  const third = original.nodes[0].outputs.find(output => output.source.position === 2)
+  const selected = async () => (await send(path)).document.cards.find(card => card.id === 'door').production_positions[0].selection
+  assert.equal(await selected(), undefined)
+  await results.getByRole('button', { name: '镜头选片' }).click({ timeout: 4000 })
+  const choose = async (label, expected) => {
+    await results.getByRole('button', { name: label, exact: true }).click({ timeout: 4000 })
+    for (let i = 0; i < 50; i++) {
+      if ((await selected())?.file_id === expected) return
+      await page.waitForTimeout(100)
+    }
+    assert.equal((await selected())?.file_id, expected)
+  }
+  await choose('选用 sun · 结果 3', third.file_id)
+  assert.equal((await selected()).position, 2)
+  assert.equal((await page.request.delete(studio + '/files/' + third.file_id)).status(), 409)
+  const other = await device({ viewport: { width: 1280, height: 850 } })
+  await other.goto(page.url())
+  await other.getByRole('button', { name: '画布成果', exact: true }).click()
+  await other.getByRole('button', { name: '镜头选片' }).click()
+  await other.getByText('已选用 sun · 结果 3').waitFor()
+  await other.close()
+  await page.reload()
+  await check()
+  await results.getByRole('button', { name: '镜头选片' }).click()
+  await choose('替换为 photo · 外部成果', file_id)
+  await choose('取消选片', undefined)
+  await results.getByRole('button', { name: '镜头选片' }).click()
+  await page.getByRole('button', { name: '画布成果', exact: true }).click()
+  for (const [action, expected] of [['撤销操作', file_id], ['重做操作', undefined]]) {
+    await page.getByRole('button', { name: action, exact: true }).click()
+    await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+    assert.equal((await selected())?.file_id, expected)
+  }
+  await page.getByRole('button', { name: '画布成果', exact: true }).click()
   await results.getByText(/结果 3/).click()
   await results.getByRole('button', { name: '查看运行' }).click()
   await page.locator('[data-history-node="' + original.nodes[0].id + '"]').waitFor({ timeout: 5000 })
   assert.deepEqual((await send(controls)).media_calls.map(call => call.body.prompt), ['sun', 'moon', 'trial'])
   assert.deepEqual(await (await page.request.get(studio + '/files/' + file_id + '/download')).body(), red)
   assert.equal((await page.request.delete(studio + '/files/' + file_id)).status(), 409)
-  console.log('Result history passed', id)
+  const movie = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi',
+    '-i', 'testsrc2=s=128x128:r=10:d=1', '-c:v', 'libx264', '-bf', '0', '-threads', '1',
+    '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'])
+  const video = await page.request.post(studio + '/files/upload', { multipart: {
+    project_id: project, usage_kind: 'generation_upload', file: { name: 'test.mp4', mimeType: 'video/mp4', buffer: movie },
+  } })
+  assert.ok(video.ok(), await video.text())
+  const clip = (await video.json()).data.id
+  const before = await send(path)
+  before.document.cards.push({ id: 'movie', type: 'content.video', file_id: clip })
+  const door = data => data.document.cards.find(card => card.id === 'door')
+  door(before).alternatives = [{ alternative_id: 'night', replaces: 'whole', production_positions: [
+    { position_id: 'nightVideo', purpose: 'video', external_sources: [{ card_id: 'movie', file_id: clip }] },
+  ] }]
+  await save(before)
+  await page.reload()
+  await page.getByRole('button', { name: '画布成果', exact: true }).click()
+  await results.getByRole('button', { name: '镜头选片' }).click()
+  await results.getByRole('button', { name: '选用 movie · 外部成果' }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  const fixed = await send(path)
+  assert.equal(door(fixed).alternatives[0].production_positions[0].selection.file_id, clip)
+  assert.equal(door(fixed).production_positions[0].selection, undefined)
+  fixed.document.cards = fixed.document.cards.filter(card => card.id !== 'movie')
+  delete door(fixed).alternatives[0].production_positions[0].external_sources
+  await save(fixed)
+  assert.deepEqual(await (await page.request.get(studio + '/files/' + clip + '/download')).body(), movie)
+  assert.equal((await page.request.delete(studio + '/files/' + clip)).status(), 409)
+  assert.deepEqual((await send(controls)).media_calls.map(call => call.body.prompt), ['sun', 'moon', 'trial'])
+  console.log('Result history and independent shot selections passed', id)
 } finally { await cleanup() }

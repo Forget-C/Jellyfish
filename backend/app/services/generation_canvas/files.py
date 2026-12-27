@@ -77,6 +77,8 @@ async def canvas_file_origins(db: AsyncSession, canvas: GenerationCanvas, *, inc
                 continue
             for plan in (shot, *shot.get('alternatives', [])):
                 for position in plan.get('production_positions', []):
+                    if pick := position.get('selection'):
+                        origins[pick['file_id']].add(pick['card_id'])
                     for source in position.get('external_sources', []):
                         origins[source['file_id']].add(source['card_id'])
     if db.info.get(FREE_CANVAS_MCP):
