@@ -1591,7 +1591,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
       // 新卡先完成测量和创建视口恢复，避免覆盖首次让位（尤其是减少动态效果模式）。
       const isCheck = detailCard.type === 'review.check'
       const defaultModelId = detailCard.type === 'model.text' ? modelDefaults?.default_text_model_id
-        : detailCard.type === 'model.image' ? modelDefaults?.default_image_model_id : detailCard.type === 'model.video' ? modelDefaults?.default_video_model_id : undefined
+        : detailCard.type === 'model.image' ? modelDefaults?.default_image_model_id : detailCard.type === 'model.video' || detailCard.type === 'direction.shot' ? modelDefaults?.default_video_model_id : undefined
       const selectedModelId = 'model_id' in detailCard ? detailCard.model_id : undefined
       const longForm = isCheck
       return <AssociationInspectionContext.Provider key={detailCard.id} value={{
