@@ -399,7 +399,8 @@ class StoryboardAssembly:
                                    name=distinct_name, name_binding=self._output(description, 'object', object_id))
             self._edge(description, 'object', reference, 'name')
             members += [description['id'], reference['id']]
-            if self.args.get('scene_object_sequence_id') and 'semantic_id' not in row:
+            # 新角色卡只保留身份，不建立对旧角色相册的动态选图。
+            if category != 'character' and self.args.get('scene_object_sequence_id') and 'semantic_id' not in row:
                 reference['scene_object_source'] = {'sequence_id': self.args['scene_object_sequence_id'], 'object_id': object_id}
             elif file_id := row.get('image_file_id'):
                 image = self._card(key + ':image', 'content.image', file_id=file_id, **origin)

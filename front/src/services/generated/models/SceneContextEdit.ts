@@ -33,6 +33,9 @@ export type SceneContextEdit = {
     model_changed?: boolean;
     object_task?: (string | null);
     object_action?: 'saved' | 'skip' | 'adopt' | 'refresh' | 'discard' | 'undo_discard' | 'keep' | 'add';
+    /**
+     * 角色相册仅供原位置核验，新增或改选时请清空旧关联并在画布选择固定图片。
+     */
     choices?: Record<string, (string | null)>;
     /**
      * 核对时各场保留的任务 ID，等待授权记为 null。空字典仅允许无影响的修改。

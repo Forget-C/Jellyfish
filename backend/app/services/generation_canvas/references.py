@@ -44,7 +44,10 @@ async def validate_references(db, document, previous, project_id, media_referenc
             from app.services.generation_canvas.scene_object_sources import scene_object
             obj = await scene_object(db, project_id, card.scene_object_source)
             kind = 'scene' if card.type == 'reference.place' else card.type.split('.')[1]
-            unchanged_source = isinstance(prior, NamedImageReferenceCard) and prior.scene_object_source == card.scene_object_source
+            unchanged_source = (isinstance(prior, NamedImageReferenceCard) and prior.type == card.type
+                                and prior.scene_object_source == card.scene_object_source)
+            if kind == 'character' and not unchanged_source:
+                raise diagnostic('INVALID_SCENE_OBJECT_SOURCE', '角色动态图片来源已停用，请从图片内容卡选择固定图片', target)
             identity = card.name_binding.object_id if card.name_binding else card.object_id
             if card.image_binding or (identity and identity != card.scene_object_source.object_id) or (not unchanged_source and (not obj or obj.get('kind') != kind)):
                 raise diagnostic('INVALID_SCENE_OBJECT_SOURCE', '请选择本项目同类型场次对象，且不能同时采用固定图片', target)

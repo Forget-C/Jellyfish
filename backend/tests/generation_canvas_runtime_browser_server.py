@@ -2180,7 +2180,8 @@ if __name__ == '__main__':
                 content_type='video/mp4' if path.suffix == '.mp4' else 'image/png')
 
         storage.get_file_info = get_file_info
-    if cutover != 'resume':
+    # 同版本数据库的旧动态卡由旧版公开 API 制样，新进程只接管隔离库。
+    if cutover != 'resume' and os.getenv('CANVAS_RESUME_HISTORY') != '1':
         asyncio.run(prepare())
     app.router.lifespan_context = lifespan
     app.dependency_overrides[get_db] = database

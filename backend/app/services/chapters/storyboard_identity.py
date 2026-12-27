@@ -411,6 +411,7 @@ def _apply_membership(row, draft, items, body, decisions, assets):
             context = draft.contexts.get(item.scene_id)
             member = next((obj for obj in context.objects if obj.id == key), None) if context else None
             if change.reference_changed:
+                storyboard_candidates.check_new_reference(kind, change.asset_id)
                 if member or key in decisions or (change.asset_id and (
                         not change.image_file_id or assets.get((kind, change.asset_id)) != change.image_file_id)):
                     raise HTTPException(409, '请更新失效的项目参考')
@@ -571,6 +572,7 @@ def adopt(row, draft, review: CrossSceneOverview, body: CrossSceneAdoption, *, k
                         'name': choice.name.strip(), 'description': choice.description.strip(),
                         'appearance_id': choose_appearance(draft, choice.story_id, choice, old.appearance_id)})
                     continue
+            storyboard_candidates.check_new_reference(obj.kind, choice.asset_id)
             keeping_reference = (not entry.adopted and not updating and not choice.reference_changed
                                  and (choice.asset_id, choice.image_file_id) == (entry.asset_id, entry.image_file_id))
             if choice.asset_id and not keeping_reference and (
