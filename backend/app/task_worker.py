@@ -914,7 +914,7 @@ class TaskWorker:
 
             payload = dict(candidates=candidates, context=context,
                            checkpoint=checkpoint_batch if budget else None,
-                           saved=(task.storyboard_interaction or {}).get('organization'),
+                           saved=(task.execution_state or {}).get('organization'),
                            guards={key: item['guard'] for key, item in original.items()}, max_tokens=capability.max_input_tokens, preview=preview,
                            invoke=operation.invoke, stopped=stopped, retry=task.input_snapshot.get('retry_batches'))
             try:

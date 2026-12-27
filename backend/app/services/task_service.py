@@ -1190,8 +1190,8 @@ class TaskService:
             await self.db.flush()
             receipt = {**state["receipt"], "plan": await plan_usage(self.db, row.id)}
             row.execution_progress = {**state, "receipt": receipt}
-        if status in (TaskStatus.cancelled, TaskStatus.succeeded) and (row.storyboard_interaction or {}).get('organization'):
-            row.storyboard_interaction = {key: value for key, value in row.storyboard_interaction.items() if key != 'organization'}
+        if status in (TaskStatus.cancelled, TaskStatus.succeeded) and (row.execution_state or {}).get('organization'):
+            row.execution_state = {key: value for key, value in row.execution_state.items() if key != 'organization'}
         if error_code != 'execution_progress_invalid' and (row.execution_state or {}).get('unvalidated_responses'):
             row.execution_state = {k: v for k, v in row.execution_state.items() if k != 'unvalidated_responses'}
         was_waiting = row.stage == AWAITING_SOURCE
