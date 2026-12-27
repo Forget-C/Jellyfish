@@ -80,11 +80,20 @@ export async function checkInterrupt({ samples, api, send, project_id, role, bas
     await editLook(send, role + '/looks/' + look.id, { description: '保留后续编辑' })
     const actors = studio + '/entities/actor'
     const actor = await send(actors, { id: crypto.randomUUID(), project_id, name: '新使用' })
+    await assert.rejects(send(actors, { id: crypto.randomUUID(), project_id, name: actor.name }), /409.*同名对象/)
+    const twin = await send(actors, { id: crypto.randomUUID(), name: actor.name })
+    assert.equal(twin.project_id ?? null, null)
+    assert.notEqual(twin.id, actor.id)
+    const twinAlbum = actors + '/' + twin.id + '/images'
+    const untouched = await send(twinAlbum)
     const photo = await send(actors + '/' + actor.id + '/images', { file_id: member.file_id, view_angle: 'BACK' })
     const changed = await read()
     assert.ok(changed[1].asset_locations.some(item => item.asset_id === actor.id && item.image_id === photo.id))
     await assert.rejects(restore(), { code: 2 })
     assert.deepEqual(await read(), changed)
+    assert.deepEqual(await send(twinAlbum), untouched)
+    assert.equal((await send(actors + '/' + twin.id)).name, actor.name)
+    process.stdout.write(['restore blocked', member.id, member.file_id, actor.id, twin.id, look.id].join(' ') + '\n')
     assert.equal((await send(role + '/looks'))[0].description, '保留后续编辑')
     assert.deepEqual(bytes, await (await page.request.get(url + '/download')).body())
   } finally {
