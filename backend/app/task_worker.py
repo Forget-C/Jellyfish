@@ -1900,6 +1900,7 @@ class TaskWorker:
     async def _canvas_check(self, task: Task) -> None:
         """Execute one semantic item and publish only its validated observation."""
         import json
+        from app.services.generation_canvas.check_media import require_check_inputs
         from app.services.generation_canvas.check_product_text import (
             PRODUCT_TEXT_CATEGORY, PRODUCT_TEXT_INSTRUCTIONS, parse_product_text,
         )
@@ -1946,7 +1947,7 @@ class TaskWorker:
             return
         access = await verify_execution(self, task)
         async with access.session() as db:
-            await TaskService(db).finish(task.id, result=result)
+            await TaskService(db).finish(task.id, result=result, deliver=require_check_inputs)
             await db.commit()
 
     async def _canvas_reference_check(self, task: Task, observation: dict):

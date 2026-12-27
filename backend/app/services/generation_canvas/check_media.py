@@ -16,6 +16,7 @@ from sqlalchemy import select
 from app.core.contracts.storage import StorageBackend
 from app.services.studio.file_access import file_condition
 from app.models.studio import FileItem, FileUsage
+from app.models.task import TaskInput
 from app.services.directing.media import extract_boundary_frame, probe_duration
 
 
@@ -38,6 +39,18 @@ async def owned_check_files(db, project_id, file_ids, *, lock=False, content_ref
     if lock:
         query = query.with_for_update()
     return {row.id: row for row in await db.scalars(query)}
+
+
+async def require_check_inputs(db, task):
+    """外发预占和独立检查交付均按原任务文件复核。换片不改变原提交的检查对象。"""
+    from app.services.llm.task_dispatch import DispatchDenied
+
+    ids = set(await db.scalars(select(TaskInput.file_id).where(TaskInput.task_id == task.id)))
+    if not ids:
+        return
+    files = await owned_check_files(db, task.project_id, ids, lock=True)
+    if ids != files.keys():
+        raise DispatchDenied('task_access_denied', '原检查素材已不可用')
 
 
 async def _load_check_content(sessions, project_id, file_id, modality, mime_types, max_bytes):

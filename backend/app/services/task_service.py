@@ -636,6 +636,9 @@ class TaskService:
 
     async def reserve_model_request(self, task, reserve, body, retry):
         """调用方已在本事务锁定并核对任务，预占与重试依据一并保存。"""
+        if task.kind == 'canvas_check':
+            from app.services.generation_canvas.check_media import require_check_inputs
+            await require_check_inputs(self.db, task)
         root = await operation_owner(self.db, task)
         state, ref = reserve(task, root, self.db.access.principal, body)
         if state.get('active_since_ms'):
