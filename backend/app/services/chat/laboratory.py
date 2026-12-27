@@ -1,6 +1,7 @@
 """Laboratory chat profile: persisted conversation, turn admission and model execution."""
 import asyncio
 import json
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -250,6 +251,10 @@ async def _chat_model(db, model_id):
 
 
 def _complete_turns(history):
+    # 旧轮次号重复时无法确定配对。只在最后一次歧义之后重新积累上下文。
+    counts = Counter((m.role, m.payload.get('turn_id')) for m in history if m.role in ('user', 'assistant'))
+    boundary = max((m.sequence for m in history if counts[m.role, m.payload.get('turn_id')] > 1), default=0)
+    history = [m for m in history if m.sequence > boundary]
     replies = {m.payload['turn_id']: m for m in history
                if m.role == 'assistant' and m.status == 'completed' and m.content.strip() and m.payload.get('turn_id')
                and not m.payload.get('tool_error')}
