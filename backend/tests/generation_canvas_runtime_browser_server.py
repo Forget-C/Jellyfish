@@ -1920,6 +1920,8 @@ async def lifespan(_app):
                     return httpx.Response(400, json={'message': 'controlled media failure'})
             if storyboard_video_fixture and request.url.host == 'video.test':
                 if request.method == 'POST':
+                    if control.pop('media_submit_reply', None) == 'lost':
+                        raise httpx.ReadError('controlled submission response loss', request=request)
                     remote = 'storyboard-video'
                     if control.get('media_cancel_reply'):
                         remote += '-' + str(len(control['media_calls']))

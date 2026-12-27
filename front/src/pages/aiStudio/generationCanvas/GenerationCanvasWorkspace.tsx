@@ -329,20 +329,18 @@ function OwnedCanvasWorkspace({
         <CanvasAppearancePicker compact />
         <TaskCenter workbench onCanvasHistory={document && !uncreated ? () => setHistoryPage({ canvasId: document.id }) : undefined} />
         <CanvasToolbarMenu label={uiText("更多操作")} icon={<MoreOutlined />} compact={!!renderCanvasManagement}>
-          {(focusMenu, menuTrigger) => {
-            const records = document && <>
-              <CanvasDesign outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} key={document.id} doc={document} disabled={frameDisabled} onChange={change} />
-              <RunHistory menuTrigger={menuTrigger} request={historyPage?.canvasId === document.id ? historyPage : undefined} onClose={() => { setHistoryPage(undefined); setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
-              key={'history:' + document.id} canvas={document} catalog={catalog.current} runs={runtime.snapshot.runs}
-              currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
-              disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />
-            </>
+          {focusMenu => {
+            const records = document && <CanvasDesign outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} key={document.id} doc={document} disabled={frameDisabled} onChange={change} />
             return <>
               {renderCanvasManagement ? renderCanvasManagement(management, focusMenu, records) : records}
               {!uncreated && <span role="status" aria-label={uiText("运行连接")}>{runtime.connection === 'denied' ? uiText("无法继续读取运行事件，请重新打开画布") : runtime.connection === 'connected' ? uiText("运行事件已连接") : runtime.connection === 'connecting' ? uiText("正在连接运行事件") : uiText("运行连接恢复中，保留已接收内容")}</span>}
             </>
           }}
         </CanvasToolbarMenu>
+        {document && <RunHistory request={historyPage?.canvasId === document.id ? historyPage : undefined} onClose={() => { setHistoryPage(undefined); setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
+          key={'history:' + document.id} canvas={document} catalog={catalog.current} runs={runtime.snapshot.runs}
+          currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
+          disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />}
       </div>
     </header>
     <div className="generation-feedback">
