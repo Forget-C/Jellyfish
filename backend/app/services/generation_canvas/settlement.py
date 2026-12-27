@@ -30,8 +30,10 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
     """Task 已锁定并写事实后调用；覆盖所有真实终态，不能自行提交或发网络请求。"""
     if task.target_type != 'canvas_node':
         return
+    denied = task.status == 'failed' and task.error_code == 'task_access_denied'
+    # 领取被拒时只同步原节点失败，不读取 Task 的输入、结果或追加部分成果。
     node = await db.get(CanvasRunNode, task.target_id, populate_existing=True)
-    if node is None:
+    if node is None or (denied and node.task_id != task.id):
         return
     if task.kind in ('image_generation', 'video_generation') and task.status == 'succeeded':
         # 与文档保存串行，保证复核依据与发布之间不会插入编辑。
@@ -59,7 +61,7 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
     if delta:
         node.text += delta
     terminal = node.status in TERMINAL
-    if terminal:
+    if terminal and not denied:
         if task.result and isinstance(task.result.get('text'), str):
             node.text = task.result['text']
         if node.text:

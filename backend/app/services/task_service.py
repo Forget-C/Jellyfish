@@ -447,7 +447,11 @@ class TaskService:
             task.status, task.stage, task.finished_at = TaskStatus.failed, "finished", utcnow()
             task.error_code, task.error_message = "task_access_denied", "任务执行资格已失效"
             task.next_poll_at = None
-            self._publish_status(task)
+            if task.target_type == 'canvas_node':
+                # 拒绝领取也要结束对应运行并释放卡片，不能读取任务快照和成果。
+                await self._sync_target(task)
+            else:
+                self._publish_status(task)
 
     async def claim_poll(self, task_id: str, worker_id: str, previous: str | None) -> bool:
         """只允许接管刚才核实的同一远端执行。"""

@@ -32,6 +32,7 @@ try {
   const project = await send(studio + '/chapters/' + chapter + '/canvases?project_id=' + first + '&request_id=' + randomUUID(), {})
   for (const canvas of [project, free]) {
     const document = canvas.document
+    document.material_notes = { [key]: '画布内的试拍备注' }
     document.cards.push({ id: 'image', type: 'content.image', file_id: key })
     document.cards.push({ id: 'model', type: 'model.image' })
     document.edges.push({ id: 'use', source_card: 'image', source_port: 'image', target_card: 'model', target_port: 'image' })
@@ -40,6 +41,16 @@ try {
       document, expected_revision: 0, request_id: randomUUID(),
     }, 'PUT')
   }
+  for (const subject of [['other', 'artist'], ['default', 'peer']]) {
+    await send(controls, { subject })
+    for (const suffix of ['', '/runtime']) {
+      const blocked = await page.request.get(root + '/' + free.id + suffix)
+      assert.equal(blocked.status(), 404)
+      const body = await blocked.text()
+      assert.ok(!body.includes(key) && !body.includes('画布内的试拍备注'))
+    }
+  }
+  await scope([])
   const path = origin + '/canvases/' + free.id
   const preview = page.locator('img[data-preview-file-id="' + key + '"]').first()
   await page.goto(origin + '/projects/' + first + '/chapters/' + chapter + '/canvases/' + project.id)
@@ -56,6 +67,9 @@ try {
   assert.equal((await page.request.get(file + '/download')).status(), 404)
   assert.equal((await page.request.get(studio + '/files/' + cover.cover_file_id + '/download')).status(), 200)
   const saved = (await send(root + '/' + free.id)).document
+  // 原作者仍有权取回自己的文档，保留备注不能成为取回原件的依据。
+  assert.deepEqual(saved.material_notes, { [key]: '画布内的试拍备注' })
+  assert.equal((await page.request.get(file)).status(), 404)
   assert.equal(saved.cards[0].file_id, key)
   assert.equal(saved.edges[0].id, 'use')
   assert.equal((await send(root + '/' + free.id + '/runtime')).current_outputs.image[0].available, false)
