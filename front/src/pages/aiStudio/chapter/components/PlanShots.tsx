@@ -110,6 +110,17 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
     <h4>{t('文字分镜')} · {plan.shots?.length ?? 0}</h4>
     <OriginalShots plan={plan} disabled={busy || !!draft || !!deleting || !!applying}
       start={(shot, at) => { setFilter(''); setDraft(shot); setPosition(at); reportRisk(true) }} />
+    {!!plan.shot_issues?.length && <section aria-label={t('分镜规则核对')}>
+      <details>
+        <summary>{t('分镜规则核对')} · {plan.shot_issues.length}</summary>
+        {plan.shot_issues.map((item, i) => <p key={i} style={{ overflowWrap: 'anywhere' }}>
+          <strong>{item.review ? t('待核对') : t('存在冲突')} · {t(item.reason)}</strong>
+          {' · '}{positions.find(row => row.id === item.target)?.text ?? (item.target || t('明确总时长'))}
+          {item.shot_ids.map(id => <span key={id}> · {t('第 {{count}} 镜', { count: shots.findIndex(s => s.id === id) + 1 })}</span>)}
+          <br />{item.impact} · {t(item.next_step)}
+        </p>)}
+      </details>
+    </section>}
     {!!shots.length && <p>
       {t('分镜预计合计')} · {total} {t('秒')}
       {exact != null && <> · {t('明确总时长')} · {exact} {t('秒')}

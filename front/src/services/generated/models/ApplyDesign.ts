@@ -7,6 +7,10 @@
  */
 export type ApplyDesign = {
     shot_id: string;
+    /**
+     * 本镜落实共用声画时机时相对镜头起点的秒数
+     */
+    cue_start?: (number | null);
     source: string;
     status: 'here' | 'elsewhere' | 'production' | 'exception' | 'conflict';
     note: string;

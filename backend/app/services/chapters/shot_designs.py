@@ -80,6 +80,7 @@ def shot_designs(plan, choices):
             row.changed = choice["basis"] != _basis(row.content)
             row.status = choice["status"]
             row.note = choice["note"]
+            row.cue_start = choice.get("cue_start")
             row.other_id = choice["other_id"]
         result[str(shot.id)] = rows
     for rows in result.values():
@@ -99,6 +100,8 @@ def apply_design(plan, detail, request):
     source = find(shot_id)
     if not source or not source.content:
         raise HTTPException(422, "请选择本镜当前适用的设计")
+    if request.cue_start is not None and (source.part != "cues" or request.status != "here"):
+        raise HTTPException(422, "只有本镜落实的声画时机可填写镜内起点")
     if request.other_id:
         other = find(request.other_id)
         if not other or other.status != "here" or other.changed:

@@ -262,6 +262,7 @@ DesignStatus = Literal["here", "elsewhere", "production", "exception", "conflict
 class ApplyDesign(BaseModel, extra="forbid", str_strip_whitespace=True):
     """单镜落实一条共同要求。由他镜承担时须指定已落实的镜头。"""
     shot_id: UUID
+    cue_start: float | None = Field(None, ge=0, strict=True, allow_inf_nan=False, description="本镜落实共用声画时机时相对镜头起点的秒数")
     source: str = Field(min_length=1)
     status: DesignStatus
     note: str = Field(min_length=1)
@@ -326,6 +327,7 @@ class PlanSummary(PlanIdentity):
 class ShotDesign(BaseModel):
     """正式决定在一镜内的定位，来源键独立于镜头顺序。"""
     source: str
+    cue_start: float | None = Field(None, exclude_if=lambda v: v is None)
     part: str
     target: str
     content: dict
@@ -335,7 +337,18 @@ class ShotDesign(BaseModel):
     other_id: UUID | None = None
 
 
+class ShotIssue(BaseModel):
+    """规则核对的实际镜头。整镜遗漏时按剧本顺序给出相邻锚点。"""
+    target: str
+    shot_ids: list[UUID]
+    reason: str
+    impact: str
+    next_step: str
+    review: bool = False
+
+
 class PlanRead(PlanIdentity):
+    shot_issues: list[ShotIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
     shot_timing: dict[str, ShotTiming] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shot_designs: dict[str, list[ShotDesign]] = Field(default_factory=dict)
     shots: list[PlanShot] = Field(default_factory=list)

@@ -1,4 +1,13 @@
 {
+  "镜内起点": "Start within shot",
+  "分镜规则核对": "Storyboard checks",
+  "缺少承担镜头": "No matching shot",
+  "交接次数不符": "Transfer count mismatch",
+  "发声者不一致": "Speaker mismatch",
+  "未安排正式对白": "Dialogue not scheduled",
+  "导演决定待落实": "Direction needs confirmation",
+  "明确时长不符": "Duration mismatch",
+  "反应提前": "Premature reaction",
   "请先核对共享拍摄空间，再授权分镜": "Review the shared space before authorizing the storyboard",
   "本场走位依赖通道，请先补齐共享拍摄空间的人物通行": "Blocking requires a path. Specify passage through the shared space first.",
   "补齐本场空间安排": "Complete the scene layout",
