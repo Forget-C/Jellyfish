@@ -12,6 +12,7 @@ import type { ReviewedProposal } from './ReviewedProposal';
 import type { SharedLook } from './SharedLook';
 import type { ShotDesign } from './ShotDesign';
 import type { ShotIssue } from './ShotIssue';
+import type { ShotMergeRecord } from './ShotMergeRecord';
 import type { ShotSplitRecord } from './ShotSplitRecord';
 import type { ShotTiming } from './ShotTiming';
 export type PlanRead = {
@@ -21,6 +22,7 @@ export type PlanRead = {
     shot_issues?: Array<ShotIssue>;
     shot_timing?: Record<string, ShotTiming>;
     shot_designs?: Record<string, Array<ShotDesign>>;
+    shot_merges?: Array<ShotMergeRecord>;
     shot_splits?: Array<ShotSplitRecord>;
     shots?: Array<PlanShot>;
     /**

@@ -1,4 +1,13 @@
 {
+  "合镜前": "Before merge",
+  "与下一镜合并": "Merge with next shot",
+  "核对两镜原稿与连续性，无法连续表达请取消合镜": "Check both original shots and cancel if they cannot play continuously.",
+  "采用前镜拍法": "Use first camera setup",
+  "采用后镜拍法": "Use second camera setup",
+  "按阶段保留": "Keep both in sequence",
+  "合镜拍法": "Merged camera setup",
+  "确认合镜": "Confirm merge",
+  "取消合镜": "Cancel merge",
   "镜内起点": "Start within shot",
   "分镜规则核对": "Storyboard checks",
   "缺少承担镜头": "No matching shot",

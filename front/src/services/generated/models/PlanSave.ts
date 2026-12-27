@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { ApplyDesign } from './ApplyDesign';
 import type { ManualObject } from './ManualObject';
+import type { MergeShots } from './MergeShots';
 import type { ObjectDecision } from './ObjectDecision';
 import type { ObjectDesign } from './ObjectDesign';
 import type { ObjectReview } from './ObjectReview';
@@ -22,6 +23,7 @@ export type PlanSave = {
     apply_design?: (ApplyDesign | null);
     add_shot?: (PlanShot | null);
     edit_shot?: (PlanShot | null);
+    merge_shots?: (MergeShots | null);
     split_shot?: (SplitShot | null);
     move_shot?: (string | null);
     delete_shot?: (string | null);
