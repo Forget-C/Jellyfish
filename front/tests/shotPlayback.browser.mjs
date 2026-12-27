@@ -38,8 +38,12 @@ try {
   first.external_sources.push(...variant.external_sources)
   const second = await segment('lime', 880)
   const later = await segment('yellow', 660)
+  document.cards.push({ id: 'sun', type: 'model.image', model_id: 'story-image-model',
+    prompt: { segments: [{ kind: 'text', id: 'day', text: 'sun' }] },
+    config: { count: 1, target_ratio: '1:1', resolution_profile: 'standard' } })
   document.cards.push({ id: 'red', type: 'content.image', file_id },
     { id: 'door', type: 'direction.shot', name: '开门', estimated_duration: { text: '1 秒' }, production_positions: [first, second],
+      productions: [{ model_card_id: 'sun', position_id: 'photo', role: 'image' }],
       alternatives: [{ alternative_id: 'still', replaces: 'whole', production_positions: [
         { position_id: 'photo', purpose: 'key_frame', external_sources: [{ card_id: 'red', file_id }] },
       ] }] },
@@ -246,5 +250,46 @@ try {
   await openCurrent()
   assert.match(await player.locator('strong').innerText(), /lime/)
   assert.deepEqual((await send(path)).document.cards.find(card => card.id === 'wait'), undone)
-  console.log('Official playback passed', id)
+  const endpoint = suffix => studio + '/generation-canvases/' + id + suffix + query
+  const { preview_token, diagnostics } = await send(endpoint('/precheck'), { card_id: 'sun' })
+  assert.ok(preview_token, JSON.stringify(diagnostics))
+  await navigate('返回设计预览')
+  await button('全画布').click()
+  await button('正式连播').click()
+  await expectVideo('blue', false)
+  const original = await player.locator('video').elementHandle()
+  const initial = await original.evaluate(el => {
+    el.playbackRate = 0.25
+    el.focus()
+    return { time: el.currentTime, src: el.currentSrc }
+  })
+  const { run_id } = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token })
+  let published
+  for (let i = 0; i < 40; i++) {
+    const runtime = await send(endpoint('/runtime'))
+    published = runtime.current_outputs.sun?.[0]?.file_id
+    if (published) {
+      assert.equal(runtime.runs.find(run => run.id === run_id).nodes[0].outputs[0].file_id, published)
+      break
+    }
+    await page.waitForTimeout(100)
+  }
+  assert.ok(published)
+  await player.getByRole('button', { name: new RegExp('试看.*' + published.slice(0, 8)) }).waitFor({ timeout: 4000 })
+  assert.ok(await original.evaluate((el, start) => el.isConnected && el === document.activeElement &&
+    el.currentSrc === start.src && !el.paused && el.currentTime > start.time, initial))
+  await navigate('暂停连播')
+  const edit = await send(path)
+  assert.equal(edit.document.cards.find(c => c.id === 'door').production_positions[0].selection.file_id, first.external_sources[0].file_id)
+  const { cards } = edit.document
+  cards.unshift(...cards.splice(cards.findIndex(c => c.id === 'wait'), 1))
+  await send(path, { request_id: crypto.randomUUID(), expected_revision: edit.revision, document: edit.document }, 'PUT')
+  await page.reload()
+  await button('画布成果').click()
+  await start()
+  await gap()
+  await navigate('下一镜')
+  await expectVideo('blue', true)
+  assert.deepEqual((await send(path)).document, edit.document)
+  console.log('Official playback passed', id, published)
 } finally { await cleanup() }
