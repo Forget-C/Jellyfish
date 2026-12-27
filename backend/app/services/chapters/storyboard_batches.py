@@ -16,6 +16,10 @@ from app.services.directing.errors import DirectingOutputError
 from app.services.directing.task_budget import CORRECTION_LIMIT, LIMITS, BudgetedModel, BudgetExceeded
 
 
+class _NoNewEvidence(ValueError):
+    """重复查询已送达的同一证据，不能再靠关联重试开启同一轮。"""
+
+
 def _size(value):
     # JSON 材料嵌套在消息字符串中，包含转义和 UTF-8 多字节开销。
     return len(dumps(dumps(value, ensure_ascii=False), ensure_ascii=False).encode())
@@ -431,6 +435,8 @@ def _repair(llm, inputs, groups, result, saved):
             break
         except (HTTPError, APIError, TimeoutError, RuntimeError, ValueError) as error:
             result['failed_batches'] = [sorted(allowed or members)]
+            if isinstance(error, _NoNewEvidence):
+                result['repair_stop'] = 'no_progress'
             if _unresolved(error):
                 result['pending_request'] = True
             if isinstance(error, BudgetExceeded):
@@ -546,5 +552,5 @@ def _ask(llm, inputs, data, allowed, cache, receipts):
                 allowed.update(item['id'] for item in content['members'])
             messages.append(ToolMessage(content=dumps(content, ensure_ascii=False), tool_call_id=key))
         if len(cache) == previous:
-            raise ValueError('整理查询未获得新依据')
+            raise _NoNewEvidence('整理查询未获得新依据')
     raise TimeoutError('整理已取消')

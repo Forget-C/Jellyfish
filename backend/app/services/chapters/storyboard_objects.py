@@ -330,10 +330,24 @@ async def submit_organization(db, project_id, draft, body):
     """已有成员按原始提取任务固定，不能将换批后的同名对象纳入范围。"""
     from app.services.chapters.storyboard_identity import overview
     from app.services.chapters.storyboard_organization import draft_scene_context, member_basis
-    request = dict(operation=OBJECT_ORGANIZATION, request_id=body.request_id.hex, request_payload=body.model_dump(mode='json'),
+    request = dict(operation=OBJECT_ORGANIZATION, request_id=body.request_id.hex, request_payload=body.model_dump(
+                       mode='json', exclude={'request_limit'} if body.request_limit == 12 else set()),
                    target_type='storyboard_organization', target_id=draft.id)
     if await find_one_shot_request(db, **request):
         return
+    # 原提交已在上面查回。换请求号不确认重复风险，只拦截重叠的成员或提取来源。
+    unresolved = await db.execute(select(
+        Task.input_snapshot['manual_targets'], Task.input_snapshot['organization_sources'], Task.result,
+    ).where(Task.project_id == project_id, Task.target_id == draft.id, Task.target_type == 'storyboard_organization',
+            or_(Task.error_code == 'chapter_request_unknown', Task.result['pending_request'].as_boolean().is_(True))))
+    for targets, sources, result in unresolved:
+        if targets:
+            overlaps = targets.items() & body.members.items()
+        else:
+            sources = sources or (result or {}).get('sources') or result or {}
+            overlaps = any(isinstance(key, str) and key in body.members.values() for key in sources.values())
+        if overlaps:
+            raise HTTPException(409, '整理请求结果尚未核实')
     review = await overview(db, project_id, draft)
     visible = {item.candidate.id: item.task_id for item in review.items if not item.read_only}
     baseline = body.members if body.scope == 'all' else body.visible

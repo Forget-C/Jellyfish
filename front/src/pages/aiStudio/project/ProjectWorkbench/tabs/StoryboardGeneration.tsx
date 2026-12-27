@@ -648,8 +648,8 @@ export function StoryboardGeneration({ temporary, projectId, chapterId, draft, p
     {cancelledOrganization && <small role="status">{uiText("整理已取消")}</small>}
     {completion && <small role="status">{completion}</small>}
     {failedOrganization && <BudgetRetry key={failedOrganization} taskId={failedOrganization}
-      disabled={toolsBlocked || busy || browsing || !!organizing} onRetry={() => void update(xStoryboardModel =>
-        StudioChaptersService.retryStoryboardObjectOrganization({ xStoryboardModel, ...location, taskId: failedOrganization }))} />}
+      disabled={toolsBlocked || busy || browsing || !!organizing} onRetry={additionalRequests => void update(xStoryboardModel =>
+        StudioChaptersService.retryStoryboardObjectOrganization({ xStoryboardModel, ...location, additionalRequests, taskId: failedOrganization }))} />}
   </>
   if (cross && !progress) return <WorkspaceLayout className="storyboard-generation" aria-label={uiText("全场对象管理")}>
     {actions && createPortal(organization, actions)}
@@ -1372,11 +1372,12 @@ function DecisionCards({ question, questionId, title, choices, text, busy, block
   </section>
 }
 
-function BudgetRetry({ taskId, disabled, onRetry, scene, clue }: { clue?: boolean; scene?: boolean; taskId: string; disabled: boolean; onRetry: () => void }) {
+function BudgetRetry({ taskId, disabled, onRetry, scene, clue }: { clue?: boolean; scene?: boolean; taskId: string; disabled: boolean; onRetry: (additionalRequests?: number) => void }) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [repair, setRepair] = useState(false)
   const [unknown, setUnknown] = useState(false)
+  const [blocked, setBlocked] = useState(false)
   const [modelError, setModelError] = useState('')
   const [status, setStatus] = useState<{ reason: string; issues: string[]; pending: boolean; done: number; remaining: number; requests: number; seconds: number } | null>()
   const [error, setError] = useState('')
@@ -1385,6 +1386,7 @@ function BudgetRetry({ taskId, disabled, onRetry, scene, clue }: { clue?: boolea
     void request.then(({ data }) => {
       setUnknown(data?.error_code === 'chapter_request_unknown' || !!data?.result?.pending_request)
       const result = data?.result
+      setBlocked(!scene && !clue && result?.repair_stop === 'no_progress')
       setRepair(!!result?.storyboard_structure?.draft)
       setModelError(result?.model_changed || (data?.error_code === 'chapter_model_changed' && data.error) || '')
       setStatus(result?.stop_reason ? { reason: result.stop_reason, pending: !!result.pending_request,
@@ -1393,30 +1395,36 @@ function BudgetRetry({ taskId, disabled, onRetry, scene, clue }: { clue?: boolea
         remaining: result.failed_batches?.length, requests: result.request_limit, seconds: result.seconds_limit } : null)
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
-  }, [taskId, scene])
+  }, [taskId, scene, clue])
   if (status === undefined) return error ? <small role="status">{error}</small> : null
+  if (blocked) return <small role="status">{uiText("整理未取得新依据，请核对后再处理")}</small>
+  if (unknown && !scene && !clue) return <small role="status">{uiText("整理结果未核实，重试可能重复计费")}</small>
   if (!status) return <>
     {unknown && <small role="status">{scene || clue ? uiText("模型请求结果未核实，重试可能重复计费，请确认后再重试") : uiText("整理结果未核实，重试可能重复计费")}</small>}
     {scene && <small>{repair ? uiText("沿用原生成依据和保留的草案，仅修复未解决的问题，可能产生费用。")
       : uiText("沿用原生成依据，重试失败步骤，可能产生费用。")}</small>}
     {modelError && !scene && <small role="status">{modelError}</small>}
-    <Button type={scene && repair ? "primary" : "default"} size={scene ? "middle" : "small"} disabled={disabled} onClick={onRetry}>
+    <Button type={scene && repair ? "primary" : "default"} size={scene ? "middle" : "small"} disabled={disabled} onClick={() => onRetry()}>
       {scene ? repair ? uiText("继续修复") : uiText("重试本场") : clue ? uiText("全章线索分析未完成 · 重试") : uiText("重试失败范围")}
     </Button>
   </>
+  const allowIncrement = !scene && !clue && status.requests < 12
   return <>
     <Button size="small" onClick={() => setOpen(true)}>{scene ? uiText("查看本场限额") : uiText("整理达到限额")}</Button>
     <Modal open={open} title={scene ? uiText("本场达到限额") : uiText("整理达到限额")} onCancel={() => setOpen(false)}
-      cancelText={uiText("结束本次处理")} okText={uiText("追加额度并继续")} okButtonProps={{ disabled }}
-      onOk={() => { setOpen(false); onRetry() }}>
+      cancelText={uiText("结束本次处理")} okText={uiText("追加额度并继续")} okButtonProps={{ disabled, hidden: !scene && !allowIncrement }}
+      onOk={() => { setOpen(false); onRetry(allowIncrement ? 1 : undefined) }}>
       <p>{uiText(status.reason)}</p>
       {status.issues.length > 0 && <ul>{status.issues.map((item, i) => <li key={i}>{item}</li>)}</ul>}
       {status.pending && <p>{uiText("模型请求结果未核实，重试可能重复计费，请确认后再重试")}</p>}
       <p>{scene ? uiText("已保留 {{done}} 个镜头，继续处理本场未完成的步骤。", { done: status.done })
         : uiText("已完成 {{done}} 批，剩余 {{remaining}} 批", { done: status.done, remaining: status.remaining })}</p>
-      <p>{uiText("仅继续未完成的范围，最多追加 {{requests}} 次模型请求、{{seconds}} 秒，可能产生费用。", {
+      {allowIncrement && <p>{uiText("本次整理的请求上限从 {{before}} 次增至 {{after}} 次，其他限额不变，可能产生费用。", {
+        before: status.requests, after: status.requests + 1,
+      })}</p>}
+      {scene && <p>{uiText("仅继续未完成的范围，最多追加 {{requests}} 次模型请求、{{seconds}} 秒，可能产生费用。", {
         requests: status.requests, seconds: status.seconds,
-      })}</p>
+      })}</p>}
     </Modal>
   </>
 }

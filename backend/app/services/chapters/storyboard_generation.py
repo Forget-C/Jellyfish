@@ -398,6 +398,7 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
 
 
 class OrganizationRequest(Contract):
+    request_limit: int = Field(default=12, ge=1, le=12, strict=True)
     request_id: UUID = Field(strict=False)
     revision: int
     members: dict[str, str | None] = Field(min_length=1)
@@ -415,17 +416,21 @@ async def organize(db, project_id, chapter_id, draft_id, body: OrganizationReque
     return await progress(db, row, project_id)
 
 
-async def retry_organization(db, project_id, chapter_id, draft_id, task_id):
+async def retry_organization(db, project_id, chapter_id, draft_id, task_id, additional_requests=0):
     """按失败回执重放一次整理，不能由客户端指定成员或提取任务。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     draft = read_draft(row)
     await storyboard_objects.load_object_statuses(db, project_id, draft)
     if draft.organization_tasks.get(task_id) == 'failed' or dict(draft.clue_tasks).get(task_id) == 'failed':
-        await TaskService(db).retry(task_id, request_id=task_id, reject_active=False)
-    elif not await db.scalar(select(Task.id).where(
+        await TaskService(db).retry(task_id, request_id=task_id, reject_active=False,
+                                    organization_increment=additional_requests)
+    else:
+        child = await db.scalar(select(Task).where(
             Task.project_id == project_id, Task.target_type.in_(('storyboard_organization', 'storyboard_clues')),
-            Task.target_id == draft.id, Task.retry_of_task_id == task_id)):
-        raise HTTPException(409, '请刷新并核对最新对象候选')
+            Task.target_id == draft.id, Task.retry_of_task_id == task_id))
+        if not child or child.input_snapshot.get('organization_increment', 0) != additional_requests:
+            raise HTTPException(409, '请刷新并核对最新对象候选')
+        require_task_initiator(db, child)
     return await progress(db, row, project_id)
 
 
@@ -798,6 +803,8 @@ async def stop(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUI
         if len(remaining) == len(waiting):
             raise HTTPException(409, '当前等待授权不属于该用户')
         row.waiting_authorizations = remaining
+        # 同一前场重新授权后，撤回前的承接确认仍须失效。
+        row.revision += 1
     row.record_action()
     await db.flush()
     return await progress(db, row, project_id)

@@ -10,7 +10,7 @@ from .controlled import BACKEND, CHAPTER, provider, wait_for, workload
 from .shooting_baseline import count_updates, rss, update_metrics
 
 
-@pytest.mark.parametrize('scope', ['backtrack', 'proof', 'partial', 'all', 'custom', 'replace', 'move', 'queries', 'limit', 'repeat', 'organization-read', 'followup', 'settled'])
+@pytest.mark.parametrize('scope', ['unknown', 'extend', 'backtrack', 'proof', 'partial', 'all', 'custom', 'replace', 'move', 'queries', 'limit', 'repeat', 'organization-read', 'followup', 'settled'])
 def test_manual_organization(scope):
     assert not (BACKEND / '.env').exists()
     with workload(answers(scope), provider_handler=provider) as (client, database, receipts, launch):
@@ -48,6 +48,8 @@ def test_manual_organization(scope):
         }
         body = dict(request_id=str(uuid4()), revision=draft['revision'],
                     scope='all' if scope in ('all', 'partial', 'proof', 'backtrack') else 'custom', members=members, visible=visible)
+        if scope in ('extend', 'unknown', 'repeat'):
+            body['request_limit'] = 2 if scope == 'extend' else 5
         if scope in ('replace', 'move'):
             mismatch = dict(body, request_id=str(uuid4()), members=dict.fromkeys(members, 'other-task'))
             assert client.post(path + '/object-organization', params=query, json=mismatch).status_code == 409
@@ -122,10 +124,57 @@ def test_manual_organization(scope):
                 assert sorted(item['reason'] for item in opened['report']['preview']) == ['independent', 'unfinished']
                 assert outcome['result']['repair_stop'] == 'no_progress'
                 return
+            if scope == 'unknown':
+                assert outcome['result']['pending_request']
+                retry_path = path + '/object-organization/' + task + '/retry'
+                assert client.post(retry_path, params=query).status_code == 409
+                assert client.post(retry_path, params=dict(query, additional_requests=1)).status_code == 409
+                replay = dict(body, request_id=str(uuid4()))
+                assert client.post(path + '/object-organization', params=query, json=replay).status_code == 409
+                assert len(receipts) == 3
+                return
+            if scope == 'extend':
+                assert len(receipts) == 3
+                retry_path = path + '/object-organization/' + task + '/retry'
+                def retry(amount):
+                    return client.post(retry_path, params=dict(query, additional_requests=amount))
+
+                assert retry(-1).status_code == 422
+                assert retry(11).status_code == 409
+                assert client.post(retry_path, params=query).status_code == 409
+                child, = data(retry(1))['organization_tasks']
+                wait_for(worker, lambda: overview()['report']['id'] == child)
+                data(retry(1))
+                assert retry(2).status_code == 409
+                receipt = data(client.get('/api/v1/film/tasks/' + child + '/result'))
+                assert receipt['result']['organization_budget'] == dict(
+                    original=2, added=1, limit=3, used=3, remaining=0, approved_by_task=task)
+                assert receipt['usage']['plan']['corrections'] == 1
+                assert len(receipts) == receipt['usage']['plan']['requests'] == 4
+                assert '模型请求 2/3' in receipts[-1]['request']['messages'][0]['content']
+                assert data(client.get(result + '/result'))['result'] == outcome['result']
+                fresh = dict(body, request_id=str(uuid4()))
+                redo, = data(client.post(path + '/object-organization', params=query, json=fresh))['organization_tasks']
+                wait_for(worker, lambda: overview()['report']['id'] == redo)
+                redo_result = data(client.get('/api/v1/film/tasks/' + redo + '/result'))
+                assert redo_result['result']['organization_budget'] == dict(
+                    original=2, added=0, limit=2, used=1, remaining=1, approved_by_task=None)
+                assert len(receipts) == 5
+                assert data(client.get('/api/v1/film/tasks/' + child + '/result'))['result'] == receipt['result']
+                return
             if scope in ('limit', 'repeat'):
                 assert outcome['usage']['plan']['tools'] == (10 if scope == 'limit' else 1)
                 assert len(receipts) == (13 if scope == 'limit' else 4)
                 assert opened['report']['entries'][0]['reason'] == 'failed'
+                if scope == 'repeat':
+                    retry_path = path + '/object-organization/' + task + '/retry'
+                    assert client.post(retry_path, params=query).status_code == 409
+                if scope == 'limit':
+                    for _ in range(2):
+                        retry_path = path + '/object-organization/' + task + '/retry'
+                        assert client.post(retry_path, params=query).status_code == 409
+                        assert len(receipts) == 13
+                        assert data(client.get(result + '/result'))['usage']['plan']['corrections'] == 1
                 return
             assert all(row['reason'] == 'independent' for row in opened['report']['entries'])
             assert outcome['usage']['plan']['requests'] == len(receipts) == 4
@@ -173,6 +222,10 @@ def answers(scope):
         yield from proof_replies(scope)
         return
     yield '{"groups":[]}', 'stop'
+    if scope == 'unknown':
+        yield '', 'unknown'
+        yield '', 400
+        return
     if scope == 'partial':
         def partial(request):
             message = next(row for row in request['messages'] if row['role'] == 'user')
@@ -187,6 +240,7 @@ def answers(scope):
     if scope in ('limit', 'repeat'):
         for i, key in enumerate('bcdefghijkl' if scope == 'limit' else 'bb'):
             yield [dict(call, id=f'read-{i}', function=dict(call['function'], arguments=json.dumps(dict(scene=key))))], 'tool_calls'
+        yield '', 400
         return
     if scope == 'queries':
         queries = [dict(scene='b'), dict(scene='b'), dict(scene='c'), dict(scene='outside'),
@@ -195,6 +249,12 @@ def answers(scope):
                for i, args in enumerate(queries)], 'tool_calls'
     else:
         yield [call], 'tool_calls'
+
+    if scope == 'extend':
+        from .test_organization_capacity import independent
+        yield independent, 'stop'
+        yield independent, 'stop'
+        return
 
     def respond(request):
         message = next(row for row in request['messages'] if row['role'] == 'user')

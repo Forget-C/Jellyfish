@@ -269,6 +269,11 @@ class TaskService:
         if key:
             requests, seconds = task_budget.LIMITS[kind]
             accepted = prior.get(key, {})
+            if key == 'organization_limits':
+                if previous:
+                    accepted = dict(accepted, requests=accepted['requests'] + snapshot.get('organization_increment', 0))
+                else:
+                    accepted = {'requests': snapshot.get('agent_request', {}).get('request_limit', requests)}
             frozen_snapshot[key] = dict(requests=min(requests, accepted.get('requests', requests)),
                                                       seconds=min(seconds, accepted.get('seconds', seconds)))
             if key in ('note_limits', 'division_limits', 'storyboard_limits') or object_entry(row):
@@ -353,7 +358,7 @@ class TaskService:
         await self.db.execute(delete(Task).where(Task.id.in_(task_ids)))
 
     async def retry(self, task_id: str, *, request_id: str, reject_active: bool,
-                    agent_request: dict | None = None) -> tuple[Task, bool]:
+                    agent_request: dict | None = None, organization_increment: int = 0) -> tuple[Task, bool]:
         """复制原任务输入，按原任务和动作标识重放受理；调用方负责核对业务准入与占用锁。"""
         source = await self._lock(task_id)
         if source is None:
@@ -361,6 +366,8 @@ class TaskService:
         require_task_initiator(self.db, source)
         await require_task_access(self.db, source.project_id, task_id=source.id)
         from app.services.generation_canvas.retirement_upgrade import EXPIRED_REASON, RETIRED_STAGE
+        if organization_increment and source.target_type != 'storyboard_organization':
+            raise HTTPException(409, '只能追加整理请求')
         if source.stage == RETIRED_STAGE:
             raise HTTPException(409, detail=EXPIRED_REASON)
         existing = await self.db.scalar(select(Task).where(
@@ -369,6 +376,8 @@ class TaskService:
         ))
         if existing is not None:
             require_task_initiator(self.db, existing)
+            if existing.input_snapshot.get('organization_increment', 0) != organization_increment:
+                raise HTTPException(409, detail='task_request_conflict')
             if agent_request is not None and existing.input_snapshot.get("agent_request") != agent_request:
                 raise HTTPException(409, detail="task_request_conflict")
             if trace_receipt:
@@ -405,11 +414,26 @@ class TaskService:
             # 原入口以耗尽任务重试表示追加，须在创建关联任务、判断是否继承用量之前确定。
             snapshot['budget_extension'] = source.error_code == 'chapter_budget_exhausted'
         if source.target_type == 'storyboard_organization':
+            if (source.result or {}).get('repair_stop') == 'no_progress':
+                raise HTTPException(409, '整理未取得新依据，请核对后再处理')
+            if source.error_code == 'chapter_request_unknown' or (source.result or {}).get('pending_request'):
+                raise HTTPException(409, '整理请求结果尚未核实')
+            if not snapshot.get('organization_limits'):
+                raise HTTPException(409, '原整理额度无法核实')
+            limit = snapshot['organization_limits']['requests']
+            usage = (source.execution_state or {}).get('budget_usage', {})
+            if organization_increment:
+                from app.services.chapters.source_execution import approve_organization_requests
+                root = await self._operation_root(snapshot['operation_root'])
+                approve_organization_requests(source, self.db.access.principal, organization_increment, root)
+            snapshot['organization_increment'] = organization_increment
+            if usage.get('requests', 0) >= limit + organization_increment:
+                raise HTTPException(409, '整理请求已达上限')
             snapshot.pop('await_extractions', None)
             snapshot['object_order'] = str(time_ns())
-            snapshot['budget_extension'] = bool((source.result or {}).get('stop_reason'))
-            if snapshot.get('operation_root') and snapshot['budget_extension']:
-                snapshot['operation_extensions'] = snapshot.get('operation_extensions', 0) + 1
+            # 停止原因不是追加授权。旧快照中的自动补额标记也不能重置重试用量。
+            snapshot.pop('budget_extension', None)
+            snapshot.pop('operation_extensions', None)
             snapshot.setdefault('organization_root', source.id)
             if failed := (source.result or {}).get('failed_batches'):
                 snapshot['retry_batches'] = failed

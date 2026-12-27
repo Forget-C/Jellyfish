@@ -927,6 +927,12 @@ class TaskWorker:
                     raise
                 groups, result = storyboard_batches.timeout_result(payload, budget)
 
+            if budget:
+                added = task.input_snapshot.get('organization_increment', 0)
+                result['organization_budget'] = dict(
+                    original=budget.requests - added, added=added, limit=budget.requests,
+                    used=budget.usage['requests'], remaining=max(0, budget.requests - budget.usage['requests']),
+                    approved_by_task=task.retry_of_task_id if added else None)
             if result.get('failed_batches'):
                 result['sources'] = task.input_snapshot.get('organization_sources') or task.result or {}
 
