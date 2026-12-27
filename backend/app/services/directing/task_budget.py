@@ -177,9 +177,9 @@ def account_operation(root, row, budget, pending):
     root.execution_state = {**state, 'operation_usage': used}
 
 
-def workbench_division(task):
-    """工作台划分只使用已提交的原文快照，不进入画布的章节补查。"""
-    return task.kind == 'directing_divide' and task.target_type == 'directing_chapter'
+def workbench_chapter_text(task):
+    """工作台划分和整章检查使用提交的章节快照，无需章节补查工具。"""
+    return task.kind in ('directing_divide', 'directing_shooting_check') and task.target_type == 'directing_chapter'
 
 
 class ChapterBudget(ExecutionBudget):
@@ -187,7 +187,7 @@ class ChapterBudget(ExecutionBudget):
 
     @staticmethod
     def applies(task):
-        if workbench_division(task):
+        if workbench_chapter_text(task):
             return True
         return task.kind in ('chapter_analysis', 'shooting_direction') or (
             task.kind in LIMITS and (task.target_type or '').startswith('storyboard_'))

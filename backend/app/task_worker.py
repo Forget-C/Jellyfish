@@ -53,7 +53,7 @@ from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError, InterruptedDirection
 from app.services.chapters.editor_usage import APPEARANCE_TEXT_TARGETS, EDITOR_OPERATIONS, METERED_OPERATIONS, EditorUsage, active_editor_usage
-from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, SourceQuestion, active_budget, workbench_division
+from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, SourceQuestion, active_budget, workbench_chapter_text
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.chapters.storyboard_delivery import advance_delivery
 from app.services.directing.storyboard_assembly import validate_storyboard
@@ -139,8 +139,8 @@ class WorkerLimits:
 
 
 async def _budgeted_text_model(db, task, basis):
-    """工作台纯文本划分核实原模型，其他章节任务仍需工具能力。"""
-    if workbench_division(task):
+    """工作台纯文本任务核实原模型，其他章节任务仍需工具能力。"""
+    if workbench_chapter_text(task):
         return await resolve_task_model_execution(db, basis, ModelCategoryKey.text, for_dispatch=True)
     return await resolve_chapter_model(db, basis)
 

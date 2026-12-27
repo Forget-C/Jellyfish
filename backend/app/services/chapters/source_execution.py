@@ -17,10 +17,11 @@ from .source_reviews import planned_requests, review_key
 
 
 def note_entry(task):
-    """只接入草稿的选文提炼与独立拍摄分析，工作台整章检查另行受理。"""
+    """拍摄说明提炼、草稿分析和工作台整章检查共用说明任务额度及执行进展。"""
     return (task.kind, task.target_type) in {
         ("directing_note_extract", "storyboard_note_extraction"),
         ("directing_shooting_check", "storyboard_notes"),
+        ("directing_shooting_check", "directing_chapter"),
     }
 
 

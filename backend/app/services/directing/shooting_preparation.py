@@ -148,10 +148,12 @@ class ShootingPreparationService(DivisionService):
             return TaskCreatedRead(task_id=existing.id, status=TaskStatus(existing.status), reused=True)
         text = await source_text(self.db, chapter, body.source_version)
         self._validate_notes(text, body.preparation)
+        record = await self._record(chapter_id, body.source_version, locked=True)
         inputs = ShootingCheckInput(script_text=text, shooting_preparation=body.preparation,
                                     source_explanations=self._explanations(chapter, body.source_version))
         return await create_one_shot_task(self.db, **lookup, inputs=inputs, project_id=self.project_id,
             metadata={'chapter_id': chapter_id, 'source_version': body.source_version},
+            snapshot_metadata={'note_revision': record.version if record else 0},
             reject_active=False, model_id=body.model_id, title="整章拍摄检查")
 
     async def read_check(self, chapter_id, task_id):
@@ -163,10 +165,14 @@ class ShootingPreparationService(DivisionService):
         args = task.input_snapshot.get('agent_input') or task.input_snapshot['run_args']
         request = task.input_snapshot.get('agent_request') or task.input_snapshot['request']
         version = request.get('source_version')
+        record = await self._record(chapter_id, version)
+        revision = record.version if record else 0
+        # 旧报告没有保存修订号，不能凭相同的原文解释推定其仍覆盖已保存的新决定。
+        current = task.input_snapshot.get('note_revision', 0) == revision
         return ShootingCheckRead(task_id=task.id, status=task.status, error=task.error_message,
             source_text=args['script_text'], preparation=args['shooting_preparation'],
             report=task.result if task.status == 'succeeded' else None,
-            basis_current=args.get('source_explanations', []) == self._explanations(chapter, version))
+            basis_current=current and args.get('source_explanations', []) == self._explanations(chapter, version))
 
     async def latest_check(self, chapter_id, source_version):
         """Recover the latest whole-chapter check for the selected source version."""
