@@ -1942,7 +1942,11 @@ async def lifespan(_app):
                 count = json.loads(request.content)['n']
                 assert count == (2 if os.getenv('CANVAS_SINGLE_FRAME') == '1' else 3)
                 images = []
-                for color in ('navy', 'teal', 'gold')[:count]:
+                colors = ('navy', 'teal', 'gold')
+                if os.getenv('CANVAS_HISTORY_CHECK'):
+                    control['image_batch'] = control.get('image_batch', 0) + 1
+                    colors = [(control['image_batch'], index, 128) for index in range(count)]
+                for color in colors[:count]:
                     buffer = BytesIO()
                     Image.new('RGB', (640, 360), color).save(buffer, 'PNG')
                     data = buffer.getvalue()
