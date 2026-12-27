@@ -12,7 +12,7 @@ import { DesignReferenceContext, ReferencedDesignFieldEditor } from './DesignRef
 import { DesignMetadataLine } from './DesignMetadataLine'
 import { ShotProductions } from './ShotProductions'
 import { ShotParticipants } from './ShotParticipants'
-import { ShotPositions } from './ShotPositions'
+import { ShotArrangements } from './ShotPositions'
 import { designFieldEntries } from './designFieldReferences'
 import type { CardRendererProps } from './rendererRegistry'
 import './designPresetEditor.css'
@@ -69,7 +69,7 @@ export function DesignCardEditor({ card: raw, document, onChange, disabled, edit
             purpose="design" value={fields[id]} onChange={value => onChange({ ...card, [id]: value })} />)}
         </div>
         <ShotParticipants key={card.id} shot={card} document={document} disabled={disabled} onChange={participants => onChange({ ...card, participants })} />
-        <ShotPositions productions={card.productions} items={card.production_positions} disabled={disabled} onChange={production_positions => onChange({ ...card, production_positions })} />
+        <ShotArrangements shot={card} disabled={disabled} onChange={onChange} />
         <ShotProductions onTransfer={onTransferProduction} key={String(editorOpen)} shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />
     </section>
     {references && <div className="design-preset-candidates">{references.renderCandidates()}</div>}

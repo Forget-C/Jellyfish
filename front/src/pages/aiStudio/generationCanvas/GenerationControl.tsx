@@ -5,7 +5,7 @@ import type { CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutpu
 import { useUiText } from '../../../uiText'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { productionLabels } from './ShotProductions'
-import { positionLabels } from './ShotPositions'
+import { arrangedPositions, positionText } from './ShotPositions'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
 import { canvasNodeStatusLabels } from './useGenerationCanvasRuntime'
 
@@ -89,17 +89,17 @@ export function GenerationControl({ canvas, catalog, nodes, outputs, onLocate, o
       const scene = shotId && canvas.storyboard?.scenes?.find(item => item.shot_ids.includes(shotId))
       const open = expanded.includes(shot.id)
       const productions = shot.productions ?? []
-      const positions = shot.production_positions ?? []
+      const positions = arrangedPositions(shot)
       return <section key={shot.id}>
         {scene && <small>{scene.title}</small>}
         <Button variant="quiet" aria-expanded={open} onClick={() => toggle(shot.id)}>
           {canvas.display_titles?.['card:' + shot.id] || shot.name || t('镜头卡')}
         </Button>
         {open && <Flex vertical gap="small">
-          {positions.map((position, index) => {
+          {positions.map(position => {
             const linked = productions.filter(item => item.position_id === position.position_id)
             return <div key={position.position_id}>
-              <strong>{t(positionLabels[position.purpose])} {index + 1}</strong>
+              <strong>{positionText(t, position)}</strong>
               {position.intent && <span> · {position.intent}</span>}
               {linked.length ? linked.map(item => {
                 const card = byId.get(item.model_card_id)

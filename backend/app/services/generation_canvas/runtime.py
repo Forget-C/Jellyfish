@@ -43,10 +43,13 @@ def _production(node: CanvasRunNode) -> CanvasRunProduction | None:
             if item['model_card_id'] != node.card_id:
                 continue
             position_id = item.get('position_id')
-            purpose = next((position['purpose'] for position in shot.get('production_positions', [])
+            arrangement = next((alt for alt in shot.get('alternatives', [])
+                                if any(p['position_id'] == position_id for p in alt['production_positions'])), shot)
+            purpose = next((position['purpose'] for position in arrangement.get('production_positions', [])
                             if position['position_id'] == position_id), None)
             return CanvasRunProduction(shot_card_id=shot['id'], shot_id=shot.get('shot_id'),
-                                       role=item['role'], position_id=position_id, purpose=purpose)
+                                       role=item['role'], position_id=position_id, purpose=purpose,
+                                       alternative_id=arrangement.get('alternative_id'))
     return None
 
 
