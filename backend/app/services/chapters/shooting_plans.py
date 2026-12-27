@@ -88,10 +88,15 @@ def blocking_positions(item, people):
              or "present" in modes or "hidden" in modes)}
 
 
+def _image_binding(ref):
+    """调整顺序不重新选图。已固定的图片可以与当前场次默认图不同。"""
+    return {k: v for k, v in ref.items() if k != "input_order"}
+
+
 async def _check_images(db, chapter, plan, before):
     """启用时核实原件，历史固定图即使已失效也可以逐处解除。"""
     changed = [(shot, pid, ref) for shot, pid, span_id, ref in player_images(plan.shots)
-               if before.get((shot["id"], pid, span_id)) != ref]
+               if before.get((shot["id"], pid, span_id)) != _image_binding(ref)]
     if not changed:
         return
     objects = enumerate_objects(AdoptedScript.model_validate(plan.structured_script),
@@ -623,7 +628,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
-        before = {(shot["id"], pid, span_id): ref for shot, pid, span_id, ref in player_images(plan.shots)}
+        before = {(shot["id"], pid, span_id): _image_binding(ref) for shot, pid, span_id, ref in player_images(plan.shots)}
         if body.apply_design:
             for index, row in enumerate(plan.shots):
                 if (row["id"] == str(body.apply_design.shot_id) and body.apply_design.technique

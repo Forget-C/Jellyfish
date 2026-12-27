@@ -105,6 +105,7 @@ try {
     await page.getByRole('button', { name: '指定本镜图片' }).first().click({ timeout: 5000 })
     await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
     await page.getByLabel('图片用途').fill('只参考右手')
+    await page.getByLabel('图片输入顺序').fill('2', { timeout: 4000 })
     if (spans) {
       await page.getByRole('button', { name: '新增动作片段' }).first().click({ timeout: 5000 })
       await page.getByLabel('片段动作').fill('翻窗')
@@ -116,6 +117,7 @@ try {
       await click('指定片段图片')
       await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
       await page.getByLabel('图片用途').last().fill('翻窗背影')
+      await page.getByLabel('图片输入顺序').last().fill('1')
     }
     assert.deepEqual((await send(studio + '/files/' + image)).plan_locations, [])
   }
@@ -130,9 +132,11 @@ try {
       const [a, b] = result.shots[0].staging.players
       assert.equal(b.spans, undefined)
       assert.equal(a.spans[0].reference.file_id, image)
+      assert.equal(a.spans[0].reference.input_order, 1)
       assert.equal((await send(studio + '/files/' + image)).plan_locations[1].span_id, a.spans[0].id)
     }
     assert.equal(result.shots[0].staging.players[0].reference.file_id, image)
+    assert.equal(result.shots[0].staging.players[0].reference.input_order, 2)
     assert.equal((await send(studio + '/files/' + image)).plan_locations[0].participant_id, 'player0')
   }
   assert.equal(result.shots.length, 1)
@@ -372,7 +376,7 @@ try {
   for (const session of [page, other]) {
     const region = session.getByRole('region', { name: '文字分镜' })
     const text = await region.innerText()
-    for (const word of [...Object.values(fields), ...(spans ? ['替身甲', '翻窗背影'] : []), ...(images ? ['只参考右手'] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
+    for (const word of [...Object.values(fields), ...(spans ? ['替身甲', '翻窗背影', '图1.1', '输入顺序 1'] : []), ...(images ? ['只参考右手', '输入顺序 2', image] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
     if (margin) {
       for (const word of ['计划使用 12 秒', local ? '计划生成 15 秒' : '计划生成 13 秒', local ? '制作余量 3 秒' : '制作余量 1 秒', '重叠 0 秒', '费用未知',
         '素材实际时长未知', '后期', '保持姿态，不多敲或提前转身', '不重放第三声']) assert.ok(text.includes(word), word)

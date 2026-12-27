@@ -10,4 +10,5 @@ export type PlayerImage = {
     object_id: string;
     purpose: string;
     source: 'shot' | 'scene';
+    input_order?: (number | null);
 };
