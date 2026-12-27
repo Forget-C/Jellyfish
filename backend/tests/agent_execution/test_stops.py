@@ -119,3 +119,21 @@ def test_regression_cycle_survives_recovery_until_related_counterevidence_is_aut
         allowed = ae.check_budget(budget, {"corrections": 1}).reason == "allow"
         result = updated.reassess(fact, authorized=True, within_limits=allowed, terminal=False)
         assert result.stop_reason(OWNER) == expected
+
+
+def test_same_diagnosis_with_fresh_counterevidence_is_not_a_stale_retry():
+    judgment = ae.Judgment("甲拥有", "交接与所属冲突", "查物主")
+    diagnosis = ae.Finding(OWNER, "diagnosis", label="物主未明")
+    first = ae.Exploration().observe(
+        "核对", (ae.Query(OWNER, (diagnosis,)),), judgments={OWNER: judgment},
+    )
+    renamed = ae.Finding(OWNER, "diagnosis", label="尚未确定归属")
+    denial = ae.Finding(OWNER, "counterevidence", "甲否认")
+    queries = (ae.Query(OWNER, (renamed,)), ae.Query(OWNER, (denial,)))
+    for order in (queries, queries[::-1]):
+        updated = first.observe("关联重试", order, judgments={OWNER: judgment})
+        assert updated.progress.gains == {denial}
+        assert updated.progress.unresolved == {OWNER}
+        assert updated.stop_reason(OWNER) is None
+        repeated = updated.observe("再核对", order, judgments={OWNER: judgment})
+        assert repeated.stop_reason(OWNER, alternative=True) == "no_progress"
