@@ -229,6 +229,10 @@ if __name__ == '__main__':
     if sys.argv[1] == 'withdraw-later':
         asyncio.run(withdraw_later())
         sys.exit(0)
+    if sys.argv[1] == 'revocable-project':
+        from .test_mysql_revocation import revocable_worker
+        asyncio.run(revocable_worker())
+        sys.exit(0)
     if sys.argv[1] == 'withdrawn':
         asyncio.run(resume_without_project())
         sys.exit(0)
