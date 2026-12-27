@@ -933,6 +933,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
     if (!mapping.size) return null
     return <section aria-label={uiText('重新预演审批')}>
       <AssistantEditGroups groups={entries.map(([id, { group }]) => ({ ...group, id }))} undone={[]}
+        versionOf={group => mapping.get(group.id)!.version.request_id}
         placement={decisionPlacement('preview:' + turn.request_id, true)}
         reviewStorageKey={reviewKey(projectId, canvasId, 'card', turn.request_id)}
         cardTitles={cardTitles}
@@ -1147,7 +1148,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
               else conflictReviewScopes.current.delete(turn.request_id)
             }}>
           {proposalActions(turn)}
-          {previewBatches.has(turn.request_id) ? null : turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
+          {previewBatches.has(turn.request_id) ? null : turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} versionOf={() => turn.request_id} audit={turn.approval_audit}
             placement={decisionPlacement('approval:' + turn.request_id, true)}
             reviewStorageKey={reviewKey(projectId, canvasId, 'card', turn.request_id)}
             onReviewScopeChange={scope => {

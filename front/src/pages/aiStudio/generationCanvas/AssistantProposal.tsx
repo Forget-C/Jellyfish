@@ -165,9 +165,10 @@ export type ApprovalBatchSelection = {
 }
 
 /** Select independent groups while preserving a single save and undo for the chosen set. */
-export function AssistantEditGroups({ groups, undone, current, editDisabled, placement,
+export function AssistantEditGroups({ groups, versionOf, undone, current, editDisabled, placement,
   readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, onReviewScopeChange, onBatchReady, onFeedback, feedbackState }: {
   groups: CanvasAssistantEditGroup[]
+  versionOf?: (group: CanvasAssistantEditGroup) => string
   undone: string[]
   audit?: CanvasAssistantApprovalAudit[] | null
   readOnly?: boolean
@@ -291,14 +292,17 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
     })
   }
 
-  const groupDetails = (batchReview && placement ? [] : groups).map(group => {
+  const groupDetails = (batchReview && placement ? activeGroups : groups).map(group => {
+    const version = batchReview && placement && versionOf?.(group)
     const isPending = pending.includes(group)
     const outcome = [...(audit ?? [])].reverse().find(entry => entry.group_ids?.includes(group.id))?.outcome
     const conflict = isPending && groupHasChanged(group)
     return <div key={group.id} className="canvas-assistant-edit-group">
       <details key={activeReview ? activeReview[0] : undefined}
         open={!batchReview && (outcome === 'conflict' || (isPending && (group.id === firstGroupId || conflict)))}>
-        <summary>{isPending ? readOnly ? uiText(group.title) : conflict ? uiText('与当前画布冲突') : uiText('查看差异')
+        <summary title={version || undefined}>{version ? <>{uiText(group.title)} · {uiText('待审版本 {{version}} · {{count}} 项', {
+          version: version.slice(0, 8), count: group.edits.length,
+        })} · {uiText('查看差异')}</> : isPending ? readOnly ? uiText(group.title) : conflict ? uiText('与当前画布冲突') : uiText('查看差异')
           : <>{uiText(group.title)} · <span>{uiText(group.state === 'applied' ? (undone.includes(group.id) ? '曾写入，后已撤销' : '已写入画布')
             : outcome === 'approved' ? '已批准，等待执行'
             : outcome === 'failed' ? '执行失败' : outcome === 'blocked' ? '执行受阻'
@@ -394,6 +398,7 @@ export function AssistantEditGroups({ groups, undone, current, editDisabled, pla
           </details>)}
         <strong>{uiText('影响范围')}</strong>
         <p>{confirmationScopeSummary(activeGroups.map(group => ({ group })), activeReview[0], document, uiText, generationCount)}</p>
+        {groupDetails}
       </section>
       {batch.needsNewFinalChoice && <small>{uiText('待确认范围已变化，请重新核对最后一张卡。')}</small>}
       <AssistantConfirmationOptions key={activeReview[0]} count={batch.count}
