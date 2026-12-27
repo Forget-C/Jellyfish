@@ -94,6 +94,22 @@ try {
   await page.locator('[data-card-id="red"]').press('Shift+F10')
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await page.getByText('请先移除镜头参与者的图片参考', { exact: false }).first().waitFor()
+  const current = await send(path)
+  const draft = current.document
+  const linked = draft.cards.find(c => c.id === 'shot')
+  linked.production_positions = [{ position_id: 'main', purpose: 'video' }]
+  linked.productions = [{ position_id: 'main', role: 'segment', model_card_id: 'video' }]
+  draft.cards.push({ id: 'video', type: 'model.video', model_id: 'story-video-model', config: { seconds: 5, resolution: '720p' },
+    prompt: { segments: [{ id: 'prompt', kind: 'text', text: '背影转身，问：“江涛去哪了？”' }] } })
+  const order = ['blue', 'red']
+  draft.input_order.video = { subject_image: order.map(c => 'for-' + c) }
+  for (const source_card of order) draft.edges.push({ id: 'for-' + source_card, source_card, source_port: 'image',
+    target_card: 'video', target_port: 'subject_image' })
+  await send(path, { expected_revision: current.revision, request_id: crypto.randomUUID(), document: draft }, 'PUT')
+  const preview = await send(studio + '/generation-canvases/' + id + '/precheck' + query, { card_id: 'video' })
+  assert.equal(preview.can_run, true, JSON.stringify(preview.diagnostics))
+  assert.deepEqual(preview.input.video_media.subjects.map(group => [group.name, group.media.map(m => m.file_id)]),
+    [['林渡-青年', [files[0].file_id]], ['林渡-老年', [files[1].file_id]]])
   await send(controls, { subject: ['default', 'reader'] })
   const reader = await device()
   await reader.goto(page.url())

@@ -1676,3 +1676,31 @@ async def test_kling_3_ordinary_references_precheck_submit_and_poll(runtime, ima
                                            [(r.method, str(r.url)) for r in requests])
     assert [r['file_id'] for r in node['provider_receipt']['images']] == file_ids
     assert image_storage['generated/' + accepted.json()['data']['task_ids'][0] + '/0'][0] == b'generated video'
+
+
+def test_shot_scope_prefers_selected_front_view_and_never_adds_dialogue_names():
+    draft = document([{'kind': 'text', 'id': 'body', 'text': '林渡背影问：“江涛在哪里？”'}]).model_dump(mode='json')
+    draft['cards'][2] = {'type': 'reference.character', 'id': 'unused', 'name': '江涛', 'object_id': 'other',
+                         'image_binding': {'file_id': 'other'}}
+    draft['cards'].append({'type': 'direction.shot', 'id': 'shot',
+        'productions': [{'model_card_id': 'v', 'role': 'segment'}],
+        'participants': [{'participant_id': 'young', 'identity': '林渡', 'look': '青年', 'visible': '背影',
+                          'references': [{'card_id': 'a', 'file_id': 'a', 'purpose': '正面照'}]}]})
+    cap = CanvasModelCapability(model_id='m', modality='video', input_ports=['subject_image'], ratios=['16:9'])
+    compiled = compile_card(CanvasDocument.model_validate(draft), 'v', capability=cap)
+    assert compiled.automatic_subject_images == {'a': '林渡-青年'}
+    shot = draft['cards'][-1]
+    shot['participants'][0]['references'].append({'card_id': 'b', 'file_id': 'b', 'purpose': '服饰'})
+    ambiguous = compile_card(CanvasDocument.model_validate(draft), 'v', capability=cap)
+    assert not ambiguous.can_run and not ambiguous.automatic_subject_images
+    assert any(issue.code == 'SUBJECT_IMAGE_AMBIGUOUS' and 'run' in issue.blocks for issue in ambiguous.diagnostics)
+    video = next(item for item in draft['cards'] if item['id'] == 'v')
+    video['input_bindings'] = [{'id': 'chosen', 'input_port': 'subject_image', 'subject_name': '林渡-青年',
+                                 'source': ref('b')['source']}]
+    chosen = compile_card(CanvasDocument.model_validate(draft), 'v', capability=cap)
+    assert not chosen.automatic_subject_images and chosen.video_media.subjects[0].media[0].file_id == 'b'
+    video['input_bindings'][0]['source'] = ref('unused')['source']
+    draft['cards'][2].pop('image_binding')
+    stale = compile_card(CanvasDocument.model_validate(draft), 'v', capability=cap)
+    assert not stale.can_run and not stale.automatic_subject_images
+    assert any(issue.code == 'SUBJECT_IMAGE_UNAVAILABLE' and 'run' in issue.blocks for issue in stale.diagnostics)
