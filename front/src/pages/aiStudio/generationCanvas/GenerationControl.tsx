@@ -5,7 +5,7 @@ import type { CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutpu
 import { useUiText } from '../../../uiText'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { productionLabels } from './ShotProductions'
-import { arrangedPositions, positionText } from './ShotPositions'
+import { arrangedPositions, externalSourceTitle, positionText } from './ShotPositions'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
 import { canvasNodeStatusLabels } from './useGenerationCanvasRuntime'
 
@@ -101,11 +101,15 @@ export function GenerationControl({ canvas, catalog, nodes, outputs, onLocate, o
             return <div key={position.position_id}>
               <strong>{positionText(t, position)}</strong>
               {position.intent && <span> · {position.intent}</span>}
-              {linked.length ? linked.map(item => {
+              {position.external_sources?.map(source => <Flex key={source.card_id} wrap gap="small" align="center">
+                <span>{t('外部成果')} · {externalSourceTitle(t, canvas, source.card_id)}</span>
+                <Button size="small" onClick={() => onLocate(source.card_id)}>{t('定位原卡')}</Button>
+              </Flex>)}
+              {linked.map(item => {
                 const card = byId.get(item.model_card_id)
                 return card && row(card)
-              })
-                : <small>{t('尚未建卡')}</small>}
+              })}
+              {!linked.length && !position.external_sources?.length && <small>{t('尚未建卡')}</small>}
             </div>
           })}
           {productions.filter(item => !item.position_id).map(item => {

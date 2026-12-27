@@ -12,7 +12,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
-  const { send } = storyboardRequests(page, controls)
+  const { send, headers } = storyboardRequests(page, controls)
   const subject = user => send(controls, { subject: ['default', user] })
   await subject('admin')
   await send(studio + '/chapters', { id: 'trial', project_id: 'canvas-project', title: '试拍', index: 1, raw_text: '' })
@@ -76,11 +76,29 @@ try {
   await button('整镜视频 2').click()
   await add('动态色块')
   const saved = await save()
+  await button('生成控制').click()
+  const drawer = page.getByRole('complementary', { name: '生成控制' })
+  await drawer.getByRole('button', { name: '开门' }).click()
+  await drawer.getByText('外部成果 · 动态色块', { exact: true }).waitFor({ timeout: 4000 })
+  await drawer.getByText('外部成果 · 红图', { exact: true }).waitFor()
+  assert.equal(await drawer.getByText('尚未建卡').count(), 0)
+  await drawer.getByRole('article').getByText(/蓝图/).waitFor()
+  assert.equal(await drawer.getByText('外部成果 · 蓝图', { exact: true }).count(), 0)
   const first = saved.document.cards[0]
   assert.deepEqual(first.productions, shot.productions)
   assert.deepEqual(first.production_positions.map(item => item.external_sources), [
     [{ card_id: 'photo', file_id: photo }], [{ card_id: 'clip', file_id: clip }],
   ])
+  for (const invalid of [[{ card_id: 'clip', file_id: clip }], [{ card_id: 'photo', file_id: ref }],
+    [{ card_id: 'missing', file_id: photo }], Array(2).fill({ card_id: 'photo', file_id: photo })]) {
+    const document = structuredClone(saved.document)
+    document.cards[0].production_positions[0].external_sources = invalid
+    const rejected = await page.request.put(endpoint, { headers: headers(), data: {
+      request_id: crypto.randomUUID(), expected_revision: saved.revision, document,
+    } })
+    assert.equal(rejected.status(), 422, await rejected.text())
+    assert.match(await rejected.text(), /INVALID_EXTERNAL_SOURCE/)
+  }
   for (const file of [photo, clip, ref]) assert.equal((await page.request.delete(studio + '/files/' + file)).status(), 409)
   await subject('reader')
   await open()
