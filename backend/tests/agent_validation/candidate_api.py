@@ -58,7 +58,8 @@ if __name__ == '__main__':
 
     tightened()
     if 'requests' in (task := json.loads(args.tighten).get('task', {})):
-        requests, seconds = task_budget.LIMITS['directing_divide']
-        task_budget.LIMITS['directing_divide'] = min(requests, task['requests']), seconds
+        for kind in ('directing_divide', 'directing_storyboard'):
+            requests, seconds = task_budget.LIMITS[kind]
+            task_budget.LIMITS[kind] = min(requests, task['requests']), seconds
     task_budget.source_limits = tightened
     uvicorn.run('app.main:app', fd=args.fd, log_level=args.log_level)

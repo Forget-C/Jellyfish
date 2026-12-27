@@ -45,6 +45,7 @@ from app.services.generation_canvas.model_options import get_canvas_model_option
 from app.services.generation_canvas.document_save import prepare_document
 from app.services.directing.storyboard_save import StoryboardSaveEvidence
 from app.services.generation_canvas.store import CanvasStore
+from app.services.llm.model_capabilities import require_storyboard_tools
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.task_execution import freeze_model_execution
 from app.services.llm.resolver import get_model_by_category
@@ -641,6 +642,9 @@ class SceneStoryboardService(SceneObjectService):
             if not canvas_id and objects.source_changed:
                 raise ValueError('场次原文范围已变化，请先刷新对象准备')
             model, production, capability = await self._storyboard_models(body)
+
+        if body.interactive:
+            await require_storyboard_tools(self.db, original.input_snapshot['model_id'] if original else model.id)
 
         if canvas_id:
             canvas, prior_task_id = await self._reextract_baseline(sequence, chapter, canvas_id, body)

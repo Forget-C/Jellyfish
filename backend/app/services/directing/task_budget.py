@@ -190,7 +190,7 @@ class ChapterBudget(ExecutionBudget):
 
     @staticmethod
     def applies(task):
-        if workbench_chapter_text(task):
+        if workbench_chapter_text(task) or (task.kind == 'directing_storyboard' and task.input_snapshot.get('storyboard_limits')):
             return True
         return task.kind in ('chapter_analysis', 'shooting_direction') or (
             task.kind in LIMITS and (task.target_type or '').startswith('storyboard_'))
@@ -209,7 +209,7 @@ class ChapterBudget(ExecutionBudget):
         snapshot = task.input_snapshot
         if limits := (snapshot.get('note_limits') or snapshot.get('division_limits') or
                       snapshot.get('organization_limits') or snapshot.get('clue_limits') or
-                      snapshot.get('extraction_limits')):
+                      snapshot.get('extraction_limits') or snapshot.get('storyboard_limits')):
             budget.requests = min(budget.requests, limits['requests'])
             budget.limit_seconds = min(budget.limit_seconds, limits['seconds'])
         if kind == 'shooting_direction' and snapshot['agent_input'].get('split'):
@@ -258,6 +258,8 @@ class ChapterBudget(ExecutionBudget):
             for key, value in extra.items():
                 budget.operation_limits[key] += extensions * value
         budget.plan_id = (snapshot.get('task_public_metadata') or {}).get('draft_id') or task.target_id
+        if snapshot.get("storyboard_limits"):
+            budget.plan_id = budget.operation_root
         budget.is_draft = bool((snapshot.get('task_public_metadata') or {}).get('draft_id'))
         if snapshot.get('budget_extension'):
             budget.base_stage = 'additional'

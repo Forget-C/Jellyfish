@@ -42,7 +42,7 @@ from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.chapters.simplification import freeze_editor
 from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
-    chapter_entry, finish_source, freeze_preparation, freeze_source, note_entry, reserve_source, settle_late_source, settle_source, source_tool_decision,
+    chapter_entry, finish_source, freeze_preparation, freeze_source, interactive_storyboard, note_entry, reserve_source, settle_late_source, settle_source, source_tool_decision,
     consistent_source_usage, track_source, transfer_exploration,
 )
 from app.services.chat.lab_activity import analysis_activity, split_operation, start_analysis
@@ -261,7 +261,7 @@ class TaskService:
         if (kind in METERED_OPERATIONS and "agent_output_version" in snapshot) or target_type in APPEARANCE_TEXT_TARGETS:
             freeze_editor(row, self.db.access.principal)
         prior = previous.input_snapshot if previous else {}
-        key = 'note_limits' if note_entry(row) else {
+        key = 'storyboard_limits' if interactive_storyboard(row) else 'note_limits' if note_entry(row) else {
             'directing_divide': 'division_limits', 'directing_object_organize': 'organization_limits',
             'directing_chapter_clues': 'clue_limits',
             'directing_object_extract': 'extraction_limits',
@@ -271,7 +271,7 @@ class TaskService:
             accepted = prior.get(key, {})
             frozen_snapshot[key] = dict(requests=min(requests, accepted.get('requests', requests)),
                                                       seconds=min(seconds, accepted.get('seconds', seconds)))
-            if key in ('note_limits', 'division_limits') or task_budget.workbench_chapter_text(row):
+            if key in ('note_limits', 'division_limits', 'storyboard_limits') or task_budget.workbench_chapter_text(row):
                 freeze_preparation(row, self.db.access.principal, prior)
         if kind == 'chapter_analysis':
             if not chapter_entry(row):
@@ -741,7 +741,7 @@ class TaskService:
             save_usage(row)
             if budget := task_budget.active_budget.get():
                 budget.responses.clear()
-            row.storyboard_interaction = {**(row.storyboard_interaction or {}), 'request_state': 'ready',
+            row.execution_state = {**(row.execution_state or {}), 'request_state': 'ready',
                                           'unvalidated_responses': []}
         if used_seconds is not None:
             state = row.execution_state or {}
@@ -787,9 +787,11 @@ class TaskService:
         row.stage = AWAITING_STORYBOARD_ANSWER
         row.worker_instance_id = row.deadline_at = row.progress = None
         row.result = deepcopy(draft)
-        self._storyboard_event(row, 'storyboard.question', question, pending=question, unvalidated_responses=[],
+        row.execution_state = dict(row.execution_state or {}, unvalidated_responses=[], budget_usage=budget_usage,
+                                   used_seconds=used_seconds, claim_start_used_seconds=None)
+        self._storyboard_event(row, 'storyboard.question', question, pending=question,
                                pending_scope=question_scope, pending_groups=groups, pending_alternatives=alternatives, pending_phase=phase, pending_proposal=proposal, pending_capability=capability,
-                               resume=None, repair=None, budget_usage=budget_usage, used_seconds=used_seconds, claim_start_used_seconds=None)
+                               resume=None, repair=None)
         self._publish_status(row)
         await self.db.flush()
         return True
@@ -1543,6 +1545,8 @@ class TaskService:
             reason = '模型请求结果未核实，重试可能重复计费，请确认后再重试'
             reserved = row.execution_state.get('dispatch_budget')
             result = dict(budget=dict(reserved, stop_reason=reason)) if reserved else None
+            if interactive_storyboard(row) and row.result:
+                result = {**row.result, **(result or {})}
             await self.finish(task_id, error_code='chapter_request_unknown', error=reason, result=result)
             return True
         interactive_checkpoint = (not ChapterBudget.applies(row) and row.kind == 'directing_storyboard'

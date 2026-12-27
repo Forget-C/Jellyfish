@@ -69,6 +69,8 @@ class Task(Base, TimestampMixin):
             return self.execution_progress.get("notes")
         if self.execution_progress is not None and "objects_basis" in self.execution_progress:
             return self.execution_progress.get("objects")
+        if self.execution_progress is not None and "storyboard_basis" in self.execution_progress:
+            return self.execution_progress.get("storyboard")
         return self.storyboard_interaction
 
     @execution_state.setter
@@ -81,6 +83,8 @@ class Task(Base, TimestampMixin):
             self.execution_progress = {**self.execution_progress, "notes": state}
         elif self.execution_progress is not None and "objects_basis" in self.execution_progress:
             self.execution_progress = {**self.execution_progress, "objects": state}
+        elif self.execution_progress is not None and "storyboard_basis" in self.execution_progress:
+            self.execution_progress = {**self.execution_progress, "storyboard": state}
         else:
             self.storyboard_interaction = state
 
