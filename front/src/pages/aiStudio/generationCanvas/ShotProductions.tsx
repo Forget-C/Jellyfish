@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
-import { Flex, Select } from 'antd'
-import { ArrowDownOutlined, ArrowUpOutlined, DisconnectOutlined, PlusOutlined } from '@ant-design/icons'
+import { ConfigProvider, Flex, Select } from 'antd'
+import { ArrowDownOutlined, ArrowUpOutlined, DisconnectOutlined, AimOutlined, PlusOutlined } from '@ant-design/icons'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { useUiText } from '../../../uiText'
@@ -119,7 +119,8 @@ export function ProductionDialog({ shot, model, modelName, shotName, previous, d
 }
 
 /** 归属在镜头一侧维护。片段调序只交换连续片段，不移动其他制作项。 */
-export function ShotProductions({ shot, document, disabled, onTransfer, onChange }: {
+export function ShotProductions({ shot, document, disabled, onTransfer, onLocate, onChange }: {
+  onLocate?: (id: string) => void
   shot: ShotDesignCard; document: CanvasDocument; disabled?: boolean; onTransfer?: (id: string) => void; onChange: (items: ShotProduction[]) => void
 }) {
   const t = useUiText()
@@ -195,6 +196,9 @@ export function ShotProductions({ shot, document, disabled, onTransfer, onChange
           {linked}
         </WorkbenchButton> : usage(items[index], t('{{name}}的制作用途', { name }), nextRole => onChange(items.map((item, i) => i === index ? { ...item, role: nextRole } : item)))}
         <span title={name}>{position < 0 ? name : (position + 1) + '. ' + name}</span>
+        {onLocate && <ConfigProvider componentDisabled={false}>
+          <WorkbenchIconButton label={t('定位制作卡 {{name}}', { name })} icon={<AimOutlined />} onClick={() => onLocate(id)} />
+        </ConfigProvider>}
         {position >= 0 && <>
           <WorkbenchIconButton label={t('上移{{name}}', { name })} icon={<ArrowUpOutlined />} disabled={disabled || position === 0} onClick={() => move(index, segments[position - 1])} />
           <WorkbenchIconButton label={t('下移{{name}}', { name })} icon={<ArrowDownOutlined />} disabled={disabled || position === segments.length - 1} onClick={() => move(index, segments[position + 1])} />

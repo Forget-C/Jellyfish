@@ -1,3 +1,4 @@
+import { rememberDetached } from './productionRebuild'
 import { CardDesign } from './CanvasDesign'
 import { canvasDraftKey } from './canvasDraft'
 import type { AssistantHighlight } from './assistantHighlight'
@@ -43,7 +44,7 @@ import type { CanvasPoint } from '../../../components/canvas/geometry'
 import { createSurfaceGesture } from './surfaceGesture'
 import { createConnectionSession, type ConnectionState } from './connectionSession'
 import { createMoveTransaction } from './moveTransaction'
-import { arrangeGenerationCards, generationVisibleFrames, placeStoryboardCards, type GenerationCanvasLayoutPolicy } from './generationLayout'
+import { arrangeGenerationCards, generationVisibleFrames, placeProductions, placeStoryboardCards, type GenerationCanvasLayoutPolicy } from './generationLayout'
 import { useCanvasEditorReveal } from './useCanvasEditorReveal'
 import { readStoredGraphView, useGraphLayout } from './useGraphLayout'
 import type { GraphArrange, GraphSize } from './graphLayout'
@@ -778,7 +779,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     const requests = pendingModelAssignments.current
     return () => requests.clear()
   }, [document.id])
-  const edit = (next: CanvasDocument) => { if (!readonly) onChange(next) }
+  const edit = (next: CanvasDocument) => { if (!readonly) onChange(rememberDetached(latest.current, next)) }
   const renameCard = (id: string, value: string) => {
     const current = latest.current
     const titles = { ...current.display_titles }
@@ -1412,6 +1413,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   const point = (id: string) => layout.view.positions[id] || { x: 0, y: 0 }
   const { cardFrames, groupFrames } = generationVisibleFrames([...visibleCardIds, ...linkedResults.map(({ id }) => id)], viewGroups, point, cardSizes)
   const visibleFrames = [...cardFrames, ...groupFrames.values()]
+  const pendingProductions = useRef<{ shot: string; ids: string[] }>()
   const placementFrames = () => generationVisibleFrames([...visibleCardIds, ...linkedResults.map(({ id }) => id)],
     viewGroups, point, { ...cardSizes, ...pendingMediaSizes })
   const placementGeometry = useRef({ ratios, frames: visibleFrames })
@@ -1422,6 +1424,14 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   // 新卡和副本先挂载摘要测量，完成后在首次绘制前提交落点与可见性修正。
   useLayoutEffect(() => {
     if (!sizesReady || !layout.ready) return
+    const batch = pendingProductions.current
+    if (batch && cardSizes[batch.shot] && batch.ids.every(id => layout.view.positions[id] && cardSizes[id])) {
+      pendingProductions.current = undefined
+      const { cardFrames, groupFrames } = placementFrames()
+      const occupied = [...cardFrames.filter(frame => !batch.ids.includes(frame.id)), ...groupFrames.values()]
+      const added = placeProductions({ ...point(batch.shot), ...cardSizes[batch.shot] }, batch.ids, cardSizes, occupied)
+      layout.setView(previous => ({ ...previous, positions: { ...previous.positions, ...added } }))
+    }
     const creation = creationView.current
     if (creation && layout.view.positions[creation.cardId]) {
       creationView.current = undefined
@@ -1612,12 +1622,18 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
           <DetailRenderer productionAssociation={!sourceStack && productionRoles[detailCard.type || ''] && <ModelProduction key={detailCard.id} document={document}
             target={detailCard.id} disabled={!!detailReadonly} onSelect={id => setProduction({ source: id, target: detailCard.id })} />}
             defaultImageModelId={modelDefaults?.default_image_model_id}
+            onLocateProduction={id => {
+              clearSelection()
+              setSelected([id])
+              locateCardFromPanel.current?.(id)
+            }}
             onCreateProductions={(shot, cards) => {
               if (currentReadonly.current || latest.current !== document) return
               const next = { ...document, cards: [...(document.cards || []), ...cards] }
               const result = operations.update(next, shot)
-              if (result.document) edit(result.document)
-              else setReason(result.reason)
+              if (!result.document) { setReason(result.reason); return }
+              pendingProductions.current = { shot: shot.id, ids: cards.map(card => card.id) }
+              edit(result.document)
             }}
             onTransferProduction={target => setProduction({ source: detailCard.id, target })} suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
           onModelSelect={(id, source) => void selectModel(detailCard.id, id, source)} defaultModelId={defaultModelId}

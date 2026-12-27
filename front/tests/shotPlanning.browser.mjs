@@ -75,7 +75,7 @@ try {
   const changePositions = production_positions => ({ ...result.document, cards: [
     { ...result.document.cards[0], production_positions }, ...result.document.cards.slice(1),
   ] })
-  for (const invalid of [{ ...saved, purpose: 'audio' }, { ...saved, video_plan: { ...saved.video_plan, model_id: 'wrong' } }]) {
+  for (const invalid of [{ ...saved, manual_rebuild: 'yes' }, { ...saved, purpose: 'audio' }, { ...saved, video_plan: { ...saved.video_plan, model_id: 'wrong' } }]) {
     const rejected = await page.request.put(endpoint, { data: update(changePositions([invalid])) })
     assert.equal(rejected.status(), 422)
   }
@@ -198,7 +198,25 @@ try {
   assert.equal(altVideo.input_bindings[0].input_port, 'first_frame')
   assert.equal(altVideo.input_bindings[0].source.card_id, 'photo')
   assert.equal(altVideo.input_bindings[0].source.position, 0)
+  await page.reload()
+  await page.locator('article[data-card-id="door"]').press('Enter')
+  await button('实拍 4').click()
+  await page.getByRole('button', { name: /^解除外部成果 / }).click()
+  await page.getByRole('button', { name: /^解除制作归属 / }).first().click()
+  await save()
+  const detached = await read()
+  assert.deepEqual(detached.document.cards[0].production_positions.map(item => !!item.manual_rebuild),
+    [true, false, false, true, false])
+  await create()
+  await button('重建起始图 1').click({ timeout: 3000 })
+  await page.getByRole('combobox', { name: '规划图片模型' }).click()
+  await page.getByRole('option', { name: 'gpt-image-1', exact: true }).click()
+  await button('确认创建 1 张').click()
+  await save()
   const current = await read()
+  assert.equal(current.document.cards.length, alt.cards.length + 1)
+  assert.deepEqual(current.document.cards.find(card => card.id === image.id), image)
+  assert.ok(!current.document.cards[0].production_positions[0].manual_rebuild)
   const corridor = { ...shot, estimated_duration: { text: '12秒' }, production_positions: [
     { purpose: 'video', position_id: 'walk', start: '走廊', end: '转身', intent: '听完第三声才转身' },
   ] }
@@ -267,6 +285,70 @@ try {
     plannedSeconds += planned.document.cards.find(item => item.id === card.id).config.seconds
   }
   assert.equal(plannedSeconds, 13)
+  // 旧卡手工布局，另有同位置试验卡。仅补最后两个缺项。
+  const dense = structuredClone(planned.document)
+  const base = dense.cards[0]
+  base.production_positions.push(...cuts.map((cut, i) => ({ ...cut, position_id: 'gap-' + i })))
+  base.productions.push({ ...positions[0], model_card_id: 'linked' })
+  dense.groups = [
+    { id: 'manual', kind: 'group', name: '手工', card_ids: ['trial-0', 'trial-1'] },
+    { id: 'pile', kind: 'stack', name: '堆叠', card_ids: [image.id, later.id] },
+  ]
+  await send(endpoint, update(dense, planned.revision), 'PUT')
+  const geometry = () => page.evaluate(() => ({
+    transform: document.querySelector('.generation-world').style.transform,
+    frames: Object.fromEntries([...document.querySelectorAll('article[data-card-id], [data-group-id], [data-stack-id]')].map(el =>
+      [el.dataset.cardId || el.dataset.groupId || el.dataset.stackId,
+        { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }])),
+  }))
+  await create()
+  const beforeFill = await geometry()
+  assert.ok(beforeFill.frames.manual && beforeFill.frames.pile)
+  const path = '**/generation-canvases/' + id + '?project_id=*'
+  await page.route(path, async route => {
+    if (route.request().method() !== 'PUT') return route.continue()
+    const response = await route.fetch()
+    assert.ok(response.ok(), await response.text())
+    await route.abort('failed')
+  })
+  await button('确认创建 2 张').dblclick({ timeout: 5000 })
+  await closeCanvasDetails(page)
+  await button('保存画布').click()
+  await page.getByText('请求结果未知，请重试核实原请求', { exact: true }).first().waitFor()
+  await page.unroute(path)
+  const observer = await device()
+  const observed = await storyboardRequests(observer, controls).send(endpoint)
+  await observer.close()
+  const filled = observed.document
+  assert.equal(filled.cards.length, dense.cards.length + 2)
+  assert.deepEqual(filled.groups, dense.groups.map(group => ({ ...group, collapsed: false })))
+  const links = filled.cards[0].productions
+  assert.deepEqual(links.slice(0, 3), base.productions)
+  const [one, two] = links.slice(3).map(link => link.model_card_id)
+  const placed = await geometry()
+  assert.equal(placed.transform, beforeFill.transform)
+  for (const [key, { x, y }] of Object.entries(beforeFill.frames)) {
+    assert.equal(placed.frames[key].x, x, key)
+    assert.equal(placed.frames[key].y, y, key)
+  }
+  const firstAdded = placed.frames[one], secondAdded = placed.frames[two]
+  assert.ok(firstAdded.x >= placed.frames.door.x + placed.frames.door.w && firstAdded.x === secondAdded.x && secondAdded.y > firstAdded.y,
+    JSON.stringify(placed))
+  for (const added of [firstAdded, secondAdded]) for (const old of Object.values(placed.frames)) {
+    if (old !== added) assert.ok(added.x >= old.x + old.w || old.x >= added.x + added.w ||
+      added.y >= old.y + old.h || old.y >= added.y + added.h)
+  }
+  page.once('dialog', dialog => dialog.accept())
+  await page.reload()
+  await button('恢复本地内容').click()
+  await button('恢复本地内容').waitFor({ state: 'hidden' })
+  await page.locator('article[data-card-id="door"]').press('Enter')
+  await button('规划并创建').click()
+  await page.getByText('无需新增生成卡', { exact: true }).waitFor()
+  await button('取消').last().click()
+  await page.getByRole('button', { name: new RegExp('^定位制作卡 .*' + one.slice(0, 8)) }).click({ timeout: 3000 })
+  await page.locator('article[data-card-id="' + one + '"][data-selected="true"]').waitFor()
+  assert.deepEqual(await read().then(value => [value.revision, value.document.cards]), [observed.revision, filled.cards])
   const receipts = await send(controls)
   assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
   console.log('Shot planning passed', id)
