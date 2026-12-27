@@ -1,3 +1,4 @@
+import { useDrawerLocation } from './useDrawerLocation'
 import { ShotHandoff } from './ShotHandoff'
 import { ShotPreview } from './ShotPreview'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -165,7 +166,7 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
     ? uiText('{{name}} · 来源卡已删除', { name: source.name })
     : source.name
   const close = () => { setHandoff(undefined); previewTrigger.current = undefined; setView(undefined); setPreview(undefined) }
-  const locate = (cardId: string) => { close(); onLocate(cardId) }
+  const { locate, suspended, resume, discard } = useDrawerLocation(onLocate, close)
 
   const title = uiText(control ? '生成控制' : '画布成果')
   const uniqueSource = preview?.sources.length === 1 ? preview.sources[0] : undefined
@@ -177,12 +178,13 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
     setView('control')
   }
   return <>
+    {suspended && <Button size="small" onClick={resume}>{uiText('返回画布成果')}</Button>}
     <WorkbenchIconButton variant="quiet" label={uiText('生成控制')} icon={<ControlOutlined />} aria-expanded={control}
-      onClick={event => { trigger.current = event.currentTarget; if (control) close(); else showControl() }} />
-    <WorkbenchIconButton variant="quiet" label={uiText('画布成果')} icon={<FolderOpenOutlined />} aria-expanded={open}
-      onClick={event => { trigger.current = event.currentTarget; if (open) close(); else setView('files') }} />
+      onClick={event => { trigger.current = event.currentTarget; discard(); if (control) close(); else showControl() }} />
+    <WorkbenchIconButton variant="quiet" label={uiText('画布成果')} icon={<FolderOpenOutlined />} aria-expanded={open && !suspended}
+      onClick={event => { trigger.current = event.currentTarget; if (suspended) resume(); else if (open) close(); else setView('files') }} />
     <WorkbenchDetails drawer expandable ariaLabel={title} title={open && preview ? preview.name : title}
-      open={!!view} onClose={close} trigger={trigger.current}
+      open={!!view && !suspended} onClose={close} trigger={trigger.current}
       headerLeading={<>
         {open && preview && <WorkbenchIconButton variant="quiet" icon={<ArrowLeftOutlined />}
           label={uiText('返回画布文件')} onClick={() => setPreview(undefined)} />}
