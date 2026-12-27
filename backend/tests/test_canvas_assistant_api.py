@@ -1353,3 +1353,40 @@ async def test_canvas_followup_rechecks_current_service(canvas_client, monkeypat
                                           json={'request_id': 'new', 'text': '检查画布'})
         assert reply.detail['reply'] == '独立咨询'
         assert sent[1:] == [('canvas-text', 'Bearer new-test-key')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', ['refusal', 'content_filter', 'local', 'malformed', 'unknown', 429, 503])
+async def test_canvas_rejected_reply_never_becomes_an_answer(canvas_client, monkeypatch, failure):
+    sent = []
+    original = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        sent.append(json.loads(request.content))
+        if failure == 'unknown':
+            raise httpx.ReadTimeout('unknown', request=request)
+        if failure == 'malformed':
+            return httpx.Response(200, request=request, content=b'{')
+        if isinstance(failure, int):
+            return httpx.Response(failure, request=request)
+        reason = 'content_filter' if failure == 'content_filter' else 'stop'
+        return httpx.Response(200, request=request, json={
+            'id': 'reply', 'object': 'chat.completion', 'created': 1, 'model': 'canvas-text',
+            'choices': [{'index': 0, 'finish_reason': reason, 'message': {
+                'role': 'assistant', 'content': '不可采纳的正文', 'refusal': '拒绝' if failure == 'refusal' else None,
+            }}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = '非ASCII' if failure == 'local' else 'test-key'
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    canvas = (await canvas_client.post('/canvases', json={'name': '拒绝'})).json()['data']
+    path = f"/canvases/{canvas['id']}"
+    outcome = await observe_canvas_turn(canvas_client, path, json={'request_id': 'reject', 'text': '检查画布'})
+    assert len(sent) == (0 if failure == 'local' else 1)
+    assert outcome.event['type'] == 'turn.interrupted'
+    history = (await read_canvas_chat_snapshot(canvas_client, path)).json()['data']['history']
+    assert '不可采纳的正文' not in str(history)

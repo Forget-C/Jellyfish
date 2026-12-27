@@ -8,6 +8,7 @@ from PIL import Image
 import pytest
 
 from app.models.llm import Model
+from app.services.execution_limits import OPERATION_LIMITS
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
 from tests.chat_events import (canvas_chat_action_url, observe_canvas_turn, read_canvas_chat_snapshot,
                               read_canvas_events, save_canvas_for_chat)
@@ -1396,8 +1397,9 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('repeated,attempts', [(True, 2), (False, 3)])
-async def test_text_preview_repair_receives_the_remaining_attempts(canvas_client, monkeypatch, repeated, attempts):
+@pytest.mark.parametrize('repeated,attempts,limit', [(True, 2, 12), (False, 3, 12), (False, 2, 1)])
+async def test_text_preview_repair_receives_the_remaining_attempts(canvas_client, monkeypatch, repeated, attempts, limit):
+    monkeypatch.setitem(OPERATION_LIMITS, 'corrections', limit)
     async with canvas_client.canvas_sessions.begin() as db:
         model = await db.get(Model, 'canvas-text')
         model.capability_profile = {'tool_calling': {'declaration': 'unsupported'}}
