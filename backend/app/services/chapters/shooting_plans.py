@@ -579,6 +579,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     if body.shooting_order is not None:
         plan.selected_scenes = body.shooting_order
     await db.flush()
+    if body.revision:
+        from app.services.chapters.plan_wait import refresh_waits
+        await refresh_waits(db, chapter.project_id, plan)
     return plan
 
 

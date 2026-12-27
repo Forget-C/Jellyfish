@@ -58,7 +58,7 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
         if (!data) throw new Error()
         for (const row of data.items) {
           if (stopped) return
-          if (row.source?.chapter_id !== plan.chapter_id || row.status === 'cancelled' && row.task_id !== directionTask) continue
+          if (row.source?.chapter_id !== plan.chapter_id) continue
           const task = finished.get(row.task_id) ?? (await FilmService.getTaskResultApiV1FilmTasksTaskIdResultGet({ taskId: row.task_id })).data
           if (task && task.status !== 'queued' && task.status !== 'running') finished.set(row.task_id, task)
           if (task?.metadata?.plan_id === plan.id && task.metadata.chapter_id === plan.chapter_id) rows.push(task)
@@ -122,7 +122,7 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
     }
     // 同一专业、同一决定只看最近一次执行。后来人工补齐的决定覆盖旧失败。
     for (const task of tasks ?? []) {
-      if (task.status === 'cancelled') continue
+      if (task.status === 'cancelled' && !task.metadata?.wait_for_scene) continue
       const meta = task.metadata!
       for (const [part, target] of Object.entries<string>(meta.design_targets ?? {})) {
         if (!positions.has(target)) continue
@@ -152,7 +152,8 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
           continue
         }
         const unnecessary = current && outcome?.status === 'unnecessary'
-        const state = task.status === 'queued' ? t('已排队') : task.status === 'running' ? t('正在执行')
+        const state = task.status === 'cancelled' ? t('任务已取消') : task.stage === 'waiting_plan_storyboard' ? t('等待前场正式分镜')
+          : task.status === 'queued' ? t('已排队') : task.status === 'running' ? t('正在执行')
           : failed ? t('失败') + ' · ' + t('续办待授权') : outcome?.status === 'blocked' ? t('等待前置') + ' · ' + t('待补资料')
           : !current ? t('依据已变化') : unnecessary ? t('无需单独设计') : part === 'storyboard' ? t('待审') : t('待核对')
         rows.set(key, { part, target, state, text: outcome?.text || task.error || '', task,
@@ -174,6 +175,13 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
           {!plan.adopted_drafts?.[task.task_id] && task.metadata?.review_revision === plan.revision &&
             !!task.metadata.eligible_shots?.length &&
             <Button size="small" disabled={disabled} onClick={() => adoptDraft(task.task_id)}>{t('采用合格分镜')}</Button>}
+          {task.metadata?.wait_for_scene && <p>{t('等待前场正式分镜')} · {t('第 {{count}} 场', {
+            count: script.scenes.findIndex(row => row.id === task.metadata?.wait_for_scene) + 1,
+          })} · {t('前场全部条目须有正式镜头并通过规则核对。停止后可手动补齐再授权。')}</p>}
+          {(task.status === 'queued' || task.status === 'running') && <Button size="small" disabled={task.cancel_requested}
+            onClick={() => void FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({ taskId: task.task_id, requestBody: {} })
+              .then(() => setRefresh(value => value + 1)).catch(() => setError(true))}>
+            {task.stage === 'waiting_plan_storyboard' ? t('撤销等待授权') : t('停止本场分镜')}</Button>}
           {task.error && <p>{task.error}</p>}
           {task.result?.shots && <p>{task.result.draft_review?.complete ? t('独立审查完成') : t('独立审查未完成')}</p>}
           {task.result?.draft_review?.findings.map((issue: DraftFinding, index: number) =>

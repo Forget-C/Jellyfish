@@ -4,6 +4,10 @@
 /* eslint-disable */
 export type DirectionRequest = {
     /**
+     * 单独授权等待指定前场正式分镜齐备后自动生成一次本场草案
+     */
+    wait_for_scene?: (string | null);
+    /**
      * 仅生成指定场次的待审文字分镜，不写入正式镜头
      */
     storyboard?: boolean;
