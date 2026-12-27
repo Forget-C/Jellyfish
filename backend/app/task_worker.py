@@ -53,7 +53,7 @@ from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError, InterruptedDirection
 from app.services.chapters.editor_usage import EDITOR_OPERATIONS, EditorUsage, active_editor_usage
-from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, SourceQuestion, active_budget
+from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, SourceQuestion, active_budget, workbench_division
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.chapters.storyboard_delivery import advance_delivery
 from app.services.directing.storyboard_assembly import validate_storyboard
@@ -136,6 +136,13 @@ class WorkerLimits:
     request_seconds: int = 120
     execution_seconds: int = 1800
     tracking_seconds: int = 86400
+
+
+async def _budgeted_text_model(db, task, basis):
+    """工作台纯文本划分核实原模型，其他章节任务仍需工具能力。"""
+    if workbench_division(task):
+        return await resolve_task_model_execution(db, basis, ModelCategoryKey.text, for_dispatch=True)
+    return await resolve_chapter_model(db, basis)
 
 
 def _tracks_kling_external_id(task: Task) -> bool:
@@ -405,7 +412,7 @@ class TaskWorker:
                         async def verify(read=None):
                             """返回当前执行范围。指定补查时只重试该次读取，避免重跑模型。"""
                             async def check(db):
-                                await resolve_chapter_model(db, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
+                                await _budgeted_text_model(db, task, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
                                 if budget.source_basis:
                                     from app.services.chapters.analysis import verify_analysis_basis
                                     await verify_analysis_basis(db, task)
@@ -818,7 +825,7 @@ class TaskWorker:
                     agent_input = {**agent_input, 'chapter_clues': agent_input['chapter_clues'] + clues}
             if operation or task.kind == "directing_storyboard":
                 basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
-                cfg = (await resolve_chapter_model(db, basis) if budget else
+                cfg = (await _budgeted_text_model(db, task, basis) if budget else
                        await resolve_task_model_execution(db, basis, ModelCategoryKey.text))
                 params, model_name, profile = runtime_text_parameters(basis.model_params, cfg), basis.model_name, basis.capability_profile
                 if production := task.input_snapshot.get('production_execution_basis'):
