@@ -19,11 +19,12 @@ from app.services.one_shot_agents import PLAN_DIRECTION
 from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request
 
 
-Profession = Literal['direction', 'art', 'camera', 'sound', 'editing', 'performance', 'blocking', 'objects']
+Profession = Literal['storyboard', 'direction', 'art', 'camera', 'sound', 'editing', 'performance', 'blocking', 'objects']
 
 
 class DirectionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    storyboard: bool = Field(False, description='仅生成指定场次的待审文字分镜，不写入正式镜头')
     object_question: ObjectQuestion | None = None
     blocking: bool = Field(False, description="仅为指定剧本条目生成走位候选")
     performance: bool = Field(False, description="单独生成指定剧本参与者的本场表演")
@@ -56,6 +57,7 @@ class DirectionRequest(BaseModel):
 
 def direction_scope(plan, target, redo=False, *, profession: Profession = 'direction'):
     """正向投影正文。未决仅阻止包含相应位置的任务，不以原文或旧解释补项。"""
+    storyboard = profession == 'storyboard'
     camera = profession == 'camera'
     performance = profession == 'performance'
     sound = profession == 'sound'
@@ -72,6 +74,10 @@ def direction_scope(plan, target, redo=False, *, profession: Profession = 'direc
     decisions = {key: row['text'] for row in direction.get('shared', []) for key in row['targets']}
     decisions.update(direction.get('decisions', {}))
     existing = bool(statement) if not target else target in decisions
+    if storyboard:
+        if target not in plan.shooting_order or redo:
+            raise HTTPException(422, '请单独选择一场生成分镜草案')
+        existing = False
     if editing:
         if redo or target not in plan.shooting_order:
             raise HTTPException(422, '请选择单独一场剪辑范围')
@@ -121,7 +127,7 @@ def direction_scope(plan, target, redo=False, *, profession: Profession = 'direc
         if scene['id'] not in plan.shooting_order:
             continue
         names = {p['id']: p['name'] for p in scene['participants']}
-        positions = {p['id']: p.get('position', '') for p in scene['participants']} if camera or blocking or sound or performance else {}
+        positions = {p['id']: p.get('position', '') for p in scene['participants']} if storyboard or camera or blocking or sound or performance else {}
         items = []
         for item in scene['items']:
             if location and location not in (scene['id'], item['id']):
@@ -136,7 +142,7 @@ def direction_scope(plan, target, redo=False, *, profession: Profession = 'direc
                     key: value for key, value in direction.get('performance', {}).items() if key in positions})
             participants = [dict(name=names[key], **item['participation'].get(key, {}))
                             for key in item['participant_ids']]
-            if camera or blocking or sound or performance:
+            if storyboard or camera or blocking or sound or performance:
                 for key, participant in zip(item['participant_ids'], participants):
                     participant.update(id=key, position=positions.get(key, ""))
             items.append(dict(id=item['id'], kind=item['kind'], text=item['text'], participants=participants,
@@ -192,6 +198,21 @@ async def requested_scope(db, project_id, plan, target, redo, art_place, suggest
     """按专业限制外发内容。声音只读所选条目、本场可听关系、导演决定和相关要求。"""
     scope = direction_scope(plan, target, redo, profession=profession)
     scope.suggestion = suggestion
+    if profession == 'storyboard':
+        direction = plan.direction or {}
+        scene = scope.scenes[0]
+        scene['location'] = next(row.get('location') for row in plan.structured_script['scenes'] if row['id'] == target)
+        items = {row['id'] for row in scene['items']}
+        people = {p['id'] for row in scene['items'] for p in row['participants']}
+        design = {part: direction[part][target] for part in ('camera', 'editing') if target in direction.get(part, {})}
+        if target in direction.get('art', {}):
+            design['art'] = direction['art'][target]['text']
+        for part in ('sound', 'blocking', 'cues', 'performance'):
+            keys = people if part == 'performance' else items
+            design[part] = {k: v for k, v in direction.get(part, {}).items() if k in keys}
+        design['space'] = await adopted_space(db, project_id, direction, target)
+        scope.storyboard = dict(design=design, **visual_materials(plan, target, production_for_plan(plan), False))
+        scope.requirements = {k: v for k, v in scope.requirements.items() if v and k != 'target_video_model'}
     if scope.editing:
         scope.requirements = {key: value for key, value in scope.requirements.items()
                               if key in ('creative_direction', 'directing_requirements', 'editing_requirements',
@@ -277,6 +298,8 @@ def _work(scope):
     """美术与摄影共用场景资料，声音按条目独立。导演方向未定时不并发。"""
     if scope.parts:
         return set().union(*(_work(part) for part in scope.parts.values()))
+    if scope.storyboard:
+        return {('storyboard', scope.target)}
     if scope.sound:
         return {('sound', scope.target)}
     if scope.art or scope.camera:
@@ -351,6 +374,8 @@ async def submit_direction(db, chapter, plan_id, body):
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
     profession = body.single_profession()
+    if body.storyboard and (body.coordinate_from or body.suggestion):
+        raise HTTPException(422, '分镜草案仅使用本场已采用的设计')
     if body.reveal_check and (not body.camera or body.coordinate_from):
         raise HTTPException(422, '揭示核对只适用于单项摄影')
     if body.object_question:
@@ -369,6 +394,15 @@ async def submit_direction(db, chapter, plan_id, body):
         await _coordinate(db, chapter, plan, scope, body.coordinate_from)
     await _require_independent(db, chapter, plan.id, scope)
     metadata = dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision, basis_version=plan.basis_version)
+    if scope.storyboard:
+        from app.models.llm import ModelSettings
+        from app.services.llm.model_capabilities import require_storyboard_tools
+        model_id = await db.scalar(select(ModelSettings.default_text_model_id))
+        await require_storyboard_tools(db, model_id)
+        request['model_id'] = model_id
+        metadata['storyboard_model'] = model_id
+        if scope.storyboard['design']['space']:
+            metadata.update(uses_space=True, space_scene=body.target)
     if scope.parts:
         # 发起人可经只读任务回执核对丢失的受理响应，不必再次提交。
         metadata['collaboration_request'] = str(body.request_id)
@@ -382,7 +416,7 @@ async def submit_direction(db, chapter, plan_id, body):
         metadata.update(place_id=art['place']['id'], place_version=place_version(art['place']))
     return await create_one_shot_task(
         db, **request, inputs=scope, project_id=chapter.project_id, reject_active=False,
-        title='制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
+        title='生成分镜草案' if scope.storyboard else '制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
 
 
 async def verify_direction(db, project_id, plan_id, metadata, *, recording_result=False):
@@ -394,6 +428,9 @@ async def verify_direction(db, project_id, plan_id, metadata, *, recording_resul
     if (chapter.project_id != project_id or plan.id != metadata['plan_id']
             or (not recording_result and plan.revision != metadata['revision'])):
         raise HTTPException(409, '方案依据已变化，请重新核对')
+    if not recording_result and metadata.get('storyboard_model'):
+        from app.services.llm.model_capabilities import require_storyboard_tools
+        await require_storyboard_tools(db, metadata['storyboard_model'])
     if not recording_result and metadata.get('uses_space'):
         await adopted_space(db, project_id, plan.direction or {}, metadata.get('space_scene', metadata['target']))
     if not recording_result and metadata.get('place_id'):
@@ -458,6 +495,8 @@ async def check_choice(db, chapter, plan, task_id, direction, exclude_story_chan
     snapshot = task.input_snapshot
     meta = snapshot['task_public_metadata']
     scope = DirectionScope.model_validate(snapshot['agent_input'])
+    if scope.storyboard:
+        raise HTTPException(409, '待审分镜不能作为导演决定采用')
     result = task.result or {}
     target = scope.target
     if scope.parts:

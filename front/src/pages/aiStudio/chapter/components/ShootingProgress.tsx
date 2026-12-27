@@ -1,6 +1,6 @@
 import { Button, Space } from 'antd'
 import { useEffect, useRef, useState } from 'react'
-import { FilmService, type PlanRead, type TaskResultRead } from '../../../../services/generated'
+import { FilmService, type PlanRead, type PlanShot, type TaskResultRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { sceneDesigns } from './ShootingImpact'
 import { pendingScriptTargets } from './scriptItems'
@@ -19,6 +19,7 @@ type Props = {
 export function ShootingProgress(props: Props) {
   const t = useUiText()
   const [open, setOpen] = useState(!!props.directionTask)
+  useEffect(() => { if (props.directionTask) setOpen(true) }, [props.directionTask])
   return <section aria-label={t('设计进度')} style={{ marginBlock: 12, overflowWrap: 'anywhere' }}>
     <Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t('收起设计进度') : t('查看设计进度')}</Button>
     {open && <ProgressRows {...props} />}
@@ -77,7 +78,7 @@ function ProgressRows({ plan, work, directionTask, disabled, latestTask, review,
   const pending = pendingScriptTargets(script)
   const direction = plan.direction
   const labels: Record<string, string> = {
-    objects: t('制作对象补查'), camera: t('摄影'), art: t('美术'), sound: t('声音'), editing: t('剪辑'),
+    storyboard: t('分镜草案'), objects: t('制作对象补查'), camera: t('摄影'), art: t('美术'), sound: t('声音'), editing: t('剪辑'),
     direction: t('导演'), performance: t('表演'), blocking: t('走位'),
   }
   const order = work.length ? work : plan.shooting_order
@@ -111,7 +112,7 @@ function ProgressRows({ plan, work, directionTask, disabled, latestTask, review,
       const meta = task.metadata!
       for (const [part, target] of Object.entries<string>(meta.design_targets ?? {})) {
         if (!positions.has(target)) continue
-        const key = part + ':' + target
+        const key = part === 'storyboard' ? task.task_id : part + ':' + target
         const existing = rows.get(key)
         if (existing?.task) continue
         const outcome = task.result?.parts?.[part] ?? task.result
@@ -131,7 +132,7 @@ function ProgressRows({ plan, work, directionTask, disabled, latestTask, review,
         const unnecessary = current && outcome?.status === 'unnecessary'
         const state = task.status === 'queued' ? t('已排队') : task.status === 'running' ? t('正在执行')
           : failed ? t('失败') + ' · ' + t('续办待授权') : outcome?.status === 'blocked' ? t('等待前置') + ' · ' + t('待补资料')
-          : !current ? t('依据已变化') : unnecessary ? t('无需单独设计') : t('待核对')
+          : !current ? t('依据已变化') : unnecessary ? t('无需单独设计') : part === 'storyboard' ? t('待审') : t('待核对')
         rows.set(key, { part, target, state, text: outcome?.text || task.error || '', task,
           todo: part !== 'objects' && !active && !unnecessary, done: unnecessary })
       }
@@ -145,7 +146,14 @@ function ProgressRows({ plan, work, directionTask, disabled, latestTask, review,
         !items.length && !waits.length ? t('尚未处理') : partial ? t('部分完成') : t('设计进度')
       } · {t('必要待办')} {todos}</strong>
       {waits.map(item => <p key={item.id}>{t('待补资料')} · {item.text}</p>)}
-      {items.map(({ part, target, state, text, task }, i) => <p key={part + ':' + target}>
+      {items.map(({ part, target, state, text, task }, i) => part === 'storyboard' && task ?
+        <article key={task.task_id}>
+          <b>{labels[part]} · {state}</b> · {task.task_id.slice(0, 8)}
+          {task.error && <p>{task.error}</p>}
+          {task.result?.shots?.map((shot: Omit<PlanShot, 'id'>, index: number) =>
+            <p key={index}>{shot.item_ids.map(id => positions.get(id) || id).join(' · ')}<br />
+              {[shot.intent, shot.picture, shot.sound, shot.technique, shot.duration + 's'].filter(Boolean).join(' · ')}</p>)}
+        </article> : <p key={part + ':' + target}>
         <b>{labels[part]} · {state}</b> {positions.get(target)} · {text}{' '}
         <Button size="small" disabled={disabled} onClick={() => locate({ part, target })}>{t('定位{{part}}', { part: labels[part] })}</Button>
         {task?.result?.parts && task !== selected && items.findIndex(row => row.task === task) === i &&

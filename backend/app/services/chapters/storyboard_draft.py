@@ -1,0 +1,127 @@
+"""单场分镜只提交待审稿，不能通过专业决定写入正式方案。"""
+import asyncio
+from pathlib import Path
+from uuid import uuid4
+
+from langchain.agents.middleware import ModelResponse, wrap_model_call
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import tool
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import BaseModel, Field, ValidationError
+
+from app.agent_execution import (
+    BasisCheck, BudgetLayer, CallLedger, CallRef, Eligibility, ExecutionBudget, ExecutionContext,
+    ExecutionFeedback, ExecutionPolicy, ExecutionRules, ModelCheck, WorkRequest, admit,
+)
+from app.models.task import Task
+from app.schemas.studio.shot_content import ShotContent
+from app.services.chat.harness import build_chat_agent
+from app.services.directing.errors import DirectingOutputError
+from app.services.generation_canvas.assistant_skills import skill_catalog
+
+
+class DraftShot(ShotContent):
+    """未采用镜头仅使用本场条目引用，模型不能指定正式镜头编号。"""
+    item_ids: list[str] = Field(min_length=1)
+
+
+class Draft(BaseModel, extra='forbid'):
+    shots: list[DraftShot] = Field(min_length=1)
+
+
+def _control(llm, scope, kind, covered=frozenset()):
+    """每次申请都重核原 Worker、版本与工具资格。用方案已有累计判定，仅由宿主持久化扣费。"""
+    budget = llm.budget
+
+    async def check(db):
+        task = await db.get(Task, budget.task_id)
+        snapshot = task.input_snapshot
+        meta = snapshot['task_public_metadata']
+        original = snapshot['agent_input']
+        authorized = frozenset(row['id'] for row in original['scenes'][0]['items'])
+        items = frozenset(row['id'] for row in scope.scenes[0]['items'])
+        principal = db.access.principal
+        context = ExecutionContext(
+            principal=principal, carrier='task', carrier_id=task.id, operation_id=task.id,
+            goal='storyboard_draft', scope=items, authorized_scope=authorized, claim_id=budget.worker_id,
+            basis=f"{task.target_id}:{meta['revision']}:{scope.target}",
+            supports_tools=meta.get('storyboard_model') == snapshot['model_execution_basis']['model_id'])
+        policy = ExecutionPolicy(requests=budget.requests, tools=1, corrections=0, requires_tools=True)
+        admission = admit(context, policy)
+        limits = dict(requests=budget.requests, tools=budget.task_limits['tools'], corrections=budget.task_limits['corrections'])
+        layer = BudgetLayer(limits, {key: budget.usage[key] for key in limits})
+        operation = BudgetLayer({key: budget.operation_limits[key] for key in limits}, layer.settled)
+        rules = ExecutionRules(admission, CallLedger(ExecutionBudget({'task': layer, 'operation': operation})))
+        facts = Eligibility(principal=principal, operation_id=task.id, scope=items, current_claim=task.worker_instance_id,
+                            access=task.status == 'running' and not task.cancel_requested_at,
+                            approved=meta['target'] == scope.target and bool(snapshot['agent_request'].get('storyboard')))
+        basis = BasisCheck(version_current=True, references_current=original == scope.model_dump(mode='json'),
+                           model=ModelCheck(snapshot['model_execution_basis']['model_name'], budget.model, True))
+        work = None
+        if kind:
+            ref = CallRef(uuid4().hex, budget.worker_id, kind, items)
+            work = WorkRequest(ref, tool_value='inference' if kind == 'tool' else None)
+        feedback = ExecutionFeedback(covered, deliverable=covered, agent_ended=not kind)
+        return rules.decide(facts, basis, feedback, work=work).decision
+
+    decision = asyncio.run_coroutine_threadsafe(budget.verify(check), llm.loop).result()
+    if kind and decision.action == 'continue':
+        return None
+    if not kind and decision.action == 'finish' and decision.outcome and decision.outcome.goal_met:
+        return sorted(decision.outcome.completed)
+    raise DirectingOutputError(f'分镜依据或额度不足，需核对未覆盖的条目 {decision.reason}')
+
+
+def generate_draft(llm, scope):
+    """Deep Agent 限定一次只读查阅和一次提交，共用方案 Worker 的外发及恢复控制。"""
+    @tool
+    def read_direction_scope() -> str:
+        """读取本场正式剧本和已采用的专业设计。"""
+        if not llm.budget.recovering:
+            _control(llm, scope, 'tool')
+            llm.tool()
+        return scope.model_dump_json()
+
+    skill = skill_catalog(Path(__file__).with_name('skills'))['plan-storyboard']
+    prompt = SystemMessage(content=skill.instructions())
+    tools = [convert_to_openai_tool(read_direction_scope)]
+
+    @wrap_model_call
+    def decide(request, _handler):
+        reading = len(request.messages) == 1
+        if not reading and (len(request.messages) != 3 or not isinstance(request.messages[-1], ToolMessage)
+                            or request.messages[-1].content != scope.model_dump_json()):
+            raise DirectingOutputError('未读到本场分镜依据')
+        if not llm.budget.recovering:
+            _control(llm, scope, 'model')
+        reply = llm.invoke([prompt, *request.messages], tools=tools)
+        expected = 'tool_calls' if reading else 'stop'
+        if reply.invalid_tool_calls or reply.response_metadata.get('finish_reason', expected) != expected:
+            raise DirectingOutputError('分镜提交不完整')
+        if reading:
+            if len(reply.tool_calls) != 1:
+                raise DirectingOutputError('须查阅一次本场依据')
+            call = reply.tool_calls[0]
+            if call['name'] != read_direction_scope.name or call['args'] or not call.get('id'):
+                raise DirectingOutputError('分镜查阅超出授权范围')
+        elif reply.tool_calls:
+            raise DirectingOutputError('查阅后仅可提交本场分镜')
+        return ModelResponse(result=[reply])
+
+    agent = build_chat_agent(llm.model, tools=[read_direction_scope], middleware=[decide], system_prompt=prompt.content)
+    reply = agent.invoke({'messages': [HumanMessage(content='请完成本场文字分镜草案。')]})['messages'][-1]
+    try:
+        draft = Draft.model_validate_json(reply.text)
+    except ValidationError as exc:
+        raise DirectingOutputError('分镜草案格式无效') from exc
+    allowed = {item['id'] for item in scope.scenes[0]['items']}
+    for shot in draft.shots:
+        if len(set(shot.item_ids)) != len(shot.item_ids) or not allowed.issuperset(shot.item_ids):
+            raise DirectingOutputError('请只引用本场有效条目')
+        if shot.staging:
+            participants = {p['id'] for item in scope.scenes[0]['items'] if item['id'] in shot.item_ids
+                            for p in item['participants'] if set(p.get('modes', [])) != {'mentioned'}}
+            if any(player.participant_id not in participants for player in shot.staging.players):
+                raise DirectingOutputError('请只安排本镜实际参与者')
+    covered = frozenset(key for shot in draft.shots for key in shot.item_ids)
+    return draft.shots, _control(llm, scope, None, covered)

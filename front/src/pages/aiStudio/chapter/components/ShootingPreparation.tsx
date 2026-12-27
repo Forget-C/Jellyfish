@@ -1,3 +1,4 @@
+import { useToolAdmission } from '../../directing/StoryboardToolAdmission'
 import { PlanShots } from './PlanShots'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { useLocation } from 'react-router-dom'
@@ -112,6 +113,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
     scene.items.some(item => item.id === returning.target) || scene.participants?.some(person => person.id === returning.target)))
   const [focus, setFocus] = useState<DesignFocus | undefined>(valid ? returning : undefined)
   const last = useRef<DesignFocus>()
+  const [draftTask, setDraftTask] = useState<string>()
   const [work, setWork] = useState<string[]>([])
   const [delivery, setDelivery] = useState<string[]>([])
   const changeOrder = (order: string[]) => {
@@ -197,7 +199,8 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
     <fieldset ref={fields} disabled={!ownership.writable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
     {ready && editor}
     {ready && plan && <DesignReviews plan={plan} />}
-    {ready && script && <ShootingScope plan={plan} scenes={script.scenes} order={shootingOrder} change={changeOrder}
+    {ready && script && <ShootingScope start={startDirection} submitted={setDraftTask}
+      disabled={busy || reviewing || risk || changed || !ownership.writable || editingDirection || !!directionInput} plan={plan} scenes={script.scenes} order={shootingOrder} change={changeOrder}
       positions={positions} waits={waits} work={work} delivery={delivery} setWork={setWork} setDelivery={setDelivery}>
       {script.scenes.filter(scene => work.includes(scene.id) || delivery.includes(scene.id)).map(scene =>
         scene.items.map(item => {
@@ -237,7 +240,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       restored={direction.restored} recoverable={!!plan && !direction.failed}
       remember={input => { setDirectionInput(input); direction.persist(input) }}
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
-    {ready && script && <ShootingTeam editing={risk || editingDirection || !!directionInput} projectId={chapter.project_id} latestTask={latestTask} locate={setFocus} directionTask={directionTask} waits={waits} scenes={script.scenes} work={work} draftKey={key && key + 'team-request'} plan={plan} order={shootingOrder} start={startDirection}
+    {ready && script && <ShootingTeam editing={risk || editingDirection || !!directionInput} projectId={chapter.project_id} latestTask={latestTask} locate={setFocus} directionTask={draftTask ?? directionTask} waits={waits} scenes={script.scenes} work={work} draftKey={key && key + 'team-request'} plan={plan} order={shootingOrder} start={startDirection}
       busy={busy || reviewing || changed || !ownership.writable} adopt={adopt} />}
     {ready && script && <ShootingArt draftKey={key && key + 'art-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setArtRisk} />}
@@ -310,7 +313,43 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   </Modal>
 }
 
-function ShootingScope({ positions, waits, plan, scenes, order, change, work, delivery, setWork, setDelivery, children }: {
+type DraftApproval = {
+  start: ReturnType<typeof usePlanName>['startDirection']
+  submitted: (taskId: string) => void
+  disabled: boolean
+}
+
+function AuthorizeDraft({ start, submitted, disabled, scene }: DraftApproval & { scene: string }) {
+  const t = useUiText()
+  const { reason, retry } = useToolAdmission()
+  const [request] = useState(() => crypto.randomUUID())
+  const [pending, setPending] = useState(false)
+  const [task, setTask] = useState('')
+  const [error, setError] = useState('')
+  const submit = async () => {
+    setPending(true)
+    setError('')
+    try {
+      const result = await start(scene, request, false, { storyboard: true })
+      if (result) {
+        setTask(result.taskId)
+        submitted(result.taskId)
+      }
+    } catch (cause) {
+      setError(apiErrorMessage(cause))
+    } finally {
+      setPending(false)
+    }
+  }
+  return task ? <p role="status">{t('已提交，请在设计进度查看')} · {task.slice(0, 8)}</p> : <>
+    <p>{t('仅发送拟生成场次的剧本、相关设计与要求。默认文本模型最多请求两次，不改正式分镜。')}</p>
+    {reason && <p>{t(reason)} <Button onClick={retry}>{t('重试')}</Button></p>}
+    <Button disabled={disabled || reason !== ''} loading={pending} onClick={() => void submit()}>{t('授权生成本场分镜草案')}</Button>
+    {error && <p role="alert">{error}</p>}
+  </>
+}
+
+function ShootingScope({ start, submitted, disabled, positions, waits, plan, scenes, order, change, work, delivery, setWork, setDelivery, children }: DraftApproval & {
   positions: Map<string, string>
   waits?: Set<string> | null
   plan?: PlanRead | null
@@ -382,6 +421,10 @@ function ShootingScope({ positions, waits, plan, scenes, order, change, work, de
           {scene.items.map(item => <p key={item.id}>{item.text}</p>)}
         </details>)}
         {plan && !!work.length && <ShootingHandoff preview plan={plan} delivery={work} positions={positions} waits={waits} />}
+        {plan && generate.length === 1 && work.includes(generate[0]) && order.includes(generate[0]) &&
+          <AuthorizeDraft key={plan.revision + ':' + generate[0]} scene={generate[0]} start={start} submitted={submitted}
+            disabled={disabled || !!scenes.find(scene => scene.id === generate[0])?.items.some(item => waits?.has(item.id))} />}
+        {plan && generate.length > 1 && <p>{t('请单独选择一场生成分镜草案')}</p>}
         {!plan && !!work.length && <p>{t('方案尚未保存，暂无可复用的专业设计。')}</p>}
       </section>}
       {children}
