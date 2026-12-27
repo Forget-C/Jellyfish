@@ -38,8 +38,10 @@ async def test_catalog_exposes_type_specific_design_field_defaults(canvas_client
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '字段默认值'})).json()['data']
     response = await canvas_client.get(canvas_url(f"/canvases/p/{canvas['id']}/catalog"))
     cards = {card['type']: card for card in response.json()['data']['cards']}
-    fields = lambda kind: {field['id']: field['default_value'] for field in cards[kind]['fields']}
-    assert set(fields('direction.shot')) == {'narrative_role', 'visible_result', 'estimated_duration'}
+    fields = {field['id']: field for field in cards['direction.shot']['fields']}
+    assert set(fields) == {'narrative_role', 'visible_result', 'estimated_duration', 'sound'}
+    assert fields['sound']['label'] == '声音'
+    assert fields['sound']['default_value'] == {'text': '', 'state': 'empty', 'purpose': 'design', 'source_locator': ''}
     assert {name for name in cards if name.startswith('direction.')} == {'direction.shot'}
     assert {port['id'] for port in cards['direction.shot']['inputs']} == {'participant', 'text', 'image', 'video'}
 
