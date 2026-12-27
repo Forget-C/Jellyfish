@@ -1,3 +1,4 @@
+import { PromptWriting } from './PromptWriting'
 import { usePromptImages } from './PromptImages'
 import { draftDesignPrompt } from '../../designPrompt'
 import { Button, Input, Space } from 'antd'
@@ -97,6 +98,7 @@ function StillPrompt({ shot, plan, row, busy, save }: {
     <legend>{t(purposes[purpose])} · {t('按设计编写')}</legend>
     {'issue' in result && <div>{t(result.issue)} · {t('可手动编写')}</div>}
     <label>{t('图片提示词正文')}<Input.TextArea autoSize value={text} onChange={e => setEdit(e.target.value)} /></label>
+    <PromptWriting disabled={busy || images.invalid} draft={{ shot_id, approach_id, position_id, purpose, text, references: images.references }} />
     {images.picker}
     <Button disabled={busy || !text.trim() || images.invalid || (!images.changed && text === saved?.text)} onClick={async () => {
       if (await save({ write_prompt: { shot_id, approach_id, position_id, purpose, text, references: images.references } })) {

@@ -143,6 +143,7 @@ class ObjectReply(BaseModel, extra="forbid"):
 
 
 class DirectionResult(Decision):
+    writing: dict | None = Field(None, exclude_if=lambda value: value is None)
     structure: dict | None = Field(None, exclude_if=lambda value: value is None)
     draft_review: DraftReview | None = Field(None, exclude_if=lambda value: value is None)
     draft_coverage: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -227,6 +228,9 @@ def _ask(llm, scope, subjects, candidate=None):
 def direct(llm, scope: DirectionScope) -> DirectionResult:
     """组合工作共享一次查阅，各职责仍分别校验原位置和依据。"""
     if scope.storyboard:
+        if scope.storyboard.get("writing"):
+            from app.services.chapters.plan_writing import write_candidate
+            return write_candidate(llm, scope)
         if scope.storyboard.get("structure"):
             from app.services.chapters.storyboard_draft import generate_structure
             proposal = generate_structure(llm, scope)

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const references = process.argv.includes('--references')
+const writing = process.argv.includes('--writing')
+const references = writing || process.argv.includes('--references')
 const still = process.argv.includes('--still')
 const local = process.argv.includes('--local-handoff')
 const handoff = local || process.argv.includes('--handoff')
@@ -20,7 +21,7 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: writing ? 37153 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: writing ? 38153 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -616,6 +617,30 @@ try {
       result = changed
     }
   }
+  if (writing) {
+    await page.getByText('智能编写', { exact: true }).first().click({ timeout: 4000 })
+    await page.getByLabel('本次编写建议').first().fill('突出青年')
+    await page.getByRole('button', { name: '授权智能编写' }).first().click()
+    const draft = page.getByLabel('智能编写候选')
+    await draft.waitFor({ timeout: 15000 })
+    assert.equal(await draft.inputValue(), '桌左青年，柔光')
+    assert.deepEqual(await send(detail), result)
+    const actual = await send(controls)
+    assert.equal(actual.direction_calls.length, (before.direction_calls?.length ?? 0) + 2)
+    const evidence = JSON.parse(actual.direction_calls.at(-1).at(-1))
+    assert.equal(evidence.suggestion, '突出青年')
+    const original = result.position_prompts.find(p => p.position_id === evidence.storyboard.writing.position.position.position_id)
+    assert.equal(evidence.storyboard.writing.text, original.text)
+    await draft.fill('桌左青年，侧光')
+    const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('采用编写候选')
+    assert.ok((await receipt).ok())
+    const changed = await send(detail)
+    assert.deepEqual(changed.position_prompts.at(-1), { ...original, text: '桌左青年，侧光' })
+    assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+    assert.deepEqual((await send(controls)).media_calls, before.media_calls)
+    console.log(id, plan.id, original.position_id, changed.revision, '智能编写')
+  }
   // 公开接口也允许只建文字方案，不能把本机预填的项目要求写回空要求。
   await click('返回画布列表')
   const empty = path + '/shooting-plans/' + crypto.randomUUID()
@@ -682,10 +707,10 @@ try {
   assert.deepEqual((await send(empty)).shots, [{ ...inserted, duration: 6, intent: '留白', limit_seconds: 7 }])
   console.log(created.id, inserted.id, 'renumber, edit, delete, reread, adjust limit')
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
-  if (!handoff) assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
+  if (!handoff && !writing) assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   const after = await send(controls)
-  if (handoff) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + 2)
+  if (handoff || writing) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + 2)
   else assert.deepEqual(after.direction_calls, before.direction_calls)
   for (const key of ['analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
-  console.log(id, plan.id, result.shots[0].id, result.revision, handoff ? 'handoff' : 'manual save and two reads, no extra calls')
+  console.log(id, plan.id, result.shots[0].id, result.revision, writing ? 'writing' : handoff ? 'handoff' : 'manual save and two reads, no extra calls')
 } finally { await cleanup() }

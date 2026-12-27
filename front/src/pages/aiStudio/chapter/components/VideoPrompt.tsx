@@ -1,3 +1,4 @@
+import { PromptWriting } from './PromptWriting'
 import { videoImageLabels } from './VideoImages'
 import { usePromptImages } from './PromptImages'
 import { Button, Input, Space } from 'antd'
@@ -62,6 +63,7 @@ export function VideoPrompt({ row, shot, plan, busy, save, model }: {
       <Input.TextArea aria-label={t('视频提示词正文')} autoSize value={text} disabled={busy || !!problem}
         onChange={event => setEdit(event.target.value)} />
       <fieldset disabled={busy || !!problem} style={{ border: 0, padding: 0, minWidth: 0 }}>{images.picker}</fieldset>
+      <PromptWriting disabled={busy || images.invalid} draft={{ shot_id, approach_id, position_id, purpose, text, references: images.references }} />
       {missing && <p role="alert">{t('请核对覆盖和先后顺序')} · {missing}</p>}
       {edit !== undefined && <p>{t('直接编辑可能偏离设计。若要改变拍法，请先调整设计。')}</p>}
       <Space wrap>

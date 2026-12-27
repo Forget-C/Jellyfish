@@ -806,6 +806,17 @@ def detail(plan: ShootingPlan) -> PlanRead:
 
 async def _write_prompt(db, chapter, plan, prompt):
     """保存正文与服务端依据，使用方案修订控制重放。"""
+    basis = await prompt_basis(db, chapter, plan, prompt)
+    value = prompt.model_dump(mode="json")
+    key = ("shot_id", "approach_id", "position_id", "purpose")
+    saved = plan.design_data or {}
+    rows = [row for row in saved.get("_position_prompts", []) if any(row[k] != value[k] for k in key)]
+    rows.append(dict(value, basis=basis))
+    plan.design_data = dict(saved, _position_prompts=rows, _last_prompt=dict(revision=plan.revision, prompt=value))
+
+
+async def prompt_basis(db, chapter, plan, prompt):
+    """手写和智能编写校验同一制作位置与有序素材。"""
     view = detail(plan)
     positions = [*view.still_positions, *view.video_positions,
                  *(row for alt in view.alternatives for row in alt.positions)]
@@ -814,15 +825,11 @@ async def _write_prompt(db, chapter, plan, prompt):
     if len(matches) != 1:
         raise HTTPException(422, "请核对本镜拍法、位置和制作用途")
     value = prompt.model_dump(mode="json")
-    key = ("shot_id", "approach_id", "position_id", "purpose")
-    saved = plan.design_data or {}
-    rows = [row for row in saved.get("_position_prompts", []) if any(row[k] != value[k] for k in key)]
     shot = next(row for row in plan.shots if row["id"] == value["shot_id"])
     await _check_prompt_images(db, chapter, shot, matches[0], value.get("references", []))
     basis = dict(position=matches[0].model_dump(mode="json"), shot=shot,
                  designs=[item.model_dump(mode="json") for item in view.shot_designs.get(shot["id"], [])])
-    rows.append(dict(value, basis=basis))
-    plan.design_data = dict(saved, _position_prompts=rows, _last_prompt=dict(revision=plan.revision, prompt=value))
+    return basis
 
 
 async def _check_prompt_images(db, chapter, shot, position, references):
