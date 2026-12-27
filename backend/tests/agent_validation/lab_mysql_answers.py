@@ -61,6 +61,9 @@ def _windows(root, *, application=__name__, worker_module='app.task_worker'):
         try:
             with httpx.Client(base_url=f'http://127.0.0.1:{sock.getsockname()[1]}', trust_env=False) as client:
                 wait_for(api, lambda: client.get('/health').is_success)
+                if worker_module is None:
+                    yield client
+                    return
                 worker = subprocess.Popen([sys.executable, '-c',
                     'import asyncio; from tests.generation_canvas_browser_server import configure_media_storage; '
                     f'from {worker_module} import main; configure_media_storage(); asyncio.run(main())'],
