@@ -97,6 +97,8 @@ try {
     if (!await description.isVisible()) await page.getByText(/^镜头 1 · /).click()
     await description.fill('转身。')
     await button('保存镜头描述').click()
+    // 甲排队、乙仍完成时也是 1/2，等甲的核验结果明确后再重开。
+    await page.getByText('承接依据有变化或无法核实，请重新核对').waitFor({ timeout: 25000 })
     await page.getByText('1/2', { exact: true }).waitFor()
     await page.reload()
     await page.getByText('1/2', { exact: true }).waitFor()
