@@ -1,9 +1,31 @@
 """章节单场提取的公开回执与接管额度。"""
+import asyncio
 from hashlib import sha256
 import json
 from uuid import uuid4
 
 import pytest
+
+
+async def seed_reference(database):
+    from PIL import Image
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.models.studio import FileItem, Prop, PropImage
+
+    image = database.parent / 'manual.png'
+    Image.new('RGB', (8, 8), 'blue').save(image)
+    engine = create_async_engine(f'sqlite+aiosqlite:///{database}')
+    try:
+        async with async_sessionmaker(engine).begin() as db:
+            db.add(Prop(tenant_id='default', id='manual', project_id='project', name='手工道具'))
+            db.add(FileItem(tenant_id='default', owner_user_id='admin', id='blue', type='image',
+                            name=image.name, storage_key=image.name, content_type='image/png',
+                            size_bytes=image.stat().st_size))
+            await db.flush()
+            db.add(PropImage(prop_id='manual', file_id='blue', view_angle='FRONT', is_primary=True))
+    finally:
+        await engine.dispose()
 
 
 def test_single_scene_limits_on_reclaim():
@@ -51,7 +73,9 @@ def test_scene_extraction_delivery(selected):
         dict(objects=rows[:4], issues=[dict(kind='missing', indices=[], excerpt=voice, reason='补语音与设备')]),
         dict(objects=rows[4:])]
     replies = [([({'content': json.dumps(reply)}, 'stop')], 'chunks') for reply in responses]
-    with workload(iter(replies), provider_handler=provider) as (client, _, receipts, launch):
+    with workload(iter(replies), provider_handler=provider) as (client, database, receipts, launch):
+        asyncio.run(seed_reference(database))
+
         def data(response):
             assert response.is_success, response.text
             return response.json()['data']
@@ -65,10 +89,12 @@ def test_scene_extraction_delivery(selected):
         client.headers['X-Storyboard-Window'] = str(uuid4())
         data(client.post(path + '/editor', params=query, json=dict(action='open')))
         edit = dict(revision=draft['revision'], scene_id='b', scope='object', object_id='new',
-                    choices={'new': None}, object_kind='prop', object_action='add', object_name='手工道具')
+                    choices={'new': 'manual'}, expected_images={'new': 'blue'},
+                    object_kind='prop', object_action='add', object_name='手工道具')
         draft = data(client.put(path + '/context', params=query, json=edit))
         manual, = draft['contexts']['b']['objects']
         assert manual['manual_scene_id'] == 'b'
+        assert (manual['asset_id'], manual['image_file_id']) == ('manual', 'blue')
         lin, zhou, ming = draft['production_suggestions']['b']
         assert ming['role'] == '仅被谈论'
         body = dict(revision=draft['revision'], request_id=str(uuid4()), targets={'b': None})
@@ -102,6 +128,7 @@ def test_scene_extraction_delivery(selected):
             assert '语音角色' in objects[3]['description']
         reopened = data(client.get(path, params=query))
         assert reopened['object_task_ids'] == {'b': task}
+        assert reopened['expired_reference_ids'] == []
         assert reopened['contexts']['b']['objects'] == [manual]
         options = data(client.get(path + '/objects', params=dict(query, scene_id='b')))
         assert options['candidate_task_id'] == task
