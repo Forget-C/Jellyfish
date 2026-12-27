@@ -1,3 +1,4 @@
+import { usePromptImages } from './PromptImages'
 import { draftDesignPrompt } from '../../designPrompt'
 import { Button, Input, Space } from 'antd'
 import { useState } from 'react'
@@ -31,7 +32,7 @@ export function ShotStill({ projectId, plan, shot, busy, active, blocked, toggle
       <span>{[t(purposes[row.position.purpose as Purpose]), row.position.intent, row.position.start, row.position.end,
         row.source, row.position.purpose === 'external' ? t('需外部制作') : row.file_id || t('待补素材')].filter(Boolean).join(' · ')}</span>
       {!blocked && <Button disabled={busy} onClick={() => open(row)}>{t('修改制作位置')}</Button>}
-      {row.position.purpose !== 'external' && <StillPrompt plan={plan} row={row} busy={busy || blocked} save={save} />}
+      {row.position.purpose !== 'external' && <StillPrompt shot={shot} plan={plan} row={row} busy={busy || blocked} save={save} />}
     </div>)}
     {!blocked && <Button disabled={busy} onClick={() => open()}>{t('图片与外部制作')}</Button>}
     {active && draft && position && <fieldset disabled={busy}>
@@ -68,16 +69,17 @@ export function ShotStill({ projectId, plan, shot, busy, active, blocked, toggle
 }
 
 /** 只取本位置指定时点和适用的静态设计，不复制整镜动作、交接与声音。 */
-function StillPrompt({ plan, row, busy, save }: {
-  plan: PlanRead; row: StillPosition; busy: boolean; save: (change: ShotChange) => Promise<boolean>
+function StillPrompt({ shot, plan, row, busy, save }: {
+  shot: PlanShot; plan: PlanRead; row: StillPosition; busy: boolean; save: (change: ShotChange) => Promise<boolean>
 }) {
   const t = useUiText()
   const [edit, setEdit] = useState<string>()
   const { shot_id, approach_id, position } = row
   const { position_id, purpose } = position
-  if (purpose !== 'start_frame' && purpose !== 'end_frame' && purpose !== 'key_frame' && purpose !== 'image') return null
   const saved = plan.position_prompts?.find(item => item.shot_id === shot_id && item.approach_id === approach_id &&
     item.position_id === position_id && item.purpose === purpose)
+  const images = usePromptImages(shot, saved?.references)
+  if (purpose !== 'start_frame' && purpose !== 'end_frame' && purpose !== 'key_frame' && purpose !== 'image') return null
   const designs = (plan.shot_designs?.[shot_id] ?? []).filter(item =>
     ['camera', 'art', 'objects'].includes(item.part) && item.status !== 'elsewhere' && item.status !== 'production')
   const camera = designs.filter(item => item.part === 'camera')
@@ -95,8 +97,12 @@ function StillPrompt({ plan, row, busy, save }: {
     <legend>{t(purposes[purpose])} · {t('按设计编写')}</legend>
     {'issue' in result && <div>{t(result.issue)} · {t('可手动编写')}</div>}
     <label>{t('图片提示词正文')}<Input.TextArea autoSize value={text} onChange={e => setEdit(e.target.value)} /></label>
-    <Button disabled={busy || !text.trim() || text === saved?.text} onClick={async () => {
-      if (await save({ write_prompt: { shot_id, approach_id, position_id, purpose, text } })) setEdit(undefined)
+    {images.picker}
+    <Button disabled={busy || !text.trim() || images.invalid || (!images.changed && text === saved?.text)} onClick={async () => {
+      if (await save({ write_prompt: { shot_id, approach_id, position_id, purpose, text, references: images.references } })) {
+        setEdit(undefined)
+        images.reset()
+      }
     }}>{t('保存图片正文')}</Button>
     {saved && <details>
       <summary>{t('编写依据')}</summary>

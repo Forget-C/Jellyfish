@@ -10,7 +10,7 @@ from app.schemas.studio.production_position import ShotProductionPosition
 from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
                                                   ParticipantArrangement, ProductionObject, SharedLook)
 from app.schemas.studio.projects import ProjectRequirements
-from app.schemas.studio.shot_content import ShotContent
+from app.schemas.studio.shot_content import FixedImage, ShotContent
 from app.schemas.structured_script import AdoptedScript, ScriptContinuity
 
 
@@ -436,8 +436,15 @@ class CorrectionChoice(BaseModel, extra="forbid"):
         return self
 
 
+class PositionPromptImage(FixedImage):
+    """本镜已选的成员或动作片段图片。位置内输入顺序取引用列表次序。"""
+    participant_id: str = Field(min_length=1)
+    span_id: UUID | None = Field(None, exclude_if=lambda value: value is None)
+
+
 class PositionPrompt(BaseModel, extra="forbid"):
     """方案内图片或视频正文，按镜头和拍法内的稳定位置定位。"""
+    references: list[PositionPromptImage] = Field(default_factory=list, exclude_if=lambda value: not value)
     shot_id: UUID
     approach_id: UUID
     position_id: str = Field(min_length=1)

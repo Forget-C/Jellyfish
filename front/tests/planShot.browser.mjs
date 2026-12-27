@@ -2,24 +2,25 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const references = process.argv.includes('--references')
 const still = process.argv.includes('--still')
 const local = process.argv.includes('--local-handoff')
 const handoff = local || process.argv.includes('--handoff')
 const bridge = process.argv.includes('--bridge')
-const videoPrompt = process.argv.includes('--video-prompt')
+const videoPrompt = references || process.argv.includes('--video-prompt')
 const margin = bridge || videoPrompt || handoff || process.argv.includes('--margin')
 const alternative = process.argv.includes('--alternative')
 const mixed = process.argv.includes('--mixed')
 const segments = mixed || alternative || process.argv.includes('--segments')
 const uses = process.argv.includes('--uses')
 const video = uses || margin || segments || process.argv.includes('--video')
-const spans = process.argv.includes('--spans')
+const spans = references || process.argv.includes('--spans')
 const images = uses || spans || process.argv.includes('--images')
 const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -311,6 +312,10 @@ try {
         assert.deepEqual(await send(detail), result)
       }
       const savePrompt = page.getByRole('button', { name: '保存视频正文' })
+      if (references) {
+        await page.getByRole('checkbox', { name: /翻窗背影/ }).check({ timeout: 4000 })
+        await page.getByRole('checkbox', { name: /正面体态参考/ }).check()
+      }
       await commitVideo(savePrompt.first())
       const first = result.position_prompts[0]
       assert.equal(first.basis.position.segment.count, 3)
@@ -325,10 +330,26 @@ try {
       await texts.nth(1).fill(tail.replace('不重放第三声', ''))
       await page.getByText(/请核对覆盖和先后顺序.*不重放第三声/).waitFor()
       await texts.nth(1).fill(tail + '，停稳')
+      if (references) {
+        assert.equal(await page.getByRole('checkbox', { name: /翻窗背影/ }).count(), 1)
+        await page.getByRole('checkbox', { name: /正面体态参考/ }).last().check()
+      }
       await commitVideo(savePrompt.nth(1))
       assert.deepEqual(result.position_prompts[0], first)
       assert.equal(result.position_prompts[1].basis.position.segment.count, 0)
       assert.equal(result.position_prompts[1].text, tail + '，停稳')
+      if (references) {
+        await click('图片与外部制作')
+        await page.getByLabel('制作用途').selectOption('image')
+        await page.getByLabel('制作要求').fill('姿态特写')
+        await commitVideo(page.getByRole('button', { name: '保存制作位置' }))
+        await page.getByLabel('图片提示词正文').fill('青年背影')
+        await page.getByRole('group', { name: /独立图片 · 按设计编写/ }).getByRole('checkbox', { name: /翻窗背影/ }).check()
+        await commitVideo(page.getByRole('button', { name: '保存图片正文' }))
+        assert.deepEqual(result.position_prompts.map(p => p.references.map(r => r.purpose)),
+          [['翻窗背影', '正面体态参考'], ['正面体态参考'], ['翻窗背影']])
+        assert.ok(result.position_prompts.every(p => p.references.every(r => r.file_id === image)))
+      }
     }
     if (handoff) {
       await click('直配视频')
@@ -556,7 +577,11 @@ try {
     const text = await region.innerText()
     for (const word of [...Object.values(fields), ...(spans ? ['替身甲', '翻窗背影', '图1.1', '输入顺序 1'] : []), ...(images ? ['正面体态参考', '输入顺序 2', image] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
     if (videoPrompt) {
-      for (const [index, prompt] of result.position_prompts.entries()) {
+      if (references) {
+        assert.equal(await region.getByLabel('图片提示词正文').inputValue(), '青年背影')
+        assert.equal(await region.getByRole('checkbox', { checked: true, name: /翻窗背影|正面体态参考/ }).count(), 4)
+      }
+      for (const [index, prompt] of result.position_prompts.filter(p => p.purpose === 'segment').entries()) {
         assert.equal(await region.getByLabel('视频提示词正文').nth(index).inputValue(), prompt.text)
         assert.equal(prompt.position_id, result.video_positions[index].position.position_id)
       }
@@ -571,6 +596,26 @@ try {
     assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
   }
   assert.deepEqual(await storyboardRequests(other, controls).send(detail), result)
+  if (references) {
+    for (const kind of ['图片', '视频']) {
+      const field = page.getByLabel(kind + '提示词正文').first()
+      const text = await field.inputValue() + '，柔光'
+      await field.fill(text)
+      const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await page.getByRole('button', { name: '保存' + kind + '正文' }).first().click()
+      const response = await receipt
+      assert.ok(response.ok(), await response.text())
+      const changed = (await response.json()).data
+      const target = changed.position_prompts.find(p => p.text === text)
+      for (const original of result.position_prompts) {
+        const current = changed.position_prompts.find(p => p.position_id === original.position_id)
+        assert.deepEqual(current, target === current ? { ...original, text } : original)
+      }
+      assert.ok(target)
+      assert.deepEqual(await send(detail), changed)
+      result = changed
+    }
+  }
   // 公开接口也允许只建文字方案，不能把本机预填的项目要求写回空要求。
   await click('返回画布列表')
   const empty = path + '/shooting-plans/' + crypto.randomUUID()
