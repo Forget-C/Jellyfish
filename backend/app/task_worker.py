@@ -873,11 +873,11 @@ class TaskWorker:
             capability = describe_operation(cfg.provider_key, model_name, declaration, operation="chat").features
             reserve = None
             if task.kind in METERED_OPERATIONS:
-                def lab_control(current):
+                def reservation_control(current):
                     state = {**current.execution_progress, "model": current.input_snapshot["model_execution_basis"]}
                     return reply_reservation(state, basis)
 
-                reserve = editor_reservation(params, declaration, self.worker_id, lab_control=lab_control)
+                reserve = editor_reservation(params, declaration, self.worker_id, reservation_control=reservation_control)
             llm = build_langchain_chat(provider_key=cfg.provider_key, tools_available=capability.tool_results,
                                        authorize=text_dispatch(
                                            self, task, basis, cfg, budget, reserve=reserve,
@@ -1932,7 +1932,7 @@ class TaskWorker:
         capability = describe_operation(frozen.provider_key, frozen.model_name, declaration, operation="chat").features
         if task.target_type in APPEARANCE_TEXT_TARGETS:
             active_editor_usage.set(EditorUsage(task.id, frozen.provider_key, frozen.model_name))
-            reserve = editor_reservation(params, declaration, self.worker_id, lab_control=None)
+            reserve = editor_reservation(params, declaration, self.worker_id, reservation_control=None)
         return build_langchain_chat(provider_key=frozen.provider_key, tools_available=capability.tool_results,
                                     authorize=text_dispatch(self, task, frozen_model_basis(frozen), config, reserve=reserve), **params)
 
