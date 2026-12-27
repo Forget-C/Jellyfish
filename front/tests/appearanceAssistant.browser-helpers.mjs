@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 
-export async function startAssistant() {
+export async function startAssistant(script) {
   const reads = []
   const provider = createServer(async (req, res) => {
     const chunks = []
@@ -13,7 +13,8 @@ export async function startAssistant() {
     let answer = { role: 'assistant', tool_calls: [{
       id: 'objects', type: 'function', index: 0, function: { name: 'read_canvas', arguments: JSON.stringify({ card_type: 'content.character' }) },
     }] }
-    if (result) {
+    if (script) answer = await script(messages, turn)
+    else if (result) {
       const read = reads.at(-1)
       const changes = read.cards.filter(card => read.appearances?.[card.id]?.story_name === '林渡'
         && read.target_card_ids.includes(card.id)).map(card => ({

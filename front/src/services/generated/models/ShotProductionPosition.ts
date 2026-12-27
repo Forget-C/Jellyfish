@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ShotVideoPlan } from './ShotVideoPlan';
 /**
  * 镜头内按稳定身份记录用途和动作范围，顺序只决定展示与衔接。
  */
@@ -12,4 +13,5 @@ export type ShotProductionPosition = {
     end?: string;
     handoff?: string;
     intent?: string;
+    video_plan?: (ShotVideoPlan | null);
 };

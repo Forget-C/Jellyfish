@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import { ConfigProvider, Dropdown, Flex, Input } from 'antd'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
@@ -77,7 +77,8 @@ const continuous = (ids: string[], range: string[]) => {
 }
 
 /** 查看某种拍法仅切换编辑上下文，始终以当前安排的连续片段界定范围。 */
-export function ShotArrangements({ shot, disabled, onChange }: {
+export function ShotArrangements({ shot, disabled, onChange, planning }: {
+  planning: (shot: ShotDesignCard, edit: (positions: Position[]) => void) => ReactNode
   shot: ShotDesignCard; disabled?: boolean; onChange: (shot: ShotDesignCard) => void
 }) {
   const t = useUiText()
@@ -146,6 +147,8 @@ export function ShotArrangements({ shot, disabled, onChange }: {
       </Flex>
     </Flex>}
     {warning && <span role="alert">{t('替代范围重叠或片段不连续，请先整理拍法。')}</span>}
+    {!draft && !disabled && planning(current ? { ...shot, production_positions: current.production_positions,
+      estimated_duration: current.replaces === 'whole' ? shot.estimated_duration : undefined } : shot, edit)}
     {!draft && <ShotPositions key={current?.alternative_id ?? ''} productions={productions}
       items={current ? current.production_positions : items} disabled={disabled} onChange={edit} />}
   </Flex>

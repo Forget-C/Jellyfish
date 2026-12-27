@@ -911,6 +911,7 @@ export type { ShotParticipant } from './models/ShotParticipant';
 export type { ShotParticipantReference } from './models/ShotParticipantReference';
 export type { ShotProduction } from './models/ShotProduction';
 export type { ShotProductionPosition } from './models/ShotProductionPosition';
+export type { ShotVideoPlan } from './models/ShotVideoPlan';
 export type { SoundDecision } from './models/SoundDecision';
 export type { Source } from './models/Source';
 export type { SourceAlias } from './models/SourceAlias';

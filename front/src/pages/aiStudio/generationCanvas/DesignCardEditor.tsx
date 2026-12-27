@@ -12,6 +12,7 @@ import { DesignReferenceContext, ReferencedDesignFieldEditor } from './DesignRef
 import { DesignMetadataLine } from './DesignMetadataLine'
 import { ShotProductions } from './ShotProductions'
 import { ShotParticipants } from './ShotParticipants'
+import { ShotPlanning } from './ShotPlanning'
 import { ShotArrangements } from './ShotPositions'
 import { designFieldEntries } from './designFieldReferences'
 import type { CardRendererProps } from './rendererRegistry'
@@ -19,7 +20,7 @@ import './designPresetEditor.css'
 
 const shotFields = ['visible_result', 'narrative_role', 'estimated_duration', 'sound']
 
-export function DesignCardEditor({ card: raw, document, onChange, disabled, editorOpen, onUndoDesign, onTransferProduction }: CardRendererProps) {
+export function DesignCardEditor({ card: raw, documentPending, savedRevision, defaultModelId, modelOutputs, document, onChange, disabled, editorOpen, onUndoDesign, onTransferProduction }: CardRendererProps) {
   const uiText = useUiText()
   const { cardDefinitions } = useGraphRules()
   const card = raw as ShotDesignCard
@@ -69,7 +70,9 @@ export function DesignCardEditor({ card: raw, document, onChange, disabled, edit
             purpose="design" value={fields[id]} onChange={value => onChange({ ...card, [id]: value })} />)}
         </div>
         <ShotParticipants key={card.id} shot={card} document={document} disabled={disabled} onChange={participants => onChange({ ...card, participants })} />
-        <ShotArrangements shot={card} disabled={disabled} onChange={onChange} />
+        <ShotArrangements shot={card} disabled={disabled} onChange={onChange}
+          planning={(shot, edit) => <ShotPlanning shot={shot} savedRevision={savedRevision} documentPending={documentPending}
+            document={document} defaultModelId={defaultModelId} modelOutputs={modelOutputs} onChange={edit} />} />
         <ShotProductions onTransfer={onTransferProduction} key={String(editorOpen)} shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />
     </section>
     {references && <div className="design-preset-candidates">{references.renderCandidates()}</div>}

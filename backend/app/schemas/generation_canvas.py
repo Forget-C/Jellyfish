@@ -531,6 +531,20 @@ class ShotProduction(BaseModel):
     position_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
+class ShotVideoPlan(BaseModel, extra='forbid'):
+    """规划时选用的参数与能力快照，仅用于展示和复核，执行仍以当前预检为准。"""
+    model_id: Text
+    mode: VideoOperationMode
+    config: VideoModelConfig
+    capability: CanvasModelCapability
+
+    @model_validator(mode='after')
+    def matching_video(self):
+        if self.capability.modality != 'video' or self.model_id != self.capability.model_id:
+            raise ValueError('规划模型与视频能力依据不一致')
+        return self
+
+
 class ShotProductionPosition(BaseModel):
     """镜头内按稳定身份记录用途和动作范围，顺序只决定展示与衔接。"""
     model_config = ConfigDict(extra='forbid')
@@ -541,6 +555,13 @@ class ShotProductionPosition(BaseModel):
     end: str = ''
     handoff: str = ''
     intent: str = ''
+    video_plan: ShotVideoPlan | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def video_position(self):
+        if self.video_plan and self.purpose not in ('video', 'segment'):
+            raise ValueError('只有视频制作位置可记录视频规划')
+        return self
 
 
 class ShotAlternative(BaseModel, extra='forbid'):
