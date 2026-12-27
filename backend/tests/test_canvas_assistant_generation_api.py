@@ -436,7 +436,7 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent'], indirect=True)
-@pytest.mark.parametrize('scenario', ['unavailable', 'combination', 'declaration', 'parameter'])
+@pytest.mark.parametrize('scenario', ['unavailable', 'combination', 'declaration', 'parameter', 'replacement'])
 async def test_assistant_video_authorizes_actual_reference_inputs(runtime, image_storage, monkeypatch, scenario):
     from app.api.v1.routes.studio.files import router
 
@@ -464,7 +464,7 @@ async def test_assistant_video_authorizes_actual_reference_inputs(runtime, image
     document.update(cards=[card], edges=[], input_order={})
     if scenario == 'parameter':
         card['config']['seed'] = 123
-    if scenario in ('unavailable', 'combination'):
+    if scenario in ('unavailable', 'combination', 'replacement'):
         upload = await runtime.client.post('/files/upload', files={'file': ('subject.png', b'first-image', 'image/png')},
             data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
         assert upload.status_code == 201, upload.text
@@ -516,6 +516,32 @@ async def test_assistant_video_authorizes_actual_reference_inputs(runtime, image
     async with httpx.AsyncClient() as transport:
         worker = TaskWorker(runtime.sessions, client=transport)
         try:
+            if scenario == 'replacement':
+                assert generation['state'] == 'queued', generation
+                replacement = await runtime.client.post('/files/upload',
+                    files={'file': ('new.png', b'new-image', 'image/png')},
+                    data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
+                assert replacement.status_code == 201, replacement.text
+                new_id = replacement.json()['data']['id']
+                assert new_id != file_id
+                current['document']['cards'][1]['file_id'] = new_id
+                saved = await runtime.client.put(runtime.url, json={'request_id': 'replace-source',
+                    'expected_revision': current['revision'], 'document': current['document']})
+                assert saved.status_code == 200, saved.text
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+                refreshed = (await read_canvas_chat_snapshot(runtime.client, runtime.url + '/assistant')).json()
+                held = refreshed['data']['history']['turns'][-1]['generation']
+                assert held['state'] == 'reapproval_required', held
+                difference = held['changed_input']
+                assert difference['before']['media'][0]['file_id'] == file_id
+                assert difference['after']['media'][0]['file_id'] == new_id
+                approval = canvas_chat_action_url(runtime.url, '/generations/assistant-video/approval')
+                expanded = await runtime.client.post(approval, json={'revision': difference['revision'],
+                    'basis_hash': difference['basis_hash'], 'decision_id': 'extra', 'requested_count': 2})
+                assert expanded.status_code == 422, expanded.text
+                assert not requests and (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs'] == []
+                return
             if scenario == 'unavailable':
                 assert generation['state'] == 'reapproval_required', generation
                 assert any('沈雁秋' in item for item in generation['omitted_references'])
