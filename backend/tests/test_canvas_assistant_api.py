@@ -1078,8 +1078,10 @@ async def test_cross_canvas_reference_observes_allowed_source_and_rejects_other_
     assert mixed.detail['canvas_references'] == message['canvas_references']
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('stop', [False, True])
-async def test_visible_reply_precedes_completion_and_survives_reconnect(canvas_client, monkeypatch, stop):
+@pytest.mark.parametrize('ending', ['stop', 'cancel', 'missing-finish', 'legacy'],
+                         ids=['False', 'True', 'missing-finish', 'legacy'])
+async def test_visible_reply_precedes_completion_and_survives_reconnect(canvas_client, monkeypatch, ending):
+    stop = ending == 'cancel'
     sent = []
     released, paused = asyncio.Event(), asyncio.Event()
     original = httpx.AsyncClient.send
@@ -1087,11 +1089,15 @@ async def test_visible_reply_precedes_completion_and_survives_reconnect(canvas_c
     class Stream(httpx.AsyncByteStream):
         async def __aiter__(self):
             for content in ['## 第一段', '\n第二段']:
-                data = {'id': 's', 'model': 'canvas-text', 'choices': [
-                    {'index': 0, 'delta': {'role': 'assistant', 'content': content}, 'finish_reason': None}]}
+                choice = {'index': 0, 'delta': {'role': 'assistant', 'content': content}}
+                if ending != 'legacy':
+                    choice['finish_reason'] = None
+                data = {'id': 's', 'model': 'canvas-text', 'choices': [choice]}
                 yield ('data: ' + json.dumps(data) + '\n\n').encode()
                 paused.set()
                 await released.wait()
+            if ending == 'stop':
+                yield b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
             yield b'data: [DONE]\n\n'
 
     async def respond(client, request, **kwargs):
@@ -1124,8 +1130,14 @@ async def test_visible_reply_precedes_completion_and_survives_reconnect(canvas_c
             assert result.status_code == 200, result.text
     finally:
         released.set()
-    final = await wait_for_chat_event(canvas_client, session, 'live', 'turn.completed', after=delta['cursor'])
-    assert final['payload']['text'] == ('## 第一段' if stop else '## 第一段\n第二段')
+    kind = 'turn.interrupted' if ending == 'missing-finish' else 'turn.completed'
+    final = await wait_for_chat_event(canvas_client, session, 'live', kind, after=delta['cursor'])
+    if kind == 'turn.completed':
+        assert final['payload']['text'] == ('## 第一段' if stop else '## 第一段\n第二段')
+    else:
+        assert final['detail']['reply'].startswith('## 第一段')
+        assert '回复未完成' in final['detail']['reply']
+        assert not final['detail'].get('proposal')
     request, = sent
     assert request.get('max_completion_tokens', request.get('max_tokens')) == 312
 

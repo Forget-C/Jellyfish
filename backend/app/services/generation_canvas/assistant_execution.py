@@ -145,6 +145,10 @@ def _reservation(state):
     return reserve
 
 
+class IncompleteCanvasReply(DispatchStopped):
+    """中止未完成的模型调用，避免执行图使用残片或再次请求。"""
+
+
 async def reserve_reply(access, db, body, caps, model_id):
     """传输层仅在实际发送前调用。预占提交后才返回原调用专属结算函数。"""
     session = await db.get(CanvasAssistantSession, access.canvas_id, with_for_update=True, populate_existing=True)
@@ -196,6 +200,10 @@ async def reserve_reply(access, db, body, caps, model_id):
                 return
         # 先提交实发回执，再阻止拒绝响应夹带的正文或工具进入执行图。
         if reason in ('refusal', 'content_filter'):
-            raise DispatchStopped(reason)
+            raise IncompleteCanvasReply('模型拒绝生成，回复未完成。')
+        if reason == 'length':
+            raise IncompleteCanvasReply('模型输出被截断，回复未完成。')
+        if reason in ('partial', 'sent'):
+            raise IncompleteCanvasReply('模型连接中断，回复未完成。')
 
     return on_dispatch_loop(settle)

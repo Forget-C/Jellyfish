@@ -40,7 +40,9 @@ from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAss
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
-from app.services.generation_canvas.assistant_execution import accept_turn, configure_output, preview_repair, require_new_intent
+from app.services.generation_canvas.assistant_execution import (
+    IncompleteCanvasReply, accept_turn, configure_output, preview_repair, require_new_intent,
+)
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
 from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
 from app.services.generation_canvas.assistant_checkpoint import (
@@ -218,6 +220,12 @@ def canvas_tools_only(allowed: set[str], max_input_tokens: int | None = None):
             raise HTTPException(502, 'Canvas assistant model returned an unexpected tool call')
         return response
     return restrict_canvas_tools
+
+
+def _failure_notice(error, code):
+    if isinstance(error.__cause__, IncompleteCanvasReply):
+        return str(error.__cause__)
+    return MODEL_FAILURE_REPLIES.get(MODEL_CHANGED if error.detail == MODEL_CHANGED else code)
 
 
 class CanvasAssistant:
@@ -1186,7 +1194,7 @@ class CanvasAssistant:
                     await self.db.rollback()
                     session = await self.db.get(CanvasAssistantSession, canvas_id, populate_existing=True)
                     progress = (session.pending_request or {}).get('progress') or {}
-                    reply = '\n\n'.join(filter(None, [progress.get('reply'), MODEL_FAILURE_REPLIES[error.detail]]))
+                    reply = '\n\n'.join(filter(None, [progress.get('reply'), _failure_notice(error, error.detail)]))
                     skills, observed = [], None
                     reply += '\n\n已有通过预演的改动可供核对。'
                 else:
@@ -1482,7 +1490,7 @@ class CanvasAssistant:
             progress = pending.get('progress') or {'request_id': command.request_id, 'model_id': model_id}
             partial_reply = error.partial_reply if isinstance(error, CanvasContextLimit) else ''
             prose = max((progress.get('reply') or '', partial_reply), key=len)
-            notices = [prose, MODEL_FAILURE_REPLIES.get(MODEL_CHANGED if error.detail == MODEL_CHANGED else error_code)]
+            notices = [prose, _failure_notice(error, error_code)]
             read_cards = []
             if error_code == CONTEXT_LIMIT_ERROR:
                 notices.append(CONTEXT_LIMIT_NOTICE)
