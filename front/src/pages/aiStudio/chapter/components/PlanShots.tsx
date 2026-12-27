@@ -1,3 +1,4 @@
+import { ShotBeats } from './ShotBeats'
 import { ShotStagingFields, stagingForSave } from './ShotStagingFields'
 import { OriginalShots, originalItems } from './OriginalShots'
 import { Button, Input, Popconfirm, Space } from 'antd'
@@ -24,6 +25,8 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
   const [deleting, setDeleting] = useState<string>()
   const [filter, setFilter] = useState('')
   const shots = plan.shots ?? []
+  const total = Number(shots.reduce((sum, shot) => sum + shot.duration, 0).toFixed(9))
+  const exact = plan.requirements?.timings?.['']?.exact
   const editing = draft && shots.some(row => row.id === draft.id)
   const mapped = draft && originalItems(plan, draft)
   const move = (shot: PlanShot, index: number, offset: number) => {
@@ -95,6 +98,11 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
     <h4>{t('文字分镜')} · {plan.shots?.length ?? 0}</h4>
     <OriginalShots plan={plan} disabled={busy || !!draft || !!deleting || !!applying}
       start={(shot, at) => { setFilter(''); setDraft(shot); setPosition(at); reportRisk(true) }} />
+    {!!shots.length && <p>
+      {t('分镜预计合计')} · {total} {t('秒')}
+      {exact != null && <> · {t('明确总时长')} · {exact} {t('秒')}
+        {total !== exact && <strong role="alert">{t('待核对')}</strong>}</>}
+    </p>}
     {!!shots.length && <label>{t('按剧本位置查镜头')}
       <select disabled={!!draft || !!deleting || !!applying || busy} style={{ width: '100%', minHeight: 36 }} value={filter}
         onChange={e => setFilter(e.target.value)}>
@@ -106,6 +114,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       <strong>{t('第 {{count}} 镜', { count: index + 1 })} · {shot.duration} {t('秒')}</strong>
       {shot.original_number && <> · {t('原稿镜号')} {shot.original_number}</>}
       {timing(shot)}
+      <ShotBeats plan={plan} shot={shot} />
       {shot.item_ids.map(id => source(id, shot))}
       <ShotStagingFields plan={plan} shot={shot} />
       {fields.map(field => shot[field] && <p key={field}>{t(labels[field])} · {shot[field]}</p>)}
@@ -174,6 +183,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       <label>{t('时限秒数')}<Input type="number" min={0} step="any" value={draft.limit_seconds ?? ''}
         onChange={e => update({ limit_seconds: e.target.value === '' ? null : Number(e.target.value) })} /></label>
       {timing(draft)}
+      <ShotBeats plan={plan} shot={draft} change={beats => update({ beats })} />
       <ShotStagingFields plan={plan} shot={draft} change={staging => update({ staging })} />
       <Space wrap>
         <Button disabled={busy || (draft.limit_seconds != null && draft.limit_seconds <= 0)

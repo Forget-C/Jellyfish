@@ -24,3 +24,7 @@
 - 09.1、09.2　在 backend 运行 `.venv/bin/python -m pytest --noconftest tests/agent_validation/test_plan_originals.py tests/agent_validation/test_plan_shots.py -k without_model -q`。首败为 07 条目写成 08 返回 200，修后 422。追加多编号同时提交反例，首败为未经确认并镜返回 200，修后 409。两种剧本改时、调序、重复和删除未经确认均 409，明确重做仅改 07，08 重读逐字段不变。最终 4 项通过，另 3 项不在无模型筛选内。两处生产 Python 文件 pylint 10.00/10。
 - 09.1、09.3、09.4　在根目录用 Node 24.22.1 执行 `CANVAS_TEST_PYTHON="$PWD/backend/.venv/bin/python" node front/tests/planOriginal.browser.mjs`，37109、38109，隔离 SQLite 与媒体目录。首败为无沿用入口，补实现后取消按钮定位失败，补无障碍名。合入集成后通过。章 6806bec8，逐镜 6d08561c 和混合 ee30230f 逆序选择 08、07，保存后顺序 07、08，时长和晨雾要求保留。未编号汽笛显示补镜建议，未关联任何镜头。重做改成 7 秒后取消，重开与原回执完全相同。无额外分析、设计、媒体调用。类型检查 pnpm --dir front run typecheck 通过。随后仅修改服务端未经确认合并多编号条目的规则，浏览器使用已确认的单编号保存，未重跑。
 - 样本使用正式剧本保留的 attributes，未联验自动转换多行共用同一出处、真实语义、真实费用和全阶段视频正向对照。手动校验不替代独立审查。
+
+### 合入 07 的 926b1f43b 后复验
+
+保留原稿入口与预计总时长显示，合并双语文案，从本树公开入口重建 OpenAPI，相对 926b1f43b 仅 PlanShot、PlanSave 改变。上述无模型命令加 tests/agent_validation/test_plan_timing.py，并用 -k 'without_model or sound_lead_and_overlap'，5 项通过，4 项未选中。两处 Python 文件 pylint 10.00/10，前端 typecheck 通过。原稿浏览器重跑两组通过，章 f26d9619，方案 98045b54 和 4c45c6eb。

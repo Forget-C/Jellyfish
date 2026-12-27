@@ -12,6 +12,7 @@ from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSa
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
+from app.services.chapters.shot_timing import check_beats, shot_timing
 from app.services.chapters.shot_designs import apply_design, shot_designs
 from app.services.chapters.plan_editor import new_editor, require_editor
 from app.services.chapters.production_objects import arranged, check_batch, enumerate_objects, update_designs, validate_designs, validate_looks
@@ -275,8 +276,12 @@ def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
         changed = keys != shot.get("item_ids") or shot.get("source_ranges")
         if (ranges or (len(keys) > 1 and changed)) and set(ranges) != set(keys):
             raise HTTPException(422, "请逐项填写所选剧本条目的声画范围")
-        if body.edit_shot and "staging" not in incoming.model_fields_set and shot.get("staging"):
-            incoming = type(incoming).model_validate(dict(incoming.model_dump(), staging=shot["staging"]))
+        if body.edit_shot:
+            kept = {field: shot[field] for field in ("staging", "beats")
+                    if field not in incoming.model_fields_set and shot.get(field)}
+            if kept:
+                incoming = type(incoming).model_validate({**incoming.model_dump(), **kept})
+        check_beats(plan, incoming)
         shot = incoming.model_dump(mode="json")
         check_shot_staging(plan, shot)
     _protect_original(plan, body, shots, shot, body.shot_position - 1 if body.shot_position else index)
@@ -515,5 +520,6 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
     result.design_reviews = design_reviews(plan, result.production_objects)
+    result.shot_timing = shot_timing(result)
     result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
     return result

@@ -22,7 +22,7 @@ function expectedShots(before: PlanShot[], change: ShotChange) {
   const previous = target ? rows.splice(index, 1)[0] : undefined
   const incoming = change.add_shot ?? change.edit_shot ?? previous
   if (!change.delete_shot && incoming) rows.splice(change.shot_position ? change.shot_position - 1 : index, 0, incoming)
-  return rows
+  return rows.map(row => row.beats?.length === 0 ? { ...row, beats: undefined } : row)
 }
 
 // 保存回执与提交稿按字段比较，服务端可按契约次序返回对象属性。列表顺序仍有意义。
