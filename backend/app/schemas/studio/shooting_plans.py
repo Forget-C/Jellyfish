@@ -142,10 +142,28 @@ class SharedCue(BaseModel):
     placements: list[CuePlacement] = Field(min_length=1, max_length=200)
 
 
+class PlanCarry(BaseModel):
+    """创作者为后场明确引用的剧本条目，独立于由改编任务生成的出处。"""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    source: str
+    target: str
+    participant: str
+    subject: str = Field(min_length=1, max_length=100)
+    need: Literal["script", "note", "look", "footage", "material"]
+    explanation: str = Field(max_length=1000)
+
+    @model_validator(mode="after")
+    def check_explanation(self):
+        if (self.need == "note") != bool(self.explanation):
+            raise ValueError(f"请核对{self.subject}的承接说明")
+        return self
+
+
 class PlanDirection(BaseModel):
     """方案采用的整体阐述、局部导演决定和按场次定位的美术、摄影、剪辑、按条目定位的声音与走位及按参与者定位的临场表演。"""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation")
     cues: dict[str, SharedCue] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    carry: list[PlanCarry] = Field(default_factory=list, exclude_if=lambda value: not value)
     continuity: list[ContinuityNote] = Field(default_factory=list, exclude_if=lambda value: not value)
     blocking: dict[str, BlockingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)
     editing: dict[str, EditingDecision] = Field(default_factory=dict, exclude_if=lambda value: not value)

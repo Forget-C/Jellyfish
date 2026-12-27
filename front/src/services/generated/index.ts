@@ -733,6 +733,7 @@ export type { PathStep } from './models/PathStep';
 export type { PendingParticipant } from './models/PendingParticipant';
 export type { PickFrameCard } from './models/PickFrameCard';
 export type { PlaceDescriptionCard } from './models/PlaceDescriptionCard';
+export type { PlanCarry } from './models/PlanCarry';
 export type { PlanCopy } from './models/PlanCopy';
 export type { PlanDecision } from './models/PlanDecision';
 export type { PlanDirection } from './models/PlanDirection';
