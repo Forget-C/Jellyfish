@@ -7038,6 +7038,8 @@
   "运行中任务": "Running tasks",
   "运行事件已连接": "Connected to run events",
   "运行历史": "Run history",
+  "卡片历史": "Card history",
+  "本画布运行记录": "Runs on this canvas",
   "运行参数": "Runtime parameters",
   "运行后在此显示结果": "Results will appear here after running",
   "运行回执保护无法保存，未提交运行；请恢复浏览器存储后重试": "The run receipt could not be saved. Restore browser storage before submitting again.",

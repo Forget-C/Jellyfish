@@ -137,6 +137,7 @@ function OwnedCanvasWorkspace({
   targetCard, targetRun, targetNode, targetCheck: checkCardId, targetReport: checkReportId, onCloseRunHistory, layoutPolicy,
 }: GenerationCanvasWorkspaceProps) {
   const uiText = useUiText()
+  const [historyPage, setHistoryPage] = useState<{ canvasId: string; cardId?: string }>()
   const [assistantHistoryTarget, setAssistantHistoryTarget] = useState<{ canvasId: string, runId: string }>()
   const assistantRun = assistantHistoryTarget?.canvasId === canvasId ? assistantHistoryTarget?.runId : undefined
   const toolbar = useRef<HTMLElement>(null)
@@ -326,12 +327,12 @@ function OwnedCanvasWorkspace({
           onInspect={cardId => setInspectTarget({ cardId, serial: Date.now() })}
           onLocate={(cardId, reveal) => setCardLocation({ scope, cardId, serial: Date.now(), reveal })} />}
         <CanvasAppearancePicker compact />
-        <TaskCenter workbench />
+        <TaskCenter workbench onCanvasHistory={document && !uncreated ? () => setHistoryPage({ canvasId: document.id }) : undefined} />
         <CanvasToolbarMenu label={uiText("更多操作")} icon={<MoreOutlined />} compact={!!renderCanvasManagement}>
           {(focusMenu, menuTrigger) => {
             const records = document && <>
               <CanvasDesign outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} key={document.id} doc={document} disabled={frameDisabled} onChange={change} />
-              <RunHistory menuTrigger={menuTrigger} onClose={() => { setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
+              <RunHistory menuTrigger={menuTrigger} request={historyPage?.canvasId === document.id ? historyPage : undefined} onClose={() => { setHistoryPage(undefined); setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
               key={'history:' + document.id} canvas={document} catalog={catalog.current} runs={runtime.snapshot.runs}
               currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
               disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />
@@ -409,16 +410,23 @@ function OwnedCanvasWorkspace({
         ? <>{editor.error} <Button variant="quiet" size="small" onClick={() => void save(true)}>{uiText('重试保存')}</Button></>
         : dirty ? uiText('待保存') : undefined} readonly={!ownership.editable || !!editor.recovery || editor.initialApplying}
         renderModelCardAction={renderModelCardAction} modelCardSources={modelCardSources}
-        renderModelCardMenu={renderModelCardMenu && (context => renderModelCardMenu({ ...context, disabled: context.disabled || frameDisabled,
-          prepare: editor.prepareCommittedEdit,
-          commit: async (revision, requestId, transform) => {
-            const policy = catalog.current
-            if (!policy) return false
-            const saved = await editor.commitVisualContinuity(revision, requestId, before => transform(before, policy))
-            if (saved) runtime.invalidate()
-            return saved
-          },
-        }))}
+        renderModelCardMenu={context => <>
+          {context.runs.some(run => run.nodes.some(node => node.card_id === context.card.id)) &&
+            <Button onClick={() => {
+              context.closeMenu()
+              setHistoryPage({ canvasId: context.document.id, cardId: context.card.id })
+            }}>{uiText("卡片历史")}</Button>}
+          {renderModelCardMenu?.({ ...context, disabled: context.disabled || frameDisabled,
+            prepare: editor.prepareCommittedEdit,
+            commit: async (revision, requestId, transform) => {
+              const policy = catalog.current
+              if (!policy) return false
+              const saved = await editor.commitVisualContinuity(revision, requestId, before => transform(before, policy))
+              if (saved) runtime.invalidate()
+              return saved
+            },
+          })}
+        </>}
         runtime={{ outputs: runtime.snapshot.current_outputs, outputsVerified: runtime.outputsVerified, runs: runtime.snapshot.runs, nodes: runtime.latestNodes, busyCards: runtime.busyCards, checking: runtime.checking,
           disabled: uncreated || runtime.storageBlocked || !!runtime.pending || !!runtime.checking || runtime.submitting || editor.conflict, precheck: cardId => { if (!promptEditors.size) void runtime.precheck(cardId) } }} /></PromptEditingActiveContext.Provider></PromptDraftContext.Provider></PromptEditingContext.Provider></PromptBasisAnalysisContext.Provider></WritePromptContext.Provider>
       </CheckRepairContext.Provider>
