@@ -74,6 +74,53 @@ try {
     assert.deepEqual(await (await page.request.get(studio + '/files/' + file_id + '/download')).body(), buffer)
     assert.equal((await page.request.delete(studio + '/files/' + file_id)).status(), 409)
   }
+  // 同一原件在两镜选片与内容卡间独立保护。撤销、重做均回读保存结果。
+  const original = studio + '/files/' + red
+  const verifyUses = async expected => {
+    const detail = await send(original)
+    assert.deepEqual(detail.canvas_locations.map(item => item.card_id).sort(), [...expected].sort())
+    assert.ok(detail.canvas_locations.every(item => item.chapter_id === 'retained' && item.canvas_id === id))
+    assert.equal(detail.usage_status, 'in_use')
+    assert.equal((await page.request.delete(original)).status(), 409)
+    assert.deepEqual(await (await page.request.get(original + '/download')).body(), files[0].buffer)
+  }
+  const replaceCards = async cards => {
+    const state = await send(path)
+    await send(path, { request_id: crypto.randomUUID(), expected_revision: state.revision,
+      document: { ...state.document, cards } }, 'PUT')
+    await page.reload()
+    await page.getByRole('button', { name: '画布成果', exact: true }).waitFor()
+  }
+  const current = (await send(path)).document.cards
+  const retained = current.find(card => card.type === 'direction.shot').id
+  const source = { card_id: 'red', file_id: red }
+  const both = [...current, { id: 'other', name: '复用', type: 'direction.shot', production_positions: [
+    { position_id: 'second', purpose: 'segment', external_sources: [source], selection: { ...source, modality: 'video' } },
+  ] }]
+  await replaceCards(both)
+  await verifyUses(['other', 'red', retained])
+  const other = page.locator('[data-card-id="other"]')
+  await other.getByRole('button', { name: '卡片操作', exact: true }).press('Enter')
+  await other.getByRole('button', { name: '删除卡片', exact: true }).press('Enter')
+  await save('确认删除')
+  await verifyUses(['red', retained])
+  await save('撤销操作')
+  await verifyUses(['other', 'red', retained])
+  await save('重做操作')
+  await verifyUses(['red', retained])
+  await replaceCards(current.filter(card => card.id !== 'red').map(card => card.id !== retained ? card : {
+    ...card, production_positions: card.production_positions.map(item => ({ ...item, external_sources: [] })),
+  }))
+  await verifyUses([retained])
+  assert.deepEqual(await picks(), [[red]])
+  await send(controls, { subject: ['default', 'artist'], denied_projects: [project] })
+  for (const response of [await page.request.get(original), await page.request.delete(original)]) {
+    assert.ok([403, 404].includes(response.status()), String(response.status()))
+    const body = await response.text()
+    for (const value of [project, id, retained, '旧雨']) assert.ok(!body.includes(value))
+  }
+  await send(controls, { subject: ['default', 'admin'] })
+  await verifyUses([retained])
   assert.equal((await send(controls)).media_calls.length, 0)
   console.log('Shot arrangement passed', id)
 } finally { await cleanup() }
