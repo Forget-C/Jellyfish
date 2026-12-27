@@ -238,6 +238,7 @@ export type { ApiResponse_UUID_ } from './models/ApiResponse_UUID_';
 export type { ApiResponse_VideoGenerationOptionsRead_ } from './models/ApiResponse_VideoGenerationOptionsRead_';
 export type { AppearanceAssistanceRequest } from './models/AppearanceAssistanceRequest';
 export type { AppearanceCandidateRequest } from './models/AppearanceCandidateRequest';
+export type { AppliedVideoConfig } from './models/AppliedVideoConfig';
 export type { ArrangeCanvasCards } from './models/ArrangeCanvasCards';
 export type { ArtDecision } from './models/ArtDecision';
 export type { ArtifactAnswer } from './models/ArtifactAnswer';
