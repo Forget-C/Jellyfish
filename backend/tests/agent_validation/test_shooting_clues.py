@@ -117,7 +117,10 @@ def test_chapter_clue_delivery(case):
         system = receipts[0]['request']['messages'][0]['content']
         assert '模型请求 0/6' in system and '/180 秒' in system
         assert reopen()['object_clue_scope'] == []
-        assert execute(client, worker, extract())['status'] == 'succeeded'
+        repeated = execute(client, worker, extract())
+        assert repeated['status'] == 'succeeded'
+        assert repeated['usage']['plan']['requests'] == 1
+        assert data(client.get('/api/v1/film/tasks/' + task + '/result'))['usage']['plan']['requests'] == 2
         assert len(receipts) == 3
         edit_window()
         assert reopen()['object_clue_scope'] == ['c'] and len(receipts) == 3

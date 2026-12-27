@@ -42,7 +42,7 @@ from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.chapters.simplification import freeze_editor
 from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
-    chapter_entry, finish_source, freeze_preparation, freeze_source, note_entry, reserve_source, settle_late_source, settle_source, source_tool_decision,
+    chapter_entry, finish_source, freeze_preparation, freeze_source, note_entry, object_entry, reserve_source, settle_late_source, settle_source, source_tool_decision,
     consistent_source_usage, track_source, transfer_exploration,
 )
 from app.services.chat.lab_activity import analysis_activity, split_operation, start_analysis
@@ -271,7 +271,7 @@ class TaskService:
             accepted = prior.get(key, {})
             frozen_snapshot[key] = dict(requests=min(requests, accepted.get('requests', requests)),
                                                       seconds=min(seconds, accepted.get('seconds', seconds)))
-            if key in ('note_limits', 'division_limits') or task_budget.workbench_chapter_text(row):
+            if key in ('note_limits', 'division_limits') or object_entry(row):
                 freeze_preparation(row, self.db.access.principal, prior)
         if kind == 'chapter_analysis':
             if not chapter_entry(row):

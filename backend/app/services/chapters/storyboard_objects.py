@@ -170,7 +170,7 @@ async def current_clue_task(db, project_id, draft, key, lock=False):
     return (await db.execute(query.with_for_update() if lock else query)).first()
 
 
-async def chapter_clue_task(db, project_id, draft, *, batch=False):
+async def chapter_clue_task(db, project_id, draft):
     """锁定最新任务直至本批依赖写入，避免错过终态唤醒。"""
     if not (inputs := clue_input(draft)):
         return {}
@@ -184,7 +184,7 @@ async def chapter_clue_task(db, project_id, draft, *, batch=False):
         target_id=draft.id, project_id=project_id, reject_active=False, title='分析章节线索',
         metadata={'draft_id': draft.id}, snapshot_metadata={'clue_key': key, 'scene_basis': basis, 'retained_clues': retained})
     clues = {'clue_task': receipt.task_id, 'await_clues': True}
-    if batch and not receipt.reused:
+    if not receipt.reused:
         clues['operation_root'] = receipt.task_id
     return clues
 
@@ -262,7 +262,7 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
                         'appearance': appearance, 'label': profile.get('name', assignment.get('name')),
                         'span': item.span.model_dump() if item.span else None})
     if clues is None:
-        clues = await chapter_clue_task(db, project_id, draft, batch=True)
+        clues = await chapter_clue_task(db, project_id, draft)
     if payload is None:
         organization = await queue_organization(db, project_id, draft, uuid5(request_id, key), [scene_id], None, clues)
         await bind_operation(db, draft, [scene_id], clues, organization)
@@ -376,7 +376,10 @@ async def bind_operation(db, draft, scenes, clues, organization):
         clues['operation_root'] = root
         for key in filter(None, tasks):
             task = await db.get(Task, key)
-            task.input_snapshot = {**task.input_snapshot, 'operation_root': root}
+            if task.input_snapshot.get('operation_root') != root:
+                from app.services.chapters.source_execution import freeze_preparation
+                task.input_snapshot = {**task.input_snapshot, 'operation_root': root}
+                freeze_preparation(task, db.access.principal, {})
 
 
 async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
@@ -417,7 +420,7 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
             raise HTTPException(409, '提取状态已变化，请核对后重试')
         storyboard_candidates.confirm_loss(draft, {scene.id}, body.discard_candidate_scenes)
         if clues is None:
-            clues = {} if body.suggestion_ids else await chapter_clue_task(db, project_id, draft, batch=True)
+            clues = {} if body.suggestion_ids else await chapter_clue_task(db, project_id, draft)
             organization = await queue_organization(db, project_id, draft, body.request_id, list(body.targets), payload, clues)
             await bind_operation(db, draft, body.targets, clues, organization)
         await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload, clues=clues,

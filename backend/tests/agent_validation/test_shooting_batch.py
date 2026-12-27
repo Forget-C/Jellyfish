@@ -113,6 +113,10 @@ def test_parallel_extractions_share_one_operation():
         organization = report()['id']
         outcomes = [read(task, 'result') for task in (clue, fast, slow, organization)]
         print(clue, fast, slow, organization)
+        sizes = [len(json.dumps(r['request'], ensure_ascii=False, separators=(',', ':')).encode()) for r in receipts]
+        for outcome, size in zip(outcomes, (sizes[0], sizes[2], sizes[1], sum(sizes[3:])), strict=True):
+            assert outcome['usage']['plan']['estimated_input'] == sum(sizes)
+            assert sum(s['estimated_input'] for s in outcome['usage']['stages'].values()) == size
         for expected, outcome in zip((1, 1, 1, 3), outcomes, strict=True):
             print(outcome['status'], outcome['usage'], outcome['error'])
             assert outcome['status'] == 'succeeded'
