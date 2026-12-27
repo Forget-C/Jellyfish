@@ -320,6 +320,7 @@ export type { CanvasAssistantLayout } from './models/CanvasAssistantLayout';
 export type { CanvasAssistantLayoutDecision } from './models/CanvasAssistantLayoutDecision';
 export type { CanvasAssistantMessage } from './models/CanvasAssistantMessage';
 export type { CanvasAssistantModelSelection } from './models/CanvasAssistantModelSelection';
+export type { CanvasAssistantOperation } from './models/CanvasAssistantOperation';
 export type { CanvasAssistantPendingRequest } from './models/CanvasAssistantPendingRequest';
 export type { CanvasAssistantPoint } from './models/CanvasAssistantPoint';
 export type { CanvasAssistantProgress } from './models/CanvasAssistantProgress';
@@ -335,6 +336,7 @@ export type { CanvasAssistantQueueItem } from './models/CanvasAssistantQueueItem
 export type { CanvasAssistantReadCard } from './models/CanvasAssistantReadCard';
 export type { CanvasAssistantReadContext } from './models/CanvasAssistantReadContext';
 export type { CanvasAssistantReadOnlyPreview } from './models/CanvasAssistantReadOnlyPreview';
+export type { CanvasAssistantRetry } from './models/CanvasAssistantRetry';
 export type { CanvasAssistantReviewResult } from './models/CanvasAssistantReviewResult';
 export type { CanvasAssistantSkillLoad } from './models/CanvasAssistantSkillLoad';
 export type { CanvasAssistantSkillUse } from './models/CanvasAssistantSkillUse';

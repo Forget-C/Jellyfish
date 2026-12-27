@@ -27,6 +27,7 @@ from app.agent_execution import (
 from app.core.contracts.model_provider import DispatchStopped, ProviderChatResult
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
+from app.schemas.canvas_assistant import CanvasAssistantOperation
 from app.services.chat.compaction import COMPACTION_TIMEOUT_SECONDS
 from app.services.chat.tool_results import model_input_tokens
 from app.services.execution_limits import OPERATION_LIMITS
@@ -81,20 +82,75 @@ def _admit(principal, state, owner, native_tools):
 def _intent(request):
     """重送同一目标时，换号或切换流式显示都不能解除原调用的未决占用。"""
     return CanvasStore.command_digest({key: value for key, value in request.items()
-                                       if key not in ('request_id', 'stream_reply')})
+                                       if key not in ('request_id', 'stream_reply', 'retry')})
 
 
-def require_new_intent(request, pending, turns, compaction=None):
+def operation_summary(progress):
+    """终态仅投影原操作计数，不公开租约、模型报文或内部账本。"""
+    if not progress or not progress.get('operation_id') or 'operation' not in progress.get('layers', {}):
+        return None
+    layer = _LAYERS.validate_python(progress['layers'])['operation']
+    settled = layer.settled.get('requests', 0)
+    reserved = layer.reserved.get('requests', 0)
+    return CanvasAssistantOperation(id=progress['operation_id'], settled_requests=settled,
+                                    reserved_requests=reserved,
+                                    remaining_requests=max(0, layer.effective_limits()['requests'] - settled - reserved))
+
+
+def duplicate_call_id(progress):
+    """只允许单项未决主答获批。专项、压缩及在途预占须先查回原件。"""
+    if not progress or progress.get('pending_tasks'):
+        return None
+    calls = _CALLS.validate_python(progress.get('calls', {}))
+    pending = [call for call in calls.values() if call.pending or call.status == 'reserved']
+    if len(pending) != 1 or not pending[0].pending:
+        return None
+    key = pending[0].ref.call_id
+    request = progress.get('requests', {}).get(key)
+    if request and not any(request.get(k) for k in ('specialist', 'purpose', 'approval')):
+        return key
+    return None
+
+
+def retry_source(request, turns, model_id, principal):
+    """按原终态及最新同操作载体核对。风险许可随新受理落库，不可换号再次使用。"""
+    retry = request.get('retry')
+    if not retry:
+        return None
+    turn = next((item for item in turns if item.request_id == retry['source_request_id']), None)
+    source = turn and turn.execution_progress
+    if (not source or not source.get('operation_id') or source.get('initiator') != principal.user.user_id
+            or source.get('tenant_id') != principal.membership.tenant_id):
+        raise HTTPException(409, 'Canvas assistant retry unavailable')
+    changed = source['intent'] != _intent(request) or model_id != source['model_id']
+    if turn.text != request['text'] or (retry['mode'] == 'changed_basis') != changed:
+        raise HTTPException(409, 'Canvas assistant retry basis mismatch')
+    approved = retry.get('accept_duplicate_call_id')
+    if approved or has_pending_dispatch(source):
+        if (changed or not approved or approved != duplicate_call_id(source)
+                or any((item.execution_progress or {}).get('retry', {}).get('accept_duplicate_call_id') == approved
+                       for item in turns)):
+            raise HTTPException(409, 'Check the original assistant receipt')
+    if retry['mode'] != 'independent' and any(
+            item.sequence > turn.sequence and (item.execution_progress or {}).get('operation_id') == source['operation_id']
+            for item in turns):
+        raise HTTPException(409, 'Canvas assistant retry already superseded')
+    return source
+
+
+def require_new_intent(request, pending, turns, compaction=None, *, source=None):
     """中断轮可能已被其他独立工作归档，仍按原调用的最新回执判定。"""
     intent = _intent(request)
     if any(state.get('intent') == intent for state in (compaction or {}).get('retired', [])):
         raise HTTPException(409, 'Assistant request still awaiting a receipt')
-    if (pending and _intent(pending['command']) == intent
+    retrying_failure = (source and pending and pending.get('failure_reply')
+                        and pending['command']['request_id'] == request['retry']['source_request_id'])
+    if (pending and not retrying_failure and _intent(pending['command']) == intent
             and (not pending.get('failure_reply') or has_pending_dispatch(pending.get('execution_progress')))):
         raise HTTPException(409, 'Resume the original assistant turn')
     for turn in turns:
         progress = turn.execution_progress or {}
-        if progress.get('intent') == intent and has_pending_dispatch(progress):
+        if progress is not source and progress.get('intent') == intent and has_pending_dispatch(progress):
             raise HTTPException(409, 'Assistant request still awaiting a receipt')
 
 
@@ -131,7 +187,7 @@ def _continue_time(principal, source, predecessor, token, deadline):
     return elapsed, offer['deadline'], _LAYERS.dump_python({'operation': total}, mode='json')
 
 
-def accept_turn(access, session, request, model_id, caps, deadline, previous, *, predecessor=None):
+def accept_turn(access, session, request, model_id, caps, deadline, previous, *, predecessor=None, retry=None):
     """接续可更新本次目标与模型，但不得重置原操作累计或更换受理主体。"""
     principal = access.access.principal
     identity = dict(initiator=principal.user.user_id, tenant_id=principal.membership.tenant_id,
@@ -139,6 +195,20 @@ def accept_turn(access, session, request, model_id, caps, deadline, previous, *,
                     scope=f"canvas:{access.canvas_id}:{session.conversation_generation}:{request['request_id']}")
     if previous is None:
         state = {**identity, 'intent': _intent(request), 'operation_id': uuid4().hex, 'limits': {**OPERATION_LIMITS, 'seconds': deadline}}
+        if retry:
+            state['retry'] = request['retry']
+            if request['retry']['mode'] != 'independent':
+                total = _LAYERS.validate_python(retry.get('layers', {})).get('operation')
+                if total is None or retry.get('elapsed') is None:
+                    raise HTTPException(409, 'Canvas assistant retry budget unavailable')
+                used = retry.get('prior_seconds', 0) + retry['elapsed']
+                remaining = total.effective_limits()['seconds'] - ceil(used)
+                if remaining <= 0:
+                    raise HTTPException(409, 'Canvas assistant retry time exhausted')
+                total = replace(total, settled=total.settled | {'seconds': ceil(used)})
+                state.update(operation_id=retry['operation_id'], prior_seconds=used)
+                state['limits']['seconds'] = min(deadline, remaining)
+                state['layers'] = _LAYERS.dump_python({'operation': total, 'task': BudgetLayer(state['limits'])}, mode='json')
         if predecessor:
             source = predecessor.get('execution_progress') or {}
             if (any(source.get(key) != identity[key] for key in ('initiator', 'tenant_id', 'project_id'))

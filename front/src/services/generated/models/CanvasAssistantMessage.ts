@@ -7,12 +7,14 @@ import type { CanvasAssistantConfirmationQuestion } from './CanvasAssistantConfi
 import type { CanvasAssistantConflictRetry } from './CanvasAssistantConflictRetry';
 import type { CanvasAssistantDraftContext } from './CanvasAssistantDraftContext';
 import type { CanvasAssistantFieldRevision } from './CanvasAssistantFieldRevision';
+import type { CanvasAssistantRetry } from './CanvasAssistantRetry';
 /**
  * Send a turn with a stable request identity for retries.
  */
 export type CanvasAssistantMessage = {
     request_id: string;
     text: string;
+    retry?: (CanvasAssistantRetry | null);
     stream_reply?: boolean;
     context?: (CanvasAssistantDraftContext | null);
     submit_preview_id?: (string | null);

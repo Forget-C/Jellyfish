@@ -214,6 +214,8 @@ class CanvasDelegation:
         except (TimeoutError, httpx.TimeoutException):
             result.status, result.result = 'failed', '专项模型请求超时'
         except IncompleteCanvasReply as error:
-            result.status, result.result = 'failed', str(error)
+            # 传输超时结算为未知时，保留触发回执的原因和重复计费提示。
+            prefix = '专项模型请求超时。' if isinstance(error.__context__, httpx.TimeoutException) else ''
+            result.status, result.result = 'failed', prefix + str(error)
         except Exception:  # pylint: disable=broad-exception-caught
             result.status, result.result = 'failed', '专项模型未返回可核对的结果'

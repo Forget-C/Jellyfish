@@ -1778,6 +1778,9 @@ async def test_single_specialist_receives_only_assigned_card_and_returns_advice(
         history = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']
         failed, = history['pending_progress']['subtasks']
         assert failed['status'] == 'failed' and failure in failed['result']
+        if scenario == 'timeout':
+            assert '再次计费' in failed['result'] and '核实原回执' in failed['result']
+            assert not history['pending_progress'].get('duplicate_call_id')
         assert len(calls) == 3
         return
     assert len(calls) == 4
@@ -2106,3 +2109,73 @@ async def test_specialist_input_limit_includes_prerequisites(canvas_client, monk
     else:
         assert received['汇总'] == 16000
         assert results['all']['status'] == 'completed'
+
+
+@pytest.mark.asyncio
+async def test_canvas_retry_lineage_and_unknown_call(canvas_client, monkeypatch):
+    calls = []
+    send = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await send(client, request, **kwargs)
+        calls.append(json.loads(request.content)['messages'])
+        if len(calls) == 1:
+            raise httpx.ReadError('disconnected after dispatch', request=request)
+        return httpx.Response(200, request=request, json={
+            'id': 'result', 'object': 'chat.completion', 'created': 1, 'model': 'canvas-text',
+            'choices': [{'index': 0, 'finish_reason': 'stop',
+                         'message': {'role': 'assistant', 'content': f'画面建议{len(calls)}'}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with canvas_client.canvas_sessions.begin() as db:
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.api_key = 'local-test-key'
+        model = await db.get(Model, 'canvas-text')
+        model.params = {**model.params, 'max_retries': 0}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+
+    canvas = (await canvas_client.post('/canvases', json={'name': '独立重做'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    endpoint = canvas_chat_url(url) + '/turns'
+    original = {'request_id': 'first', 'text': '分析画面'}
+    first = await observe_canvas_turn(canvas_client, url, json=original)
+    assert first.event['type'] == 'turn.interrupted'
+    snapshot = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']
+    risk = snapshot['pending_progress']['duplicate_call_id']
+    retry = {'mode': 'linked', 'source_request_id': 'first'}
+    command = {**original, 'request_id': 'second', 'retry': retry}
+    for mode in ('linked', 'independent'):
+        for approval in ({}, {'accept_duplicate_call_id': '0' * 32}):
+            attempt = {**command, 'retry': {**retry, 'mode': mode, **approval}}
+            assert (await canvas_client.post(endpoint, json=attempt)).status_code == 409
+    assert len(calls) == 1
+    command['retry'] = {**retry, 'accept_duplicate_call_id': risk}
+    second = await observe_canvas_turn(canvas_client, url, json=command)
+    assert second.detail['reply'] == '画面建议2'
+    assert (await canvas_client.post(endpoint, json=command)).json() == second.receipt.json()
+    assert (await canvas_client.post(endpoint, json={**command, 'request_id': 'reuse'})).status_code == 409
+    assert len(calls) == 2
+    fresh = {'request_id': 'fresh', 'text': '评价布局'}
+    original_result = (await observe_canvas_turn(canvas_client, url, json=fresh)).detail
+    linked = {**fresh, 'request_id': 'linked', 'retry': {'mode': 'linked', 'source_request_id': 'fresh'}}
+    linked_result = (await observe_canvas_turn(canvas_client, url, json=linked)).detail
+    assert '画面建议3' in str(calls[-1])
+    assert (await canvas_client.post(endpoint, json={**linked, 'request_id': 'fork'})).status_code == 409
+    changed = {**linked, 'request_id': 'updated', 'retry': {'mode': 'changed_basis', 'source_request_id': 'linked'}}
+    assert (await canvas_client.post(endpoint, json=changed)).status_code == 409
+    changed['context'] = {'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas'}
+    updated = (await observe_canvas_turn(canvas_client, url, json=changed)).detail
+    redo = {**changed, 'request_id': 'redo', 'retry': {'mode': 'independent', 'source_request_id': 'updated'}}
+    independent = (await observe_canvas_turn(canvas_client, url, json=redo)).detail
+    turns = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns']
+    assert [t['request_id'] for t in turns] == ['first', 'second', 'fresh', 'linked', 'updated', 'redo']
+    assert turns[0]['duplicate_call_id'] == risk
+    assert turns[0]['reply'] == first.event['detail']['reply']
+    assert turns[1]['operation']['reserved_requests'] == 1
+    assert turns[1]['operation']['settled_requests'] == 1
+    assert [t['operation']['settled_requests'] for t in turns[2:]] == [1, 2, 3, 1]
+    assert original_result['operation']['id'] == linked_result['operation']['id'] == updated['operation']['id']
+    assert independent['operation']['id'] != updated['operation']['id']
+    assert len(calls) == 6

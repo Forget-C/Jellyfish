@@ -21,6 +21,7 @@ export type CanvasAssistantProgress = {
     tool_calls?: Array<ChatToolCall>;
     phase?: ('waiting_model' | 'reasoning' | 'generating_proposal' | 'validating_proposal' | null);
     phase_started_at?: Record<string, string>;
+    duplicate_call_id?: (string | null);
     request_id: string;
     scope?: ('selection' | 'canvas' | null);
     revision?: (number | null);

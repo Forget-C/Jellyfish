@@ -12,6 +12,7 @@ import type { CanvasAssistantFieldRevision } from './CanvasAssistantFieldRevisio
 import type { CanvasAssistantGenerationRead } from './CanvasAssistantGenerationRead';
 import type { CanvasAssistantInstruction } from './CanvasAssistantInstruction';
 import type { CanvasAssistantLayout } from './CanvasAssistantLayout';
+import type { CanvasAssistantOperation } from './CanvasAssistantOperation';
 import type { CanvasAssistantProgress } from './CanvasAssistantProgress';
 import type { CanvasAssistantProposal } from './CanvasAssistantProposal';
 import type { CanvasAssistantProposalIssue } from './CanvasAssistantProposalIssue';
@@ -20,6 +21,7 @@ import type { CanvasAssistantQuestionAnswer_Output } from './CanvasAssistantQues
 import type { CanvasAssistantReadCard } from './CanvasAssistantReadCard';
 import type { CanvasAssistantReadContext } from './CanvasAssistantReadContext';
 import type { CanvasAssistantReadOnlyPreview } from './CanvasAssistantReadOnlyPreview';
+import type { CanvasAssistantRetry } from './CanvasAssistantRetry';
 import type { CanvasAssistantSkillLoad } from './CanvasAssistantSkillLoad';
 import type { CanvasAssistantSkillUse } from './CanvasAssistantSkillUse';
 import type { CanvasAssistantSubtask } from './CanvasAssistantSubtask';
@@ -28,7 +30,10 @@ import type { ChatToolCall } from './ChatToolCall';
  * A completed turn in the order visible to the user.
  */
 export type CanvasAssistantExchange = {
+    duplicate_call_id?: (string | null);
     request_id: string;
+    retry?: (CanvasAssistantRetry | null);
+    operation?: (CanvasAssistantOperation | null);
     continued_turn_id?: (string | null);
     text: string;
     context?: (CanvasAssistantReadContext | null);
