@@ -1,4 +1,5 @@
 """分镜生成的候选、结构纠错和画布写入权限。"""
+from functools import partial
 import json
 
 import pytest
@@ -10,7 +11,7 @@ from .shooting_baseline import DIRECTING, stream_provider
 SOURCE = '兄弟在店中交谈'
 
 
-@pytest.mark.parametrize('case', ['correct', 'limit', 'choice', 'reference', 'interactive', 'rewrite', 'duplicate', 'fenced'])
+@pytest.mark.parametrize('case', ['correct', 'limit', 'choice', 'reference', 'interactive', 'rewrite', 'duplicate', 'fenced', 'partial_usage'])
 def test_direct_candidate(case):
     limit = 1 if case == 'limit' else None
     assert not (BACKEND / '.env').exists()
@@ -23,7 +24,7 @@ def test_direct_candidate(case):
                 return '已处理分镜。'
             return [dict(id='repair', type='function', function=dict(name='repair_storyboard_issue',
                          arguments=json.dumps(dict(issue=0, approach='删除镜头中没有依据的引用。'))))]
-        if case == 'fenced':
+        if case in ('fenced', 'partial_usage'):
             if len(receipts) == 1:
                 return '```json\n' + json.dumps(dict(shots=[dict(id='conversation', excerpt=SOURCE)])) + '\n```'
             return json.dumps(dict(issues=[]))
@@ -47,7 +48,13 @@ def test_direct_candidate(case):
             return json.dumps(dict(issues=[]))
         return json.dumps(dict(shots=[dict(id='conversation', excerpt=SOURCE)]))
 
-    with storyboard_workload(reply, worker_env=task_cap(limit), provider_handler=stream_provider) as (client, _, receipts, launch):
+    handler = stream_provider
+    if case == 'partial_usage':
+        handler = partial(stream_provider, usage=[
+            dict(prompt_tokens=0, prompt_tokens_details=dict(cached_tokens=9)),
+            dict(prompt_tokens=20, completion_tokens=0, total_tokens=20, prompt_tokens_details=dict(cached_tokens=4)),
+        ])
+    with storyboard_workload(reply, worker_env=task_cap(limit), provider_handler=handler) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -85,7 +92,12 @@ def test_direct_candidate(case):
             return
         assert get(canvas)['revision'] == initial['revision']
         assert get(canvas)['document'] == initial['document']
-        if case == 'fenced':
+        if case in ('fenced', 'partial_usage'):
+            if case == 'partial_usage':
+                print(receipt)
+                assert usage['input_tokens'] == 20 and usage['estimated_input'] == 0
+                assert usage['output_tokens'] == 0 and usage['estimated_output'] > 0
+                assert usage['cached_tokens'] == receipt['stages']['initial']['cached_tokens'] == 4
             assert usage['corrections'] == 0 and len(receipts) == 2 and result['candidate']
             return
         if case in ('duplicate', 'rewrite'):

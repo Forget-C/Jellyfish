@@ -45,6 +45,11 @@ def _save(task, budget, key, state, delta):
     save_usage(task, budget)
 
 
+def pending_basis(storyboard_basis, submitted, card):
+    """将解释限定在原分镜依据及所见问题内。"""
+    return sha256(json.dumps([storyboard_basis, submitted, card], sort_keys=True).encode()).hexdigest()
+
+
 async def reserve_pending_feedback(db, task, submitted, card, basis, profile, body):
     """在原任务锁内核实依据和最终报文，网络请求前提交占用。"""
     key = submitted['feedback_id']
@@ -61,7 +66,7 @@ async def reserve_pending_feedback(db, task, submitted, card, basis, profile, bo
         raise HTTPException(409, '解释请求超出原卡范围')
     try:
         original = preparation_admission(task, db.access.principal, budget)
-        digest = sha256(json.dumps([original.context.basis, submitted, card], sort_keys=True).encode()).hexdigest()
+        digest = pending_basis(original.context.basis, submitted, card)
         context = replace(original.context, carrier='request', carrier_id=key, basis=digest)
         decision = admit(context, original.policy)
         layers = dict(task=_layer(dict(budget.task_limits, requests=budget.requests), budget.usage),

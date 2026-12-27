@@ -37,7 +37,7 @@ def reply(request, case):
     return json.dumps(result, ensure_ascii=False)
 
 
-def stream_provider(receipts, case):
+def stream_provider(receipts, case, *, usage=None):
     """工作台和画布要求 Chat Completions 流，沿用 lab_stream 的单片 SSE 协议。"""
     class Provider(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -55,6 +55,8 @@ def stream_provider(receipts, case):
             else:
                 delta, finish = dict(content=text), 'stop'
             chunk = dict(choices=[dict(index=0, delta=delta, finish_reason=finish)])
+            if usage is not None:
+                chunk["usage"] = usage[len(receipts) - 1]
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()

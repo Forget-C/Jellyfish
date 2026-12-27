@@ -605,21 +605,25 @@ class ChapterBudget(ExecutionBudget):
     def finish_request(self, response, estimate):
         """流式接口未返回用量时沿用预留和输出估算。"""
         usage = getattr(response, 'usage_metadata', None) or {}
+        # LangChain 将缺失分项填为零，结算与公开回执均优先使用原始分项。
+        raw = getattr(response, 'response_metadata', {}).get('token_usage')
+        if isinstance(raw, dict):
+            counts = dict(input=raw.get('prompt_tokens'), output=raw.get('completion_tokens'))
+            details = raw.get('prompt_tokens_details', raw.get('input_tokens_details'))
+            cached = details.get('cached_tokens') if isinstance(details, dict) else None
+        else:
+            counts = dict(input=usage.get('input_tokens'), output=usage.get('output_tokens'))
+            cached = (usage.get('input_token_details') or {}).get('cache_read')
         if self.source_call:
-            # LangChain 将缺失的分项填为零，优先保留提供方原始分项。
-            raw = getattr(response, 'response_metadata', {}).get('token_usage')
-            self.source_usage = (dict(input=raw.get('prompt_tokens'), output=raw.get('completion_tokens'))
-                                 if isinstance(raw, dict) else
-                                 dict(input=usage.get('input_tokens'), output=usage.get('output_tokens')))
+            self.source_usage = counts
         self.stage['unavailable'] -= 1
         self.usage['input'] -= estimate
         for side in ('input', 'output'):
             key = side + '_tokens'
-            count = self.source_usage[side] if self.source_call else usage.get(key)
+            count = counts[side]
             if not isinstance(count, int) or isinstance(count, bool) or count < 0:
                 count = None
-                if self.source_call:
-                    self.source_usage[side] = None
+                counts[side] = None
             if count is None:
                 key = 'estimated_' + side
                 count = estimate if side == 'input' else len(str(response.content).encode()) + len(str(getattr(response, 'tool_calls', '')).encode())
@@ -627,8 +631,8 @@ class ChapterBudget(ExecutionBudget):
                 self.stage[side + '_reported'] = self.stage.get(side + '_reported', 0) + 1
             self.stage[key] += count
             self.usage[side] += count
-        cached = (usage.get('input_token_details') or {}).get('cache_read')
-        if cached is not None:
+        if (isinstance(cached, int) and not isinstance(cached, bool)
+                and counts['input'] is not None and 0 <= cached <= counts['input']):
             self.stage['cached_tokens'] = self.stage.get('cached_tokens', 0) + cached
         if self.local:
             self.local.finish_request(response, estimate)
