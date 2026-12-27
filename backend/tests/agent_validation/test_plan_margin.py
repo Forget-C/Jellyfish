@@ -66,6 +66,15 @@ async def test_discrete_margin(tmp_path):
             target="gate", structure=dict(action="handoff", ids=[shot["id"]], guidance="第三声后接续")))
         assert protected.status_code == 409 and "承接画面" in protected.text
 
+        first["segment"]["bridge"] = dict(kind="follow_still", still_id="light")
+        assert (await client.put(path, json=dict(base, revision=6, plan_video=[first, last]))).status_code == 409
+        still = dict(shot_id=shot["id"], approach_id=shot["id"],
+                     position=dict(position_id="light", purpose="image", intent="门前光线"))
+        data(await client.put(path, json=dict(base, revision=6, plan_still=still)))
+        waiting = data(await client.put(path, json=dict(base, revision=7, plan_video=[first, last])))
+        assert waiting["video_positions"][0]["segment"]["bridge"] == first["segment"]["bridge"]
+        assert data(await client.get(path)) == waiting
+
 
 @pytest.mark.asyncio
 async def test_equal_segments_keep_distinct_prompts_and_basis(tmp_path):

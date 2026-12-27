@@ -610,6 +610,7 @@ export type { FileUpdate } from './models/FileUpdate';
 export type { FileUsageRead } from './models/FileUsageRead';
 export type { FileUsageWrite } from './models/FileUsageWrite';
 export type { FirstFrameCard } from './models/FirstFrameCard';
+export type { FollowStillBridge } from './models/FollowStillBridge';
 export type { GeneratedVideoPrompt } from './models/GeneratedVideoPrompt';
 export type { GenerateLook } from './models/GenerateLook';
 export type { GenerationCanvasEdge } from './models/GenerationCanvasEdge';

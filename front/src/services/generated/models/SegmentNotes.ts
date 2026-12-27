@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AlternativeBridge } from './AlternativeBridge';
+import type { FollowStillBridge } from './FollowStillBridge';
 import type { OutputBridge } from './OutputBridge';
 import type { PendingBridge } from './PendingBridge';
 /**
@@ -15,5 +16,5 @@ export type SegmentNotes = {
     pause?: string;
     sound?: string;
     sources?: Array<string>;
-    bridge?: (PendingBridge | OutputBridge | AlternativeBridge | null);
+    bridge?: (PendingBridge | OutputBridge | AlternativeBridge | FollowStillBridge | null);
 };
