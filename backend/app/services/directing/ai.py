@@ -15,7 +15,7 @@ from app.core.contracts.directing.design import SceneDesign
 from app.core.contracts.directing.production import ReviewPacket
 from app.core.contracts.directing.scene_objects import ChapterClues, OrganizationResult, ReviewedExtraction, SceneObjectExtraction
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardOrganization
-from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
+from app.services.directing.storyboard_assembly import AmbiguousShotIdentity, STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
 from app.services.directing.storyboard_scope import organization_inputs, validate_organization
 from app.core.contracts.directing.review_revision import ReviewRevisionCandidate
 from app.core.contracts.directing.workspace import AIRequest, DivisionResult, NoteExtractionResult
@@ -27,6 +27,7 @@ from app.services.directing.division_attachments import draft_division, finish_a
 from app.services.directing.division_coverage import checked_division, restore_division_excerpts
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.scene_objects import OBJECT_EXTRACTION_KIND, extraction_scope, object_candidates, repair_extraction, storyboard_extraction
+from app.services.directing.task_budget import BudgetedModel
 from app.services.directing.workspace import WorkspaceService
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
@@ -240,7 +241,11 @@ def generate_directing_result(kind: str, llm, args: dict):
         if kind == STORYBOARD_KIND and structure_failed and args.get('structure_checkpoint'):
             args['structure_checkpoint'](structure_failed)
         try:
-            response = llm.invoke(messages)
+            # 可读草案的关联修正属于业务轮次，格式重试由 BudgetedModel 单独识别。
+            if structure_original and isinstance(llm, BudgetedModel):
+                response = llm.invoke(messages, semantic=True)
+            else:
+                response = llm.invoke(messages)
         except (HTTPError, APIError) as error:
             if kind == STORYBOARD_KIND and structure_failed:
                 failure = DirectingOutputError('结构纠错调用未完成，原输出已保留，请核对后重试')
@@ -298,7 +303,7 @@ def generate_directing_result(kind: str, llm, args: dict):
                 raise
             errors = (error.errors(include_url=False, include_input=False, include_context=False)
                       if isinstance(error, ValidationError) else [{'loc': ['design'], 'msg': str(error)}])
-            if attempt == 1 or structure_saved:
+            if attempt == 1 or structure_saved or isinstance(error, AmbiguousShotIdentity):
                 paths = [(".".join(map(str, item["loc"])) or "工作单关联") + "：" + item["msg"] for item in (errors if kind == STORYBOARD_KIND else errors[:8])]
                 failure = DirectingOutputError("导演输出结构校验失败，请重新生成或手动修正：" + "、".join(paths))
                 if kind == STORYBOARD_KIND:
