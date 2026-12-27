@@ -24,3 +24,5 @@
 Node 24、Chrome、空 MySQL 8.0.39 库 jellyfish_check_s10a14_ 加随机后缀。设置 CANVAS_TEST_PYTHON、CANVAS_BROWSER_DATABASE_URL 为独立 Python 和 mysql+aiomysql 本机隔离库，CANVAS_BROWSER_MYSQL_STARTUP_MS=90000，运行 node front/tests/shotPlanning.browser.mjs。脚本使用独立临时文件目录、19314 和 18314 端口。画布 52b8611566e754c797724bf7eaaaabb6 通过。禁用视频提供方后保留手工整镜，恢复后默认 planning-default，明确改选 planning-alternate 后重开不变。无效快照、错误用途返回 422。两个片段保留异模和交接，第二段 720p 由 5 秒改 6 秒只提示该段，改回后公开 compile 和 precheck 正文均为「站定」，只有 linked 一个执行节点，文本、验收与媒体调用均为空。新增组件 ESLint 通过。
 
 未逐项实测声音、画幅和参考组合变更，现有规划能力没有给出独立的视频正文长度上限，已关联正文以保存版本的公开编译为据，换模后无法核实会提示原卡预检。同位置多张尝试仅取首张辅助核对，未改动任何生成卡。未验真实制作、其他配色与窄屏。保留原始验收清单。
+
+同步 13 与 11 后重建 OpenAPI 和客户端，相对 a9a959945 仅 ShotProductionPosition 与 ShotVideoPlan 两个 schema 变化。参照 S09a 4b248300c 明示费用及提示词限制未知、未指定声音，沿用 videoOutputChoices 和按分辨率的时长档位。合并 S09a 的共享位置提取 0cf2fc495 时须保留可选 video_plan，并核对双方类型导入及生成客户端。未合入其他会话。扩展浏览器画布 e36dbc5a16a65fce8f255ced2a254c5c 重跑上述链路，并在整镜备选中独立只规划，重读当前拍法两段不变。前端 tsc --noEmit 与 ShotPlanning、ShotPositions、DesignCardEditor ESLint 通过。登记 shot-planning 浏览器回归。
