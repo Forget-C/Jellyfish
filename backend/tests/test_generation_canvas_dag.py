@@ -6,7 +6,7 @@ import asyncio
 import pytest
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 from app.task_worker import TaskWorker
-from tests.test_generation_canvas_images import image_storage  # noqa: F401
+from tests.test_generation_canvas_images import result_png, image_storage  # noqa: F401
 
 
 async def save(state, document):
@@ -145,7 +145,7 @@ async def test_missing_positions_block_consumer_and_admitted_files_remain_pinned
     def provider(request):
         body = json.loads(request.content)
         calls.append(body['prompt'])
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(b'image').decode()} for _ in range(body['n'])]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'image')).decode()} for _ in range(body['n'])]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         for name in ['A', 'B', 'C']:

@@ -1586,7 +1586,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
+        for key in ('truncate_second_image', 'media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1916,7 +1916,10 @@ async def lifespan(_app):
                 for color in ('navy', 'teal', 'gold')[:count]:
                     buffer = BytesIO()
                     Image.new('RGB', (640, 360), color).save(buffer, 'PNG')
-                    images.append({'b64_json': b64encode(buffer.getvalue()).decode()})
+                    data = buffer.getvalue()
+                    if control.get('truncate_second_image') and len(images) == 1:
+                        data = data[:40]
+                    images.append({'b64_json': b64encode(data).decode()})
                 return httpx.Response(200, json={'data': images})
             return httpx.Response(200, json={'data': [{'b64_json': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7WQAAAAASUVORK5CYII='}]})
 

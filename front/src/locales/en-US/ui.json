@@ -5473,6 +5473,7 @@
   "本次已启用 {{length}} 项": "Checks enabled for this run: {{length}}",
   "本次检查未完成，历史报告保留": "Check incomplete. Historical reports were retained.",
   "本次生成角度": "Generation view",
+  "未完整完成，沿用上次完整输出": "Incomplete. Using the previous complete set.",
   "本次结果仅入历史": "Result stored in run history only",
   "本次自动生成后检查": "Automatic post-generation check for this run",
   "本次运行": "This run",
