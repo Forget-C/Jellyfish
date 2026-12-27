@@ -14,3 +14,14 @@
 - [ ] 混合原稿中分别保留已定位置、未编号内容、人工要求和允许重做部分，各批共享意图、空间、时点、前后状态及未分配要求。
 - [ ] 在一批返回中途截断，已核对部分仍可重读，按动作边界缩小未完成范围继续，不重复前批或把截断当成功。
 - [ ] 改变请求容量、工具分页和批次，剧本场界及受保护镜数不随之改变，检查相邻批交接和总覆盖。
+
+## Comments
+
+### S09a 单场分批安排与截断续作
+
+09、11 已在起点 faca6d184。2d573a19a 增加分批，0fa7a678d 合入 15，000dbf68a 与手写共用原稿校验。无迁移或公开 DTO 变化。以含原稿镜号或至少三个条目作为需安排的初始判据，沿用同一 shooting_direction 任务、原 Worker 回包及费用累计，分批上限使用已有分镜 30 次，其余仍 2 次。授权预览同步说明。此前在方案已确认局部重做的条目只传标识，未发送手写正文。
+
+- 14.1、14.2、14.3。无 .env 的 backend 运行 `.venv/bin/python -m pytest --noconftest tests/agent_validation/test_plan_draft.py tests/agent_validation/test_plan_originals.py tests/architecture/test_execution_boundaries.py -qs`。首败为把安排当草案导致格式无效，第二轮反例发现 4 秒被改为 2 秒仍成功。修后验证 07 原稿、无号灯亮和 08 原稿，实际 Worker、Deep Agents、plan-storyboard Skill 及本地 HTTP 实收查阅、安排、[1]、[2,3] 截断、[2]、[3] 共六次文本请求。一回工具，零纠错，首批不重发，末批带前镜及共同安排，重放同号、正式方案未变。
+- 14.4 部分核验。同场一次完整细化与拆批续作得同三镜。漏条、合并受保护位置、状态不接、单镜截断、错序及修改原稿时长均应失败。工具仍一次整场查阅，未独立改变分页和模型容量，未验证超过输入容量的场次、跨 Worker 接管或在任务中途公开重读已核对部分。真实语义、费用未验证，未观测用量未知。
+- 上述组合回归 46 通过、1 失败。任务 9a860ec3 的受控 V2、手写原稿及以上所有反例通过。架构检查报 _detail 调用尚未登记，核对其每次新请求都经同一 _control 和 BudgetedModel，重放按 Worker 保存输入逐项匹配，登记 execution_sites.txt 后仅重跑 tests/architecture/test_execution_boundaries.py，40 通过。五个改动的生产 Python 文件 pylint 10.00/10。共享预算宿主的全量回归留阶段集成。
+- 根目录 Node 24.22.1 执行 `CANVAS_TEST_PYTHON="$PWD/backend/.venv/bin/python" node front/tests/planDraft.browser.mjs --mixed`，端口 37114、38114。首次等待审超时，同时合入 15 触发热重载，受控器还需识别无工具的细化外发。修后通过，补时长校验后再过。章 c2c39e91、方案 02810492、任务 7f5aa22b。浏览器重开方案、任务历史和刷新回到待审稿，六次外发未带另场，未改正式方案、未建画布、媒体请求无增量。三次本票临时浏览器目录已清理。
