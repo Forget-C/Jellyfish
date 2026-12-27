@@ -49,7 +49,7 @@ const intentOnly = process.env.CANVAS_ASSISTANT_INTENT_ONLY
 const namedEdit = '把窗边特写的推近放慢，先给我看改动'
 const readCoverageOnly = process.env.CANVAS_ASSISTANT_READ_ONLY
 const singleCard = process.env.CANVAS_ASSISTANT_SINGLE_ONLY
-const batchOnly = ['mixed', 'failed'].includes(singleCard)
+const batchOnly = ['mixed', 'failed', 'approval'].includes(singleCard)
 const batchRequest = '按这张卡设计镜头，预演修改和新增卡片连线'
 const durationRequest = '把这张卡改为 3.0 秒，另建一个 2.5 秒的镜头，先核对参数'
 const proposalOnly = singleCard || readCoverageOnly || intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
@@ -674,13 +674,13 @@ const provider = createHttpServer(async (request, response) => {
           target: { kind: 'model_prompt_segment', segment_id: 'text', match_text: '快速推近' }, text: '缓慢推近' })] },
       ]) }] }
     } else if (draftText === batchRequest && draft) {
-      const groups = singleCard === 'mixed' ? [...slowPush(draft), {
+      const groups = singleCard !== 'failed' ? [...slowPush(draft), {
         title: '节奏备注', changes: [{ kind: 'add_card', reference: 'note', card: { kind: 'add_text_card', text: '先停顿' } }],
       }] : []
       groups.push({ title: '镜头连线', changes: [
         { kind: 'add_card', reference: 'script', card: { kind: 'add_text_card', text: '窗前' } },
         { kind: 'add_card', reference: 'shot', card: { kind: 'add_model_card', modality: 'text', prompt: '近景' } },
-        { kind: 'connect_cards', source_card: 'script', source_port: 'image', target_card: 'shot', target_port: 'text' },
+        { kind: 'connect_cards', source_card: 'script', source_port: singleCard === 'approval' ? 'text' : 'image', target_card: 'shot', target_port: 'text' },
       ] })
       answer = proposed ? { role: 'assistant', content: '请核对镜头设计。' }
         : { role: 'assistant', content: designDelivery, tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
@@ -2708,14 +2708,18 @@ try {
         response.request().method() === 'POST' && response.url().includes('/' + canvas.id + '/turns'))
       await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(batchOnly ? batchRequest : singleCard === 'duration' ? durationRequest : '把这张卡的推近放慢')
       await panel.getByRole('button', { name: '发送消息' }).click()
-      const { verifyPendingProposal, verifyBatch } = await import('./canvasAssistantProposal.mjs')
-      const verify = batchOnly ? verifyBatch : verifyPendingProposal
+      const { verifyPendingProposal, verifyBatch, verifyApproval } = await import('./canvasAssistantProposal.mjs')
+      const verify = singleCard === 'approval' ? verifyApproval : batchOnly ? verifyBatch : verifyPendingProposal
       await verify({ page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, designDelivery,
         requests: proposalRequests, decision: activeDecision(approvalTitle), entry: decisionEntry(approvalTitle), singleCard, durationRequest })
       const after = (await (await fetch(url)).json()).data
+      assert.equal(videoRequests.length, 0)
+      if (singleCard === 'approval') {
+        assert.ok(after.revision > before.revision)
+        continue
+      }
       assert.equal(after.revision, before.revision)
       assert.deepEqual(after.document, before.document)
-      assert.equal(videoRequests.length, 0)
       continue
     }
     await page.getByRole('button', { name: '编辑提示词', exact: true }).click()
