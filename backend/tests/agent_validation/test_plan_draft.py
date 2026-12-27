@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.simplification_baseline import BACKEND, workload
+from tests.simplification_baseline import BACKEND, stop, workload
 from .controlled import CHAPTER
 from .test_admission import execute, MODEL
 from .test_script_batches import setup_script
@@ -124,8 +124,18 @@ def test_mixed_action_batches():
                               (json.dumps(dict(shots=shots[1:2])), 'stop'), (json.dumps(dict(shots=shots[2:])), 'stop'), review])
         body = dict(edit_token=token, request_id=str(uuid4()), revision=1, storyboard=True, target='mill')
         url = path + '/direction-tasks'
-        task = execute(client, worker, client.post(url, json=body))
+        stop(worker)
+        accepted = client.post(url, json=body)
+        task_id = data(accepted)['task_id']
+        assert launch(interrupt='call-4').wait(timeout=45) == 81
+        paused = data(client.get(f'/api/v1/film/tasks/{task_id}/result'))
+        assert paused['metadata']['draft_checkpoint'] == dict(shots=shots[:1], remaining=[2, 3])
+        assert data(client.post(url, json=body))['task_id'] == task_id
+        assert len(receipts) == 4
+        worker = launch()
+        task = execute(client, worker, accepted)
         assert task['status'] == 'succeeded', (task['error_code'], task['error'])
+        assert task['usage']['plan']['tools'] == 1 and task['usage']['plan']['requests'] == 7
         assert task['result']['shots'] == shots
         assert task['result']['draft_coverage'] == ['a', 'b', 'c']
         batches = [json.loads(row['request']['messages'][-1]['content']) for row in receipts[3:-1]]
@@ -143,6 +153,12 @@ def test_mixed_action_batches():
         def submit(arrangement, *answers):
             replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(order=arrangement)), 'stop'), *answers])
             return execute(client, worker, client.post(url, json=dict(body, request_id=str(uuid4()))))
+
+        interrupted = submit(order, (json.dumps(dict(shots=shots[:1])), 'stop'), ('', 'unknown'))
+        assert interrupted['status'] == 'failed'
+        assert interrupted['metadata']['draft_checkpoint'] == dict(shots=shots[:1], remaining=[2, 3])
+        assert not interrupted.get('result')
+        assert data(client.get(path)) == initial
 
         single_group = [dict(row, beat='厂房') for row in order]
         assert submit(single_group, (json.dumps(dict(shots=shots)), 'stop'), review)['result']['shots'] == shots
@@ -408,9 +424,19 @@ def test_local_correction():
         baseline = len(receipts)
         replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(append='远处汽笛')), 'stop'),
                               (json.dumps(dict(findings=[], resolved=True)), 'stop')])
+        stop(worker)
         body['shot_review']['retry'] = True
         accepted = client.post(url, json=body)
-        data(accepted)
+        task_id = data(accepted)['task_id']
+        result_url = f'/api/v1/film/tasks/{task_id}/result'
+        assert launch(interrupt='call-3').wait(timeout=45) == 81
+        paused = data(client.get(result_url))
+        checkpoint = paused['metadata']['draft_checkpoint']
+        assert checkpoint['shots'][0]['sound'] == '远处汽笛' and checkpoint['remaining'] == []
+        assert paused['usage']['stages']['semantic']['corrections'] == 1
+        assert data(client.post(url, json=body))['task_id'] == task_id
+        assert len(receipts) == baseline + 2 and data(client.get(path)) == initial
+        worker = launch()
         task = execute(client, worker, accepted)
         assert task['status'] == 'succeeded', task.get('error')
         assert task['usage']['plan']['corrections'] == 7

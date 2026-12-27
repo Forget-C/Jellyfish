@@ -167,6 +167,7 @@ try {
     assert.equal(initial.direction.camera.mill.text, '固定全景')
     assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   }
+  if (mixed) await send(controls, { report_mode: 'hold-draft' })
   const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'), { timeout: 6000 })
   const [response] = await Promise.all([receipt, approve.click({ timeout: 4000 })])
   assert.ok(response.ok(), await response.text())
@@ -199,6 +200,19 @@ try {
     await click(plan.name)
     await click('查看设计进度')
   }
+  if (mixed) {
+    const remaining = progress.getByText(/待细化位置 · 2、3/)
+    await remaining.waitFor({ timeout: 10000 })
+    await click('返回画布列表')
+    await click(plan.name)
+    await click('查看设计进度')
+    await remaining.waitFor({ timeout: 5000 })
+    assert.ok((await progress.innerText()).includes('晨光下空厂'))
+    assert.equal(await progress.getByRole('button', { name: '采用合格分镜' }).count(), 0)
+    assert.equal((await send(controls)).direction_calls.length, 4)
+    assert.deepEqual(await send(detail), initial)
+    await send(controls, { report_mode: 'release' })
+  }
   const verify = async () => {
     await progress.getByText('分镜草案 · 待审', { exact: true }).waitFor({ timeout: 8000 })
     const text = await progress.innerText()
@@ -217,7 +231,7 @@ try {
   await click('返回画布列表')
   await click('返回')
   await click('任务中心')
-  await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
+  await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).press('Enter')
   await page.getByRole('dialog', { name: '任务历史' }).getByRole('row').filter({ hasText: '生成分镜草案' }).first().getByText('查看', { exact: true }).click()
   await verify()
   if (!inspect) await send(api + '/api/v1/llm/models/canvas-runtime-text', { capability_profile: { tool_results: false } }, 'PATCH')
@@ -252,7 +266,19 @@ try {
     if (correct) {
       await page.getByLabel('遗漏问题与已有尝试').fill('漏掉汽笛尾声', { timeout: 4000 })
       if (retry) await page.getByLabel(/有新依据或实质进展/).check({ timeout: 5000 })
+      if (choices) await send(controls, { report_mode: 'hold-review' })
       await click('授权补声音并复查')
+      if (choices) {
+        const pending = progress.getByText(/已保存候选，独立审查未完成 · 待复查/)
+        await pending.waitFor({ timeout: 10000 })
+        await page.reload()
+        await pending.waitFor({ timeout: 6000 })
+        assert.ok((await progress.innerText()).includes(retry ? '汽笛尾声' : '汽笛渐弱'))
+        assert.equal(await progress.getByRole('button', { name: '采用局部修正' }).count(), 0)
+        assert.equal((await send(controls)).direction_calls.length, 8)
+        assert.deepEqual(original, await send(detail))
+        await send(controls, { report_mode: 'release' })
+      }
       await progress.getByText(/汽笛渐弱/).first().waitFor({ timeout: 10000 })
       assert.deepEqual(original, await send(detail))
       assert.equal((await send(controls)).direction_calls.length, retry ? 11 : 8)

@@ -133,7 +133,7 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
     }
     // 同一专业、同一决定只看最近一次执行。后来人工补齐的决定覆盖旧失败。
     for (const task of tasks ?? []) {
-      if (task.status === 'cancelled' && !task.metadata?.wait_for_scene) continue
+      if (task.status === 'cancelled' && !task.metadata?.wait_for_scene && !task.metadata?.draft_checkpoint) continue
       const meta = task.metadata!
       if (candidates.includes(task)) continue
       if (meta.choice?.action === 'reject' && positions.has(meta.target)) {
@@ -180,6 +180,7 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
         const unnecessary = current && outcome?.status === 'unnecessary'
         const state = task.status === 'cancelled' ? t('任务已取消') : task.stage === 'waiting_plan_storyboard' ? t('等待前场正式分镜')
           : task.status === 'queued' ? t('已排队') : task.status === 'running' ? t('正在执行')
+          : failed && task.error_code === 'chapter_request_unknown' ? t('请求结果未明，请先核对回执')
           : failed ? t('失败') + ' · ' + t('续办待授权') : outcome?.status === 'blocked' ? t('等待前置') + ' · ' + t('待补资料')
           : !current ? t('依据已变化') : unnecessary ? t('无需单独设计') : part === 'storyboard' ? t('待审') : t('待核对')
         rows.set(key, { part, target, state, text: outcome?.text || task.error || '', task,
@@ -218,12 +219,18 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
               .then(() => setRefresh(value => value + 1)).catch(() => setError(true))}>
             {task.stage === 'waiting_plan_storyboard' ? t('撤销等待授权') : t('停止本场分镜')}</Button>}
           {task.error && <p>{task.error}</p>}
+          {task.metadata?.draft_checkpoint && <p>
+            {t('已保存候选，独立审查未完成')} · {task.metadata.draft_checkpoint.remaining.length
+              ? t('待细化位置') + ' · ' + task.metadata.draft_checkpoint.remaining.join('、')
+              : t('待复查')}
+            {task.metadata.revision !== plan.revision && <> · {t('依据已变化')}</>}
+          </p>}
           {task.result?.shots && <p>{task.result.draft_review?.complete ? t('独立审查完成') : t('独立审查未完成')}</p>}
           {task.result?.draft_review?.findings.map((issue: DraftFinding, index: number) =>
             <p key={index}><b>{severity[issue.severity]}</b> · {positions.get(issue.target) || issue.target} · {
               issue.target === scene.id ? t('第 {{count}} 场', { count: number }) : issue.position ? task.metadata?.inspected_shots?.[issue.position - 1] || t('第 {{count}} 镜', { count: issue.position }) : t('缺少承担镜头')
             }<br />{[issue.basis, issue.reason, issue.impact, issue.next_step].join(' · ')}</p>)}
-          {task.metadata?.choice?.action !== 'reject' && task.result?.shots?.map((shot: Omit<PlanShot, 'id'>, index: number) =>
+          {task.metadata?.choice?.action !== 'reject' && (task.result?.shots ?? task.metadata?.draft_checkpoint?.shots)?.map((shot: Omit<PlanShot, 'id'>, index: number) =>
             <p key={index}>{plan.adopted_drafts?.[task.task_id] &&
               (plan.shots?.some(row => row.id === plan.adopted_drafts?.[task.task_id]?.[index]) ? t('已采用') : t('待核对'))} {t('第 {{count}} 镜', { count: index + 1 })} · {shot.item_ids.map(id => positions.get(id) || id).join(' · ')}<br />
               {[shot.intent, shot.picture, shot.sound, shot.technique, shot.duration + 's'].filter(Boolean).join(' · ')}</p>)}

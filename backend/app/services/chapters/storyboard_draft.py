@@ -206,6 +206,7 @@ def _correct(llm, scope, text, inspection, previous_shots=None):
     shots = [DraftShot.model_validate(candidate)]
     if shots == previous_shots:
         return [], DraftReview(findings=[], complete=False)
+    _checkpoint(llm, shots, [])
     review = review_draft(llm, scope, shots)
     if not review.complete and not review.findings:
         review.findings.append(Finding(target=original['item_ids'][0], position=1, severity='uncertain',
@@ -291,7 +292,17 @@ def _detail(llm, scope, text, prompt):
         if [shot.item_ids for shot in batch] != [order[i-1]['item_ids'] for i in positions]:
             raise DirectingOutputError('细化不能改变已安排的镜头和条目')
         shots.extend(batch)
+        _checkpoint(llm, shots, [position for group in batches for position in group])
     return shots
+
+
+def _checkpoint(llm, shots, remaining):
+    """仅保存校验过的候选。接管时按原始回包重验，不回退已公开的进度。"""
+    if llm.budget.recovering:
+        return
+    checkpoint = dict(shots=[shot.model_dump(mode='json') for shot in shots], remaining=remaining)
+    llm.budget.analysis = dict(draft_checkpoint=checkpoint)
+    asyncio.run_coroutine_threadsafe(llm.budget.persist(None), llm.loop).result()
 
 
 class Finding(BaseModel, extra='forbid', str_strip_whitespace=True, str_min_length=1):

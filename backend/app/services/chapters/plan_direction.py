@@ -754,6 +754,8 @@ async def review_direction(db, task_id, metadata):
     metadata['split'] = scope.split
     metadata['design_targets'] = {key: part.target for key, part in parts.items()}
     if not _reviewable(task):
+        if scope.storyboard and (checkpoint := ((task.execution_state or {}).get('analysis') or {}).get('draft_checkpoint')):
+            metadata['draft_checkpoint'] = checkpoint
         return
     if inspection := (scope.storyboard or {}).get('inspection'):
         current = metadata['revision'] == plan.revision

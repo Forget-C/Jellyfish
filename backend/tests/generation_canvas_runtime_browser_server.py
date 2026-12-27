@@ -139,6 +139,9 @@ class ControlledModel:
         if messages[-1].type == 'human' and messages[-1].content.startswith('{"checks":'):
             control.setdefault('direction_calls', []).append([message.content for message in messages])
             if json.loads(messages[-1].content)['checks'].get('correction'):
+                deadline = monotonic() + 40
+                while control.get('report_mode') == 'hold-review' and monotonic() < deadline:
+                    sleep(.03)
                 if json.loads(messages[-1].content)['shots'][0]['sound'].endswith('汽笛尾声'):
                     return AIMessage(content=json.dumps(dict(findings=[], resolved=False, progress='汽笛尾声')))
                 return AIMessage(content=json.dumps(dict(findings=[], resolved=True)))
@@ -152,6 +155,9 @@ class ControlledModel:
             if detailing:
                 batch = json.loads(messages[-1].content)
                 if batch['positions'] == [2, 3]:
+                    deadline = monotonic() + 40
+                    while control.get('report_mode') == 'hold-draft' and monotonic() < deadline:
+                        sleep(.03)
                     return AIMessage(content='{"shots":[', response_metadata={'finish_reason': 'length'})
                 item = batch['basis']['scenes'][0]['items'][batch['positions'][0]-1]
                 shot = dict(item_ids=[item['id']], picture='晨光下空厂' + item['text'], sound='远处一声汽笛',
