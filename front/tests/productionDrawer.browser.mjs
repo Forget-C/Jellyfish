@@ -1,8 +1,9 @@
+import { closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's10a-production-drawer-', port: 19338, apiPort: 18338, env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
+  prefix: 's10a-production-drawer-', port: 19340, apiPort: 18340, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
 })
 try {
   const page = await device()
@@ -18,7 +19,9 @@ try {
     production_positions: [{ position_id: 'first', purpose: 'start_frame' }, { position_id: 'second', purpose: 'key_frame' }],
     productions: [{ model_card_id: 'sun', position_id: 'first', role: 'start_frame' }] }
   await send(path, { request_id: crypto.randomUUID(), expected_revision: 0,
-    document: { ...document, cards: [...document.cards, shot, { id: 'sun', type: 'model.image' }],
+    document: { ...document, cards: [...document.cards, shot, { id: 'sun', type: 'model.image',
+      model_id: 'story-image-model', prompt: { segments: [{ kind: 'text', id: 'day', text: '晴空' }] },
+      config: { count: 3, target_ratio: '1:1', resolution_profile: 'standard' } }],
       display_titles: { 'card:sun': '日光' } } }, 'PUT')
   await page.goto(origin + '/canvases', { waitUntil: 'commit' })
   await page.getByRole('button', { name: /新建画布/ }).waitFor()
@@ -42,6 +45,7 @@ try {
   await page.getByRole('dialog', { name: '生成控制' }).getByText('日光', { exact: true }).waitFor()
   await button('定位原卡').click()
   await page.locator('.generation-card-editor:visible').waitFor()
+  await closeCanvasDetails(page)
   assert.deepEqual(writes, [])
   await page.goto('about:blank')
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -52,7 +56,7 @@ try {
   form.append('usage_kind', 'generation_upload')
   const upload = await fetch(api + '/api/v1/studio/files/upload', { method: 'POST', body: form })
   assert.ok(upload.ok, await upload.clone().text())
-  saved.cards.push({ id: 'other', type: 'content.image', file_id: (await upload.json()).data.id }, { id: 'night', type: 'model.video',
+  saved.cards.push({ id: 'words', type: 'model.text' }, { id: 'other', type: 'content.image', file_id: (await upload.json()).data.id }, { id: 'night', type: 'model.video',
     input_bindings: [{ id: 'frame', input_port: 'first_frame',
       source: { canvas_id: id, card_id: 'sun', port_id: 'image', position: 1 } }] })
   saved.display_titles['card:other'] = '日光'
@@ -62,13 +66,39 @@ try {
     source_port: 'image', target_card: 'night', target_port: 'first_frame' }))
   await send(path, { request_id: crypto.randomUUID(), expected_revision: revision, document: saved }, 'PUT')
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  await page.locator('article[data-card-id="door"]').waitFor()
   await button('生成控制').click()
   await drawer.getByText('开门', { exact: true }).click()
-  await drawer.getByText('等待素材', { exact: true }).waitFor({ timeout: 4000 })
+  await drawer.getByRole('article').getByText('等待素材', { exact: true }).waitFor({ timeout: 4000 })
   await page.locator('article[data-card-id="sun"]').waitFor({ state: 'hidden' })
+  const check = name => drawer.getByRole('checkbox', { name, exact: true })
+  const filter = drawer.getByLabel('筛选生成卡')
+  await check('全选媒体卡').check({ timeout: 3000 })
+  await drawer.getByText('已选 2 张，筛选外 0 张').waitFor()
+  await check('选择开门').uncheck()
+  assert.equal(await check('全选媒体卡').getAttribute('aria-checked'), 'mixed')
+  await filter.selectOption({ label: '等待素材' })
+  assert.equal(await drawer.getByRole('article').count(), 1)
+  await button('加入前置卡').click()
+  await drawer.getByText('已选 2 张，筛选外 1 张').waitFor()
   await button('定位前置').click()
   await page.locator('article[data-card-id="sun"]').waitFor()
   await button('生成控制').click()
+  await drawer.getByText('已选 2 张，筛选外 1 张').waitFor()
+  await filter.selectOption({ label: '图片' })
+  await check('选择日光').uncheck()
+  await drawer.getByText('已选 1 张，筛选外 1 张').waitFor()
+  for (const [label, count] of [['视频', 1], ['未生成', 3], ['可以生成', 1], ['需要处理', 2],
+    ['上次失败', 0], ['输入变化', 0], ['有成果未选片', 0], ['全部', 3]]) {
+    await filter.selectOption({ label })
+    assert.equal(await drawer.getByRole('article').count(), count, label)
+  }
+  await check('选择开门').check()
+  assert.equal(await check('全选媒体卡').isChecked(), true)
+  await check('全选媒体卡').uncheck()
+  await drawer.getByText('已选 0 张，筛选外 0 张').waitFor()
+  await check('选择日光').check()
+  await drawer.getByText('已选 1 张，筛选外 0 张').waitFor()
   await drawer.getByText('关键图 2', { exact: true }).waitFor()
   assert.deepEqual(writes, [])
   await page.goto('about:blank')
@@ -79,8 +109,9 @@ try {
   await send(path, { request_id: crypto.randomUUID(), expected_revision: before.revision, document: before.document }, 'PUT')
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
   await button('生成控制').click()
+  await drawer.getByText('已选 0 张，筛选外 0 张').waitFor()
   await drawer.locator('img').waitFor()
-  assert.equal(await drawer.getByText('等待素材').count(), 0)
+  assert.equal(await drawer.getByRole('article').getByText('等待素材').count(), 0)
   assert.deepEqual(writes, [])
   const receipts = await send(controls)
   assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
