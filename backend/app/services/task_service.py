@@ -43,7 +43,7 @@ from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.chapters.simplification import freeze_editor
 from app.services.chapters.source_reviews import guard_storyboard, plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
-    chapter_entry, duplicate_call, finish_source, freeze_preparation, freeze_source, storyboard_entry, note_entry, preparation_key, preparation_limits, reserve_source, settle_late_source, settle_source, source_tool_decision,
+    source_admission, chapter_entry, duplicate_call, finish_source, freeze_preparation, freeze_source, storyboard_entry, note_entry, preparation_key, preparation_limits, reserve_source, settle_late_source, settle_source, source_tool_decision,
     attach_predecessor, consistent_source_usage, track_source, transfer_exploration,
 )
 from app.services.chat.lab_activity import analysis_activity, split_operation, start_analysis
@@ -252,6 +252,11 @@ class TaskService:
                             'storyboard_organization', 'storyboard_draft'}:
             if parent:
                 previous = original
+                if kind == "chapter_analysis":
+                    try:
+                        source_admission(previous, self.db.access.principal)
+                    except ProviderDataError as error:
+                        raise HTTPException(409, "task_retry_basis_unavailable") from error
                 if previous and (previous.error_code == 'chapter_model_changed' or (previous.result or {}).get('model_changed')
                                  or (kind == 'chapter_analysis' and previous.input_snapshot['model_execution_basis']
                                      != snapshot['model_execution_basis'])):
