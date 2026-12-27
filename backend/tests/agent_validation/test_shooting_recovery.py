@@ -164,7 +164,26 @@ def test_split_interrupted_after_art(case):
     assert case.read()['direction'] == direction
     art = dict(direction, art=dict(hall=dict(text='冷色走廊', place_id='')))
     data(case.write(1, direction=art, direction_task_id=task['task_id']))
-    assert case.read()['direction']['art']['hall']['text'] == '冷色走廊'
+    adopted = case.read()
+    assert adopted['direction'] == art and adopted['revision'] == 2
+
+    # S02e.7 J-02。只让分镜看到人工采用的部分，未完成的摄影不能冒充正式依据。
+    shot = dict(item_ids=['turn'], picture='冷色走廊里背影转身', sound='铃声响起',
+                intent='隐去身份', technique='固定远景', duration=4)
+    case.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop'),
+                       ('{"findings":[]}', 'stop')])
+    case.total += 3
+    draft = execute(case.client, case.worker, case.submit(dict(storyboard=True, target='hall')))
+    assert draft['status'] == 'succeeded', draft.get('error')
+    request = case.receipts[-2]['request']
+    design = scope(request)['storyboard']['design']
+    assert design['art'] == '冷色走廊' and 'camera' not in design
+    assert case.read() == adopted
+    saved = data(case.write(2, adopt_draft=draft['task_id']))
+    assert case.read() == saved and saved['direction'] == art
+    only, = saved['shots']
+    assert only['picture'] == shot['picture'] and only['item_ids'] == ['turn']
+    print(task['task_id'], draft['task_id'], saved['revision'])
 
 
 def test_partial(case):
