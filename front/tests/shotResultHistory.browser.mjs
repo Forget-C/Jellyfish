@@ -31,6 +31,10 @@ try {
   } })
   assert.ok(upload.ok(), await upload.text())
   const file_id = (await upload.json()).data.id
+  document.edges = [{ id: 'light', source_card: 'photo', source_port: 'image', target_card: 'moon', target_port: 'image' }]
+  document.input_order = { moon: { image: ['light'] } }
+  attempts[1].input_bindings = [{ id: 'actual', input_port: 'image', prompt_owned: false,
+    source: { canvas_id: id, card_id: 'photo', port_id: 'image', position: 0 } }]
   shot.production_positions[0].external_sources = [{ card_id: 'photo', file_id }]
   document.cards.push(shot, street, ...attempts, { id: 'photo', type: 'content.image', file_id })
   const invalid = await page.request.put(path, { data: { request_id: crypto.randomUUID(), expected_revision: 0,
@@ -60,6 +64,9 @@ try {
   moved.document.cards.find(card => card.id === 'door').productions.shift()
   moved.document.cards.find(card => card.id === 'street').productions = ['sun', 'trial'].map(model_card_id =>
     ({ model_card_id, position_id: 'last', role: 'end_frame' }))
+  const changed = moved.document.cards.find(card => card.id === 'sun')
+  changed.prompt.segments[0].text = '黄昏'
+  changed.config.count = 1
   await save(moved)
   const results = page.getByRole('complementary', { name: '画布成果' })
   let files = 6
@@ -111,6 +118,19 @@ try {
     await results.getByText('sun', { exact: true }).first().waitFor({ timeout: 3000 })
   }
   await compare()
+  const copy = results.getByRole('button', { name: '复制原输入' })
+  await copy.click({ timeout: 3000 })
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('正文').check()
+  await dialog.getByRole('button', { name: /取 *消/ }).click()
+  const current = async () => (await send(path)).document.cards.find(card => card.id === 'sun')
+  assert.equal((await current()).prompt.segments[0].text, '黄昏')
+  await copy.click()
+  await dialog.getByLabel('正文').check()
+  await dialog.getByRole('button', { name: '确认覆盖' }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  assert.equal((await current()).prompt.segments[0].text, 'sun')
+  assert.equal((await current()).config.count, 1)
   const continuity = results.getByText('实际连续性', { exact: true }).first()
   await continuity.click({ timeout: 3000 })
   const observed = results.getByLabel('实际观察 · ' + first.slice(0, 8))
@@ -251,5 +271,52 @@ try {
   assert.deepEqual(await (await page.request.get(studio + '/files/' + clip + '/download')).body(), movie)
   assert.equal((await page.request.delete(studio + '/files/' + clip)).status(), 409)
   assert.deepEqual((await send(controls)).media_calls.map(call => call.body.prompt), ['sun', 'moon', 'trial', 'moon'])
+  const moon = (await send(endpoint('/runtime'))).runs.find(run => run.nodes[0].card_id === 'moon')
+  const previous = moon.nodes[0].outputs[0].file_id
+  const draft = await send(path)
+  const target = data => data.document.cards.find(card => card.id === 'moon')
+  target(draft).prompt.segments[0].text = '雨夜'
+  target(draft).config.count = 2
+  const bindings = target(draft).input_bindings
+  target(draft).input_bindings = []
+  await save(draft)
+  const retry = async () => {
+    await page.reload()
+    await page.getByRole('button', { name: '画布成果', exact: true }).click()
+    await results.getByRole('button', { name: '镜头选片' }).click()
+    await results.getByRole('button', { name: '试看 · ' + previous.slice(0, 8) }).click()
+    await results.getByText('原输入与依据').first().click()
+    await results.getByRole('button', { name: '按此结果再生成' }).click()
+  }
+  await retry()
+  await dialog.getByText(/原参考、用途或顺序无法还原/).waitFor({ timeout: 4000 })
+  assert.ok(await dialog.getByRole('button', { name: '确认覆盖' }).isDisabled())
+  await dialog.getByRole('button', { name: /取 *消/ }).click()
+  assert.equal((await send(endpoint('/runtime'))).runs.length, 4)
+  const repaired = await send(path)
+  target(repaired).input_bindings = bindings
+  await save(repaired)
+  await page.reload()
+  await page.getByRole('button', { name: '画布成果', exact: true }).click()
+  await results.getByRole('button', { name: '镜头选片' }).click()
+  await results.getByRole('button', { name: '选用 moon · 结果 1' }).first().click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  const pick = await selected()
+  assert.deepEqual(target(await send(path)), target(repaired))
+  await results.getByRole('button', { name: '试看 · ' + previous.slice(0, 8) }).click()
+  await results.getByText('原输入与依据').first().click()
+  await results.getByRole('button', { name: '按此结果再生成' }).click()
+  await dialog.getByRole('button', { name: '确认覆盖' }).click()
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  assert.equal(target(await send(path)).config.count, 1)
+  assert.equal(target(await send(path)).prompt.segments[0].text, 'moon')
+  assert.equal((await send(endpoint('/runtime'))).runs.length, 4)
+  await generate(attempts[1])
+  assert.deepEqual((await send(controls)).media_calls.map(call => call.body.prompt), ['sun', 'moon', 'trial', 'moon', 'moon'])
+  const calls = (await send(controls)).media_calls
+  assert.equal(calls[1].body.images.length, 1)
+  assert.deepEqual(calls[4], calls[1])
+  assert.deepEqual(await selected(), pick)
+  assert.equal((await send(endpoint('/runtime'))).runs.length, 5)
   console.log('Result history and independent shot selections passed', id)
 } finally { await cleanup() }

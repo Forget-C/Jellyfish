@@ -5,6 +5,7 @@ import { StudioGenerationCanvasesService as Canvases } from '../../../services/g
 import type { CanvasCheckReportRead, CanvasDocument, CanvasRunRead, ShotDesignCard, CanvasSnapshot, ShotSelection } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { ShotContinuity } from './ShotContinuity'
+import { HistoricalInput } from './HistoricalInput'
 import { CheckReportDetails } from './CheckReportDetails'
 import { RunInputReferences } from './RunPreview'
 import { buildFileDownloadUrl } from '../assets/utils'
@@ -68,6 +69,7 @@ export function ShotComparison({ shot, outputs, pick, label, canvas, runs, lates
             <small>{Object.entries(basis?.model?.params ?? {}).map(([key, value]) =>
               key + ' ' + JSON.stringify(value)).join(' · ')}</small>
             {basis?.input && <RunInputReferences input={basis.input} />}
+            {basis && onChange && <HistoricalInput canvas={canvas} cardId={pick.card_id} basis={basis} onChange={onChange} />}
           </> : t('外部成果')}
           <h5>{t('已有验收报告')}</h5>
           {reports === null ? t('报告读取失败') : reports === undefined ? t('加载中') :
