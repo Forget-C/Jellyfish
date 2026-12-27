@@ -110,7 +110,7 @@ def run_organization(*, cancel, split=False, timing=None, edit=True):
                 assert committed['items'] == saved['items']
                 assert data(client.get(url + '/status'))['status'] != 'succeeded'
             replay = client.post(path + '/object-batch', params=query, json=body)
-            if edit:
+            if edit or timing == "after":
                 assert replay.status_code == 409 and '划分已变化' in replay.text
             else:
                 assert data(replay)['object_task_ids'] == accepted['object_task_ids']
