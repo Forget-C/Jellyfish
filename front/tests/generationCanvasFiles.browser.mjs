@@ -46,9 +46,9 @@ async function seedFiles(canvas, anotherCanvas) {
   const db = new DatabaseSync(database)
   try {
     db.exec('PRAGMA busy_timeout = 8000; BEGIN IMMEDIATE')
-    const insertFile = db.prepare('INSERT INTO files(id, type, name, storage_key, tags, content_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    const insertFile = db.prepare("INSERT INTO files(tenant_id,owner_user_id,id, type, name, storage_key, tags, content_type, created_at) VALUES ('default','admin',?, ?, ?, ?, ?, ?, ?)")
     const add = (id, type, name, suffix, contentType, day) =>
-      insertFile.run(id, type, name, 'fixture/' + id + '.' + suffix, '[]', contentType, '2026-12-' + day + ' 00:00:00')
+      insertFile.run(id, type, name, 'files/' + id + '.' + suffix, '[]', contentType, '2026-12-' + day + ' 00:00:00')
     imageFiles.forEach(([id, name]) => add(id, 'image', name, 'png', 'image/png', id.startsWith('archive') ? '01' : '03'))
     add('latest', 'video', '最新镜头视频', 'mp4', 'video/mp4', '04')
     add('extracted', 'audio', '已提取音轨', 'wav', 'audio/wav', '03')
@@ -78,7 +78,7 @@ async function seedFiles(canvas, anotherCanvas) {
     usage.run('picked', null, canvas.id + ':media:older-card')
     usage.run('legacy-orphan', null, canvas.id + ':processor:legacy-orphan')
     usage.run('extracted', null, canvas.id + ':processor:extracted')
-    db.prepare("INSERT INTO tasks(id, created_at, kind, title, status, stage, input_snapshot, result, execution_mode) VALUES ('extracted', '2026-12-03 00:00:00', 'canvas_media_processing', '视频音轨', 'succeeded', 'succeeded', ?, ?, 'direct')")
+    db.prepare("INSERT INTO tasks(tenant_id,initiator_user_id,id, created_at, kind, title, status, stage, input_snapshot, result, execution_mode) VALUES ('default','admin','extracted', '2026-12-03 00:00:00', 'canvas_media_processing', '视频音轨', 'succeeded', 'succeeded', ?, ?, 'direct')")
       .run(JSON.stringify({ canvas_id: canvas.id, card_id: 'source-card' }), JSON.stringify({ file_id: 'extracted' }))
     db.exec('COMMIT')
   } finally { db.close() }
@@ -87,7 +87,7 @@ function seedFileUsage(canvasId) {
   const db = new DatabaseSync(database)
   try {
     db.exec('PRAGMA busy_timeout = 8000; BEGIN IMMEDIATE')
-    db.prepare("INSERT INTO providers(id, provider_key, name, base_url, api_key, api_secret, description, status, created_by) VALUES ('usage-omni', 'kling', '测试主体能力', 'https://provider.test', 'fixture', '', '', 'testing', '')").run()
+    db.prepare("INSERT INTO providers(tenant_id,id, provider_key, name, base_url, api_key, api_secret, description, status, created_by) VALUES ('default','usage-omni', 'kling', '测试主体能力', 'https://provider.test', 'fixture', '', '', 'testing', '')").run()
     const profile = { video_modes: { subject_reference: { supported: true, reference_kinds: ['image'] } } }
     db.prepare("INSERT INTO models(id, name, category, provider_id, params, capability_profile, description, created_by) VALUES ('usage-video', 'kling-3.0', 'video', 'usage-omni', '{}', ?, '', '')").run(JSON.stringify(profile))
     const addSet = db.prepare('INSERT INTO generation_canvas_result_sets(id, canvas_id, node_id, card_id, basis_hash, basis, outputs) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -179,17 +179,14 @@ try {
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
-  page.setDefaultTimeout(8000)
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  // 先加载画布列表，隔离首次 Vite 模块转换与画布请求计时。
+  await page.goto('http://127.0.0.1:4688/canvases')
+  await page.getByRole('button', { name: /新建画布/ }).waitFor()
+  page.setDefaultTimeout(8000)
   const openPanel = async () => {
-    await page.getByRole('button', { name: '更多操作', exact: true }).click()
-    const menu = page.getByRole('group', { name: '更多操作选项' })
-    const menuButtons = await menu.getByRole('button').allTextContents()
-    const historyIndex = menuButtons.indexOf('运行历史')
-    assert.ok(historyIndex >= 0)
-    assert.equal(menuButtons[historyIndex + 1], '画布文件')
-    await menu.getByRole('button', { name: '画布文件', exact: true }).click()
-    return page.getByRole('complementary', { name: '画布文件' })
+    await page.getByRole('button', { name: '画布成果', exact: true }).click()
+    return page.getByRole('complementary', { name: '画布成果' })
   }
   const firstRuntime = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/runtime'))
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -286,7 +283,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(`http://127.0.0.1:4688${freePath(free)}`)
   await openPanel()
-  const narrow = page.getByRole('dialog', { name: '画布文件' })
+  const narrow = page.getByRole('dialog', { name: '画布成果' })
   await narrow.getByText('共 31 项文件', { exact: true }).waitFor()
   const narrowBounds = await narrow.boundingBox()
   assert.ok(narrowBounds.width <= 390 && narrowBounds.x >= 0)

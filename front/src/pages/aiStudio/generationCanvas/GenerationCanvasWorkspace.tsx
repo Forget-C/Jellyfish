@@ -313,6 +313,11 @@ function OwnedCanvasWorkspace({
         {renderSceneActions?.({ ...management, document, prepareReview: editor.prepareReview,
           applyReview: editor.applyReviewedCandidate, reloadReview: editor.reload,
           editable: management.editable && !editor.recovery && !editor.conflict && !editor.initialApplying })}
+        {document && !uncreated && <CanvasFiles key={'files:' + document.id} canvas={document} catalog={catalog.current} nodes={runtime.latestNodes}
+          outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} projectId={projectId}
+          chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
+          onInspect={cardId => setInspectTarget({ cardId, serial: Date.now() })}
+          onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })} />}
         <CanvasAppearancePicker compact />
         <TaskCenter workbench />
         <CanvasToolbarMenu label={uiText("更多操作")} icon={<MoreOutlined />} compact={!!renderCanvasManagement}>
@@ -323,9 +328,6 @@ function OwnedCanvasWorkspace({
               key={'history:' + document.id} canvas={document} catalog={catalog.current} runs={runtime.snapshot.runs}
               currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
               disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />
-              {!uncreated && <CanvasFiles key={'files:' + document.id} canvasId={document.id} projectId={projectId} menuTrigger={menuTrigger}
-                chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
-                onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })} />}
             </>
             return <>
               {renderCanvasManagement ? renderCanvasManagement(management, focusMenu, records) : records}
