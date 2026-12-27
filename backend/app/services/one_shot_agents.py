@@ -257,24 +257,39 @@ SCENE_OBJECT_EXTRACTION = OneShotAgent("directing_object_extract", 1, SceneObjec
 SAVED_STORYBOARD_CHECK = OneShotAgent("directing_storyboard_check", 1, SavedStoryboardCheckInput, StoryboardReviewReport, _check_saved_storyboard)
 
 
+def _asset_analysis_agent(key, output_type, analyze):
+    """资产分析最多按调度许可技术重试一次，沿用同一发送检查、请求额度和候选校验。"""
+    def execute(llm, inputs):
+        from app.services.llm.task_dispatch import RetryDispatch
+
+        try:
+            return analyze(llm, inputs)
+        except RetryDispatch as retry:
+            if retry.reason != "technical_retry":
+                raise
+            return analyze(llm, inputs)
+
+    return OneShotAgent(key, 1, AssetAnalysisInput, output_type, execute)
+
+
 ASSET_ANALYSIS_AGENTS = {
-    "actor": OneShotAgent(
-        "script_character_portrait", 1, AssetAnalysisInput, CharacterPortraitAnalysisResult,
+    "actor": _asset_analysis_agent(
+        "script_character_portrait", CharacterPortraitAnalysisResult,
         lambda llm, inputs: CharacterPortraitAnalysisAgent(llm).analyze_character_description(
             character_description=inputs.description, character_context=inputs.context),
     ),
-    "scene": OneShotAgent(
-        "script_scene_info", 1, AssetAnalysisInput, SceneInfoAnalysisResult,
+    "scene": _asset_analysis_agent(
+        "script_scene_info", SceneInfoAnalysisResult,
         lambda llm, inputs: SceneInfoAnalysisAgent(llm).analyze_scene_description(
             scene_description=inputs.description, scene_context=inputs.context),
     ),
-    "prop": OneShotAgent(
-        "script_prop_info", 1, AssetAnalysisInput, PropInfoAnalysisResult,
+    "prop": _asset_analysis_agent(
+        "script_prop_info", PropInfoAnalysisResult,
         lambda llm, inputs: PropInfoAnalysisAgent(llm).analyze_prop_description(
             prop_description=inputs.description, prop_context=inputs.context),
     ),
-    "costume": OneShotAgent(
-        "script_costume_info", 1, AssetAnalysisInput, CostumeInfoAnalysisResult,
+    "costume": _asset_analysis_agent(
+        "script_costume_info", CostumeInfoAnalysisResult,
         lambda llm, inputs: CostumeInfoAnalysisAgent(llm).analyze_costume_description(
             costume_description=inputs.description, costume_context=inputs.context),
     ),
