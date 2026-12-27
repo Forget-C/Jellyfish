@@ -215,6 +215,47 @@ async def start_evidence_tool(access, name, arguments, *, source, call_id):
         session.pending_request = {**pending, 'execution_progress': state}
 
 
+def _input_estimate(body):
+    estimate = None
+    if 'messages' in body:
+        size = model_input_tokens(convert_to_messages(body['messages']), None, body.get('tools', []))
+        # 与聊天消息采用相同的字符估算，覆盖消息和原生工具列表之外的声明。
+        for key in ('response_format', 'functions', 'instructions', 'system', 'prompt'):
+            if value := body.get(key):
+                size += (len(json.dumps(value, ensure_ascii=False, separators=(',', ':'))) + 1) // 2
+        estimate = ('chat_messages', size)
+    return estimate
+
+
+async def reserve_approval(access, db, body, caps, model_id, evidence):
+    """独立审批沿用已归档轮次的操作累计，按审批版本和组记录，不重开主图。"""
+    key = (access.canvas_id, evidence.version)
+    turn = await db.get(CanvasAssistantTurn, key, with_for_update=True, populate_existing=True)
+    state = (turn.execution_progress if turn else None) or {}
+    principal = access.access.principal
+    if (state.get('model_id') != model_id or state.get('initiator') != principal.user.user_id
+            or state.get('tenant_id') != principal.membership.tenant_id
+            or state.get('project_id') != access.project_id or has_pending_dispatch(state)
+            or (turn.approval_requests or {}).get('edit') != evidence.request_id):
+        raise HTTPException(409, 'Canvas approval execution unavailable')
+    owner = uuid4().hex
+    decision = _admit(principal, state, owner, False)
+    updated, ref = reserve_request(state, decision, body, caps, owner, owner,
+                                   input_estimate=_input_estimate(body), reserve=_reservation(state))
+    updated['requests'][ref.call_id].update(model_id=model_id, approval=evidence.request_id, group=evidence.group_id)
+    turn.execution_progress = updated
+    await db.commit()
+
+    async def settle(response):
+        async with access.access.session() as writer, writer.begin():
+            current = await writer.get(CanvasAssistantTurn, key, with_for_update=True)
+            current.execution_progress, reason = settle_request(current.execution_progress, ref, response, True)
+        if reason != 'stop':
+            raise DispatchStopped('独立审批未获得完整结论')
+
+    return on_dispatch_loop(settle)
+
+
 async def reserve_reply(access, db, body, caps, model_id):
     """传输层仅在实际发送前调用。预占提交后才返回原调用专属结算函数。"""
     session = await db.get(CanvasAssistantSession, access.canvas_id, with_for_update=True, populate_existing=True)
@@ -224,14 +265,6 @@ async def reserve_reply(access, db, body, caps, model_id):
             or session.pending_until <= assistant_lease_now() or state['model_id'] != model_id):
         raise HTTPException(409, 'Canvas assistant execution unavailable')
     decision = _admit(access.access.principal, state, access.token, caps.tool_results)
-    estimate = None
-    if 'messages' in body:
-        size = model_input_tokens(convert_to_messages(body['messages']), None, body.get('tools', []))
-        # 与聊天消息采用相同的字符估算，覆盖消息和原生工具列表之外的声明。
-        for key in ('response_format', 'functions', 'instructions', 'system', 'prompt'):
-            if value := body.get(key):
-                size += (len(json.dumps(value, ensure_ascii=False, separators=(',', ':'))) + 1) // 2
-        estimate = ('chat_messages', size)
     # 只读同批专项并发时，其他专项的未回包调用仍在共享预算中占用额度。
     # 当前专项只检查自身重发风险，主答必须等所有调用核实后才能继续。
     specialist = specialist_id.get()
@@ -242,7 +275,7 @@ async def reserve_reply(access, db, body, caps, model_id):
         state = {**state, 'calls': {k: v for k, v in state['calls'].items() if k not in siblings}}
     try:
         state, ref = reserve_request(state, decision, body, caps, access.token, session.pending_token,
-                                     input_estimate=estimate, reserve=_reservation(state))
+                                     input_estimate=_input_estimate(body), reserve=_reservation(state))
     except ProviderDataError as error:
         raise HTTPException(409, 'Canvas assistant request not allowed') from error
     state['calls'].update(siblings)
