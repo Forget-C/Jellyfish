@@ -291,7 +291,7 @@ def reserve_source(root, row, principal, budget, body, output):
     delta = record.reserved["input"] - budget.estimate
     for usage in (budget.usage, operation):
         usage["input"] += delta
-        if budget.source_basis:
+        if budget.source_basis or budget.division_input:
             usage["pending_input"] += delta
     budget.operation_used.update(operation)
     budget.estimate = record.reserved["input"]

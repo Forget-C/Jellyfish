@@ -255,6 +255,9 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                     try:
                         if chapter_entry(task):
                             await verify_analysis_basis(db, task)
+                        elif task.target_type == 'storyboard_division':
+                            from app.services.chapters.storyboard_generation import lock_analysis_basis
+                            await lock_analysis_basis(db, task)
                         await TaskService(db).approve_chapter_dispatch(budget, body, limit)
                         await db.commit()
                     except (HTTPException, ProviderDataError, AnalysisBasisChanged) as exc:

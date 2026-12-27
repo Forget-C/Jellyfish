@@ -2,7 +2,10 @@
 from contextlib import closing
 from hashlib import sha256
 import json
+import os
+import signal
 import sqlite3
+from threading import Event
 from time import monotonic
 
 import pytest
@@ -13,7 +16,19 @@ from .test_first_read import call
 from .shooting_baseline import DRAFT, rss, stream_provider
 
 
-@pytest.mark.parametrize('case', ['complete', 'gap', 'lookup', 'last_tool', 'unsupported', 'reserve', 'exhausted', 'outside', 'partial'])
+RESUME = {
+    'unsent': ('source-unsent', 0),
+    'unknown': ('division-unrecorded', 1),
+    'reset': ('call-2', 1),
+    'edited': ('call-2', 1),
+    'received': ('return-1', 1),
+    'classified': ('call-2', 1),
+    'divided': ('return-2', 2),
+    'withdrawn': ('call-2', 1),
+}
+
+
+@pytest.mark.parametrize('case', [*RESUME, 'takeover', 'late', 'complete', 'gap', 'lookup', 'last_tool', 'unsupported', 'reserve', 'exhausted', 'outside', 'partial'])
 def test_classified_draft_reuses_submission_and_adopts_without_call(case):
     missing = case != 'complete'
     cap = {'last_tool': 2, 'reserve': 1, 'exhausted': 0}.get(case)
@@ -27,7 +42,11 @@ def test_classified_draft_reuses_submission_and_adopts_without_call(case):
     body = dict(stage='division', revision=0, scenes=[], source_version=sha256(raw.encode()).hexdigest())
     draft = DRAFT.replace('/analysis?', '?')
 
+    release = Event()
+
     def answer(request):
+        if case == 'late':
+            assert release.wait(40)
         last = request['messages'][-1]
         if last['role'] == 'tool' or 'raw_text' in json.loads(last['content']):
             if case in ('lookup', 'last_tool') and last['role'] != 'tool':
@@ -71,11 +90,38 @@ def test_classified_draft_reuses_submission_and_adopts_without_call(case):
             assert replay['reused'] and replay['task_id'] == task
             assert client.post(DRAFT, json=dict(body, name='另一稿')).status_code == 409
             assert client.post(DRAFT, json=dict(body, source_version=sha256(b'other').hexdigest())).status_code == 409
-            worker = launch()
-            path = '/api/v1/film/tasks/' + task
-            wait_for(worker, lambda: get(path + '/status')['status'] in {'succeeded', 'failed', 'cancelled'})
-            result = get(path + '/result')
-            opened = get(DRAFT)
+            if case in RESUME:
+                point, received = RESUME[case]
+                assert launch(interrupt=point).wait(timeout=45) == 81
+                assert len(receipts) == received
+                assert get(DRAFT)['task_id'] == task
+            if case in ('edited', 'reset'):
+                client.patch(CHAPTER, json=dict(raw_text='新稿。', expected_basis_version=before['basis_version'])).raise_for_status()
+                before = get(CHAPTER)
+                if case == 'reset':
+                    updated = dict(body, revision=1, source_version=sha256('新稿。'.encode()).hexdigest())
+                    client.put(draft, json=updated).raise_for_status()
+            old = None
+            try:
+                if case in ('takeover', 'late'):
+                    old = launch(interrupt=case)
+                    if case == 'takeover':
+                        wait_for(old, lambda: os.waitpid(old.pid, os.WNOHANG | os.WUNTRACED)[0])
+                    else:
+                        wait_for(old, lambda: len(receipts) == 1)
+                worker = launch(interrupt='withdrawn' if case == 'withdrawn' else None)
+                path = '/api/v1/film/tasks/' + task
+                wait_for(worker, lambda: get(path + '/status')['status'] in {'succeeded', 'failed', 'cancelled'})
+                result = get(path + '/result')
+                opened = get(DRAFT)
+            finally:
+                release.set()
+                if old:
+                    old.send_signal(signal.SIGCONT)
+                    assert old.wait(timeout=20) == 82
+            if old:
+                assert get(path + '/result') == result
+                assert get(DRAFT) == opened
             stats = db.execute('SELECT count(*), max(progress), max(interaction) FROM changes WHERE task=?',
                                (task,)).fetchone()
             print(task, round(monotonic() - start, 3), rss(worker.pid), rss(launch.api_pid), stats,
@@ -83,6 +129,31 @@ def test_classified_draft_reuses_submission_and_adopts_without_call(case):
         after = get(CHAPTER)
         for field in ('source_classifications', 'understanding', 'basis_version'):
             assert after[field] == before[field]
+        if case in ('unknown', 'late'):
+            assert result['error_code'] == 'chapter_request_unknown', result
+            assert result['usage']['plan']['requests'] == 1 and len(receipts) == 1
+            assert not opened['candidates'] and not opened['retry_reuses_analysis']
+            retry = dict(body, revision=1)
+            assert client.post(DRAFT, json=retry).status_code == 409
+            if case == 'unknown':
+                authorized = DRAFT + '&accept_duplicate_charge_for=' + task
+                child = client.post(authorized, json=retry).raise_for_status().json()['data']['task_id']
+                assert child != task
+                status = '/api/v1/film/tasks/' + child
+                wait_for(worker, lambda: get(status + '/status')['status'] in {'succeeded', 'failed'})
+                assert get(status + '/result')['status'] == 'succeeded'
+                assert len(get(DRAFT)['candidates']) == 2 and len(receipts) == 3
+                assert '模型请求 2/6' in receipts[-1]['request']['messages'][0]['content']
+                assert get(path + '/result')['status'] == 'failed'
+            return
+        if case == 'reset':
+            assert len(receipts) == 1 and result['status'] == 'failed', result
+            assert opened is None and get(draft)['raw_text'] == '新稿。'
+            return
+        if case == 'withdrawn':
+            assert result['error_code'] == 'task_access_denied', result
+            assert not opened['candidates'] and len(receipts) == 1
+            return
         if case in ('last_tool', 'reserve', 'exhausted', 'outside', 'partial'):
             assert result['status'] == 'failed' and result['error'], result
             assert not opened['candidates']
