@@ -7,7 +7,7 @@ from contextlib import nullcontext
 from typing import Annotated
 from uuid import uuid4
 
-from langchain.agents.middleware import wrap_model_call
+from langchain.agents.middleware import before_model, wrap_model_call
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import StructuredTool, ToolException
 from langgraph.checkpoint.memory import InMemorySaver
@@ -60,8 +60,11 @@ class StoryboardHarness:
         """Load shared design methods and the task-specific skill with version receipts."""
         instructions = []
         for skill_id in ('script-planning', 'shot-staging', 'storyboard-creation', 'video-generation'):
-            skill = skill_catalog()[skill_id]
-            text = await load_skill(skill)
+            try:
+                skill = skill_catalog()[skill_id]
+                text = await load_skill(skill)
+            except (KeyError, OSError, ValueError) as exc:
+                raise DirectingOutputError(f'无法加载专业技能「{skill_id}」') from exc
             if not text:
                 raise DirectingOutputError(f'无法加载专业技能「{skill.name}」')
             if skill_id == 'video-generation':
@@ -200,6 +203,7 @@ class StoryboardDecision:
         self.attempted = set(harness.budget.usage['scopes']) if isinstance(harness.budget, ChapterBudget) else set()
         self.tool_lock = asyncio.Lock()
         self.parked = False
+        self.repair_blocked = False
         self.deferred_questions = set()
         self.repeated_rejections = set()
 
@@ -226,12 +230,19 @@ class StoryboardDecision:
                  for operation in (self.read_storyboard_issue, self.repair_storyboard_issue, self.ask_storyboard_question)]
         names = {tool.name for tool in tools}
 
+        @before_model(can_jump_to=['end'])
+        def finish_review(_state, _runtime):
+            # 章节草案通过即结束。工作台交互仍可补读被摘要的修正回执。
+            if self.repair_blocked or (self.task.target_type == 'storyboard_draft' and self.review.state == 'passed'):
+                return {'jump_to': 'end'}
+            return None
+
         @wrap_model_call
         async def decision_tools(request, handler):
             return await handler(request.override(tools=[tool for tool in request.tools if getattr(tool, 'name', None) in names]))
 
         agent = build_chat_agent(self.harness.model, tools=tools,
-            middleware=[decision_tools], on_tool=self.observe, budget=self.harness.budget, checkpointer=InMemorySaver(),
+            middleware=[finish_review, decision_tools], on_tool=self.observe, budget=self.harness.budget, checkpointer=InMemorySaver(),
             system_prompt=(
                 '你负责处理当前分镜的审查问题。先利用所给的审查、原文和草案；需要定位时可查看指定问题。'
                 '可以根据已有证据可靠解决的事项，直接局部修正并复查。'
@@ -341,15 +352,27 @@ class StoryboardDecision:
             if answer['action'] == 'reject' and _normalized(approach) == _normalized(suggested):
                 raise ToolException('该建议已经被拒绝，请选择有依据的替代办法')
         if scope in self.attempted:
+            # 章节草案重复修正已退回的问题时，仅在没有其他未决范围时结束。
+            if self.task.target_type == 'storyboard_draft' and all(
+                    _issue_scope(item) == scope for item in self.review.issues if item.kind != 'suggestion'):
+                self.repair_blocked = True
             self.reason = '同一问题复查后仍未解决，已保留草案。'
             raise ToolException(self.reason)
+        budget = self.harness.budget
+        if isinstance(budget, ChapterBudget) and 'document' in self.checkpoint:
+            # 正文修正和邻镜复查各至少一笔，结构决定另走原有流程。
+            capacity = budget.report()
+            for layer, label in (('task', '任务'), ('operation', '操作')):
+                if capacity[layer]['remaining']['requests'] < 2:
+                    self.reason = f'{label}请求余额不足以完成修正与复查，已保留草案。'
+                    self.repair_blocked = True
+                    raise ToolException(self.reason)
         self.attempted.add(scope)
         opinion = next((item['answer']['opinion'] for item in reversed(self.state.get('answers', {}).values())
                         if scope in item.get('scopes', [item['scope']]) and item['answer'].get('opinion')), None)
         rejected = [entry['question']['suggestion'] for entry in self.state.get('answers', {}).values()
                     if scope in entry.get('scopes', [entry['scope']]) and entry['answer']['action'] == 'reject']
         selected = StoryboardReviewReport(issues=[finding])
-        budget = self.harness.budget
         async with budget.repair(scope) if isinstance(budget, ChapterBudget) else nullcontext():
             checkpoint, review = await self.repair(self.checkpoint, self.review, selected, approach, opinion, rejected, scope)
         if checkpoint is not None:
@@ -365,6 +388,15 @@ class StoryboardDecision:
         async with self.tool_lock:
             if self.parked:
                 raise ToolException('任务已暂停等待答复')
+            # 答复后仍需模型处理决定。已无继续执行的额度时保留草案，不让创作者空等。
+            if isinstance(self.harness.budget, ChapterBudget):
+                capacity = self.harness.budget.report()
+                for scope, label in (('task', '任务'), ('operation', '操作')):
+                    remaining = capacity[scope]['remaining']
+                    for key, resource in (('requests', '模型请求次数'), ('input', '输入额度'),
+                                          ('output', '输出额度'), ('seconds', '执行时间')):
+                        if not remaining[key]:
+                            raise BudgetExceeded(f'{label}{resource}已达上限', scope, key)
             return self._ask_about_finding(issue, question.strip(), suggestion.strip(), change, alternatives, independent)
 
     def _ask_about_finding(self, issue, question, suggestion, change, alternatives=None, independent=None):
@@ -399,9 +431,10 @@ class StoryboardDecision:
             self.repeated_rejections.add(scope)
             self.reason = '该取舍已被拒绝，未找到符合原要求的替代方案，已保留草案。'
             raise ToolException(self.reason)
+        # 同一修订、同一问题仅改写自由文本无法证明有新取舍。结构化变更按可核实的效果比较。
         if any(item.get('proposal') == proposal if proposal else
                scope in item.get('scopes', [item['scope']]) and (_normalized(item['question']['suggestion']) == _normalized(suggestion)
-                   or item['question']['draft_revision'] == revision and item['answer']['action'] != 'reject') for item in answers):
+                   or item['question']['draft_revision'] == revision) for item in answers):
             self.reason = '该问题已经收到答复，当前草案仍缺少安全的处理办法。'
             raise ToolException(self.reason)
         if len(self.state.get('answers', {})) >= 8:

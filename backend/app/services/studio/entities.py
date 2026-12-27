@@ -10,6 +10,7 @@ from app.services.common import entity_not_found
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import ASSET_ANALYSIS_AGENTS, AssetAnalysisInput, AssetAnalysisRequest
 from app.services.studio.entity_specs import entity_spec
+from app.services.studio.asset_task_access import analysis_basis
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.entity_crud import (
     create_entity as create_entity_service,
@@ -44,6 +45,7 @@ class StudioEntitiesService:
             inputs=AssetAnalysisInput(description=body.description, context=body.context),
             target_type="character_portrait_analysis" if entity_type == "actor" else f"{entity_type}_info_analysis",
             target_id=f"{entity_type}_image:{asset.id}", project_id=asset.project_id,
+            snapshot_metadata={"analysis_basis": analysis_basis(asset)},
             metadata={"asset_type": entity_type, "asset_id": asset.id}, reject_active=True,
         )
         return receipt

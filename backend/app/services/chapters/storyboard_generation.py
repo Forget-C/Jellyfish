@@ -18,8 +18,10 @@ from app.models.directing import StoryboardDraft, revision_created_at
 from app.services.directing.storyboard_dialogue import storyboard_snapshot
 from app.models.generation_canvas import GenerationCanvas
 from app.models.llm import ModelCategoryKey, Provider
+from app.services.execution_limits import OPERATION_LIMITS
 from app.services.studio.file_usages import upsert_file_usage
 from app.models.studio import Chapter, Character, Prop, Scene
+from app.core.tenant_access import request_initiator
 from app.models.task import Task
 from app.services.chapters.storyboard_objects import expired_references
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasRead, CreativeBasisCard
@@ -396,6 +398,7 @@ async def adopt_cross_scene_objects(db, project_id, chapter_id, draft_id, body):
 
 
 class OrganizationRequest(Contract):
+    request_limit: int = Field(default=12, ge=1, le=12, strict=True)
     request_id: UUID = Field(strict=False)
     revision: int
     members: dict[str, str | None] = Field(min_length=1)
@@ -413,17 +416,22 @@ async def organize(db, project_id, chapter_id, draft_id, body: OrganizationReque
     return await progress(db, row, project_id)
 
 
-async def retry_organization(db, project_id, chapter_id, draft_id, task_id):
+async def retry_organization(db, project_id, chapter_id, draft_id, task_id, additional_requests=0, accepted_task_id=None):
     """按失败回执重放一次整理，不能由客户端指定成员或提取任务。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     draft = read_draft(row)
     await storyboard_objects.load_object_statuses(db, project_id, draft)
     if draft.organization_tasks.get(task_id) == 'failed' or dict(draft.clue_tasks).get(task_id) == 'failed':
-        await TaskService(db).retry(task_id, request_id=task_id, reject_active=False)
-    elif not await db.scalar(select(Task.id).where(
+        await TaskService(db).retry(task_id, request_id=task_id, reject_active=False,
+                                    organization_increment=additional_requests, accepted_task_id=accepted_task_id)
+    else:
+        child = await db.scalar(select(Task).where(
             Task.project_id == project_id, Task.target_type.in_(('storyboard_organization', 'storyboard_clues')),
-            Task.target_id == draft.id, Task.retry_of_task_id == task_id)):
-        raise HTTPException(409, '请刷新并核对最新对象候选')
+            Task.target_id == draft.id, Task.retry_of_task_id == task_id))
+        if (not child or child.input_snapshot.get('organization_increment', 0) != additional_requests
+                or child.input_snapshot.get('accept_duplicate_for_task_id') != accepted_task_id):
+            raise HTTPException(409, '请刷新并核对最新对象候选')
+        require_task_initiator(db, child)
     return await progress(db, row, project_id)
 
 
@@ -734,11 +742,26 @@ async def submit_scene(db: AsyncSession, draft: DraftRead, scene: DraftScene, ca
         await upsert_file_usage(db, file_id=file_id, project_id=canvas.project_id,
             chapter_id=canvas.document.fixed_source.chapter_id, usage_kind='canvas_storyboard_source',
             source_ref=f'{canvas.id}:{file_id}')
+    # 草稿锁内按同一发起人和预建画布找回操作，延迟启动或替换场次也不重置累计。
+    root = await db.scalar(select(Task.input_snapshot['operation_root'].as_string()).where(
+        Task.kind == STORYBOARD_KIND, Task.target_type == 'storyboard_draft', Task.target_id == draft.id,
+        Task.project_id == canvas.project_id, Task.initiator_user_id == request_initiator(db),
+        Task.input_snapshot['canvas_id'].as_string() == canvas.id,
+        Task.input_snapshot['operation_root'].as_string().is_not(None)).limit(1))
+    if authorization and root:
+        # 前场可能刚好用完额度。锁内读取已结算与在途占用，实际请求仍由共享执行层预占。
+        operation = await db.get(Task, root, with_for_update=True, populate_existing=True)
+        if not operation:
+            raise HTTPException(409, '分镜操作已失效')
+        state = operation.execution_state or {}
+        usage = dict(state.get('operation_usage', {}), seconds=sum(state.get('operation_seconds', {}).values()))
+        if any(usage.get(key, 0) >= OPERATION_LIMITS[key] for key in ('requests', 'seconds', 'input', 'output')):
+            raise HTTPException(409, '分镜操作额度已用尽')
     return await TaskService(db).submit(
         inputs=[('prepared-reference', index, file_id) for index, file_id in enumerate(files)],
         kind=STORYBOARD_KIND, title=f'生成分镜 · {scene.title}', target_type='storyboard_draft',
         target_id=draft.id, project_id=canvas.project_id, provider_id=model_basis.provider_id,
-        snapshot={**(revision or {}), 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
+        snapshot={**(revision or {}), 'operation_root': root, 'canvas_id': canvas.id, 'chapter_id': canvas.document.fixed_source.chapter_id,
                   'scene_id': scene.id, 'scene_context': context.model_dump(mode='json'),
                   'object_order': str(time_ns()), 'task_public_metadata': {'draft_id': draft.id},
                   'grouping_sources': await _grouping_sources(db, draft, context),
@@ -781,6 +804,8 @@ async def stop(db: AsyncSession, project_id: str, chapter_id: str, draft_id: UUI
         if len(remaining) == len(waiting):
             raise HTTPException(409, '当前等待授权不属于该用户')
         row.waiting_authorizations = remaining
+        # 同一前场重新授权后，撤回前的承接确认仍须失效。
+        row.revision += 1
     row.record_action()
     await db.flush()
     return await progress(db, row, project_id)
@@ -792,6 +817,12 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     if body.request_id:
         fingerprint = sha256(body.model_dump_json().encode()).hexdigest()
+        # 等待前场可以只有授权而没有任务，同一提交也不能在别的方案再次受理。
+        other = await db.scalar(select(StoryboardDraft.id).join(Chapter).where(
+            Chapter.project_id == project_id, StoryboardDraft.id != row.id,
+            StoryboardDraft.authorization_receipts[body.request_id.hex].as_string().is_not(None)).limit(1))
+        if other:
+            raise HTTPException(409, '该请求已用于另一份分镜草稿')
         receipt = (row.authorization_receipts or {}).get(body.request_id.hex)
         if receipt:
             verify_receipt(db, row, body.request_id.hex)
@@ -800,11 +831,11 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             return await progress(db, row, project_id)
         # 受理回执与任务同事务落库。迟到的原请求不能启动之后才补齐的场次。
         prior = await db.scalar(select(Task).where(
-            Task.project_id == project_id, Task.target_type == 'storyboard_draft', Task.target_id == row.id,
+            Task.project_id == project_id, Task.target_type == 'storyboard_draft',
             Task.input_snapshot['chapter_request']['request_id'].as_string() == str(body.request_id)).limit(1))
         if prior:
             require_task_initiator(db, prior)
-            if prior.input_snapshot['chapter_request'] != body.model_dump(mode='json'):
+            if prior.target_id != row.id or prior.input_snapshot['chapter_request'] != body.model_dump(mode='json'):
                 raise HTTPException(409, '该请求已用于另一组生成参数')
             return await progress(db, row, project_id)
     if row.revision != body.revision or row.stage != 'configure':
@@ -900,29 +931,22 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             if body.retry_task_id:
                 # 当前草稿仍指向该任务，沿用已授权快照及检查点，保留已答复的取舍。
                 task, _ = await TaskService(db).retry(previous.id, request_id=previous.id, reject_active=False)
-                task.input_snapshot = {**task.input_snapshot, 'chapter_request': body.model_dump(mode='json'),
-                                       'budget_extension': previous.error_code == 'chapter_budget_exhausted'}
-                task.result = {key: value for key, value in (previous.result or {}).items()
+                checkpoint = {key: value for key, value in (previous.result or {}).items()
                                if key not in ('stop_reason', 'request_limit', 'seconds_limit', 'pending_request')}
-                if not (task.result.get('storyboard_structure') or {}).get('draft'):
-                    task.result.pop('storyboard_structure', None)
+                if not (checkpoint.get('storyboard_structure') or {}).get('draft'):
+                    checkpoint.pop('storyboard_structure', None)
                 state = previous.storyboard_interaction or {}
-                if (task.result.get('repair_details') or {}).get('status') == 'attempted':
+                if (checkpoint.get('repair_details') or {}).get('status') == 'attempted':
                     # 局部动作未核验前保存的是原稿，明确追加后只重开这次未完成的处理。
-                    task.result['review'] = task.result.pop('review_repair')['report']
-                    task.result.pop('repair_details')
+                    checkpoint['review'] = checkpoint.pop('review_repair')['report']
+                    checkpoint.pop('repair_details')
                     if task.input_snapshot['budget_extension'] and (repair := state.get('repair')):
                         # 进入局部修正即登记范围。额度耗尽时只释放这次尚未完成的范围。
                         attempted = [scope for scope in repair.get('attempted_scopes', []) if scope != repair['scope']]
                         state = {**state, 'repair': {**repair, 'attempted_scopes': attempted}}
-                if document := task.result.get('document'):
-                    task.result['document'] = {**document, 'storyboard': {**document['storyboard'], 'task_id': task.id}}
-                task.storyboard_interaction = {key: value for key, value in state.items() if key in ('answers', 'resume', 'repair')}
-                if not task.input_snapshot['budget_extension']:
-                    # 重试沿用已用额度，阶段回执留在原任务，避免方案统计重复结算。
-                    usage = {key: value for key, value in state.get('budget_usage', {}).items() if key != 'stages'}
-                    used = state.get('used_seconds', 0)
-                    task.storyboard_interaction.update(budget_usage=usage, used_seconds=used, previous_task_seconds=used)
+                if document := checkpoint.get('document'):
+                    checkpoint['document'] = {**document, 'storyboard': {**document['storyboard'], 'task_id': task.id}}
+                TaskService.restore_storyboard_retry(task, body.model_dump(mode='json'), checkpoint, state)
             else:
                 task = await submit_scene(db, draft, scene, target, basis, revision=retry_revision,
                                           model_basis=model_basis, clues=clues)
@@ -1107,23 +1131,30 @@ async def _check_repair(db, row, task):
     _record_impact(row, task, unchanged)
 
 
-async def finish_analysis(db: AsyncSession, task: Task, result: dict) -> None:
-    """沿用草稿、任务锁顺序，补分析只随本修订成功交付，不随取消或失败清算写入。"""
+async def lock_analysis_basis(db: AsyncSession, task: Task) -> StoryboardDraft:
+    """每次外发与交付均先锁草稿，依据仅跟随显式换版，不随正式章编辑漂移。"""
     from app.services.llm.task_dispatch import DispatchDenied
 
     meta = task.input_snapshot['task_public_metadata']
     draft = await lock_draft(db, task.project_id, meta['chapter_id'], UUID(meta['draft_id']))
 
+    # 仅重命名不会改变分析修订。同步理解或退回重划后旧结果不能覆盖人工选择。
+    inputs = task.input_snapshot['agent_input']
+    explanations = [item.model_dump(mode='json') for item in read_draft(draft).current_explanations]
+    basis = (draft.raw_text, draft.adopted_understanding or {}, explanations)
+    if (draft.stage not in ('division', 'configure') or draft.analysis_revision != meta['revision']
+            or task.target_id != f'{draft.id}:{draft.analysis_revision}'
+            or basis != (inputs['script_text'], inputs['understanding'], inputs['source_explanations'])):
+        raise DispatchDenied('task_basis_changed', '划分依据已变化，请重新核对')
+    return draft
+
+
+async def finish_analysis(db: AsyncSession, task: Task, result: dict) -> None:
+    """沿用草稿、任务锁顺序，补分析只随本修订成功交付，不随取消或失败清算写入。"""
+    draft = await lock_analysis_basis(db, task)
+
     async def publish(_session, current):
-        # 仅重命名不会改变分析修订。同步理解或退回重划后旧结果不能覆盖人工选择。
-        inputs = current.input_snapshot['agent_input']
-        explanations = [item.model_dump(mode='json') for item in read_draft(draft).current_explanations]
-        basis = (draft.raw_text, draft.adopted_understanding or {}, explanations)
-        if (draft.stage not in ('division', 'configure') or draft.analysis_revision != meta['revision']
-                or current.target_id != f'{draft.id}:{draft.analysis_revision}'
-                or basis != (inputs['script_text'], inputs['understanding'], inputs['source_explanations'])):
-            raise DispatchDenied('task_basis_changed', '划分依据已变化，请重新核对')
-        analysis = (current.storyboard_interaction or {}).get('analysis') or {}
+        analysis = (current.execution_state or {}).get('analysis') or {}
         if 'completed' in analysis:
             draft.adopted_understanding = analysis['completed']
 
@@ -1292,7 +1323,9 @@ def _revision_inputs(task: Task, body: CandidateRevision) -> dict:
             shot.visible_result = StoryboardField(state='proposal', text=body.description, excerpt=shot.excerpt)
             descriptions[shot.id] = body.description
             if len(prior.shots) > 1:
-                revision['chapter_recheck'] = {'report': task.result['review'], 'recheck_shot_ids': [shot.id]}
+                neighbors = prior.shots[max(0, index - 1):index + 2]
+                revision['chapter_recheck'] = {'report': task.result['review'], 'changed_shot_ids': [shot.id],
+                                               'recheck_shot_ids': [item.id for item in neighbors]}
             validate_storyboard(prior, args)
         else:
             ids = [shot.id]

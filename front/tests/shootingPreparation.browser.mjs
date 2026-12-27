@@ -134,7 +134,7 @@ for (const failure of preview || reveal || beats || shared || takeover || direct
     await click(failure ? '前往故事理解补齐身份' : '返回剧本')
     await button(failure ? '故事身份' : '插入空场').waitFor()
     assert.deepEqual(await send(path), before)
-    if (!failure) await verifyPlans({ page, device, send, path, before, listUrl: url + '&canvases=' + id, api })
+    if (!failure && !process.argv.includes('--basis-only')) await verifyPlans({ page, device, send, path, before, listUrl: url + '&canvases=' + id, api })
     assert.equal(await calls(), count)
     console.log(id, before.structured_script.identity_basis.status, count)
   } finally { await cleanup() }

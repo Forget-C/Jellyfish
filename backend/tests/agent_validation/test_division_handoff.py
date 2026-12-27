@@ -69,8 +69,8 @@ async def test_reject_incomplete_handoff(missing):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('used', [0, 5, 6])
-async def test_supplement_spends_only_parent_requests(used):
+@pytest.mark.parametrize('used,operation_left', [(0, None), (4, None), (5, None), (6, None), (0, 1)])
+async def test_supplement_spends_only_parent_requests(used, operation_left):
     task, inputs = parent(used)
     budget = ChapterBudget.for_task(task, 180)
     calls = []
@@ -98,7 +98,9 @@ async def test_supplement_spends_only_parent_requests(used):
 
     budget.verify, budget.persist, budget.worker_id = verify, persist, 'worker'
     model = BudgetedModel(Provider(), budget)
-    if used == 6:
+    if operation_left:
+        budget.operation_used['requests'] = budget.operation_limits['requests'] - operation_left
+    if used >= 5 or operation_left:
         with pytest.raises(BudgetExceeded, match='请求次数'):
             await asyncio.to_thread(supplement_division, model, inputs)
         assert not calls and not checkpoints
@@ -115,3 +117,26 @@ async def test_supplement_spends_only_parent_requests(used):
     assert len(checkpoints) == 3
     assert [(call['raw_text'], call['segment_start']) for call in calls] == [('晴。', 2)]
     assert budget.usage['requests'] == used + 1
+
+
+def test_division_reopens_execution_checkpoint_with_shared_receipt():
+    task, _ = parent(3)
+    assert ChapterBudget.for_task(task, 180).usage['requests'] == 3
+    task.storyboard_interaction = None
+    task.execution_progress = {'format_version': 1, 'division': {'budget_usage': {'requests': 4}},
+                               'receipt': {'model': 'test'}}
+    budget = ChapterBudget.for_task(task, 240)
+    assert budget.usage['requests'] == 4
+    assert (budget.requests, budget.limit_seconds) == (6, 180)
+    task.execution_state = {'request_state': 'received'}
+    assert task.execution_progress == {'format_version': 1, 'division': {'request_state': 'received'},
+                                       'receipt': {'model': 'test'}}
+    assert task.storyboard_interaction is None
+
+
+def test_division_preserves_tighter_accepted_limits_on_reclaim():
+    task, _ = parent(1)
+    task.input_snapshot['division_limits'] = dict(requests=2, seconds=60)
+    budget = ChapterBudget.for_task(task, 240)
+    assert (budget.requests, budget.limit_seconds) == (2, 60)
+    assert ChapterBudget.for_task(task, 30).limit_seconds == 30

@@ -10,7 +10,7 @@ from app.core.contracts.directing.scene_storyboard import MAX_SCENE_DESIGNS, MAX
 from app.schemas.generation_canvas import CanvasDocument, CanvasModelCapability
 from app.services.generation_canvas.capabilities import video_timing
 from app.services.directing.storyboard_scope import (
-    REQUIRED_SUBJECTS, SUBJECT_TOPICS, StoryboardDesignPlan, shot_spans, source_span,
+    REQUIRED_SUBJECTS, SUBJECT_TOPICS, StoryboardDesignPlan, has_production_reference, shot_spans, source_span,
 )
 from app.services.directing.storyboard_fields import DESIGN_FIELDS
 from app.services.generation_canvas.prompt_basis import capture_basis, production_scope
@@ -105,8 +105,12 @@ def storyboard_design_inputs(args: dict) -> dict:
     capability = args.get('production_capability') or {}
     if capability.get('modality') == 'video':
         inputs['video_timing'] = video_timing(CanvasModelCapability.model_validate(capability))
-        inputs['prepared_reference_ids'] = [item['id'] for item in args['objects'] if item.get('image_file_id')]
+        inputs['prepared_reference_ids'] = [item['id'] for item in args['objects'] if has_production_reference(item)]
     return inputs
+
+
+class AmbiguousShotIdentity(ValueError):
+    """多个镜头共用身份，无法把修正绑定到原草案。"""
 
 
 def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
@@ -167,7 +171,7 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
         path = ('shots', index)
         span = spans[shot.id]
         if shot.id in shot_ids:
-            raise ValueError('镜头身份必须唯一')
+            raise AmbiguousShotIdentity('镜头身份必须唯一')
         shot_ids.add(shot.id)
         if span:
             shot.excerpt = source[slice(*span)]
@@ -464,7 +468,7 @@ class StoryboardAssembly:
         mode_aware = modality == 'video' and self.args.get('model_aware_production')
         if capability and (not mode_aware or segment and segment.mode == 'subject_reference'):
             port = 'image' if modality == 'image' else 'subject_image'
-            available = {row['id'] for row in self.args['objects'] if row.get('image_file_id')} if mode_aware else None
+            available = {row['id'] for row in self.args['objects'] if has_production_reference(row)} if mode_aware else None
             for object_key in object_keys:
                 _, reference = self.objects[object_key]
                 if object_key in excluded or (available is not None and object_key not in available):

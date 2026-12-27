@@ -13,7 +13,21 @@ from app.services.directing.storyboard_assembly import storyboard_design_inputs,
 from app.services.directing.storyboard_repair import SHOT_FIELDS
 from app.services.directing.storyboard_review import invoke_storyboard_json
 from app.services.directing.storyboard_review_basis import evidence_digest
-from app.services.directing.storyboard_scope import StoryboardDesignPlan, source_span
+from app.services.directing.storyboard_scope import StoryboardDesignPlan, has_production_reference, source_span
+
+
+def _model_suggestion(name, model_id):
+    return f'将本次制作模型更换为 {name}（{model_id}），保留镜头设计并重新安排制作片段。'
+
+
+async def matches_model_choice(db, model_id, capability, question):
+    """核对原卡展示的型号和冻结能力。合并结构修正卡在换模说明前还有结构说明。"""
+    from app.services.generation_canvas.model_options import get_canvas_model_option
+
+    option = await get_canvas_model_option(db, model_id)
+    return (option.category == 'video' and option.capability is not None
+            and option.capability.model_dump(mode='json') == capability
+            and question['suggestion'].endswith(_model_suggestion(option.name, model_id)))
 
 
 class StoryboardChangeProposal(BaseModel):
@@ -59,9 +73,9 @@ class StoryboardChangeProposal(BaseModel):
         if self.kind == 'change_model':
             if selected != set(order) or not models or not (model := models.get(self.model_id)):
                 raise ValueError('换模须明确覆盖整张画布，并选用已核实的其他可用视频模型')
-            return f"将本次制作模型更换为 {model['name']}（{self.model_id}），保留镜头设计并重新安排制作片段。"
+            return _model_suggestion(model["name"], self.model_id)
         if self.kind == 'change_reference':
-            references = {row['id']: row['name'] for row in args['objects'] if row.get('image_file_id')
+            references = {row['id']: row['name'] for row in args['objects'] if has_production_reference(row)
                           and any(row['id'] in shot['object_ids'] for shot in shots)}
             if not self.reference_ids or not set(self.reference_ids) <= references.keys():
                 raise ValueError('请明确受影响镜头实际具有的对象参考')

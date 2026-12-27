@@ -153,16 +153,24 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False, revocable_access=False, competing_users=False, interrupt_delivery=None):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
     # 原候选组条件只作历史对照。当前 API 只接收能收紧默认值的隔离约束。
     limits = (worker_env or {}).get("tighten")
     if variant or candidate_requests is not None:
         raise ValueError("旧候选组已退出，不能选择策略或固定候选额度")
-    if isolated_images:
-        if mysql or limits or shared_drafts or shared_chapters or reload_api or (BACKEND / '.env').exists():
-            raise ValueError('内存参考图仅供隔离 SQLite 受控任务使用')
+    if competing_users:
+        if limits or shared_drafts or shared_chapters or reload_api or isolated_images or revocable_access or (BACKEND / '.env').exists():
+            raise ValueError('切换合成主体仅用于隔离受理测试')
+        api_module = ['uvicorn', 'tests.agent_validation.test_submission_race:submission_api', '--factory']
+    elif revocable_access:
+        if mysql or limits or shared_drafts or shared_chapters or reload_api or isolated_images or (BACKEND / '.env').exists():
+            raise ValueError('可撤销权限仅用于隔离 SQLite 受控任务')
+        api_module = ['uvicorn', 'tests.agent_validation.test_card_expiry:revocable_api', '--factory']
+    elif isolated_images:
+        if limits or shared_drafts or shared_chapters or reload_api or (BACKEND / '.env').exists():
+            raise ValueError('内存参考图仅供隔离受控任务使用')
         api_module = ['uvicorn', 'tests.agent_validation.image_api:image_api', '--factory']
     elif limits or shared_drafts or shared_chapters:
         if reload_api or (BACKEND / ".env").exists():
@@ -192,6 +200,11 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
                 raise ValueError('MySQL verification requires loopback and no backend/.env')
             env.update(isolated_storage_environment(), DATABASE_URL=os.environ[TARGET_ENV])
             database = None
+        if interrupt_delivery:
+            if not mysql or api_module != ['uvicorn', 'app.main:app'] or interrupt_delivery not in ('before', 'after'):
+                raise ValueError('交付断点需要独立 MySQL 验证进程')
+            api_module = ['uvicorn', 'tests.agent_validation.test_mysql_formal:delivery_api', '--factory']
+            env['INTERRUPT_DELIVERY'] = interrupt_delivery
         validate_worker_environment(env, sqlite_root=sqlite_root)
         server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), provider_handler(requests, case)))
         Thread(target=server.serve_forever, daemon=True).start()
@@ -242,6 +255,7 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
             return worker
 
         launch.api_pid = api.pid
+        launch.root = root
         yield client, database, requests, launch
 
 

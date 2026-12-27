@@ -19,6 +19,21 @@ contenders = threading.Barrier(2, timeout=10)
 
 def interrupt(frame, event, value):
     global calls
+    if (sys.argv[1].startswith('segment-') and frame.f_code.co_name == 'invoke'
+            and frame.f_code.co_filename.endswith('/directing/storyboard_harness.py')):
+        if event == 'call':
+            calls += 1
+        if sys.argv[1] == f'segment-{event}-{calls}' and (event == 'call' or value is not None):
+            os._exit(81)
+    if (sys.argv[1] == 'organization-merge' and event == 'call' and frame.f_code.co_name == '_summary'
+            and frame.f_code.co_filename.endswith('/chapters/storyboard_batches.py')):
+        os._exit(81)
+    if sys.argv[1] == 'organization-read' and event == 'return' and frame.f_code is BudgetedModel.tool.__code__:
+        if frame.f_locals['self'].budget.kind == 'directing_object_organize':
+            os._exit(81)
+    if sys.argv[1] == 'division-unrecorded' and event == 'call' and frame.f_code.co_name == 'finish_request' and (
+            frame.f_back.f_code is BudgetedModel.invoke.__code__):
+        os._exit(81)
     if sys.argv[1] == 'slow-lookup' and event == 'call':
         # 在真实段内核验和原文查证各停留一秒，第三次外发前终止。
         if ((frame.f_code.co_name == 'verify_roster'
@@ -200,6 +215,10 @@ if __name__ == '__main__':
                 os.kill(os.getpid(), signal.SIGSTOP)
 
         sys.setprofile(pause_recovery)
+    if sys.argv[1] == "organization-reclaim":
+        from tests.agent_validation.test_mysql_organization_takeover import reclaim
+        asyncio.run(reclaim())
+        sys.exit(82)
     if sys.argv[1] == "source-reclaim":
         from tests.agent_validation.test_mysql_source_reclaim import reclaim
         asyncio.run(reclaim())
@@ -214,6 +233,10 @@ if __name__ == '__main__':
     if sys.argv[1] == 'withdraw-later':
         asyncio.run(withdraw_later())
         sys.exit(0)
+    if sys.argv[1] == 'revocable-project':
+        from .test_mysql_revocation import revocable_worker
+        asyncio.run(revocable_worker())
+        sys.exit(0)
     if sys.argv[1] == 'withdrawn':
         asyncio.run(resume_without_project())
         sys.exit(0)
@@ -221,7 +244,16 @@ if __name__ == '__main__':
         # Independent deployment identity for the overlapping Worker processes.
         os.environ.pop('JELLYFISH_DEV_RUNTIME_DIR')
         sys.setprofile(exit_after_job)
-    if sys.argv[1] == 'editor-received':
+    if sys.argv[1] == 'segment-unrecorded':
+        from app.services.directing.task_budget import ChapterBudget
+
+        def before_settlement(frame, event, _value):
+            if event == 'call' and frame.f_code is ChapterBudget.finish_request.__code__:
+                if frame.f_locals['self'].usage['requests'] == 3:
+                    os._exit(81)
+
+        sys.setprofile(before_settlement)
+    elif sys.argv[1] == 'editor-received':
         from app.services.llm.task_dispatch import settle_model
 
         def stop_after_settlement(frame, event, value):
@@ -281,6 +313,28 @@ if __name__ == '__main__':
                 os._exit(81)
 
         sys.setprofile(stop_before_adoption)
+    elif sys.argv[1].startswith('formal-'):
+        from sqlalchemy import event
+        from sqlalchemy.orm import Session
+        from app.models.generation_canvas import CanvasSaveReceipt
+        from app.models.task import Task
+
+        @event.listens_for(Session, 'after_flush')
+        def formal_flushed(session, _context):
+            target = sys.argv[1].split('-')[1]
+            if any((target == 'save' and isinstance(row, CanvasSaveReceipt))
+                   or (isinstance(row, Task) and row.status == 'succeeded' and (
+                       target == 'organization' and row.kind == 'directing_object_organize'
+                       or target == 'repair' and row.input_snapshot.get('chapter_revision_from')))
+                   for row in [*session.new, *session.dirty]):
+                if sys.argv[1].endswith('-before'):
+                    os._exit(81)
+                session.info['formal_written'] = True
+
+        @event.listens_for(Session, 'after_commit')
+        def formal_committed(session):
+            if not session.in_nested_transaction() and session.info.get('formal_written'):
+                os._exit(82)
     elif sys.argv[1] in ('applied-2', 'chapter-committed'):
         from sqlalchemy import event
         from sqlalchemy.orm import Session
@@ -297,6 +351,16 @@ if __name__ == '__main__':
         def chapter_committed(session):
             if session.info.get('chapter_written'):
                 os._exit(82)
+    elif sys.argv[1].startswith('storyboard-last-'):
+        from app.services.execution_limits import OPERATION_LIMITS
+        resource = sys.argv[1].split('-')[-1]
+        cap = {'requests': 3, 'review': 8}.get(resource, 1)
+        if resource == 'review':
+            resource = 'requests'
+        OPERATION_LIMITS[resource] = min(OPERATION_LIMITS[resource], cap)
+    elif sys.argv[1] == 'storyboard-operation-two':
+        from app.services.execution_limits import OPERATION_LIMITS
+        OPERATION_LIMITS['requests'] = min(OPERATION_LIMITS['requests'], 2)
     elif sys.argv[1] == 'division-two':
         # 隔离回放仅降低划分任务请求上限，保留原计数、预占及停止判断。
         from app.services.directing.task_budget import LIMITS

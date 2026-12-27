@@ -135,9 +135,13 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
 
     draft_requests = []
     repair_requests = []
+    recheck_requests = []
     recheck_entered, release_recheck = asyncio.Event(), asyncio.Event()
     scenario = action
-    original_design = '两人同时坐下和站立。' * 350 if scenario == 'oversized_read' else '两人同时坐下和站立。'
+    # 6k 输入已无法容纳完整的首笔请求。用多字段长文本验证有足够整轮空间时仍分段读取。
+    oversized = scenario == 'oversized_read'
+    fields = ['narrative_role', 'visible_result', 'beat'] if oversized else ['narrative_role']
+    original_design = '"坐"\n"站"\n' * 490 if oversized else '两人同时坐下和站立。'
     retained_reference = None
     repair_reference = None
     shot_fragments = []
@@ -231,12 +235,13 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
             repair_requests.append(inputs['repair_approach'])
             assert inputs['repair_approach'] == corrected[action]
             assert inputs['rejected_approaches'] == ([corrected['agree']] if action == 'reject' else [])
-            result = {'edits': [{'shot_id': 'conversation', 'field_id': 'narrative_role', 'text': corrected[action]}]}
+            result = {'edits': [{'shot_id': 'conversation', 'field_id': field, 'text': corrected[action]} for field in fields]}
         elif 'prompt_unit' in inputs:
             result = {'segments': [{'kind': 'text', 'text': '固定机位，保留对话节奏。'}],
                       'designs': [{'card_id': item['card']['id'], 'placement': 'before'} for item in inputs['designs']]}
         elif 'storyboard_draft' in inputs:
-            if restart and 'recheck_shot_ids' in inputs and not recheck_entered.is_set():
+            if restart and 'recheck_shot_ids' in inputs:
+                recheck_requests.append(inputs['recheck_shot_ids'])
                 recheck_entered.set()
                 await release_recheck.wait()
             shot = inputs['storyboard_draft']['shots'][0]
@@ -244,7 +249,7 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
             result = {'issues': [] if passed else [{
                 'kind': 'conflict', 'shot_ids': ['conversation'], 'requirements': '交谈站位矛盾',
                 'suggestion': '确认两人站位', 'repair_targets': [
-                    {'shot_id': 'conversation', 'field_id': 'narrative_role'}],
+                    {'shot_id': 'conversation', 'field_id': field} for field in fields],
             }]}
         elif action == 'structure':
             result = draft_without_association
@@ -253,7 +258,7 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                 result['shots'][0]['object_ids'] = ['brothers']
         else:
             result = {'shots': [{'id': 'conversation', 'excerpt': inputs['script_text'],
-                'narrative_role': {'state': 'proposal', 'text': original_design}}]}
+                **{field: {'state': 'proposal', 'text': original_design} for field in fields}}]}
         message = {'role': 'assistant', 'content': None if call else json.dumps(result, ensure_ascii=False) if isinstance(result, dict) else result}
         if call:
             call_id = 'call_storyboard'
@@ -285,7 +290,7 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
             await db.flush()
             model = Model(id='storyboard-model', name='gpt-4.1', category='text', provider_id='storyboard-provider')
             if scenario == 'oversized_read':
-                model.capability_profile = {'max_input_tokens': 6000, 'tool_calling': {'declaration': 'supported'}}
+                model.capability_profile = {'max_input_tokens': 160000, 'tool_calling': {'declaration': 'supported'}}
             db.add(model)
 
         def data(response):
@@ -313,6 +318,7 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                 assert data(await client.get(canvas_path))['document'].get('storyboard') is None
                 snapshot = data(await client.get(chat + '/snapshot'))
                 question = snapshot['history']['pending_question']
+                assert question, data(await client.get(tasks + '/' + task_id))['error']
                 assert question['question'] == '两人要坐下交谈吗？'
                 assert question['shot_ids'] == ['conversation']
                 if scenario == 'invalid_tool':
@@ -397,7 +403,7 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
                             recovery = TaskWorker(sessions, client=external)
                             recovery.stopping.set()
                             await recovery.run()
-                            assert data(await client.get(tasks + '/' + task_id))['status'] == 'queued'
+                            assert data(await client.get(tasks + '/' + task_id))['status'] == 'failed'
                     finally:
                         worker.stopping.set()
                         await running
@@ -446,7 +452,14 @@ async def test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, mo
         task = data(await client.get(tasks + '/' + task_id))
         [summary] = data(await client.get(scenes + '/canvases'))['canvases']
         canvas = data(await client.get(canvas_path))
-        if action == 'blocked':
+        if restart:
+            # 复查已实发，接管时无可信响应。保留修正，禁止重发或按审查通过首存。
+            assert len(recheck_requests) == 1
+            assert generic["result"]["review_draft"]["shots"][0]["excerpt"] == "兄弟在店中交谈"
+            assert task['status'] == 'failed' and '未核实' in task['error'], task['error']
+            assert summary['applied_storyboard_task_id'] is None
+            assert canvas['document'].get('storyboard') is None
+        elif action == 'blocked':
             assert '已经收到答复' in history['messages'][-1]['text']
             assert task['review_state'] == 'conflict' and task['candidate']
             assert summary['applied_storyboard_task_id'] is None

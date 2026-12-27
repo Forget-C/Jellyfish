@@ -20,7 +20,7 @@ from app.services.chapters.explanations import camera_note, division_evidence, e
 from app.services.chapters.storyboard_appearances import choose_appearance, copy_appearance, validate_appearances
 from app.services.directing.workspace import WorkspaceService
 from app.services.one_shot_agents import CHAPTER_CLUES, OBJECT_ORGANIZATION, SCENE_OBJECT_EXTRACTION
-from app.services.task_service import WAITING_EXTRACTIONS
+from app.services.task_service import WAITING_EXTRACTIONS, TaskService
 from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request, submit_one_shot_task
 
 
@@ -145,6 +145,21 @@ async def _missing_clues(db, project_id, draft, inputs):
     return (_clue_scope(draft, targets), basis, retained) if targets else (inputs, basis, [])
 
 
+async def clue_basis_current(db, task):
+    """发送前重核草稿实际选中的正文及解释，不因无关的对象编辑废弃线索。"""
+    from app.services.chapters.storyboards import read_draft
+    from app.services.studio.project_access import require_chapter
+
+    row = await db.get(StoryboardDraft, task.target_id)
+    if not row or row.stage != 'configure':
+        return False
+    chapter = await require_chapter(db, row.chapter_id, 'execute')
+    if chapter.project_id != task.project_id:
+        return False
+    inputs = clue_input(read_draft(row))
+    return inputs is not None and sha256(inputs.model_dump_json().encode()).hexdigest() == task.input_snapshot.get('clue_key')
+
+
 async def current_clue_task(db, project_id, draft, key, lock=False):
     """同一份输入仅投影最新重试，不把历史失败带到新版划分。"""
     retry = aliased(Task)
@@ -155,7 +170,7 @@ async def current_clue_task(db, project_id, draft, key, lock=False):
     return (await db.execute(query.with_for_update() if lock else query)).first()
 
 
-async def chapter_clue_task(db, project_id, draft, *, batch=False):
+async def chapter_clue_task(db, project_id, draft):
     """锁定最新任务直至本批依赖写入，避免错过终态唤醒。"""
     if not (inputs := clue_input(draft)):
         return {}
@@ -169,7 +184,7 @@ async def chapter_clue_task(db, project_id, draft, *, batch=False):
         target_id=draft.id, project_id=project_id, reject_active=False, title='分析章节线索',
         metadata={'draft_id': draft.id}, snapshot_metadata={'clue_key': key, 'scene_basis': basis, 'retained_clues': retained})
     clues = {'clue_task': receipt.task_id, 'await_clues': True}
-    if batch and not receipt.reused:
+    if not receipt.reused:
         clues['operation_root'] = receipt.task_id
     return clues
 
@@ -216,6 +231,10 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
         return replay
     # 草稿锁内固定可回退的批次。失败和取消只沿用这个指针，不能越过放弃或跳过决定。
     previous = await last_extraction(db, project_id, draft, scene)
+    # 原提交已在上方查回。新请求不能绕过未知回执核实，即使来自单场入口。
+    if previous and (previous.error_code == 'chapter_request_unknown'
+                     or (previous.execution_state or {}).get('request_state') == 'pending'):
+        raise HTTPException(409, '对象提取请求结果未核实，请先核对原任务')
     fallback = candidate_task_id(previous, draft.contexts.get(scene_id))
     batch = draft.candidate_edits.get(scene_id)
     carried = {key: edit.model_dump(mode='json', exclude={'selected'}) for key, edit in batch.items.items()
@@ -247,11 +266,17 @@ async def extract_objects(db, project_id, draft, scene_id, request_id, *, assets
                         'appearance': appearance, 'label': profile.get('name', assignment.get('name')),
                         'span': item.span.model_dump() if item.span else None})
     if clues is None:
-        clues = await chapter_clue_task(db, project_id, draft, batch=True)
+        clues = await chapter_clue_task(db, project_id, draft)
     if payload is None:
         organization = await queue_organization(db, project_id, draft, uuid5(request_id, key), [scene_id], None, clues)
         await bind_operation(db, draft, [scene_id], clues, organization)
         organization_task = organization.task_id if organization else None
+    if clues.get('await_clues'):
+        # 局部补查不影响范围外已保留的证据。仍引用同一线索任务和操作累计。
+        source = await db.get(Task, clues['clue_task'])
+        scope = source.input_snapshot['agent_input'].get('chapter_scenes')
+        if scope and not any(item['scene_id'] == scene_id for item in scope):
+            clues = {**clues, 'await_clues': False}
     return await create_one_shot_task(
         db, operation=SCENE_OBJECT_EXTRACTION, request_id=request_id.hex, inputs=inputs,
         target_type='storyboard_objects', target_id=key, project_id=project_id, reject_active=True,
@@ -304,11 +329,25 @@ async def supplement_manual_sources(db, task, result):
 async def submit_organization(db, project_id, draft, body):
     """已有成员按原始提取任务固定，不能将换批后的同名对象纳入范围。"""
     from app.services.chapters.storyboard_identity import overview
-    from app.services.chapters.storyboard_organization import draft_scene_context
-    request = dict(operation=OBJECT_ORGANIZATION, request_id=body.request_id.hex, request_payload=body.model_dump(mode='json'),
+    from app.services.chapters.storyboard_organization import draft_scene_context, member_basis
+    request = dict(operation=OBJECT_ORGANIZATION, request_id=body.request_id.hex, request_payload=body.model_dump(
+                       mode='json', exclude={'request_limit'} if body.request_limit == 12 else set()),
                    target_type='storyboard_organization', target_id=draft.id)
     if await find_one_shot_request(db, **request):
         return
+    # 原提交已在上面查回。换请求号不确认重复风险，只拦截重叠的成员或提取来源。
+    unresolved = await db.execute(select(
+        Task.input_snapshot['manual_targets'], Task.input_snapshot['organization_sources'], Task.result,
+    ).where(Task.project_id == project_id, Task.target_id == draft.id, Task.target_type == 'storyboard_organization',
+            or_(Task.error_code == 'chapter_request_unknown', Task.result['pending_request'].as_boolean().is_(True))))
+    for targets, sources, result in unresolved:
+        if targets:
+            overlaps = targets.items() & body.members.items()
+        else:
+            sources = sources or (result or {}).get('sources') or result or {}
+            overlaps = any(isinstance(key, str) and key in body.members.values() for key in sources.values())
+        if overlaps:
+            raise HTTPException(409, '整理请求结果尚未核实')
     review = await overview(db, project_id, draft)
     visible = {item.candidate.id: item.task_id for item in review.items if not item.read_only}
     baseline = body.members if body.scope == 'all' else body.visible
@@ -319,14 +358,21 @@ async def submit_organization(db, project_id, draft, body):
     await create_one_shot_task(db, **request, project_id=project_id, reject_active=True, title='重新整理对象',
                                inputs=OrganizationInput(scenes=scenes), metadata={'draft_id': draft.id},
                                snapshot_metadata={**clues, 'manual_targets': body.members, 'manual_scope': body.scope,
+                                                  'manual_basis': {item.candidate.id: member_basis(item)
+                                                                   for item in review.items if not item.read_only},
                                                   'scene_context': draft_scene_context(draft), 'object_order': str(time_ns())})
 
 
 async def queue_organization(db, project_id, draft, request_id, scenes, payload, clues):
     """单场及重试仅在其他场已有对象来源时创建增量整理任务。"""
     from app.services.chapters.storyboard_organization import draft_scene_context
-    if len(scenes) == 1 and not (draft.object_task_ids.keys() | draft.contexts.keys()) - set(scenes):
-        return None
+    if len(scenes) == 1:
+        # 尚在提取的场次可能先交付，失败记录或空配置本身不提供跨场成员。
+        sources = {key for key, context in draft.contexts.items() if context.objects}
+        sources.update(key for key, state in draft.object_review_states.items() if state == 'pending')
+        sources.update(key for key, status in draft.object_task_statuses.items() if status in ('queued', 'running'))
+        if not sources.difference(scenes):
+            return None
     return await submit_one_shot_task(
         db, operation=OBJECT_ORGANIZATION, request_id=request_id.hex, request_payload=payload,
         inputs=OrganizationInput(scenes=scenes), target_type='storyboard_organization',
@@ -353,7 +399,7 @@ async def bind_operation(db, draft, scenes, clues, organization):
         clues['operation_root'] = root
         for key in filter(None, tasks):
             task = await db.get(Task, key)
-            task.input_snapshot = {**task.input_snapshot, 'operation_root': root}
+            TaskService(db).bind_object_operation(task, root)
 
 
 async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
@@ -363,6 +409,14 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
     await load_object_statuses(db, project_id, draft)
     assets = await WorkspaceService(db, project_id).assets(main_only=True)
     payload = body.model_dump(mode='json', exclude_defaults=True)
+    # 每场使用派生标识。先按原提交核对整批，避免改选完全不相交的场次绕过逐场防重。
+    prior = await db.execute(select(
+        Task.input_snapshot['agent_request'], Task.input_snapshot['task_public_metadata']['draft_id'].as_string()
+    ).where(Task.project_id == project_id, Task.kind == SCENE_OBJECT_EXTRACTION.key,
+            Task.target_type == 'storyboard_objects',
+            Task.input_snapshot['agent_request']['request_id'].as_string() == str(body.request_id)))
+    if any(request != payload or owner != draft.id for request, owner in prior):
+        raise HTTPException(409, 'task_request_conflict')
     organization = None
     clues = None
     if body.suggestion_ids and body.suggestion_ids.keys() != body.targets.keys():
@@ -386,7 +440,7 @@ async def submit_object_batch(db, project_id, draft, body: ObjectBatch):
             raise HTTPException(409, '提取状态已变化，请核对后重试')
         storyboard_candidates.confirm_loss(draft, {scene.id}, body.discard_candidate_scenes)
         if clues is None:
-            clues = {} if body.suggestion_ids else await chapter_clue_task(db, project_id, draft, batch=True)
+            clues = {} if body.suggestion_ids else await chapter_clue_task(db, project_id, draft)
             organization = await queue_organization(db, project_id, draft, body.request_id, list(body.targets), payload, clues)
             await bind_operation(db, draft, body.targets, clues, organization)
         await extract_objects(db, project_id, draft, scene.id, request_id, assets=assets, payload=payload, clues=clues,

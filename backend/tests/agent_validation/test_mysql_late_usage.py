@@ -163,7 +163,7 @@ def late_reporter(access, template):
         async with old.sessions().begin() as db:
             assert await TaskService(db).record_chapter_request(budget, ref.owner, False) is False
         async with access.session() as db:
-            row = await db.get(Task, template.id)
+            row = await db.get(Task, template.input_snapshot["operation_root"])
             return row.execution_state["operation_usage"]
 
     return report

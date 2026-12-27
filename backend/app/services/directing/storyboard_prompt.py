@@ -44,6 +44,7 @@ def writing_inputs(document, card, args, notes):
         if index and isinstance(previous := cards.get(ordered[index - 1]), VideoModelCard):
             continuity['previous_segment_text'] = '\n'.join(part.text for part in previous.prompt.segments if part.kind == 'text')
         unit['segments'] = [segment]
+        unit['object_ids'] = segment['object_ids']
         unit['model_card_ids'] = [card.id]
         if 'reference_uses' in unit:
             unit['reference_uses'] = [use for use in unit['reference_uses'] if use['model_card_id'] == card.id]

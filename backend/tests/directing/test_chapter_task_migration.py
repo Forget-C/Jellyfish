@@ -24,7 +24,7 @@ async def test_division_and_shooting_check_run_without_legacy_paths(tmp_path, mo
         def __init__(self, **_params):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, *, max_tokens=None):
             assert SOURCE in messages[1].content
             assert '已改原文' not in messages[1].content
             if '整章拍摄检查' in messages[0].content:
@@ -33,6 +33,7 @@ async def test_division_and_shooting_check_run_without_legacy_paths(tmp_path, mo
                     'excerpt': '前厅点灯', 'note_id': 'lighting', 'problem': '保留光线变化',
                     'suggestion': '前厅灯光持续', 'proposed_change': 'update'}]}
             else:
+                assert max_tokens and max_tokens > 0
                 result = {'scenes': [
                     {'title': '前厅', 'excerpt': '前厅点灯。', 'purpose': '室内开场'},
                     {'title': '后院', 'excerpt': '次日，后院下雨。', 'purpose': '次日转场'},

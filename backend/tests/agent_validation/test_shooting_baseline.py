@@ -44,7 +44,14 @@ def test_appearance_text(case):
     assert result['status'] == 'succeeded'
     assert opened['result']['text'] == '黑色短发，左眉疤痕。'
     request, = receipts
-    assert request['request']['messages'][-1]['content'] == '黑色短发，左眉疤痕。'
+    body = request['request']
+    assert not body.get('stream') and not body.get('tools')
+    system, selected = body['messages']
+    assert system['role'] == 'system' and isinstance(system['content'], str)
+    assert selected == dict(role='user', content='黑色短发，左眉疤痕。')
+    stage = opened['usage']['stages']['text_chat']
+    assert stage['requests'] == stage['unavailable'] == 1
+    assert stage['tools'] == 0 and opened['outputs'] == []
 
 
 @pytest.mark.parametrize('case', ['actor', 'actor-fallback'])
@@ -56,12 +63,14 @@ def test_asset_analysis(case):
     if case == 'actor-fallback':
         assert 'response_format' not in receipts[-1]['request']
     assert [row['http'] for row in receipts] == ([400, 200] if case == 'actor-fallback' else [200])
+    stage = opened["usage"]["stages"]["script_character_portrait"]
+    assert stage["requests"] == stage["unavailable"] == len(receipts)
 
 
 def test_unlocatable_excerpt_fails_after_full_recheck():
     result, opened, receipts = measure('draft-unlocatable')
     assert result['status'] == 'failed' and not opened['candidates']
-    assert result['error'] == '任务处理失败：ValueError'
+    assert '修正摘录无法定位' in result['error'] and '[0,13)' in result['error']
     assert [row['http'] for row in receipts] == [200, 200, 200]
     classification, first, retry = [json.loads(row['request']['messages'][-1]['content']) for row in receipts]
     assert classification['raw_text'] == '前厅点灯。次日，后院下雨。'
@@ -78,3 +87,12 @@ def test_unknown_case_rejected_before_launch(monkeypatch):
     monkeypatch.setattr('tests.agent_validation.shooting_baseline.workload', unexpected_launch)
     with pytest.raises(ValueError, match='bench-typo'):
         measure('bench-typo')
+
+
+@pytest.mark.parametrize('scope', ['projects/project', 'library'])
+def test_appearance_optimization(scope):
+    result, opened, receipts = measure(scope + '/optimize')
+    assert result['status'] == 'succeeded'
+    assert opened['result']['text'] == '黑色短发，左眉有疤。'
+    request, = receipts
+    assert request['request']['messages'][-1]['content'] == '黑色短发，左眉疤痕。'

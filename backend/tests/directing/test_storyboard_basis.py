@@ -24,11 +24,12 @@ async def test_confirmed_storyboard_basis_is_rechecked_then_frozen(tmp_path, mon
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, *, max_tokens=None):
             if 'storyboard_draft' in json.loads(messages[1].content):
                 return SimpleNamespace(content='{"issues": []}')
             args = json.loads(messages[1].content)
             if 'mode' not in args:
+                assert max_tokens and max_tokens > 0
                 return SimpleNamespace(content='{"objects":[]}')
             scripts.append((args['script_text'], args['objects']))
             return SimpleNamespace(content=json.dumps({'shots': [{'id': 'shot', 'excerpt': excerpt}]}))

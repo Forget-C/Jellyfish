@@ -9,7 +9,7 @@ from app.core.contracts.directing.scene_storyboard import (
 from app.schemas.generation_canvas import CanvasModelCapability
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.storyboard_review import invoke_storyboard_json
-from app.services.directing.storyboard_scope import StoryboardDesignPlan
+from app.services.directing.storyboard_scope import StoryboardDesignPlan, has_production_reference
 from app.services.generation_canvas.capabilities import (
     canvas_video_ratios, video_mode_reference_issues, video_planning_seconds,
 )
@@ -78,7 +78,7 @@ class StoryboardProductionPlanner:
     def __init__(self, capability, draft, objects, excluded, notes):
         self.notes = notes
         self.capability = capability
-        self.references = {row['id'] for row in objects if row.get('image_file_id')}
+        self.references = {row['id'] for row in objects if has_production_reference(row)}
         self.design = StoryboardDesignPlan(draft)
         self.excluded = excluded
 

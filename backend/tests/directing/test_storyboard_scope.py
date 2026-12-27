@@ -46,6 +46,7 @@ def verify_productions(document, modality):
 async def test_complex_scope_reaches_real_compiler_without_expanding_dependencies(tmp_path, monkeypatch, overwrite):
     calls = []
     outputs = []
+    writers = {}
 
     class ControlledModel:
         """替换供应商输出，保留任务、验证、保存及真实编译。"""
@@ -53,8 +54,10 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             if response := video_prompt_response(messages):
+                inputs = json.loads(messages[1].content)
+                writers[inputs['prompt_unit']['card_id']] = inputs
                 return response
             if 'storyboard_draft' in json.loads(messages[1].content):
                 return SimpleNamespace(content='{"issues": []}')
@@ -78,7 +81,9 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
                 calls.append('objects')
                 output = {'objects': [{'kind': 'character', 'name': '林舟', 'description': '码头勘查者',
                                        'excerpt': '林舟在码头', 'asset_id': 'scope-character'}]}
-            return SimpleNamespace(content=json.dumps(output, ensure_ascii=False))
+            # 复杂设计及其纠错的 UTF-8 字节合计超出无用量时的保守上限。此组模拟有用量回执的模型。
+            return SimpleNamespace(content=json.dumps(output, ensure_ascii=False),
+                                   usage_metadata={'output_tokens': 12000 if 'mode' in args else 300})
 
     monkeypatch.setattr('app.task_worker.build_langchain_chat', ControlledModel)
     async with database(tmp_path) as sessions, client_for(sessions) as client:
@@ -149,6 +154,11 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
             assert len({item for shot in (first, second) for item in shot['object_ids']}) == 2
             for model_id, include, exclude in zip(second['model_card_ids'],
                     ['分段动作取出', '分段动作举高'], ['分段动作举高', '分段动作取出']):
+                writer = writers[model_id]
+                unit = writer['prompt_unit']
+                assert unit['shot']['object_ids'] == unit['segment']['object_ids']
+                assert 'reference_uses' not in unit['shot'] and 'reference_overrides' not in unit['shot']
+                assert len(writer['references']) == 1
                 checked = await read_data(client, 'POST', video_path + '/precheck', {'card_id': model_id})
                 assert checked['can_run'], checked['diagnostics']
                 assert include in checked['input']['text'] and exclude not in checked['input']['text']
@@ -245,7 +255,7 @@ async def test_parked_van_still_informs_the_offscreen_detail_shot(tmp_path, monk
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             if response := video_prompt_response(messages):
                 return response
             if 'storyboard_draft' in json.loads(messages[1].content):

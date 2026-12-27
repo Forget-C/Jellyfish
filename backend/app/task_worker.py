@@ -52,8 +52,8 @@ from app.models.generation_canvas import CanvasRunNode
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError, InterruptedDirection
-from app.services.chapters.editor_usage import EDITOR_OPERATIONS, EditorUsage, active_editor_usage
-from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, SourceQuestion, active_budget
+from app.services.chapters.editor_usage import APPEARANCE_TEXT_TARGETS, EDITOR_OPERATIONS, METERED_OPERATIONS, EditorUsage, active_editor_usage
+from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, SourceQuestion, active_budget, workbench_chapter_text
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.chapters.storyboard_delivery import advance_delivery
 from app.services.directing.storyboard_assembly import validate_storyboard
@@ -64,7 +64,7 @@ from app.services.directing.storyboard_identity import identity_bases, identity_
 from app.services.directing.storyboard_production import plan_storyboard_production
 from app.services.directing.storyboard_prompt import prompt_units
 from app.services.directing.storyboard_replan import (
-    approved_draft_revision, approved_production_args, carry_approved_production_references,
+    approved_draft_revision, approved_production_args, carry_approved_production_references, matches_model_choice,
     replan_storyboard, shared_scope_for_replan, storyboard_run_args,
 )
 from app.services.directing.storyboard_repair import apply_repair, merge_recheck, repair_fields, repair_storyboard
@@ -136,6 +136,13 @@ class WorkerLimits:
     request_seconds: int = 120
     execution_seconds: int = 1800
     tracking_seconds: int = 86400
+
+
+async def _budgeted_text_model(db, task, basis):
+    """工作台纯文本任务核实原模型，其他章节任务仍需工具能力。"""
+    if workbench_chapter_text(task):
+        return await resolve_task_model_execution(db, basis, ModelCategoryKey.text, for_dispatch=True)
+    return await resolve_chapter_model(db, basis)
 
 
 def _tracks_kling_external_id(task: Task) -> bool:
@@ -405,7 +412,7 @@ class TaskWorker:
                         async def verify(read=None):
                             """返回当前执行范围。指定补查时只重试该次读取，避免重跑模型。"""
                             async def check(db):
-                                await resolve_chapter_model(db, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
+                                await _budgeted_text_model(db, task, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
                                 if budget.source_basis:
                                     from app.services.chapters.analysis import verify_analysis_basis
                                     await verify_analysis_basis(db, task)
@@ -788,7 +795,7 @@ class TaskWorker:
         if task.kind == "canvas_check":
             await self._canvas_check(task)
             return
-        if task.target_type in {"canvas_node", "appearance_text", "library_appearance_text"}:
+        if task.target_type == "canvas_node" or task.target_type in APPEARANCE_TEXT_TARGETS:
             await self._generated_text(task)
             return
         stopped = Event()
@@ -802,7 +809,7 @@ class TaskWorker:
         if version is not None and operation is None:
             raise ProviderDataError("task_agent_version_unavailable")
         async with self.sessions() as db:
-            if task.kind in EDITOR_OPERATIONS:
+            if task.kind in METERED_OPERATIONS:
                 editor_admission(task, db.access.principal)
             agent_input = task.input_snapshot.get('agent_input', {})
             if task.input_snapshot.get('prior_members'):
@@ -818,7 +825,7 @@ class TaskWorker:
                     agent_input = {**agent_input, 'chapter_clues': agent_input['chapter_clues'] + clues}
             if operation or task.kind == "directing_storyboard":
                 basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
-                cfg = (await resolve_chapter_model(db, basis) if budget else
+                cfg = (await _budgeted_text_model(db, task, basis) if budget else
                        await resolve_task_model_execution(db, basis, ModelCategoryKey.text))
                 params, model_name, profile = runtime_text_parameters(basis.model_params, cfg), basis.model_name, basis.capability_profile
                 if production := task.input_snapshot.get('production_execution_basis'):
@@ -841,7 +848,7 @@ class TaskWorker:
                 params["http_async_client"] = self.client
             if task.kind != "text_chat":
                 params["callbacks"] = [ScriptStopHandler(stopped, monotonic() + self.limits.execution_seconds)]
-            if task.kind in EDITOR_OPERATIONS:
+            if task.kind in METERED_OPERATIONS:
                 usage = EditorUsage(task.id, cfg.provider_key, model_name)
                 active_editor_usage.set(usage)
             directing = task.kind in {"directing_storyboard", STORYBOARD_CHECK_KIND, "directing_object_extract", "directing_shooting_check", "directing_divide", "directing_design", "directing_review", "directing_review_revision"}
@@ -853,7 +860,7 @@ class TaskWorker:
             declaration = ModelCapabilityProfile.model_validate(profile or {})
             capability = describe_operation(cfg.provider_key, model_name, declaration, operation="chat").features
             reserve = None
-            if task.kind in EDITOR_OPERATIONS:
+            if task.kind in METERED_OPERATIONS:
                 def lab_control(current):
                     state = {**current.execution_progress, "model": current.input_snapshot["model_execution_basis"]}
                     return reply_reservation(state, basis)
@@ -889,6 +896,8 @@ class TaskWorker:
             async with self.sessions() as db:
                 positions, reviewed = {}, []
                 row, original = await organization.members(db, task, positions=positions, reviewed=reviewed)
+                previous = await db.get(Task, task.retry_of_task_id) if task.retry_of_task_id else None
+                receipts = (previous.result or {}).get('organization_batches', []) if previous else []
             candidates = organization.proposals(original)
             context = [{**item, 'clues': list(item['clues'])} for item in task.input_snapshot['scene_context']]
             for item in context:
@@ -905,9 +914,9 @@ class TaskWorker:
             def checkpoint_batch(saved):
                 asyncio.run_coroutine_threadsafe(save_batch(saved), loop).result()
 
-            payload = dict(candidates=candidates, context=context,
+            payload = dict(candidates=candidates, context=context, receipts=receipts,
                            checkpoint=checkpoint_batch if budget else None,
-                           saved=(task.storyboard_interaction or {}).get('organization'),
+                           saved=(task.execution_state or {}).get('organization'),
                            guards={key: item['guard'] for key, item in original.items()}, max_tokens=capability.max_input_tokens, preview=preview,
                            invoke=operation.invoke, stopped=stopped, retry=task.input_snapshot.get('retry_batches'))
             try:
@@ -918,8 +927,12 @@ class TaskWorker:
                     raise
                 groups, result = storyboard_batches.timeout_result(payload, budget)
 
-            if reused := task.input_snapshot.get('reused_batches'):
-                result['reused_batches'] = reused
+            if budget:
+                added = task.input_snapshot.get('organization_increment', 0)
+                result['organization_budget'] = dict(
+                    original=budget.requests - added, added=added, limit=budget.requests,
+                    used=budget.usage['requests'], remaining=max(0, budget.requests - budget.usage['requests']),
+                    approved_by_task=task.retry_of_task_id if added else None)
             if result.get('failed_batches'):
                 result['sources'] = task.input_snapshot.get('organization_sources') or task.result or {}
 
@@ -1174,9 +1187,8 @@ class TaskWorker:
             async with self.sessions() as db:
                 await SceneStoryboardService(db, task.project_id).validate_replan_basis(task)
                 if capability := resume.get('capability'):
-                    option = await get_canvas_model_option(db, args['production_model_id'])
-                    if not option.capability or option.capability.model_dump(mode='json') != capability:
-                        raise DirectingOutputError('已同意的视频模型能力已变化，已保留草案。')
+                    if not await matches_model_choice(db, args['production_model_id'], capability, question):
+                        raise DirectingOutputError('已同意的视频模型或能力已变化，已保留草案。')
                 if not await self._save_storyboard_checkpoint(db, task, prior, 'replanning_storyboard'):
                     return None
             generated = await self._run_script(task, harness, {
@@ -1479,9 +1491,10 @@ class TaskWorker:
                 if candidate and (candidate.get('repair_details') or {}).get('status') == 'applied':
                     remaining = [issue for issue in report.issues if issue not in selected.issues]
                     added = [issue for issue in checked.issues if issue not in remaining]
-                    if any(issue.kind != 'suggestion' for issue in added):
+                    blocking = next((issue for issue in added if issue.kind != 'suggestion'), None)
+                    if blocking:
                         return {**draft, 'repair_details': {'status': 'rejected',
-                            'reason': '修正未消除原问题或产生新问题，已保留上次草案。',
+                            'reason': f'修正未消除原问题或产生新问题，已保留上次草案。复查发现：{blocking.requirements}',
                             'before_review': report.model_dump(mode='json'), 'changes': []}}, report
                     # 相邻镜头参与复查仅用于核对衔接，不能据此撤销未选中的问题。
                     checked = StoryboardReviewReport(issues=remaining + added)
@@ -1519,10 +1532,21 @@ class TaskWorker:
         event_lock = asyncio.Lock()
 
         async def observe(**values):
-            if values['state'] == 'started' and isinstance(harness.budget, ChapterBudget):
-                harness.budget.tool()
             call = ChatToolCall(**{**values, 'id': f"{phase}:{segment}:{values['id']}"})
             async with event_lock, self.sessions.begin() as db:
+                budget = harness.budget
+                if values['state'] == 'started' and isinstance(budget, ChapterBudget):
+                    budget.tool()
+                    if task.target_type == 'storyboard_draft' and budget.operation_root:
+                        budget.tool_value = values['name']
+                        try:
+                            await TaskService(db).record_chapter_request(budget, self.worker_id, None)
+                        except BudgetExceeded:
+                            budget.usage['tools'] -= 1
+                            budget.stage['tools'] -= 1
+                            raise
+                        finally:
+                            budget.tool_value = None
                 await TaskService(db).publish_storyboard_tool(task.id, self.worker_id,
                     event=f'tool.{call.state}', payload=call.model_dump(mode='json'))
 
@@ -1757,7 +1781,8 @@ class TaskWorker:
         review = await self._run_script(task, llm, inputs, stopped, execute=review_storyboard)
         if repair:
             previous = StoryboardReviewReport.model_validate(repair['report'])
-            review = merge_recheck(previous, review, inputs['recheck_shot_ids'])
+            # 邻镜只参与衔接复查，未被修改的独立问题仍须保留。
+            review = merge_recheck(previous, review, repair.get('changed_shot_ids', inputs['recheck_shot_ids']))
             checkpoint['rechecked_storyboard_shots'] = inputs['recheck_shot_ids']
         elif checkpoint.get('approved_change_question'):
             checkpoint['rechecked_storyboard_shots'] = [shot['id'] for shot in inputs['storyboard_draft']['shots']]
@@ -1886,11 +1911,14 @@ class TaskWorker:
             params.update(streaming=streaming, disable_streaming=not streaming)
         params.update(model=frozen.model_name, api_key=config.api_key, base_url=config.base_url,
                       max_retries=0, timeout=self.limits.request_seconds, http_async_client=self.client)
-        capability = describe_operation(frozen.provider_key, frozen.model_name, ModelCapabilityProfile.model_validate(
-            frozen.capability_profile or {},
-        ), operation="chat").features
+        declaration = ModelCapabilityProfile.model_validate(frozen.capability_profile or {})
+        capability = describe_operation(frozen.provider_key, frozen.model_name, declaration, operation="chat").features
+        reserve = None
+        if task.target_type in APPEARANCE_TEXT_TARGETS:
+            active_editor_usage.set(EditorUsage(task.id, frozen.provider_key, frozen.model_name))
+            reserve = editor_reservation(params, declaration, self.worker_id, lab_control=None)
         return build_langchain_chat(provider_key=frozen.provider_key, tools_available=capability.tool_results,
-                                    authorize=text_dispatch(self, task, frozen_model_basis(frozen), config), **params)
+                                    authorize=text_dispatch(self, task, frozen_model_basis(frozen), config, reserve=reserve), **params)
 
     async def _canvas_check(self, task: Task) -> None:
         """Execute one semantic item and publish only its validated observation."""

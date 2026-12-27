@@ -11,11 +11,12 @@ from app.core.identity import Principal
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.task import Task
 from app.schemas.skills.script_processing import ScriptSimplificationResult
+from app.services.chapters.editor_usage import APPEARANCE_TEXT_TARGETS, ASSET_ANALYSES
 from app.services.directing.task_budget import OUTPUT_LIMIT
 from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch, output_limit, receipt_digest, reserve_model
 
 
-# 仅精简支持一次备用调用。创意、检查和修复只允许一次完整答复。
+# 精简、资产分析沿用一次备用调用。创意、检查和修复只允许一次完整答复。
 SINGLE_RESPONSE = ExecutionPolicy(requests=1, tools=0, corrections=0)
 SIMPLIFICATION_POLICY = ExecutionPolicy(requests=2, tools=0, corrections=0)
 
@@ -24,7 +25,7 @@ def freeze_editor(task: Task, principal: Principal) -> None:
     """只为新受理分配操作身份。关联重试继承原策略和原操作。"""
     task.tenant_id = principal.membership.tenant_id
     if not task.retry_of_task_id:
-        policy = SIMPLIFICATION_POLICY if task.kind == "script_simplify" else SINGLE_RESPONSE
+        policy = SIMPLIFICATION_POLICY if task.kind == "script_simplify" or task.kind in ASSET_ANALYSES else SINGLE_RESPONSE
         task.input_snapshot.update(operation_root=task.id, execution_policy=asdict(policy))
     task.execution_progress = {"format_version": 1}
     editor_admission(task, principal)
@@ -45,6 +46,8 @@ def editor_admission(task: Task, principal: Principal) -> ExecutionDecision:
         raise ProviderDataError("invalid_policy") from exc
     scope = frozenset({f"{task.target_type}:{task.target_id}"})
     basis = [snapshot.get(key) for key in ("agent_input", "model_execution_basis", "agent_output_version")]
+    if task.target_type in APPEARANCE_TEXT_TARGETS:
+        basis = [snapshot["operation_input"], snapshot["execution_config"]]
     context = ExecutionContext(
         principal=principal, carrier="task", carrier_id=task.id, operation_id=snapshot.get("operation_root"),
         goal=task.kind, scope=scope, authorized_scope=scope, claim_id=task.worker_instance_id,

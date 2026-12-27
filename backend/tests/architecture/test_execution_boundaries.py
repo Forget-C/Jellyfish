@@ -38,7 +38,7 @@ def violations(path, source, approved=None):
                     errors.append(f"{path}:{node.lineno} dependency")
     for node, _ in experiment_sites(tree):
         errors.append(f"{path}:{node.lineno} experiment")
-    if path.startswith("services/chapters/"):
+    if path.startswith(("services/chapters/", "services/directing/")) and path != "services/directing/task_budget.py":
         for node in ast.walk(tree):
             if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -217,3 +217,8 @@ def has_lab_control(node, symbol):
 def test_lab_actions_require_restricted_reservation(source):
     path = 'services/chat/entry.py'
     assert violations(path, source) == [f'{path}:{len(source.splitlines())} missing control']
+
+
+@pytest.mark.parametrize("path", ["services/directing/scene_storyboard.py", "services/chapters/direction_agent.py"])
+def test_shooting_loops_cannot_increase_authorized_requests(path):
+    assert violations(path, "budget.requests *= len(parts)") == [f"{path}:1 budget mutation"]

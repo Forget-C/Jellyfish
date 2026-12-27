@@ -2405,6 +2405,8 @@ export class StudioChaptersService {
         draftId,
         taskId,
         projectId,
+        additionalRequests,
+        acceptDuplicateForTaskId,
         xStoryboardModel,
         xStoryboardWindow,
     }: {
@@ -2412,6 +2414,11 @@ export class StudioChaptersService {
         draftId: string,
         taskId: string,
         projectId: string,
+        additionalRequests?: number,
+        /**
+         * 仅接受指定原整理任务唯一未决调用的重复计费风险，不能同时追加额度。
+         */
+        acceptDuplicateForTaskId?: (string | null),
         xStoryboardModel?: (string | null),
         xStoryboardWindow?: (string | null),
     }): CancelablePromise<ApiResponse_DraftRead_> {
@@ -2429,6 +2436,8 @@ export class StudioChaptersService {
             },
             query: {
                 'project_id': projectId,
+                'additional_requests': additionalRequests,
+                'accept_duplicate_for_task_id': acceptDuplicateForTaskId,
             },
             errors: {
                 422: `Validation Error`,

@@ -1,5 +1,6 @@
 """仅在临时库的受理进程收紧默认策略。Worker 始终使用普通启动入口。"""
 import argparse
+import json
 import os
 from pathlib import Path
 
@@ -56,5 +57,9 @@ if __name__ == '__main__':
         return original(raw, facts_only=facts_only)
 
     tightened()
+    if 'requests' in (task := json.loads(args.tighten).get('task', {})):
+        for kind in ('directing_divide', 'directing_storyboard', 'directing_shooting_check', 'directing_object_extract', 'shooting_direction'):
+            requests, seconds = task_budget.LIMITS[kind]
+            task_budget.LIMITS[kind] = min(requests, task['requests']), seconds
     task_budget.source_limits = tightened
     uvicorn.run('app.main:app', fd=args.fd, log_level=args.log_level)

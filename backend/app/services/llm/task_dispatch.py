@@ -14,8 +14,10 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.core.permissions import PermissionUnavailable
 from app.models.llm import ModelCategoryKey
 from app.models.task import Task
-from app.services.chapters.source_execution import chapter_entry
+from app.services.chapters.editor_usage import APPEARANCE_TEXT_TARGETS
+from app.services.chapters.source_execution import chapter_entry, storyboard_entry, note_entry, object_entry, verify_note_revision, workbench_extraction
 from app.services.directing.errors import AnalysisBasisChanged
+from app.services.directing.task_budget import workbench_chapter_text
 from app.services.llm.execution_ledger import output_limit
 from app.services.llm.task_execution import resolve_task_model_execution, without_model_credentials
 from app.services.task_service import TaskService, require_task_access, utcnow
@@ -123,9 +125,10 @@ async def _verify_current(worker, task, recording_result):
                     if exc.status_code == 409:
                         raise DispatchDenied('task_basis_changed', exc.detail) from exc
                     raise
-            elif task.target_type == "script_simplification" or chapter_entry(task):
+            elif task.target_type == "script_simplification" or chapter_entry(task) or workbench_chapter_text(task):
                 from app.services.studio.project_access import require_chapter
-                chapter = await require_chapter(db, task.target_id, "execute")
+                chapter_id = task.input_snapshot["chapter_id"] if task.target_type == "directing_sequence" else task.target_id
+                chapter = await require_chapter(db, chapter_id, "execute")
                 if chapter.project_id != task.project_id:
                     raise DispatchDenied()
         return access
@@ -179,12 +182,14 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
 
     async def check(body):
         access = await verify_execution(worker, task)
+        preparation = task.kind in ("directing_divide", "shooting_direction") or note_entry(task) or object_entry(task) or storyboard_entry(task)
         if body.get("model") != basis.model_name or without_model_credentials(body) != body:
             raise DispatchDenied("task_input_denied", "外发模型或输入不符合原授权")
         async with access.session() as db:
             try:
                 current = await resolve_task_model_execution(
-                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task) or task.kind == 'shooting_direction',
+                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task) or preparation,
+                    tool_free=task.target_type in APPEARANCE_TEXT_TARGETS,
                 )
             except ProviderDataError as error:
                 raise DispatchDenied("task_model_unavailable", "原模型已停用或接入已变化") from error
@@ -237,6 +242,13 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                 return on_dispatch_loop(receive)
             if budget:
                 budget.check()
+                if task.target_type == 'storyboard_clues':
+                    from app.services.chapters.storyboard_objects import clue_basis_current
+                    try:
+                        if not await clue_basis_current(db, task):
+                            raise DispatchDenied('task_basis_changed', '全章线索依据已变化，请核对后重新提交')
+                    except HTTPException as exc:
+                        raise DispatchDenied() from exc
                 try:
                     limit = output_limit(body)
                 except ProviderDataError as error:
@@ -249,10 +261,20 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                     size = len(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode())
                     if size > budget.input_cap or budget.context_window and size + limit > budget.context_window:
                         raise DispatchDenied("task_limit_exceeded", "模型上下文容量不足")
-                if chapter_entry(task):
+                if chapter_entry(task) or (preparation and budget.operation_root):
                     from app.services.chapters.analysis import verify_analysis_basis
                     try:
-                        await verify_analysis_basis(db, task)
+                        if chapter_entry(task):
+                            await verify_analysis_basis(db, task)
+                        elif note_entry(task) and task.target_type != "directing_chapter":
+                            await verify_note_revision(db, task)
+                        elif workbench_extraction(task):
+                            from app.services.directing.scene_objects import extraction_basis_current
+                            if not await extraction_basis_current(db, task):
+                                raise DispatchDenied('task_basis_changed', '本场提取依据已变化，请重新核对')
+                        elif task.target_type == 'storyboard_division':
+                            from app.services.chapters.storyboard_generation import lock_analysis_basis
+                            await lock_analysis_basis(db, task)
                         await TaskService(db).approve_chapter_dispatch(budget, body, limit)
                         await db.commit()
                     except (HTTPException, ProviderDataError, AnalysisBasisChanged) as exc:

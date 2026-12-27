@@ -13,7 +13,8 @@ from app.schemas.storyboard_interaction import StoryboardDialogueMessage, Storyb
 from app.services.chapters.explanations import explanation_basis, source_version
 from app.services.directing.scene_canvas import SceneCanvasService
 from app.services.directing.shooting_explanations import scene_shooting_notes
-from app.services.directing.storyboard_confirmation_feedback import interpret_storyboard_feedback
+from app.services.directing.storyboard_confirmation_feedback import interpret_storyboard_feedback, received_feedback, verify_feedback_model
+from app.services.directing.storyboard_pending_execution import remaining_output
 from app.services.directing.storyboard_replan import approved_draft_revision, shared_scope_for_replan, storyboard_run_args
 from app.services.directing.storyboard_structure import diagnose_retained_structure, user_structure_issues
 from app.services.directing.store import RevisionConflict
@@ -43,7 +44,7 @@ async def answer_storyboard(db, session_id, turn_id, command):
     # 解释反馈本身可能外发，须在读取卡片或解释意见前核实原授权。
     await require_task_access(db, task.project_id, task_id=task.id)
     require_task_initiator(db, task)
-    if command.feedback_id and (command.opinion or task.status == TaskStatus.failed):
+    if command.feedback_id:
         return await _answer_card_feedback(db, task, command)
     scene, chapter = await SceneCanvasService(db, task.project_id)._scene(  # pylint: disable=protected-access
         task.input_snapshot['chapter_id'], task.target_id, lock=True)
@@ -61,30 +62,54 @@ async def _answer_card_feedback(db, task, command):
     if receipt := _feedback_receipt(task, submitted):
         return receipt
     card = await _feedback_card(db, task, scope, command, failed=failed)
+
+    if not failed:
+        initial = await SceneCanvasService(db, project_id)._scene(*scope)  # pylint: disable=protected-access
+        await _verify_pending_scene(db, task, *initial, lock=False)
+
     async def authorize():
         # 解释请求独立于后续决定，发送前重读同一张卡，不跨网络持有事务。
-        current = await storyboard_session(db, task_id)
+        scene, chapter = await SceneCanvasService(db, project_id)._scene(*scope, lock=True)  # pylint: disable=protected-access
+        current = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
+        if not is_storyboard_session(current) or current.project_id != project_id or (
+                current.input_snapshot['chapter_id'], current.target_id) != scope:
+            raise HTTPException(404, 'Chat session not found')
         await require_task_access(db, project_id, task_id=task_id)
         require_task_initiator(db, current)
         if await _feedback_card(db, current, scope, command, failed=failed) != card:
             raise HTTPException(409, '问题或草案版本已更新，请刷新后重试')
 
-    result = await interpret_storyboard_feedback(db, task.input_snapshot['model_execution_basis'],
-                                                 card, command.opinion, authorize) if command.opinion else None
+        if not failed:
+            await _verify_pending_scene(db, current, scene, chapter)
+        return current
+
+    result = None
+    if command.opinion:
+        result = await interpret_storyboard_feedback(
+            db, task.input_snapshot['model_execution_basis'], card, command.opinion, authorize,
+            submitted, output=None if failed else remaining_output(task),
+            received=received_feedback(task, submitted, card, failed=failed))
     scene, chapter = await SceneCanvasService(db, project_id)._scene(*scope, lock=True)  # pylint: disable=protected-access
     task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
     await require_task_access(db, task.project_id, task_id=task.id)
     require_task_initiator(db, task)
     if receipt := _feedback_receipt(task, submitted):
         return receipt
-    await _feedback_card(db, task, scope, command, failed=failed)
+    if await _feedback_card(db, task, scope, command, failed=failed) != card:
+        raise HTTPException(409, '问题或草案版本已更新，请刷新后重试')
+    if command.opinion:
+        await verify_feedback_model(db, task.input_snapshot["model_execution_basis"])
     if failed:
         return await _handle_failed_feedback(db, task, scope, command, card, result)
-    canvas = await db.get(GenerationCanvas, task.input_snapshot['canvas_id'], with_for_update=True, populate_existing=True)
+    await _verify_pending_scene(db, task, scene, chapter)
+    return await _handle_pending_feedback(db, task, command, result)
+
+
+async def _verify_pending_scene(db, task, scene, chapter, *, lock=True):
+    canvas = await db.get(GenerationCanvas, task.input_snapshot['canvas_id'], with_for_update=lock, populate_existing=True)
     if (not await storyboard_source_matches(db, task, scene, chapter)
             or not canvas or canvas.revision != task.input_snapshot['interactive_initial_revision']):
         raise HTTPException(409, '问题或草案版本已更新，请刷新后重试')
-    return await _handle_pending_feedback(db, task, command, result)
 
 
 def _feedback_receipt(task, submitted):
@@ -93,6 +118,11 @@ def _feedback_receipt(task, submitted):
         if previous['command'] != submitted:
             raise HTTPException(409, '该提交已用于其他卡片意见，请重新核对')
         return previous.get('turn_id', task.id), previous['cursor']
+    # 即使会话还未写入，已外发的意见标识也不能被直接决定覆盖。
+    progress = task.execution_progress or {}
+    if not submitted.get('opinion') and any(submitted['feedback_id'] in progress.get(group, {})
+                                            for group in ('confirmation_feedback', 'failure_feedback')):
+        raise HTTPException(409, '该提交已用于其他卡片意见，请重新核对')
     if previous := state.get('answers', {}).get(submitted['question_id']):
         answer = {key: value for key, value in submitted.items() if key != 'feedback_id'}
         if previous['answer'] == answer:
@@ -150,9 +180,7 @@ async def _handle_failed_feedback(db, task, scope, command, card, result):
             raise HTTPException(409, str(error)) from error
         state = task.storyboard_interaction or {}
         cursor = len(state.get('events', []))
-        task.storyboard_interaction = {**state, 'feedback_receipts': {**state.get('feedback_receipts', {}), command.feedback_id: {
-            'command': command.model_dump(mode='json'), 'turn_id': task_read.task_id, 'cursor': cursor,
-        }}}
+        service.save_feedback_receipt(task, command, cursor, task_read.task_id)
         return task_read.task_id, cursor
     submitted = command.model_dump(mode='json')
     cursor = await service.record_storyboard_feedback(task, command.feedback_id, submitted, reply or
@@ -164,6 +192,7 @@ async def _handle_pending_feedback(db, task, command, result):
     service = TaskService(db)
     if result is None or result.intent == 'revise':
         cursor, _ = await service.answer_storyboard_question(task.id, command, current_scene=True)
+        service.save_feedback_receipt(task, command, cursor)
         return task.id, cursor
     next_card = await _expanded_card(db, task, result.change) if result.intent == 'expand' and result.change else None
     reply = result.reply if result.intent != 'expand' else (

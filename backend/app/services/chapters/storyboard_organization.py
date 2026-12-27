@@ -18,6 +18,13 @@ from app.services.chapters.storyboards import read_draft
 from app.services.directing.storyboard_scope import source_span
 
 
+def member_basis(item):
+    """手动整理固定受理时的成员出处与归属，供领取、交付和过期报告共用。"""
+    obj = item.candidate
+    return dict(scene=item.scene_id, task=item.task_id, name=obj.name, excerpt=obj.excerpt,
+                story=item.story_id or obj.id, appearance=item.appearance_id, adopted=item.adopted)
+
+
 async def members(db, task, *, lock=False, positions=None, reviewed=None):
     """失败场次的回退候选不作为本轮成功结果。"""
     row = await db.get(StoryboardDraft, task.target_id, with_for_update=lock, populate_existing=lock)
@@ -36,6 +43,7 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
     latest_tasks = dict(draft.object_task_ids)
     confirmed = {obj.id for context in contexts.values() for obj in context.objects}
     targets = task.input_snapshot.get('manual_targets')
+    basis = task.input_snapshot.get('manual_basis')
     batch = task.input_snapshot.get('organization_sources') or task.result or {}
     # 人工移入的目标即使没有自身的编辑记录，也不能再被自动移走或整合删除。
     destinations = {edit.story_id for edits in staged.values() for edit in edits.items.values() if edit.story_id}
@@ -49,6 +57,10 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
         story = item.story_id or obj.id
         if positions is not None:
             positions[obj.id] = (story, scene, item.appearance_id)
+        if basis is not None and basis.get(obj.id) != member_basis(item):
+            continue
+        if targets and obj.id in targets and targets[obj.id] != item.task_id:
+            continue
         fresh = scene in batch and batch[scene] == item.task_id and not item.adopted
         if targets:
             fresh = obj.id in targets and targets[obj.id] == item.task_id and not item.adopted
@@ -240,6 +252,9 @@ def _supported_parts(group, entries, redirects, originals, sources=None):
         return
     edges = defaultdict(set)
     for link in group.links:
+        # 同场重复只由 _consolidate 核对，不能再充当跨场身份证据。
+        if link.basis == 'duplicate':
+            continue
         left = members.get(redirects.get(link.left, link.left))
         right = members.get(redirects.get(link.right, link.right))
         if not left or not right or left['scene'] == right['scene'] or left['kind'] != right['kind']:
@@ -448,11 +463,16 @@ def preview(row, task, original, groups, result, context, positions, reviewed):
     links = {id(link): dict(link.model_dump(), evidence=group.evidence, effective=False,
                             reason='invalid', missing=[])
              for group in groups for link in group.links if link.basis not in ('related', 'detail', 'duplicate')}
-    trial = {**result, 'assignments': {}, 'link_checks': links}
+    survivors = {}
+    trial = {**result, 'assignments': {}, 'link_checks': links, 'survivors': survivors}
     _apply(deepcopy(row), task, original, groups, trial, context, positions.copy(), reviewed, original)
-    entries = {item['id']: item for item in trial['report']['entries']}
+    # 未选成员只提供保留归属，参与逐边核对，但不扩大本轮可操作名单。
+    entries = {key: dict(story=item['story'], reason='protected' if item['protected'] else 'existing')
+               for key, item in original.items()}
+    entries.update((item['id'], item) for item in trial['report']['entries'])
     for link in links.values():
-        left, right = entries.get(link['left']), entries.get(link['right'])
+        # 证据仍指向原始端点，关系是否生效按同场去重后保留的成员核对。
+        left, right = (entries.get(survivors.get(key, key)) for key in (link['left'], link['right']))
         if not left or not right or link['missing']:
             continue
         if link['reason'] == 'conflict' and left['story'] == right['story']:
@@ -487,6 +507,14 @@ async def deliver(db, task, original, groups, result, context):
     if not row or row.stage != 'configure':
         return
     _apply(row, task, original, groups, result, context, positions, reviewed, current)
+    # 终态结果会替换等待期间的逐场任务表，保留未进入整理的来源供重开核对。
+    sources = task.input_snapshot.get('organization_sources') or task.result
+    if sources and not task.input_snapshot.get('manual_targets'):
+        result['sources'] = sources
+        participating = {(original[key]['scene'], original[key]['task'])
+                         for key in result['participants'] if key in original}
+        result['excluded_scenes'] = sorted(scene for scene, key in sources.items()
+                                           if (scene, key) not in participating)
     result['report']['corrections'] = result.pop('corrections', [])
     result['report']['preview'] = result.pop('preview')
     result['report']['links'] = result.pop('links', [])
@@ -533,6 +561,38 @@ def _ordered_proposals(groups, original):
     return relations, others + storyboard_batches.combine(chains)
 
 
+def _changed_dependencies(original, current, positions, unchanged, groups):
+    """交付时沿原归属、现归属和共同提议传播变化，避免只应用失效方案的一部分。"""
+    if original is current:  # 预演仍使用同一份冻结成员。
+        return set()
+    owners = defaultdict(set)
+    changed = set()
+    for key, item in original.items():
+        owners[item['story']].add(key)
+        if item != current.get(key) or item['scene'] not in unchanged:
+            changed.add(key)
+    for key, (story, _, _) in positions.items():
+        if story in owners:
+            owners[story].add(key)
+            if key not in original:
+                changed.add(key)
+
+    neighbors = defaultdict(set)
+    for members in [*owners.values(), *(group.members for group in groups)]:
+        if not members:
+            continue
+        first = next(iter(members))
+        neighbors[first].update(members)
+        for key in members:
+            neighbors[key].add(first)
+    pending = list(changed)
+    while pending:
+        for key in neighbors[pending.pop()] - changed:
+            changed.add(key)
+            pending.append(key)
+    return changed
+
+
 def _apply(row, task, original, groups, result, context, positions, reviewed, current):
     """按本次读取的草稿投影整理结果，预演和正式写入走同一套规则。"""
     initial = positions.copy()
@@ -559,6 +619,7 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
     names = dict(draft.story_names)
     automatic = dict((row.organization_state or {}).get('automatic_names', {}))
     relations, groups = _ordered_proposals(groups, original)
+    changed = _changed_dependencies(original, current, initial, unchanged, groups)
     # 同一成员同时出现在不同身份方案时，不能因模型的输出顺序提前占用它。
     proposed = defaultdict(set)
     for group in groups:
@@ -571,6 +632,9 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             if key not in conflicts:
                 evidence[key] = group.evidence[:500]
             reasons[key] = 'ambiguous' if len(proposed[key]) > 1 else 'invalid'
+        if keys & changed:
+            reasons.update((key, 'expired') for key in keys)
+            continue
         if len(keys) != len(group.members):
             continue
         valid = [item for key, item in original.items() if key in keys and len(proposed[key]) <= 1 and key in positions and key not in assignments
@@ -590,13 +654,22 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
                 reasons[link.right] = 'suggestion'
             continue
         # 整条制作关系一起核对，防止通过不明成员间接合并已区分的身份。
-        identities = {item['source_identity_id'] for item in valid if item.get('source_identity_id')}
+        # 旧归属仍保留的成员也约束整组身份，即使本轮只提议移动其中一员。
+        stories = {positions[item['id']][0] for item in valid}
+        identities = {item['source_identity_id'] for key, item in current.items()
+                      if item.get('source_identity_id') and key in positions and positions[key][0] in stories}
         if len(identities) > 1 and not group.split_members:
             reasons.update((item['id'], 'protected') for item in valid)
             continue
-        decision = _separation(row, {positions[item['id']][0] for item in valid}, basis)
-        if decision == 'independent':
-            reasons.update((item['id'], decision) for item in valid)
+        decision = _separation(row, stories, basis)
+        # 同场人工独立也约束整条提议，先于去重，避免经第三个对象间接吞并。
+        by_scene = defaultdict(set)
+        for item in valid:
+            by_scene[item['scene']].add(item['id'])
+        if decision == 'independent' or any(
+                ids.issuperset(pair) for scene, ids in by_scene.items() if scene in draft.contexts
+                for pair in draft.contexts[scene].independent_pairs):
+            reasons.update((item['id'], 'independent') for item in valid)
             continue
         if (group.split_members or group.corrected_kind) and (keys & conflicts or any(link.basis == 'duplicate' for link in group.links)):
             continue
@@ -630,6 +703,8 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
         redirects = {}
         if not decision:
             valid, redirects = _consolidate(group, valid, reviewed, draft, positions, reasons, duplicates)
+            if 'survivors' in result:
+                result['survivors'].update(redirects)
         for item in valid:
             key = item['id']
             if item['description'] != original[key]['description']:
@@ -735,8 +810,14 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             reason = 'existing'
         if key in omitted:
             reason = 'capacity'
+        if key in result.get('expired_batches', ()):
+            reason = 'expired'
         entries.append(dict(detail_of=details.get(key), duplicate_of=duplicates.get(key), id=key, scene=scene, task=item['task'], story=story, appearance=look,
                             name=item['name'], excerpt=item['excerpt'], evidence=evidence.get(key, ''), reason=reason, **suggestions.get(key, {})))
+    for key, saved in task.input_snapshot.get('manual_basis', {}).items():
+        if key in targets and key not in original:
+            entries.append(dict(id=key, reason='expired', evidence='', stale=True,
+                                **{field: value for field, value in saved.items() if field != 'adopted'}))
     stories = defaultdict(set)
     for story, scene, _ in positions.values():
         stories[story].add(scene)
@@ -777,7 +858,7 @@ async def latest_report(db, row, items):
             continue
         if item and entry.task == item.task_id and entry.scene in previous:
             item.basis_changed = previous[entry.scene] != current.get(entry.scene)
-        entry.stale = not item or item.basis_changed or (entry.task, entry.story, entry.appearance) != (
+        entry.stale = entry.stale or not item or item.basis_changed or (entry.task, entry.story, entry.appearance) != (
             item.task_id, item.story_id or item.candidate.id, item.appearance_id)
     for entry in report.entries:
         related = entry.detail_of or entry.duplicate_of

@@ -8,6 +8,10 @@ import type { StoryboardTargetedRepair } from './StoryboardTargetedRepair';
  * 使用失败任务的原配置，在同一目标上提交新的文本任务。
  */
 export type StoryboardRetry = {
+    /**
+     * 仅接受指定原任务唯一未决模型调用的重复计费风险，只适用于本次原范围关联重试。
+     */
+    accept_duplicate_for_task_id?: (string | null);
     request_id: string;
     basis_token?: (string | null);
     use_saved_objects?: boolean;

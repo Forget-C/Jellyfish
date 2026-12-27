@@ -80,6 +80,15 @@ class ProviderChatEvent:
     usage: dict[str, Any] | None = None
     error: str | None = None
     response_id: str | None = None
+    http_status: int | None = None
+
+
+class ProviderStreamStatusError(RuntimeError):
+    """保留流式 HTTP 拒绝状态，避免携带原始地址、请求或响应正文。"""
+
+    def __init__(self, status_code: int, message: str):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 @runtime_checkable

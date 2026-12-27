@@ -15,6 +15,7 @@ from app.api.tenant import get_tenant_db
 from app.api.workbench import workbench_db
 from app.core.permissions import Action
 from app.core.tenant_access import TenantAsyncSession
+from app.services.llm.settings_lock import lock_model_settings
 from app.services.studio.project_access import allows_story, allows_chapter, allows_project, require_chapter, require_project
 from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
@@ -631,7 +632,13 @@ async def stop_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UU
     return success_response(await storyboard_generation.stop(db, project_id, chapter_id, draft_id, body))
 
 
-@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/generate', operation_id='generate_chapter_storyboard')
+async def lock_storyboard_submission(db: TenantAsyncSession = Depends(get_tenant_db, scope="function")) -> None:
+    """跨章异稿没有公共章节锁，按章节任务的顺序先锁本租户设置行，再核权和判重。"""
+    await lock_model_settings(db)
+
+
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/generate', operation_id='generate_chapter_storyboard',
+             dependencies=[Depends(lock_storyboard_submission, scope="function")])
 async def generate_chapter_storyboard(chapter_id: str, project_id: str, draft_id: UUID,
                                       body: storyboard_generation.GenerationRequest,
                                       db: AsyncSession = Depends(model_retry_db, scope="function")) -> ApiResponse[storyboards.DraftRead]:
@@ -805,12 +812,18 @@ async def organize_storyboard_objects(chapter_id: str, project_id: str, draft_id
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-organization/{task_id}/retry',
              operation_id='retry_storyboard_object_organization')
 async def retry_storyboard_object_organization(chapter_id: str, project_id: str, draft_id: UUID, task_id: str,
+                                               additional_requests: int = Query(default=0, ge=0, le=11),
+                                               accept_duplicate_for_task_id: str | None = Query(
+                                                   default=None, min_length=1, max_length=64,
+                                                   description='仅接受指定原整理任务唯一未决调用的重复计费风险，不能同时追加额度。'),
                                                db: AsyncSession = Depends(model_retry_db, scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """仅重试失败的对象整理，不重新提取对象。"""
-    return success_response(await storyboard_generation.retry_organization(db, project_id, chapter_id, draft_id, task_id))
+    return success_response(await storyboard_generation.retry_organization(
+        db, project_id, chapter_id, draft_id, task_id, additional_requests, accept_duplicate_for_task_id))
 
 
-@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-batch', operation_id='extract_storyboard_object_batch')
+@router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-batch', operation_id='extract_storyboard_object_batch',
+             dependencies=[Depends(lock_storyboard_submission, scope="function")])
 async def extract_storyboard_object_batch(chapter_id: str, project_id: str, draft_id: UUID,
                                           body: storyboard_objects.ObjectBatch,
                                           db: AsyncSession = Depends(model_retry_db, scope="function")) -> ApiResponse[storyboards.DraftRead]:

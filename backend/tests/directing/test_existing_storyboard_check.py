@@ -29,7 +29,7 @@ async def test_saved_check_recovers_and_applies_an_exact_correction(tmp_path, mo
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             args = json.loads(messages[1].content)
             if 'existing_assets' in args:
                 nonlocal object_calls

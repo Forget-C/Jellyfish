@@ -15,7 +15,7 @@ from app.core.contracts.directing.design import SceneDesign
 from app.core.contracts.directing.production import ReviewPacket
 from app.core.contracts.directing.scene_objects import ChapterClues, OrganizationResult, ReviewedExtraction, SceneObjectExtraction
 from app.core.contracts.directing.scene_storyboard import SceneStoryboard, StoryboardOrganization
-from app.services.directing.storyboard_assembly import STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
+from app.services.directing.storyboard_assembly import AmbiguousShotIdentity, STORYBOARD_KIND, storyboard_design_inputs, validate_storyboard
 from app.services.directing.storyboard_scope import organization_inputs, validate_organization
 from app.core.contracts.directing.review_revision import ReviewRevisionCandidate
 from app.core.contracts.directing.workspace import AIRequest, DivisionResult, NoteExtractionResult
@@ -23,9 +23,11 @@ from app.models.directing import DirectingRevision
 from app.models.llm import ModelCategoryKey, Provider
 from app.models.task import Task
 from app.models.studio import Character, Scene, Prop, ProjectSceneLink, ProjectPropLink
+from app.services.directing.division_attachments import draft_division, finish_attachments
 from app.services.directing.division_coverage import checked_division, restore_division_excerpts
 from app.services.directing.errors import DirectingOutputError
 from app.services.directing.scene_objects import OBJECT_EXTRACTION_KIND, extraction_scope, object_candidates, repair_extraction, storyboard_extraction
+from app.services.directing.task_budget import BudgetedModel
 from app.services.directing.workspace import WorkspaceService
 from app.services.llm.provider_resolver import resolve_provider_config_from_provider
 from app.services.llm.resolver import get_model_by_category
@@ -48,8 +50,8 @@ RESULT_CONTRACTS = {
 }
 
 
-def generate_directing_result(kind: str, llm, args: dict):
-    """在 Worker 有界线程执行，返回严格结构，绝不由模型直接批准或覆盖工作单。"""
+def directing_messages(kind: str, args: dict):
+    """构造发送和整理分批共用的初始指令、输出约束与输入。"""
 
     contract = RESULT_CONTRACTS[kind]
     instruction = {
@@ -140,7 +142,7 @@ def generate_directing_result(kind: str, llm, args: dict):
             "先判断原文动作能否成立。动作成立时，未写下车后是否绕车、绕车路线、距离、朝向或用哪只手都属正常留白。"
             "不要为这些留白输出任何条目，也不要转成可选建议。只有原文明示的动作或关系无法成立，或与已有拍摄解释冲突，才指出具体依据。"
             "原文支持的推断不得超出证据覆盖的时间。比如“摘下墨镜”只支持摘下前戴着墨镜，"
-            "不能据此推断下车或打招呼时就戴着。单纯复述已明确的动作无需补充解释。没有值得报告的内容时返回空 issues。"
+            "不能据此推断下车或打招呼时就戴着。单纯复述已明确的动作无需补充解释。完整检查整章后必须返回 issues，没有值得报告的内容时返回空列表。"
             "有原文依据时 excerpt 逐字引用原文，无法定位时留空。仅明确适用于整章时填 scope=chapter；只适用于可唯一定位的摘录时填 scope=excerpt。范围不明时 scope 留空，交由用户确认。针对已有解释填写真实 note_id。对可采用的新增解释填写 proposed_change=add，"
             "对明确修改的已有解释填写 proposed_change=update 及目标 note_id，两者的 suggestion 都填写完整解释。"
             "纯疑点不填 proposed_change；语义问题归 source，仅提示。每个目标最多提出一个修改。"
@@ -149,6 +151,8 @@ def generate_directing_result(kind: str, llm, args: dict):
         "directing_design": "根据场次原文、已有资产与人工意见，设计可拍摄的六部门工作单。已有资产只有适用于本场时才引用其 ID，不得凭空编造资产 ID，不得让资产设定改变原文事实。镜头与节拍使用稳定 ID。保留剧情事实。所有角色、对白、背景行为和摄影必须有因果。未知技术值标 unknown，不适用给理由。不得自称用户确认。每镜必须有摄影行，并明确 participant_ids，引用本工作单的参与对象 ID；包括实际参与的静态车辆与手持物件。明确无对象用空列表，不得省略或使用 null，不因同一节拍或全场名单就把其他镜头对象加入。所有有内容的 Note 必须带 model 来源，reference 使用所提供的 task_identity，version 使用 1。",
         "directing_review": "以六部门分别审查本轮每个镜头出现项。严格保留提供的 roles 和 occurrences，不得减少、更换、合并。同一镜头不同单元分别检查。每行给出 pass 或 revise、具体理由及可执行修改建议。检查共同空间、先后反应、参考绑定、摄影、声音和相邻衔接。模型不能授权用户执行。",
     }[kind]
+    if kind == OBJECT_EXTRACTION_KIND and args.get('known_appearances') is None:
+        instruction += '同一出处的同一人物出现多个独立形象时，分别填写 appearance_kind 和稳定的 appearance_name。临时状态只写入描述。'
     if kind == OBJECT_EXTRACTION_KIND and args.get('known_appearances') is not None:
         if 'repair_objects' in args:
             instruction += (
@@ -216,6 +220,12 @@ def generate_directing_result(kind: str, llm, args: dict):
                       + json.dumps(contract.model_json_schema(), ensure_ascii=False)),
         HumanMessage(content=json.dumps(model_args, ensure_ascii=False)),
     ]
+    return messages, contract
+
+
+def generate_directing_result(kind: str, llm, args: dict):
+    """在 Worker 有界线程执行，返回严格结构，绝不由模型直接批准或覆盖工作单。"""
+    messages, contract = directing_messages(kind, args)
     structure_saved = args.get('structure_resume') if kind == STORYBOARD_KIND else None
     if structure_saved:
         from app.services.directing.storyboard_structure import structure_feedback
@@ -231,7 +241,11 @@ def generate_directing_result(kind: str, llm, args: dict):
         if kind == STORYBOARD_KIND and structure_failed and args.get('structure_checkpoint'):
             args['structure_checkpoint'](structure_failed)
         try:
-            response = llm.invoke(messages)
+            # 可读草案的关联修正属于业务轮次，格式重试由 BudgetedModel 单独识别。
+            if structure_original and isinstance(llm, BudgetedModel):
+                response = llm.invoke(messages, semantic=True)
+            else:
+                response = llm.invoke(messages)
         except (HTTPError, APIError) as error:
             if kind == STORYBOARD_KIND and structure_failed:
                 failure = DirectingOutputError('结构纠错调用未完成，原输出已保留，请核对后重试')
@@ -251,12 +265,24 @@ def generate_directing_result(kind: str, llm, args: dict):
                 if choices is not None:
                     reason = json.loads(text).get('reason') or ('关联存在多种合理解释，需要选择修正方向。' if choices else '缺少可靠修正依据，无法自动决定对象关联或设计范围。')
                     reason = str(reason)[:1200]
-                    failure = DirectingOutputError('结构纠错需要创作选择，请核对方案后继续' if choices else '无法形成可靠纠错方案，请核对设计依据或明确重新生成')
+                    action = '请核对纠错方案后重试' if choices else '请核对设计依据或明确重新生成'
+                    failure = DirectingOutputError(f'已保留分镜草稿和结构问题，无法继续自动纠错和审查。{action}。')
                     failure.storyboard_structure = {'output': text, 'draft': structure_original,
                         'issues': structure_issues + [reason], 'options': choices, 'decision_reason': reason, 'attempt_issues': [reason],
                         'draft_issues': (structure_saved or structure_failed)['draft_issues']}
                     raise failure
-            result = contract.model_validate_json(text, context={"require_shot_participants": kind == "directing_design"})
+            if kind == 'directing_divide' and args.get('storyboard_division'):
+                result = draft_division(text, local='source_start' in args)
+            else:
+                result = contract.model_validate_json(text, context={"require_shot_participants": kind == "directing_design"})
+            if kind == 'directing_shooting_check':
+                if 'issues' not in result.model_fields_set:
+                    raise ValueError('整章检查缺少 issues')
+                finish = getattr(response, 'response_metadata', {}).get('finish_reason')
+                if finish in ('length', 'max_tokens', 'max_output_tokens'):
+                    raise ValueError('整章检查输出截断')
+                if finish in ('content_filter', 'refusal', 'tool_calls', 'function_call'):
+                    raise ValueError('整章检查未完成')
             if kind == STORYBOARD_KIND:
                 if structure_original:
                     from app.services.directing.storyboard_structure import validate_structure_repair
@@ -277,7 +303,7 @@ def generate_directing_result(kind: str, llm, args: dict):
                 raise
             errors = (error.errors(include_url=False, include_input=False, include_context=False)
                       if isinstance(error, ValidationError) else [{'loc': ['design'], 'msg': str(error)}])
-            if attempt == 1 or structure_saved:
+            if attempt == 1 or structure_saved or isinstance(error, AmbiguousShotIdentity):
                 paths = [(".".join(map(str, item["loc"])) or "工作单关联") + "：" + item["msg"] for item in (errors if kind == STORYBOARD_KIND else errors[:8])]
                 failure = DirectingOutputError("导演输出结构校验失败，请重新生成或手动修正：" + "、".join(paths))
                 if kind == STORYBOARD_KIND:
@@ -330,13 +356,14 @@ def generate_directing_result(kind: str, llm, args: dict):
         if any(item.excerpt not in texts.get(item.scene_id, '') for clue in result.clues for item in clue.evidence):
             raise ValueError('章节线索引用了对应场次中不存在的原文')
     if kind == "directing_divide":
-        if args.get('storyboard_division'):
-            def correct(patch):
-                if budget := getattr(llm, 'budget', None):
+        if 'division_baseline' in args and 'source_start' not in args:
+            def correct(patch, new_round):
+                if new_round and (budget := getattr(llm, 'budget', None)):
                     budget.correct('semantic')
-                return generate_directing_result(kind, llm, {**patch, 'storyboard_division': False})
+                return generate_directing_result(kind, llm, patch)
 
-            return checked_division(args, result, correct)
+            checked = checked_division(args, result, correct)
+            return finish_attachments(checked) if args.get('storyboard_division') else checked
         restore_division_excerpts(args, result)
     if kind == "directing_review":
         if result.occurrences != ReviewPacket.model_validate(args["packet"]).occurrences or result.roles != args["packet"]["roles"]:

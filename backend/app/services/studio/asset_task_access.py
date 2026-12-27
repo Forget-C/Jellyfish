@@ -1,5 +1,8 @@
 """按任务保存的槽位、父资产及原项目共同核实资产任务，不依赖导航。"""
 
+from hashlib import sha256
+import json
+
 from fastapi import HTTPException
 from sqlalchemy import select
 
@@ -115,3 +118,19 @@ async def verified_task_project(db: TenantAsyncSession, task_id: str, project_id
     if asset.project_id is None:
         await require_asset_scope(db, None, action)
     return asset.project_id
+
+
+def analysis_basis(asset) -> str:
+    """秒级更新时间不能单独区分同秒编辑。只存摘要，不复制档案到模型输入。"""
+    fields = [asset.name, asset.supplementary_info, *(getattr(asset, key) for key, _ in asset.description_fields)]
+    return sha256(json.dumps([asset.updated_at.isoformat(), *fields]).encode()).hexdigest()
+
+
+async def mark_changed_analysis(db, tasks, results):
+    """保留已结算的建议和用量，缺少可核对依据的旧建议也只供查看。"""
+    for task in tasks:
+        if task.target_type not in ANALYSIS_TARGETS or task.status != "succeeded":
+            continue
+        asset = await _asset_for_task(db, task)
+        if asset is None or task.analysis_basis != analysis_basis(asset):
+            results[task.id].metadata = {**(task.public_metadata or {}), "asset_changed": True}
