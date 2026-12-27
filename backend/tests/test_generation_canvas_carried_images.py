@@ -254,3 +254,24 @@ async def test_model_image_result_is_frozen_and_staleness_ignores_unused_candida
     assert not stale['current_outputs']['consumer'][0]['basis_current']
     invalid = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'consumer'})).json()['data']
     assert 'INPUT_STALE' in {item['code'] for item in invalid['diagnostics']}
+
+
+@pytest.mark.asyncio
+async def test_waiting_design_image_keeps_reference_without_reserving_provider_position(canvas_client):
+    url, doc, file_id = await carried_document(canvas_client)
+    waiting = {'canvas_id': doc['id'], 'card_id': 'waiting', 'port_id': 'image', 'position': 0}
+    doc['cards'].append({'id': 'waiting', 'type': 'content.image'})
+    segments = doc['cards'][1]['visible_result']['document']['segments']
+    segments.insert(0, {'kind': 'reference', 'id': 'pending', 'source': waiting})
+    doc['edges'].append({'id': 'future', 'source_card': 'waiting', 'source_port': 'image',
+                         'target_card': 'style', 'target_port': 'image'})
+    doc['input_order']['style']['image'].append('future')
+    saved = await canvas_client.put(url, json={'request_id': 'wait', 'expected_revision': 0, 'document': doc})
+    assert saved.status_code == 200, saved.text
+    compiled = (await canvas_client.get(url + '/cards/model/compile')).json()['data']
+    assert any(issue['target'].get('segment_id') == 'pending' and 'run' in issue['blocks']
+               for issue in compiled['diagnostics'])
+    assert [item['file_id'] for item in compiled['media']] == [file_id]
+    assert '[引用不可用]人物参考：image 1' in compiled['text']
+    reopened = (await canvas_client.get(url)).json()['data']['document']
+    assert reopened['cards'][1]['visible_result']['document']['segments'][0]['source'] == waiting
