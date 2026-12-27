@@ -1,3 +1,4 @@
+import { VideoPrompt } from './VideoPrompt'
 import { ShotAlternatives } from './ShotAlternatives'
 import { SegmentEditor } from './SegmentEditor'
 import { Button, Space } from 'antd'
@@ -116,6 +117,8 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
       </span>}
       {row.model_id !== model && <strong>{t('模型已变更，请重新核对')}</strong>}
     </p>)}
+    {!active && saved.map(row => <VideoPrompt key={row.position.position_id} row={row} model={model}
+      plan={plan} shot={shot} busy={busy || blocked} save={save} />)}
     {model && !blocked && <Button disabled={busy} onClick={() => void open(model)}>{t('直配视频')}</Button>}
     {!active && saved.length > 0 && <ShotAlternatives plan={plan} shot={shot} main={saved} save={save}
       busy={busy || blocked} create={model && !blocked ? source => void open(model, source) : undefined} />}
