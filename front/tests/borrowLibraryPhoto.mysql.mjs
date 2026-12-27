@@ -134,7 +134,9 @@ try {
   assert.ok([403, 404].includes((await page.request.get(foreignUrl)).status()))
   await reject(foreignRef, /400|403|404/)
   await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
-  assert.equal((await send(controls)).media_calls.length, 1)
+  const final = await send(controls)
+  assert.equal(final.media_calls.length, 1)
+  assert.deepEqual(final.calls, [])
   assert.deepEqual(await send(entity + '/looks?include_pending=true'), looks)
   process.stdout.write(JSON.stringify({ name, task, target: target.id, actor: null,
     file: member.file_id, input, prompt, body }) + '\n')

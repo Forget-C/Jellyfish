@@ -192,7 +192,8 @@ try {
   await send(controls, { unavailable_media_key: 'files/' + red.id + '.png' })
   for (const action of ['按原参数再生', '按最新资料再生']) {
     await repeat(action)
-    await dialog.getByText(/失效图片请回到/).waitFor({timeout: 4000})
+    const missing = action === '按原参数再生' ? /参考图 1 不可用，请回到创建入口重新选择。/ : /失效图片请回到创建或补图入口重新选择。/
+    await dialog.getByText(missing).waitFor({timeout: 4000})
     assert.equal(await preview.count(), 0)
   }
   assert.equal((await send(controls)).media_calls.length, 1)

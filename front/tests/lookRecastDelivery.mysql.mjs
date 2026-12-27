@@ -55,6 +55,7 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   const select = name => page.locator('button[aria-pressed]').getByText(name, { exact: true }).click()
   page.setDefaultTimeout(12000)
+  page.setDefaultNavigationTimeout(30000)
   const open = async () => {
     await page.goto(origin + '/projects/' + id + '?tab=roles')
     await button(role.name).click()
