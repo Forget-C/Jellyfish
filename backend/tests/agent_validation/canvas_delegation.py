@@ -3,6 +3,7 @@ from collections import deque
 from functools import partial
 import json
 from threading import Barrier, Event
+from time import monotonic, sleep
 
 import pytest
 
@@ -32,7 +33,17 @@ def session():
         url = BASE + '/chat/sessions/canvas/' + canvas['id']
 
         def history():
-            return api.get(url + '/snapshot').raise_for_status().json()['data']['history']
+            # 进展密集提交时，服务端会拒绝游标跨版本的快照。仅重读该类响应。
+            deadline = monotonic() + 3
+            while True:
+                response = api.get(url + '/snapshot')
+                if response.status_code != 503 or monotonic() >= deadline:
+                    return response.raise_for_status().json()['data']['history']
+                error = response.json()
+                assert error['message'] == 'Canvas conversation changed while reading its snapshot'
+                assert error['data'] is None
+                print('snapshot changed', canvas['id'])
+                sleep(.02)
 
         yield api, cases, receipts, files, canvas, url, history
         assert not cases
@@ -91,8 +102,9 @@ def _turn(session, before_poll=None):
     return turn
 
 
+@pytest.mark.parametrize('simultaneous_reads', [False, True])
 @pytest.mark.parametrize('first', ['节奏', '结尾'])
-def test_parallel_advice_survives_missing_review(session, first):
+def test_parallel_advice_survives_missing_review(session, first, simultaneous_reads):
     _, cases, receipts, _, _, _, history = session
     tasks = [
         dict(id='beat', role='storyboard-design', task='节奏'),
@@ -118,7 +130,7 @@ def test_parallel_advice_survives_missing_review(session, first):
 
     cases.extend([_tool(DELEGATE, tasks=tasks), (answer, 'stop'), (answer, 'stop'),
                   ('审看未完成，保留节奏和结尾建议', 'stop')])
-    turn = _turn(session, ready)
+    turn = _turn(session, None if simultaneous_reads else ready)
     assert len(receipts) == 5 and finished[0] == first
     by_id = {task['id']: task for task in turn['subtasks']}
     assert by_id['beat']['result'] == '建议节奏' and by_id['end']['result'] == '建议结尾'
