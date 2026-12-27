@@ -215,6 +215,10 @@ if __name__ == '__main__':
                 os.kill(os.getpid(), signal.SIGSTOP)
 
         sys.setprofile(pause_recovery)
+    if sys.argv[1] == "organization-reclaim":
+        from tests.agent_validation.test_mysql_organization_takeover import reclaim
+        asyncio.run(reclaim())
+        sys.exit(82)
     if sys.argv[1] == "source-reclaim":
         from tests.agent_validation.test_mysql_source_reclaim import reclaim
         asyncio.run(reclaim())
