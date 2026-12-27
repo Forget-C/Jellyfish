@@ -1,3 +1,4 @@
+import { hasSavedPrompt } from './planBoards'
 import { useEffect, useState } from 'react'
 import { FilmService, type TaskResultRead } from '../../../../services/generated'
 import type { PlanRead, PlanShot } from '../../../../services/generated'
@@ -29,6 +30,7 @@ export function ProductionImpact({ plan, stages, cut, exit, checked }: { exit?: 
       </p>)}
       {[...main, ...takes.flatMap(a => a.positions)].map(v => <p key={v.approach_id + v.position.position_id}>
         {v.approach_id === id ? t('主拍法') : t('备选拍法')} · {v.position.position_id} · {v.start_seconds}–{v.end_seconds}
+        {exit && <> · {t(hasSavedPrompt(plan, v) ? '已有正文' : '缺正文，请编写')}</>}
         {!exit && ' → '}{exit ? null : !stages || !aligned || unresolved.includes(v) || (cut && v.start_seconds < cut && v.end_seconds > cut)
           ? t('留原镜核对') : cut ? t(v.end_seconds <= cut ? '前镜' : '后镜') : t('合镜')}
         {' · '}{v.segment?.action} · {v.segment?.count} · {v.position.start} → {v.position.end} · {v.model_id} · {v.mode} · {v.resolution} · {v.ratio} · {v.seconds} {t('秒')}
@@ -38,15 +40,19 @@ export function ProductionImpact({ plan, stages, cut, exit, checked }: { exit?: 
         {v.image_inputs?.map(img => ' · ' + img.role + ' ' + img.file_id)}
       </p>)}
       {data.still_positions?.filter(v => v.shot_id === id).map(v => <p key={v.position.position_id}>
-        {!exit && t('留原镜核对')} · {v.position.purpose} · {v.position.position_id} · {v.source} {v.file_id}
+        {!exit && t('留原镜核对') + ' · '} {v.position.purpose} · {v.position.position_id} · {v.source} {v.file_id}
+        {exit && v.position.purpose !== 'external' && <>
+          {' · '}{t(hasSavedPrompt(plan, v) ? '已有正文' : '缺正文，请编写')}
+          {' · '}{t(v.file_id ? '已指定素材' : '待素材，请指定图片')}
+        </>}
       </p>)}
       {data.position_prompts?.filter(p => p.shot_id === id).map(p => <p key={p.approach_id + p.position_id + p.purpose}>
         {p.position_id} · {p.text}{p.references?.map(r => ' · ' + r.purpose + ' ' + r.file_id)}
       </p>)}
-      {shot && plan.shot_issues?.filter(i => i.shot_ids.includes(id)).map((i, n) => <p key={n}>{i.reason} · {i.next_step}</p>)}
+      {shot && plan.shot_issues?.filter(i => i.shot_ids.includes(id)).map((i, n) => <p key={n}>{exit && t('必要待办') + ' · '}{i.reason} · {i.next_step}</p>)}
     </section>
   })
-  if (exit) return <section aria-label={t('受影响的未交付成果')}>
+  if (exit) return <section style={{ whiteSpace: 'pre-wrap' }} aria-label={t('受影响的未交付成果')}>
     <strong>{t('受影响的未交付成果')} · {t('共 {{count}} 镜', { count: ids.length })}</strong>
     <p>{exit}</p>
     {checked && <ActiveTasks planId={plan.id} chapterId={plan.chapter_id} shots={ids} checked={checked} />}

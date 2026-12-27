@@ -113,6 +113,11 @@ journey: try {
   const initial = await send(detail)
   assert.equal(plan.storyboard_scene_count, 0)
   const before = await send(controls)
+  // S08 试拍入口只用于准备独立对照。方案操作开始前固定归属和整个文档。
+  const query = '?project_id=canvas-project'
+  const trial = exiting && await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
+  const trialUrl = trial && studio + '/generation-canvases/' + trial.id + query
+  const originalTrial = trialUrl && await send(trialUrl)
   const canvases = await send(studio + '/generation-canvases')
   const tasks = await send(api + '/api/v1/film/tasks')
   await click('手写一镜')
@@ -686,7 +691,10 @@ journey: try {
     await click(plan.name)
     await selected.click()
     const impact = remove.getByRole('region', { name: '受影响的未交付成果' })
-    assert.ok((await impact.innerText({ timeout: 3000 })).includes(result.still_positions[2].file_id))
+    const affected = await impact.innerText({ timeout: 3000 })
+    assert.ok(affected.includes(result.still_positions[2].file_id))
+    assert.ok(affected.includes(result.position_prompts[0].text))
+    assert.match(affected, /0–7.*缺正文/)
     await remove.getByRole('button', { name: /取\s*消/ }).click()
     assert.deepEqual(await send(detail), result)
     await selected.click()
@@ -1558,6 +1566,16 @@ journey: try {
   await write(() => click('保存镜头'))
   await region.getByText('超出时限').waitFor({ state: 'hidden' })
   assert.deepEqual((await send(empty)).shots, [{ ...inserted, duration: 6, intent: '留白', limit_seconds: 7 }])
+  if (exiting) {
+    const independent = await send(empty)
+    await click('返回画布列表')
+    await click('放弃方案 ' + plan.name)
+    await click('确认放弃方案')
+    await page.getByRole('button', { name: '放弃方案 ' + plan.name }).waitFor({ state: 'hidden' })
+    assert.equal((await page.request.get(detail)).status(), 404)
+    assert.deepEqual(await send(empty), independent)
+    assert.deepEqual(await send(trialUrl), originalTrial)
+  }
   console.log(created.id, inserted.id, 'renumber, edit, delete, reread, adjust limit')
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
   if (!handoff && !writing) assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)

@@ -30,8 +30,8 @@ export function ShootingPlanList({ chapterId, refresh, open, onDeleted, q, draft
       {error && <Alert type="error" message={error} />}
       {matches.map(plan => <ChapterCanvasRow key={plan.id} id={'plan-' + plan.id} name={plan.name}
         label={plan.name} onClick={() => open(plan.id)}
-        actions={<Space direction="vertical" size={0} key={plan.revision}>
-          <CopyPlan chapterId={chapterId} plan={plan} open={open} />
+        actions={<Space direction="vertical" size={0}>
+          <CopyPlan key={plan.revision} chapterId={chapterId} plan={plan} open={open} />
           <DiscardPlan chapterId={chapterId} plan={plan} onDeleted={onDeleted} />
         </Space>}
         detail={<><time dateTime={plan.updated_at}>{new Date(plan.updated_at).toLocaleString()}</time>
@@ -227,7 +227,7 @@ function DiscardPlan({ chapterId, plan, onDeleted }: {
       okButtonProps={{ danger: true, disabled: !!error || !preview || planBusy(preview.plan) }}
       onCancel={cancel}>
       {preview && <>
-        {!!preview.detail.shots?.length ? <ProductionImpact plan={preview.detail} stages={preview.detail.shots}
+        {preview.detail.shots?.length ? <ProductionImpact plan={preview.detail} stages={preview.detail.shots}
           exit={t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')} />
           : <p>{t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')}</p>}
         <PlanLossDetails plan={preview.plan} />

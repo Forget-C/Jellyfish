@@ -560,11 +560,18 @@ function ShootingScope({ adopt, locate, start, submitted, disabled, positions, w
     setChecking(scene.id)
     setError('')
     try {
-      const { data } = await FilmService.listTasksApiV1FilmTasksGet({
-        targetType: 'shooting_direction', targetId: plan.id, statuses: ['queued', 'running'],
-      })
-      if (!data) throw new Error(t('读取任务失败'))
-      const tasks = data.items.map(task => task.title)
+      const tasks: string[] = []
+      let cursor: string | undefined
+      do {
+        const { data } = await FilmService.listTasksApiV1FilmTasksGet({
+          targetType: 'shooting_direction', targetId: plan.id, statuses: ['queued', 'running'], cursor,
+        })
+        if (!data) throw new Error(t('读取任务失败'))
+        for (const task of data.items) {
+          if (task.source?.chapter_id === plan.chapter_id) tasks.push(task.title + ' · ' + task.task_id)
+        }
+        cursor = data.next_cursor ?? undefined
+      } while (cursor)
       if (!shots?.length && !lines.length && !tasks.length) change(next)
       else setRemoval({ id: scene.id, lines, tasks, shots })
     } catch (cause) {
