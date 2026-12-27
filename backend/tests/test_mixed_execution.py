@@ -93,7 +93,14 @@ async def test_mixed_execution(tmp_path, loopback):
             assert mixed == await snapshot(sessions)
             async with sessions.begin() as db:
                 row = await db.get(Task, 'done')
+                row.storyboard_interaction = {**original, 'resume': {'step': True}}
+            assert detach(url)['block'] == ['mixed_checkpoint']
+            async with sessions.begin() as db:
+                row = await db.get(Task, 'done')
                 row.storyboard_interaction = original
+                # JSON 中 True 与 1 的 Python 比较相等，强制写回原整数。
+                from sqlalchemy.orm.attributes import flag_modified
+                flag_modified(row, "storyboard_interaction")
             before = await snapshot(sessions)
             assert detach(url)['removed'] == ['storyboard_interaction.resume.step']
             await replay(engine)

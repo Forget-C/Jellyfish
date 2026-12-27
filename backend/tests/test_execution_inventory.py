@@ -144,3 +144,29 @@ async def test_inventory_preserves_queue_files_and_receipts(tmp_path, request):
         assert report['blocked'] is True
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.getenv('RUN_U04') != '1', reason='requires disposable Docker MySQL')
+async def test_usage_scope():
+    from tests.test_execution_preflight import rehearsal, inventory
+    with rehearsal() as (_, _, url):
+        subprocess.run([sys.executable, '-m', 'app.scripts.migrate_database'],
+                       env=dict(os.environ, DATABASE_URL=url), check=True)
+        engine = create_async_engine(url)
+        sessions = async_sessionmaker(engine)
+        try:
+            async with sessions.begin() as db:
+                db.add_all([Project(tenant_id='one', id='p', name='一', style='other'),
+                            Project(tenant_id='two', id='q', name='二', style='other'),
+                            FileItem(tenant_id='one', id='file', name='图', type='image', storage_key='photo')])
+                await db.flush()
+                for project in ('p', None):
+                    db.add(FileUsage(file_id='file', project_id=project, usage_kind='canvas_image', source_ref='card'))
+            assert not inventory(url)['blocked']
+            async with sessions.begin() as db:
+                db.add(FileUsage(file_id='file', project_id='q', usage_kind='asset_image', source_ref='asset'))
+            report = inventory(url)
+            assert report['blocked'] and report['files']['file']['block'] == ['cross_scope:q']
+        finally:
+            await engine.dispose()
