@@ -18,8 +18,9 @@ async function start(phase) {
     apiPort: process.env.CHECK_RECOVERY ? 25432 : process.env.CHECK_PEOPLE ? 25613 : process.env.VERIFY_ORIGINALS ? 25525 : 25403,
     env: { PORTRAIT_CUTOVER: phase, CHAPTER_IDENTITY_TEST: '1' },
     ...(ownership ? { port: 25825, apiPort: 25826 } : {}),
+    ...(process.env.CHECK_RELEASE ? { port: 25434, apiPort: 25435 } : {}),
   })
-  const page = await runtime.device({})
+  const page = await runtime.device(process.env.CHECK_RELEASE ? { viewport: { width: 1440, height: 900 } } : {})
   return { ...runtime, page, ...storyboardRequests(page, runtime.api + '/test/runtime-controls') }
 }
 const project_id = crypto.randomUUID()
@@ -75,6 +76,7 @@ try {
 } finally { await first.cleanup() }
 
 migratePortraitFixture()
+let release
 const next = await start('resume')
 try {
   const { page, send, api, origin } = next
@@ -179,8 +181,16 @@ try {
     const { checkOwnership } = await import('./checkOwnership.mjs')
     await checkOwnership({ ...next, inventory, project_id, side, original, legacy, other })
   }
+  if (process.env.CHECK_RELEASE === '1') {
+    const { checkRelease } = await import('./checkRelease.mjs')
+    release = await checkRelease({ next, report, project_id, role, side, hashes, before, original })
+  }
   if (process.env.CHECK_PEOPLE === '1') {
     const { checkPeople } = await import('./checkPeople.mjs')
     await checkPeople({ ...next, inventory, project_id, role, side, look })
   }
 } finally { await next.cleanup() }
+if (release) {
+  const restarted = await start('resume')
+  try { await release(restarted) } finally { await restarted.cleanup() }
+}
