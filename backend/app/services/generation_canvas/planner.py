@@ -1,7 +1,38 @@
 """单模型规划与受理：固定当前模型及实际引用的输入。"""
-from app.schemas.generation_canvas import CanvasDocument
-from app.services.generation_canvas.output_resolution import CanvasOutputContext
+from fastapi import HTTPException
+
+from app.core.contracts.storage import StorageFailure, StoredFileMissing
+from app.schemas.generation_canvas import CanvasDiagnostic, CanvasDocument
+from app.services.studio.files import require_available_file
+from app.services.generation_canvas.output_resolution import CanvasOutputContext, prompt_references
 from app.services.generation_canvas.reference_rules import storyboard_reference_warnings
+
+
+async def _media_diagnostics(db, card, media):
+    """只核对实际采用的文件元数据；同一文件多次引用只读一次，逐来源定位。"""
+    issues = []
+    checked = {}
+    for item in media:
+        if item.file_id not in checked:
+            problem = None
+            try:
+                file = await require_available_file(db, file_id=item.file_id, expected_type=item.modality, lock=False)
+                info = await db.access.storage.get_file_info(key=file.storage_key)
+                if not info.size:
+                    problem = ('OUTPUT_MISSING', '引用文件为空，请恢复原文件或重新选择素材')
+            except (HTTPException, StoredFileMissing):
+                problem = ('OUTPUT_MISSING', '引用文件不可用，请恢复原文件或重新选择素材')
+            except (StorageFailure, OSError):
+                problem = ('REFERENCE_STORAGE_UNAVAILABLE', '暂时无法核对引用文件，请稍后重新预检')
+            checked[item.file_id] = problem
+        if problem := checked[item.file_id]:
+            target = {'card_id': card.id, 'source_card_id': item.source.card_id, 'path': ['input_bindings']}
+            for ref, path in prompt_references(card):
+                if ref.source == item.source:
+                    target.update(segment_id=ref.id, path=path)
+                    break
+            issues.append(CanvasDiagnostic(code=problem[0], message=problem[1], target=target, blocks=['run']))
+    return issues
 
 
 async def plan(current_state, canvas, command, *, lock_config=False):
@@ -27,6 +58,8 @@ async def plan(current_state, canvas, command, *, lock_config=False):
     nodes = {card_id: {'compiled': compiled, 'basis': basis.public_basis}}
     reused = {item.result_set_id for item in compiled.used if item.result_set_id}
     diagnostics = list(compiled.diagnostics)
+    if compiled.can_run and compiled.media:
+        diagnostics.extend(await _media_diagnostics(current_state.db, basis.card, compiled.media))
     if basis.card.type == 'model.image':
         diagnostics.extend(storyboard_reference_warnings(context, basis.card, basis.capability, model_outputs=outputs))
     return {'nodes': nodes, 'diagnostics': diagnostics,

@@ -295,7 +295,7 @@ async def test_image_edit_checks_new_adoption_and_sends_mode_size(runtime, image
 
 
 @pytest.mark.asyncio
-async def test_image_precheck_reports_actual_reference_capacity_without_truncation(runtime, image_storage):
+async def test_image_precheck_reports_actual_reference_capacity_without_truncation(runtime, image_storage, monkeypatch):
     from app.core.integrations.image_capabilities import ImageModelCapability, register_image_model_capability, clear_image_model_capability_overrides
     from app.models.studio_prompts_files_timeline import FileItem
     from app.services.studio.file_usages import upsert_file_usage
@@ -318,8 +318,27 @@ async def test_image_precheck_reports_actual_reference_capacity_without_truncati
         runtime.document['cards'][0]['prompt']['segments'].pop()
         runtime.document['cards'][0]['input_bindings'].pop()
         assert (await runtime.client.put(runtime.url, json={'request_id': 'subset-capacity', 'expected_revision': 3, 'document': bind_document_prompts(runtime.document)})).status_code == 200
+        missing = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
+        assert not missing['can_run']
+        assert any(d['code'] == 'OUTPUT_MISSING' and d['target']['segment_id'] == 'a' for d in missing['diagnostics'])
+
+        async def unavailable(*, key):
+            assert key == 'files/shared.png'
+            raise ClientError({'Error': {'Code': 'ServiceUnavailable'}}, 'HeadObject')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(storage, 'get_file_info', unavailable)
+            retry = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
+            assert not retry['can_run'] and retry['preview_token'] is None
+            assert [d['code'] for d in retry['diagnostics'] if 'run' in d['blocks']] == ['REFERENCE_STORAGE_UNAVAILABLE']
+        image_storage['files/shared.png'] = (b'restored', 'image/png', {})
         valid = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
         assert valid['can_run'] and len(valid['input']['media']) == 1
+        image_storage.pop('files/shared.png')
+        stale = await runtime.client.post(runtime.url + '/runs', json={
+            'request_id': 'missing-after-precheck', 'preview_token': valid['preview_token'],
+        })
+        assert stale.status_code == 409 and 'PREVIEW_STALE' in stale.text
     finally:
         clear_image_model_capability_overrides(provider='openai')
 
