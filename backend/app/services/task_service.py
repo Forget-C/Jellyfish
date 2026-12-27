@@ -28,7 +28,7 @@ from app.models.generation_canvas import GenerationCanvas
 from app.models.studio import Chapter, FileItem, Project
 from app.core.contracts.source_analysis import SourceDecision
 from app.schemas.task import TaskCreatedRead
-from app.models.task import Task, TaskInput, TaskOutput
+from app.models.task import Task, TaskEvent, TaskInput, TaskOutput
 from app.services.directing import task_budget
 from app.services.chapters.editor_usage import EDITOR_OPERATIONS, active_editor_usage
 from app.services.directing.task_budget import ChapterBudget
@@ -1032,7 +1032,7 @@ class TaskService:
             self._publish_status(row)
         await self.db.flush()
 
-    async def request_cancel(self, task_id: str, *, reason: str | None = None) -> Task | None:
+    async def request_cancel(self, task_id: str, *, reason: str | None = None, queued_only: bool = False) -> Task | None:
         """排队任务立即取消，执行任务只登记意图，由统一终结规则裁决。"""
         if not isinstance(self.db, TenantAsyncSession):
             raise PermissionUnavailable
@@ -1048,6 +1048,12 @@ class TaskService:
         await require_task_access(self.db, row.project_id, task_id=row.id, action="cancel")
         if row.status in TERMINAL_TASK_STATUSES:
             return row
+        # 接管或恢复可清空 started_at 重新排队。持任务行锁读取最新领取事件，避免误停已启动工作。
+        if queued_only and (row.status != TaskStatus.queued or row.started_at or await self.db.scalar(
+                select(TaskEvent.cursor).where(TaskEvent.task_id == row.id,
+                                               TaskEvent.payload['status'].as_string() == TaskStatus.running)
+                .limit(1).with_for_update())):
+            raise HTTPException(409, "任务已经启动，请核对进度后单独停止")
         if row.cancel_requested_at is None:
             row.cancel_requested_at = utcnow()
             row.cancel_reason = (reason or "")[:255] or None
@@ -1587,6 +1593,9 @@ class TaskService:
                 and row.input_snapshot.get("agent_input", {}).get("storyboard")):
             # 同一方案前场失败或停止时，后场授权失效。只终结仍在等待的任务。
             metadata = row.input_snapshot["task_public_metadata"]
+            # 尚未取得前场镜头的等待不允许串接。避免并发撤回时再互锁扫描其他排队任务。
+            if metadata.get("wait_for_scene") and not row.input_snapshot["agent_input"]["storyboard"].get("predecessor"):
+                return
             reference = Task.input_snapshot["task_public_metadata"]
             waiting = await self.db.scalars(select(Task).where(
                 Task.project_id == row.project_id, Task.target_id == row.target_id, Task.kind == row.kind,

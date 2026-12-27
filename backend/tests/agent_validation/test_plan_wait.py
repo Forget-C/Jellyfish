@@ -1,7 +1,11 @@
 """通过公开任务、方案保存和受控外发验证单前场授权。"""
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event
 from uuid import uuid4
 
+from tests.isolated_mysql import TARGET_ENV
 from tests.simplification_baseline import BACKEND, workload
 from .controlled import CHAPTER
 from .test_admission import execute
@@ -12,7 +16,7 @@ from .test_shooting_factory import TEXT, Replies, observe, lookup, data
 def test_wait_for_adopted_scene():
     assert not (BACKEND / '.env').exists()
     replies = Replies()
-    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+    with workload(replies, provider_handler=observe, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)
         scenes = [dict(id='s'+key, items=[dict(id=key, text=text, kind='action')])
@@ -30,7 +34,9 @@ def test_wait_for_adopted_scene():
             assert client.post(endpoint, json=dict(body, **invalid)).status_code == 422
         cancelled = data(client.post(endpoint, json=body))['task_id']
         assert data(client.get(tasks + cancelled + '/status'))['stage'] == 'waiting_plan_storyboard'
+        assert client.post(tasks + cancelled + '/cancel', json=dict(queued_only='yes')).status_code == 422
         client.post(tasks + cancelled + '/cancel', json={}).raise_for_status()
+        assert data(client.post(endpoint, json=body))['task_id'] == cancelled
         body['request_id'] = str(uuid4())
         stopped = client.post(endpoint, json=body)
         replies.queue.extend([(lookup, 'tool_calls'), ('{}', 'stop')])
@@ -55,16 +61,55 @@ def test_wait_for_adopted_scene():
         assert '第 1 场' in cycle.text and '第 2 场' in cycle.text and '循环' in cycle.text
         assert data(client.get(tasks + child + '/status'))['stage'] == 'waiting_plan_storyboard'
         shot = dict(item_ids=['door'], picture='插入钥匙', intent='开门', technique='近景', sound='', duration=4)
-        replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop'),
+        received, release = Event(), Event()
+
+        def hold(request):
+            received.set()
+            assert release.wait(12)
+            return lookup(request)
+
+        replies.queue.extend([(hold, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop'),
                               (json.dumps(dict(findings=[])), 'stop')])
         source = dict(shot, id=str(uuid4()), item_ids=['key'], picture='左手攥紧铜钥匙')
-        saved = data(client.put(path, json=dict(save, revision=2, add_shot=source)))
+        worker.terminate()
+        worker.wait(timeout=15)
+        other = dict(body, target='shall', request_id=str(uuid4()))
+        sibling = data(client.post(endpoint, json=other))['task_id']
+        change = dict(save, revision=2, add_shot=source)
+        if os.getenv(TARGET_ENV):
+            # 前场正式保存触发唤醒。同时重放保存和授权，不允许创建第二个下游任务。
+            barrier = Barrier(4)
+
+            def notify(index):
+                barrier.wait(timeout=10)
+                return client.put(path, json=change) if index < 2 else client.post(endpoint, json=body)
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                first, second, *replays = pool.map(notify, range(4))
+            saved = data(first)
+            assert saved == data(second) and saved['revision'] == 3
+            assert [data(row)['task_id'] for row in replays] == [child, child]
+        else:
+            saved = data(client.put(path, json=change))
+        assert data(client.get(tasks + sibling + '/status'))['stage'] == 'queued'
+        assert data(client.post(tasks + sibling + '/cancel', json=dict(queued_only=True)))['effective_immediately']
+        assert data(client.post(endpoint, json=other))['task_id'] == sibling
+        assert data(client.get(tasks + child + '/status'))['stage'] == 'queued'
+        worker = launch()
+        try:
+            assert received.wait(20)
+            late = client.post(tasks + child + '/cancel', json=dict(queued_only=True))
+            assert late.status_code == 409, late.text
+            assert not data(client.get(tasks + child + '/status'))['cancel_requested']
+        finally:
+            release.set()
         task = execute(client, worker, waiting)
         assert task['status'] == 'succeeded', task.get('error')
         assert '左手攥紧铜钥匙' in receipts[-2]['request']['messages'][-1]['content']
         assert '走进大厅' not in str(receipts)
         assert data(client.post(endpoint, json=body))['task_id'] == child
-        assert data(client.get(tasks + cancelled + '/status'))['status'] == 'cancelled'
+        for stopped_id in (cancelled, sibling):
+            assert data(client.get(tasks + stopped_id + '/status'))['status'] == 'cancelled'
         assert data(client.get(path)) == saved and len(receipts) == 6
         print(child, task['usage']['plan'])
         sync_wait = data(client.post(endpoint, json=dict(body, target='shall', wait_for_scene='sdoor',

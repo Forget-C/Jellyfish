@@ -26,7 +26,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
-try {
+journey: try {
   console.log(output)
   const page = await device()
   const controls = api + '/test/runtime-controls'
@@ -194,6 +194,23 @@ try {
   if (wait) {
     await progress.getByRole('button', { name: '撤销等待授权' }).waitFor({ timeout: 6000 })
     assert.deepEqual((await send(controls)).direction_calls, before.direction_calls)
+    if (process.argv.includes('--withdraw')) {
+      const second = await send(detail + '/direction-tasks', { ...response.request().postDataJSON(),
+        target: 'later', request_id: crypto.randomUUID() })
+      await progress.getByRole('button', { name: '撤回本范围全部未启动的等待授权（1）' }).waitFor({ timeout: 4000 })
+      await page.getByLabel('本次工作第 3 场').check()
+      await click('刷新设计进度')
+      await progress.getByRole('button', { name: '撤回本范围全部未启动的等待授权（2）' }).click({ timeout: 8000 })
+      await progress.getByText('已撤回 2 项，未撤回 0 项').waitFor({ timeout: 6000 })
+      for (const token of [task, second.task_id]) {
+        assert.equal((await send(api + '/api/v1/film/tasks/' + token + '/status')).status, 'cancelled')
+      }
+      assert.deepEqual((await send(controls)).direction_calls, before.direction_calls)
+      assert.deepEqual((await send(controls)).media_calls, before.media_calls)
+      assert.deepEqual(await send(detail), initial)
+      console.log(id, plan.id, task, second.task_id)
+      break journey
+    }
     await click('返回画布列表')
     await page.goto('about:blank')
     const edit_token = crypto.randomUUID()
