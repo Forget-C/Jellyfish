@@ -65,6 +65,7 @@ try {
   assert.equal(await review.getByText('缺项', { exact: true }).count(), 2)
   const downloads = review.getByRole('button', { name: '下载原件' })
   assert.equal(await downloads.count(), 4)
+  if (process.argv.includes('--narrow')) await page.setViewportSize({ width: 390, height: 844 })
   const names = new Set()
   for (const index of [0, 1, 2, 3]) {
     const pending = page.waitForEvent('download', { timeout: 8000 })
@@ -94,10 +95,19 @@ try {
   assert.equal(lines.slice(1).filter(line => line.includes('缺项') && line.includes('"2",""')).length, 2)
   const unexpected = []
   page.on('download', file => unexpected.push(file.suggestedFilename()))
-  await send(controls, { subject: ['default', 'artist'], denied_projects: [project] })
-  const denied = page.waitForResponse(response => response.url().includes('/files/export') && response.request().method() === 'POST')
-  await downloads.nth(2).click()
-  assert.equal((await denied).status(), 403)
+  assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  // Revoke at dispatch so a focus recheck cannot close the project before the click.
+  const exportPath = new URL(path).pathname + '/files/export'
+  await page.route(url => url.pathname === exportPath, async route => {
+    await send(controls, { subject: ['default', 'artist'], denied_projects: [project] })
+    await route.continue()
+  }, { times: 1 })
+  const [denied] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === exportPath && response.request().method() === 'POST'),
+    downloads.nth(2).click({ timeout: 6000 }),
+  ])
+  assert.equal(denied.status(), 403)
+  assert.deepEqual(denied.request().postDataJSON().file_ids, [cards[1].file_id])
   // A 403 also triggers the global project access recheck, which can close the entire canvas.
   await Promise.race([
     review.getByText('缺项', { exact: true }).nth(2).waitFor({ timeout: 4000 }),
