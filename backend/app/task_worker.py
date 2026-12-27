@@ -1882,6 +1882,11 @@ class TaskWorker:
             if not params.get('use_responses_api'):
                 params['extra_body'] = {**params.get('extra_body', {}), 'enable_thinking': False}
         params = runtime_text_parameters(params, config)
+        reserve = None
+        if task.kind == 'text_chat' and task.target_type == 'canvas_node':
+            from app.services.generation_canvas.text_execution import configure_text, reserve_text
+            configure_text(params, frozen)
+            reserve = reserve_text
         if streaming is not None:
             params.update(streaming=streaming, disable_streaming=not streaming)
         params.update(model=frozen.model_name, api_key=config.api_key, base_url=config.base_url,
@@ -1890,7 +1895,7 @@ class TaskWorker:
             frozen.capability_profile or {},
         ), operation="chat").features
         return build_langchain_chat(provider_key=frozen.provider_key, tools_available=capability.tool_results,
-                                    authorize=text_dispatch(self, task, frozen_model_basis(frozen), config), **params)
+                                    authorize=text_dispatch(self, task, frozen_model_basis(frozen), config, reserve=reserve), **params)
 
     async def _canvas_check(self, task: Task) -> None:
         """Execute one semantic item and publish only its validated observation."""

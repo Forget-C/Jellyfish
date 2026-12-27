@@ -322,6 +322,9 @@ class TaskService:
                               and analysis and 'capacity' in analysis and retryable_analysis(previous, snapshot))
             if (retry_of_task_id or model_revision) and analysis and prior['agent_input'] == snapshot['agent_input']:
                 row.execution_state['analysis'] = deepcopy(analysis)
+        if kind == 'text_chat' and target_type == 'canvas_node':
+            from app.services.generation_canvas.text_execution import freeze_text_task
+            freeze_text_task(row)
         self.db.add(row)
         await self.db.flush()
         self._publish_status(row)
