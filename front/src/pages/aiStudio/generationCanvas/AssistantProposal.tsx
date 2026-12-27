@@ -3,7 +3,7 @@ import { readConfirmationDraft, writeConfirmationDraft } from './assistantConfir
 import { buildFileDownloadUrl } from '../assets/utils'
 import { TextComparison } from '../../../components/TextComparison'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
-import { Alert, Input } from 'antd'
+import { Alert, Checkbox, Input } from 'antd'
 import { AuditOutlined } from '@ant-design/icons'
 import { WorkbenchChatDecision, WorkbenchChatDecisionEntry, type WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
 import type { CanvasAssistantApprovalAudit, CanvasAssistantChange, CanvasAssistantConfirmationChoice, CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasDocument } from '../../../services/generated'
@@ -220,6 +220,12 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
   const activeCardId = activeReview?.[0]
   const activeGroups = activeReview?.[1] ?? []
   const activeFeedback = batch.feedback
+  // 只拆分原本就独立成组的要求，跨字段和连线仍按整卡确认。
+  const selectable = activeGroups.length > 1 && activeGroups.every(group =>
+    group.edits.length === 1 && group.edits[0].target.kind === 'acceptance_requirement')
+  const [excluded, setExcluded] = useState<string[]>([])
+  const selectedGroups = activeGroups.filter(group => !selectable || !excluded.includes(group.id))
+  const noneSelected = selectable && !selectedGroups.length
   const [draft, setDraft] = useState<{ key: string; text: string }>()
   const [applying, setApplying] = useState(false)
   const single = groups.length === 1 && activeGroups[0]?.edits.length === 1 ? activeGroups[0] : undefined
@@ -235,7 +241,7 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
     if (!activeReview || !visible) return
     onReviewScopeChange?.({ disabled: editDisabled || editing || !!activeFeedback,
       choose: (action, text) => {
-        if (editDisabled || editing || activeFeedback) return false
+        if (editDisabled || editing || activeFeedback || noneSelected) return false
         chooseBatchCard(action, text)
         return true
       },
@@ -308,8 +314,10 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
 
   function chooseBatchCard(action: ConfirmationAction, feedback?: string) {
     if (!activeReview || editDisabled) return
-    batch.choose((group, cardId) => ({ group_id: group.id, action,
-      ...(action === 'revise' ? { card_id: cardId, feedback } : {}) }))
+    batch.choose((group, cardId) => {
+      if (!selectedGroups.includes(group)) return { group_id: group.id, action: 'reject' }
+      return { group_id: group.id, action, ...(action === 'revise' ? { card_id: cardId, feedback } : {}) }
+    })
   }
 
   function groupHasChanged(group: CanvasAssistantEditGroup) {
@@ -410,7 +418,17 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
         <p className={activeGroups.some(group => group.edits.some(edit => edit.target.kind === 'chapter_scene'))
           ? undefined : 'canvas-assistant-confirmation-summary'}>{activeGroups.find(group => group.suggestion)?.suggestion
           || proposalSuggestion(activeGroups.flatMap(group => group.edits), uiText)}</p>
-        {activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && ['model_prompt_segment', 'acceptance_requirement'].includes(edit.target.kind))
+        {selectable && <>
+          <small>{uiText('仅采用或修订勾选的要求，未勾选的要求将被拒绝。')}</small>
+          {activeGroups.map(group => <div key={group.id}>
+            <Checkbox disabled={editDisabled || !!activeFeedback} checked={!excluded.includes(group.id)}
+              onChange={event => setExcluded(event.target.checked ? excluded.filter(id => id !== group.id) : [...excluded, group.id])}>
+              {uiText('采用{{title}}', { title: group.title })}
+            </Checkbox>
+            <DraftPreview edit={group.edits[0]} document={document} />
+          </div>)}
+        </>}
+        {!selectable && activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && ['model_prompt_segment', 'acceptance_requirement'].includes(edit.target.kind))
           .map(edit => <DraftPreview key={JSON.stringify(edit.target)} candidate={editing ? draft.text : undefined} edit={edit} document={document} changes={activeGroups.flatMap(group => group.edits)} />)}
         {activeGroups.flatMap(group => group.edits).map(edit => 'affected_shots' in edit.target &&
           edit.target.affected_shots.length > 0 && <details key={edit.card_id}>
@@ -439,13 +457,15 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
       </> : <>
         {canEdit && edit && <WorkbenchButton variant="quiet" disabled={editDisabled}
           onClick={() => setDraft({ key: draftKey, text: edit.after })}>{uiText('编辑候选')}</WorkbenchButton>}
-        <AssistantConfirmationOptions key={activeReview[0]} count={batch.count}
-          feedbackKey={JSON.stringify([activeReview[0], ...activeGroups.map(group => group.id)])}
+        <AssistantConfirmationOptions approveDisabled={noneSelected} key={activeReview[0]} count={batch.count}
+          feedbackKey={JSON.stringify([activeReview[0], ...selectedGroups.map(group => group.id)])}
           last={batch.last}
           disabled={editDisabled} note={activeFeedback?.text} submission={activeFeedback?.submission}
           onNote={batch.setFeedback}
           onChoose={chooseBatchCard} feedbackState={feedbackState}
-          onFeedback={onFeedback && ((text, requestId) => onFeedback(activeReview[0], activeGroups.map(group => group.id), text, requestId))} />
+          onFeedback={onFeedback && !noneSelected
+            ? (text, requestId) => onFeedback(activeReview[0], selectedGroups.map(group => group.id), text, requestId)
+            : undefined} />
       </>}
       {editDisabled && <small>{uiText('请完成当前编辑并取得画布编辑权后再确认。')}</small>}
     </WorkbenchChatDecision>}

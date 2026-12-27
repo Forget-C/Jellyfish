@@ -499,10 +499,13 @@ async def _resume_confirmation_revisions(db, project_id, canvas_id, source_id, b
             command = CanvasAssistantMessage.model_validate(prior)
         else:
             current = await CanvasStore(db, project_id).read(canvas_id)
+            # 修订验收要求只读取当前验收卡与直连依据，不能扩大到整张画布。
+            check = any(card.id == choice.card_id and card.type == 'review.check' for card in current.document.cards)
+            scope = {'scope': 'selection', 'card_ids': [choice.card_id]} if check else {'scope': 'canvas'}
             command = CanvasAssistantMessage(
                 request_id=request_id, text=choice.feedback, revises=source_id,
                 revises_card_id=choice.card_id, revises_group_id=choice.group_id,
-                context={'scope': 'canvas', 'revision': current.revision,
+                context={**scope, 'revision': current.revision,
                          'draft': current.document.model_dump(mode='json')},
             )
         await db.rollback()
