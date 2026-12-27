@@ -480,7 +480,7 @@
     "generation-canvas-linked-video-copy": { "file": "generationCanvasLinkedVideoCopy.browser.mjs", "ports": [4315, 8315], "timeoutMs": 120000 },
     "generation-canvas-linked-results": { "file": "generationCanvasLinkedResults.browser.mjs", "ports": [4302, 8302], "timeoutMs": 180000 },
     "generation-canvas-file-export": { "file": "generationCanvasFileExport.browser.mjs", "ports": [4692, 8692], "timeoutMs": 120000 },
-    "production-drawer": { "file": "productionDrawer.browser.mjs", "ports": [19340, 18340], "timeoutMs": 180000 },
+    "production-drawer": { "file": "productionDrawer.browser.mjs", "ports": [19341, 18341], "timeoutMs": 180000 },
     "generation-canvas-files": { "file": "generationCanvasFiles.browser.mjs", "ports": [4688, 8688], "timeoutMs": 120000 },
     "generation-canvas-history": { "file": "generationCanvasHistory.browser.mjs", "ports": [4277, 8277], "timeoutMs": 180000 },
     "generation-canvas-auto-check": { "file": "generationCanvasAutoCheck.browser.mjs", "ports": [4324, 8324], "timeoutMs": 180000 },
