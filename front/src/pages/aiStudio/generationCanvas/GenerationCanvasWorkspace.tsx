@@ -314,7 +314,7 @@ function OwnedCanvasWorkspace({
         {renderSceneActions?.({ ...management, document, prepareReview: editor.prepareReview,
           applyReview: editor.applyReviewedCandidate, reloadReview: editor.reload,
           editable: management.editable && !editor.recovery && !editor.conflict && !editor.initialApplying })}
-        {document && !uncreated && <CanvasFiles key={'files:' + document.id} canvas={document} catalog={catalog.current} nodes={runtime.latestNodes}
+        {document && !uncreated && <CanvasFiles key={'files:' + document.id} canvas={document} catalog={catalog.current} nodes={runtime.latestNodes} runs={runtime.snapshot.runs}
           outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} projectId={projectId}
           chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
           onInspect={cardId => setInspectTarget({ cardId, serial: Date.now() })}
