@@ -48,7 +48,7 @@ def test_submission_identity_includes_disjoint_targets():
 
 
 def test_parallel_extractions_share_one_operation():
-    from concurrent.futures import ThreadPoolExecutor
+    from .test_submission_race import competing_drafts, race
     import json
     import os
     from threading import Event
@@ -69,22 +69,21 @@ def test_parallel_extractions_share_one_operation():
         return [({'content': json.dumps(dict(objects=[prop]))}, 'stop')]
 
     def replies():
-        organization = answers()
+        organization = answers('all')
         yield next(organization)
         yield extract, 'chunks'
         yield extract, 'chunks'
         yield from organization
 
-    with workload(replies(), provider_handler=provider, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
-        path, body = prepare(client)
-        body['targets']['b'] = None
+    with workload(replies(), provider_handler=provider, mysql=bool(os.getenv(TARGET_ENV)), competing_users=True) as (client, _, receipts, launch):
+        paths, body = competing_drafts(client, generation=False)
+        path, accepted = race(client, paths, body, '/object-batch')
         query = dict(project_id='project')
 
-        def submit(_):
+        def submit():
             return data(client.post(path + '/object-batch', params=query, json=body))
 
-        with ThreadPoolExecutor(2) as pool:
-            accepted, replay = pool.map(submit, range(2))
+        replay = submit()
         tasks = accepted['object_task_ids']
         assert tasks.keys() == {'a', 'b'} and replay['object_task_ids'] == tasks
         clue, = accepted['clue_tasks']
@@ -125,5 +124,5 @@ def test_parallel_extractions_share_one_operation():
             assert outcome['usage']['plan']['tools'] == outcome['usage']['plan']['corrections'] == 1
             assert outcome['usage']['plan']['requests'] == len(receipts) == 6
         assert [row['result']['objects'][0]['name'] for row in outcomes[1:3]] == [order[1][:2], order[0][:2]]
-        assert submit(None)['object_task_ids'] == tasks
+        assert submit()['object_task_ids'] == tasks
         assert data(client.get(path, params=query))['object_task_ids'] == tasks and len(receipts) == 6

@@ -816,6 +816,12 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     if body.request_id:
         fingerprint = sha256(body.model_dump_json().encode()).hexdigest()
+        # 等待前场可以只有授权而没有任务，同一提交也不能在别的方案再次受理。
+        other = await db.scalar(select(StoryboardDraft.id).join(Chapter).where(
+            Chapter.project_id == project_id, StoryboardDraft.id != row.id,
+            StoryboardDraft.authorization_receipts[body.request_id.hex].as_string().is_not(None)).limit(1))
+        if other:
+            raise HTTPException(409, '该请求已用于另一份分镜草稿')
         receipt = (row.authorization_receipts or {}).get(body.request_id.hex)
         if receipt:
             verify_receipt(db, row, body.request_id.hex)
@@ -824,11 +830,11 @@ async def generate(db: AsyncSession, project_id: str, chapter_id: str, draft_id:
             return await progress(db, row, project_id)
         # 受理回执与任务同事务落库。迟到的原请求不能启动之后才补齐的场次。
         prior = await db.scalar(select(Task).where(
-            Task.project_id == project_id, Task.target_type == 'storyboard_draft', Task.target_id == row.id,
+            Task.project_id == project_id, Task.target_type == 'storyboard_draft',
             Task.input_snapshot['chapter_request']['request_id'].as_string() == str(body.request_id)).limit(1))
         if prior:
             require_task_initiator(db, prior)
-            if prior.input_snapshot['chapter_request'] != body.model_dump(mode='json'):
+            if prior.target_id != row.id or prior.input_snapshot['chapter_request'] != body.model_dump(mode='json'):
                 raise HTTPException(409, '该请求已用于另一组生成参数')
             return await progress(db, row, project_id)
     if row.revision != body.revision or row.stage != 'configure':

@@ -153,14 +153,18 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False, revocable_access=False):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False, revocable_access=False, competing_users=False):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
     # 原候选组条件只作历史对照。当前 API 只接收能收紧默认值的隔离约束。
     limits = (worker_env or {}).get("tighten")
     if variant or candidate_requests is not None:
         raise ValueError("旧候选组已退出，不能选择策略或固定候选额度")
-    if revocable_access:
+    if competing_users:
+        if limits or shared_drafts or shared_chapters or reload_api or isolated_images or revocable_access or (BACKEND / '.env').exists():
+            raise ValueError('切换合成主体仅用于隔离受理测试')
+        api_module = ['uvicorn', 'tests.agent_validation.test_submission_race:submission_api', '--factory']
+    elif revocable_access:
         if mysql or limits or shared_drafts or shared_chapters or reload_api or isolated_images or (BACKEND / '.env').exists():
             raise ValueError('可撤销权限仅用于隔离 SQLite 受控任务')
         api_module = ['uvicorn', 'tests.agent_validation.test_card_expiry:revocable_api', '--factory']
