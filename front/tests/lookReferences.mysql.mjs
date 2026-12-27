@@ -73,6 +73,18 @@ try {
   assert.ok(await filtered('in_use'))
   assert.ok(!await filtered('unused'))
   assert.equal((await page.request.delete(standalonePath + '/projects/' + id + '?request_id=' + crypto.randomUUID())).status(), 409)
+  const wardrobe = () => Promise.all([coat, glasses].map(async ref => {
+    const path = entities + ref.source_kind + '/' + ref.source_id
+    const original = await page.request.get(studio + '/files/' + ref.file_id + '/download')
+    assert.deepEqual(await original.body(), bytes.get(ref.file_id))
+    return [await send(path), await send(path + '/images')]
+  }))
+  const before = await wardrobe()
+  await save(all)
+  await editLook(send, looks + '/' + look.id, { props: '换成绿色发夹' })
+  assert.equal((await read()).props, '换成绿色发夹')
+  assert.deepEqual((await read()).references, all)
+  assert.deepEqual(await wardrobe(), before)
   await save(all)
   assert.ok(await filtered('unused'))
   const target = await project()
