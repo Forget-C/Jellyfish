@@ -32,7 +32,7 @@ from app.services.chat.admission import command_digest
 from app.services.chat.lab_operations import checkpoint_time, link_reply, load_reply, original_command, reply_input_digest
 from app.services.chat.lab_access import (
     LastRequest, NestedCall, admit_turn_tool, remaining_requests, chat_parameters, media_bindings, media_shortcut, nested_response, reply_decision, reply_reservation,
-    read_input_limit, shortcut_guidance, text_binding, verify_member,
+    has_extra_context, read_input_limit, shortcut_guidance, text_binding, verify_member,
 )
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.chat.analysis_tools import laboratory_analysis_tools
@@ -329,8 +329,7 @@ def _compaction_dispatch(access, session_id, history, turn_id, profile, digest):
         state = {**state, 'input': digest, 'model': basis.model_dump(mode='json'),
                  'owner': owner, 'until': deadline}
         # 核实模型参数合并后的实际请求，不能附带工具、外部历史或替代指令。
-        extras = ('tools', 'functions', 'instructions', 'previous_response_id', 'conversation', 'prompt', 'system')
-        if any(body.get(key) for key in extras):
+        if has_extra_context(body):
             raise HTTPException(422, 'CHAT_COMPACTION_FAILED')
         decision = reply_decision(principal, state, owner, False, compact=True)
         try:
@@ -458,6 +457,20 @@ async def clear_legacy_history(db, session_id, *, conversation_generation) -> No
     if session.active_turn or await has_active_experiment_tasks(db, session_id):
         raise HTTPException(409, 'Session with generation tasks cannot be cleared')
     await _clear_history(db, session)
+
+
+async def delete_session(db, session):
+    """调用方已锁定会话。活动任务和未决外发都阻止删除。"""
+    has_task = await has_active_experiment_tasks(db, session.id)
+    if session.active_turn or has_task:
+        raise HTTPException(status_code=409, detail="Session with generation tasks cannot be deleted")
+    pending = await pending_dispatches(db, session)
+    if any('reply_input' in state for state in pending.values()):
+        raise HTTPException(409, 'LAB_DISPATCH_UNKNOWN')
+    if pending:
+        raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
+    await db.delete(session)
+    await db.commit()
 
 
 async def pending_dispatches(db, session):

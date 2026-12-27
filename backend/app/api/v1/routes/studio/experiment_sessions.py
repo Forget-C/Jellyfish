@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,7 +17,7 @@ from app.schemas.studio.experiment_sessions import (
     ExperimentSessionUpdate,
     LabType,
 )
-from app.services.chat.laboratory import clear_legacy_history, pending_dispatches
+from app.services.chat.laboratory import clear_legacy_history, delete_session
 from app.services.studio.experiment_messages import has_active_experiment_tasks
 
 router = APIRouter()
@@ -75,16 +75,7 @@ async def delete_experiment_session(session_id: str, db: AsyncSession = Depends(
     P2 接入审计后，应在提交成功的同一事务中记录删除事件。
     """
     session = await require_experiment(db, session_id, lock=True)
-    has_task = await has_active_experiment_tasks(db, session_id)
-    if session.active_turn or has_task:
-        raise HTTPException(status_code=409, detail="Session with generation tasks cannot be deleted")
-    pending = await pending_dispatches(db, session)
-    if any('reply_input' in state for state in pending.values()):
-        raise HTTPException(409, 'LAB_DISPATCH_UNKNOWN')
-    if pending:
-        raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
-    await db.delete(session)
-    await db.commit()
+    await delete_session(db, session)
     return empty_response()
 
 

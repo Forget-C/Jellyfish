@@ -44,6 +44,12 @@ from app.services.studio.experiment_access import require_experiment
 from app.services.studio.experiment_messages import LAB_TOOL_RESULTS_KEY, lock_experiment_session
 
 
+def has_extra_context(body):
+    """检查最终报文是否额外携带工具、历史引用或替代指令。"""
+    return any(body.get(key) for key in (
+        'tools', 'functions', 'instructions', 'previous_response_id', 'conversation', 'prompt', 'system'))
+
+
 def media_shortcut(text):
     """生成快捷指令仅由提交的首个词确定。"""
     parts = text.split(maxsplit=1)
@@ -193,7 +199,7 @@ def text_binding(access, session_id, model, provider, *, kind='chat', file_ids=(
                 raise HTTPException(403, 'LAB_ATTACHMENT_UNAVAILABLE')
 
             if trial:
-                return await trial(reader, body, basis)
+                return await trial(reader, session, body, basis)
             if dispatch:
                 await verify_inspected_outputs(reader, session)
                 row = await user_turn(reader, session_id, turn_id)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -55,11 +55,10 @@ class _TextStreamInput:
     session_id: str
     model_id: str
     content: str
+    delivery_lock: asyncio.Lock
     request_id: str | None = None
     user_message_id: str | None = None
     publish_events: bool = False
-    # 停止与当前片段、终态的落库互斥。等待模型期间不持锁。
-    delivery_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 def _as_message_data(message: ExperimentMessage) -> StreamMessageData:
@@ -90,9 +89,12 @@ async def create_text_stream_run(
     run_id = uuid4().hex
     draft = experiment_user_message(prompt=content, model_id=model_id)
     draft.payload['interaction_run_id'] = run_id
+    # 停止、外发预占与片段交付使用同一把锁。等待模型期间不持锁。
+    delivery_lock = asyncio.Lock()
     model = await build_laboratory_chat(
         db, model_id=model_id, streaming=True,
-        authorization_factory=trial_authorization(access, session_id, run_id, draft),
+        authorization_factory=trial_authorization(access, session_id, run_id, draft, delivery_lock,
+                                                  _runtime.is_cancel_requested),
     )
     draft.payload['accepted_at_ms'] = epoch_ms(datetime.now(UTC))
     if request_id:
@@ -104,11 +106,15 @@ async def create_text_stream_run(
     async with _stream_inputs_lock:
         _stream_inputs[run_id] = _TextStreamInput(
             access=access, model=model, session_id=session_id, model_id=model_id, content=content,
-            request_id=request_id, user_message_id=user_message.id, publish_events=publish_events,
+            delivery_lock=delivery_lock, request_id=request_id, user_message_id=user_message.id, publish_events=publish_events,
         )
     accepted = await _runtime.create_run(StreamAcceptedData(task_id=run_id, user_message=_as_message_data(user_message)))
     if publish_events:
-        await append_session_event(db, session_id, run_id, "turn.accepted", accepted.data.model_dump(mode="json"))
+        try:
+            await append_session_event(db, session_id, run_id, "turn.accepted", accepted.data.model_dump(mode="json"))
+        except BaseException:
+            await abandon_text_admission(run_id)
+            raise
     return run_id, accepted
 
 
@@ -142,6 +148,12 @@ async def admit_text_interaction(db, session_id, body: TextLabRunRequest, reques
         db, session_id=session_id, model_id=body.model_id, content=body.content, request_id=request_id, publish_events=True,
     )
     return TextInteractionAdmission(task_id, True)
+
+
+async def abandon_text_admission(run_id):
+    """受理未提交，尚未发起模型调用，由受理方清掉进程内活动标记。"""
+    await _runtime.cancel(run_id, "admission_interrupted")
+    await _discard_stream_input(run_id)
 
 
 async def active_text_run_ids(session_id):

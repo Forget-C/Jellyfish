@@ -20,7 +20,8 @@ from app.services.generation.runtime import text_chat_streaming
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("responses", [False, True, "failed", "disabled", "revoked"])
+@pytest.mark.parametrize("responses", [False, True, "failed", "disabled", "revoked",
+                                      "stop_before_dispatch", "same_input"])
 async def test_text_lab_streams_from_selected_gateway(tmp_path, monkeypatch, responses) -> None:
     from app.dependencies import get_db
     from app.main import app
@@ -33,6 +34,19 @@ async def test_text_lab_streams_from_selected_gateway(tmp_path, monkeypatch, res
     identities.valid = responses != "revoked"
     monkeypatch.setitem(app.dependency_overrides, get_identity_provider, lambda: identities)
     requests = []
+    if responses in ("stop_before_dispatch", "same_input"):
+        from app.services.chat import lab_access
+        original_verify = lab_access.verify_turn_member
+        waiting, release = asyncio.Event(), asyncio.Event()
+        sent, finish = asyncio.Event(), asyncio.Event()
+
+        async def pause_verification(*args, **kwargs):
+            if not waiting.is_set():
+                waiting.set()
+                await asyncio.wait_for(release.wait(), 5)
+            return await original_verify(*args, **kwargs)
+
+        monkeypatch.setattr(lab_access, "verify_turn_member", pause_verification)
 
     def reply(request: httpx.Request) -> httpx.Response:
         requests.append((str(request.url), request.headers["authorization"], json.loads(request.content)))
@@ -53,7 +67,13 @@ async def test_text_lab_streams_from_selected_gateway(tmp_path, monkeypatch, res
             yield db
 
     monkeypatch.setitem(app.dependency_overrides, get_db, db_session)
-    transport = httpx.MockTransport(reply)
+    async def held_reply(request):
+        response = reply(request)
+        sent.set()
+        await asyncio.wait_for(finish.wait(), 5)
+        return response
+
+    transport = httpx.MockTransport(held_reply if responses == "same_input" else reply)
     original_init = httpx.AsyncClient.__init__
 
     def init_client(self, *args, **kwargs):
@@ -79,19 +99,57 @@ async def test_text_lab_streams_from_selected_gateway(tmp_path, monkeypatch, res
                 assert response.status_code == 202, response.text
                 receipt = response.json()['data']
                 assert receipt['session_id'] == 'gateway-session' and 'result' not in receipt
+                if responses == "same_input":
+                    # 两个不同受理键都已拿到回执。后者先外发，前者恢复时必须再查同输入。
+                    async def wait_for_turn(turn_id, terminal):
+                        for _ in range(100):
+                            stream = await client.get(base + "/events", params={"after": receipt['cursor'], "follow": False})
+                            for line in stream.text.splitlines():
+                                if line.startswith("data: "):
+                                    event = json.loads(line[6:])
+                                    if event['turn_id'] == turn_id and event['type'] == terminal:
+                                        return
+                            await asyncio.sleep(.02)
+                        pytest.fail(f"{turn_id} did not reach {terminal}")
+
+                    await asyncio.wait_for(waiting.wait(), 5)
+                    try:
+                        other = await client.post(url, json=body, headers={"Idempotency-Key": "another-trial"})
+                        assert other.status_code == 202, other.text
+                        await asyncio.wait_for(sent.wait(), 5)
+                        release.set()
+                        await wait_for_turn(receipt['turn_id'], 'turn.failed')
+                        assert len(requests) == 1
+                    finally:
+                        release.set()
+                        finish.set()
+                    await wait_for_turn(other.json()['data']['turn_id'], 'turn.completed')
+                    assert len(requests) == 1
+                    return
+                if responses == "stop_before_dispatch":
+                    await asyncio.wait_for(waiting.wait(), 5)
+                    try:
+                        stopped = await client.post(f"{url}/{receipt['turn_id']}/stop", json={"reason": "stop"})
+                        assert stopped.json()["data"]["status"] == "cancelled"
+                    finally:
+                        release.set()
                 retry = await client.post(url, json=body, headers={"Idempotency-Key": "gateway-trial"})
                 assert retry.json()['data'] == receipt
                 if responses == 'revoked':
                     await identities.restore_for_replay()
                 for _ in range(100):
                     response = await client.get(base + "/events", params={"after": receipt['cursor'], "follow": False})
-                    if "event: turn.completed" in response.text or "event: turn.failed" in response.text:
+                    if any(f"event: turn.{kind}" in response.text for kind in ("completed", "failed", "stopped")):
                         break
                     await asyncio.sleep(.02)
                 events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
                 assert events[0]['type'] == 'turn.accepted'
                 assert events[0]['category'] == 'turn' and events[0]['payload']['message']['content'] == '你好'
                 assert {e['turn_id'] for e in events} == {receipt['turn_id']}
+                if responses == "stop_before_dispatch":
+                    assert events[-1]['type'] == 'turn.stopped'
+                    assert not requests
+                    return
                 if responses == 'revoked':
                     assert not requests
                     assert events[-1]['type'] == 'turn.failed'

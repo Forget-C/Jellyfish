@@ -188,6 +188,9 @@ def settle_request(state, ref, response, active, *, layers=None):
         usage = response_usage(response, state["requests"][ref.call_id])
         event = {"stop": "success", "refusal": "rejected", "content_filter": "rejected",
                  "tool_calls": "success", "rate_limited": "rate_limited"}.get(reason, "failed")
+        if reason in ("partial", "sent") and response.choices[0].kind == "error":
+            # 已收到的用量可以结算，但未收到结束信号，不能解开相同请求的重发保护。
+            event = reason
         if not active and record.status not in ("reserved", "unsent") and not record.pending:
             # 已终结的原调用只允许补充实报，不能用迟到正文覆盖原结果或重新估算。
             reason = state["requests"][ref.call_id]["finish_reason"]

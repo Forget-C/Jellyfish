@@ -134,7 +134,7 @@ def record_call(
     if not record or record.ref != ref:
         return CallDecision("unmatched", ledger)
     decision = _receipt(ledger, record, event)
-    if usage is None or event not in MODEL_RESULTS or decision.reason == "conflict":
+    if usage is None or event not in MODEL_RESULTS | {"partial", "sent"} or decision.reason == "conflict":
         return decision
     return _usage(decision, ref, usage)
 

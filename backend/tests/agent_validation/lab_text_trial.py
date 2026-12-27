@@ -219,6 +219,8 @@ def _terminal_stream(requests, delay):
                 return
             part('雨')
             sleep(delay or .4)
+            if case in ('failed', 'disconnect'):
+                emit({'usage': {'prompt_tokens': 8, 'completion_tokens': 0}, 'choices': []})
             if case == 'failed':
                 emit({'error': {'message': 'private'}})
             elif case == 'disconnect':
@@ -270,6 +272,10 @@ def test_text_trial_requires_complete_result():
                 "SELECT payload FROM experiment_messages WHERE role='user' ORDER BY sequence")]
             assert [next(iter(state['requests'].values()))['finish_reason'] for state in progress] == [
                 'length', 'content_filter', 'refusal', 'stop', 'failed', 'partial', 'partial', 'stop']
+            for prior in progress[4:6]:
+                call, = prior['calls'].values()
+                assert call['usage']['input'] == 8 and call['usage']['output'] == 0
+                assert call['usage']['estimated_output'] is None
             assert progress[-1]['layers']['operation']['settled']['output'] == 6
         assert client.delete('/api/v1/studio/experiment-sessions/' + session + '/messages').is_success
         retry = client.post(url + '/turns', headers={'Idempotency-Key': 'cleared'},

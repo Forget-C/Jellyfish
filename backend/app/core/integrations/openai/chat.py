@@ -161,6 +161,14 @@ class OpenAICompatibleChat(OpenAIConnection):
         calls = {}
         body = self._payload(messages, options, stream=True)
         receipt = await self._authorize(body) if self._authorize else None
+
+        async def settle_interruption(reason):
+            # 断流不等于完整输出。用量可能已在先前的单独数据帧实报。
+            if usage:
+                await receipt(ProviderChatResult([ProviderChatEvent("error", finish_reason=reason)], usage))
+            else:
+                await receipt(reason)
+
         failure = "unknown"
         try:
             async with self._client_factory() as client, aconnect_sse(
@@ -181,7 +189,7 @@ class OpenAICompatibleChat(OpenAIConnection):
                         break
                     if event.event == "error":
                         if receipt:
-                            await receipt("failed")
+                            await settle_interruption("failed")
                         yield ProviderChatEvent(kind="error", error="Provider reported a stream error")
                         return
                     if not event.data:
@@ -189,7 +197,7 @@ class OpenAICompatibleChat(OpenAIConnection):
                     chunk = event.json()
                     if "error" in chunk:
                         if receipt:
-                            await receipt("failed")
+                            await settle_interruption("failed")
                         yield ProviderChatEvent(kind="error", error="Provider reported a stream error")
                         return
                     if isinstance(report := chunk.get("usage"), dict) and report:
@@ -209,14 +217,14 @@ class OpenAICompatibleChat(OpenAIConnection):
                             finished[delta.choice] = delta.finish_reason
         except (httpx.HTTPError, SSEError, ValueError, TypeError, AttributeError):
             if receipt:
-                await receipt(failure)
+                await settle_interruption(failure)
             yield ProviderChatEvent(kind="error", error="Provider stream could not be read")
             return
 
         if receipt:
             # 旧协议只有 [DONE]。模型声明终止字段后，空值仍表示生成中。
             if set(finished) != {0} or seen != {0} or (declares_finish and not finished[0]):
-                await receipt(failure)
+                await settle_interruption(failure)
             else:
                 choice = ProviderChatEvent("completed", text="".join(parts), finish_reason=finished[0] or "stop",
                                            tool_calls=list(calls.values()))

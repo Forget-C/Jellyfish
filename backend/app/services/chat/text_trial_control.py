@@ -8,10 +8,11 @@ from fastapi import HTTPException
 from app.agent_execution import ExecutionContext, ExecutionPolicy, admit
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.experiment_sessions import ExperimentMessage
-from app.services.chat.lab_access import chat_parameters, reply_reservation, text_binding
+from app.services.chat.lab_access import chat_parameters, has_extra_context, reply_reservation, text_binding
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.llm.execution_ledger import reserve_request, settle_request
-from app.services.studio.experiment_interaction import text_stream_origin, text_stream_result
+from app.schemas.studio.text_lab import TextLabRunRequest
+from app.services.studio.experiment_interaction import check_trial_dispatch, text_stream_origin, text_stream_result
 from app.services.studio.experiment_messages import LAB_PROGRESS_KEY, lock_experiment_session
 
 
@@ -26,8 +27,7 @@ class TrialFailure(Exception):
 def _check_input(body, text):
     """检查合并 model_kwargs、extra_body 后的最终输入，避免夹带其他会话或工具。"""
     inputs = [body[key] for key in ('messages', 'input') if key in body]
-    extras = ('tools', 'functions', 'instructions', 'previous_response_id', 'conversation', 'prompt', 'system')
-    if inputs != [[{'role': 'user', 'content': text}]] or any(body.get(key) for key in extras):
+    if inputs != [[{'role': 'user', 'content': text}]] or has_extra_context(body):
         raise TrialFailure('text_trial_limit', '文本试模只支持本次输入，请移除模型参数中的工具、指令或历史引用')
 
 
@@ -58,7 +58,7 @@ async def _receive(access, session_id, run_id, origin, ref, response):
     raise TrialFailure('provider_failed', '模型未能完成本次生成')
 
 
-def trial_authorization(access, session_id, run_id, draft):
+def trial_authorization(access, session_id, run_id, draft, delivery_lock, is_cancelled):
     """按本次选择绑定模型与输入，授权回调只接受最终提供方报文。"""
     scope = frozenset({f'text:{session_id}:{run_id}'})
     context = ExecutionContext(
@@ -73,7 +73,18 @@ def trial_authorization(access, session_id, run_id, draft):
     def bind(model, provider, caps, profile, params):
         chat_parameters(caps, profile, True)(params)
 
-        async def dispatch(db, body, basis):
+        async def dispatch(db, session, body, basis):
+            # 会话锁下重核另一受理键是否已经占用本次输入。
+            try:
+                await check_trial_dispatch(db, session, TextLabRunRequest(model_id=basis.model_id, content=draft.content))
+            except HTTPException as error:
+                raise TrialFailure('stream_result_unknown', '相同请求的结果待核实') from error
+            async with delivery_lock:
+                if await is_cancelled(run_id):
+                    raise TrialFailure('cancelled', '试模已停止')
+                return await reserve(db, body, basis)
+
+        async def reserve(db, body, basis):
             origin = await text_stream_origin(db, session_id, run_id)
             row = await db.get(ExperimentMessage, origin) if origin else None
             if not row or row.content != draft.content or await text_stream_result(db, session_id, run_id):

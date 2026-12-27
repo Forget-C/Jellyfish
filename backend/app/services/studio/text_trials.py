@@ -8,7 +8,7 @@ from sqlalchemy import func, select, update
 from app.core.contracts.streaming import StreamEventType
 from app.models.experiment_sessions import ExperimentSession, ExperimentSessionEvent
 from app.schemas.interaction import InteractionSnapshot
-from app.services.generation.runtime.text_chat_streaming import active_text_run_ids, admit_text_interaction, stream_text_run
+from app.services.generation.runtime.text_chat_streaming import abandon_text_admission, active_text_run_ids, admit_text_interaction, stream_text_run
 from app.services.studio.experiment_messages import read_experiment_page
 from app.services.studio.session_events import append_session_event
 
@@ -75,11 +75,16 @@ async def snapshot_active_turn_ids(db, session_id):
     active = await active_text_run_ids(session_id)
     if not active:
         return []
+    # 受理事务回滚后，即使进程仍有运行对象，也不能据此永久阻止清空。
+    accepted = set(await db.scalars(select(ExperimentSessionEvent.turn_id).where(
+        ExperimentSessionEvent.session_id == session_id, ExperimentSessionEvent.turn_id.in_(active),
+        ExperimentSessionEvent.kind == 'turn.accepted',
+    )))
     finished = set(await db.scalars(select(ExperimentSessionEvent.turn_id).where(
         ExperimentSessionEvent.session_id == session_id, ExperimentSessionEvent.turn_id.in_(active),
         ExperimentSessionEvent.kind.in_(('turn.completed', 'turn.failed', 'turn.stopped')),
     )))
-    return [turn_id for turn_id in active if turn_id not in finished]
+    return [turn_id for turn_id in active if turn_id in accepted and turn_id not in finished]
 
 
 async def _restore_accepted_events(db, session_id, task_id, saved_events):
@@ -102,18 +107,23 @@ async def _restore_accepted_events(db, session_id, task_id, saved_events):
 
 async def send(db, session_id, body, idempotency_key):
     result = await admit_text_interaction(db, session_id, body, idempotency_key)
-    cursor = await db.scalar(select(ExperimentSessionEvent.cursor).where(
-        ExperimentSessionEvent.session_id == session_id, ExperimentSessionEvent.turn_id == result.task_id,
-        ExperimentSessionEvent.kind == "turn.accepted"))
-    if cursor is None and result.saved_events and getattr(result.saved_events[-1].data, "error", None) and (
-        result.saved_events[-1].data.error.code == "stream_result_unknown"
-    ):
-        raise HTTPException(409, "TEXT_LAB_STREAM_RESULT_UNKNOWN")
-    if cursor is None and result.saved_events:
-        cursor = await _restore_accepted_events(db, session_id, result.task_id, result.saved_events)
-    if cursor is None:
-        raise HTTPException(409, "TEXT_LAB_STREAM_RESULT_UNKNOWN")
-    await db.commit()
+    try:
+        cursor = await db.scalar(select(ExperimentSessionEvent.cursor).where(
+            ExperimentSessionEvent.session_id == session_id, ExperimentSessionEvent.turn_id == result.task_id,
+            ExperimentSessionEvent.kind == "turn.accepted"))
+        if cursor is None and result.saved_events and getattr(result.saved_events[-1].data, "error", None) and (
+            result.saved_events[-1].data.error.code == "stream_result_unknown"
+        ):
+            raise HTTPException(409, "TEXT_LAB_STREAM_RESULT_UNKNOWN")
+        if cursor is None and result.saved_events:
+            cursor = await _restore_accepted_events(db, session_id, result.task_id, result.saved_events)
+        if cursor is None:
+            raise HTTPException(409, "TEXT_LAB_STREAM_RESULT_UNKNOWN")
+        await db.commit()
+    except BaseException:
+        if result.start:
+            await abandon_text_admission(result.task_id)
+        raise
     if result.start:
         job = asyncio.create_task(stream_text_run(result.task_id))
         _executions.add(job)
