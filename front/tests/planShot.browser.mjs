@@ -795,9 +795,9 @@ try {
       } else result = changed
     }
   }
+  const panel = page.getByRole('group', { name: '选择编写位置' })
   if (batch) {
     await page.getByText('批量编写', { exact: true }).click({ timeout: 4000 })
-    const panel = page.getByRole('group', { name: '选择编写位置' })
     const methods = panel.getByLabel('编写方式')
     assert.equal(await methods.count(), 3)
     for (const [i, mode] of ['smart', 'design', 'smart'].entries()) await methods.nth(i).selectOption(mode)
