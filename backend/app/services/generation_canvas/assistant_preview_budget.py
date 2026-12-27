@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 import re
 
+from app.agent_execution import Judgment
 from app.schemas.canvas_assistant_edit import (
     CanvasAssistantEditGroup, CanvasAssistantProposalIssue, ProposedCanvasBatchGroup,
 )
@@ -15,6 +16,12 @@ from app.services.chat.execution_budget import AttemptBudget, AttemptUsage
 PREVIEW_ATTEMPT_LIMIT = 3
 _BATCH_SCOPE = 'preview_batch_shape'
 _EXHAUSTED = '此问题的预演额度已用完。请交付已有设计、询问用户或在新轮次继续。'
+
+
+class PreviewHistory(AttemptUsage):
+    """The first two failed judgments suffice for the three-preview window."""
+
+    judgments: tuple[Judgment, ...]
 
 
 class StoppedPreview(AttemptUsage):
@@ -115,9 +122,11 @@ class _Group:
             return self.operation_scopes[issue.operation - 1] or self.scope
         return self.scope
 
-    def fingerprint(self, issues: list[CanvasAssistantProposalIssue]) -> str:
-        return _digest((sorted(_digest(_effective_input(change)) for change in self.changes),
-                        sorted((issue.field or '', issue.message) for issue in issues)))
+    def judgment(self, issues: list[CanvasAssistantProposalIssue]) -> Judgment:
+        candidate = _digest(sorted(_digest(_effective_input(change)) for change in self.changes))
+        diagnosis = _digest(sorted(_digest((issue.field, issue.source_card, issue.target_card,
+                                             sorted(issue.candidate_ids or ()))) for issue in issues))
+        return Judgment(candidate, diagnosis, 'preview_canvas_changes')
 
 
 class CanvasPreviewAttempts:
@@ -132,15 +141,24 @@ class CanvasPreviewAttempts:
             changes = raw.get('changes') if isinstance(raw, dict) else None
             self.groups[index] = _Group(changes if isinstance(changes, list) else [])
 
-    def overlaps(self, summary: CanvasAssistantEditGroup) -> bool:
+    def overlaps(self, summary: CanvasAssistantEditGroup, number: int | None = None) -> bool:
         """Avoid retaining a previously valid group that this batch is replacing."""
-        requested = {scope for group in self.groups.values() for scope in group.operation_scopes if scope}
+        groups = (self.groups[number],) if number is not None else self.groups.values()
+        requested = {scope for group in groups for scope in group.operation_scopes if scope}
         for edit in summary.edits:
             if edit.origin_reference and _digest(('new_card', edit.origin_reference)) in requested:
                 return True
             if _digest((edit.card_id, _target_identity(edit.target.model_dump(mode='json')))) in requested:
                 return True
         return False
+
+    def mark_regressions(self, issues, previous) -> None:
+        """A failed replacement invalidates the prior approval unit as a whole."""
+        for issue in issues:
+            if issue.group in self.groups:
+                titles = [group.title for group in previous if self.overlaps(group, issue.group)]
+                if titles:
+                    issue.message += f" 原预演组「{'、'.join(titles)}」回退，关联修改需整组重新核对。"
 
     def blocked(self) -> dict[int, str]:
         """Preserve group positions while skipping exhausted independent work."""
@@ -167,13 +185,17 @@ class CanvasPreviewAttempts:
         counted = set()
         for (number, scope), detected in failures.items():
             if scope not in counted:
-                fingerprint = self.groups[number].fingerprint(detected) if number else _digest([
-                    len(self.groups), [issue.message for issue in detected],
-                ])
-                self.budget.spend(scope, fingerprint=fingerprint)
+                prior = self.budget.usage.get(scope)
+                history = prior.judgments if isinstance(prior, PreviewHistory) else ()
+                judgment = self.groups[number].judgment(detected) if number else Judgment(
+                    _digest(len(self.groups)), 'batch_size', 'preview_canvas_changes')
+                repetition = judgment.repetition(history, alternative=False)
+                self.budget.spend(scope, fingerprint=_digest((judgment.candidate, judgment.diagnosis)))
                 usage = self.budget.usage[scope]
-                if usage.reason:
-                    reason = '候选与诊断未变化。' if usage.reason == 'unchanged' else ''
+                if not usage.reason:
+                    self.budget.usage[scope] = PreviewHistory(**usage.model_dump(), judgments=(*history, judgment))
+                else:
+                    reason = {'no_progress': '候选与诊断未变化。', 'judgment_cycle': '在无效候选间往返。'}.get(repetition, '')
                     detected[0].message = (
                         f'{detected[0].message} {reason}已预演 {usage.used} 次，'
                         f'其中自动修正 {usage.used - 1} 次。{_EXHAUSTED}'

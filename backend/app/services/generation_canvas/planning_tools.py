@@ -25,7 +25,7 @@ from app.services.generation_canvas.assistant_context import (
 )
 from app.services.generation_canvas.assistant_edits import CanvasAssistantEditDraft
 from app.services.generation_canvas.assistant_preview_budget import (
-    PREVIEW_ATTEMPT_LIMIT, CanvasPreviewAttempts, StoppedPreview, auxiliary_preview_scope, preview_fingerprint,
+    PREVIEW_ATTEMPT_LIMIT, CanvasPreviewAttempts, PreviewHistory, StoppedPreview, auxiliary_preview_scope, preview_fingerprint,
 )
 from app.services.generation_canvas.model_options import default_video_option, get_canvas_model_option
 from app.services.generation_canvas.catalog import canvas_catalog
@@ -46,7 +46,7 @@ class CanvasPlanningPreview(BaseModel):
     proposal: CanvasAssistantProposal | None = None
     issues: tuple[CanvasAssistantProposalIssue, ...] = ()
     reused_cards: tuple[str, ...] = ()
-    attempt_state: dict[str, StoppedPreview | AttemptUsage] = Field(default_factory=dict)
+    attempt_state: dict[str, StoppedPreview | PreviewHistory | AttemptUsage] = Field(default_factory=dict)
     preview_attempts: tuple[dict, ...] = ()
 
     def tool_result(self) -> dict:
@@ -284,6 +284,8 @@ class CanvasPlanningTools:
                 if checked.differences:
                     approved.append(checked)
                     summaries.append(group)
+            if self.latest.proposal:
+                attempts.mark_regressions(issues, self.latest.proposal.groups or ())
             reported = attempts.record(issues, blocked)
             await self._preserve_question_groups(db, current, approved, summaries, candidates, issues, attempts=attempts)
         self.latest = self._result(current, approved, summaries, candidates, issues, draft.reused_cards,

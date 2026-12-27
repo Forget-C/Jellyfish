@@ -1347,17 +1347,20 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('repeated,used,pause,malformed_target', [
-    (False, 3, False, False), (True, 2, False, False), (True, 2, True, False), (False, 3, False, True),
-    (False, 3, True, False),
+@pytest.mark.parametrize('scenario,used,pause', [
+    ('cycle', 3, False), ('repeat', 2, False), ('repeat', 2, True), ('malformed', 3, False),
+    ('cycle', 3, True), ('regression', 3, True),
 ])
 async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
-    canvas_client, monkeypatch, repeated, used, pause, malformed_target,
+    canvas_client, monkeypatch, scenario, used, pause,
 ):
     from tests.chat_events import canvas_chat_url, wait_for_chat_event
 
     canvas = (await canvas_client.post('/canvases', json={'name': '预演重试'})).json()['data']
     url = f"/canvases/{canvas['id']}/assistant"
+    regression = scenario == 'regression'
+    repeated = scenario == 'repeat'
+    malformed_target = scenario == 'malformed' or regression
     design = '节奏由慢转快。'
     responses = {}
     original = httpx.AsyncClient.send
@@ -1378,12 +1381,15 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
         elif index <= used:
             bad = {'title': f'问题重试 {index}', 'changes': [{'kind': 'edit_field', 'change': {
                 'card_id': 'missing', 'target': {'kind': 'card_text'},
-                'text': '尝试' if repeated else f'尝试 {index}',
+                'text': '尝试' if repeated else f'尝试 {index % 2}',
             }}]}
             if repeated and not pause:
                 bad['changes'].insert(index % 2, {
                     'kind': 'add_card', 'reference': 'second', 'card': {'kind': 'add_text_card', 'text': '结尾'},
                 })
+            if regression and index:
+                bad['changes'].append({'kind': 'add_card', 'reference': 'note',
+                                       'card': {'kind': 'add_text_card', 'text': '近景'}})
             if malformed_target:
                 bad['changes'][0]['change']['target']['unexpected'] = index
             groups = [bad]
@@ -1423,8 +1429,16 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
     assert {key: value for key, value in first_attempt.items() if key != 'scope'} == {
         'group': 2, 'limit': 3, 'used': 1, 'remaining': 2, 'reason': None,
     }
+    if regression:
+        revised = responses['attempt-1']
+        assert '回退' in revised['issues'][0]['message']
+        assert '镜头备注' in revised['issues'][0]['message']
+        assert not revised['proposal']
+        return
     last = responses[f'attempt-{used - 1}']['issues'][0]['message']
     assert f'已预演 {used} 次' in last
+    if not repeated and not malformed_target:
+        assert '无效候选间往返' in last
     assert f'自动修正 {used - 1} 次' in last
     assert exchange['proposal_issues'][0]['message'] == last
     stopped = responses[f'attempt-{used}']['preview_attempts'][0]

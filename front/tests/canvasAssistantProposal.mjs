@@ -20,7 +20,7 @@ export async function verifyPendingProposal({
   const turn = await readTurn()
   const duration = singleCard === 'duration'
   assert.equal(turn.text, duration ? durationRequest : namedEdit || '把这张卡的推近放慢')
-  const attempts = singleCard === 'attempts'
+  const attempts = ['attempts', 'cycle'].includes(singleCard)
   const text = singleCard === 'text'
   const requestCount = attempts ? 6 : text ? 1 : 3
   const original = singleCard ? '快速推近' : '已保存正文'
@@ -50,6 +50,7 @@ export async function verifyPendingProposal({
       assert.equal(new Set(reports.map(item => item.scope)).size, 1)
       assert.deepEqual(preview.issues, turn.proposal_issues)
       assert.equal(preview.issues[0].message, receipts[2].issues[0].message)
+      if (singleCard === 'cycle') assert.match(preview.issues[0].message, /无效候选间往返/)
       assert.match(await panel.innerText(), /已预演 3 次，其中自动修正 2 次/)
     } else if (duration) {
       assert.deepEqual(preview.issues, turn.proposal_issues)

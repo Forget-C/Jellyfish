@@ -684,9 +684,9 @@ const provider = createHttpServer(async (request, response) => {
       ] })
       answer = proposed ? { role: 'assistant', content: '请核对镜头设计。' }
         : { role: 'assistant', content: designDelivery, tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
-    } else if (singleCard === 'attempts' && draft) {
+    } else if (['attempts', 'cycle'].includes(singleCard) && draft) {
       const index = messages.filter(message => message.role === 'tool' && message.name === 'preview_canvas_changes').length
-      const text = ['2.5', '3.5', '4.5', '5'][index]
+      const text = ['2.5', '3.5', singleCard === 'cycle' ? '2.50' : '4.5', '5'][index]
       if (text) {
         const groups = [{ title: '另试节奏 ' + index, changes: [editChange({
           card_id: draft.cards[0].id, target: { kind: 'video_duration' }, text,
@@ -2698,7 +2698,7 @@ try {
     if (singleCard) {
       const before = (await (await fetch(url)).json()).data
       await open()
-      if (batchOnly || ['native', 'duration', 'attempts'].includes(singleCard)) {
+      if (batchOnly || ['native', 'duration', 'attempts', 'cycle'].includes(singleCard)) {
         await panel.getByRole('combobox', { name: '助手模型' }).click()
         await page.locator('.ant-select-item-option').getByText('browser-tool-model · 可读画布与提出修改', { exact: true }).click()
         await panel.getByText('browser-tool-model', { exact: true }).waitFor()
