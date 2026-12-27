@@ -653,9 +653,28 @@ async def submit_direction(db, chapter, plan_id, body):
     art = scope.parts.get('art', scope).art
     if art and art['place']:
         metadata.update(place_id=art['place']['id'], place_version=place_version(art['place']))
-    return await create_one_shot_task(
+    receipt = await create_one_shot_task(
         db, **request, inputs=scope, project_id=chapter.project_id, reject_active=False,
         title='修正正文' if body.prompt_correction else '独立审查正文' if body.prompt_review else '智能编写' if body.writing else '分镜结构建议' if body.structure else '审查已保存分镜' if body.shot_review else '生成分镜草案' if scope.storyboard else '制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
+    if body.storyboard_operation_id:
+        await _bind_operation(db, chapter, plan, receipt.task_id, str(body.storyboard_operation_id))
+    return receipt
+
+
+async def _bind_operation(db, chapter, plan, task_id, operation):
+    """在受理章锁内按本人、方案与显式操作编号复用首任务。终态不重置额度。"""
+    from app.services.directing import task_budget
+
+    task = await db.get(Task, task_id)
+    prior = await db.scalar(select(Task.input_snapshot).where(
+        Task.project_id == chapter.project_id, Task.initiator_user_id == request_initiator(db),
+        Task.kind == PLAN_DIRECTION.key, Task.target_id == plan.id, Task.id != task_id,
+        Task.input_snapshot['task_public_metadata']['chapter_id'].as_string() == chapter.id,
+        Task.input_snapshot['agent_request']['storyboard_operation_id'].as_string() == operation,
+    ).limit(1))
+    root = prior['operation_root'] if prior else task_id
+    limits = prior['storyboard_limits'] if prior else task_budget.source_limits()['operation']
+    task.input_snapshot = dict(task.input_snapshot, operation_root=root, storyboard_limits=limits)
 
 
 async def verify_direction(db, project_id, plan_id, metadata, *, task_id, recording_result=False):

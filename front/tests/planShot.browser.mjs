@@ -50,6 +50,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
 journey: try {
   console.log(output)
   const page = await device()
+  const operations = new Map()
   if (bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
@@ -1029,6 +1030,12 @@ journey: try {
     assert.match(rule[2], /第三声已落，尚未转身.*第三声后转身.*谁在那儿.*不重放第三声/s)
     assert.deepEqual(mixedTexts, [smart[0], rule[1], smart[2]])
   } else if (batch) {
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().endsWith('/direction-tasks')) {
+        const body = request.postDataJSON()
+        if (body.writing) operations.set(body.request_id, body.storyboard_operation_id)
+      }
+    })
     await verifyReplay(page, '**/direction-tasks', 'POST', body =>
       body.writing && { ...body, writing: { ...body.writing, text: '替换正文' } })
     await verifyReplay(page, '**/' + plan.id, 'PUT', body =>
@@ -1162,6 +1169,9 @@ journey: try {
     }
     await retry.click()
     await panel.getByText('候选待确认', { exact: true }).nth(1).waitFor({ timeout: 15000 })
+    assert.equal(operations.size, 5)
+    assert.ok([...operations.values()].every(Boolean))
+    assert.equal(new Set(operations.values()).size, 1)
     await panel.getByText('本批文本请求 · 8', { exact: true }).waitFor({ timeout: 3000 })
     assert.deepEqual(await send(detail), partial)
     await saveBatch()

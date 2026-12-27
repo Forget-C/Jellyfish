@@ -58,6 +58,7 @@ export function BatchWriting({ plan, save, disabled }: {
   const [methods, select] = useState<Record<string, string>>({})
   const [results, update] = useState<Record<string, Outcome>>({})
   const [pending, setPending] = useState(false)
+  const [operation, setOperation] = useState(() => crypto.randomUUID())
   const [started, setStarted] = useState(false)
   const active = useRef(true)
   useEffect(() => {
@@ -73,7 +74,7 @@ export function BatchWriting({ plan, save, disabled }: {
     if (methods[key] === 'design') return design.text ? { candidate: { ...prompt, text: design.text }, requests: 0 }
       : { error: design.issue, requests: 0 }
     try {
-      const result = await start(prompt.shot_id, crypto.randomUUID(), false, { storyboard: true, writing: prompt })
+      const result = await start(prompt.shot_id, crypto.randomUUID(), false, { storyboard: true, storyboardOperationId: operation, writing: prompt })
       if (!result) return { error: '未受理' }
       submitted(result.taskId)
       while (active.current) {
@@ -159,6 +160,7 @@ export function BatchWriting({ plan, save, disabled }: {
           select({})
           update({})
           setStarted(false)
+          setOperation(crypto.randomUUID())
         }}>{t('清空本批候选并重新选择')}</Button>}
     </fieldset>
   </details>

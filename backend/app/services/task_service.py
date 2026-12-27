@@ -1297,6 +1297,11 @@ class TaskService:
             return
         root = row if row.id == budget.operation_root else await self._operation_root(budget.operation_root)
         state = root.execution_state or {}
+        if row.id in state.get('storyboard_holds', {}):
+            holds = dict(state['storyboard_holds'])
+            holds.pop(row.id)
+            state = dict(state, storyboard_holds=holds)
+            root.execution_state = state
         # 同批冻结同一提供方。仅服务级故障阻止后续预留，已发请求仍按原回执结算。
         if budget.provider_unavailable and row.input_snapshot.get('chapter_batch'):
             state = {**state, 'batch_outage': True}

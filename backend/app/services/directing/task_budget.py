@@ -129,6 +129,14 @@ def account_operation(root, row, budget, pending):
     if used['tools'] > budget.operation_limits['tools']:
         raise BudgetExceeded('操作总预算：工具次数已达上限', 'operation', 'tools')
     if pending:
+        if 'storyboard_limits' in row.input_snapshot:
+            # 在操作根锁内替换本任务的预留。复查到达时释放本份，其他场不能借用。
+            holds = dict(state.get('storyboard_holds', {}))
+            holds[row.id] = budget.storyboard_followups
+            if (used['requests'] + sum(holds.values()) > budget.operation_limits['requests']
+                    or budget.usage['requests'] + budget.storyboard_followups > budget.requests):
+                raise BudgetExceeded('分镜预算不足，须保留提交和必要复查额度', 'operation', 'requests')
+            state = dict(state, storyboard_holds=holds)
         if used['requests'] > budget.operation_limits['requests']:
             raise BudgetExceeded('操作总预算：模型请求次数已达上限', 'operation', 'requests')
         if used['corrections'] > budget.operation_limits['corrections']:
@@ -242,6 +250,8 @@ class ChapterBudget(ExecutionBudget):
             budget.limit_seconds = min(worker_seconds, budget.task_limits['seconds'])
             budget.operation_limits = policy['operation'].copy()
         budget.operation_root = snapshot.get('operation_root')
+        if 'storyboard_limits' in snapshot:
+            budget.operation_limits = snapshot['storyboard_limits'].copy()
         budget.is_chapter_batch = 'chapter_batch' in snapshot
         if extensions := snapshot.get('operation_extensions'):
             # 只有明确追加的整理任务获得一个任务上限，普通重试沿用原累计上限。
@@ -281,6 +291,7 @@ class ChapterBudget(ExecutionBudget):
         self.operation_used = {}
         self.context_window = None
         self.operation_root = None
+        self.storyboard_followups = 0
         self.is_chapter_batch = False
         self.provider_unavailable = False
         self.operation_limits = OPERATION_LIMITS.copy()

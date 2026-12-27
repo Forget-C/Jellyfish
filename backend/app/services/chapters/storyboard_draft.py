@@ -111,8 +111,11 @@ def _read_and_propose(llm, scope, skill_name, instruction):
             raise DirectingOutputError('未读到本场分镜依据')
         if not llm.budget.recovering:
             _control(llm, scope, 'model')
+        correction = skill_name in ("plan-shot-correction", "plan-prompt-correction")
+        review = correction or (skill_name == "plan-storyboard" and scope.storyboard.get('review'))
+        llm.budget.storyboard_followups = int(reading) + int(bool(review)) + int(bool(scope.storyboard.get('arrange')))
         reply = llm.invoke([prompt, *request.messages], tools=tools,
-                           semantic=not reading and skill_name in ("plan-shot-correction", "plan-prompt-correction"))
+                           semantic=not reading and correction)
         expected = 'tool_calls' if reading else 'stop'
         if reply.invalid_tool_calls or reply.response_metadata.get('finish_reason', expected) != expected:
             raise DirectingOutputError('分镜提交不完整')
@@ -287,6 +290,7 @@ def _detail(llm, scope, text, prompt):
                        previous=shots[-1].model_dump() if shots else None)
         if not llm.budget.recovering:
             _control(llm, scope, 'model')
+        llm.budget.storyboard_followups = len(batches) + 1
         reply = llm.invoke([prompt, HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
         reason = reply.response_metadata.get('finish_reason', 'stop')
         if reason == 'length' and len(positions) > 1:
@@ -371,6 +375,7 @@ def review_draft(llm, scope, shots):
     skill = skill_catalog(Path(__file__).with_name('skills'))['plan-shot-review']
     if not llm.budget.recovering:
         _control(llm, scope, 'model')
+    llm.budget.storyboard_followups = 0
     reply = llm.invoke([SystemMessage(content=skill.instructions()),
                         HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
     review = _read_review(reply, gaps, coverage, correction)

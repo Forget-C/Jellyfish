@@ -382,7 +382,7 @@ def test_local_correction():
     """一镜补声，独立复核后仍须人工采用。"""
     assert not (BACKEND / '.env').exists()
     replies = Replies()
-    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+    with workload(replies, provider_handler=observe, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)
         scenes = [dict(id='mill', items=[dict(id='a', kind='action', text=TEXT),
@@ -452,6 +452,8 @@ def test_local_correction():
         assert data(client.post(url, json=body))['task_id'] == task_id
         assert len(receipts) == baseline + 2 and data(client.get(path)) == initial
         worker = launch()
+        if os.getenv(TARGET_ENV):
+            launch()
         task = execute(client, worker, accepted)
         assert task['status'] == 'succeeded', task.get('error')
         assert task['usage']['plan']['corrections'] == 7
@@ -487,7 +489,9 @@ def test_local_correction():
             request = dict(body, revision=5, request_id=str(uuid4()), shot_review=action)
             if proposal == dict(append='门合拢'):
                 request['shot_review'] = dict(action, restart=True)
-            task = execute(client, worker, client.post(url, json=request))
+            accepted = client.post(url, json=request)
+            assert accepted.is_success, (proposal, accepted.text)
+            task = execute(client, worker, accepted)
             assert task['status'] == 'succeeded'
             if proposal == dict(append='门合拢'):
                 assert '转身关门' not in str(receipts[count:]) and '门半掩' not in str(receipts[count:])

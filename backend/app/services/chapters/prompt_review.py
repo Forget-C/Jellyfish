@@ -191,6 +191,7 @@ def _attempt(llm, scope, instruction, codes):
         payload = dict(candidate=answer.text, correction=board['inspection']['correction'], prompts=board['prompt_review'])
         if not llm.budget.recovering:
             _control(llm, scope, 'model')
+        llm.budget.storyboard_followups = 0
         review = llm.invoke([SystemMessage(content=skill.instructions()),
                              HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
         return answer, Recheck.model_validate_json(review.text)
