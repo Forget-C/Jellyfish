@@ -328,9 +328,20 @@ def test_selected_review():
         data(accepted)
         task = execute(client, worker, accepted)
         assert task['status'] == 'succeeded'
-        assert task['result']['draft_review'] == dict(complete=False, findings=[
-            dict(finding, target='b', position=3, severity='uncertain')])
+        review = task['result']['draft_review']
+        assert not review['complete']
+        assert review['findings'][0]['target'] == 'c' and review['findings'][0]['position'] == 0
+        assert review['findings'][1:] == [dict(finding, target='b', position=3, severity='uncertain')]
         evidence = json.loads(receipts[-1]['request']['messages'][-1]['content'])
         assert evidence['storyboard']['inspection']['coverage'] == {'a': [1], 'b': [2, 3, 4], 'c': []}
         assert [scene['id'] for scene in evidence['scenes']] == ['mill', 'later']
         assert data(client.get(path)) == initial
+        waiting = dict(body, target='later', request_id=str(uuid4()), wait_for_scene='mill',
+                       shot_review=dict(focus='all'))
+        assert client.post(url, json=waiting).status_code == 422
+        replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(findings=[])), 'stop')])
+        full = dict(body, request_id=str(uuid4()), shot_review=dict(focus='all'))
+        task = execute(client, worker, client.post(url, json=full))
+        report = task['result']['draft_review']
+        assert report['complete']
+        assert [(f['target'], f['position'], f['severity']) for f in report['findings']] == [('c', 0, 'error')]

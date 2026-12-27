@@ -478,8 +478,8 @@ async def submit_direction(db, chapter, plan_id, body):
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
     profession = body.single_profession()
-    if body.shot_review and not body.storyboard:
-        raise HTTPException(422, '指定审查仅用于分镜')
+    if body.shot_review and (not body.storyboard or body.wait_for_scene):
+        raise HTTPException(422, '只读审查不能同时授权其他专业或等待生成')
     if body.wait_for_scene and not body.storyboard:
         raise HTTPException(422, '仅分镜可授权等待直接前场')
     if body.storyboard and (body.coordinate_from or body.suggestion):

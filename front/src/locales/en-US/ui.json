@@ -9329,5 +9329,6 @@
   "只读本次工作场次的剧本、设计与要求及上述镜头，不改稿。默认文本模型请求两次，费用未知。": "Read the selected scenes, designs, requirements and shots above without changing them. Two requests to the default text model. Cost unknown.",
   "授权只读审查": "Authorize read-only review",
   "资料受限": "Limited evidence",
+  "本版未做全面审查的镜头": "Shots without a full review in this revision",
   "已查": "Reviewed"
 }

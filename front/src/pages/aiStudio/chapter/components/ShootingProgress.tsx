@@ -105,6 +105,11 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
     const number = script.scenes.indexOf(scene) + 1
     const positions = new Map([[scene.id, ''], ...scene.items.map(item => [item.id, item.text] as const),
       ...(scene.participants ?? []).map(person => [person.id, person.name] as const)])
+    const reviewed = new Set(tasks?.flatMap(task =>
+      task.metadata?.revision === plan.revision && task.result?.draft_review?.complete &&
+      task.metadata.inspection === 'all' ? task.metadata.inspected_shots ?? [] : []))
+    const unchecked = plan.shots?.flatMap((row, index) =>
+      !reviewed.has(row.id) && row.item_ids.some(id => positions.has(id)) ? [index + 1] : [])
     const decisions = sceneDesigns(scene, direction)
     for (const target of positions.keys()) {
       const local = direction?.decisions?.[target]
@@ -177,6 +182,7 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
       <strong>{t('第 {{count}} 场', { count: number })} · {scene.heading || scene.title || scene.location} · {
         !items.length && !waits.length ? t('尚未处理') : partial ? t('部分完成') : t('设计进度')
       } · {t('必要待办')} {todos}</strong>
+      {!!unchecked?.length && <p>{t('本版未做全面审查的镜头')} · {unchecked.join('、')}</p>}
       {waits.map(item => <p key={item.id}>{t('待补资料')} · {item.text}</p>)}
       {items.map(({ part, target, state, text, task }, i) => part === 'storyboard' && task ?
         <article key={task.task_id}>
@@ -184,7 +190,8 @@ function ProgressRows({ adoptDraft, plan, work, directionTask, disabled, latestT
           {!plan.adopted_drafts?.[task.task_id] && task.metadata?.review_revision === plan.revision &&
             !!task.metadata.eligible_shots?.length &&
             <Button size="small" disabled={disabled} onClick={() => adoptDraft(task.task_id)}>{t('采用合格分镜')}</Button>}
-          {task.metadata?.inspected_shots && <p>{t('审查镜头')} · {task.metadata.inspected_shots.map((id: string) => {
+          {task.metadata?.inspected_shots && <p>{task.metadata.inspection === 'all' ? t('全面审查') :
+            task.metadata.inspection === 'coverage' ? t('覆盖') : labels[task.metadata.inspection]} · {t('审查镜头')} · {task.metadata.inspected_shots.map((id: string) => {
             const index = plan.shots?.findIndex(row => row.id === id) ?? -1
             return index < 0 ? id : index + 1
           }).join('、')}</p>}
