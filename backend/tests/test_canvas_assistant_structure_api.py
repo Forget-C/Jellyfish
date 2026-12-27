@@ -1231,6 +1231,7 @@ async def test_approved_video_inputs_compile_once(canvas_client, monkeypatch, su
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('answer', 'change_target'), [
+    ('保留并结束', False), ('否', False), ('无法确认', False), ('拒答', False), ('放弃可选项', False),
     ('改为 3 秒', False), ('暂缓这一项', False), ('改为 3 秒', True), ('暂缓这一项', 'capability'), ('暂缓这一项', 'deleted'),
 ])
 async def test_parameter_question_preserves_design_and_independent_preview(canvas_client, monkeypatch, answer, change_target):
@@ -1258,6 +1259,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
     canvas = (await canvas_client.get(path)).json()['data']
     design = '用 2.5 秒留出半拍，再切到近景。'
     options = ['改为 3 秒', '暂缓这一项']
+    sends = []
     tool_send = httpx.AsyncClient.send
 
     def edit_group(title, card, field, value):
@@ -1272,6 +1274,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
         received = {m['tool_call_id']: m['content'] for m in payload['messages'] if m['role'] == 'tool'}
         call = None
         content = None
+        sends.append(received)
         if not received:
             call = ('read', 'read_canvas', {})
         elif 'original-preview' not in received:
@@ -1330,6 +1333,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
         })
         assert changed.is_success, changed.text
         current_document = (await canvas_client.get(path)).json()['data']['document']
+    count = len(sends)
     session = canvas_chat_url(path)
     accepted = await canvas_client.post(session + '/turns/choose-duration/answer',
                                        json={'question_id': question['id'], 'answer': answer})
@@ -1338,6 +1342,14 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
                                           after=accepted.json()['data']['cursor'])
     assert completed['type'] == 'turn.completed'
     result = completed['detail']
+    if answer == '保留并结束':
+        assert len(sends) == count
+        assert design in result['reply']
+        assert result['preview'] == question['preview']
+        assert result['proposal_issues']
+        assert not result.get('proposal')
+        assert (await canvas_client.get(path)).json()['data']['document'] == current_document
+        return
     if not change_target:
         assert answer in result['reply']
     assert design in result['reply']

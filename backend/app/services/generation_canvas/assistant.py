@@ -665,10 +665,13 @@ class CanvasAssistant:
             if answer.continuation is None:
                 raise HTTPException(422, 'Choose whether to continue or defer this budget request')
             if answer.continuation == 'defer' or question['continuation'] == 'new_turn':
-                await self._finish_budget_question(session, pending, command, answer, on_accepted)
+                await self._finish_question(session, pending, command, answer, on_accepted)
                 return
         elif answer.continuation is not None:
             raise HTTPException(422, 'This question does not request budget continuation')
+        elif question.get('id') == answer.question_id and answer.answer in ('保留并结束', '保留有效成果并结束'):
+            await self._finish_question(session, pending, command, answer, on_accepted)
+            return
         if question.get('id') == answer.question_id and 'card_choices' in pending:
             canvas = await self.store.get(canvas_id)
             draft = command.context
@@ -704,7 +707,7 @@ class CanvasAssistant:
                 'validated_preview': None}
         await self.send(canvas_id, command, answer=answer, on_accepted=on_accepted, conversation_generation=conversation_generation)
 
-    async def _finish_budget_question(self, session, pending, command, answer, on_accepted):
+    async def _finish_question(self, session, pending, command, answer, on_accepted):
         """Close the source and atomically admit at most one explicitly authorized successor."""
         canvas_id = session.canvas_id
         continued_turn_id = uuid4().hex if answer.continuation == 'continue' else None
@@ -1857,8 +1860,9 @@ class CanvasAssistant:
                              '唯一符合就继续；用户要求全部时逐项预演。多个合理候选、仅有候选与描述冲突或要求超出明确选区时，'
                              '调用 ask_canvas_question，candidates 填真实 card_id 和区分同名卡的正文摘要。'
                              '无匹配时说明查找范围，请用户补充描述或选卡。收到选择后按该 ID 重新读 detail，再预演。'
-                             '参数有取舍时只问未决定的部分，指明组名、受限值、实际支持的选项、各自影响和暂缓选项。答复后只重验受影响的改动组及依赖。'
-                             '创作问题的回答不代表用户批准画布写入或生成。')
+                             '参数有取舍时只问未决定的部分，指明组名、受限值、实际支持的选项、各自影响和暂缓选项。'
+                             '提供“保留并结束”选项。答复后只重验受影响的改动组及依赖。未知或暂缓不要代选，拒答不要重问，否定或放弃仅排除对应项。'
+                             '创作问题的回答不代表用户批准画布写入、提示词采用、生成或送验。')
             guidance += skill_guidance()
             guidance += ('审批分组以可独立执行的依赖为单位，最多 8 组，每组建议约 8 项。'
                          '保留同组引用与连线的依赖，必要时每组可以超过 8 项。')
