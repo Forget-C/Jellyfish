@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.core.contracts.model_capabilities import VideoOperationMode
+from app.schemas.studio.production_position import ShotProductionPosition
 from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
                                                   ParticipantArrangement, ProductionObject, SharedLook)
 from app.schemas.studio.projects import ProjectRequirements
@@ -334,7 +336,24 @@ class PlanVideoSelection(BaseModel, extra="forbid", str_strip_whitespace=True):
     model_id: str | None = Field(min_length=1, description="模型编号，null 明确仅做设计")
 
 
+class VideoPosition(BaseModel, extra="forbid", allow_inf_nan=False, str_strip_whitespace=True):
+    """主拍法沿用镜头 UUID。起止为镜内秒，生成时长可包含余量。"""
+    shot_id: UUID
+    approach_id: UUID
+    position: ShotProductionPosition
+    start_seconds: float = Field(ge=0, strict=True)
+    end_seconds: float = Field(gt=0, strict=True)
+    model_id: str = Field(min_length=1)
+    mode: VideoOperationMode
+    resolution: str | None = Field(None, min_length=1)
+    ratio: str = Field(min_length=1)
+    seconds: int = Field(gt=0, strict=True)
+    audio: bool | None = Field(None, strict=True)
+    references: list[Literal["image", "video", "audio"]] = Field(default_factory=list)
+
+
 class PlanSave(BaseModel):
+    plan_video: list[VideoPosition] | None = Field(None, min_length=1, description="同镜主拍法的完整视频安排")
     adopt_structure: str | None = Field(None, min_length=1, max_length=64, description="采用本修订明确授权的结构建议")
     adopt_draft: str | None = Field(None, min_length=1, max_length=64, description="采用已审分镜任务中的合格镜头")
     video_selection: PlanVideoSelection | None = Field(None, description="省略时新方案使用可规划默认模型，已有方案保持原值")
@@ -411,6 +430,7 @@ class PlanRead(PlanIdentity):
     shot_splits: list[ShotSplitRecord] = Field(default_factory=list)
     shots: list[PlanShot] = Field(default_factory=list)
     adopted_drafts: dict[str, list[UUID | None]] = Field(default_factory=dict, description="按任务内候选顺序记录正式镜头编号，未采用为 null")
+    video_positions: list[VideoPosition] = Field(default_factory=list)
     video_models: dict[str, str | None] = Field(default_factory=dict, description="按正式场次保存的目标模型编号，null 仅做设计")
     requirements: PlanRequirements | None
     chapter_id: str

@@ -15,7 +15,12 @@ import type { PlanShot } from './PlanShot';
 import type { PlanVideoSelection } from './PlanVideoSelection';
 import type { SharedLook } from './SharedLook';
 import type { SplitShot } from './SplitShot';
+import type { VideoPosition } from './VideoPosition';
 export type PlanSave = {
+    /**
+     * 同镜主拍法的完整视频安排
+     */
+    plan_video?: (Array<VideoPosition> | null);
     /**
      * 采用本修订明确授权的结构建议
      */
