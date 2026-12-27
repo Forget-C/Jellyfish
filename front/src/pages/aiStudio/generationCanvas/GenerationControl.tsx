@@ -130,6 +130,18 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
     }
     return [card.id, { references, text, ready, media, automatic, reason, produced, pending, visible: matches[filter] }]
   }))
+  // 只沿已采用的末帧引用反查受影响卡片，候选连线和固定选帧不跟随。
+  const followers = new Map<string, Set<string>>()
+  for (const [target, state] of states) {
+    for (const { source } of state.references) {
+      if (source?.type !== 'processor.last_frame') continue
+      const upstream = canvas.edges?.find(edge => edge.target_card === source.id && edge.target_port === 'video')?.source_card
+      if (!upstream) continue
+      const targets = followers.get(upstream) ?? new Set<string>()
+      targets.add(target)
+      followers.set(upstream, targets)
+    }
+  }
   const visible = (id: string) => states.get(id)?.visible
   const visibleIds = models.filter(card => visible(card.id)).map(card => card.id)
   const selectedIds = new Set(checked)
@@ -182,12 +194,15 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
             {source && 'frame_origin' in source && source.frame_origin && <small>
               {t('固定来源')} · {source.frame_origin.source_file_id} · {(source.frame_origin.at_ms / 1000).toFixed(3)} {t('秒')}
             </small>}
+            {source?.type === 'processor.last_frame' && <small>{t('动态末帧')}{image && !waiting ? ' · ' + image : ''}</small>}
             {waiting && <small>{t('等待素材')}</small>}
             {waiting && states.get(card_id)?.ready && <Button size="small" disabled={checking || selectedIds.has(card_id)}
               onClick={() => change([card_id], true)}>{t(selectedIds.has(card_id) ? '已加入前置卡' : '加入前置卡')}</Button>}
             {waiting && source && <Button size="small" onClick={() => onPrerequisite(card_id)}>{t('定位前置')}</Button>}
           </Flex>
         })}
+        {Array.from(followers.get(card.id) ?? []).map(target => <Button size="small" key={target} style={{ height: 'auto', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+          onClick={() => onLocate(target)}>{t('定位动态末帧使用卡片 {{name}}', { name: canvas.display_titles?.['card:' + target] || target })}</Button>)}
         <small>{t(canvasNodeLabel(node) || '尚未生成')} · {outputs ? count ? t('{{count}} 项成果', { count }) : t('尚无成果') : t('正在读取成果')}</small>
         {node?.task_id && (node.status === 'cancelled' || node.stage === 'cancelling') &&
           <CancellationStatus key={node.id} node={node} />}

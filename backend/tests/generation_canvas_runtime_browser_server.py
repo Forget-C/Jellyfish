@@ -1923,10 +1923,17 @@ async def lifespan(_app):
                     remote = 'storyboard-video'
                     if control.get('media_cancel_reply'):
                         remote += '-' + str(len(control['media_calls']))
+                    if json.loads(request.content).get('prompt') in control.get('media_hold_prompts', []):
+                        remote = 'held-video-' + str(len(control['media_calls']))
                     while control['media_hold']:
                         await asyncio.sleep(.02)
                     return httpx.Response(200, json={'task_id': remote})
                 control.setdefault('video_queries', []).append(request.url.path)
+                remote = request.url.path.split('/')[-2]
+                if remote.startswith('held-video-'):
+                    prompt = control['media_calls'][int(remote.split('-')[-1]) - 1]['body']['prompt']
+                    if prompt in control.get('media_hold_prompts', []):
+                        return httpx.Response(200, json={'state': 'processing'})
                 while (control.get('media_poll_reply') == 'hold_cancelled'
                        and any(remote in request.url.path for remote in control.get('video_cancellations', []))):
                     await asyncio.sleep(.02)

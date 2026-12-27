@@ -24,10 +24,17 @@ try {
   { id: 'rain', type: 'model.video', model_id: 'story-video-model', config: { seconds: 5, resolution: '720p', ratio: '16:9' },
     prompt: { segments: [{ kind: 'text', id: 't', text: '雨夜' }] } })
   document.cards.push({ ...document.cards.at(-1), id: 'after' })
+  document.cards.push({ id: 'tail', type: 'processor.last_frame' },
+    { ...document.cards.at(-1), id: 'follow', prompt: { segments: [{ kind: 'text', id: 'f', text: '动态承接' }] },
+      input_bindings: [{ id: 'dynamic', input_port: 'first_frame', source: { canvas_id: id, card_id: 'tail', port_id: 'image', position: 0 } }] })
+  document.edges = [
+    { id: 'clip', source_card: 'rain', source_port: 'video', target_card: 'tail', target_port: 'video' },
+    { id: 'dynamic', source_card: 'tail', source_port: 'image', target_card: 'follow', target_port: 'first_frame' },
+  ]
   const front = document.cards.find(card => card.id === 'rain')
   front.config = { ...front.config, seconds: 8 }
   front.input_bindings = []
-  document.input_order = { rain: { first_frame: ['first_frame'], last_frame: ['last_frame'] } }
+  document.input_order = { tail: { video: ['clip'] }, follow: { first_frame: ['dynamic'] }, rain: { first_frame: ['first_frame'], last_frame: ['last_frame'] } }
   for (const [port, color] of [['first_frame', 'red'], ['last_frame', 'magenta']]) {
     const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=128x128',
       '-frames:v', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1'])
@@ -65,6 +72,9 @@ try {
   const current = await send(url(''))
   current.document.cards.find(c => c.id === 'shot').production_positions[0].selection = selected
   await send(url(''), { request_id: crypto.randomUUID(), expected_revision: current.revision, document: current.document }, 'PUT')
+  // 自动提取也会新增文件，在提取完成后再检查取消选帧无副作用。
+  const follow = () => send(url('/precheck'), { card_id: 'follow' })
+  await wait(async () => (await follow()).can_run)
   const fileCount = (await send(url('/files'))).items.length
   await page.goto(origin + '/projects/canvas-project/chapters/rain/canvases/' + id)
   const button = name => page.getByRole('button', { name, exact: true })
@@ -114,6 +124,67 @@ try {
   const pixel = execFileSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-vf', 'scale=1:1', '-pix_fmt', 'rgb24',
     '-f', 'rawvideo', 'pipe:1'], { input: bytes })
   assert.ok(pixel[1] > 230 && pixel[0] < 20 && pixel[2] < 20, pixel.toString('hex'))
+  const controls = api + '/test/runtime-controls'
+  const first = preview => preview.input.video_media.frames.first.file_id
+  const prior = await follow()
+  assert.ok(prior.can_run, JSON.stringify(prior.diagnostics))
+  const yellow = await download(first(prior))
+  const color = input => execFileSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-vf', 'scale=1:1', '-pix_fmt', 'rgb24',
+    '-f', 'rawvideo', 'pipe:1'], { input })
+  const priorPixel = color(yellow)
+  assert.ok(priorPixel[0] > 230 && priorPixel[1] > 230 && priorPixel[2] < 20)
+  await send(controls, { media_hold_prompts: [prior.input.text] })
+  const accepted = await send(url('/runs'), { request_id: crypto.randomUUID(), preview_token: prior.preview_token })
+  const call = await wait(async () => (await send(controls)).media_calls.find(item => item.body.prompt === prior.input.text))
+  assert.deepEqual(Buffer.from(call.body.images[0].split(',')[1], 'base64'), yellow)
+  const published = await generate(['black', 'white', 'cyan'])
+  const updated = await wait(async () => {
+    const next = await follow()
+    return next.can_run && first(next) !== first(prior) && next
+  })
+  const pending = (await send(url('/runtime'))).runs.find(item => item.id === accepted.run_id)
+  assert.notEqual(pending.lifecycle, 'finished')
+  assert.equal(first(pending.nodes[0].basis), first(prior))
+  await send(controls, { media_hold_prompts: [] })
+  await wait(async () => (await send(url('/runtime'))).runs.find(item => item.id === accepted.run_id && item.lifecycle === 'finished'))
+  await page.reload()
+  await open()
+  const control = page.getByRole('complementary', { name: '生成控制' })
+  await control.getByText('动态末帧 · ' + first(updated), { exact: true }).waitFor({ timeout: 4000 })
+  await control.getByRole('button', { name: '定位动态末帧使用卡片 follow', exact: true }).waitFor({ timeout: 4000 })
+  const state = await send(url('/runtime'))
+  assert.equal(state.runs.length, 5)
+  const original = state.runs.find(item => item.id === accepted.run_id).nodes[0]
+  assert.equal(original.status, 'succeeded', original.error_message)
+  assert.equal(first(original.basis), first(prior))
+  assert.deepEqual(await download(first(prior)), yellow)
+  assert.equal(first(await follow()), first(updated))
+  const cyan = color(await download(first(updated)))
+  assert.ok(cyan[0] < 20 && cyan[1] > 230 && cyan[2] > 230, cyan.toString('hex'))
+  assert.equal(first(await send(url('/precheck'), { card_id: 'after' })), saved.file_id)
+  assert.deepEqual(await download(saved.file_id), bytes)
+  const reopened = (await send(url(''))).document
+  assert.deepEqual(reopened.cards.find(card => card.frame_origin).frame_origin, saved.frame_origin)
+  assert.equal(reopened.cards.find(c => c.id === 'shot').production_positions[0].selection.file_id, selected.file_id)
+  assert.equal((await send(controls)).media_calls.length, 5)
+  // 成功但仅入历史的上游结果不能刷新动态末帧。
+  await send(controls, { media_hold: true })
+  encode(['white', 'black', 'red'])
+  const preview = await send(url('/precheck'), { card_id: 'rain' })
+  const history = await send(url('/runs'), { request_id: crypto.randomUUID(), preview_token: preview.preview_token })
+  await wait(async () => (await send(controls)).media_calls.length === 6)
+  const draft = await send(url(''))
+  draft.document.cards.find(card => card.id === 'rain').prompt.segments[0].text = '雨后晴天'
+  await send(url(''), { request_id: crypto.randomUUID(), expected_revision: draft.revision, document: draft.document }, 'PUT')
+  await send(controls, { media_hold: false })
+  const historical = await wait(async () => (await send(url('/runtime'))).runs.find(item => item.id === history.run_id && item.lifecycle === 'finished'))
+  assert.equal(historical.nodes[0].status, 'succeeded')
+  assert.equal(historical.nodes[0].current_output_updated, false)
+  assert.equal(first(await follow()), first(updated))
+  assert.equal(await control.getByRole('checkbox', { checked: true }).count(), 0)
+  await control.getByRole('button', { name: '定位动态末帧使用卡片 follow', exact: true }).click()
+  await page.locator('.generation-card-editor:visible').waitFor({ timeout: 4000 })
+  console.log('Dynamic handoff passed', accepted.run_id, published.run_id, first(prior), first(updated), cyan.toString('hex'))
   console.log('Shot handoff passed', id, run_id, tail.toString('hex'), pixel.toString('hex'))
 } finally {
   await cleanup()

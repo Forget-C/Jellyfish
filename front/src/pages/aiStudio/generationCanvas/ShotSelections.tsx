@@ -4,7 +4,7 @@ import { WorkbenchButton as Button } from '../../../components/workbench/Workben
 import type { CanvasDocument, CanvasSnapshot, ShotDesignCard, ShotProductionPosition, ShotSelection } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { arrangedPositions, officialPositions, positionText } from './ShotPositions'
-import { buildFileDownloadUrl } from '../assets/utils'
+import { ShotComparison } from './ShotComparison'
 
 type Position = ReturnType<typeof arrangedPositions>[number]
 
@@ -74,13 +74,14 @@ function OfficialArrangement({ shot, apply }: { shot: ShotDesignCard; apply?: (s
   </Flex>
 }
 
-export function ShotSelections({ canvas, shots, runs, onChange, onLocate }: {
+export function ShotSelections({ canvas, shots, runs, outputs, onChange, onLocate }: {
+  outputs?: CanvasSnapshot['current_outputs']
   onLocate: (id: string) => void
   canvas: CanvasDocument; shots: ShotDesignCard[]; runs: CanvasSnapshot['runs']; onChange?: (doc: CanvasDocument) => void
 }) {
   const t = useUiText()
-  const [preview, setPreview] = useState<{ shotId: string; positionId: string; pick: ShotSelection; url: string; failed?: boolean }>()
-  const label = (pick: ShotSelection) => pick.card_id + ' · ' + (pick.position == null
+  const [preview, setPreview] = useState<{ shotId: string; positionId: string; pick: ShotSelection; other?: ShotSelection; key: string }>()
+  const label = (pick: ShotSelection) => pick.card_id + ' · ' + (typeof pick.position !== 'number'
     ? t('外部成果') : t('结果 {{index}}', { index: pick.position + 1 }))
   return <div className="generation-files-list">
     {shots.map(shot => <section key={shot.id}>
@@ -92,11 +93,16 @@ export function ShotSelections({ canvas, shots, runs, onChange, onLocate }: {
         if (['audio', 'black', 'post', 'note'].includes(item.purpose)) return null
         const pick = item.selection
         const active = preview?.shotId === shot.id && preview.positionId === item.position_id ? preview : undefined
-        // 每次显式试看都重新鉴权，避免浏览器复用成果列表里已经解码的同一张图。
-        const show = (choice: ShotSelection) => setPreview({
-          shotId: shot.id, positionId: item.position_id, pick: choice,
-          url: buildFileDownloadUrl(choice.file_id) + '?preview=' + crypto.randomUUID(),
+        const show = (pick: ShotSelection) => setPreview({
+          shotId: shot.id, positionId: item.position_id, pick, key: crypto.randomUUID(),
         })
+        const actions = (choice: ShotSelection) => <>
+          <Button size="small" onClick={() => show(choice)}>{t('试看')} · {choice.file_id.slice(0, 8)}</Button>
+          {active && active.pick.file_id !== choice.file_id && active.pick.modality === choice.modality &&
+            <Button size="small" onClick={() => setPreview({ ...active, other: choice })}>
+              {t('对比')} · {choice.file_id.slice(0, 8)}
+            </Button>}
+        </>
         const choose = (selection?: ShotSelection) => {
           if (active) setPreview(undefined)
           const update = (p: ShotProductionPosition) => p.position_id === item.position_id ? { ...p, selection } : p
@@ -107,28 +113,26 @@ export function ShotSelections({ canvas, shots, runs, onChange, onLocate }: {
         }
         return <Flex vertical gap={6} key={item.position_id}>
           <strong>{positionText(t, item)} · {pick ? t('已选用') + ' ' + label(pick) : t('未选片')}</strong>
-          {active && (active.failed ? <Flex wrap gap={4}>
-            <span role="status">{t('选片原件读取失败')} · {label(active.pick)} · {active.pick.file_id.slice(0, 8)}</span>
-            <Button size="small" onClick={() => show(active.pick)}>{t('重试原件')}</Button>
-          </Flex> : <div key={active.url} onErrorCapture={() => setPreview(current =>
-            current === active ? { ...active, failed: true } : current)}>
-            <small>{t('试看')} · {label(active.pick)} · {active.pick.file_id.slice(0, 8)}</small>
-            {active.pick.modality === 'image'
-              ? <img className="generation-basic-image-preview" src={active.url}
-                data-preview-file-id={active.pick.file_id} alt={label(active.pick)} />
-              : <video className="generation-native-video" src={active.url} controls playsInline preload="metadata"
-                data-preview-file-id={active.pick.file_id} aria-label={label(active.pick)} style={{ width: '100%' }} />}
-          </div>)}
+          {active && <>
+            <div style={{ display: 'flex', gap: 6 }} key={active.key} onPlayCapture={event => {
+              event.currentTarget.querySelectorAll('video').forEach(video => { if (video !== event.target) video.pause() })
+            }}>
+              {[active.pick, active.other].map(choice => choice && <ShotComparison key={choice.file_id}
+                pick={choice} label={label(choice)} canvas={canvas} runs={runs} onChange={onChange}
+                latest={!!outputs?.[choice.card_id]?.some(output => output.file_id === choice.file_id)} />)}
+            </div>
+            <Button size="small" onClick={() => setPreview(undefined)}>{t('结束试看')}</Button>
+          </>}
           {pick && <Flex wrap gap={4}>
             <Button size="small" onClick={() => onLocate(shot.id)}>{t('定位镜头')}</Button>
-            <Button size="small" onClick={() => show(pick)}>{t('试看')} · {pick.file_id.slice(0, 8)}</Button>
+            {actions(pick)}
             <Button size="small" disabled={!onChange} onClick={() => choose()}>{t('取消选片')}</Button>
           </Flex>}
           {candidates(canvas, shot, item, runs).map(choice => {
             if (pick?.file_id === choice.file_id && pick.card_id === choice.card_id && pick.run_id === choice.run_id
               && pick.position === choice.position) return null
             return <Flex wrap gap={4} key={JSON.stringify(choice)}>
-              <Button size="small" onClick={() => show(choice)}>{t('试看')} · {choice.file_id.slice(0, 8)}</Button>
+              {actions(choice)}
               <Button size="small" disabled={!onChange} onClick={() => choose(choice)}>
                 {t(pick ? '替换为 {{name}}' : '选用 {{name}}', { name: label(choice) })}
               </Button>

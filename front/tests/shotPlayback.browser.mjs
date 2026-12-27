@@ -34,6 +34,8 @@ try {
     return { position_id: color + '-pos', purpose: 'segment', use_seconds: 1, external_sources: [{ card_id: color, file_id: file }] }
   }
   const first = await segment('blue', 440)
+  const variant = await segment('magenta', 550)
+  first.external_sources.push(...variant.external_sources)
   const second = await segment('lime', 880)
   const later = await segment('yellow', 660)
   document.cards.push({ id: 'red', type: 'content.image', file_id },
@@ -54,17 +56,7 @@ try {
     await saved()
   }
   const before = await send(path)
-  const start = async () => {
-    await button('设计预览').click()
-    await button('全画布').click()
-    await button('正式连播').click({ timeout: 4000 })
-  }
-  await start()
-  const player = page.getByRole('region', { name: '实际成果' })
-  const gap = () => player.getByText(/静待.*未选片/).waitFor({ timeout: 5000 })
-  for (const [name, channel, frequency] of [['blue', 2, 440], ['lime', 1, 880]]) {
-    await player.getByText(new RegExp(name)).waitFor()
-    const video = player.locator('video')
+  const verify = async (video, channel, frequency) => {
     const result = await video.evaluate(async el => {
       const audio = new AudioContext()
       const analyser = audio.createAnalyser()
@@ -79,6 +71,35 @@ try {
       return { pixel: [...ctx.getImageData(0, 0, 1, 1).data], duration: el.duration, tone, muted: el.muted }
     })
     assert.ok(result.pixel[channel] > 220 && result.duration > 1.5 && Math.abs(result.tone - frequency) < 30 && !result.muted, JSON.stringify(result))
+  }
+  const [blue, magenta] = first.external_sources.map(item => item.file_id.slice(0, 8))
+  await button('试看 · ' + blue).click()
+  await button('对比 · ' + magenta).click()
+  const players = page.getByRole('complementary', { name: '画布成果' }).locator('video[data-preview-file-id]')
+  assert.deepEqual(await players.evaluateAll(videos => videos.map(el => el.dataset.previewFileId)),
+    first.external_sources.map(item => item.file_id))
+  for (const [index, channel, frequency] of [[0, 2, 440], [1, 0, 550]]) {
+    const video = players.nth(index)
+    await video.evaluate(el => el.play())
+    await verify(video, channel, frequency)
+    assert.ok(await players.nth(1 - index).evaluate(el => el.paused),
+      JSON.stringify(await players.evaluateAll(videos => videos.map(el => [el.currentTime, el.paused, el.src]))))
+    assert.ok(await video.evaluate(el => el.currentTime > 0))
+  }
+  await button('结束试看').click()
+  assert.equal((await send(path)).revision, before.revision)
+  const start = async () => {
+    await button('设计预览').click()
+    await button('全画布').click()
+    await button('正式连播').click({ timeout: 4000 })
+  }
+  await start()
+  const player = page.getByRole('region', { name: '实际成果' })
+  const gap = () => player.getByText(/静待.*未选片/).waitFor({ timeout: 5000 })
+  for (const [name, channel, frequency] of [['blue', 2, 440], ['lime', 1, 880]]) {
+    await player.getByText(new RegExp(name)).waitFor()
+    const video = player.locator('video')
+    await verify(video, channel, frequency)
     await video.evaluate(el => new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Missing video end')), 4000)
       el.addEventListener('ended', () => { clearTimeout(timer); resolve(true) }, { once: true })
@@ -91,8 +112,11 @@ try {
   await player.getByText(/离开.*未选片/).waitFor()
   assert.equal(await player.locator('video').count(), 0)
   await button('全画布').click()
+  const denied = page.waitForResponse(response => response.url().includes('/files/' + first.external_sources[0].file_id + '/download?preview='),
+    { timeout: 4000 })
   await send(controls, { subject: ['default', 'artist'], denied_projects: [project] })
   await button('正式连播').click()
+  assert.equal((await denied).status(), 404)
   await player.getByText('选片原件读取失败').waitFor({ timeout: 4000 })
   assert.ok((await player.innerText()).includes('blue'))
   await send(controls, { subject: ['default', 'admin'], denied_projects: [] })

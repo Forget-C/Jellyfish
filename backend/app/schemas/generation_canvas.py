@@ -960,6 +960,9 @@ class CanvasDocument(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     schema_version: Literal[2] = 2
     cover_file_id: str | None = Field(default=None, min_length=1, max_length=36)
+    # 仅随画布记录文字，不参与文件授权、引用保护或选片判定。
+    material_notes: dict[Annotated[str, Field(min_length=1, max_length=36)], Annotated[str, Field(max_length=2000)]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value)
     display_titles: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     cards: list[CanvasCard] = Field(default_factory=list)
     edges: list[GenerationCanvasEdge] = Field(default_factory=list)
