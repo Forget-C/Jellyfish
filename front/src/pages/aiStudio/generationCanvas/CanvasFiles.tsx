@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Empty, Select, Spin } from 'antd'
 import { ControlOutlined, ArrowLeftOutlined, FileImageOutlined, FolderOpenOutlined, PlayCircleOutlined, SoundOutlined } from '@ant-design/icons'
 import { currentLanguage } from '../../../i18n'
@@ -6,13 +6,14 @@ import { useUiText } from '../../../uiText'
 import { WorkbenchButton as Button, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDetails } from '../../../components/workbench/WorkbenchDetails'
 import { StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasFilePage, CanvasFileRead, CanvasFileSource, FileType } from '../../../services/generated'
+import type { CanvasFilePage, CanvasFileRead, CanvasFileSource, FileType, ShotDesignCard } from '../../../services/generated'
 import { buildFileDownloadUrl, resolveAssetUrl } from '../assets/utils'
 import { CanvasFileExportActions, CanvasFileSelection, useCanvasFileExport } from './CanvasFileExport'
 import { FileOwnership } from '../files/components/FileOwnership'
 import { CanvasFileUsages } from './CanvasFileUsages'
 import { ImageCardPreview } from './ImageContentCardSummary'
 import { PlaybackContent } from './MediaContentEditor'
+import { arrangedPositions, positionText } from './ShotPositions'
 import { GenerationControl, type ProductionContext } from './GenerationControl'
 
 type UsageStatus = 'in_use' | 'unused'
@@ -44,6 +45,9 @@ export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publi
   const fileList = useRef<HTMLUListElement>(null)
   const open = view === 'files'
   const control = view === 'control'
+  const [grouped, setGrouped] = useState(false)
+  const shots = (canvas.cards ?? []).filter((card): card is ShotDesignCard => card.type === 'direction.shot')
+  const shotTitle = (shot: ShotDesignCard) => canvas.display_titles?.['card:' + shot.id] || shot.name || shot.id
   const [mediaType, setMediaType] = useState<FileType>()
   const [sourceCardId, setSourceCardId] = useState<string>()
   const [usageStatus, setUsageStatus] = useState<UsageStatus>()
@@ -94,6 +98,33 @@ export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publi
     })
     return () => { current = false; request.cancel() }
   }, [open, canvasId, projectId, mediaType, sourceCardId, usageStatus, page, queryKey, attempt, savedRevision, publication])
+
+  // 同一文件可用于多个位置，文件视图和导出仍按文件身份去重。
+  const rows = (currentResult?.items ?? []).map(file => {
+    const placements = shots.flatMap(shot => {
+      const positions = arrangedPositions(shot)
+      const title = shotTitle(shot)
+      const labels: string[] = []
+      for (const link of shot.productions ?? []) {
+        if (!file.sources.some(source => source.card_id === link.model_card_id)) continue
+        const position = positions.find(item => item.position_id === link.position_id)
+        labels.push(position ? title + ' · ' + positionText(uiText, position) : title)
+      }
+      for (const position of positions) {
+        if (position.external_sources?.some(source => source.file_id === file.file_id &&
+          file.sources.some(item => item.card_id === source.card_id))) {
+          labels.push(uiText('外部成果') + ' · ' + title + ' · ' + positionText(uiText, position))
+        }
+      }
+      return labels.length ? [{ id: shot.id, labels }] : []
+    })
+    return { file, placements }
+  })
+  const groups = grouped && shots.length ? [...shots.map(shot => ({
+    id: shot.id, title: shotTitle(shot),
+    items: rows.filter(row => row.placements.some(item => item.id === shot.id)),
+  })), { id: '', title: uiText('未关联'), items: rows.filter(row => !row.placements.length) }]
+    : [{ id: '', title: '', items: rows }]
 
   const scope = new URLSearchParams({ canvas: canvasId })
   if (projectId) {
@@ -176,27 +207,32 @@ export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publi
               <Button size="small" onClick={() => setAttempt(value => value + 1)}>{uiText('重试')}</Button>
             } />}
           {currentResult && <>
+              {!!shots.length && <Button size="small" onClick={() => setGrouped(!grouped)}>{uiText(grouped ? '按文件' : '按分镜')}</Button>}
               <small role="status">{uiText('共 {{count}} 项文件', { count: currentResult.pagination.total })}</small>
               {currentResult.items.length ? <ul ref={fileList} className="generation-files-list">
-                {currentResult.items.map(file => {
-                  const Icon = mediaIcons[file.media_type]
-                  const thumbnail = resolveAssetUrl(file.thumbnail) ?? (file.media_type === 'image' ? buildFileDownloadUrl(file.file_id) : undefined)
-                  return <li key={file.file_id} className="generation-drawer-row">
-                    <CanvasFileSelection fileId={file.file_id} name={file.name} state={exportState} />
-                    <Button className="generation-files-row" variant="quiet" aria-label={uiText('预览 {{name}}', { name: file.name })}
-                      onClick={event => { previewTrigger.current = event.currentTarget; setPreview(file) }}>
-                      <span className="generation-files-thumbnail">
-                        {thumbnail ? <img src={thumbnail} alt="" loading="lazy" /> : <Icon aria-hidden />}
-                      </span>
-                      <span className="generation-files-metadata">
-                        <strong>{file.name}</strong>
-                        <small>{uiText(mediaLabels[file.media_type])} · <time dateTime={file.created_at}>{formattedTime.format(new Date(file.created_at))}</time></small>
-                        <small>{file.sources.map(sourceName).join(' / ') || uiText('来源卡未知')}</small>
-                      </span>
-                    </Button>
-                    <CanvasFileUsages usage={file.used_by} onLocate={locate} />
-                  </li>
-                })}
+                {groups.filter(group => group.items.length).map(group => <Fragment key={group.id}>
+                  {group.title && <li role="presentation"><h4>{group.title}</h4></li>}
+                  {group.items.map(({ file, placements }) => {
+                    const Icon = mediaIcons[file.media_type]
+                    const thumbnail = resolveAssetUrl(file.thumbnail) ?? (file.media_type === 'image' ? buildFileDownloadUrl(file.file_id) : undefined)
+                    return <li key={file.file_id} className="generation-drawer-row">
+                      <CanvasFileSelection fileId={file.file_id} name={file.name} state={exportState} />
+                      <Button className="generation-files-row" variant="quiet" aria-label={uiText('预览 {{name}}', { name: file.name })}
+                        onClick={event => { previewTrigger.current = event.currentTarget; setPreview(file) }}>
+                        <span className="generation-files-thumbnail">
+                          {thumbnail ? <img src={thumbnail} alt="" loading="lazy" /> : <Icon aria-hidden />}
+                        </span>
+                        <span className="generation-files-metadata">
+                          <strong>{file.name}</strong>
+                          <small>{uiText(mediaLabels[file.media_type])} · <time dateTime={file.created_at}>{formattedTime.format(new Date(file.created_at))}</time></small>
+                          {placements.flatMap(item => !group.id || group.id === item.id ? item.labels : []).map((label, index) => <small key={index}>{label}</small>)}
+                          <small>{file.sources.map(sourceName).join(' / ') || uiText('来源卡未知')}</small>
+                        </span>
+                      </Button>
+                      <CanvasFileUsages usage={file.used_by} onLocate={locate} />
+                    </li>
+                  })}
+                </Fragment>)}
               </ul> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={uiText(mediaType || sourceCardId || usageStatus ? '没有符合筛选条件的文件' : '暂无画布文件')} />}
               {currentResult.pagination.max_page > 1 && <div className="generation-files-pagination">
