@@ -1,0 +1,110 @@
+import { execFileSync } from 'node:child_process'
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 's10a-playback-', port: 29371, apiPort: 28371, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
+})
+try {
+  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const project = 'canvas-project'
+  const query = '?project_id=' + project
+  const chapter = studio + '/chapters/retained'
+  await send(studio + '/chapters', { id: 'retained', project_id: project, title: '旧雨', index: 1, raw_text: '月下雨停。' })
+  const { id, document } = await send(chapter + '/canvases' + query + '&request_id=' + crypto.randomUUID(), undefined, 'POST')
+  const path = studio + '/generation-canvases/' + id + query
+  const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=128x128',
+    '-frames:v', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1'])
+  const uploaded = await page.request.post(studio + '/files/upload', { multipart: {
+    project_id: project, usage_kind: 'generation_upload', file: { name: 'red.png', mimeType: 'image/png', buffer },
+  } })
+  assert.ok(uploaded.ok(), await uploaded.text())
+  const file_id = (await uploaded.json()).data.id
+  const segment = async (color, frequency) => {
+    const bytes = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=128x128:r=20:d=1.6',
+      '-f', 'lavfi', '-i', 'sine=frequency=' + frequency + ':duration=1.6', '-c:v', 'libx264', '-bf', '0',
+      '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'])
+    const upload = await page.request.post(studio + '/files/upload', { multipart: {
+      project_id: project, usage_kind: 'generation_upload', file: { name: color + '.mp4', mimeType: 'video/mp4', buffer: bytes },
+    } })
+    assert.ok(upload.ok(), await upload.text())
+    const file = (await upload.json()).data.id
+    document.cards.push({ id: color, type: 'content.video', file_id: file })
+    return { position_id: color + '-pos', purpose: 'segment', use_seconds: 1, external_sources: [{ card_id: color, file_id: file }] }
+  }
+  const first = await segment('blue', 440)
+  const second = await segment('lime', 880)
+  const later = await segment('yellow', 660)
+  document.cards.push({ id: 'red', type: 'content.image', file_id },
+    { id: 'door', type: 'direction.shot', name: '开门', estimated_duration: { text: '1 秒' }, production_positions: [first, second],
+      alternatives: [{ alternative_id: 'still', replaces: 'whole', production_positions: [
+        { position_id: 'photo', purpose: 'key_frame', external_sources: [{ card_id: 'red', file_id }] },
+      ] }] },
+    { id: 'wait', type: 'direction.shot', name: '静待', production_positions: [{ position_id: 'missing', purpose: 'segment' }, later] },
+    { id: 'finish', type: 'direction.shot', name: '离开', production_positions: [{ ...later, position_id: 'only' }] })
+  await send(path, { request_id: crypto.randomUUID(), expected_revision: 0, document }, 'PUT')
+  await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('画布成果').click()
+  await button('镜头选片').click()
+  const saved = () => page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  for (const color of ['blue', 'lime', 'red', 'yellow']) {
+    await button('选用 ' + color + ' · 外部成果').first().click()
+    await saved()
+  }
+  const before = await send(path)
+  const start = async () => {
+    await button('设计预览').click()
+    await button('全画布').click()
+    await button('正式连播').click({ timeout: 4000 })
+  }
+  await start()
+  const player = page.getByRole('region', { name: '实际成果' })
+  const gap = () => player.getByText(/静待.*未选片/).waitFor({ timeout: 5000 })
+  for (const [name, channel, frequency] of [['blue', 2, 440], ['lime', 1, 880]]) {
+    await player.getByText(new RegExp(name)).waitFor()
+    const video = player.locator('video')
+    const result = await video.evaluate(async el => {
+      const audio = new AudioContext()
+      const analyser = audio.createAnalyser()
+      audio.createMediaElementSource(el).connect(analyser).connect(audio.destination)
+      await audio.resume()
+      await new Promise(resolve => setTimeout(resolve, 300))
+      const spectrum = new Float32Array(analyser.frequencyBinCount)
+      analyser.getFloatFrequencyData(spectrum)
+      const tone = spectrum.indexOf(Math.max(...spectrum)) * audio.sampleRate / analyser.fftSize
+      const ctx = document.createElement('canvas').getContext('2d')
+      ctx.drawImage(el, 0, 0)
+      return { pixel: [...ctx.getImageData(0, 0, 1, 1).data], duration: el.duration, tone, muted: el.muted }
+    })
+    assert.ok(result.pixel[channel] > 220 && result.duration > 1.5 && Math.abs(result.tone - frequency) < 30 && !result.muted, JSON.stringify(result))
+    await video.evaluate(el => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Missing video end')), 4000)
+      el.addEventListener('ended', () => { clearTimeout(timer); resolve(true) }, { once: true })
+    }))
+  }
+  await gap()
+  await button('指定镜头').click()
+  await page.getByRole('checkbox', { name: '离开' }).check()
+  await button('正式连播').click()
+  await player.getByText(/离开.*未选片/).waitFor()
+  assert.equal(await player.locator('video').count(), 0)
+  await button('全画布').click()
+  await send(controls, { subject: ['default', 'artist'], denied_projects: [project] })
+  await button('正式连播').click()
+  await player.getByText('选片原件读取失败').waitFor({ timeout: 4000 })
+  assert.ok((await player.innerText()).includes('blue'))
+  await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
+  assert.equal((await send(path)).revision, before.revision)
+  await button('设计预览').click()
+  await button('切换为备选 1').click()
+  await button('确认切换').click()
+  await saved()
+  await start()
+  await player.locator('img').evaluate(img => img.decode())
+  const displayed = Date.now()
+  await gap()
+  assert.ok(Date.now() - displayed > 800)
+  console.log('Official playback passed', id)
+} finally { await cleanup() }
