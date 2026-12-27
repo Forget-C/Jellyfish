@@ -23,6 +23,7 @@ const readCanvasChat = async (id, query = '') => (
   await (await fetch(canvasChatApi + '/' + id + '/snapshot' + query)).json()
 ).data.history
 const journey = '把镜头三的推近放慢并整理目标卡片布局，生成一版，再审看'
+const raceConflicts = !!process.env.CANVAS_ASSISTANT_CONFLICT_RACE_ONLY
 const conflictRequest = '请修改四张测试构图卡的正文'
 const linkRevisionNote = '将冲突连线改用关联参考'
 const parameterRequest = '确认 2.5 秒设计时长并更新构图说明'
@@ -134,7 +135,7 @@ const provider = createHttpServer(async (request, response) => {
     return
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
-  if (proposalOnly) proposalRequests.push(messages)
+  if (proposalOnly || raceConflicts) proposalRequests.push(messages)
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
   if (videoCompletion && !tools && feedbackText?.includes('逐卡核对')) {
     const content = JSON.stringify({ segments: [{ title: 'S01 · 雨巷', prompt: '沿街缓慢推近', seconds: 8 }] })
@@ -857,9 +858,10 @@ const provider = createHttpServer(async (request, response) => {
 })
 await new Promise((resolve, reject) => provider.once('error', reject).listen(0, '127.0.0.1', resolve))
 const python = process.env.CANVAS_BROWSER_PYTHON
+const approvalGate = join(output, 's02e6-approval-gate')
 const backend = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'python']), '-m', 'tests.generation_canvas_browser_server'], {
   cwd: join(root, '../backend'),
-  env: { ...process.env, CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: String(apiPort),
+  env: { ...process.env, ...(raceConflicts && { CANVAS_BROWSER_APPROVAL_GATE: approvalGate }), CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: String(apiPort),
     CANVAS_BROWSER_ASSISTANT_PROVIDER: 'http://127.0.0.1:' + provider.address().port,
     CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_ASSISTANT_REVIEW: '1',
  },
@@ -1821,9 +1823,10 @@ try {
       }
     }
     console.log('Verified a single decision per linked group, scoped text approval and revision on both canvases.')
-  } else if (process.env.CANVAS_ASSISTANT_CONFLICT_ONLY || process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY) {
+  } else if (raceConflicts || process.env.CANVAS_ASSISTANT_CONFLICT_ONLY || process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY) {
     const retryConflicts = !!process.env.CANVAS_ASSISTANT_CONFLICT_RETRY_ONLY
     for (const canvas of [free, scene]) {
+      if (raceConflicts) proposalRequests.length = 0
       const canvasUrl = suffix => canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id, suffix, canvas.project_id)
         : canvasApi + '/' + canvas.id + suffix
       const writeJson = (url, method, body) => fetch(url, {
@@ -1865,6 +1868,77 @@ try {
         if (!original) await delay(250)
       }
       assert.ok(original, JSON.stringify(history.turns.at(-1)))
+      if (raceConflicts) {
+        const observer = await browser.newContext()
+        assert.equal(original.groups.length, 4)
+        const reread = async () => (await (await observer.request.get(canvasUrl(''))).json()).data
+        const audit = async () => (await (await observer.request.get(session + '/snapshot' + projectQuery)).json()).data.history.turns
+        const text = result => result.document.cards.find(item => item.id === 'conflict-4').text
+        await writeFile(approvalGate, '')
+        const pending = writeJson(session + '/proposals/four-conflicts' + projectQuery, 'POST', {
+          action: 'approve', expected_revision: revision, decision_id: 'race-approve',
+          group_ids: original.groups.map(group => group.id),
+        })
+        let signed
+        for (let attempt = 0; attempt < 40 && !signed; attempt++) {
+          signed = (await audit()).find(turn => turn.request_id === 'four-conflicts').approval_audit?.find(entry =>
+            entry.outcome === 'approved' && entry.group_ids.includes(original.groups.at(-1).id))
+        }
+        assert.ok(signed, 'Expected a signed decision before the final write')
+        const edit = await writeJson(canvasUrl(''), 'PUT', {
+          request_id: 'manual-after-approval', expected_revision: revision,
+          document: { ...draft, cards: draft.cards.map(item => {
+            if (item.id === 'conflict-4') return { ...item, text: '批准后手改' }
+            if (item.id === 'linked-reference') return { ...item, text: '无关改动' }
+            if (['conflict-1', 'conflict-2'].includes(item.id)) return { ...item, text: '建议构图 ' + item.id.at(-1) }
+            return item
+          }) },
+        })
+        await rm(approvalGate)
+        assert.ok(edit.ok, await edit.clone().text())
+        const manual = (await edit.json()).data.revision
+        const receipt = await pending
+        assert.ok(receipt.ok, await receipt.clone().text())
+        assert.deepEqual((await receipt.json()).data.conflicts.map(item => item.card_id), ['conflict-4'])
+        const calls = proposalRequests.length
+        await page.reload()
+        await open()
+        const conflict = activeDecision('写入冲突')
+        await conflict.locator('summary').filter({ hasText: '查看差异' }).click()
+        for (const value of ['原始构图 4', '批准后手改', '建议构图 4']) await conflict.getByText(value, { exact: true }).waitFor()
+        await conflict.getByRole('button', { name: '同意', exact: true }).click()
+        const approval = activeDecision(approvalTitle)
+        await approval.waitFor()
+        await page.reload()
+        await open()
+        const before = await reread()
+        assert.equal(before.revision, manual + 1)
+        assert.equal(before.document.cards.find(item => item.id === 'conflict-3').text, '建议构图 3')
+        assert.equal(text(before), '批准后手改')
+        const versions = await audit()
+        const updated = versions.find(turn => turn.conflict_retry)
+        assert.equal(updated.proposal.state, 'pending')
+        assert.equal(updated.proposal.groups[0].edits[0].before, '批准后手改')
+        const version = approval.locator('summary').filter({ hasText: '待审版本' })
+        assert.equal(await version.getAttribute('title'), updated.request_id)
+        await version.click()
+        for (const value of ['批准后手改', '建议构图 4']) await approval.getByText(value, { exact: true }).first().waitFor()
+        assert.ok(versions.find(turn => turn.request_id === 'four-conflicts').approval_audit.some(entry =>
+          entry.outcome === 'conflict' && entry.decision_id === signed.decision_id))
+        await approval.getByRole('button', { name: '同意', exact: true }).click()
+        await panel.getByRole('status', { name: '画布执行结果' }).last().locator(':scope > p').filter({ hasText: /已写入 1 张/ }).waitFor()
+        const after = await reread()
+        assert.equal(after.revision, manual + 2)
+        assert.equal(after.document.cards.find(item => item.id === 'linked-reference').text, '无关改动')
+        assert.equal(text(after), '建议构图 4')
+        const applied = (await audit()).find(turn => turn.request_id === updated.request_id).approval_audit.find(entry => entry.outcome === 'applied')
+        assert.ok(applied && applied.decision_id !== signed.decision_id)
+        assert.equal(calls, 3)
+        assert.equal(proposalRequests.length, calls)
+        console.log(canvas.id, signed.decision_id, updated.request_id, applied.decision_id, calls, revision, manual, after.revision)
+        await observer.close()
+        continue
+      }
       assert.equal(original.groups.length, retryConflicts ? 4 : 5)
       const manualLink = { id: 'manual-link', source_card: 'conflict-1', source_port: 'text', target_card: 'linked-model', target_port: 'text' }
       const modified = await writeJson(canvasUrl(''), 'PUT', {
@@ -1906,7 +1980,11 @@ try {
       await progress(1)
       assert.equal(await decisionEntry('处理写入冲突').count(), 0)
       for (const label of ['当前问题', '模型建议', '影响范围']) await card.getByText(label, { exact: true }).waitFor()
-      assert.equal(await card.getByText(/再次编辑构图 2|手动构图 2|查看冲突明细/).count(), 0)
+      const details = card.locator('summary').filter({ hasText: '查看差异' })
+      assert.equal(await details.count(), 1)
+      await details.click()
+      for (const value of ['原始构图 2', '手动构图 2', '再次编辑构图 2', '建议构图 2']) await card.getByText(value, { exact: true }).waitFor()
+      await details.click()
       if (!retryConflicts) {
         await verifyDecisionPalettes(card, canvas.project_id ? 'storyboard-conflicts' : 'free-conflicts', 390)
       }
@@ -2035,7 +2113,7 @@ try {
       }
       assert.equal(updated.cards.find(card => card.id === 'conflict-2').text, '再次编辑构图 2')
     }
-    console.log('Verified forward conflict choices, lost-response replay and terminal rejection on both canvases.')
+    console.log('Verified conflict review on both canvases.')
   } else if (process.env.CANVAS_ASSISTANT_CARD_REVIEW_ONLY) {
     for (const canvas of [free, scene]) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)

@@ -5,6 +5,7 @@ import type { CanvasAssistantConflictConfirmationChoice, CanvasAssistantEditConf
 import { confirmationGroupScope, confirmationScopeSummary } from './assistantConfirmationScope'
 import { useUiText } from '../../../uiText'
 import { AssistantConfirmationOptions, type ConfirmationFeedbackState, type SubmitConfirmationFeedback, type ConfirmationAction } from './AssistantConfirmationOptions'
+import { currentText, fieldLabel } from './AssistantProposal'
 import { useConfirmationBatch, type ReadyConfirmationBatch } from './useConfirmationBatch'
 
 export type ConflictReviewScope = {
@@ -145,6 +146,25 @@ export function AssistantWriteConflicts({ document, cardTitles, placement, stora
           <p className="canvas-assistant-confirmation-summary">{currentGroups[0].group.suggestion}</p>}
         <strong>{uiText('影响范围')}</strong>
         <p>{confirmationScopeSummary(currentGroups, currentId, document, uiText)}</p>
+        <details className="canvas-assistant-approval-details">
+          <summary>{uiText('查看差异')}</summary>
+          {currentGroups.map(conflict => <div key={conflict.identity}>
+            {conflict.fields.map((field, index) => {
+              const latest = currentText(document, field)
+              const hasValues = field.original != null || field.suggested != null
+              return <div className="canvas-assistant-field-diff" key={index}>
+                <strong>{uiText(cardName(field.card_id))} · {latest === undefined
+                  ? uiText(conflict.group.title) : fieldLabel(field.target, uiText)}</strong>
+                {hasValues ? <dl>
+                  <dt>{uiText('原值')}</dt><dd>{field.original ?? '—'}</dd>
+                  <dt>{uiText('冲突时的值')}</dt><dd>{field.current ?? '—'}</dd>
+                  {latest !== undefined && latest !== field.current && <><dt>{uiText('当前值')}</dt><dd>{latest}</dd></>}
+                  <dt>{uiText('拟议值')}</dt><dd>{field.suggested ?? '—'}</dd>
+                </dl> : <p>{field.current}</p>}
+              </div>
+            })}
+          </div>)}
+        </details>
       </section>
       {currentGroups.some(conflict => conflict.failureReason) && <small role="status">{uiText('上次处理失败，此卡仍需确认。')}</small>}
       <small>{uiText('拒绝会保留画布当前值。')}</small>

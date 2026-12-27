@@ -445,7 +445,7 @@ function proposalSuggestion(edits: CanvasAssistantChange[], uiText: ReturnType<t
   return uiText('建议{{actions}}。', { actions: [...actions].join('、') })
 }
 
-function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<typeof useUiText>) {
+export function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<typeof useUiText>) {
   if (target.kind === 'acceptance_requirement') return uiText('验收要求')
   if (target.kind === 'card_display_title') return uiText('卡面标题')
   if (target.kind === 'reference_name') return uiText('参考名称')
@@ -454,7 +454,7 @@ function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<
   return target.kind === 'card_text' ? uiText('文本内容') : uiText('提示词')
 }
 
-export function currentText(draft: Record<string, unknown>, edit: CanvasAssistantChange) {
+export function currentText(draft: Record<string, unknown>, edit: Pick<CanvasAssistantChange, 'target' | 'card_id'>) {
   const { target } = edit
   const document = draft as CanvasDocument
   const cardId = edit.card_id
