@@ -552,19 +552,19 @@ class ChapterBudget(ExecutionBudget):
             text += f'局部修复还可请求 {self.local.requests - self.local.usage["requests"]} 次、执行 {int(self.local.remaining_seconds)} 秒，受任务总剩余额度约束。'
         return message.model_copy(update={'content': f'{message.content}\n{text}'})
 
-    def _reserve_division(self):
-        """补查请求与工具结果复核都必须给最终划分留下一个请求。"""
+    def _check_supplement_request(self):
+        """末次响应可独立保存分类，原文查询则至少需要一次后续推理。"""
         if self.division_input and self.source_spans:
             for scope, limit, used in (('task', self.requests, self.usage),
                                        ('operation', self.operation_limits['requests'], self.operation_used)):
-                if used.get('requests', 0) + 1 >= limit:
-                    raise BudgetExceeded(f'补分析范围 {self.source_spans} 请求次数不足，须为最终划分保留一次请求',
+                if used.get('requests', 0) >= limit:
+                    raise BudgetExceeded(f'补分析范围 {self.source_spans} 请求次数已达上限',
                                          scope, 'requests')
 
     def tool(self):
         """工具调用与触发它的模型请求独立计数。"""
         self.check()
-        self._reserve_division()
+        self._check_supplement_request()
         if self.usage['tools'] >= self.task_limits['tools']:
             raise BudgetExceeded('任务工具次数已达上限', 'task', 'tools')
         self.usage['tools'] += 1
@@ -606,7 +606,7 @@ class ChapterBudget(ExecutionBudget):
             self.review_message = (messages[-1].tool_call_id, messages[-1].content)
         if self.usage['requests'] >= self.requests:
             raise BudgetExceeded('任务模型请求次数已达上限', 'task', 'requests')
-        self._reserve_division()
+        self._check_supplement_request()
         # 不依赖特定模型的分词器。先按 UTF-8 字节预留，收到提供方用量后再结算。
         estimate = sum(len(str(message).encode()) for message in messages) + len(str(tools).encode())
         if self.usage['input'] + estimate > self.task_limits['input']:

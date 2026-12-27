@@ -69,7 +69,7 @@ async def test_reject_incomplete_handoff(missing):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('used,operation_left', [(0, None), (4, None), (5, None), (6, None), (0, 1)])
+@pytest.mark.parametrize('used,operation_left', [(0, None), (4, None), (5, None), (6, None), (0, 1), (0, 0)])
 async def test_supplement_spends_only_parent_requests(used, operation_left):
     task, inputs = parent(used)
     budget = ChapterBudget.for_task(task, 180)
@@ -98,9 +98,9 @@ async def test_supplement_spends_only_parent_requests(used, operation_left):
 
     budget.verify, budget.persist, budget.worker_id = verify, persist, 'worker'
     model = BudgetedModel(Provider(), budget)
-    if operation_left:
+    if operation_left is not None:
         budget.operation_used['requests'] = budget.operation_limits['requests'] - operation_left
-    if used >= 5 or operation_left:
+    if used >= 6 or operation_left == 0:
         with pytest.raises(BudgetExceeded, match='请求次数'):
             await asyncio.to_thread(supplement_division, model, inputs)
         assert not calls and not checkpoints

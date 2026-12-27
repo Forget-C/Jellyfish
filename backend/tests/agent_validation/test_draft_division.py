@@ -10,13 +10,15 @@ from time import monotonic
 
 import pytest
 
-from .controlled import BACKEND, CHAPTER, task_cap, wait_for, workload
-from .test_admission import MODEL
+from .controlled import BACKEND, CHAPTER, provider, task_cap, wait_for, workload
+from .handover import passage
+from .test_admission import MODEL, execute
 from .test_first_read import call
 from .shooting_baseline import DRAFT, rss, stream_provider
 
 
 RESUME = {
+    'spent': ('return-6', 6),
     'unsent': ('source-unsent', 0),
     'unknown': ('division-unrecorded', 1),
     'reset': ('call-2', 1),
@@ -28,29 +30,71 @@ RESUME = {
 }
 
 
-@pytest.mark.parametrize('case', [*RESUME, 'takeover', 'late', 'complete', 'gap', 'lookup', 'last_tool', 'unsupported', 'reserve', 'exhausted', 'outside', 'partial'])
-def test_classified_draft_reuses_submission_and_adopts_without_call(case):
-    missing = case != 'complete'
-    cap = {'last_tool': 2, 'reserve': 1, 'exhausted': 0}.get(case)
-    assert not (BACKEND / '.env').exists()
+def source_gap(missing):
     raw = '第一章\n雨🌧。\n雨🌧。\n勿航拍。'
     classes = [dict(id=str(i), start=start, end=end, excerpt=raw[start:end], category=kind)
                for i, (start, end, kind) in enumerate([
                    (0, 3, '文档信息'), (4, 11, '剧情正文'), (12, 16, '拍摄要求')])]
     if missing:
         classes.pop(1)
+    return raw, classes
+
+
+def test_chapter_update_searches_same_division_gap():
+    """相同原文及手工分类由章节更新独立提交，核对真正交付的范围与检索。"""
+    assert not (BACKEND / '.env').exists()
+    raw, classes = source_gap(True)
+    answer = dict(classifications=[passage(raw[4:11], '下雨')])
+    replies = iter([([call('weather', query='雨🌧。')], 'tool_calls'), (json.dumps(answer), 'stop')])
+    with workload(replies, provider_handler=provider) as (client, _, receipts, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, source_classifications=classes,
+                                        expected_basis_version=read()['basis_version'])).raise_for_status()
+        body = dict(scope='update', request_id='gap', spans=[dict(start=4, end=11)],
+                    basis_version=read()['basis_version'])
+        result = execute(client, launch(), client.post(CHAPTER + '/analysis/tasks', json=body))
+        assert result['status'] == 'succeeded', result.get('error')
+        print(result['task_id'], result['result']['goal'])
+        first, searched = receipts
+        data = json.loads(first['request']['messages'][-1]['content'])
+        assert (data['raw_text'], data['segment_start']) == (raw[4:11], 4)
+        feedback = searched['request']['messages'][-1]
+        assert feedback['tool_call_id'] == 'weather'
+        assert [m['start'] for m in json.loads(feedback['content'])['matches']] == [4, 8]
+        assert [row['excerpt'] for row in read()['source_classifications']] == ['第一章', raw[4:11], '勿航拍。']
+
+
+@pytest.mark.parametrize('case', [
+    *RESUME, 'takeover', 'late', 'complete', 'gap', 'lookup', 'sixth', 'limited', 'division_limited',
+    'last_tool', 'unsupported', 'reserve', 'exhausted', 'outside', 'partial',
+])
+def test_classified_draft_reuses_submission_and_adopts_without_call(case):
+    missing = case != 'complete'
+    cap = {'last_tool': 1, 'reserve': 1, 'exhausted': 0}.get(case)
+    assert not (BACKEND / '.env').exists()
+    raw, classes = source_gap(missing)
     body = dict(stage='division', revision=0, scenes=[], source_version=sha256(raw.encode()).hexdigest())
     draft = DRAFT.replace('/analysis?', '?')
 
     release = Event()
 
+    queries = iter(['雨🌧。', '雨🌧', '🌧。', '雨', '🌧'])
+
     def answer(request):
         if case == 'late':
             assert release.wait(40)
+        if (case == 'limited' and len(receipts) == 1) or (case == 'division_limited' and len(receipts) == 2):
+            return 429
         last = request['messages'][-1]
         if last['role'] == 'tool' or 'raw_text' in json.loads(last['content']):
             if case in ('lookup', 'last_tool') and last['role'] != 'tool':
                 return [call('weather', query='雨🌧。')]
+            if case in ('sixth', 'spent') and (query := next(queries, None)):
+                return [call(query, query=query)]
+            if case == 'spent':
+                return [call('extra', query='。')]
             if case == 'outside':
                 return json.dumps(dict(classifications=[dict(start=0, category='剧情正文', excerpt=raw[:3])]))
             if case == 'partial':
@@ -154,13 +198,47 @@ def test_classified_draft_reuses_submission_and_adopts_without_call(case):
             assert result['error_code'] == 'task_access_denied', result
             assert not opened['candidates'] and len(receipts) == 1
             return
+        if case in ('limited', 'division_limited'):
+            completed = case == 'division_limited'
+            assert result['status'] == 'failed' and not opened['candidates']
+            assert opened['retry_reuses_analysis'] == completed
+            assert len(receipts) == result['usage']['plan']['requests'] == 1 + completed
+            child = client.post(DRAFT, json=dict(body, revision=1)).raise_for_status().json()['data']['task_id']
+            status = '/api/v1/film/tasks/' + child
+            wait_for(worker, lambda: get(status + '/status')['status'] in {'succeeded', 'failed'})
+            assert get(status + '/result')['status'] == 'succeeded'
+            assert [row['http'] for row in receipts] == ([200, 429, 200] if completed else [429, 200, 200])
+            bodies = [json.loads(row['request']['messages'][-1]['content']) for row in receipts]
+            assert ['raw_text' in item for item in bodies] == [True, not completed, False]
+            assert '模型请求 2/6' in receipts[-1]['request']['messages'][0]['content']
+            assert len(get(DRAFT)['candidates']) == 2
+            original = get(path + '/result')
+            assert original['status'] == 'failed' and original['error'] == result['error']
+            assert original['usage']['stages'] == result['usage']['stages']
+            assert original['usage']['plan']['requests'] == 3
+            return
+        if case in ('sixth', 'spent'):
+            assert len(receipts) == result['usage']['plan']['requests'] == 6
+            assert result['usage']['plan']['tools'] == 5
+            assert receipts[-1]['request']['messages'][-1]['role'] == 'tool'
+            assert '模型请求 5/6' in receipts[-1]['request']['messages'][0]['content']
+            assert '/180 秒' in receipts[-1]['request']['messages'][0]['content']
+            if case == 'spent':
+                assert not opened['retry_reuses_analysis'] and not opened['candidates']
+                assert result['status'] == 'failed'
+                return
+            assert result['status'] == 'failed' and '次数已达上限' in result['error']
+            assert opened['retry_reuses_analysis'] and not opened['candidates']
+            return
         if case in ('last_tool', 'reserve', 'exhausted', 'outside', 'partial'):
             assert result['status'] == 'failed' and result['error'], result
             assert not opened['candidates']
-            assert len(receipts) == int(case in ('outside', 'partial', 'last_tool'))
-            reason = {'reserve': '保留一次请求', 'last_tool': '保留一次请求', 'exhausted': '次数已达上限',
+            assert len(receipts) == int(case in ('outside', 'partial', 'last_tool', 'reserve'))
+            reason = {'reserve': '次数已达上限', 'last_tool': '次数已达上限', 'exhausted': '次数已达上限',
                       'partial': '[[7, 11]]', 'outside': '未能完整对应原文'}
             assert reason[case] in result['error']
+            if case == 'reserve':
+                assert opened['retry_reuses_analysis']
             if case == 'last_tool':
                 assert result['usage']['plan']['tools'] == 0
             return
