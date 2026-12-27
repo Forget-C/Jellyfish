@@ -1,5 +1,6 @@
 // Use tests.support.file_media_access with a fresh synth database and bucket on
 // 33281/39281. Serve the API on 51281 and Vite with /api proxy on 41281.
+import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { chromium } from 'playwright'
@@ -13,10 +14,26 @@ async function data(response) {
   assert.ok(response.ok(), await response.text())
   return (await response.json()).data
 }
+const calls = []
+const provider = createServer((request, response) => {
+  calls.push(request.url)
+  response.writeHead(400).end()
+})
 try {
+  await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve))
   const page = await browser.newPage({ baseURL })
   page.setDefaultTimeout(12000)
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const providerId = randomUUID().slice(0, 8)
+  await data(await page.request.post('/api/v1/llm/providers', { data: {
+    id: providerId, name: providerId, provider_key: 'openai', api_key: 'synthetic',
+    base_url: 'http://127.0.0.1:' + provider.address().port,
+  } }))
+  await data(await page.request.post('/api/v1/llm/models', { data: {
+    id: providerId, name: 'gpt-4o-mini', category: 'text', provider_id: providerId,
+  } }))
+  const tasks = async () => (await data(await page.request.get('/api/v1/film/tasks'))).items
+  assert.deepEqual(await tasks(), [])
   const unexpected = []
   page.on('request', req => {
     const path = new URL(req.url()).pathname
@@ -57,9 +74,15 @@ try {
   }))
   const name = other.document.name
   await renameFreeCanvas(page, name)
-  await page.goto('/projects/' + project + '?tab=chapters')
-  await page.getByRole('button', { name: '画布', exact: true }).waitFor()
-  await page.goto('/canvases')
+  const second = project + '-second'
+  await data(await page.request.post(studio + '/projects', { data: { id: second, name: second, style: '真人都市' } }))
+  for (const current of [project, second]) {
+    await page.goto('/')
+    await page.locator('a[href="/projects/' + current + '"]').first().click()
+    await page.waitForURL(url => url.pathname === '/projects/' + current)
+    await page.getByText(current, { exact: true }).first().waitFor()
+  }
+  await page.locator('a[href="/canvases"]').first().click()
   const search = page.waitForResponse(r => {
     const url = new URL(r.url())
     return url.pathname === canvases && url.searchParams.get('q') === name
@@ -85,7 +108,10 @@ try {
     assert.equal((await denied.request.get(path)).status(), 404)
   }
   assert.deepEqual(unexpected, [])
-  console.log({ receipt, chapterCanvas: other.id, revision: reopened.revision })
+  assert.deepEqual(await tasks(), [])
+  assert.deepEqual(calls, [])
+  console.log({ project, second, calls, receipt, chapterCanvas: other.id, revision: reopened.revision })
 } finally {
+  provider.close()
   await browser.close()
 }
