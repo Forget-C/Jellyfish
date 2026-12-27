@@ -407,6 +407,57 @@ try {
   assert.equal((await send(role)).default_actor_id, replacement.id)
   recordEvidence({ work, updated })
 
+  // 逐图核对历史文件、当前资料与原任务。打开详情再返回不能改变选套或生成新图。
+  const history = await send(looks + '?include_pending=true')
+  assert.equal(history.flatMap(look => look.images).length, 5)
+  for (const look of history) {
+    await enter(look.name)
+    for (const image of look.images) {
+      const job = look.tasks.find(row => row.generation?.file_id === image.file_id)
+      assert.ok(job, image.file_id)
+      const basis = (await send(tasks + '/' + job.task_id + '/result')).look_basis
+      const card = page.getByRole('group').filter({ has: page.locator('img[src*="' + image.file_id + '"]') })
+      await card.getByText('本图生成记录', { exact: true }).click()
+      const record = page.getByRole('dialog', { name: '生成记录' })
+      await record.getByText(job.task_id, { exact: true }).waitFor()
+      await record.getByText(basis.execution_prompt, { exact: true }).waitFor()
+      assert.equal(await record.locator('img[alt]:not([alt=""])').count(), basis.references.length)
+      for (const ref of basis.references) {
+        const thumbnail = record.locator('img[alt]:not([alt=""])[src*="' + ref.file_id + '"]')
+        await thumbnail.evaluate(node => node.decode())
+        await thumbnail.click({ force: true })
+        await page.locator('.ant-image-preview-img[src*="' + ref.file_id + '"]').waitFor()
+        await page.locator('.ant-image-preview-close').click()
+        await page.locator('.ant-image-preview-img').waitFor({ state: 'hidden' })
+        if (!ref.source_id) continue
+        const current = await send(entities + ref.source_kind + '/' + ref.source_id)
+        const resource = record.getByRole('button', { name: '查看资料 · ' + current.name, exact: true })
+        if (current.thumbnail) await resource.locator('img').evaluate(node => node.decode())
+        await resource.click()
+        const detail = page.getByRole('dialog', { name: current.name, exact: true })
+        assert.ok((await detail.getByRole('link', { name: '查看完整详情' }).getAttribute('href')).includes(ref.source_id))
+        await detail.locator('img[src*="' + ref.file_id + '"]').first().evaluate(node => node.decode())
+        await detail.getByRole('button', { name: '返回编辑' }).click()
+        await detail.waitFor({ state: 'hidden' })
+      }
+      await record.getByRole('button', { name: '查看原任务' }).click()
+      const task = page.getByRole('dialog', { name: '任务结果' })
+      await task.getByText(basis.execution_prompt, { exact: true }).first().waitFor()
+      await task.getByText(/图片模型 · gpt-image-1/).first().waitFor()
+      for (const text of Object.values(basis.instructions)) {
+        assert.ok(text)
+        await task.getByText(text, { exact: true }).first().waitFor()
+      }
+      await task.locator('.ant-modal-close').click()
+      await task.waitFor({ state: 'hidden' })
+      await card.getByText('本图生成记录', { exact: true }).waitFor()
+      console.log('verified record', basis.action, image.file_id, job.task_id)
+    }
+  }
+  assert.deepEqual(await send(looks), before)
+  assert.deepEqual(await send(looks + '?include_pending=true'), history)
+  assert.equal((await send(controls)).media_calls.length, 8)
+
   // 对照两个缺少唯一人选的套，先核对阻断，再分别选明确来源、明确留空。
   const stage = async (color, person) => {
     const file = await picture(color, color)
