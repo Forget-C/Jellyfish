@@ -3,6 +3,7 @@ import asyncio
 import json
 from itertools import groupby
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 from langchain.agents.middleware import ModelResponse, wrap_model_call
@@ -17,6 +18,7 @@ from app.agent_execution import (
 )
 from app.models.task import Task
 from app.schemas.studio.shot_content import ShotContent
+from app.services.chapters.shot_constraints import timing_deviation
 from app.services.chapters.shot_designs import changes_original
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.errors import DirectingOutputError
@@ -70,8 +72,9 @@ def _control(llm, scope, kind, covered=frozenset()):
     decision = asyncio.run_coroutine_threadsafe(budget.verify(check), llm.loop).result()
     if kind and decision.action == 'continue':
         return None
-    if not kind and decision.action == 'finish' and decision.outcome and decision.outcome.goal_met:
-        return sorted(decision.outcome.completed)
+    if not kind and decision.action == 'finish' and decision.outcome:
+        if decision.outcome.goal_met or (scope.storyboard.get('review') and decision.outcome.completed):
+            return sorted(decision.outcome.completed)
     raise DirectingOutputError(f'分镜依据或额度不足，需核对未覆盖的条目 {decision.reason}')
 
 
@@ -118,7 +121,8 @@ def generate_draft(llm, scope):
     else:
         shots = _validate(scope, reply.text)
     covered = frozenset(key for shot in shots for key in shot.item_ids)
-    return shots, _control(llm, scope, None, covered)
+    review = review_draft(llm, scope, shots) if scope.storyboard.get('review') else None
+    return shots, _control(llm, scope, None, covered), review
 
 
 def _validate(scope, text):
@@ -197,3 +201,75 @@ def _detail(llm, scope, text, prompt):
             raise DirectingOutputError('细化不能改变已安排的镜头和条目')
         shots.extend(batch)
     return shots
+
+
+class Finding(BaseModel, extra='forbid', str_strip_whitespace=True, str_min_length=1):
+    """位置仅指向同一不可变任务回执内的候选，不能作为正式镜头标识。"""
+    target: str
+    position: int = Field(strict=True, ge=0)
+    severity: Literal['error', 'conflict', 'uncertain', 'risk', 'suggestion']
+    basis: str
+    reason: str
+    impact: str
+    next_step: str
+
+
+class DraftReview(BaseModel):
+    findings: list[Finding]
+    complete: bool
+
+
+def _timing_findings(scope, shots, coverage):
+    """只核对本场及条目，不把整个方案的时长要求施加到单场草案。"""
+    for key, limit in scope.requirements.get('timings', {}).items():
+        if not key or not (exact := limit.get('exact')):
+            continue
+        scene = key == scope.target
+        positions = list(range(1, len(shots) + 1)) if scene else coverage.get(key, [])
+        rows = [shots[i - 1] for i in positions]
+        if deviation := timing_deviation(rows, set(coverage) if scene else {key}, exact):
+            yield Finding(target=key, position=0 if scene else positions[0],
+                          severity='uncertain' if deviation['review'] else 'error',
+                          basis=f'要求 {exact:g} 秒', reason=deviation['reason'],
+                          impact=deviation['impact'], next_step=deviation['step'])
+
+
+def review_draft(llm, scope, shots):
+    """新上下文只读取授权材料与结构化候选，不沿用生成者的消息。"""
+    coverage = {item['id']: [] for item in scope.scenes[0]['items']}
+    for index, shot in enumerate(shots, 1):
+        for key in shot.item_ids:
+            coverage[key].append(index)
+    checks = dict(coverage=coverage, seconds=sum(shot.duration for shot in shots))
+    gaps = [Finding(target=item['id'], position=0, severity='error', basis=item['text'],
+                    reason='缺少承担镜头', impact='剧本内容未覆盖', next_step='在相邻位置补镜或并入已有镜头')
+            for item in scope.scenes[0]['items'] if not coverage[item['id']]]
+    gaps.extend(_timing_findings(scope, shots, coverage))
+    checks['findings'] = [gap.model_dump() for gap in gaps]
+    payload = dict(checks=checks, basis=scope.model_dump(mode='json'), shots=[shot.model_dump() for shot in shots])
+    skill = skill_catalog(Path(__file__).with_name('skills'))['plan-shot-review']
+    if not llm.budget.recovering:
+        _control(llm, scope, 'model')
+    reply = llm.invoke([SystemMessage(content=skill.instructions()),
+                        HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
+    review = DraftReview(findings=gaps, complete=False)
+    if reply.tool_calls or reply.invalid_tool_calls or reply.response_metadata.get('finish_reason', 'stop') != 'stop':
+        return review
+    try:
+        data = json.loads(reply.text)
+    except ValueError:
+        return review
+    if not isinstance(data, dict) or not isinstance(data.get('findings'), list):
+        return review
+    review.complete = set(data) == {'findings'}
+    for row in data['findings']:
+        try:
+            finding = Finding.model_validate(row)
+        except ValidationError:
+            review.complete = False
+            continue
+        if finding.target not in coverage or finding.position not in (coverage[finding.target] or [0]):
+            review.complete = False
+            continue
+        review.findings.append(finding)
+    return review

@@ -6,6 +6,16 @@ import { sceneDesigns } from './ShootingImpact'
 import { pendingScriptTargets } from './scriptItems'
 import type { DesignFocus } from './designFocus'
 
+type DraftFinding = {
+  target: string
+  position: number
+  severity: 'error' | 'conflict' | 'uncertain' | 'risk' | 'suggestion'
+  basis: string
+  reason: string
+  impact: string
+  next_step: string
+}
+
 type Props = {
   plan: PlanRead
   work: string[]
@@ -81,6 +91,9 @@ function ProgressRows({ plan, work, directionTask, disabled, latestTask, review,
     storyboard: t('分镜草案'), objects: t('制作对象补查'), camera: t('摄影'), art: t('美术'), sound: t('声音'), editing: t('剪辑'),
     direction: t('导演'), performance: t('表演'), blocking: t('走位'),
   }
+  const severity = {
+    error: t('必须纠正'), conflict: t('明确冲突'), uncertain: t('依据不足'), risk: t('风险'), suggestion: t('建议'),
+  }
   const order = work.length ? work : plan.shooting_order
   const scope = script.scenes.filter(scene => order.includes(scene.id))
   const selectedTarget = selected?.metadata?.target
@@ -150,8 +163,13 @@ function ProgressRows({ plan, work, directionTask, disabled, latestTask, review,
         <article key={task.task_id}>
           <b>{labels[part]} · {state}</b> · {task.task_id.slice(0, 8)}
           {task.error && <p>{task.error}</p>}
+          {task.result?.shots && <p>{task.result.draft_review?.complete ? t('独立审查完成') : t('独立审查未完成')}</p>}
+          {task.result?.draft_review?.findings.map((issue: DraftFinding, index: number) =>
+            <p key={index}><b>{severity[issue.severity]}</b> · {positions.get(issue.target) || issue.target} · {
+              issue.target === scene.id ? t('第 {{count}} 场', { count: number }) : issue.position ? t('第 {{count}} 镜', { count: issue.position }) : t('缺少承担镜头')
+            }<br />{[issue.basis, issue.reason, issue.impact, issue.next_step].join(' · ')}</p>)}
           {task.result?.shots?.map((shot: Omit<PlanShot, 'id'>, index: number) =>
-            <p key={index}>{shot.item_ids.map(id => positions.get(id) || id).join(' · ')}<br />
+            <p key={index}>{t('第 {{count}} 镜', { count: index + 1 })} · {shot.item_ids.map(id => positions.get(id) || id).join(' · ')}<br />
               {[shot.intent, shot.picture, shot.sound, shot.technique, shot.duration + 's'].filter(Boolean).join(' · ')}</p>)}
         </article> : <p key={part + ':' + target}>
         <b>{labels[part]} · {state}</b> {positions.get(target)} · {text}{' '}

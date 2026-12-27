@@ -136,6 +136,11 @@ class ControlledModel:
 
     def invoke(self, messages, **options):
         """为场次准备和分镜浏览器旅程替换外部模型输出。"""
+        if messages[-1].type == 'human' and messages[-1].content.startswith('{"checks":'):
+            control.setdefault('direction_calls', []).append([message.content for message in messages])
+            finding = dict(target='dawn', position=1, severity='risk', basis='清晨空厂', reason='未明确无人',
+                           impact='可能出现人物', next_step='注明空镜')
+            return AIMessage(content=json.dumps(dict(findings=[finding])))
         detailing = messages[-1].type == 'human' and messages[-1].content.startswith('{"basis":') and '"positions":' in messages[-1].content
         if detailing or 'read_direction_scope' in control.get('classification_tools', []):
             usage = control.get('budget_usage')

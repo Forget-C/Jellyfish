@@ -39,11 +39,12 @@ def test_plan_carry():
         assert data(client.get(path)) == saved and len(receipts) == 1
         shot = dict(item_ids=['door'], picture='左手开门', intent='避开伤处', technique='近景', sound='', duration=4)
         replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop')])
+        replies.queue.append((json.dumps(dict(findings=[])), 'stop'))
         body = dict(edit_token=base['edit_token'], request_id=str(uuid4()), revision=2, storyboard=True, target='sdoor')
         task = execute(client, worker, client.post(path + '/direction-tasks', json=body))
         assert task['status'] == 'succeeded', task.get('error')
-        assert len(receipts) == 3
-        feedback = receipts[-1]['request']['messages'][-1]['content']
+        assert len(receipts) == 4
+        feedback = receipts[-2]['request']['messages'][-1]['content']
         assert all(word in feedback for word in ['晨', '午', '左手持钥匙', '右手受伤', 'pdoor', '衣袖', '待选片', '待承接素材', '待造型'])
         assert '另一房间' not in str(receipts)
         assert data(client.get(path)) == saved

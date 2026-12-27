@@ -202,6 +202,8 @@ class ChapterBudget(ExecutionBudget):
         if kind == 'shooting_direction' and (snapshot['agent_input'].get('storyboard') or {}).get('arrange'):
             # 查阅和安排之后，各组细化及截断续作共同占用分镜额度。
             budget.requests = LIMITS['directing_storyboard'][0]
+        elif kind == 'shooting_direction' and (snapshot['agent_input'].get('storyboard') or {}).get('review'):
+            budget.requests += 1
         budget.source_basis = (task.execution_progress or {}).get('source_basis')
         # 草稿首次分析可带入同文上游，需要按短编号核对已有提及与反证。
         budget.first_reading = bool(

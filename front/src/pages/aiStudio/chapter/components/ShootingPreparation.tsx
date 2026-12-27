@@ -363,7 +363,7 @@ function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocke
     }
   }
   return task ? <p role="status">{t('已提交，请在设计进度查看')} · {task.slice(0, 8)}</p> : <>
-    <p>{t('仅发送拟生成场次的剧本、明确引用的前场状态、相关设计与要求。默认文本模型直接细化最多请求两次，含原稿镜号或至少三条的场次先安排再分批细化，含截断续作最多请求三十次。不改正式分镜。')}</p>
+    <p>{t('仅发送拟生成场次的剧本、明确引用的前场状态、相关设计与要求。默认文本模型独立审查生成结果，直接细化含审查最多请求三次，含原稿镜号或至少三条的场次先安排再分批细化，含截断续作最多请求三十次。不改正式分镜。')}</p>
     {reason && <p>{t(reason)} <Button onClick={retry}>{t('重试')}</Button></p>}
     {plan && <PlanCarryEditor plan={plan} scene={scene} draft={draft} change={setDraft} disabled={disabled || pending}
       save={rows => void adopt({ ...plan.direction, carry: rows })} />}
