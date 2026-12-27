@@ -215,10 +215,11 @@ class OpenAICompatibleChat(OpenAIConnection):
                             yield delta
                         if delta.finish_reason and finished.get(delta.choice) != "refusal":
                             finished[delta.choice] = delta.finish_reason
-        except (httpx.HTTPError, SSEError, ValueError, TypeError, AttributeError):
+        except (httpx.HTTPError, SSEError, ValueError, TypeError, AttributeError) as error:
             if receipt:
                 await settle_interruption(failure)
-            yield ProviderChatEvent(kind="error", error="Provider stream could not be read")
+            status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+            yield ProviderChatEvent(kind="error", error="Provider stream could not be read", http_status=status)
             return
 
         if receipt:

@@ -18,7 +18,7 @@ from langchain_core.runnables import RunnableLambda, RunnableMap, RunnablePassth
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.contracts.model_provider import ModelProviderConfig, ProviderChatEvent, ProviderChatMessage, TextModelProvider
+from app.core.contracts.model_provider import ModelProviderConfig, ProviderChatEvent, ProviderChatMessage, ProviderStreamStatusError, TextModelProvider
 from app.core.integrations.model_provider_registry import bind_text_provider
 
 
@@ -93,7 +93,10 @@ class LangChainChatModelAdapter(BaseChatModel):
         async with aclosing(self.provider.stream(_messages(messages), options=_options(stop, kwargs))) as events:
             async for event in events:
                 if event.kind == "error":
-                    raise RuntimeError(event.error or "Text model stream failed")
+                    message = event.error or "Text model stream failed"
+                    if event.http_status is not None:
+                        raise ProviderStreamStatusError(event.http_status, message)
+                    raise RuntimeError(message)
                 if event.choice == 0:
                     chunk = _chunk(event)
                     if run_manager is not None:
