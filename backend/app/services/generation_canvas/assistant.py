@@ -1647,7 +1647,10 @@ class CanvasAssistant:
                              '修复已有改写稿时，用镜号标识审批组，保留两份正文中独有且已确认的细节。'
                              '将清理后的源正文、视频旧片段对齐到源正文、用 use_video_text 替换该片段、'
                              '设置视频时长放在同一审批组。')
-        if planning:
+        prompt_review = request_text.startswith('/plan /prompt-review ')
+        if prompt_review:
+            professional += '本轮仅审查所选提示词，按段落报告疑点与依据。不制定制作方案，不提交变更。'
+        elif planning:
             professional += ('\n当前轮仅给出只读方案。说明镜头取舍、各段时长和合计、实施步骤与涉及的卡片。'
                              '基于实际读取的资料，明确缺失依据。等待用户要求按此方案继续。')
         if write_plan or continue_plan:
@@ -1714,7 +1717,7 @@ class CanvasAssistant:
             guidance += skill_guidance()
             guidance += ('审批分组以可独立执行的依赖为单位，最多 8 组，每组建议约 8 项。'
                          '保留同组引用与连线的依赖，必要时每组可以超过 8 项。')
-            if model_adapter:
+            if model_adapter and not prompt_review:
                 tools.extend(entry for entry in model_adapter.native_tools() if entry.name != 'read_canvas')
                 if checkpoint and not model_adapter.planning.draft and any(
                         card['type'] == 'review.check' and card['id'] in context.target_card_ids for card in context.cards):

@@ -1,9 +1,15 @@
-"""F-02 / F-03: public independent canvas, actual Worker and isolated provider/storage boundaries."""
+"""F-02 / F-03 / F-04: public independent canvas, actual Worker and isolated provider/storage boundaries."""
 import asyncio
 import json
 
 import httpx
 import pytest
+from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
+
+from app.core import storage
+from app.core.contracts.storage import StorageFailure
+from app.models.generation_canvas import CanvasResultSet
 
 from app.api.v1.routes.studio.files import router
 from app.core.identity import IdentityUnavailable
@@ -16,8 +22,8 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent', 'mysql-first-run'], indirect=True)
-@pytest.mark.parametrize('interruption', ['before-send', 'lost-response', 'unsupported'])
-async def test_canvas_restarts_without_recreating_video(runtime, image_storage, interruption):
+@pytest.mark.parametrize('interruption', ['before-send', 'lost-response', 'unsupported', 'poll', 'download', 'save', 'publish', 'failed'])
+async def test_canvas_restarts_without_recreating_video(runtime, image_storage, interruption, monkeypatch):
     unsupported = interruption == 'unsupported'
     runtime.app.include_router(router, prefix='/files')
     async with runtime.sessions.begin() as db:
@@ -58,10 +64,14 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
                 raise httpx.ReadError('accepted before disconnect')
             return httpx.Response(200, json={'data': {'id': 'original'}})
         if request.url.host == 'media.test':
+            if interruption == 'download' and len(calls) == 3:
+                raise httpx.ReadError('download interrupted')
             return httpx.Response(200, content=b'original video', headers={'Content-Type': 'video/mp4'})
+        if interruption == 'poll' and len(calls) == 2:
+            raise httpx.ReadError('query interrupted')
         return httpx.Response(200, json={'data': [
             {'id': 'other', 'external_id': 'other', 'status': 'failed'},
-            {'id': 'original', 'external_id': task_id, 'status': 'succeeded',
+            {'id': 'original', 'external_id': task_id, 'status': 'failed' if interruption == 'failed' else 'succeeded',
              'outputs': [{'type': 'video', 'url': 'https://media.test/out.mp4'}]},
         ]})
 
@@ -90,6 +100,59 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
                 await asyncio.gather(*worker.jobs.values())
             finally:
                 worker.text_pool.shutdown(wait=False)
+
+        if interruption in ('poll', 'download', 'save', 'publish', 'failed'):
+            await restart_and_tick()
+            assert (await reread())['stage'] == 'polling'
+            upload = storage.upload_file
+
+            async def interrupted_upload(**kwargs):
+                await upload(**kwargs)
+                raise StorageFailure('upload acknowledgement lost')
+
+            def interrupted_publish(*_):
+                raise OperationalError(None, None, OSError('publication interrupted'))
+
+            if interruption == 'publish':
+                event.listen(CanvasResultSet, 'before_insert', interrupted_publish)
+            try:
+                with monkeypatch.context() as patch:
+                    if interruption == 'save':
+                        patch.setattr(storage, 'upload_file', interrupted_upload)
+                    await restart_and_tick()
+            finally:
+                if interruption == 'publish':
+                    event.remove(CanvasResultSet, 'before_insert', interrupted_publish)
+            node = await reread()
+            if interruption == 'failed':
+                assert node['status'] == 'failed' and node['error_message']
+                await restart_and_tick(idle=True)
+                assert len(calls) == 2 and not image_storage
+                return
+            assert node['stage'] == ('polling' if interruption == 'poll' else 'saving'), node
+            if interruption != 'poll':
+                assert '不会重新生成' in node['error_message']
+            if interruption in ('save', 'publish'):
+                assert image_storage[f'generated/{task_id}/0'][0] == b'original video'
+            await asyncio.sleep(16 if interruption == 'poll' else 5)
+            await restart_and_tick()
+            query = ('GET', '/v1/tasks', {'task_ids': 'original'})
+            download = ('GET', '/out.mp4', {})
+            assert calls == [
+                ('POST', '/v1/omni-video/kling-4.0', {}), query,
+                *([query] if interruption == 'poll' else []),
+                *([download, query] if interruption == 'download' else []), download,
+            ]
+            node = await reread()
+            assert node['status'] == 'succeeded', node
+            output, = node['outputs']
+            assert output['available']
+            detail = (await runtime.client.get('/files/' + output['file_id'])).json()['data']
+            usages = [(u['project_id'], u['usage_kind']) for u in detail['usages']]
+            assert usages == [(None, 'canvas_history')]
+            assert image_storage[f'generated/{task_id}/0'][0] == b'original video'
+            assert (await reread())['outputs'] == [output]
+            return
 
         lost = interruption != 'before-send'
         await restart_and_tick(claim_only=not lost)
