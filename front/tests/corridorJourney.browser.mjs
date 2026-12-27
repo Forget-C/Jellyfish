@@ -162,7 +162,15 @@ try {
   await button('核对本次生成').click()
   await button('确认生成就绪项').waitFor()
   const calls = async () => (await send(controls)).media_calls.map(row => row.body)
+  const verifyTasks = async ids => {
+    const tasks = await send(api + '/api/v1/film/tasks?target_type=canvas_node')
+    assert.ok(!tasks.next_cursor)
+    assert.deepEqual(tasks.items.map(task => task.task_id).sort(), [...ids].sort())
+    for (const task of tasks.items) assert.equal(task.status, 'succeeded')
+  }
+  await verifyTasks([])
   assert.deepEqual(await calls(), [])
+  assert.deepEqual((await send(endpoint('/runtime'))).runs, [])
   assert.match(await drawer.innerText(), /可提交.*2 次.*3 张图片.*1 个视频.*8 秒/)
   await button('确认生成就绪项').click()
   const wait = async read => {
@@ -181,6 +189,12 @@ try {
     return runs
   })
   const initialRuns = await complete(2)
+  const taskRecords = runs => runs.flatMap(run => run.nodes.map(node => [run.id, node.card_id, node.task_id]))
+    .sort(([a], [b]) => a.localeCompare(b))
+  const accepted = taskRecords(initialRuns)
+  assert.equal(accepted.length, 2)
+  assert.ok(accepted.every(([, , task]) => task))
+  assert.equal(new Set(accepted.map(([, , task]) => task)).size, 2)
   const image = initialRuns.find(r => r.nodes[0].card_id === 'sun')
   const clip = initialRuns.find(r => r.nodes[0].card_id === front.id)
   assert.equal(image.nodes[0].outputs.length, 3)
@@ -206,6 +220,8 @@ try {
   const stillId = await select(image, 0, 1, 'image')
   const frontId = await select(clip, 1, 0)
   assert.equal((await checkAfter()).can_run, false)
+  await verifyTasks(accepted.map(([, , task]) => task))
+  assert.deepEqual(taskRecords((await send(endpoint('/runtime'))).runs), accepted)
   // 取消动态采用，保留候选连线，改用历史原件固定取帧。
   const detached = await read()
   detached.document.cards.find(c => c.id === after.id).input_bindings = []
@@ -233,8 +249,21 @@ try {
   assert.ok(preview.preview_token, JSON.stringify(preview.diagnostics))
   assert.equal(preview.input.video_media.frames.first.file_id, fixed.file_id)
   assert.equal((await calls()).length, 2)
+  await page.reload()
+  await button('生成控制').click()
+  if (await group.getAttribute('aria-expanded') === 'false') await group.click()
+  const next = drawer.getByRole('checkbox', { name: '选择后段', exact: true })
+  await next.waitFor()
+  assert.equal(await next.isChecked(), false)
+  await verifyTasks(accepted.map(([, , task]) => task))
+  assert.deepEqual(taskRecords((await send(endpoint('/runtime'))).runs), accepted)
+  assert.equal((await calls()).length, 2)
   const receipt = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token: preview.preview_token })
   const last = (await complete(3)).find(run => run.id === receipt.run_id)
+  assert.ok(last.nodes[0].task_id)
+  assert.equal(last.nodes[0].card_id, after.id)
+  assert.ok(accepted.every(([, , task]) => task !== last.nodes[0].task_id))
+  await verifyTasks([...accepted.map(([, , task]) => task), last.nodes[0].task_id])
   const lastId = await select(last, 2, 0)
   const body = (await calls())[2]
   assert.equal(body.duration, 5)
@@ -383,7 +412,7 @@ try {
   assert.equal(totals.media_calls.length, 3)
   assert.equal(totals.check_calls.length, 2)
   assert.equal((await reopen(endpoint('/runtime'))).runs.length, 3)
-  process.stdout.write(JSON.stringify({ id, stillId, frontId, lastId, fixed: fixed.file_id, reports: reports.map(r => r.id), text: requests.length }) + '\n')
+  process.stdout.write(JSON.stringify({ id, accepted, lastTask: last.nodes[0].task_id, stillId, frontId, lastId, fixed: fixed.file_id, reports: reports.map(r => r.id), text: requests.length }) + '\n')
 } finally {
   assistant.close()
   await cleanup()
