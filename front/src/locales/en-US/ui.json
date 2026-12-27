@@ -20,6 +20,8 @@
   "镜头、制作安排、正文和引用仍保存在方案中。重新纳入后可继续核对。": "Shots, production plans, prompts and references stay in the plan. Include the scene again to resume review.",
   "不等待": "Do not wait",
   "授权等待并自动生成一次": "Authorize waiting and one automatic run",
+  "撤回本范围全部未启动的等待授权（{{count}}）": "Revoke all unstarted waits in scope ({{count}})",
+  "已撤回 {{count}} 项，未撤回 {{other}} 项": "Revoked {{count}}, left unchanged {{other}}",
   "撤销等待授权": "Revoke waiting authorization",
   "停止本场分镜": "Stop this scene’s storyboard",
   "仅在前场正式分镜覆盖全部条目并通过规则核对后，读取该场镜头。离页后仍可自动启动一次，等待期间可撤销。": "Read the earlier shots once they cover all entries and pass checks. This may run once after leaving the page. Revoke while waiting.",

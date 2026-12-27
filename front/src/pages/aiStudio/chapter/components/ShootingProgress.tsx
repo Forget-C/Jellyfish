@@ -47,6 +47,8 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
   const t = useUiText()
   const [refresh, setRefresh] = useState(0)
   const [tasks, setTasks] = useState<TaskResultRead[]>()
+  const [withdrawing, setWithdrawing] = useState(false)
+  const [summary, setSummary] = useState('')
   const [error, setError] = useState(false)
   const source = useRef<HTMLParagraphElement>(null)
   useEffect(() => {
@@ -113,6 +115,18 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
   const candidates = (tasks ?? []).filter(task => task.metadata?.correction &&
     order.includes(task.metadata.target) && task.metadata.review_revision === plan.revision &&
     task.metadata.eligible_shots?.length && !plan.adopted_drafts?.[task.task_id])
+  const waits = (tasks ?? []).filter(task => task.status === 'queued' && task.metadata?.wait_for_scene &&
+    order.includes(task.metadata.target))
+  const withdraw = async (rows: TaskResultRead[]) => {
+    setWithdrawing(true)
+    setSummary('')
+    const results = await Promise.allSettled(rows.map(task =>
+      FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({ taskId: task.task_id, requestBody: { queued_only: true } })))
+    const count = results.filter(row => row.status === 'fulfilled' && row.value.data?.status === 'cancelled').length
+    setSummary(t('已撤回 {{count}} 项，未撤回 {{other}} 项', { count, other: rows.length - count }))
+    setRefresh(value => value + 1)
+    setWithdrawing(false)
+  }
   const scenes = scope.map(scene => {
     const number = script.scenes.indexOf(scene) + 1
     const positions = new Map([[scene.id, ''], ...scene.items.map(item => [item.id, item.text] as const),
@@ -218,8 +232,8 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
           {task.metadata?.wait_for_scene && <p>{t('等待前场正式分镜')} · {t('第 {{count}} 场', {
             count: script.scenes.findIndex(row => row.id === task.metadata?.wait_for_scene) + 1,
           })} · {t('前场全部条目须有正式镜头并通过规则核对。停止后可手动补齐再授权。')}</p>}
-          {(task.status === 'queued' || task.status === 'running') && <Button size="small" disabled={task.cancel_requested}
-            onClick={() => void FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({ taskId: task.task_id, requestBody: {} })
+          {(task.status === 'queued' || task.status === 'running') && <Button size="small" disabled={withdrawing || task.cancel_requested}
+            onClick={() => task.stage === 'waiting_plan_storyboard' ? void withdraw([task]) : void FilmService.cancelTaskApiV1FilmTasksTaskIdCancelPost({ taskId: task.task_id, requestBody: {} })
               .then(() => setRefresh(value => value + 1)).catch(() => setError(true))}>
             {task.stage === 'waiting_plan_storyboard' ? t('撤销等待授权') : t('停止本场分镜')}</Button>}
           {task.error && <p>{task.error}</p>}
@@ -250,7 +264,12 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
   })
   return <>
     <Space wrap><Button type="link" onClick={() => setRefresh(value => value + 1)}>{t('刷新设计进度')}</Button>
-      {work.length ? t('本次工作') : t('整个方案')}</Space>
+      {work.length ? t('本次工作') : t('整个方案')}
+      {!!waits.length && <Button loading={withdrawing} onClick={() => void withdraw(waits)}>
+        {t('撤回本范围全部未启动的等待授权（{{count}}）', { count: waits.length })}
+      </Button>}
+      {summary && <span role="status">{summary}</span>}
+    </Space>
     {error ? <p role="alert">{t('读取任务失败')}</p> : !tasks ? <span role="status">{t('加载中…')}</span> : <>
       {tasks.filter(task => task.metadata?.writing || task.metadata?.prompt_review).map(task =>
         <article key={task.task_id} tabIndex={-1} ref={task === selected ? receipt : undefined}>
