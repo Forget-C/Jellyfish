@@ -543,12 +543,35 @@ class ShotProductionPosition(BaseModel):
     intent: str = ''
 
 
+class ShotParticipantReference(BaseModel, extra='forbid'):
+    """固定本画布图片的使用意图，不能借此为画布增加未授权文件。"""
+    card_id: Text
+    file_id: Text
+    purpose: Text
+
+
+class ShotParticipant(BaseModel, extra='forbid'):
+    """同一对象可有多位具体参与者，未指定的本镜安排保留为空。"""
+    participant_id: Text
+    binding_id: Text | None = Field(default=None, exclude_if=lambda value: value is None)
+    identity: str = ''
+    look: str = ''
+    position: str = ''
+    costume: str = ''
+    prop: str = ''
+    action: str = ''
+    visible: str = ''
+    audible: str = ''
+    references: list[ShotParticipantReference] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+
 class ShotDesignCard(DesignCard):
     """shot 的专用字段及可选直接关系。"""
     type: Literal['direction.shot'] = Field(default='direction.shot', json_schema_extra={'enum': ['direction.shot']})
     shot_id: str | None = Field(default=None, min_length=1, max_length=64)
     design_requirements: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
     design_exceptions: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    participants: list[ShotParticipant] = Field(default_factory=list, exclude_if=lambda value: not value)
     production_positions: list[ShotProductionPosition] = Field(default_factory=list, exclude_if=lambda value: not value)
     productions: list[ShotProduction] = Field(default_factory=list, exclude_if=lambda value: not value)
     narrative_role: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
@@ -568,6 +591,11 @@ class ShotDesignCard(DesignCard):
     @model_validator(mode='after')
     def ensure_shot_identity(self):
         """独立建镜头时复用稳定卡片身份，预演、保存与重试结果一致。"""
+        bindings = {item.id for item in self.input_bindings if item.input_port == 'participant'}
+        if len({item.participant_id for item in self.participants}) != len(self.participants):
+            raise ValueError('同一镜头的参与者身份不能重复')
+        if any(item.binding_id and item.binding_id not in bindings for item in self.participants):
+            raise ValueError('参与对象关联已变化，请核对参与者')
         positions = {item.position_id: item.purpose for item in self.production_positions}
         if len(positions) != len(self.production_positions):
             raise ValueError('同一镜头的制作位置身份不能重复')
@@ -842,6 +870,22 @@ class CanvasDocument(BaseModel):
     archived_sources: list[CanvasFixedSource] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
+
+    @model_validator(mode='after')
+    def validate_participant_images(self):
+        """引用从属于文档内已固定的图片，换图和删除均需先核对使用关系。"""
+        images = {}
+        for card in self.cards:
+            if isinstance(card, ImageContentCard) and not card.uploading:
+                images[card.id] = card.file_id
+            elif isinstance(card, NamedImageReferenceCard) and card.image_binding:
+                images[card.id] = card.image_binding.file_id
+        for shot in self.cards:
+            if isinstance(shot, ShotDesignCard):
+                for person in shot.participants:
+                    if any(images.get(ref.card_id) != ref.file_id for ref in person.references):
+                        raise ValueError('参与者参考图片已变化，请先核对镜头中的参考用途')
+        return self
 
     @model_validator(mode='after')
     def retain_positioned_text(self):

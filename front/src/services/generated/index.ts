@@ -905,6 +905,8 @@ export type { ShootingScope } from './models/ShootingScope';
 export type { ShootingSpace } from './models/ShootingSpace';
 export type { ShotDesignCard } from './models/ShotDesignCard';
 export type { ShotDesignFields } from './models/ShotDesignFields';
+export type { ShotParticipant } from './models/ShotParticipant';
+export type { ShotParticipantReference } from './models/ShotParticipantReference';
 export type { ShotProduction } from './models/ShotProduction';
 export type { ShotProductionPosition } from './models/ShotProductionPosition';
 export type { SoundDecision } from './models/SoundDecision';

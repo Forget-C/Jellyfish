@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { InputBinding } from './InputBinding';
 import type { ReferenceDesignField } from './ReferenceDesignField';
+import type { ShotParticipant } from './ShotParticipant';
 import type { ShotProduction } from './ShotProduction';
 import type { ShotProductionPosition } from './ShotProductionPosition';
 /**
@@ -18,6 +19,7 @@ export type ShotDesignCard = {
     shot_id?: (string | null);
     design_requirements?: Record<string, string>;
     design_exceptions?: Record<string, string>;
+    participants?: Array<ShotParticipant>;
     production_positions?: Array<ShotProductionPosition>;
     productions?: Array<ShotProduction>;
     narrative_role?: ReferenceDesignField;
