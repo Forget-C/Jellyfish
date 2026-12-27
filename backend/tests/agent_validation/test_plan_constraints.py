@@ -175,3 +175,8 @@ async def test_split_single_flash(tmp_path, owner, start):
         assert not any(row["target"] == "turn" for row in resolved["shot_issues"])
         assert resolved["shot_designs"][ids[owner]][0]["status"] == "here"
         assert not resolved["shot_designs"][ids[1-owner]][0]["status"]
+        merged = str(uuid4())
+        result = await put(merge_shots=dict(first=ids[0], second=ids[1], id=merged, technique="固定转跟拍"))
+        assert not any(row["target"] == "turn" for row in result["shot_issues"])
+        assert result["shot_designs"][merged][0]["status"] == "here"
+        assert result["shot_designs"][merged][0]["note"] == "窗边只闪一次"

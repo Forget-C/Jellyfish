@@ -26,3 +26,4 @@
 - backend 执行 `.venv/bin/python -m pytest -q tests/agent_validation/test_plan_{merge,split,timing,shots,staging}.py tests/directing/test_plan_video.py`，18 过 5 项沙箱禁止绑定本地端口，授权后同命令追加 `--lf` 五项通过。后补超时与调度反例，test_plan_merge.py 三项通过。修改模块 pylint 10.00，用户缓存目录写入受限。TestClient GET /openapi.json 后 `pnpm --dir front run openapi:gen`，剔除无关空行。合入采用入口时并行生成早于 JSON 写完，首次解析失败，写完后重新生成至临时目录，忽略空行与合并结果无差异。合入后 test_plan_merge.py 三项及 `pnpm --dir front run typecheck` 通过。
 - 对自由文字不推断连续性，不同拍法由创作者明确决定。局部决定冲突或不同调度须先在原镜核对，阶段时限保留于快照，两个阶段均有上限时合计上限。调序跨场与超时反例仅走接口，浏览器验证对白和人工改写，未逐项点选拍法预设。未验证真实语义、费用和视频请求正向对照。
 - 合入后浏览器同命令复跑通过，章 7a3faa34、方案 e7d49eb1 修订 5。
+- 0594b821d 合入 cd4e8061c，重新从 TestClient 生成 OpenAPI 消解单行冲突，临时客户端与提交版忽略空行无差异，typecheck 通过。扩展单次闪光测试，拆后明确归前镜、后镜各一例，再合并仍仅一次且原说明保留。backend 执行 `.venv/bin/python -m pytest -q tests/agent_validation/test_plan_{constraints,merge,split}.py`，13 过。浏览器 --merge 复跑章 2d671d52、方案 48687307 修订 5 通过。
