@@ -205,3 +205,40 @@ async def test_one_official_alternative_per_range(runtime, scope):
     reopened = (await runtime.client.get(runtime.url)).json()['data']
     assert reopened['revision'] == 2
     assert [p.get('is_official', False) for p in reopened['document']['cards'][-1]['alternatives']] == [True, False]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('arrangement', ['legacy', 'original', 'alternative'])
+async def test_batch_admission_and_history_agree_on_stable_position(runtime, arrangement):
+    """改名可沿用令牌，转移制作归属不能沿用，历史归属也不跟随转移。"""
+    from tests.test_generation_canvas_images import image_card
+    await image_card(runtime, 1)
+    document = runtime.document
+    link = {'model_card_id': 'image', 'role': 'start_frame'}
+    shot = {'id': 'owner', 'type': 'direction.shot', 'productions': [link]}
+    if arrangement != 'legacy':
+        link['position_id'] = 'start'
+        slots = [{'position_id': 'start', 'purpose': 'start_frame'}]
+        if arrangement == 'alternative':
+            shot['alternatives'] = [{'alternative_id': 'b', 'replaces': 'whole', 'production_positions': slots}]
+        else:
+            shot['production_positions'] = slots
+    document['cards'].append(shot)
+    assert (await save(runtime, document, 2, 'owner')).is_success
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
+    command = {'card_id': 'image', 'preview_token': preview['preview_token']}
+    shot['name'] = '新标题'
+    assert (await save(runtime, document, 3, 'title')).is_success
+    response = await runtime.client.post(runtime.url + '/run-selection', json=[dict(command, request_id='ok')])
+    item = response.json()['data'][0]
+    assert item['status'] == 'accepted', item
+    place = item['receipt']['production']
+    assert place['shot_card_id'] == 'owner'
+    assert place.get('position_id') == link.get('position_id')
+    assert place.get('alternative_id') == ('b' if arrangement == 'alternative' else None)
+    shot['productions'] = []
+    assert (await save(runtime, document, 4, 'detach')).is_success
+    response = await runtime.client.post(runtime.url + '/run-selection', json=[dict(command, request_id='stale')])
+    assert response.json()['data'][0]['status'] == 'stale'
+    history = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs']
+    assert history[0]['production'] == place
