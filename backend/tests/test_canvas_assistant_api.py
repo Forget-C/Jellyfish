@@ -1580,6 +1580,7 @@ async def test_canvas_rejected_reply_never_becomes_an_answer(canvas_client, monk
     history = (await read_canvas_chat_snapshot(canvas_client, path)).json()['data']['history']
     assert '不可采纳的正文' not in str(history)
     if failure == 'unknown':
+        assert '重复' in history['pending_progress']['reply'] and '送达' in history['pending_progress']['reply']
         reset = await canvas_client.post(canvas_chat_url(path) + '/reset')
         assert reset.status_code == 409, reset.text
         assert reset.json()['detail']['code'] == 'CANVAS_ASSISTANT_RECEIPT_PENDING'
@@ -1969,7 +1970,7 @@ async def test_tool_replay_after_question_binds_call_to_original_input(canvas_cl
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('boundary', ['tool.started', 'tool.completed'])
+@pytest.mark.parametrize('boundary', ['tool.started', 'tool.completed', 'received', 'checkpoint', 'tool_response', 'model_changed', 'stream'])
 async def test_tool_takeover_resumes_original_step(canvas_client, monkeypatch, tmp_path, boundary):
     import sqlite3
 
@@ -1992,6 +1993,14 @@ async def test_tool_takeover_resumes_original_step(canvas_client, monkeypatch, t
         if len(received) == 1:
             message = {'role': 'assistant', 'tool_calls': [{'id': 'lookup', 'type': 'function',
                 'function': {'name': 'read_canvas', 'arguments': '{}'}}]}
+        if boundary == 'stream':
+            assert json.loads(request.content)['stream']
+            if 'tool_calls' in message:
+                message['tool_calls'][0]['index'] = 0
+            frame = {'choices': [{'index': 0, 'delta': message,
+                                  'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop'}]}
+            return httpx.Response(200, request=request, headers={'content-type': 'text/event-stream'},
+                                  content=f'data: {json.dumps(frame)}\n\ndata: [DONE]\n\n')
         return httpx.Response(200, request=request, json={'id': 'lookup', 'object': 'chat.completion', 'created': 1,
             'model': 'canvas-text', 'choices': [{'index': 0, 'message': message,
                 'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop'}]})
@@ -1999,18 +2008,41 @@ async def test_tool_takeover_resumes_original_step(canvas_client, monkeypatch, t
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
     command = {'request_id': 'takeover', 'text': '查证画布', 'context': {
         'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas'}}
+    if boundary == 'stream':
+        command['stream_reply'] = True
     # Fence the original writer at the commit boundary without altering any receipt or graph data.
     with sqlite3.connect(tmp_path / 'canvas.db') as db:
-        db.execute(f"""CREATE TRIGGER expire_owner AFTER INSERT ON canvas_assistant_events
-            WHEN NEW.kind = '{boundary}' BEGIN
+        trigger = f"INSERT ON canvas_assistant_events WHEN NEW.kind = '{boundary}'"
+        if not boundary.startswith('tool.'):
+            field = 'pending_checkpoint' if boundary in ('checkpoint', 'model_changed') else 'pending_request'
+            reason = 'tool_calls' if boundary == 'tool_response' else 'stop'
+            trigger = f"""UPDATE OF {field} ON canvas_assistant_sessions
+                WHEN EXISTS (SELECT 1 FROM json_each(NEW.pending_request, '$.execution_progress.requests')
+                             WHERE json_extract(value, '$.finish_reason') = '{reason}')"""
+        db.execute('CREATE TABLE expired_once (canvas_id TEXT PRIMARY KEY)')
+        db.execute(f"""CREATE TRIGGER expire_owner AFTER {trigger}
+            AND NOT EXISTS (SELECT 1 FROM expired_once WHERE canvas_id=NEW.canvas_id) BEGIN
+            INSERT INTO expired_once VALUES(NEW.canvas_id);
             UPDATE canvas_assistant_sessions SET pending_token='lost', pending_until=CURRENT_TIMESTAMP
             WHERE canvas_id=NEW.canvas_id; END""")
         accepted = await canvas_client.post(session + '/turns', json=command)
         assert accepted.status_code == 202
-        event = await wait_for_chat_event(canvas_client, session, 'takeover', boundary)
-        db.execute('DROP TRIGGER expire_owner')
-    assert len(received) == 1
+        event = await wait_for_chat_event(canvas_client, session, 'takeover',
+                                          'turn.accepted' if boundary == 'tool_response' else
+                                          boundary if boundary.startswith('tool.') else 'tool.completed')
+        if not boundary.startswith('tool.'):
+            async with asyncio.timeout(5):
+                while not db.execute("SELECT 1 FROM canvas_assistant_sessions WHERE pending_token='lost'").fetchone():
+                    await asyncio.sleep(.01)
+    assert len(received) == (2 if boundary in ('received', 'checkpoint', 'model_changed', 'stream') else 1)
+    if boundary == 'model_changed':
+        async with canvas_client.canvas_sessions.begin() as db:
+            (await db.get(Model, 'canvas-text')).name = 'replacement'
     replay = await canvas_client.post(session + '/turns', json=command)
+    if boundary == 'model_changed':
+        assert replay.status_code == 409 and len(received) == 2
+        assert not (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns']
+        return
     assert replay.status_code == 202 and replay.json() == accepted.json()
     done = await wait_for_chat_event(canvas_client, session, 'takeover', 'turn.completed', 'turn.interrupted',
                                      after=event['cursor'])
@@ -2022,7 +2054,7 @@ async def test_tool_takeover_resumes_original_step(canvas_client, monkeypatch, t
     assert [item['type'] for item in events].count('tool.completed') == 1
     assert [item['type'] for item in events].count('turn.accepted') == 1
     [turn] = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns']
-    assert turn['request_id'] == 'takeover'
+    assert turn['request_id'] == 'takeover' and turn['reply'] == '已查证'
 
 
 @pytest.mark.asyncio
