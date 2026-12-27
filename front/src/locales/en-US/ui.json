@@ -874,6 +874,7 @@
   "核对后保存": "Review and save",
   "当前选角已变化，请核对后重试。": "Casting changed. Review the current actor before retrying.",
   "当前范围内已存在同名对象或重复身份": "An asset with this name or ID already exists here.",
+  "无法加载演员列表，请检查网络后重新打开选角窗口重试。": "Could not load actors. Check your connection and reopen the actor picker to retry.",
   "选择本项目演员": "Choose an actor from this project",
   "请选择有效的本项目演员": "Select an available actor from this project",
   "演员仍是角色的默认演员，请先换选或解除选角": "Change or remove this actor’s casting before deleting them",
