@@ -127,7 +127,7 @@ export function ShotSelections({ catalog, canvas, shots, runs, outputs, onChange
               event.currentTarget.querySelectorAll('video').forEach(video => { if (video !== event.target) video.pause() })
             }}>
               {[active.pick, active.other].map(choice => choice && <ShotComparison key={choice.file_id}
-                pick={choice} label={label(choice)} canvas={canvas} runs={runs} onChange={onChange}
+                shot={shot} outputs={outputs} pick={choice} label={label(choice)} canvas={canvas} runs={runs} onChange={onChange}
                 latest={!!outputs?.[choice.card_id]?.some(output => output.file_id === choice.file_id)} />)}
             </div>
             <Button size="small" onClick={() => setPreview(undefined)}>{t('结束试看')}</Button>

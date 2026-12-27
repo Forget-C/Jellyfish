@@ -29,6 +29,7 @@ export function ShotHandoff({ canvas, runs, target, onChange, back }: Pick<Produ
   const options = shot && previous ? candidates(canvas, shot, previous, runs).filter(c => c.modality === 'video') : []
   const selected = previous?.selection?.file_id
   const source = options.find(c => c.file_id === (file ?? selected)) ?? options[0]
+  const note = shot && source && canvas.continuity_notes?.[shot.id]?.[source.file_id]
   const save = async () => {
     if (!source || time === undefined || !onChange) return
     setBusy(true)
@@ -61,6 +62,7 @@ export function ShotHandoff({ canvas, runs, target, onChange, back }: Pick<Produ
           {t(c.file_id === selected ? '已选用' : '历史结果')} · {c.file_id}
         </option>)}
       </select></label>
+      {note && <small>{t('已确认')} · {note.observation} · {t(note.decision)}</small>}
       <VideoFramePicker key={source.file_id} fileId={source.file_id} disabled={busy}
         initialMs={Math.round((previous?.use_seconds ?? 0) * 1000)} onPosition={setTime} />
       <Button disabled={!onChange || busy || time === undefined} onClick={save}>{t('固定为后段首帧')}</Button>
