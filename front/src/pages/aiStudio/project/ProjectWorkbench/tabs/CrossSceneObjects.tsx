@@ -306,6 +306,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     index: draft.scenes.findIndex(scene => scene.id === item.scene_id) + 1, title: title(item),
   })
   const { openPreview, gallery } = useReferencePreview(photo, sceneHeading)
+  const characterGroup = members[0]?.candidate.kind === 'character'
   const groupReferences = [...new Set(members.map(validReference).filter((row): row is AssetSummary => !!row))]
   const participants = targets.filter(row => organizationScope === 'filtered' ? filtering && matches.has(row) : organizationScope === 'all' || chosen.includes(id(row)))
   const shown = new Set(groups.flatMap(group => group.members.filter(row => matches.has(row))))
@@ -1091,7 +1092,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
     {single && naming?.id === (identity ?? story(single)) ? nameInput : !confirming && !blocked && <StoryboardMenu menu={{ items: [
       { key: 'scene', label: uiText("前往本场"), disabled: saving && staging !== 'pending',
         onClick: () => leave(() => onScene(detail.scene_id, id(detail))) },
-      !single && identity && !detail.read_only ? { key: 'references', label: uiText("批量配置参考"), disabled,
+      !single && identity && !characterGroup && !detail.read_only ? { key: 'references', label: uiText("批量配置参考"), disabled,
         onClick: () => openBatch(undefined, detail) } : null,
       single && !detail.read_only ? { key: 'rename', label: uiText("修改制作对象名称"),
         onClick: () => setNaming({ id: identity ?? story(single), value: current.name }) } : null,
@@ -1610,7 +1611,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
           {!confirming && mobile && current && moveButton(detail, current)}
           {detailActions}
         </>,
-        references: current?.confirmed ? groupReferences.map(resource => ({ resource,
+        references: current?.confirmed && !characterGroup ? groupReferences.map(resource => ({ resource,
           scenes: members.filter(row => validReference(row)?.id === resource.id).map(sceneHeading) })) : [],
         attach: reference => attach([detail], reference) }} target={{ item: { ...detail.candidate, asset_id: asset(detail),
       image_file_id: expectedImage(detail), story_id: story(detail), appearance_id: detail.appearance_id }, saved: detail.adopted,
@@ -1709,7 +1710,10 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
       {adjustment && <Button disabled={saving} onClick={resetMembership}>{uiText("取消调整")}</Button>}
     </Space>}
     {!confirming && identity && !blocked && !splitting && groupMembers.length > 1 &&
-      (groupReferences.length ? <StoryboardMenu menu={{ items: [
+      (characterGroup ? members.some(row => asset(row)) && <Button disabled={disabled} size="small" onClick={() => {
+        setError('')
+        setBatch({ ...batchScope(), mode: 'clear', scope: 'custom', checked: [] })
+      }}>{uiText("清除参考")}</Button> : groupReferences.length ? <StoryboardMenu menu={{ items: [
         { key: 'choose', label: uiText("选用项目参考"), onClick: () => openBatch() },
         { key: 'reuse', label: uiText("复用本组参考"),
           children: groupReferences.map(asset => ({ key: asset.id, label: asset.name, onClick: () => openBatch(asset) })) },
@@ -1763,7 +1767,8 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
             onClick={event => openPreview(members, item, event.currentTarget)}>
             <img width={100} height={100} alt={reference.name} src={buildFileDownloadUrl(reference.main_image_file_id!)}
               onError={() => setFailed(current => [...current, reference.main_image_file_id!])} />
-          </button> : <button type="submit" form={pickerForm} className="storyboard-member-placeholder"
+          </button> : characterGroup ? <span className="storyboard-member-placeholder">{uiText("暂无参考图")}</span>
+          : <button type="submit" form={pickerForm} className="storyboard-member-placeholder"
             disabled={referenceDisabled}>
             {uiText(changed ? "参考失效，重新绑定" : "绑定参考图")}
           </button>}
@@ -1781,7 +1786,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
           {item.read_only ? <Tag>{uiText("重提中 · 只读")}</Tag>
             : old ? <Button disabled={disabled}
             onClick={() => openDetail(item)}>{uiText("核对更新")}</Button>
-            : changed && projectAsset?.main_image_file_id && available.includes(item) ?
+            : !characterGroup && changed && projectAsset?.main_image_file_id && available.includes(item) ?
               <Button type="link" disabled={locked} onClick={() => {
                 setError('')
                 setBatch({ ...batchScope(), mode: 'repair', reference: projectAsset.id, origin: value, scope: 'current', checked: [] })
@@ -1797,7 +1802,7 @@ export function CrossSceneObjects({ focusId, onReturn, onAdd, onScene, blocked, 
             {uiText("选择")}
           </Checkbox>}
         </footer> : !blocked ? <footer>
-          {changed && <Button disabled={locked}
+          {!characterGroup && changed && <Button disabled={locked}
             onClick={() => void attach([item])}>{uiText("仅用文字")}</Button>}
           <ObjectResourceControls compact pickerForm={pickerForm} groupReferences={groupReferences} projectId={projectId} item={candidate} assets={review?.assets}
             assetId={asset(item)} expired={changed}
