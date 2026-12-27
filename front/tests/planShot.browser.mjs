@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const dynamic = process.argv.includes('--dynamic')
 const editPrompt = process.argv.includes('--edit-prompt')
 const references = editPrompt || process.argv.includes('--references')
 const still = process.argv.includes('--still')
@@ -9,7 +10,7 @@ const local = process.argv.includes('--local-handoff')
 const handoff = local || process.argv.includes('--handoff')
 const follow = process.argv.includes('--follow')
 const bridge = follow || process.argv.includes('--bridge')
-const videoPrompt = references || process.argv.includes('--video-prompt')
+const videoPrompt = dynamic || references || process.argv.includes('--video-prompt')
 const margin = bridge || videoPrompt || handoff || process.argv.includes('--margin')
 const alternative = process.argv.includes('--alternative')
 const mixed = process.argv.includes('--mixed')
@@ -22,7 +23,7 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: dynamic ? 37252 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: dynamic ? 38252 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -357,6 +358,13 @@ try {
         await page.getByRole('checkbox', { name: /翻窗背影/ }).check({ timeout: 4000 })
         await page.getByRole('checkbox', { name: /正面体态参考/ }).check()
       }
+      if (dynamic) {
+        await page.getByText('展开预览', { exact: true }).first().click({ timeout: 3000 })
+        await texts.first().fill('开头，结尾')
+        await texts.first().evaluate(el => el.setSelectionRange(2, 2))
+        await page.getByRole('button', { name: /插入动态文字.*摄影机全程跟拍/ }).first().click()
+        assert.equal(await page.getByLabel('当前展开全文').first().textContent(), '开头摄影机全程跟拍，结尾')
+      }
       await commitVideo(savePrompt.first())
       const first = result.position_prompts[0]
       assert.equal(first.basis.position.segment.count, 3)
@@ -618,6 +626,10 @@ try {
     const text = await region.innerText()
     for (const word of [...Object.values(fields), ...(spans ? ['替身甲', '翻窗背影', '图1.1', '输入顺序 1'] : []), ...(images ? ['正面体态参考', '输入顺序 2', image] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
     if (videoPrompt) {
+      if (dynamic) {
+        await region.getByText('展开预览', { exact: true }).first().click()
+        assert.equal(await region.getByLabel('当前展开全文').first().textContent(), '开头摄影机全程跟拍，结尾')
+      }
       if (references) {
         assert.equal(await region.getByLabel('图片提示词正文').inputValue(), '青年背影')
         assert.equal(await region.getByRole('checkbox', { checked: true, name: /翻窗背影|正面体态参考/ }).count(), 4)

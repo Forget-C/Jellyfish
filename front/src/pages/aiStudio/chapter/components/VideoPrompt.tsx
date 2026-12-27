@@ -1,7 +1,7 @@
+import { PromptPreview } from './PromptPreview'
 import { PromptActions } from './PromptActions'
 import { videoImageLabels } from './VideoImages'
 import { usePromptImages } from './PromptImages'
-import { Input } from 'antd'
 import { useState } from 'react'
 import type { PlanRead, PlanShot, VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -60,8 +60,8 @@ export function VideoPrompt({ row, shot, plan, busy, save, model }: {
       {' · '}{input.sources.map(source => [source.participant_id, source.span_id].filter(Boolean).join('/')).join('、')}
     </div>)}
     {(!problem || saved) && <>
-      <Input.TextArea aria-label={t('视频提示词正文')} autoSize value={text} disabled={busy || !!problem}
-        onChange={event => setEdit(event.target.value)} />
+      <PromptPreview row={row} designs={plan.shot_designs?.[shot_id] ?? []} text={text} setEdit={setEdit}
+        busy={busy || !!problem} label="视频提示词正文" />
       <fieldset disabled={busy || !!problem} style={{ border: 0, padding: 0, minWidth: 0 }}>{images.picker}</fieldset>
       {missing && <p role="alert">{t('请核对覆盖和先后顺序')} · {missing}</p>}
       {edit !== undefined && <p>{t('直接编辑可能偏离设计。若要改变拍法，请先调整设计。')}
