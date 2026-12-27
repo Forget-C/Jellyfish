@@ -36,6 +36,9 @@ async def test_original_shot_without_model(tmp_path, mixed):
                  duration=4, picture='门开', sound='', technique='近景', limit_seconds=None)
         b = dict(a, id=str(uuid4()), item_ids=['b'], original_number='08', picture='灯灭')
         await put(1, 422, add_shot=dict(a, original_number='08'))
+        combined = dict(a, item_ids=['a', 'b'], picture='门开，灯灭',
+                        source_ranges=dict(a=dict(scope='门开'), b=dict(scope='灯灭')))
+        await put(1, 409, add_shot=combined)
         await put(1, add_shot=a)
         saved = await put(2, add_shot=b)
         assert saved['shots'] == [a, b]

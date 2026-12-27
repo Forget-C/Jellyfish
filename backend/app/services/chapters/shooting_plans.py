@@ -218,7 +218,8 @@ def _protect_original(plan, body, shots, shot, index):
         return
     protected = bool(linked)
     if body.add_shot:
-        protected = bool(shot.get("redesigned"))
+        # 多个编号条目可能跨镜，不能用镜号相同推定可合并。
+        protected = len(linked) > 1 or bool(shot.get("redesigned"))
         for key in linked:
             attrs = items[key]["attributes"]
             seconds = str(float(shot["duration"])).removesuffix(".0")
