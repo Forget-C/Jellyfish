@@ -1704,3 +1704,15 @@ def test_shot_scope_prefers_selected_front_view_and_never_adds_dialogue_names():
     stale = compile_card(CanvasDocument.model_validate(draft), 'v', capability=cap)
     assert not stale.can_run and not stale.automatic_subject_images
     assert any(issue.code == 'SUBJECT_IMAGE_UNAVAILABLE' and 'run' in issue.blocks for issue in stale.diagnostics)
+
+
+def test_shot_scope_requires_a_choice_between_indistinguishable_participants():
+    draft = document([{'kind': 'text', 'id': 'body', 'text': '林渡回头'}]).model_dump(mode='json')
+    draft['cards'].append({'type': 'direction.shot', 'id': 'shot',
+        'productions': [{'model_card_id': 'v', 'role': 'segment'}],
+        'participants': [{'participant_id': key, 'identity': '林渡',
+                          'references': [{'card_id': key, 'file_id': key, 'purpose': '造型'}]} for key in ('a', 'b')]})
+    cap = CanvasModelCapability(model_id='m', modality='video', input_ports=['subject_image'], ratios=['16:9'])
+    compiled = compile_card(CanvasDocument.model_validate(draft), 'v', capability=cap)
+    assert not compiled.can_run
+    assert any(issue.code == 'SUBJECT_IMAGE_AMBIGUOUS' and 'run' in issue.blocks for issue in compiled.diagnostics)
