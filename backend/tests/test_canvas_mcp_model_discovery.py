@@ -6,6 +6,7 @@ import subprocess
 
 import httpx
 import pytest
+from tests.test_generation_canvas_images import result_png
 import pytest_asyncio
 
 from app import dependencies
@@ -72,7 +73,7 @@ async def generated_mcp_video(runtime, image_storage, monkeypatch, tmp_path, req
     )
     mp4_bytes = mp4.read_bytes()
     text = 'A red boat on a quiet lake'
-    reference_image = base64.b64encode(getattr(request, 'param', b'boat-image')).decode()
+    reference_image = base64.b64encode(getattr(request, 'param', result_png(b'boat-image'))).decode()
     requests = []
 
     def supplier(request):

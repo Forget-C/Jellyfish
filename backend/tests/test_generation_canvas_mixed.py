@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 import httpx
 import pytest
+from tests.test_generation_canvas_images import result_png
 from app.models.llm import Model, Provider
 from app.task_worker import TaskWorker
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
@@ -27,7 +28,7 @@ async def test_fixed_model_image_and_named_shot_run_only_adopted_video(runtime, 
     def provider(request):
         calls.append((request.method, str(request.url), json.loads(request.content) if request.content else None))
         if request.url.host == 'frozen.test':
-            image = b'portrait' if json.loads(request.content)['prompt'] == 'portrait' else b'new-portrait'
+            image = result_png(b'portrait') if json.loads(request.content)['prompt'] == 'portrait' else result_png(b'new-portrait')
             return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(image).decode()}]})
         if request.method == 'POST':
             return httpx.Response(200, json={'id': 'remote-video'})
@@ -131,8 +132,8 @@ async def test_fixed_model_image_and_named_shot_run_only_adopted_video(runtime, 
         assert '新名字' in video_post['content'][0]['text']
         assert '再改名字' not in video_post['content'][0]['text']
         assert '伸手拿钥匙' in video_post['content'][0]['text'] and '转身离开' not in video_post['content'][0]['text']
-        assert 'cG9ydHJhaXQ=' in str(video_post)  # original fixed portrait bytes
-        assert 'bmV3LXBvcnRyYWl0' in str(video_post)  # explicitly refreshed current output
+        assert base64.b64encode(result_png(b'portrait')).decode() in str(video_post)  # original fixed portrait bytes
+        assert base64.b64encode(result_png(b'new-portrait')).decode() in str(video_post)  # explicitly refreshed current output
         reopened = (await runtime.client.get(runtime.url)).json()['data']['document']
         assert reopened['cards'][2]['image_binding']['file_id'] == output['file_id']
         # Adopted fixed sources must be explicitly copied and rebound before deletion.
@@ -166,7 +167,7 @@ async def test_withdrawn_current_model_media_keeps_identity_and_blocks_single_ad
     from tests.test_generation_canvas_images import image_card
     await image_card(runtime, count=1)
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200,
-            json={'data': [{'b64_json': base64.b64encode(b'first').decode()}]}))) as client:
+            json={'data': [{'b64_json': base64.b64encode(result_png(b'first')).decode()}]}))) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await run(runtime, 'image')
         await drain(worker)

@@ -1,5 +1,7 @@
 """媒体处理的候选身份通过公开画布接口保存和编译。"""
 import pytest
+from tests.test_generation_canvas_images import result_png
+import base64
 
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
@@ -91,7 +93,7 @@ async def test_saved_source_supplies_real_boundary_frame_to_provider(runtime, im
     def provider(request):
         requests.append(json.loads(request.content))
         if request.url.host == 'images.test':
-            return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
+            return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'x')).decode()}]})
         return httpx.Response(200, json={'id': 'remote-video'})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)

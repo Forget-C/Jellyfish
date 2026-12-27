@@ -2,6 +2,8 @@
 from tests.canvas_prompt_fixtures import bind_document_prompts
 from tests.canvas_urls import canvas_url, seed_scene_canvas
 import pytest
+from tests.test_generation_canvas_images import result_png
+import base64
 from tests.generation_canvas_reference_fixtures import reference_image_sources
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
@@ -197,7 +199,7 @@ async def test_named_descriptions_keep_identity_in_actual_image_request(runtime,
     received = []
     def provider(request):
         received.append(request.content.decode(errors='replace'))
-        return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'x')).decode()}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await worker.tick()

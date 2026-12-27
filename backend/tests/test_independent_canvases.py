@@ -1,5 +1,6 @@
 """独立画布公共接口的归属、能力及生命周期。"""
 import pytest
+from tests.test_generation_canvas_images import result_png
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store
 
 
@@ -137,7 +138,7 @@ async def test_independent_image_result_is_managed_file_and_task_history_survive
     await image_card(runtime, count=1)
     await accept_image(runtime)
     def reply(_request):
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(b'generated-image').decode()}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'generated-image')).decode()}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as transport:
         worker = TaskWorker(runtime.sessions, client=transport)
         try:
@@ -161,14 +162,14 @@ async def test_independent_image_result_is_managed_file_and_task_history_survive
     assert (await runtime.client.delete(runtime.url, params={'expected_revision': 2})).status_code == 200
     history = (await runtime.client.get('/tasks')).json()['data']['items']
     assert history[0]['source']['kind'] == 'deleted_canvas'
-    assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'generated-image'
+    assert (await runtime.client.get('/files/' + file_id + '/download')).content == result_png(b'generated-image')
     assert (await runtime.client.delete('/files/' + file_id)).status_code == 200
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', [None, 'mysql'], indirect=True)
 async def test_free_canvas_reuses_project_file_and_survives_project_deletion(canvas_client):
-    file = await canvas_client.post('/files/upload', files={'file': ('project.png', b'project-image', 'image/png')},
+    file = await canvas_client.post('/files/upload', files={'file': ('project.png', result_png(b'project-image'), 'image/png')},
                                     data={'project_id': 'p', 'usage_kind': 'generation_upload'})
     file_id = file.json()['data']['id']
     canvas = (await canvas_client.post('/canvases', json={})).json()['data']

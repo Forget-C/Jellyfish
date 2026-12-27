@@ -2000,7 +2000,7 @@ async def lifespan(_app):
                         data = data[:40]
                     images.append({'b64_json': b64encode(data).decode()})
                 return httpx.Response(200, json={'data': images})
-            return httpx.Response(200, json={'data': [{'b64_json': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7WQAAAAASUVORK5CYII='}]})
+            return httpx.Response(200, json={'data': [{'b64_json': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII='}]})
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(media_provider))
     # A held provider request occupies the one real submit slot, leaving another task queued.

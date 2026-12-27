@@ -2,6 +2,7 @@
 from tests.canvas_prompt_fixtures import bind_document_prompts
 from tests.canvas_urls import canvas_url, seed_scene_canvas
 import pytest
+from tests.test_generation_canvas_images import result_png
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 
 
@@ -104,7 +105,7 @@ async def test_dynamic_image_run_freezes_actual_file_after_selection_is_cleared(
     calls = []
     def provider(request):
         calls.append(request)
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(b'result').decode()}]} if modality == 'image' else {'id': 'dynamic-video'})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'result')).decode()}]} if modality == 'image' else {'id': 'dynamic-video'})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await worker.tick()

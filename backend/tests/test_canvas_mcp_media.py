@@ -6,6 +6,7 @@ import json
 
 import httpx
 import pytest
+from tests.test_generation_canvas_images import result_png
 
 from app.task_worker import TaskWorker
 from tests.canvas_prompt_fixtures import bind_document_prompts
@@ -89,7 +90,7 @@ async def test_mcp_reuses_generated_first_frame_across_free_canvases(runtime, ge
         next_page = await invoke(mcp, 'canvas_list_media', media_type='image', page_size=1, page=2)
         assert next_page['items'][0]['file_id'] != page['items'][0]['file_id']
         download = await http.get(image['preview_path'])
-        assert download.content == b'boat-image'
+        assert download.content == result_png(b'boat-image')
         assert (await http.get(image['preview_path'].replace(image['file_id'], private_id))).status_code == 404
         async with httpx.AsyncClient(transport=transport, base_url='http://test') as anonymous:
             assert (await anonymous.get(image['preview_path'])).status_code == 401
@@ -159,7 +160,7 @@ async def test_mcp_reuses_generated_first_frame_across_free_canvases(runtime, ge
                     pytest.fail('second canvas video did not complete')
             finally:
                 worker.text_pool.shutdown(wait=False)
-        encoded = base64.b64encode(b'boat-image').decode()
+        encoded = base64.b64encode(result_png(b'boat-image')).decode()
         assert requests[0]['content'] == [
             {'type': 'image_url', 'role': 'first_frame', 'image_url': {'url': 'data:image/png;base64,' + encoded}},
         ]

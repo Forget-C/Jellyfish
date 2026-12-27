@@ -5,6 +5,7 @@ from zipfile import ZipFile
 
 import httpx
 import pytest
+from tests.test_generation_canvas_images import result_png
 
 from app.models.generation_canvas import CanvasRun, CanvasRunNode
 from app.models.studio import FileItem
@@ -54,7 +55,7 @@ async def test_mcp_exports_decodable_video_and_multiple_originals(generated_mcp_
         archive = await http.get(retry['download_url'])
         assert archive.headers['content-type'] == 'application/zip'
         with ZipFile(BytesIO(archive.content)) as zip_file:
-            assert {zip_file.read(name) for name in zip_file.namelist()} == {mp4_bytes, b'boat-image'}
+            assert {zip_file.read(name) for name in zip_file.namelist()} == {mp4_bytes, result_png(b'boat-image')}
 
 
 @pytest.mark.asyncio

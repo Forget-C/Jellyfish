@@ -68,7 +68,7 @@ async def test_project_deletion_cleans_canvas_history_but_keeps_other_project_co
     accepted, _ = await accept(runtime)
     from app.task_worker import TaskWorker
     def provider(_request):
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(b'project-image').decode()}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'project-image')).decode()}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await worker.tick()
@@ -85,12 +85,12 @@ async def test_project_deletion_cleans_canvas_history_but_keeps_other_project_co
     assert (await runtime.client.delete('/projects/' + runtime.project_id)).status_code == 200
     assert (await runtime.client.get(runtime.url)).status_code == 404
     assert (await runtime.client.delete('/files/' + file_id)).status_code == 409
-    assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'project-image'
+    assert (await runtime.client.get('/files/' + file_id + '/download')).content == result_png(b'project-image')
     assert (await runtime.client.delete('/projects/' + other_project)).status_code == 200
     # 两个来源项目均已删除，残留生成任务的依赖范围不再可核清。
     assert (await runtime.client.get('/files/' + file_id)).json()['data']['usage_status'] == 'unknown'
     assert (await runtime.client.delete('/files/' + file_id)).status_code == 409
-    assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'project-image'
+    assert (await runtime.client.get('/files/' + file_id + '/download')).content == result_png(b'project-image')
 
 
 @pytest.mark.asyncio
@@ -107,7 +107,7 @@ async def test_single_consumer_retains_uploaded_input_until_canvas_history_remov
     file_id = uploaded.json()['data']['id']
     await image_card(runtime, count=1)
     def provider(_request):
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(b'image').decode()}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'image')).decode()}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await accept(runtime)
