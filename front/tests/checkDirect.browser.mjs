@@ -27,6 +27,9 @@ try {
     cards: [...document.cards, { id: 'sun', type: 'model.image', model_id: 'story-image-model',
       prompt: { segments: [{ kind: 'text', id: 'day', text: '晴空' }] },
       config: { count: 3, target_ratio: '16:9', resolution_profile: 'standard' } },
+    { id: 'door', type: 'direction.shot', name: '开门',
+      production_positions: [{ position_id: 'first', purpose: 'start_frame' }],
+      productions: [{ model_card_id: 'sun', position_id: 'first', role: 'start_frame' }] },
     { id: 'note', type: 'content.text', text: '左手持伞' },
     { id: 'other', type: 'content.text', text: '严禁发送' },
     { id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'], acceptance_requirements: [{ id: 'light', content: '确认光线' },
@@ -110,19 +113,45 @@ try {
   assert.equal(image.basis.parameters.count, 3)
   assert.equal(image.product.position, 1)
   assert.equal(image.results.length, 1)
-  assert.equal(image.results[0].outcome, 'risk')
+  assert.equal(image.results[0].outcome, 'nonconforming')
   assert.match(image.results[0].boundary, /所有权.*内心/)
   assert.equal(image.results[0].observed_media[0].description, '背景颜色可见')
   assert.equal(image.results[0].suggestion, '保留原件')
   assert.ok(image.omitted.some(item => item.reason.includes('音轨未核验')))
+  await page.reload()
+  await openCanvasCard(page, 'check')
+  await page.getByRole('tab', { name: '检查记录' }).click()
+  const historyPanel = page.getByRole('region', { name: '检查报告' })
+  await historyPanel.getByText('保留原件', { exact: true }).waitFor({ timeout: 4000 })
+  await historyPanel.getByRole('button', { name: '定位当前卡片 · 日光' }).click({ timeout: 4000 })
+  const editor = page.getByRole('textbox', { name: '模型正文', exact: true })
+  await editor.waitFor()
+  assert.equal(await editor.textContent(), '雨夜')
+  await editor.fill('雨夜撑伞')
+  await page.keyboard.press('Escape')
+  const prompt = async () => (await send(path)).document.cards.find(row => row.id === 'sun').prompt.segments[0].text
+  for (let i = 0; i < 50 && (await prompt()) !== '雨夜撑伞'; i++) await page.waitForTimeout(100)
+  assert.equal(await prompt(), '雨夜撑伞')
+  await page.getByRole('button', { name: '画布成果', exact: true }).click()
+  const results = page.getByRole('complementary', { name: '画布成果' })
+  await results.getByRole('button', { name: '镜头选片' }).click()
+  await results.getByRole('button', { name: /选用 .* · 结果 3/ }).click({ timeout: 4000 })
+  const selected = async () => (await send(path)).document.cards.find(card => card.id === 'door').production_positions[0].selection
+  for (let i = 0; i < 50 && !(await selected()); i++) await page.waitForTimeout(100)
+  assert.equal((await selected())?.position, 2)
+  assert.equal((await send(endpoint('/runtime'))).runs.length, 1)
+  assert.deepEqual((await send(endpoint('/checks/check/reports'))).find(row => row.id === image.id).results, image.results)
+  await page.reload()
+  await openCanvasCard(page, 'check')
   await page.getByRole('tab', { name: '生成前检查' }).click()
+  await choose('日光')
   const input = await run('检查')
-  assert.equal(input.results[0].submitted_excerpt, '雨夜')
+  assert.equal(input.results[0].submitted_excerpt, '雨夜撑伞')
   const received = (await send(controls)).check_calls
   assert.equal(received.length, 4)
   assert.equal(received[0].output_text, '左手持伞')
   assert.deepEqual(received[2].pixels, [[0, 128, 128]])
-  assert.equal(received[3].text, '雨夜')
+  assert.equal(received[3].text, '雨夜撑伞')
   assert.ok(!JSON.stringify(received[2]).includes('雨夜'))
   assert.equal(received[1].requirements[0].quality_review, true)
   assert.ok(!JSON.stringify(received).includes('严禁发送'))

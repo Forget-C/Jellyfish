@@ -206,11 +206,23 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
       {empty.map(({ category }) => <p key={category.id}><strong>{uiText(category.label)}</strong> · {uiText(category.reason || "不适用")}</p>)}
     </details>}
   </section>
+  // 仅按报告的固定来源定位本画布卡片，避免同名或同文件的现稿替代旧证据。
+  const sources = report?.materials?.length ? report.materials : report?.joint_products?.length ? report.joint_products : null
+  const sourceIds = new Set(sources ? sources.filter(row => row.source.canvas_id === canvasId).map(row => row.source.card_id)
+    : report ? [report.content?.card_id ?? report.basis.target_card_id] : [])
+  for (const input of report?.basis.input.used ?? []) {
+    if (input.source.canvas_id === canvasId) sourceIds.add(input.source.card_id)
+  }
   const history = <section className="canvas-editor-tab-page generation-check-page generation-check-report" aria-label={uiText("检查报告")}>
     <label>{uiText("记录范围")}<Select aria-label={uiText("检查记录筛选")} value={filter} onChange={value => { setFilter(value); state.setSelectedReportId(reports.find(row => value === 'all' || (value === 'post') === isPostReport(row))?.id) }} options={[{ value: 'all', label: uiText("全部") }, { value: 'pre', label: uiText("生成前") }, { value: 'post', label: uiText("生成后") }]} /></label>
     {visibleReports.length > 0 && <label>{uiText("检查报告")}<Select aria-label={uiText("选择检查报告")} placeholder={uiText("请选择检查报告")} value={report?.id} onChange={selectReport} options={visibleReports.map(entry => ({ value: entry.id, label: checkReportLabel(entry) }))} /></label>}
     {report ? <>
       <ReportChanges report={report} />
+      {[...sourceIds].map(id => state.onLocateDesign && state.document.cards?.some(row => row.id === id)
+        ? <Button key={id} size="small" variant="quiet" onClick={() => state.onLocateDesign?.(id, '')}>
+          {uiText('定位当前卡片 · {{name}}', { name: state.document.display_titles?.[`card:${id}`] || state.cardName(id) + ' · ' + id.slice(0, 8) })}
+        </Button>
+        : <small key={id}>{uiText("当前来源不可定位")} · {id}</small>)}
       {reportPending(report) && <Button size="small" loading={cancelling} disabled={disabled || cancelling} onClick={() => void cancel(report.id)}>{uiText("取消本轮检查")}</Button>}
       {!connected && <p role="status">{uiText("请在连接全部原目标的验收卡中重验。")}</p>}
       {connected && !report.joint_products?.length && <BatchCheck key={report.id} stage={isPostReport(report) ? 'post' : 'pre'} original={report} />}
