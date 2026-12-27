@@ -239,6 +239,11 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
             })}
           </div>
         }))}
+      {plan && !!delivery.length && !!plan.shots?.length && <section aria-label={t('交付准备预览')}>
+        <strong>{t('交付准备预览')}</strong>
+        <UndeliveredProgress plan={plan} delivery={delivery} />
+        <Button onClick={() => setDelivery([])}>{t('取消拟交付')}</Button>
+      </section>}
       {plan && !!delivery.length && <ShootingHandoff plan={plan} delivery={delivery} positions={positions} waits={waits}>
         {proof && <ShootingContinuity handoff script={script} proof={proof} order={delivery} waits={waits}
           positions={positions} plan={plan} busy adopt={adopt} />}
