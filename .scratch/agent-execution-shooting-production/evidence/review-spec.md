@@ -1,0 +1,9 @@
+# Spec
+
+固定 3d074dc0d..0239504f4，核对 merge-base 差异、提交记录和未跟踪文件。以下引用来自 .scratch/agent-execution-shooting-production/spec.md。只读静态追踪，复现步骤未实际执行。未发现可确认的超范围行为。
+
+1. **P1 失败卡可以把询问转成关联修复。** 第 313 行「含糊或同时提问与要求修改 | 先澄清」，317 行「明确授权且符合原重试条件时创建关联任务」。backend/app/services/directing/storyboard_dialogue.py:88-91 给失败卡传 output=None，因此 storyboard_confirmation_feedback.py:125-130 的问句和冲突意图检查均被跳过。若 backend/tests/agent_validation/test_failure_card_retry.py:70 的「能否只补齐兄弟出镜关联？先不要修改。」收到 revise，且卡允许局部修复，storyboard_dialogue.py:174-178 就会创建新任务。revise 同时带 retry=regenerate 也会如此。让两类卡共用澄清检查，增加错误分类对照并核实没有新增任务。
+2. **P1 关联修复再次待答时无法询问。** 第 136 行「在确认卡上询问某项调整的原因或影响，以便获得只读说明并保留原问题」，319 行「待答任务内的同目标动作承接适用累计」。backend/app/services/task_service.py:229-235,303-304 和 services/chapters/source_execution.py:150-151 让关联修复继承原操作根。修复后审查有待答项时 task_worker.py:1517-1520 暂停当前任务。但 services/directing/storyboard_pending_execution.py:61 把 operation_root != task_id 一律判为 409。该路径无法解释任何意见。应同时核对当前任务和根任务，按根累计预占与结算，补验关联修复后再次提问及同号重放。
+3. **P1 确认卡解释可超出任务剩余时间。** 第 349 行「任务、操作、分工、硬限制、运行时限及模型单次能力必须同时满足」，353 行「模型等待、实际工具、核验和必要重试等待计入」。backend/app/services/directing/storyboard_pending_execution.py:60-62 只检查剩余时间非零，storyboard_confirmation_feedback.py:74,110 固定允许 20 秒。若原任务仅剩一秒，提供方三秒后返回仍可被接受，services/chat/execution_budget.py:23 还会将耗时截到上限。应在预占时按实际余额收紧本次请求期限，补验慢响应及超时未知结算。
+4. **P2 重复风险单次授权未闭环。** 第 378 行「用户明确接受风险仅对该调用和范围有效」，495 行「对照原提交查回、原任务恢复、关联重试、改后继续、独立重做、有限追加及重复风险授权」。backend/app/services/directing/scene_storyboard.py:648-651、services/task_service.py:417-422 拒绝未决重提。evidence/67.md 第 7 行也记录分镜和整理无指定调用授权入口。现有保守拒绝能防重，缺正向授权、同号复用及另一未决调用仍阻断的业务验证。
+5. **P1 同版验收证据不完整，79、80 应继续受阻。** 第 511 行「最终在同一集成版本为每组记录合成初态、目标、授权、输入差异、实际执行条件、关键先后、预期、实收、工具反馈、可用余额、回执、正式重读、首个偏离和修后复验」，515 行「缺少必要路径或关键证据不能签收」。evidence/79.md:5-8 和 evidence/80.md:9-14 明示工作台从 UI 发起、部分零调用正向校准、多问题停滞、跨主体竞争和全组合未同版验证。依据现有记录不能将 02～78 的局部实测视作 308 项全部通过。
