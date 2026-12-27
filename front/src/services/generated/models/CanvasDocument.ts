@@ -41,5 +41,6 @@ export type CanvasDocument = {
     groups?: Array<GenerationCanvasGroup>;
     fixed_source?: (CanvasFixedSource | null);
     storyboard?: (CanvasStoryboard | null);
+    design_requirements?: Record<string, string>;
     archived_sources?: Array<CanvasFixedSource>;
 };

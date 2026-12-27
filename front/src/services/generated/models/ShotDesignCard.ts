@@ -16,6 +16,8 @@ export type ShotDesignCard = {
     source_locator?: string;
     type?: 'direction.shot';
     shot_id?: (string | null);
+    design_requirements?: Record<string, string>;
+    design_exceptions?: Record<string, string>;
     production_positions?: Array<ShotProductionPosition>;
     productions?: Array<ShotProduction>;
     narrative_role?: ReferenceDesignField;

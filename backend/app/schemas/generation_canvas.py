@@ -1,4 +1,5 @@
 """首个画布消费者使用的轻量类型契约，不包含布局或运行状态。"""
+from app.core.contracts.directing.common import Role, Text
 from app.core.contracts.directing.scene_objects import ProductionMapping
 from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState, ReferenceDesignField, move_shot_scope
 from datetime import datetime
@@ -545,6 +546,8 @@ class ShotDesignCard(DesignCard):
     """shot 的专用字段及可选直接关系。"""
     type: Literal['direction.shot'] = Field(default='direction.shot', json_schema_extra={'enum': ['direction.shot']})
     shot_id: str | None = Field(default=None, min_length=1, max_length=64)
+    design_requirements: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    design_exceptions: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
     production_positions: list[ShotProductionPosition] = Field(default_factory=list, exclude_if=lambda value: not value)
     productions: list[ShotProduction] = Field(default_factory=list, exclude_if=lambda value: not value)
     narrative_role: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
@@ -723,6 +726,7 @@ class CanvasStoryboardScene(BaseModel):
     end: int = Field(gt=0)
     task_id: str | None
     shot_ids: list[str]
+    design_requirements: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     source_explanations: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     grouping_sources: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -827,6 +831,7 @@ class CanvasDocument(BaseModel):
     groups: list[GenerationCanvasGroup] = Field(default_factory=list)
     fixed_source: CanvasFixedSource | None = Field(default=None, exclude_if=lambda value: value is None)
     storyboard: CanvasStoryboard | None = Field(default=None, exclude_if=lambda value: value is None)
+    design_requirements: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
     archived_sources: list[CanvasFixedSource] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
