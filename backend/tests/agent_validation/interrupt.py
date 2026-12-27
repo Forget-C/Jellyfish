@@ -385,6 +385,9 @@ if __name__ == '__main__':
         from app.services.directing.task_budget import LIMITS
         requests, seconds = LIMITS['directing_divide']
         LIMITS['directing_divide'] = (min(requests, 2), seconds)
+    elif sys.argv[1] in ('chat-send', 'chat-publish', 'chat-response'):
+        from tests.agent_validation.lab_mysql_reclaim import pause_once
+        pause_once(sys.argv[1].split('-')[1])
     elif sys.argv[1] == 'adopted':
         sys.setprofile(exit_after_job)
     elif sys.argv[1].startswith('staged'):

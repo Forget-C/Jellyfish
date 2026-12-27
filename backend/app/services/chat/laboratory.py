@@ -784,6 +784,9 @@ def _saved_reply(execution, progress):
     saved = execution.get('received')
     call = progress.get('reply_request')
     request = progress.get('requests', {}).get(call, {})
+    # 接管已换主、尚未重读时旧回包可能先结算。迟报没有可续办的决定，不能再发同一步。
+    if progress.get('calls', {}).get(call, {}).get('status') == 'late':
+        raise HTTPException(409, 'LAB_REPLY_INCOMPLETE')
     if not saved and request.get('finish_reason') != 'stop':
         return None
     text = saved.get('text') if saved else None
