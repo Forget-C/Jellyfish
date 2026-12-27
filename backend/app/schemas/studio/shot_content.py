@@ -74,7 +74,7 @@ class ShotContent(BaseModel):
     picture: str = ""
     sound: str = ""
     technique: str = Field(min_length=1)
-    staging: ShotStaging | None = Field(None, exclude_if=lambda v: v is None)
+    staging: Annotated[ShotStaging | None, Field(exclude_if=lambda v: v is None)] = None
     duration: float = Field(gt=0, strict=True, allow_inf_nan=False)
 
     @model_validator(mode="after")
