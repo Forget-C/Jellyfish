@@ -13,7 +13,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.schemas.studio.shooting_plans import ObjectProposal, BlockingDecision, EditingDecision, SoundDecision
-from app.services.chapters.storyboard_draft import DraftShot, generate_draft
+from app.services.chapters.storyboard_draft import DraftReview, DraftShot, generate_draft
 from app.services.directing.errors import DirectingOutputError, InterruptedDirection
 from app.services.directing.task_budget import BudgetedModel
 from app.services.generation_canvas.assistant_skills import skill_catalog
@@ -143,6 +143,7 @@ class ObjectReply(BaseModel, extra="forbid"):
 
 
 class DirectionResult(Decision):
+    draft_review: DraftReview | None = Field(None, exclude_if=lambda value: value is None)
     draft_coverage: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     shots: list[DraftShot] = Field(default_factory=list, exclude_if=lambda value: not value)
     proposals: list[ObjectProposal] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -225,9 +226,9 @@ def _ask(llm, scope, subjects, candidate=None):
 def direct(llm, scope: DirectionScope) -> DirectionResult:
     """组合工作共享一次查阅，各职责仍分别校验原位置和依据。"""
     if scope.storyboard:
-        shots, coverage = generate_draft(llm, scope)
+        shots, coverage, draft_review = generate_draft(llm, scope)
         return DirectionResult(target=scope.target, status='candidate', excerpt=scope.scenes[0]['items'][0]['text'],
-                               text='分镜草案待审', shots=shots, draft_coverage=coverage)
+                               text='分镜草案待审', shots=shots, draft_coverage=coverage, draft_review=draft_review)
     if scope.objects:
         try:
             reply = ObjectReply.model_validate_json(_ask(llm, scope, ['objects']))
