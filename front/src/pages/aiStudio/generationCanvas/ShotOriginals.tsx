@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Checkbox, Flex } from 'antd'
+import { Checkbox, Flex, Input } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { StudioGenerationCanvasesService as Canvases, StudioFilesService as Files, type CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
@@ -20,13 +20,53 @@ function originals(canvas: CanvasDocument, t: ReturnType<typeof useUiText>) {
       const key = JSON.stringify([shot.id, item.position_id, fileId])
       const label = [number, shot.name || shot.id, t(formal ? '正式' : '备选'), positionText(t, item)].join(' · ')
       const stem = [number, purpose, String(i + 1).padStart(3, '0'), formal ? 'main' : 'alt', fileId?.slice(0, 8)].join('-')
-      return { key, scene, shot, item, purpose, label, stem, formal, fileId }
+      return { key, number, scene, shot, item, purpose, label, stem, formal, fileId }
     })
   })
 }
 
 type Entry = ReturnType<typeof originals>[number]
-type Reviewed = Entry & { filename?: string }
+type Reviewed = Entry & { filename?: string; seconds?: number; note?: string }
+
+// 只读已领取的原件，不把预计使用时长或生成参数当成实长。
+function measuredSeconds(url: string): Promise<number | undefined> {
+  return new Promise(resolve => {
+    const video = document.createElement('video')
+    const finish = () => {
+      clearTimeout(timer)
+      resolve(Number.isFinite(video.duration) && video.duration > 0 ? video.duration : undefined)
+      video.removeAttribute('src')
+      video.load()
+    }
+    const timer = window.setTimeout(finish, 4000)
+    video.preload = 'metadata'
+    video.onloadedmetadata = finish
+    video.onerror = finish
+    video.src = url
+  })
+}
+
+function downloadSheet(rows: Reviewed[], t: ReturnType<typeof useUiText>) {
+  const header = ['镜号', '类别', '用途及顺序', '文件名', '预计使用秒数', '原件实长（秒）', '对白与声音', '交接', '后期备注', '状态']
+  const records = rows.map(({ number, shot, item, formal, filename, seconds, note }) => {
+    const sound = shot.sound?.document
+      ? shot.sound.document.segments?.map(part => part.kind === 'text' ? part.text : '').join('')
+      : shot.sound?.text
+    return [number, t(formal ? '正式' : '备选'), positionText(t, item), filename, item.use_seconds,
+      filename ? seconds : undefined, sound, item.handoff, note, filename ? t('可用') : t('缺项')]
+  })
+  const cell = (value: unknown) => {
+    const text = String(value ?? '')
+    const safe = /^\s*[=+@-]/.test(text) ? "'" + text : text
+    return '"' + safe.replace(/"/g, '""') + '"'
+  }
+  const csv = [header.map(title => t(title)), ...records].map(row => row.map(cell).join(',')).join('\r\n')
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
+  link.download = t('制作说明') + '.csv'
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+}
 
 /** 核对只查元数据。领取单件时由画布导出再次校验范围、文件身份和原件字节。 */
 export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; projectId: string }) {
@@ -35,6 +75,7 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
   const [selected, setSelected] = useState(() => new Set(rows.filter(row => row.formal).map(row => row.key)))
   const [review, setReview] = useState<Reviewed[]>()
   const [busy, setBusy] = useState<string>()
+  const [sheet, setSheet] = useState(false)
   const chosen = rows.filter(row => selected.has(row.key))
   const group = (label: string, items: Entry[]) => {
     const count = items.filter(row => selected.has(row.key)).length
@@ -80,7 +121,8 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
         'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif', 'image/avif': '.avif',
       }
       const actual = stem + (suffix[blob.type.split(';')[0]] ?? '')
-      setReview(list => list?.map(row => row.key === key ? { ...row, filename: actual } : row))
+      const seconds = blob.type.startsWith('video/') ? await measuredSeconds(link.href) : undefined
+      setReview(list => list?.map(row => row.key === key ? { ...row, filename: actual, seconds } : row))
       link.download = actual
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(link.href), 60000)
@@ -92,9 +134,19 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
   return <Flex vertical gap="small" role="region" aria-label={t('原件交接')} style={{ overflowY: 'auto', overflowWrap: 'anywhere' }}>
     {review ? <section aria-label={t('核对原件')}>
       <Button disabled={!!busy} onClick={() => setReview(undefined)}>{t('返回选择')}</Button>
+      <Button disabled={!!busy} aria-pressed={sheet} onClick={() => setSheet(!sheet)}>{t('附制作说明')}</Button>
+      {sheet && <>
+        <p>{t('下载原件后可核对实长，未知留空。后期备注仅用于本次清单，返回选择后清空。')}</p>
+        <Button disabled={!!busy} onClick={() => downloadSheet(review, t)}>{t('下载制作说明 CSV')}</Button>
+      </>}
       <p>{t('扩展名按下载时的原件格式确定。')}</p>
       {review.map(row => <article key={row.key}>
         <div>{row.label}</div>
+        {sheet && <Input aria-label={t('后期备注')} placeholder={t('后期备注')} value={row.note ?? ''}
+          onChange={event => {
+            const note = event.target.value
+            setReview(list => list?.map(entry => entry.key === row.key ? { ...entry, note } : entry))
+          }} />}
         {row.fileId && review.filter(other => other.fileId === row.fileId).length > 1 && <strong>{t('重复使用')}</strong>}
         {row.filename ? <Flex wrap align="center" gap="small">{row.filename}
           <Button size="small" disabled={!!busy} loading={busy === row.key} onClick={() => download(row)}>{t('下载原件')}</Button>
