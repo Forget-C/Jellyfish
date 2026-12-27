@@ -383,7 +383,8 @@ class ChapterBudget(ExecutionBudget):
     @property
     def supports_late_usage(self) -> bool:
         """这些入口同时保留逐次调用和两层预占，可在原领取失效后核对迟报。"""
-        return bool(self.source_basis or self.division_input or self.objects_basis)
+        return bool(self.source_basis or self.division_input or self.objects_basis
+                    or (self.kind == "directing_storyboard" and self.shooting_limits and self.source_call))
 
     @property
     def tracks_pending(self) -> bool:
