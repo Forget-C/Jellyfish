@@ -3,7 +3,8 @@ import json
 
 import pytest
 
-from .controlled import BACKEND, CHAPTER, task_cap, wait_for, workload
+from .controlled import BACKEND, CHAPTER, task_cap, wait_for
+from .storyboard_receipts import storyboard_workload
 from .shooting_baseline import DIRECTING, stream_provider
 
 SOURCE = '兄弟在店中交谈'
@@ -46,7 +47,7 @@ def test_direct_candidate(case):
             return json.dumps(dict(issues=[]))
         return json.dumps(dict(shots=[dict(id='conversation', excerpt=SOURCE)]))
 
-    with workload(reply, worker_env=task_cap(limit), provider_handler=stream_provider) as (client, _, receipts, launch):
+    with storyboard_workload(reply, worker_env=task_cap(limit), provider_handler=stream_provider) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
