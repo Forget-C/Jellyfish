@@ -21,7 +21,8 @@ const follow = process.argv.includes('--follow')
 const bridge = follow || process.argv.includes('--bridge')
 const videoPrompt = dynamic || references || process.argv.includes('--video-prompt')
 const margin = bridge || videoPrompt || handoff || process.argv.includes('--margin')
-const alternative = process.argv.includes('--alternative')
+const copying = process.argv.includes('--copy-shot')
+const alternative = copying || process.argv.includes('--alternative')
 const mixed = process.argv.includes('--mixed')
 const segments = mixed || alternative || process.argv.includes('--segments')
 const uses = process.argv.includes('--uses')
@@ -33,6 +34,7 @@ const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  ...(copying ? { port: 37164, apiPort: 38164 } : {}),
   ...(resume ? { port: 37165, apiPort: 38165 } : {}),
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -627,6 +629,31 @@ journey: try {
     await apply('确认采用备选')
   }
   await click('返回画布列表')
+  if (copying) {
+    await page.goto(list)
+    await click('复制方案 ' + plan.name)
+    await page.getByLabel('沿用原方案剧本和拍摄范围').check()
+    await page.getByLabel('复用第 1 镜').check({ timeout: 5000 })
+    await page.getByLabel('主拍法视频').check()
+    await click('核对镜头和素材')
+    await page.getByText('剧本条目和已选素材核对通过').waitFor()
+    const savedCopy = page.waitForResponse(r => r.url().endsWith('/copies'))
+    await click('创建副本')
+    const copy = (await (await savedCopy).json()).data
+    assert.deepEqual(copy.video_positions, result.video_positions)
+    assert.deepEqual(copy.alternatives, [])
+    await click('返回画布列表')
+    await click(copy.name)
+    assert.match(await page.getByRole('region', { name: '文字分镜' }).innerText(), /清晨空厂/)
+    assert.deepEqual(await send(path + '/shooting-plans/' + copy.id), copy)
+    assert.deepEqual(await send(detail), result)
+    assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+    assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
+    const after = await send(controls)
+    for (const key of ['direction_calls', 'analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
+    console.log('copy', plan.id, copy.id, copy.revision)
+    break journey
+  }
   await click(plan.name)
   if (still) {
     for (const [i, item] of result.position_prompts.entries()) {
