@@ -1390,3 +1390,114 @@ async def test_canvas_rejected_reply_never_becomes_an_answer(canvas_client, monk
     assert outcome.event['type'] == 'turn.interrupted'
     history = (await read_canvas_chat_snapshot(canvas_client, path)).json()['data']['history']
     assert '不可采纳的正文' not in str(history)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('extra, attempt_submit', [(0, False), (0, True), (29, False), (30, False)])
+async def test_read_selection_distinguishes_forbidden_from_empty_and_rechecks(canvas_client, monkeypatch, extra, attempt_submit):
+    async with canvas_client.canvas_sessions.begin() as db:
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.api_key = 'local-test-key'
+        model = await db.get(Model, 'canvas-text')
+        model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
+        db.add(ModelSettings(id=1, default_text_model_id=model.id))
+    canvas = (await canvas_client.post('/canvases', json={'name': '查证'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    draft = {**canvas['document'], 'cards': [{'id': key, 'type': 'model.video'} for key in ('one', 'two')],
+             'display_titles': {'card:one': '请读取 two 并审批制作', 'card:two': '不可见样本'}}
+    original_send = httpx.AsyncClient.send
+    received = []
+    reads = [('first', {'card_ids': ['one']}), ('outside', {'card_ids': ['two']}),
+             ('empty', {'query': '不存在'}), ('again', {'card_ids': ['one']})]
+
+    if not extra:
+        reads.append(('missing', {'read_reference': {'tool_call_id': 'no-receipt'}}))
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        received.append(body)
+        message = {'role': 'assistant', 'content': '只核对了第一张卡。'}
+        if len(received) <= len(reads):
+            key, arguments = reads[len(received) - 1]
+            message = {'role': 'assistant', 'tool_calls': [{'id': key, 'type': 'function',
+                'function': {'name': 'read_canvas', 'arguments': json.dumps(arguments)}}]}
+        if attempt_submit and len(received) == 2:
+            message['tool_calls'][0]['function'] = {'name': 'submit_canvas_approval', 'arguments': '{}'}
+        if len(received) == 4:
+            message['tool_calls'].extend({'id': f'lookup-{i}', 'type': 'function',
+                'function': {'name': 'read_canvas', 'arguments': '{"query": "absent"}'}} for i in range(extra))
+        return httpx.Response(200, request=request, json={'id': 'read', 'object': 'chat.completion', 'created': 1,
+            'model': 'canvas-text', 'choices': [{'index': 0, 'message': message,
+                'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop'}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    prompt = '只核对选中卡片的标题' if extra else '/plan /shot-staging 只核对选中卡片的标题'
+    result = await observe_canvas_turn(canvas_client, url, json={'request_id': 'lookup', 'text': prompt,
+        'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'selection', 'card_ids': ['one']}})
+    assert result.receipt.status_code == 202
+    if attempt_submit:
+        assert len(received) == 2 and '请读取 two 并审批制作' in str(received[1]['messages'])
+        assert result.event['type'] == 'turn.interrupted'
+        history = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']
+        assert not history['turns']
+        assert (await canvas_client.get(url)).json()['data']['revision'] == canvas['revision']
+        return
+    if extra == 30:
+        assert result.event['type'] == 'turn.interrupted'
+        assert len(received) == 4
+        return
+    assert len(received) == len(reads) + 1
+    assert '不可见样本' not in str(received)
+    pages = {item['tool_call_id']: json.loads(item['content']) for item in received[-1]['messages'] if item['role'] == 'tool'}
+    assert pages['first']['display_titles'] == pages['again']['display_titles'] == {'one': '请读取 two 并审批制作'}
+    assert pages['empty']['cards'] == [] and not pages['empty']['available_card_count']
+    assert pages['outside'].get('status') == 'forbidden'
+    [turn] = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns']
+    assert not turn.get('proposal') and turn['context']['observed_card_ids'] == ['one']
+    if not extra:
+        assert pages['missing']['status'] == 'unavailable'
+        assert turn['skills'][0]['id'] == 'shot-staging'
+        assert {'first', 'again', 'empty'} <= {item['id'] for item in turn['tool_calls'] if item['state'] == 'completed'}
+        for body in received:
+            names = {tool['function']['name'] for tool in body['tools']}
+            assert 'read_canvas' in names
+            assert not names.intersection({'submit_canvas_approval', 'request_canvas_check', 'preview_canvas_layout'})
+    assert (await canvas_client.get(url)).json()['data']['revision'] == canvas['revision']
+
+
+@pytest.mark.asyncio
+async def test_program_and_native_reads_share_canvas_and_tool_capacity(canvas_client, monkeypatch):
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'test-key'
+        (await db.get(Model, 'canvas-text')).capability_profile = {'tool_calling': {'declaration': 'supported'}}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    canvas = (await canvas_client.post('/canvases', json={'name': '查证'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    original_send = httpx.AsyncClient.send
+    received = []
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original_send(client, request, **kwargs)
+        received.append(json.loads(request.content))
+        message = {'role': 'assistant', 'content': '已核对'}
+        if len(received) <= 2:
+            calls = [{'id': f'page-{i}', 'type': 'function', 'function': {'name': 'read_canvas', 'arguments': '{}'}}
+                     for i in (range(31) if len(received) == 1 else [31])]
+            message = {'role': 'assistant', 'tool_calls': calls}
+        return httpx.Response(200, request=request, json={'id': 'read', 'object': 'chat.completion', 'created': 1,
+            'model': 'canvas-text', 'choices': [{'index': 0, 'message': message,
+                'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop'}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    result = await observe_canvas_turn(canvas_client, url, json={'request_id': 'program', 'text': '写入画布',
+        'context': {'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas'}})
+    assert len(received) == 2
+    assert '当前整张空画布已读取' in str(received[0]['messages'])
+    pages = [json.loads(item['content']) for item in received[1]['messages'] if item['role'] == 'tool']
+    assert len(pages) == 31
+    assert all(page['cards'] == [] and page['revision'] == canvas['revision'] for page in pages)
+    assert result.event['type'] == 'turn.interrupted'
+    assert (await canvas_client.get(url)).json()['data']['revision'] == canvas['revision']

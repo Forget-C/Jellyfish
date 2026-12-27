@@ -40,7 +40,7 @@ from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAss
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
-from app.services.generation_canvas.assistant_execution import accept_turn, configure_output, preview_repair, require_new_intent
+from app.services.generation_canvas.assistant_execution import accept_turn, configure_output, preview_repair, require_new_intent, start_canvas_read
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
 from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
 from app.services.generation_canvas.assistant_checkpoint import (
@@ -1121,7 +1121,7 @@ class CanvasAssistant:
                     if scoped and edit_draft:
                         model_adapter = CanvasModelAdapter(
                             CanvasPlanningTools(self.db.access.sessions(), self.store.project_id,
-                                                canvas_id, scoped, edit_draft),
+                                                canvas_id, scoped, edit_draft, access=access),
                             CanvasModelApprovalScope(
                                 access=canvas_operator_access(canvas_id, permissions=frozenset({'read'})),
                                 object_id=command.request_id, version=command.request_id, idempotency_key=command.request_id,
@@ -1632,6 +1632,11 @@ class CanvasAssistant:
                     return tool_results[runtime.tool_call_id]
                 if model_adapter:
                     await model_adapter.planning.check_read_access()
+                if read_reference is None and context and options.outside_selection(context):
+                    return json.dumps({'status': 'forbidden'})
+                if checkpoint and (context or read_reference):
+                    await start_canvas_read(checkpoint.access, options, source='native', call_id=runtime.tool_call_id,
+                                            reference=read_reference.model_dump(mode='json') if read_reference else None)
                 observed_cards = []
                 system = budget.model_system_message(SystemMessage(content=system_prompt))
                 batch_messages = _canvas_read_batch_messages(runtime, tool_results, context, cards)
@@ -1691,7 +1696,7 @@ class CanvasAssistant:
         initial_pages = []
         if (supports_tools and model_adapter and edit_draft and (write_plan or continue_plan) and context
                 and context.scope == 'canvas' and not context.cards and not edit_draft.visible_document.cards):
-            empty_page = await model_adapter.planning.read(CanvasReadOptions(view='detail'))
+            empty_page = await model_adapter.planning.read(CanvasReadOptions(view='detail'), source='program')
             empty_page.pop('catalog', None)
             initial_pages.append(empty_page)
             guidance += '\n当前整张空画布已读取：' + json.dumps(empty_page, ensure_ascii=False)
