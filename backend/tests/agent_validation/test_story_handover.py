@@ -1,6 +1,6 @@
 """从首次外发到章节重读，核对正式任务的最小交接。"""
 from .controlled import analyze
-from .handover import inputs
+from .handover import candidate, inputs
 from .story_handover import story_candidate
 from .test_owner_correction import call
 
@@ -32,16 +32,29 @@ def test_story_handover():
         assert (len(run.requests), used['requests'], used['tools'], used['corrections']) == (1, 1, 1, 0)
 
 
+def test_story_draft_rejects_tool_only_references():
+    from uuid import uuid4
+
+    with analyze(inputs(True), story_candidate(), draft_id=str(uuid4()), shared=True,
+                 merge_owner=True, verify_scope=True) as run:
+        assert run.result['status'] == 'failed'
+        assert run.result['error_code'] == 'directing_output_invalid'
+        assert len(run.requests) == 1
+        assert run.after == run.before
+
+
 def test_story_draft():
     from uuid import uuid4
 
     draft = str(uuid4())
-    with analyze(inputs(True), story_candidate(), draft_id=draft, shared=True, merge_owner=True, verify_scope=True) as run:
+    with analyze(inputs(True), candidate(), draft_id=draft, shared=True, merge_owner=True, verify_scope=True) as run:
         assert run.result['status'] == 'succeeded'
         assert run.result['result']['draft_id'] == draft
         assert not run.result['result']['goal']['adopted_events']
         assert run.after == run.before
-        assert run.result['result']['events'][1]['relations'][0]['kind'] == 'owns'
+        assert dict(subject='眼镜', kind='所属', target='工程师', status='成立') in (
+            run.result['result']['events'][1]['relations'])
+        assert len(run.requests) == 1
 
 
 def test_story_name_cannot_replace_local_ref():
