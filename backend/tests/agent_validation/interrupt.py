@@ -215,6 +215,10 @@ if __name__ == '__main__':
                 os.kill(os.getpid(), signal.SIGSTOP)
 
         sys.setprofile(pause_recovery)
+    if sys.argv[1] == "organization-reclaim":
+        from tests.agent_validation.test_mysql_organization_takeover import reclaim
+        asyncio.run(reclaim())
+        sys.exit(82)
     if sys.argv[1] == "source-reclaim":
         from tests.agent_validation.test_mysql_source_reclaim import reclaim
         asyncio.run(reclaim())
@@ -228,6 +232,10 @@ if __name__ == '__main__':
         sys.exit(0)
     if sys.argv[1] == 'withdraw-later':
         asyncio.run(withdraw_later())
+        sys.exit(0)
+    if sys.argv[1] == 'revocable-project':
+        from .test_mysql_revocation import revocable_worker
+        asyncio.run(revocable_worker())
         sys.exit(0)
     if sys.argv[1] == 'withdrawn':
         asyncio.run(resume_without_project())

@@ -13,10 +13,15 @@ from .test_shooting_batch import data, prepare
 
 @pytest.mark.parametrize('cancel', [False, True])
 def test_adoption_during_organization(cancel):
-    adoption(cancel)
+    run_organization(cancel=cancel)
 
 
-def adoption(cancel, timing=None, edit=True):
+@pytest.mark.skipif(not os.getenv(TARGET_ENV), reason='需要独立 MySQL')
+def test_split_images():
+    run_organization(cancel=False, split=True)
+
+
+def run_organization(*, cancel, split=False, timing=None, edit=True):
     entered, release = Event(), Event()
 
     def extract(request):
@@ -40,7 +45,7 @@ def adoption(cancel, timing=None, edit=True):
 
     assert not (BACKEND / '.env').exists()
     replies = iter([('{"clues":[]}', 'stop')] + [(extract, 'chunks')] * 5 + [(organize, 'stop')])
-    with workload(replies, provider_handler=provider, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
+    with workload(replies, provider_handler=provider, isolated_images=split, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
         path, body = prepare(client, '红伞落地。红伞举起。红伞收起。蓝帽落地。蓝帽飞走。')
         body['targets'] = dict.fromkeys('abcde')
         query = dict(project_id='project')
@@ -50,6 +55,21 @@ def adoption(cancel, timing=None, edit=True):
         def read():
             return data(client.get(objects, params=query))
 
+        if split:
+            from io import BytesIO
+            from PIL import Image
+            images = {}
+            for color in ('red', 'blue'):
+                image = BytesIO()
+                Image.new('RGB', (2, 2), color).save(image, format='PNG')
+                file_id = data(client.post('/api/v1/studio/files/upload', data=query,
+                                           files={'file': (color + '.png', image.getvalue(), 'image/png')}))['id']
+                props = '/api/v1/studio/entities/prop'
+                data(client.post(props, json=dict(id=color, name=color, **query)))
+                data(client.post(props + '/' + color + '/images', json=dict(
+                    file_id=file_id, view_angle='FRONT', is_primary=True)))
+                images[color] = file_id
+
         worker = launch(interrupt='formal-organization-' + timing if timing else None)
         try:
             wait_for(worker, entered.is_set)
@@ -58,9 +78,24 @@ def adoption(cancel, timing=None, edit=True):
             before = read()
             c = next(item for item in before['items'] if item['scene_id'] == 'c')
             key = c['candidate']['id']
-            choice = dict(task_id=c['task_id'], story_id=key)
-            change = dict(revision=before['revision'], decisions={key: choice}, expected_impact={})
-            if edit:
+            if split:
+                def move(target, color):
+                    movement = dict(task_id=c['task_id'], story_id=target, reference_changed=True,
+                                    asset_id=color, image_file_id=images[color])
+                    return dict(revision=read()['revision'], decisions={}, expected_impact={},
+                                group_changes={key: movement},
+                                group_names={target: '备用伞'} if target.startswith('new:') else {})
+
+                a = next(item for item in before['items'] if item['scene_id'] == 'a')
+                original = move(a['candidate']['id'], 'red')
+                data(client.post(objects, params=query, json=original))
+                joined = next(item for item in read()['items'] if item['scene_id'] == 'c')
+                assert joined['image_file_id'] == images['red']
+                data(client.post(objects, params=query, json=move('new:solo', 'blue')))
+                assert client.post(objects, params=query, json=original).status_code == 409
+            elif edit:
+                choice = dict(task_id=c['task_id'], story_id=key)
+                change = dict(revision=before['revision'], decisions={key: choice}, expected_impact={})
                 data(client.post(objects, params=query, json=change))
             saved = read()
             if cancel:
@@ -96,6 +131,13 @@ def adoption(cancel, timing=None, edit=True):
         assert set(rows) == set('abcde')
         if not edit:
             assert rows['a']['story_id'] and rows['a']['story_id'] == rows['b']['story_id'] == rows['c']['story_id']
+            assert rows['d']['story_id'] and rows['d']['story_id'] == rows['e']['story_id']
+            assert len(receipts) == 7
+            return
+        if split:
+            chosen = next(item for item in saved['items'] if item['scene_id'] == 'c')
+            assert rows['c']['story_id'] == chosen['story_id'] != joined['story_id']
+            assert rows['c']['image_file_id'] == images['blue']
             assert rows['d']['story_id'] and rows['d']['story_id'] == rows['e']['story_id']
             assert len(receipts) == 7
             return

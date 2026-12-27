@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 import os
+from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import create_engine
@@ -147,6 +148,8 @@ def submission_api():
         async def access_for(self, principal, project_id):
             if principal.user.user_id == 'peer' and project_id == 'project':
                 return ProjectAccess.OPERATE
+            if (Path.home() / 'read-only').exists() and project_id == 'project':
+                return ProjectAccess.READ
             return await super().access_for(principal, project_id)
 
     def identity(x_test_peer: bool = Header(False)):

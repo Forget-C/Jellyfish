@@ -58,14 +58,14 @@ def test_first_save(timing):
 
 @pytest.mark.parametrize('timing', ['before', 'after'])
 def test_organization(timing):
-    from .test_organization_apply import adoption
-    adoption(False, timing, edit=False)
+    from .test_organization_apply import run_organization
+    run_organization(cancel=False, timing=timing, edit=False)
 
 
 @pytest.mark.parametrize('timing', ['before', 'after'])
 def test_changed(timing):
-    from .test_organization_apply import adoption
-    adoption(False, timing)
+    from .test_organization_apply import run_organization
+    run_organization(cancel=False, timing=timing)
 
 
 @pytest.mark.parametrize('timing', ['before', 'after'])
