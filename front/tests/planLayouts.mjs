@@ -95,6 +95,12 @@ export async function checkLayouts({ device, send, list, plan, detail, output, n
     await use(shot.getByRole('button', { name: t('直配视频', 'Plan video') }))
     const action = page.getByLabel(t('动作与运镜', 'Action and camera movement')).last()
     await action.fill('第三声后转身，带出走廊 · ' + key)
+    if (width === 768) {
+      await action.press('Tab')
+      assert.ok(await focused(page.getByLabel(t('对白', 'Dialogue'), { exact: true }).last()))
+      await page.keyboard.press('Shift+Tab')
+      assert.ok(await focused(action))
+    }
     await use(button(t('更换本段模型', 'Change segment model')).last())
     const picker = page.getByRole('dialog', { name: t('更换本段模型', 'Change segment model') })
     if (!narrow && height === 440) {
@@ -115,6 +121,7 @@ export async function checkLayouts({ device, send, list, plan, detail, output, n
     await picker.waitFor({ state: 'hidden' })
     const updated = await save(button(t('保存视频安排', 'Save video plan')))
     assert.ok(updated.video_positions.at(-1).segment.action.endsWith(key))
+    if (width === 768) assert.deepEqual(updated.video_positions[0], moved.video_positions[0])
     const before = await video.inputValue()
     const next = before.split('〔')[0] + '〔' + key + '〕' + '门外响起了脚步声。'.repeat(24) + '最终停稳'
     const reference = page.getByRole('checkbox', { name: /正面体态参考/ }).nth(1)
@@ -132,11 +139,14 @@ export async function checkLayouts({ device, send, list, plan, detail, output, n
     const saved = await save(button(t('保存视频正文', 'Save video prompt')).first())
     const prompt = saved.position_prompts.find(p => p.text === next)
     assert.equal(prompt.references.some(r => r.purpose === '正面体态参考'), !chosen)
-    const leave = async () => {
+    const leave = async (draft = false) => {
       const [released] = await Promise.all([
         page.waitForResponse(r => r.url().endsWith(plan.id + '/editor') && r.request().method() === 'POST' &&
           r.request().postDataJSON().action === 'release'),
-        press('返回画布列表', 'Back to canvas list'),
+        (async () => {
+          await press('返回画布列表', 'Back to canvas list')
+          if (draft) await press('放弃修改', 'Discard changes')
+        })(),
       ])
       assert.ok(released.ok())
       await editor.waitFor({ state: 'hidden' })
@@ -152,6 +162,24 @@ export async function checkLayouts({ device, send, list, plan, detail, output, n
     await capture('reopened')
     console.log(key, saved.revision, saved.shots.map(s => s.id), prompt.position_id)
     await leave()
+    if (width === 767) {
+      await use(button(plan.name))
+      await editor.waitFor()
+      await use(shot.getByRole('button', { name: t('编辑镜头', 'Edit shot'), exact: true }))
+      const intent = page.getByLabel(t('创作意图', 'Creative intent'), { exact: true })
+      await intent.fill('确认暂存 · ' + key)
+      await leave(true)
+      await use(button(plan.name))
+      await editor.waitFor()
+      await press('恢复镜头输入', 'Restore shot input')
+      assert.equal(await intent.inputValue(), '确认暂存 · ' + key)
+      await intent.scrollIntoViewIfNeeded()
+      await capture('restored')
+      await use(page.getByRole('group', { name: t('编辑镜头', 'Edit shot') })
+        .getByRole('button', { name: t('取消', 'Cancel'), exact: true }))
+      assert.deepEqual(await send(detail), saved)
+      await leave()
+    }
     await page.context().close()
   }
 }
