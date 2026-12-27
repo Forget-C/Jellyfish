@@ -14,3 +14,16 @@
 - [ ] 检查受保护对白、发声者、交接次数、总时长、局部时限及人工例外，能区分明确冲突与需人判断的表达。
 - [ ] 对照剧本到镜头及镜头到剧本，缺整镜可定位到应出现的区间。空目标、错引用、额外内容或覆盖人工约束不能静默通过。
 - [ ] 保留可独立成立的内容。正确反应镜头、获准重现及已确认例外不误报，问题具备依据、影响和下一步。
+
+## Comments
+
+### S09a 10 隔离验收
+
+在 926b1f43b 核对 05 的单镜落实与 07 的对白、声画时段。沿用两票已确认的方案 PUT 和 GET、Chrome 保存重开、S02a V1 正式契约。c6069e624、0341dd858、8e7db7137，合入 09 与 15 至 fc1f94382。后端首次运行缺少 shot_issues，后续提交 cue_start 首败 422，时限与交接负例起初均无诊断。浏览器首次未找到「分镜规则核对」。修后结果如下。
+
+- 10.1　在工厂方案中核定敲门三声及转身的 after，按 05 已有来源将第一、二声放入同镜，第三声放在下一镜。实际发生仅计「本镜落实」。缺第三声、第一声重复、调序后转身提前分别定位，正常两加一、已安排的重现、反应镜头和局部例外通过。镜内起点未填时提示人工核对，填入半秒提前落点可报错。负数、布尔和非本镜落实的起点均拒绝。
+- 10.2　S02a V1 已确认身份的合成剧本中，正式发声职责林渡与文字阿旧不符、没有对白字位、应接住而没有实际交接均报告。补对白并由两位参与者换手，仅余发声者不符。核对全方案、场次、条目明确秒数与单镜人工上限。导演要求「不能露出正脸」列为需人判断，确认「侧面剪影」例外后不再重复提示。跨镜字位和断句详见 07 的 shot_timing。
+- 10.3、10.4　完整漏掉转身时返回敲门和离开两镜的稳定编号，补回后独立两镜应留 2，实留 2。空目标、错引用和额外字段均 422 且修订不变。依据取正式条目或设计目标，附受影响镜头、冲突或待核对、影响和下一步。不从自由文字推断额外事件、隐含揭示或错手，不替代独立审查和候选采用检查。
+- 从根目录运行 `CANVAS_TEST_PYTHON="$PWD/backend/.venv/bin/python" node front/tests/planConstraints.browser.mjs`，37110、38110。Chrome 合成章 b3f3c204、方案 dde87f26 修订 3。打开规则核对，确认缺转身和首声，填本镜起点 0，保存后与 GET 一致，重开只余第二、三声及转身未落实。观察 analysis_calls、direction_calls 和 media_calls 无增量。浏览器只走这条保存路径，异常组合按接口覆盖。未验证真实模型语义、费用或全阶段正向视频计数。两次临时浏览器目录已清理。
+- 无迁移，方案设计记录增加选填 cue_start。使用隔离工作树 backend 下 FastAPI TestClient 读取 /openapi.json 后运行 `pnpm --dir front run openapi:gen`，剔除生成器多出的尾空行，只有 ApplyDesign、ShotDesign、PlanRead、ShotIssue 四个 schema 变化。前端 `pnpm --dir front run typecheck` 通过。
+- 在 backend 运行 `uv run --frozen pytest -q tests/agent_validation/test_plan_{constraints,shots,staging,timing,originals}.py tests/directing/test_plan_video.py`，24 过。优化连续缺镜扫描前后分别运行 `uv run --frozen pylint app`，均 10.00。追加合入 14 至 eda78c72c，该票将原稿条件提取复用，合并后复跑 test_plan_constraints.py，4 过。
