@@ -112,7 +112,12 @@ async def interrupt(child, release, result, overview):
             assert not total['pending_' + key]
         for key, actual in [('input', 7000), ('output', 1500)]:
             assert total['released_' + key] - held['released_' + key] == max(0, held['pending_' + key] - actual)
+        settled = result(child)
+        assert settled['usage']['stages'] == frozen['usage']['stages']
+        plan = settled['usage']['plan']
+        assert (plan['requests'], plan['input_tokens'], plan['output_tokens']) == (4, 28000, 6000)
         assert await asyncio.gather(report(), report()) == [total, total]
+        assert result(child) == settled
         assert result(child)['result'] == frozen['result'] and result(child)['status'] == 'failed'
         assert overview() == before
     finally:
