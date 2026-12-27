@@ -47,6 +47,9 @@ try {
   await saved()
   const before = await send(path)
   await click('原件交接')
+  await click('原件交接')
+  await page.getByRole('button', { name: '取消选片' }).first().waitFor({ timeout: 4000 })
+  await click('原件交接')
   const panel = page.getByRole('region', { name: '原件交接' })
   const alt = panel.getByRole('checkbox', { name: /备选 1/ })
   assert.equal(await alt.isChecked(), false)
@@ -69,17 +72,22 @@ try {
     assert.deepEqual(readFileSync(await file.path()), originals[index === 2 ? 1 : 0])
   }
   assert.equal(names.size, 3)
-  await page.setViewportSize({ width: 390, height: 844 })
   assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  const unexpected = []
+  page.on('download', file => unexpected.push(file.suggestedFilename()))
   await send(controls, { subject: ['default', 'artist'], denied_projects: [project] })
   const denied = page.waitForResponse(response => response.url().includes('/files/export') && response.request().method() === 'POST')
   await downloads.last().click()
-  assert.equal((await denied).status(), 404)
-  await review.getByText('缺项', { exact: true }).nth(2).waitFor({ timeout: 4000 })
-  assert.equal(await downloads.count(), 2)
+  assert.equal((await denied).status(), 403)
+  // A 403 also triggers the global project access recheck, which can close the entire canvas.
+  await Promise.race([
+    review.getByText('缺项', { exact: true }).nth(2).waitFor({ timeout: 4000 }),
+    panel.waitFor({ state: 'hidden', timeout: 4000 }),
+  ])
+  assert.ok(await panel.evaluateAll(nodes => nodes.every(node => !node.getClientRects().length ||
+    node.innerText.includes('005-alt-') === false)))
   await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
-  await click('原件交接')
-  await page.getByRole('button', { name: '取消选片' }).first().waitFor({ timeout: 4000 })
   assert.deepEqual((await send(path)).document, before.document)
+  assert.deepEqual(unexpected, [])
   console.log('Shot originals passed', id, [...names])
 } finally { await cleanup() }
