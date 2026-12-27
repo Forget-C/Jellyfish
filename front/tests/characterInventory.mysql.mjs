@@ -12,8 +12,9 @@ assert.match(url ?? '', /^mysql\+aiomysql:\/\/[^/?#]+@127\.0\.0\.1:\d+\/jellyfis
 assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
 const reuse = process.env.CHECK_REUSE === '1'
 const lastUse = reuse || process.env.CHECK_LAST_USE === '1'
+const sharedLooks = process.env.CHECK_SHARED_LOOKS === '1'
 const samples = []
-const ownership = lastUse || process.env.CHECK_OWNERSHIP === '1'
+const ownership = sharedLooks || lastUse || process.env.CHECK_OWNERSHIP === '1'
 const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-runtime.mjs')
 async function start(phase) {
   const runtime = await (phase === 'before' ? old.storyRuntime : storyRuntime)({
@@ -21,6 +22,7 @@ async function start(phase) {
     apiPort: process.env.CHECK_RECOVERY ? 25432 : process.env.CHECK_PEOPLE ? 25613 : process.env.VERIFY_ORIGINALS ? 25525 : 25403,
     env: { PORTRAIT_CUTOVER: phase, CHAPTER_IDENTITY_TEST: '1' },
     ...(ownership ? { port: 25825, apiPort: 25826 } : {}),
+    ...(sharedLooks ? { port: 25934, apiPort: 25935 } : {}),
     ...(lastUse ? { port: 25933, apiPort: 25934 } : {}),
     ...(reuse ? { port: 25942, apiPort: 25943 } : {}),
     ...(process.env.CHECK_RELEASE ? { port: 25434, apiPort: 25435 } : {}),
@@ -194,7 +196,7 @@ try {
   if (ownership) {
     const { checkOwnership } = await import('./checkOwnership.mjs')
     await checkOwnership({ ...next, inventory, project_id, side, original, legacy, other,
-      lastUse: lastUse && { samples, hashes, role } })
+      lastUse: (lastUse || sharedLooks) && { samples, hashes, role, sharedLooks } })
     if (reuse) {
       const { checkReuse } = await import('./checkReuse.mjs')
       await checkReuse({ ...next, samples, project_id, other, role })
