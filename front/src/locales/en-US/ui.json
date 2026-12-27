@@ -1,4 +1,8 @@
 {
+  "同时更新参考": "Also update a reference",
+  "更新首帧": "Update first frame",
+  "可编辑，取帧成功后一起应用。其他参考保持不变。": "Editing is available. Both changes apply after extraction. Other references stay unchanged.",
+  "确认换片并更新参考": "Replace selection and update reference",
   "保留生成卡": "Keep generation card",
   "下移镜头": "Move shot down",
   "合并下一镜": "Merge with next shot",

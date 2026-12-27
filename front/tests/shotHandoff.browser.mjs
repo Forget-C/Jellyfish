@@ -9,7 +9,7 @@ const encode = colors => execFileSync('ffmpeg', ['-y', '-v', 'error', ...colors.
   ['-f', 'lavfi', '-i', 'color=' + color + ':s=128x128:r=10:d=' + [7, 0.5, 0.5][index]]), '-f', 'lavfi', '-i', 'sine=frequency=440:duration=8',
   '-filter_complex', '[0:v][1:v][2:v]concat=n=3:v=1:a=0', '-map', '3:a', '-c:v', 'libx264', '-c:a', 'aac', '-movflags', '+faststart', fixture])
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's10a-handoff-', port: 29364, apiPort: 28364, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
+  prefix: 's10a-67-handoff-', port: 29364, apiPort: 28364, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -184,6 +184,66 @@ try {
   assert.equal(await control.getByRole('checkbox', { checked: true }).count(), 0)
   await control.getByRole('button', { name: '定位动态末帧使用卡片 follow', exact: true }).click()
   await page.locator('.generation-card-editor:visible').waitFor({ timeout: 4000 })
+  // 两个后段共用固定图，动态末帧继续跟随 rain 的当前发布版本。
+  const shared = await send(url(''))
+  const receiver = shared.document.cards.find(c => c.id === 'after')
+  shared.document.cards.push({ ...receiver, id: 'another', input_bindings: [{ ...receiver.input_bindings[0], id: 'another-input' }] })
+  await send(url(''), { request_id: crypto.randomUUID(), expected_revision: shared.revision, document: shared.document }, 'PUT')
+  await page.reload()
+  const picks = async () => {
+    await button('画布成果').click()
+    await button('镜头选片').click()
+  }
+  await picks()
+  const verify = async (selection, frame) => {
+    const doc = (await send(url(''))).document
+    assert.equal(doc.cards.find(c => c.id === 'shot').production_positions[0].selection.file_id, selection)
+    assert.equal(first(await send(url('/precheck'), { card_id: 'after' })), frame)
+    assert.equal(first(await send(url('/precheck'), { card_id: 'another' })), saved.file_id)
+    assert.equal(first(await follow()), first(updated))
+    assert.equal((await send(url('/runtime'))).runs.length, 6)
+    const files = (await send(url('/files') + '&media_type=image')).items
+    const uses = target => files.filter(file => file.used_by.some(use => use.card_id === target && use.reasons.includes('first_frame')))
+      .map(file => file.file_id)
+    assert.deepEqual(uses('after'), [frame])
+    assert.deepEqual(uses('another'), [saved.file_id])
+  }
+  const settled = () => page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  const travel = async action => {
+    const saved = page.waitForResponse(response => response.request().method() === 'PUT' &&
+      response.url().includes('/generation-canvases/' + id + '?'))
+    await button(action).click()
+    const response = await saved
+    assert.ok(response.ok(), await response.text())
+    await settled()
+  }
+  const row = drawer.getByRole('button', { name: '试看 · ' + newer.file_id.slice(0, 8), exact: true }).locator('..')
+  await row.getByRole('button', { name: /^替换为/ }).click({ timeout: 4000 })
+  await settled()
+  await verify(newer.file_id, saved.file_id)
+  await button('镜头选片').click()
+  await button('画布成果').click()
+  await travel('撤销操作')
+  await verify(selected.file_id, saved.file_id)
+  await picks()
+  await row.getByRole('button', { name: '同时更新参考' }).click({ timeout: 4000 })
+  await drawer.getByRole('button', { name: '更新首帧 · after', exact: true }).click()
+  await drawer.getByText(new RegExp(selected.file_id + '.*' + newer.file_id)).waitFor()
+  await button('确认换片并更新参考').click()
+  const fresh = await wait(async () => (await send(url(''))).document.cards.find(c => c.frame_origin?.source_file_id === newer.file_id))
+  assert.equal(fresh.frame_origin.at_ms, 7000)
+  const white = color(await download(fresh.file_id))
+  assert.ok(white.every(channel => channel > 230))
+  await verify(newer.file_id, fresh.file_id)
+  await button('镜头选片').click()
+  await button('画布成果').click()
+  await travel('撤销操作')
+  await verify(selected.file_id, saved.file_id)
+  await travel('重做操作')
+  await page.reload()
+  await picks()
+  await verify(newer.file_id, fresh.file_id)
+  console.log('Replace reference passed', id, saved.file_id, fresh.file_id, white.toString('hex'))
   console.log('Dynamic handoff passed', accepted.run_id, published.run_id, first(prior), first(updated), cyan.toString('hex'))
   console.log('Shot handoff passed', id, run_id, tail.toString('hex'), pixel.toString('hex'))
 } finally {
