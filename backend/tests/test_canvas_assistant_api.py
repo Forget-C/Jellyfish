@@ -164,7 +164,7 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mode', ['summary', 'parallel_summary', 'detail', 'partial'])
+@pytest.mark.parametrize('mode', ['summary', 'parallel_summary', 'detail', 'partial', 'follow_gap', 'no_basis'])
 async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, monkeypatch, mode):
     async with canvas_client.canvas_sessions.begin() as db:
         provider = await db.get(Provider, 'canvas-provider')
@@ -180,7 +180,7 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
         {'id': 'hero', 'type': 'reference.character', 'name': '孙悟空'},
         {'id': 'two', 'type': 'model.video', 'prompt': {'segments': [{'id': 'text', 'kind': 'text', 'text': '镜头正文'}]}},
         {'id': 'body-only', 'type': 'model.video', 'prompt': {'segments': [{'id': 'text', 'kind': 'text', 'text': 'S07 正文'}]}},
-    ], 'display_titles': {'card:one': 'S07｜第一镜', 'card:image': 'S07｜参考图', 'card:two': 'S05｜金光砸下 vs 斯派修姆光线' if mode == 'detail' else 's07｜第二镜'}}
+    ], 'display_titles': {'card:one': 'S07｜第一镜', 'card:image': 'S07｜参考图', 'card:two': 'S05｜金光砸下 vs 斯派修姆光线' if mode in ('detail', 'no_basis') else 's07｜第二镜'}}
     saved = await canvas_client.put(url, json={'request_id': 'seed', 'expected_revision': canvas['revision'], 'document': document})
     assert saved.is_success, saved.text
     current = (await canvas_client.get(url)).json()['data']
@@ -190,12 +190,18 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
     preview = ('preview', 'preview_canvas_changes', {'groups': [{'title': '改标题', 'changes': [
         {'kind': 'edit_field', 'change': {'card_id': 'two', 'target': {'kind': 'video_prompt_segment', 'segment_id': 'text'}, 'text': '金箍棒砸下，金光随棒头向下延伸'}},
     ]}]})
-    read_detail = mode == 'detail'
+    read_detail = mode in ('detail', 'no_basis')
+    if mode == 'no_basis':
+        preview[2]['groups'][0]['changes'][0]['change']['target'].update(
+            kind='model_prompt_segment', basis_ids=['unknown-source'])
+
+    requests = []
 
     async def respond(client, request, **kwargs):
         if request.url.host != 'example.test':
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
+        requests.append(body)
         tool_schema = next(tool['function']['parameters'] for tool in body['tools'] if tool['function']['name'] == 'read_canvas')
         assert set(tool_schema['properties']) == {'offset', 'limit', 'card_type', 'card_ids', 'query', 'view', 'read_reference', 'include_history', 'check_model_id'}
         receipts = {item['tool_call_id']: item['content'] for item in body['messages'] if item['role'] == 'tool'}
@@ -214,13 +220,29 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
         elif read_detail and 'detail' not in receipts:
             assert json.loads(receipts['first'])['cards'] == [{'id': 'two', 'name': 'S05｜金光砸下 vs 斯派修姆光线', 'type': 'model.video'}]
             action = ('detail', 'read_canvas', {'card_ids': ['two']})
-        elif mode == 'partial' and 'detail' not in receipts:
+        elif mode in ('partial', 'follow_gap') and 'detail' not in receipts:
             action = ('detail', 'read_canvas', {**search, 'view': 'detail'})
         elif 'preview' not in receipts:
             if read_detail:
                 [card] = json.loads(receipts['detail'])['cards']
                 assert card['prompt']['segments'][0]['text'] == '镜头正文'
             action = preview
+        elif mode == 'no_basis':
+            [issue] = json.loads(receipts['preview'])['issues']
+            assert '范围' in issue['message'] and 'read_canvas' not in issue['message']
+        elif mode == 'follow_gap':
+            failure = json.loads(receipts['preview'])
+            [issue] = failure['issues']
+            assert (issue['group'], issue['operation']) == (1, 1)
+            assert 'two' in issue['message'] and 'read_canvas' in issue['message']
+            assert failure['preview_attempts'][0]['remaining'] == 2
+            if 'supplement' not in receipts:
+                action = ('supplement', 'read_canvas', {'card_ids': ['two'], 'view': 'detail'})
+            elif 'recheck' not in receipts:
+                assert json.loads(receipts['supplement'])['cards'][0]['prompt']['segments'][0]['text'] == '镜头正文'
+                action = ('recheck', *preview[1:])
+            else:
+                assert not json.loads(receipts['recheck'])['issues']
         elif mode == 'partial':
             assert 'detail' in receipts['preview']
         elif not read_detail:
@@ -239,6 +261,17 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
         'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'auto', 'card_ids': ['hero']}})
     assert result.event['type'] == 'turn.completed'
     assert prose in result.detail['reply']
+    if mode == 'no_basis':
+        assert len(requests) == 4
+        assert not result.detail['proposal']
+        assert result.detail['context']['observed_card_ids'] == ['two']
+        return
+    if mode == 'follow_gap':
+        assert len(requests) == 7
+        assert set(result.detail['context']['observed_card_ids']) == {'one', 'two'}
+        assert result.detail['proposal']['groups'][0]['edits'][0]['card_id'] == 'two'
+        assert (await canvas_client.get(url)).json()['data']['document'] == current['document']
+        return
     if mode == 'partial':
         assert '1/2 张相关卡片' in result.detail['reply']
         assert result.detail['context']['observed_card_ids'] == ['one']
