@@ -11,7 +11,7 @@ import { ApiError, StudioChaptersService, type PlanVideoSelection, type ObjectRe
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
-export type ShotChange = Pick<PlanSave, 'merge_shots' | 'split_shot' | 'add_shot' | 'edit_shot' | 'move_shot' | 'confirm_original' | 'shot_position' | 'delete_shot'>
+export type ShotChange = Pick<PlanSave, 'adopt_draft' | 'merge_shots' | 'split_shot' | 'add_shot' | 'edit_shot' | 'move_shot' | 'confirm_original' | 'shot_position' | 'delete_shot'>
 
 /** 断网后独立重读也要核对完整列表，不能将另一编辑者的同修订写入视为成功。 */
 function expectedShots(before: PlanShot[], change: ShotChange) {
@@ -129,6 +129,10 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
         if (!merged || merged.id !== id || merged.technique !== technique || expected[index + 1]?.id !== second ||
             decisionText(record?.originals) !== decisionText(expected.splice(index, 2, merged)) ||
             decisionText(data.shots) !== decisionText(expected)) throw new Error(t('保存失败'))
+      } else if (shot?.adopt_draft) {
+        const ids = data.adopted_drafts?.[shot.adopt_draft]?.filter(Boolean)
+        const appended = data.shots?.slice(plan?.shots?.length ?? 0).map(row => row.id)
+        if (!ids?.length || decisionText(ids) !== decisionText(appended)) throw new Error(t('保存失败'))
       } else if (shot && decisionText(data.shots) !== decisionText(expectedShots(plan?.shots ?? [], shot))) {
         throw new Error(t('保存失败'))
       }

@@ -1,4 +1,6 @@
 """保存方案名称、要求、拍摄顺序和导演决定，沿用首次建立时的正式剧本和身份清单。"""
+from uuid import uuid4
+
 from fastapi import HTTPException
 from sqlalchemy import func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -334,6 +336,26 @@ def _merge_shots(plan, body):
                             _shot_merges=[*plan.design_data.get("_shot_merges", []), record])
 
 
+async def _adopt_draft(db, chapter, plan, body):
+    """一次采用不覆盖人工镜头。按原回执次序保存去向，重复提交不再分配编号。"""
+    from app.services.chapters.plan_direction import checked_draft
+    rows = await checked_draft(db, chapter, plan, body.adopt_draft)
+    numbers = {item["id"]: item.get("attributes", {}).get("shot_number")
+               for scene in plan.structured_script["scenes"] for item in scene["items"]}
+    ids = []
+    for row in rows:
+        if not row:
+            ids.append(None)
+            continue
+        number = next((numbers[key] for key in row["item_ids"] if numbers[key]), None)
+        shot = PlanShot(id=uuid4(), original_number=number, **row)
+        _change_shot(plan, body.model_copy(update=dict(adopt_draft=None, add_shot=shot)))
+        ids.append(str(shot.id))
+    records = plan.design_data.get("_adopted_drafts", {})
+    record = dict(revision=plan.revision, ids=ids)
+    plan.design_data = dict(plan.design_data, _adopted_drafts={**records, body.adopt_draft: record})
+
+
 def _split_shot(plan, body):
     """原镜退役与两个新镜写入共用一次方案修订和事务。"""
     split = body.split_shot
@@ -391,7 +413,7 @@ async def _select_video(db, plan, choice):
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    shot_actions = (body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
+    shot_actions = (body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
     actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
@@ -452,6 +474,10 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         same_design = designs == (plan.object_designs or []) and shared == (plan.shared_looks or [])
         if any(shot_actions) and not same_content:
             raise HTTPException(409, "请先保存方案变化")
+        if body.adopt_draft and (record := (plan.design_data or {}).get("_adopted_drafts", {}).get(body.adopt_draft)):
+            if record["revision"] == body.revision == plan.revision - 1:
+                return plan
+            raise HTTPException(409, "这份草案已采用，请核对正式镜头")
         if body.add_shot and body.revision + 1 == plan.revision:
             position = body.shot_position or len(plan.shots)
             if position and position <= len(plan.shots) and plan.shots[position - 1] == body.add_shot.model_dump(mode="json"):
@@ -468,6 +494,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             apply_design(plan, detail(plan), body.apply_design)
         elif body.merge_shots:
             _merge_shots(plan, body)
+        elif body.adopt_draft:
+            await _adopt_draft(db, chapter, plan, body)
         elif body.split_shot:
             _split_shot(plan, body)
         elif any(shot_actions):
@@ -586,6 +614,7 @@ def preview_production_objects(chapter, basis_version):
 def detail(plan: ShootingPlan) -> PlanRead:
     """按方案持有的剧本恢复直接列入和手动添加的制作对象。"""
     result = PlanRead.model_validate(plan)
+    result.adopted_drafts = {key: row["ids"] for key, row in (plan.design_data or {}).get("_adopted_drafts", {}).items()}
     result.video_models = (plan.design_data or {}).get("_video_models", {})
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)

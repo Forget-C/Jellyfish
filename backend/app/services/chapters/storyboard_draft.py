@@ -18,6 +18,7 @@ from app.agent_execution import (
 )
 from app.models.task import Task
 from app.schemas.studio.shot_content import ShotContent
+from app.schemas.studio.shooting_plans import ShotSourceRange
 from app.services.chapters.shot_constraints import timing_deviation
 from app.services.chapters.shot_designs import changes_original
 from app.services.chat.harness import build_chat_agent
@@ -28,6 +29,7 @@ from app.services.generation_canvas.assistant_skills import skill_catalog
 class DraftShot(ShotContent):
     """未采用镜头仅使用本场条目引用，模型不能指定正式镜头编号。"""
     item_ids: list[str] = Field(min_length=1)
+    source_ranges: dict[str, ShotSourceRange] = Field(default_factory=dict, exclude_if=lambda v: not v)
 
 
 class Draft(BaseModel, extra='forbid'):
@@ -134,6 +136,8 @@ def _validate(scope, text):
     for shot in draft.shots:
         if len(set(shot.item_ids)) != len(shot.item_ids) or not allowed.keys() >= set(shot.item_ids):
             raise DirectingOutputError('请只引用本场有效条目')
+        if shot.source_ranges and set(shot.source_ranges) != set(shot.item_ids):
+            raise DirectingOutputError('请逐条对应本镜实际承担的声画范围')
         for key in shot.item_ids:
             if (allowed[key]['attributes'].get('shot_number') and key not in scope.storyboard.get('redo_ids', [])
                     and changes_original(allowed[key], shot.model_dump())):
@@ -244,6 +248,9 @@ def review_draft(llm, scope, shots):
     gaps = [Finding(target=item['id'], position=0, severity='error', basis=item['text'],
                     reason='缺少承担镜头', impact='剧本内容未覆盖', next_step='在相邻位置补镜或并入已有镜头')
             for item in scope.scenes[0]['items'] if not coverage[item['id']]]
+    gaps.extend(Finding(target=shot.item_ids[0], position=index, severity='error', basis='一镜关联多个条目',
+                        reason='未分配各条声画范围', impact='无法核实交接位置', next_step='逐项补齐声画范围')
+                for index, shot in enumerate(shots, 1) if len(shot.item_ids) > 1 and not shot.source_ranges)
     gaps.extend(_timing_findings(scope, shots, coverage))
     checks['findings'] = [gap.model_dump() for gap in gaps]
     payload = dict(checks=checks, basis=scope.model_dump(mode='json'), shots=[shot.model_dump() for shot in shots])

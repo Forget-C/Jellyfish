@@ -3,6 +3,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 
+const adopt = process.argv.includes('--adopt')
 const carry = process.argv.includes('--carry')
 const review = process.argv.includes('--review')
 const mixed = process.argv.includes('--mixed')
@@ -10,7 +11,7 @@ const direct = process.argv.includes('--direct')
 const space = process.argv.includes('--space')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-draft-', port: carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
+  prefix: 's09a-draft-', port: adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -159,6 +160,18 @@ try {
   await send(api + '/api/v1/llm/models/canvas-runtime-text', { capability_profile: { tool_results: false } }, 'PATCH')
   await page.reload()
   await verify()
+  if (adopt) {
+    await progress.getByRole('button', { name: '采用合格分镜' }).click({ timeout: 4000 })
+    await progress.getByText('已采用 1 镜，待核对 0 镜').waitFor({ timeout: 5000 })
+    const saved = await send(detail)
+    assert.equal(saved.shots.length, 1)
+    assert.equal(saved.shots[0].picture, '晨光下空厂')
+    assert.equal(saved.shots[0].sound, '远处一声汽笛')
+    assert.deepEqual(saved.adopted_drafts[task], [saved.shots[0].id])
+    await page.reload()
+    await progress.getByText('已采用 1 镜，待核对 0 镜').waitFor({ timeout: 5000 })
+    assert.deepEqual(await send(detail), saved)
+  }
   await preview()
   await page.getByText(/默认文本模型需支持文本输入输出/).waitFor({ timeout: 4000 })
   assert.ok(await page.getByRole('button', { name: '授权生成本场分镜草案' }).isDisabled())
@@ -172,5 +185,5 @@ try {
   }
   assert.deepEqual(after.media_calls, before.media_calls)
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
-  console.log(id, plan.id, task, 'draft remains pending, tools unavailable, manual enabled')
+  console.log(id, plan.id, task, adopt ? 'adopted' : 'draft remains pending, tools unavailable, manual enabled')
 } finally { await cleanup() }

@@ -4645,6 +4645,8 @@
   "已选资源但缺图": "Selected asset has no image",
   "已选资源：": "Selected asset",
   "已配置的模型 · 详情未知": "Configured model · Details unavailable",
+  "已采用 {{accepted}} 镜，待核对 {{pending}} 镜": "{{accepted}} shots adopted, {{pending}} pending review",
+  "采用合格分镜": "Adopt eligible shots",
   "已采用": "Adopted",
   "已采用主体分组 {{label}}": "Adopted subject group {{label}}",
   "已采用关系来源缺失，请替换或取消": "The adopted source is missing. Replace or remove it.",

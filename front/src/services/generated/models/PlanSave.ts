@@ -17,6 +17,10 @@ import type { SharedLook } from './SharedLook';
 import type { SplitShot } from './SplitShot';
 export type PlanSave = {
     /**
+     * 采用已审分镜任务中的合格镜头
+     */
+    adopt_draft?: (string | null);
+    /**
      * 省略时新方案使用可规划默认模型，已有方案保持原值
      */
     video_selection?: (PlanVideoSelection | null);
