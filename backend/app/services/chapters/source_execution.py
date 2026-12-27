@@ -16,6 +16,11 @@ from .source_evidence import delivery_plan
 from .source_reviews import planned_requests, review_key
 
 
+def workbench_extraction(task):
+    """独立工作台对象提取使用场次依据，章节提取另有草稿及批次归属。"""
+    return task.kind == "directing_object_extract" and task.target_type == "directing_sequence"
+
+
 def note_entry(task):
     """拍摄说明提炼、草稿分析和工作台整章检查共用说明任务额度及执行进展。"""
     return (task.kind, task.target_type) in {
@@ -81,6 +86,8 @@ def _basis(task):
              snapshot.get("first_basis_version"), snapshot.get("partial_basis_version")]
     if task.kind == "directing_divide":
         facts.extend([task.target_type, snapshot.get("division_limits"), snapshot.get("task_public_metadata")])
+    if workbench_extraction(task):
+        facts.extend([task.kind, task.target_type, snapshot.get("extraction_limits"), snapshot.get("chapter_id")])
     if note_entry(task):
         facts.extend([task.kind, task.target_type, snapshot.get("note_limits"), snapshot.get("note_revision"),
                       snapshot.get("task_public_metadata")])
@@ -98,7 +105,7 @@ def freeze_preparation(task, principal, prior):
     """同稿重试沿用原操作。划分使用独立依据，不能取得原文分析策略或创建其待核索引。"""
     task.tenant_id = principal.membership.tenant_id
     task.input_snapshot["operation_root"] = prior.get("operation_root", task.id)
-    key = "notes" if note_entry(task) else "division"
+    key = "objects" if workbench_extraction(task) else "notes" if note_entry(task) else "division"
     task.execution_progress = {"format_version": 1, key: {}, key + "_basis": _basis(task)}
 
 
@@ -107,12 +114,13 @@ def preparation_admission(task, principal, budget):
     state = task.execution_progress or {}
     snapshot = task.input_snapshot
     notes = note_entry(task)
-    key = "notes_basis" if notes else "division_basis"
-    target_valid = notes or task.target_type in ("storyboard_division", "directing_chapter")
+    objects = workbench_extraction(task)
+    key = "objects_basis" if objects else "notes_basis" if notes else "division_basis"
+    target_valid = objects or notes or task.target_type in ("storyboard_division", "directing_chapter")
     if (state.get("format_version") != 1 or state.get(key) != _basis(task)
             or task.tenant_id != principal.membership.tenant_id or task.initiator_user_id != principal.user.user_id
             or not target_valid):
-        raise ProviderDataError("拍摄说明依据已失效" if notes else "划分依据已失效")
+        raise ProviderDataError("场次提取依据已失效" if objects else "拍摄说明依据已失效" if notes else "划分依据已失效")
     model = snapshot["model_execution_basis"]
     features = describe_operation(model["provider_key"], model["model_name"],
                                   ModelCapabilityProfile.model_validate(model.get("capability_profile") or {}),
@@ -289,7 +297,7 @@ def _apply_work(row, admission, ledger, facts, work, *, model=None):
 
 def reserve_source(root, row, principal, budget, body, output):
     """宿主持有根任务和载体锁。临时估算只为组装输出参数，正式发送按实际 JSON 核准。"""
-    admission = (preparation_admission(row, principal, budget) if row.kind == "directing_divide" or note_entry(row)
+    admission = (preparation_admission(row, principal, budget) if row.kind == "directing_divide" or note_entry(row) or workbench_extraction(row)
                  else source_admission(row, principal, budget=budget))
     context = admission.context
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()

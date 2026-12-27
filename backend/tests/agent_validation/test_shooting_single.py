@@ -28,13 +28,15 @@ async def seed_reference(database):
         await engine.dispose()
 
 
-def test_single_scene_limits_on_reclaim():
+@pytest.mark.parametrize('target', ['storyboard_objects', 'directing_sequence'])
+def test_single_scene_limits_on_reclaim(target):
     from app.models.task import Task
     from app.services.directing.task_budget import BudgetExceeded, ChapterBudget
 
-    task = Task(id='single', kind='directing_object_extract', target_type='storyboard_objects',
+    task = Task(id='single', kind='directing_object_extract', target_type=target,
                 target_id='scene', input_snapshot={'extraction_limits': dict(requests=9, seconds=200)},
-                execution_state={'budget_usage': {'requests': 4}})
+                execution_progress={'objects_basis': 'accepted'} if target == 'directing_sequence' else None)
+    task.execution_state = {'budget_usage': {'requests': 4}}
     budget = ChapterBudget.for_task(task, 600)
     assert (budget.requests, budget.limit_seconds) == (5, 120)
     budget.start_request(['修正'])
