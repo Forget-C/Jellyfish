@@ -260,6 +260,9 @@ class TaskService:
         )
         if kind in EDITOR_OPERATIONS and "agent_output_version" in snapshot:
             freeze_editor(row, self.db.access.principal)
+        if kind == 'directing_divide':
+            # 仅新任务使用共享进展。已受理的旧划分继续原断点，重试通过 execution_state 继承。
+            row.execution_progress = {'format_version': 1, 'division': {}}
         prior = previous.input_snapshot if previous else {}
         if kind == 'chapter_analysis':
             if not chapter_entry(row):
@@ -292,7 +295,8 @@ class TaskService:
                 for field in ('delivery', 'reading', 'search_results', 'search_ranges'):
                     usage.pop(field, None)
             # 请求中断时最后一个检查点早于实际停止，终态回执还包括等待本次响应的时间。
-            measured = state.get('previous_task_seconds', 0) + state.get('receipt', {}).get('elapsed_ms', 0) / 1000
+            receipt = (previous.execution_progress or state).get('receipt', {}) if kind == 'directing_divide' else state.get('receipt', {})
+            measured = state.get('previous_task_seconds', 0) + receipt.get('elapsed_ms', 0) / 1000
             used = max(state.get('used_seconds', 0), measured)
             saved = state.get('organization') if previous.error_code == 'chapter_request_unknown' else None
             row.execution_state = dict(organization=saved, budget_usage=usage,
