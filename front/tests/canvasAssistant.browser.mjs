@@ -41,6 +41,8 @@ const videoRequests = []
 const reviewCalls = []
 const reviewInputs = []
 const prompts = []
+const refreshOnly = process.env.CANVAS_ASSISTANT_REFRESH_ONLY
+const refreshRequests = []
 const locationRequests = []
 const intentOnly = process.env.CANVAS_ASSISTANT_INTENT_ONLY
 const namedEdit = '把窗边特写的推近放慢，先给我看改动'
@@ -77,6 +79,7 @@ const sceneSourceReleased = new Promise(resolve => { releaseSceneSource = resolv
 const provider = createHttpServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
+  if (refreshOnly) refreshRequests.push(JSON.parse(Buffer.concat(chunks).toString()))
   if (process.env.CANVAS_ASSISTANT_LOCATION_ONLY) locationRequests.push(Buffer.concat(chunks).toString())
   const pathname = new URL(request.url, 'http://localhost').pathname
   if (/\/videos\/fixture-\d+\/content$/.test(pathname)) {
@@ -240,7 +243,8 @@ const provider = createHttpServer(async (request, response) => {
         }
         replyJson({
           id: readId, object: 'chat.completion.chunk', created: 1, model,
-          choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', tool_calls: [{
+          choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant',
+            ...(refreshOnly && { content: '先看画布。   ' }), tool_calls: [{
             index: 0, id: readId, type: 'function', function: { name: 'read_canvas', arguments: '{}' },
           }] } }],
         })
@@ -305,9 +309,14 @@ const provider = createHttpServer(async (request, response) => {
         index: 0, id: previewId, type: 'function', function: { name: 'preview_canvas_changes', arguments: '{"groups":[' },
       }] })
     } else {
+      if (refreshOnly) await new Promise(resolve => replyGates.set('after-tool', resolve))
       chunk({ role: 'assistant', content: '## 已到达的首段\n\n' })
     }
     await new Promise(resolve => replyGates.set(reading, resolve))
+    if (refreshOnly) {
+      chunk({ content: '雨停了。' })
+      await new Promise(resolve => replyGates.set('finish', resolve))
+    }
     if (proposal) {
       const groups = [{
         title: '镜头', changes: [{ kind: 'add_card', reference: 'shot', card: { kind: 'add_text_card', text: '定稿镜头' } }],
@@ -321,7 +330,7 @@ const provider = createHttpServer(async (request, response) => {
       }
       chunk({ tool_calls: [{ index: 0, function: { arguments: JSON.stringify(groups).slice(1) + '}' } }] }, 'tool_calls')
     } else {
-      chunk({ content: layoutMarkdown }, 'stop')
+      chunk({ content: refreshOnly ? '\n\n' + layoutMarkdown : layoutMarkdown }, 'stop')
     }
     response.end('data: [DONE]\n\n')
     return
@@ -748,7 +757,7 @@ try {
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
-  if (proposalOnly || process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
+  if (proposalOnly || refreshOnly || process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
     // 在独立页面预热 Vite，实测页面仍执行原 8 秒限制。
     const warmup = await browser.newPage()
     await warmup.goto('http://127.0.0.1:' + webPort + '/canvases')
@@ -1053,7 +1062,10 @@ try {
     await attachment.waitFor()
     assert.equal(await panel.getByRole('button', { name: '发送消息' }).isEnabled(), true)
   }
-  if (process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
+  if (refreshOnly) {
+    const { verifyCanvasRefresh } = await import('./canvasAssistantRefresh.mjs')
+    await verifyCanvasRefresh({ page, panel, open, free, canvasApi, canvasChatApi, readCanvasChat, replyGates, refreshRequests })
+  } else if (process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
     const { verifyCanvasLocation } = await import('./canvasAssistantLocation.mjs')
     await verifyCanvasLocation({ page, panel, open, base, api, canvasApi, canvasChatApi, free, scene,
       readCanvasChat, locationRequests, slowReplyStarted, acceptSlowReply, consecutiveQuestions })
