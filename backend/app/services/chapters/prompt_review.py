@@ -4,14 +4,13 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 
 from app.models.task import Task
 from app.schemas.studio.shooting_plans import PositionPrompt
 from app.services.generation_canvas.assistant_skills import skill_catalog
-
 from app.services.chapters.direction_agent import DirectionResult
 from app.services.chapters.plan_writing import Reply, writing_scope
 from app.services.chapters.shooting_plans import detail
@@ -119,6 +118,19 @@ class Recheck(Report):
     decision: str | None = None
 
 
+def _retry_basis(check, issue, row, candidate):
+    """只认原问题中新增落实的字句或正式拍法引文，不以 JSON 字段名称充当依据。"""
+    quote = (check.progress or check.evidence or '').strip()
+    if len(quote) < 2 or quote in row['text'] or (check.progress and check.evidence):
+        return None
+    stated = any(quote in issue[key] for key in ('location', 'evidence', 'impact'))
+    if check.progress:
+        return quote if stated and quote in candidate else None
+    if not stated and quote not in candidate and any(quote in (v or '') for v in row['shot'].values()):
+        return quote
+    return None
+
+
 def correct_prompt(llm, scope):
     """修正只提供整份候选，独立复核原问题和新增阻断后才允许比较。"""
     board = scope.storyboard
@@ -151,12 +163,8 @@ def correct_prompt(llm, scope):
         if not board['inspection']['retry']:
             reason = '未授权再次修正'
             break
-        quote = (check.progress or check.evidence or '').strip()
-        source = json.dumps(issue, ensure_ascii=False) if check.progress else json.dumps(
-            {key: value for key, value in row.items() if key not in ('text', 'references')}, ensure_ascii=False)
-        if (not changed or len(quote) < 2 or quote not in source or quote in previous
-                or (check.progress and quote not in answer.text)
-                or (check.evidence and (quote in answer.text or quote in json.dumps(issue, ensure_ascii=False)))):
+        quote = _retry_basis(check, issue, row, answer.text)
+        if not changed or not quote:
             reason = '无进展或有效新依据'
             break
         if not llm.budget.recovering and not _can_retry(llm.budget):
