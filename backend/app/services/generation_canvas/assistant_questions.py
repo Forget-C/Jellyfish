@@ -2,6 +2,7 @@
 
 from typing import Annotated, Literal
 
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.types import Command, Interrupt, interrupt
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
@@ -81,6 +82,22 @@ def ask_canvas_question(question: QuestionText,
             return 'Candidates must be presented separately from other choices.'
         return interrupt({'text': question, 'options': [], 'candidates': [item.model_dump() for item in candidates]})
     return interrupt({'text': question, 'options': list(dict.fromkeys(options or [])), 'continue_for': continue_for, 'preview_scope': preview_scope})
+
+
+def repeated_choice(messages, args, answers):
+    """Reuse only an immediately repeated, standalone question with the same choices and no new evidence."""
+    if not answers or not args.get('options') or args.get('continue_for') or args.get('candidates') or len(messages) < 3:
+        return None
+    original, receipt, current = messages[-3:]
+    if not (isinstance(original, AIMessage) and isinstance(current, AIMessage)
+            and len(original.tool_calls) == len(current.tool_calls) == 1
+            and isinstance(receipt, ToolMessage) and receipt.status == 'success'):
+        return None
+    call = original.tool_calls[0]
+    if (call['name'] == 'ask_canvas_question' and call['args'] == args
+            and call['id'] == receipt.tool_call_id and receipt.content == answers[-1]['answer']):
+        return receipt.content
+    return None
 
 
 def resume_question(prior, answers):
