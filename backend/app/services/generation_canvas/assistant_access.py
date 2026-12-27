@@ -36,10 +36,13 @@ class CanvasAgentAccess:
 
     progress_lock: asyncio.Lock = field(default_factory=asyncio.Lock, compare=False)
 
-    def dispatch(self, model, provider, budget=None, caps=None, *, compact=None):
+    def dispatch(self, model, provider, budget=None, caps=None, *, compact=None, received=None):
         """绑定到传输层，子 Agent、压缩和自动重试沿用原模型及取材范围。"""
         config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
         basis = freeze_model_execution(model, provider, config)
+        model_basis = CanvasStore.command_digest(basis.model_dump(mode='json'))
+        if received and received['model'] != model_basis:
+            raise HTTPException(409, MODEL_CHANGED)
 
         async def authorize(body):
             if body.get('model') != basis.model_name or without_model_credentials(body) != body:
@@ -60,7 +63,7 @@ class CanvasAgentAccess:
                     return await compact(db, body, basis.model_id)
                 if caps:
                     async with self.progress_lock:
-                        return await reserve_reply(self, db, body, caps, basis.model_id)
+                        return await reserve_reply(self, db, body, caps, basis.model_id, model_basis)
             return None
 
         return authorize

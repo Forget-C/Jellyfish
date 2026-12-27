@@ -1,9 +1,10 @@
 """画布主轮次沿用会话租约。外发预占与回包分别在短事务内更新原轮进展。"""
 
 import json
-from contextlib import contextmanager
+from contextlib import aclosing, contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
+from hashlib import sha256
 from math import ceil
 from time import time
 from uuid import uuid4
@@ -13,6 +14,7 @@ from deepagents.middleware.summarization import DEEPAGENTS_DEFAULT_SUMMARY_PROMP
 from fastapi import HTTPException
 from langchain_core.messages import convert_to_messages
 from langchain_core.messages.utils import get_buffer_string
+from langgraph.config import get_config
 from langgraph.constants import TAG_NOSTREAM
 from pydantic import TypeAdapter
 
@@ -22,7 +24,7 @@ from app.agent_execution import (
     NecessaryStep, Operation, WorkRequest, extend_budget, operation_key, record_call,
     ExecutionRules, ModelCheck, Problem, admit,
 )
-from app.core.contracts.model_provider import DispatchStopped
+from app.core.contracts.model_provider import DispatchStopped, ProviderChatResult
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
 from app.services.chat.compaction import COMPACTION_TIMEOUT_SECONDS
@@ -324,7 +326,44 @@ async def reserve_approval(access, db, body, caps, model_id, evidence):
     return on_dispatch_loop(settle)
 
 
-async def reserve_reply(access, db, body, caps, model_id):
+_RESULT = TypeAdapter(ProviderChatResult)
+
+
+class _Replay(DispatchStopped):
+    """原图节点在最终报文授权时命中已结算结果，终止本次传输。"""
+
+
+class RecoveringProvider:
+    """保持原 LangChain 解析与检查点路径，同步和流式均只交付完整原件。"""
+
+    def __init__(self, provider):
+        self.provider = provider
+
+    async def invoke(self, messages, *, options=None):
+        try:
+            return await self.provider.invoke(messages, options=options)
+        except _Replay as replay:
+            return replay.args[0]
+
+    async def stream(self, messages, *, options=None):
+        try:
+            async with aclosing(self.provider.stream(messages, options=options)) as events:
+                async for event in events:
+                    yield event
+        except _Replay as replay:
+            result = replay.args[0]
+            yield replace(result.choices[0], usage=result.usage)
+
+
+def _graph_step():
+    try:
+        metadata = get_config()['metadata']
+    except RuntimeError:
+        return None
+    return metadata.get('langgraph_checkpoint_ns')
+
+
+async def reserve_reply(access, db, body, caps, model_id, model_basis):
     """传输层仅在实际发送前调用。预占提交后才返回原调用专属结算函数。"""
     session = await db.get(CanvasAssistantSession, access.canvas_id, with_for_update=True, populate_existing=True)
     pending = session.pending_request if session else None
@@ -333,9 +372,20 @@ async def reserve_reply(access, db, body, caps, model_id):
             or session.pending_until <= assistant_lease_now() or state['model_id'] != model_id):
         raise HTTPException(409, 'Canvas assistant execution unavailable')
     decision = _admit(access.access.principal, state, access.token, caps.tool_results)
+    specialist = specialist_id.get()
+    step = _graph_step() if not specialist and not _summarizing.get() else None
+    received = pending.get('received')
+    if step and received and received['step'] == step:
+        key = received['call']
+        request = state['requests'][key]
+        payload = json.dumps(body, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
+        if (state['calls'][key]['status'] != 'success' or request['basis'] != state['basis']
+                or request['operation'] != state['operation_id'] or received['model'] != model_basis
+                or request['digest'] != sha256(payload).hexdigest()):
+            raise DispatchStopped('Canvas assistant response basis changed')
+        raise _Replay(_RESULT.validate_python(received['result']))
     # 只读同批专项并发时，其他专项的未回包调用仍在共享预算中占用额度。
     # 当前专项只检查自身重发风险，主答必须等所有调用核实后才能继续。
-    specialist = specialist_id.get()
     siblings = {key: call for key, call in state.get('calls', {}).items()
                 if specialist and call['status'] == 'reserved' and call['ref']['owner'] == access.token
                 and state['requests'][key].get('specialist') not in (None, specialist)}
@@ -361,6 +411,12 @@ async def reserve_reply(access, db, body, caps, model_id):
             progress = latest.get('execution_progress') or {}
             if ref.call_id in progress.get('calls', {}):
                 updated, reason = settle_request(progress, ref, response, current.pending_token == ref.owner)
+                if (step and current.pending_token == ref.owner and reason in ('stop', 'tool_calls')
+                        and not isinstance(response, str)):
+                    latest = {**latest, 'received': {
+                        'step': step, 'call': ref.call_id, 'model': model_basis,
+                        'result': _RESULT.dump_python(response, mode='json'),
+                    }}
                 current.pending_request = {**latest, 'execution_progress': updated}
             else:
                 turn = await writer.get(CanvasAssistantTurn, (access.canvas_id, turn_id), with_for_update=True)
@@ -374,6 +430,8 @@ async def reserve_reply(access, db, body, caps, model_id):
             raise IncompleteCanvasReply('模型拒绝生成，回复未完成。')
         if reason == 'length':
             raise IncompleteCanvasReply('模型输出被截断，回复未完成。')
+        if reason == 'unknown':
+            raise IncompleteCanvasReply('无法确认请求是否送达，重复发送可能再次计费。请先核实原回执。')
         if reason in ('partial', 'sent'):
             raise IncompleteCanvasReply('模型连接中断，回复未完成。')
 

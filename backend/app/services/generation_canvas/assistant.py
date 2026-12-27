@@ -44,7 +44,7 @@ from app.schemas.generation_canvas import CanvasDocument, CanvasRead, VideoModel
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
 from app.services.generation_canvas.assistant_execution import (
     IncompleteCanvasReply, NO_FOLLOWUP, accept_turn, compaction_dispatch, configure_output, preview_repair, require_new_intent, start_canvas_read,
-    reset_progress, runtime_summary, start_evidence_tool, time_offer,
+    RecoveringProvider, reset_progress, runtime_summary, start_evidence_tool, time_offer,
 )
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
 from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
@@ -928,7 +928,8 @@ class CanvasAssistant:
         )
         takeover = bool(on_accepted and answer is None and resuming and not pending.get('question')
                         and session.pending_token and session.pending_until and session.pending_until <= assistant_lease_now()
-                        and resumable_graph and pending.get('tool_bindings'))
+                        and resumable_graph and (pending.get('tool_bindings') or pending.get('received')))
+        received = pending.get('received') if takeover and not pending.get('reselect_model') else None
         if answer is None:
             replay = await self._replayed_send(session, command, pending if resuming else None)
             resume = (resume_interrupted and resuming and not pending.get('question')
@@ -946,6 +947,8 @@ class CanvasAssistant:
         layout_draft = None
         if command.context:
             canvas = await self.store.get(canvas_id)
+            if received and command.context.revision != canvas.revision:
+                raise HTTPException(409, 'Canvas assistant response basis changed')
             if resuming and pending.get('context'):
                 scoped = CanvasAssistantReadContext.model_validate(pending['context'])
             else:
@@ -1135,8 +1138,9 @@ class CanvasAssistant:
         execution = accept_turn(access, session, request, model_id, capability, MODEL_DEADLINE_SECONDS,
                                 pending if resuming else None, predecessor=continuation[2] if continuation else None)
         budget = ExecutionBudget(execution['limits']['seconds'], used_seconds=used)
+        authorize = access.dispatch(model, provider, budget, capability, received=received)
         client = await self._model_client(model, provider, capability, stream_reply=command.stream_reply,
-                                          authorize=access.dispatch(model, provider, budget, capability), turn=True)
+                                          authorize=authorize, turn=True)
         session.pending_request = {'execution_progress': execution,
                                    'initiator_user_id': self.db.access.principal.user.user_id, 'history_ids': history_ids,
                                    'command': request, 'model_id': model_id, 'context': context, 'referenced': referenced,
@@ -1145,6 +1149,9 @@ class CanvasAssistant:
                                    'execution_budget': {'used_seconds': used, 'active_since': started_at.isoformat()},
                                    'approval_protocol': APPROVAL_PROTOCOL_VERSION}
         if resuming:
+            if received:
+                client.provider = RecoveringProvider(client.provider)
+                session.pending_request['received'] = received
             for key in ('tool_results', 'tool_bindings'):
                 if key in pending:
                     session.pending_request[key] = pending[key]
