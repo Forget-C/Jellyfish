@@ -174,7 +174,7 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             if not result.rowcount:
                 raise HTTPException(409, 'Canvas assistant reply lease expired')
 
-    async def report_tool(self, **call):
+    async def report_tool(self, *, recovered=False, **call):
         """Commit a public tool identity before the next model step."""
         async with self._lock, self._sessions() as db:
             session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
@@ -190,8 +190,12 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
                 CanvasAssistantEvent.canvas_id == self._canvas_id, CanvasAssistantEvent.source_id == turn_id,
                 CanvasAssistantEvent.kind.in_(TOOL_EVENTS), CanvasAssistantEvent.payload['id'].as_string() == call['id'],
             ).order_by(CanvasAssistantEvent.cursor.desc()).limit(1))
-            if transition := advance_tool_call(tool_call_read(event) if event else None,
-                                               ChatToolCall.model_validate(call), live=live):
+            previous = tool_call_read(event) if event else None
+            if recovered:
+                if not live or not previous or previous.state != 'started' or previous.name != call['name']:
+                    return
+                call['started_at'] = previous.active_since
+            if transition := advance_tool_call(previous, ChatToolCall.model_validate(call), live=live):
                 publish_tool_event(db, session, turn_id, transition)
                 await self._commit(db)
 

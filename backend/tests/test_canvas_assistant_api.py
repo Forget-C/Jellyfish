@@ -1756,3 +1756,60 @@ async def test_tool_replay_after_question_binds_call_to_original_input(canvas_cl
     events = await read_canvas_events(canvas_client, url)
     assert [event['payload']['tool_call_id'] for event in events if event['type'] == 'tool.completed'] == [
         'lookup', 'ask', 'new']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('boundary', ['tool.started', 'tool.completed'])
+async def test_tool_takeover_resumes_original_step(canvas_client, monkeypatch, tmp_path, boundary):
+    import sqlite3
+
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'local-test-key'
+        model = await db.get(Model, 'canvas-text')
+        model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
+        db.add(ModelSettings(id=1, default_text_model_id=model.id))
+    canvas = (await canvas_client.post('/canvases', json={'name': '接管'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    session = canvas_chat_url(url)
+    original = httpx.AsyncClient.send
+    received = []
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        received.append(json.loads(request.content)['messages'])
+        message = {'role': 'assistant', 'content': '已查证'}
+        if len(received) == 1:
+            message = {'role': 'assistant', 'tool_calls': [{'id': 'lookup', 'type': 'function',
+                'function': {'name': 'read_canvas', 'arguments': '{}'}}]}
+        return httpx.Response(200, request=request, json={'id': 'lookup', 'object': 'chat.completion', 'created': 1,
+            'model': 'canvas-text', 'choices': [{'index': 0, 'message': message,
+                'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop'}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    command = {'request_id': 'takeover', 'text': '查证画布', 'context': {
+        'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas'}}
+    # Fence the original writer at the commit boundary without altering any receipt or graph data.
+    with sqlite3.connect(tmp_path / 'canvas.db') as db:
+        db.execute(f"""CREATE TRIGGER expire_owner AFTER INSERT ON canvas_assistant_events
+            WHEN NEW.kind = '{boundary}' BEGIN
+            UPDATE canvas_assistant_sessions SET pending_token='lost', pending_until=CURRENT_TIMESTAMP
+            WHERE canvas_id=NEW.canvas_id; END""")
+        accepted = await canvas_client.post(session + '/turns', json=command)
+        assert accepted.status_code == 202
+        event = await wait_for_chat_event(canvas_client, session, 'takeover', boundary)
+        db.execute('DROP TRIGGER expire_owner')
+    assert len(received) == 1
+    replay = await canvas_client.post(session + '/turns', json=command)
+    assert replay.status_code == 202 and replay.json() == accepted.json()
+    done = await wait_for_chat_event(canvas_client, session, 'takeover', 'turn.completed', 'turn.interrupted',
+                                     after=event['cursor'])
+    assert done['type'] == 'turn.completed'
+    assert len(received) == 2
+    [page] = [item for item in received[-1] if item['role'] == 'tool']
+    assert page['tool_call_id'] == 'lookup' and json.loads(page['content'])['cards'] == []
+    events = await read_canvas_events(canvas_client, url)
+    assert [item['type'] for item in events].count('tool.completed') == 1
+    assert [item['type'] for item in events].count('turn.accepted') == 1
+    [turn] = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns']
+    assert turn['request_id'] == 'takeover'
