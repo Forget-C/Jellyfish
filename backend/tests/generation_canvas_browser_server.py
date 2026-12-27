@@ -14,7 +14,7 @@ from app.models.studio import Project
 # 页面切换会取消旧 SSE 连接，不让 SQLite 回收中的连接被其他轮次复用。
 location_test = os.environ.get('CANVAS_ASSISTANT_LOCATION_ONLY')
 engine = create_async_engine('sqlite+aiosqlite:///' + os.environ['CANVAS_BROWSER_DATABASE'],
-                             **({'poolclass': NullPool} if location_test else {}))
+                             **({'poolclass': NullPool} if location_test or os.environ.get('CANVAS_ASSISTANT_REFRESH_ONLY') else {}))
 sessions = async_sessionmaker(engine, expire_on_commit=False)
 
 

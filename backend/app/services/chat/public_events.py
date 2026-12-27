@@ -15,9 +15,14 @@ def public_event(event):
         category, payload = 'conversation', source
     elif kind == 'message.updated':
         category = 'message'
-        delta = 'text_delta' in source
-        payload = {'mode': 'append' if delta else 'replace',
-                   'text': source['text_delta'] if delta else (progress.get('reply') if canvas else source['text']) or ''}
+        if canvas:
+            text = progress.get('reply') or ''
+            base = source['reply']
+            payload = {'mode': 'append' if base else 'replace', 'text': text.removeprefix(base)}
+        elif 'text_delta' in source:
+            payload = {'mode': 'append', 'text': source['text_delta']}
+        else:
+            payload = {'mode': 'replace', 'text': source['text'] or ''}
     elif kind in ('tool.started', 'tool.paused', 'tool.completed', 'tool.failed'):
         category = 'tool'
         if isinstance(event.payload, ChatToolCall):

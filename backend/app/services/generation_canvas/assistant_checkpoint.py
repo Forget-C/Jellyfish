@@ -258,9 +258,11 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             if previous != value:
                 session.pending_request = {**pending, 'progress': value}
                 event = 'message.updated' if 'reply' in changes else 'turn.progress'
+                # Keep the append base in the immutable event so replay needs no prior subscription.
+                base = (previous.get('reply') or '') if event == 'message.updated' else ''
                 publish_events(db, session, CanvasAssistantExchange(
                     request_id=progress.request_id, text=pending['command']['text'], sequence=session.sequence + 1,
-                    model_id=progress.model_id, reply='', progress=progress,
+                    model_id=progress.model_id, reply=base if (progress.reply or '').startswith(base) else '', progress=progress,
                 ), event)
             await self._commit(db)
 
