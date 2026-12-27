@@ -188,6 +188,28 @@ def preparation_admission(task, principal, budget):
     return accepted
 
 
+def approve_organization_requests(source, principal, amount, root):
+    """在草稿和原任务锁内核实一次审批。直接子任务即该次追加的持久回执。"""
+    from fastapi import HTTPException
+    from app.agent_execution import BudgetApproval, Operation, extend_budget, operation_key
+    from app.services.directing.task_budget import ChapterBudget, LIMITS, OPERATION_LIMITS
+
+    hard, seconds = LIMITS[source.kind]
+    budget = ChapterBudget.for_task(source, seconds)
+    work = preparation_admission(source, principal, budget)
+    layer = BudgetLayer({'requests': budget.requests}, settled={'requests': budget.usage['requests']},
+                        extendable=frozenset({'requests'}))
+    usage = (root.execution_state or {}).get('operation_usage', {})
+    total = BudgetLayer({'requests': OPERATION_LIMITS['requests']}, settled={'requests': usage.get('requests', 0)})
+    work = admit(work.context, work.policy.inherit(requests=hard),
+                 budget=ExecutionBudget({'task': layer, 'operation': total}))
+    operation = Operation(operation_key(work.context, source.kind), budget.operation_root, total)
+    approval = BudgetApproval(source.id, budget.operation_root, ('task', source.id), 'requests', amount,
+                              verified=True, approved=True, current=True)
+    if extend_budget(operation, work, approval, {'requests': 1}).reason != 'extended':
+        raise HTTPException(409, '整理请求追加超出可批准范围')
+
+
 def freeze_source(task, principal):
     """受理时将操作依据写入任务，不复制操作余额。"""
     review = task.input_snapshot.pop('review_segments', False)

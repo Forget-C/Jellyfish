@@ -330,7 +330,8 @@ async def submit_organization(db, project_id, draft, body):
     """已有成员按原始提取任务固定，不能将换批后的同名对象纳入范围。"""
     from app.services.chapters.storyboard_identity import overview
     from app.services.chapters.storyboard_organization import draft_scene_context, member_basis
-    request = dict(operation=OBJECT_ORGANIZATION, request_id=body.request_id.hex, request_payload=body.model_dump(mode='json'),
+    request = dict(operation=OBJECT_ORGANIZATION, request_id=body.request_id.hex, request_payload=body.model_dump(
+                       mode='json', exclude={'request_limit'} if body.request_limit == 12 else set()),
                    target_type='storyboard_organization', target_id=draft.id)
     if await find_one_shot_request(db, **request):
         return

@@ -255,12 +255,6 @@ class ChapterBudget(ExecutionBudget):
             budget.operation_limits = policy['operation'].copy()
         budget.operation_root = snapshot.get('operation_root')
         budget.is_chapter_batch = 'chapter_batch' in snapshot
-        if extensions := snapshot.get('operation_extensions'):
-            # 只有明确追加的整理任务获得一个任务上限，普通重试沿用原累计上限。
-            extra = dict(requests=budget.requests, seconds=budget.limit_seconds, tools=TOOL_LIMIT,
-                         input=INPUT_LIMIT, output=OUTPUT_LIMIT, corrections=CORRECTION_LIMIT)
-            for key, value in extra.items():
-                budget.operation_limits[key] += extensions * value
         budget.plan_id = (snapshot.get('task_public_metadata') or {}).get('draft_id') or task.target_id
         # 同稿可独立重提。对象回执按原操作归并，不能将历史线索和新提取再次加总。
         if snapshot.get("storyboard_limits") or (

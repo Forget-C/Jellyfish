@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export type OrganizationRequest = {
+    request_limit?: number;
     request_id: string;
     revision: number;
     members: Record<string, (string | null)>;

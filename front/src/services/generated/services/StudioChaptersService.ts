@@ -2405,6 +2405,7 @@ export class StudioChaptersService {
         draftId,
         taskId,
         projectId,
+        additionalRequests,
         xStoryboardModel,
         xStoryboardWindow,
     }: {
@@ -2412,6 +2413,7 @@ export class StudioChaptersService {
         draftId: string,
         taskId: string,
         projectId: string,
+        additionalRequests?: number,
         xStoryboardModel?: (string | null),
         xStoryboardWindow?: (string | null),
     }): CancelablePromise<ApiResponse_DraftRead_> {
@@ -2429,6 +2431,7 @@ export class StudioChaptersService {
             },
             query: {
                 'project_id': projectId,
+                'additional_requests': additionalRequests,
             },
             errors: {
                 422: `Validation Error`,
