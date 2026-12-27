@@ -65,6 +65,12 @@ try {
     return response.request().postDataJSON()
   }
   const first = await prepare('江涛')
+  const download = async () => {
+    const response = await page.request.get(studio + '/files/' + first.photo.file + '/download')
+    assert.equal(response.status(), 200)
+    return response.body()
+  }
+  const original = await download()
   assert.deepEqual(await list('character'), [])
   await editor.getByRole('button', { name: '返回', exact: true }).click()
   await page.getByText('项目演员已生效，放弃未保存的修改不会撤销这些操作。').waitFor({ timeout: 4000 })
@@ -73,6 +79,9 @@ try {
   assert.deepEqual(await list('character'), [])
   assert.equal((await send(first.path)).name, '江涛')
   assert.deepEqual((await send(first.path + '/removal')).roles, [])
+  assert.deepEqual(await download(), original)
+  assert.deepEqual((await send(first.path + '/images')).items.filter(row => row.file_id).map(row => row.file_id), [first.photo.file])
+  assert.doesNotMatch(JSON.stringify(await send(first.path)), /未存秘密/)
   const second = await prepare('江山')
   await send(controls, { subject: ['default', 'admin'], denied_actions: ['create'] })
   const failed = await save(403)
