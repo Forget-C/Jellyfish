@@ -239,13 +239,25 @@ async def test_published_video_updates_frame_without_changing_accepted_next_shot
             assert (await precheck('b'))['input']['video_media']['frames']['first']['file_id'] == red
             accepted = await accept('b', 'frozen')
             color = 'blue'
-            await accept('a', 'blue-video')
+            unpublished = await accept('a', 'blue-video')
             next(card for card in doc['cards'] if card['id'] == 'a')['config']['seconds'] = None
             edited = await runtime.client.put(runtime.url, json={'request_id': 'edit-during-video',
                 'expected_revision': 3, 'document': doc})
             assert edited.status_code == 200, edited.text
             await tick()
             assert (await precheck('b'))['input']['video_media']['frames']['first']['file_id'] == red
+            await tick()
+            # 修改时长后的结果仅入历史，固定和自动取帧都保留原来源。
+            state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+            history = next(run for run in state['runs'] if run['id'] == unpublished['run_id'])['nodes'][0]
+            assert history['status'] == 'succeeded' and not history['current_output_updated']
+            assert (await precheck('b'))['input']['video_media']['frames']['first']['file_id'] == red
+            next(card for card in doc['cards'] if card['id'] == 'a')['config']['seconds'] = 5
+            restored = await runtime.client.put(runtime.url, json={'request_id': 'restore-duration',
+                'expected_revision': 4, 'document': doc})
+            assert restored.status_code == 200, restored.text
+            await accept('a', 'publish-blue')
+            await tick()
             await tick()
             if manual:
                 view = await picked()
@@ -270,7 +282,7 @@ async def test_published_video_updates_frame_without_changing_accepted_next_shot
             if manual:
                 frozen_again = next(run for run in state['runs'] if run['id'] == retained['run_id'])
                 assert frozen_again['nodes'][0]['basis']['input']['video_media']['frames']['first']['file_id'] == red
-            assert len(state['runs']) == (5 if manual else 4)
+            assert len(state['runs']) == (6 if manual else 5)
             if manual:
                 await tick()
                 latest = await accept('b', 'confirmed-blue')
