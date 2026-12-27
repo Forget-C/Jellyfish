@@ -296,7 +296,7 @@ async def test_revoked_reference_cannot_return_through_summary_or_same_name(reco
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('scope', ['allowed', 'omitted', 'unknown', 'duplicate', 'expanded', 'ungranted', 'frame', 'empty', 'protected'])
+@pytest.mark.parametrize('scope', ['allowed', 'omitted', 'unknown', 'duplicate', 'expanded', 'ungranted', 'frame', 'empty', 'insufficient', 'protected'])
 async def test_delegated_review_scopes_clips_before_design(recorded_media_storage, monkeypatch, scope):
     client = recorded_media_storage
     async with client.canvas_sessions.begin() as db:
@@ -350,7 +350,11 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
             return await real_send(http_client, request, **kwargs)
         body = json.loads(request.content)
         calls.append(body)
-        answer = {'role': 'assistant', 'content': {2: '' if scope == 'empty' else '蓝切红反差大', 3: '增加过渡镜头'}.get(len(calls), '综合建议')}
+        review = {'empty': '', 'insufficient': '证据不足：未观察到转场'}.get(scope, '蓝切红反差大')
+        answer = {'role': 'assistant', 'content': {2: review, 3: '增加过渡镜头'}.get(len(calls), '综合建议')}
+        if scope == 'insufficient' and len(calls) == 3:
+            assert '未观察到转场' in str(body['messages']) and 'blocked' in str(body['messages'])
+            answer['content'] = '未观察到转场，暂停改镜'
         if len(calls) == 1:
             answer = {'role': 'assistant', 'tool_calls': [{
                 'index': 0, 'id': 'dispatch', 'type': 'function', 'function': {
@@ -395,7 +399,9 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
     assert turns[-1]['subtasks'] == turn.detail['subtasks']
     if scope != 'allowed':
         assert [item['status'] for item in turn.detail['subtasks']] == ['failed', 'blocked']
-        assert len(calls) == (3 if scope == 'empty' else 2)
+        if scope == 'insufficient':
+            assert '未观察到转场，暂停改镜' in turn.detail['reply']
+        assert len(calls) == (3 if scope in ('empty', 'insufficient') else 2)
         return
     assert len(calls) == 4
     main, review, design, synthesis = calls
