@@ -1,3 +1,4 @@
+import { boardReady } from './planBoards'
 import { Button, Input, Modal } from 'antd'
 import { useState } from 'react'
 import type { ContinuityNote, PlanDirection, PlanRead, ScriptConversion } from '../../../../services/generated'
@@ -97,6 +98,7 @@ export function ShootingContinuity({ script, proof, order, waits, positions, pla
           if (!scene || !plan?.shooting_order.includes(scene) || scene === items.get(target)?.scene.id) {
             return t('来源不在可等待的前场范围内。')
           }
+          if (boardReady(plan, scene)) return t('前场分镜已齐备，请核对后手动授权继续。')
           // 同一条目的其他必要依据仍缺失时，单独等一个前场也无法续办。
           const related = checks.filter(row => row.edge.target === target)
           if (related.some(row => row.paused)) return t('此项暂停，处理后请主动继续。')
