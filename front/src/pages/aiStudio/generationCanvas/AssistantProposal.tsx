@@ -3,7 +3,7 @@ import { readConfirmationDraft, writeConfirmationDraft } from './assistantConfir
 import { buildFileDownloadUrl } from '../assets/utils'
 import { TextComparison } from '../../../components/TextComparison'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
-import { Alert, Checkbox, Input } from 'antd'
+import { Alert, Checkbox, Input, Radio } from 'antd'
 import { AuditOutlined } from '@ant-design/icons'
 import { WorkbenchChatDecision, WorkbenchChatDecisionEntry, type WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
 import type { CanvasAssistantApprovalAudit, CanvasAssistantChange, CanvasAssistantConfirmationChoice, CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasDocument } from '../../../services/generated'
@@ -33,8 +33,8 @@ function wholePrompt(edit: CanvasAssistantChange, document: CanvasDocument) {
   if (target.kind !== 'model_prompt_segment' || !('basis_ids' in target) || !target.basis_ids ||
       target.exclude || target.text_source_id || target.match_text || target.requirement_id) return undefined
   const card = document.cards?.find(item => item.id === edit.card_id)
-  if (!card || !('prompt' in card)) return undefined
-  const parts = card.prompt?.segments || []
+  if (!card || !card.type?.startsWith('model.')) return undefined
+  const parts = 'prompt' in card ? card.prompt?.segments || [] : []
   if (!parts.length && !edit.before) return { text: '', editable: false }
   const part = parts[0]
   if (parts.length !== 1 || part.kind !== 'text' || part.id !== target.segment_id) return undefined
@@ -224,8 +224,11 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
   const selectable = activeGroups.length > 1 && activeGroups.every(group =>
     group.edits.length === 1 && group.edits[0].target.kind === 'acceptance_requirement')
   const [excluded, setExcluded] = useState<string[]>([])
-  const selectedGroups = activeGroups.filter(group => !selectable || !excluded.includes(group.id))
-  const noneSelected = selectable && !selectedGroups.length
+  const alternatives = activeGroups.length > 1 && activeGroups.every(group => group.edits.length === 1
+    && group.edits[0].card_id === activeCardId && wholePrompt(group.edits[0], document))
+  const [choice, setChoice] = useState<string>()
+  const selectedGroups = activeGroups.filter(group => alternatives ? choice === group.id : !selectable || !excluded.includes(group.id))
+  const noneSelected = (alternatives || selectable) && !selectedGroups.length
   const [draft, setDraft] = useState<{ key: string; text: string }>()
   const [applying, setApplying] = useState(false)
   const single = groups.length === 1 && activeGroups[0]?.edits.length === 1 ? activeGroups[0] : undefined
@@ -428,7 +431,15 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
             <DraftPreview edit={group.edits[0]} document={document} />
           </div>)}
         </>}
-        {!selectable && activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && ['model_prompt_segment', 'acceptance_requirement'].includes(edit.target.kind))
+        {alternatives && <Radio.Group value={choice} disabled={editDisabled || !!activeFeedback}
+          onChange={event => setChoice(event.target.value)}>
+          <p>{uiText('请选择一份正文，采用时将拒绝其余候选。')}</p>
+          {activeGroups.map(group => <div key={group.id}>
+            <Radio value={group.id}>{group.title}</Radio>
+            <DraftPreview edit={group.edits[0]} document={document} />
+          </div>)}
+        </Radio.Group>}
+        {!selectable && !alternatives && activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && ['model_prompt_segment', 'acceptance_requirement'].includes(edit.target.kind))
           .map(edit => <DraftPreview key={JSON.stringify(edit.target)} candidate={editing ? draft.text : undefined} edit={edit} document={document} changes={activeGroups.flatMap(group => group.edits)} />)}
         {activeGroups.flatMap(group => group.edits).map(edit => 'affected_shots' in edit.target &&
           edit.target.affected_shots.length > 0 && <details key={edit.card_id}>

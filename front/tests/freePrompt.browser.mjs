@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
+const alternatives = process.argv.includes('--alternatives')
 const requests = []
 const release = Promise.withResolvers()
 const started = Promise.withResolvers()
@@ -14,6 +15,12 @@ const assistant = await startAssistant(async (messages, turn) => {
   const args = tools.length ? { groups: [{ title: '自由初稿', changes: [{
     kind: 'edit_field', change: { card_id: 'free', target: { kind: 'model_prompt_segment', segment_id: 'body', basis_ids: [] }, text: '雨夜的街道' },
   }] }] } : {}
+  if (alternatives && tools.length && requests.length <= 3) {
+    const second = structuredClone(args.groups[0])
+    second.title = '空稿备选'
+    second.changes[0].change.text = '雨夜的河堤'
+    args.groups.push(second)
+  }
   return { role: 'assistant', tool_calls: [{ id: name, type: 'function', index: 0, function: { name, arguments: JSON.stringify(args) } }] }
 })
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
@@ -43,8 +50,12 @@ try {
   await approve.waitFor()
   const editor = page.getByRole('textbox', { name: '模型正文', exact: true })
   assert.equal(await editor.textContent(), '')
+  if (alternatives) {
+    assert.ok(await approve.isDisabled())
+    await panel.getByRole('radio', { name: '空稿备选' }).check()
+  }
   await approve.click()
-  await editor.filter({ hasText: '雨夜的街道' }).waitFor()
+  await editor.filter({ hasText: alternatives ? '雨夜的河堤' : '雨夜的街道' }).waitFor()
   assert.equal(requests.length, 3)
   assert.ok(requests.every(item => item.includes('采用雨夜') && !item.includes('月下雨停')))
   await button('撤销操作').click()
