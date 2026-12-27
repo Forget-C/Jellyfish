@@ -1789,7 +1789,12 @@ async def lifespan(_app):
                             call.update(reply=reply, body=json.loads(request.content))
                             if reply == 'lost':
                                 raise httpx.ReadError('controlled submission response loss', request=request)
-                            if reply == 'timeout':
+                            if reply == 'held_timeout':
+                                # Keep the outbound request open while a maintenance client checks the same input.
+                                while control['media_hold']:
+                                    await asyncio.sleep(.02)
+                                call['returned'] = True
+                            if reply in ('timeout', 'held_timeout'):
                                 raise httpx.ReadTimeout('controlled submission timeout', request=request)
                             if reply == 'missing':
                                 return httpx.Response(200, json={'code': 0, 'data': {}})

@@ -7,10 +7,11 @@ import { storyboardRequests } from './browser-runtime.mjs'
 import { storyRuntime } from './story-runtime.mjs'
 
 assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT && process.env.PORTRAIT_OLD_TREE)
+const race = process.env.RACE_RELEASE && await import('./taskRelease.mjs')
 const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-runtime.mjs')
 async function start(phase) {
   const runtime = await (phase === 'resume' ? storyRuntime : old.storyRuntime)({
-    prefix: 's05a5_t19-', port: 28719, apiPort: 29719,
+    prefix: 's05a5_t19-', port: race ? 28738 : 28719, apiPort: race ? 29738 : 29719,
     env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', PORTRAIT_CUTOVER: phase, PORTRAIT_TAKEOVER: '1',
       PORTRAIT_REMOTE_OFFSET: phase === 'resume' ? '12' : '0' },
   })
@@ -59,6 +60,7 @@ try {
       records.push({ task, kind, images, fault, url, headers, data, initial: await send(images), digest: calls.at(-1).digest })
     }
   }
+  if (race) await race.seed(oldRuntime, project_id)
   const { media_calls, calls } = await control()
   assert.deepEqual(calls, [])
   assert.equal(media_calls.filter(c => c.submit).length, 4)
@@ -96,6 +98,7 @@ try {
     assert.deepEqual(before.outputs, [])
     const testPause = record === records[0]
     if (testPause) await control({ hold_first_poll: true })
+    if (race && testPause) await race.before(current, record)
     await history(task)
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url().endsWith('/' + task + '/archive'), { timeout: 8000 }),
@@ -106,6 +109,7 @@ try {
     if (testPause) {
       await until(async () => (await control()).media_calls.at(-1)?.held)
       log({ child, polling: Date.now() })
+      if (race) await race.during(current, record, child)
       await control({ subject: owner, unavailable_actions: ['execute'], hold_first_poll: false })
       await until(async () => (await control()).unavailable_checks >= 2)
       const paused = await read(current, child)
@@ -135,10 +139,14 @@ try {
       await control({ subject: owner })
       await history(child)
       await button('恢复原交付').click()
+      const pending = race && race.delivery(current, records[0])
+      if (race) log({ deliveryStart: Date.now() })
       const [confirmed] = await Promise.all([
         page.waitForResponse(r => r.url().endsWith('/' + child + '/delivery')),
         button('确认补交').click(),
       ])
+      if (race) log({ deliveryEnd: Date.now() })
+      await pending
       const delivered = (await confirmed.json()).data
       assert.equal(delivered.delivery_status, 'published')
       assert.equal(delivered.file_id, output.file_id)
@@ -219,4 +227,5 @@ try {
   assert.deepEqual(calls, [])
   assert.deepEqual(media_calls.map(c => c.poll || c.download), ['remote-0', '/remote-0.png', 'remote-6', '/remote-6.png'])
   log({ members, added, media_calls })
+  if (race) await race.submit(current, until)
 } finally { await current.cleanup() }
