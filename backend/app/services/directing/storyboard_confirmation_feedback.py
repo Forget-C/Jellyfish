@@ -10,9 +10,13 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from openai import APIError
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.core.contracts.model_execution import ModelExecutionBasis
+from app.core.integrations.media_provider import ProviderDataError
 from app.core.integrations.langchain_chat import build_langchain_chat
 from app.models.llm import ModelCategoryKey
+from app.services.chat.lab_access import chat_parameters
+from app.services.directing.storyboard_failure_execution import reserve_failure_feedback
 from app.services.directing.storyboard_replan import StoryboardChangeProposal
 from app.services.llm.task_execution import resolve_task_model_execution, runtime_text_parameters
 
@@ -30,7 +34,7 @@ class StoryboardFeedback(BaseModel):
     retry: Literal['regenerate'] | None = None
 
 
-async def interpret_storyboard_feedback(db, model_basis, evidence, text, authorize):
+async def interpret_storyboard_feedback(db, model_basis, evidence, text, authorize, failed_submission=None):
     """Use only authoritative card evidence to distinguish a question from an edit."""
     default = StoryboardFeedback(intent='clarify', reply='请说明你想了解哪些细节，或希望这张卡内的方案怎么修改。')
     try:
@@ -41,13 +45,20 @@ async def interpret_storyboard_feedback(db, model_basis, evidence, text, authori
                       max_retries=0, timeout=20, streaming=False)
         if not params.get('use_responses_api'):
             params['extra_body'] = {**params.get('extra_body', {}), 'enable_thinking': False}
+        if failed_submission:
+            profile = ModelCapabilityProfile.model_validate(basis.capability_profile or {})
+            chat_parameters(profile, profile, False)(params)
         await db.rollback()
+
         async def authorize_request(body):
-            await authorize()
-            current = await resolve_task_model_execution(db, basis, ModelCategoryKey.text)
+            task = await authorize()
+            current = await resolve_task_model_execution(db, basis, ModelCategoryKey.text, for_dispatch=bool(failed_submission))
             if current != config or body.get("model") != basis.model_name:
                 raise HTTPException(409, "原模型接入已变化")
+            if failed_submission:
+                return await reserve_failure_feedback(db, task, failed_submission, evidence, basis, profile, body)
             await db.rollback()
+            return None
 
         model = build_langchain_chat(provider_key=config.provider_key, authorize=authorize_request, **params)
         prompt = (
@@ -72,4 +83,9 @@ async def interpret_storyboard_feedback(db, model_basis, evidence, text, authori
         return parsed
     except (APIError, TimeoutError, ValueError) as error:
         logger.info('storyboard card feedback requires clarification: %s', type(error).__name__)
+        if failed_submission:
+            unknown = isinstance(error, TimeoutError) or (
+                isinstance(error, ProviderDataError) and str(error) in ('unknown', 'sent', 'partial'))
+            reason = '解释请求的外发或返回状态未确认' if unknown else '未能核实解释结果'
+            return StoryboardFeedback(intent='clarify', reply=f'{reason}。未修改草案，未发起重试。')
         return default
