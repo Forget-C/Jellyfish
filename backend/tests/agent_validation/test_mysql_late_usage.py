@@ -166,7 +166,7 @@ def late_reporter(access, template):
     ref = CallRef(key, call["owner"], "model", frozenset(call["scope"]))
     old = replace(access, execution=(template.id, ref.owner))
 
-    async def report(mismatch=None, *, output=1500):
+    async def report(mismatch=None, *, output=1500, barrier=None):
         budget = ChapterBudget.for_task(template, 180)
         budget.worker_id = ref.owner
         budget.source_call = key
@@ -177,6 +177,9 @@ def late_reporter(access, template):
         budget.remember(AIMessage(content="迟到正文"))
         budget.source_usage = dict(input=7000, output=output)
         async with old.sessions().begin() as db:
+            if barrier is not None:
+                assert (await db.get(Task, template.id)).status == "failed"
+                await asyncio.wait_for(barrier.wait(), timeout=10)
             assert await TaskService(db).record_chapter_request(budget, ref.owner, False) is False
         async with access.session() as db:
             row = await db.get(Task, template.input_snapshot["operation_root"])
