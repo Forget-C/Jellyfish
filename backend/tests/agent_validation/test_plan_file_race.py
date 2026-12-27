@@ -42,7 +42,7 @@ def test_plan_file_race():
         data(client.put(path, json=dict(base, revision=2, plan_still=row)))
         location, = data(client.get(files + file))['plan_locations']
         assert (location['scene_id'], location['shot_id'], location['position_id'], location['purpose']) == (
-            'room', key, 'dial', 'image')
+            'room', key, 'dial', '图片安排')
         assert client.delete(files + file).status_code == 409
         assert data(client.get(path + '/discard-preview'))['plan']['references'] == [location]
 

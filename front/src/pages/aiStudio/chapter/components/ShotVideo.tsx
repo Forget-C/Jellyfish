@@ -1,3 +1,4 @@
+import { buildFileDownloadUrl } from '../../assets/utils'
 import { VideoImages, imageIssue } from './VideoImages'
 import { VideoPrompt } from './VideoPrompt'
 import { ShotAlternatives } from './ShotAlternatives'
@@ -11,6 +12,17 @@ import { useCanvasModelDetails } from '../../generationCanvas/useCanvasModelDeta
 import { videoOutputChoices } from '../../generationCanvas/videoCardOptions'
 import { VIDEO_MODES } from '../../models/MediaCapabilityFields'
 import type { ShotChange } from './ShootingPlanName'
+
+function CheckImage({ file }: { file: string }) {
+  const t = useUiText()
+  const [state, setState] = useState<'idle' | 'loading' | 'error' | 'ready'>('idle')
+  return <>
+    {file} · <Button size="small" loading={state === 'loading'} onClick={() => setState(state === 'ready' ? 'idle' : 'loading')}>{t('核对原件')}</Button>
+    {state === 'error' && <strong>{t('暂不可读，请重试或重新选择来源')}</strong>}
+    {(state === 'loading' || state === 'ready') && <img alt={t('承接原件')} style={{ maxWidth: '100%', maxHeight: 140 }}
+      src={buildFileDownloadUrl(file)} onLoad={() => setState('ready')} onError={() => setState('error')} />}
+  </>
+}
 
 function options(cap: CanvasModelCapability, mode: VideoPosition['mode'], images = 0) {
   const rule = cap.video_modes?.[mode]
@@ -87,6 +99,12 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
   const saved = plan.video_positions?.filter(row => row.shot_id === shot.id) ?? []
   const scene = plan.structured_script.scenes.find(s => s.items.some(item => shot.item_ids.includes(item.id)))
   const model = scene && plan.video_models?.[scene.id]
+  const stills = plan.still_positions?.filter(item => item.shot_id === shot.id && item.position.purpose !== 'external') ?? []
+  const followStill = (id: string) => {
+    const source = stills.find(item => item.position.position_id === id)
+    return <>{t('动态跟随替代画面')} · {id} · {!source ? t('请核对图片来源') :
+      source.file_id ? <CheckImage key={source.file_id} file={source.file_id} /> : t('等待图片')}</>
+  }
   const images = [...new Set(plan.still_positions?.flatMap(item =>
     item.shot_id === shot.id && item.file_id ? [item.file_id] : []))]
   const [picking, setPicking] = useState<VideoPosition>()
@@ -146,9 +164,10 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
       {row.position.purpose === 'segment' && row !== saved[saved.length - 1] && <span style={{ display: 'block', overflowWrap: 'anywhere' }}>
         {t('计划使用终点')} {row.end_seconds} {t('秒')} · {row.position.end} · {t('文件末帧待核对')}
         {row.segment?.bridge && <>
-          <br />{!('position_id' in row.segment.bridge || 'file_id' in row.segment.bridge) ? t('等待人工选帧') :
+          <br />{'still_id' in row.segment.bridge ? followStill(row.segment.bridge.still_id) :
+            !('position_id' in row.segment.bridge || 'file_id' in row.segment.bridge) ? t('等待人工选帧') :
             'position_id' in row.segment.bridge ? <>{t('动态取文件末帧，等待前段输出')} · {row.segment.bridge.position_id}</> :
-            <>{t('替代画面')} · {row.segment.bridge.file_id}
+            <>{t('固定替代画面')} · <CheckImage key={row.segment.bridge.file_id} file={row.segment.bridge.file_id} />
               {!images.includes(row.segment.bridge.file_id) && t('请核对图片来源')}</>}
           <br />{t('起始图与结束图是制作安排，首帧与尾帧是输入用途。未批准后段首帧输入')}
         </>}
@@ -225,12 +244,14 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
           <SegmentEditor rows={rows} index={i} busy={busy} change={parts =>
             setRows(parts.map(part => part.segment ? part : { ...part, segment: {} }))} />
           {i < rows.length - 1 && <label>{t('承接画面来源')}
-            <select style={{ maxWidth: '100%' }} value={bridge && 'file_id' in bridge ? 'image:' + bridge.file_id : bridge?.kind ?? ''}
+            <select style={{ maxWidth: '100%' }} value={bridge && 'still_id' in bridge ? 'still:' + bridge.still_id :
+              bridge && 'file_id' in bridge ? 'image:' + bridge.file_id : bridge?.kind ?? ''}
               onChange={e => {
                 const value = e.target.value
                 update({ segment: { ...row.segment, bridge: !value ? undefined :
                   value === 'manual' ? { kind: 'manual' } :
                   value === 'last_frame' ? { kind: 'last_frame', position_id: row.position.position_id } :
+                  value.startsWith('still:') ? { kind: 'follow_still', still_id: value.slice(6) } :
                   { kind: 'alternative', file_id: value.slice(6) } } })
               }}>
               <option value="">{t('未指定')}</option>
@@ -238,6 +259,9 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
               <option value="last_frame">{t('动态取本段输出的文件末帧')}</option>
               {bridge && 'file_id' in bridge && !images.includes(bridge.file_id) &&
                 <option disabled value={'image:' + bridge.file_id}>{t('请核对图片来源')}</option>}
+              {stills.map(({ position }) => <option key={position.position_id} value={'still:' + position.position_id}>
+                {t('动态跟随替代画面')} · {position.intent} · {position.position_id}
+              </option>)}
               {images.map(id => <option key={id} value={'image:' + id}>{t('替代画面')} · {id}</option>)}
             </select>
             {t('替代画面可从本镜图片制作位置选取，仅作承接依据')}
