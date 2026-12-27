@@ -47,11 +47,21 @@ try {
     id: crypto.randomUUID(), project_id: id, index: 0, title: '归航', raw_text: '林渡回来了。',
   })
   const identities = studio + '/projects/' + id + '/story-identities'
-  await send(identities, {
+  const lin = await send(identities, {
     request_id: crypto.randomUUID(), expected_revision: 0,
     attributes: { display_name: '林渡', kind: 'person' },
     role: { name: first.name, stage: '青年', evidence: '归航', confirmation: 'confirmed' },
   })
+  const peer = await send(identities, {
+    request_id: crypto.randomUUID(), expected_revision: 0, attributes: { display_name: '林海', kind: 'person' },
+  })
+  const relations = studio + '/projects/' + id + '/story-relations'
+  await send(relations, {
+    request_id: crypto.randomUUID(), expected_revision: 0, source_id: lin.id, target_id: peer.id,
+    semantic: 'partner', scope: '全剧', evidence: '共同领航', confirmed_setting: true,
+  })
+  const links = relations + '/' + lin.id
+  assert.equal((await send(links)).items.length, 1)
   const script = await send(studio + '/chapters/' + chapter.id, {
     expected_basis_version: chapter.basis_version,
     structured_script: {
@@ -95,7 +105,7 @@ try {
   const usages = (await send(file)).usages
   assert.ok(usages.length)
   const unaffected = () => Promise.all([actor(a), actor(b), role(second), actor(a) + '/images',
-    studio + '/chapters/' + chapter.id, identities,
+    studio + '/chapters/' + chapter.id, identities, links,
     api + '/api/v1/film/tasks', role(first) + '/looks'].map(url => send(url)))
   const before = await unaffected()
   const button = name => page.getByRole('button', { name, exact: true })
@@ -272,6 +282,7 @@ try {
   const reread = await send(role(first))
   assert.equal(reread.default_actor_id, b.id)
   assert.equal(reread.description, '二十二岁')
+  assert.deepEqual(await unaffected(), before)
   console.log({ first: first.id, second: second.id, actor: a.id })
 } finally {
   await cleanup()
