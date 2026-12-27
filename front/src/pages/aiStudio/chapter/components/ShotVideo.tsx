@@ -179,7 +179,13 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
     {model && !blocked && <Button disabled={busy} onClick={() => void open(model)}>{t('直配视频')}</Button>}
     {!active && saved.length > 0 && <ShotAlternatives plan={plan} shot={shot} main={saved} save={save}
       busy={busy || blocked} create={model && !blocked ? source => void open(model, source) : undefined} />}
-    {active && <fieldset disabled={busy}>
+    {active && <fieldset disabled={busy} onKeyDownCapture={event => {
+      // 模型弹窗与方案共用 Escape，关闭弹窗时保留片段手改。
+      if (!picking || event.key !== 'Escape' || event.nativeEvent.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!loading) setPicking(undefined)
+    }}>
       <legend>{t(sourceIds ? '备选拍法' : '主拍法')} · {shot.technique} · {t('费用未知')} · {t('提示词限制未知')}</legend>
       {loading && t('加载中')}
       {failed && <p role="alert">{t('无法核实模型能力，已保留选择')}</p>}
@@ -196,15 +202,7 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
         const cap = detail?.option?.capability
         const picker = <p>
           {t('位置')} {row.position.position_id} · {row.model_id}
-          {rows.length > 1 && <Button disabled={busy || loading}
-            onKeyDown={event => {
-              // 弹窗入场时焦点仍在触发按钮，避免 Escape 关闭整个方案。
-              if (picking && event.key === 'Escape') {
-                event.stopPropagation()
-                if (!loading) setPicking(undefined)
-              }
-            }}
-            onClick={() => { setFailed(false); setPicking(row) }}>{t('更换本段模型')}</Button>}
+          {rows.length > 1 && <Button disabled={busy || loading} onClick={() => { setFailed(false); setPicking(row) }}>{t('更换本段模型')}</Button>}
           {i > 0 && rows[i - 1].model_id !== row.model_id && <strong>{t('混用模型可能改变画风和光线，请核对接点姿态与声音承接')}</strong>}
         </p>
         if (!cap) return <div key={row.position.position_id}>{picker}
