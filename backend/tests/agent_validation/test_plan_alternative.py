@@ -152,3 +152,6 @@ async def test_incompatible_handoff_retained_for_review(tmp_path):
         assert joined == data(await client.get(path))
         assert not joined["video_positions"]
         assert first in joined["production_history"]["video_positions"]
+        stale = dict(base, revision=5, plan_video=[first])
+        assert (await client.put(path, json=stale)).status_code == 409
+        assert data(await client.get(path)) == joined

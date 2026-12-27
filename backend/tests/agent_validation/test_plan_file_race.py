@@ -5,6 +5,7 @@ from threading import Barrier
 from io import BytesIO
 from uuid import uuid4
 
+import httpx
 from PIL import Image
 
 from tests.isolated_mysql import TARGET_ENV
@@ -83,3 +84,69 @@ def test_plan_file_race():
             assert data(client.get(files + winner))['plan_locations'] == [dict(location, file_id=winner)]
             assert remove(winner).status_code == 409
             print('save/remove', result, 'protected', winner)
+        else:
+            winner = file
+
+        # 另一镜保留同图。拆镜后历史位置不能使迟到的选图被当作成功重放。
+        with httpx.Client(base_url=client.base_url, trust_env=False) as reader:
+            current = data(reader.get(path))
+            saved = data(client.put(path, json=dict(base, revision=current['revision'],
+                                                    plan_still=dict(shared, file_id=winner))))
+            parts = [dict(shot, id=str(uuid4()), duration=2) for _ in range(2)]
+            split = dict(shot_id=key, kind='time', note='镜面反光', parts=parts)
+            payload = dict(base, revision=saved['revision'], split_shot=split)
+            assert client.put(path, json=dict(payload, revision=current['revision'])).status_code == 409
+            assert data(reader.get(path)) == saved
+            assert remove(winner).status_code == 409
+            divided = data(client.put(path, json=payload))
+            assert data(client.put(path, json=payload)) == divided
+            stale = dict(base, revision=saved['revision'], plan_still=dict(row, file_id=winner))
+            assert client.put(path, json=stale).status_code == 409
+            assert data(reader.get(path)) == divided
+            remaining, = data(reader.get(files + winner))['plan_locations']
+            assert remaining['shot_id'] == second
+            assert remove(winner).status_code == 409
+
+            left, right = [part['id'] for part in parts]
+            merge = dict(first=left, second=right, id=str(uuid4()), technique='推近')
+            join = dict(base, revision=divided['revision'], merge_shots=merge)
+            still = dict(row, shot_id=left, approach_id=left, file_id=winner)
+            selected = data(client.put(path, json=dict(base, revision=divided['revision'], plan_still=still)))
+            assert client.put(path, json=join).status_code == 409
+            assert data(reader.get(path)) == selected
+            assert {r['shot_id'] for r in data(reader.get(files + winner))['plan_locations']} == {second, left}
+            join.update(revision=selected['revision'])
+            joined = data(client.put(path, json=join))
+            assert data(client.put(path, json=join)) == joined
+            assert client.put(path, json=dict(base, revision=selected['revision'], plan_still=still)).status_code == 409
+            assert data(reader.get(files + winner))['plan_locations'] == [remaining]
+            assert remove(winner).status_code == 409
+
+            extra = dict(id='door', items=[dict(id='open', kind='action', text='门开了。')])
+            updated = data(client.patch(CHAPTER, json=dict(expected_basis_version=chapter['basis_version'],
+                                structured_script=dict(scenes=[scene, extra], objects=[]))))
+            sync = dict(edit_token=base['edit_token'], revision=joined['revision'], confirm=True,
+                        basis_version=base['basis_version'], chapter_version=updated['basis_version'])
+            url = path + '/sync'
+            data(client.post(url, json=dict(sync, confirm=False)))
+            new_id = merge['id']
+            new_row = dict(row, shot_id=new_id, approach_id=new_id, file_id=winner)
+            before = data(client.put(path, json=dict(base, revision=joined['revision'], plan_still=new_row)))
+            assert client.post(url, json=sync).status_code == 409
+            assert data(reader.get(path)) == before
+            assert {r['shot_id'] for r in data(reader.get(files + winner))['plan_locations']} == {second, new_id}
+            sync.update(revision=before['revision'])
+            preview = data(client.post(url, json=dict(sync, confirm=False)))
+            assert data(client.post(url, json=sync)) == preview
+            release = dict(base, revision=before['revision'], plan_still=dict(shared, file_id=None))
+            assert client.put(path, json=release).status_code == 409
+            after = data(reader.get(path))
+            assert after['structured_script'] == updated['structured_script']
+            assert after['shots'] == before['shots']
+            assert after['still_positions'] == before['still_positions']
+            release.update(revision=after['revision'], basis_version=updated['basis_version'])
+            assert data(client.put(path, json=release)) == data(reader.get(path))
+            only, = data(reader.get(files + winner))['plan_locations']
+            assert only['shot_id'] == new_id
+            assert client.delete(files + winner).status_code == 409
+            assert remove(winner).status_code == 409

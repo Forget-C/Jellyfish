@@ -631,16 +631,18 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             raise HTTPException(409, "这份草案已采用，请核对正式镜头")
         # 拆合会撤下原镜。仅紧邻修订、同一决定可核实原操作，不再查找或重建原镜。
         structure = None
+        replay = False
         if body.split_shot or body.merge_shots or body.adopt_structure:
             structure = fingerprint(body.model_dump(mode="json", exclude={"edit_token"}))
-            if body.revision + 1 == plan.revision and structure == (plan.design_data or {}).get("_last_structure"):
-                return plan
-        replay = False
+            replay = body.revision + 1 == plan.revision and structure == (plan.design_data or {}).get("_last_structure")
         if body.write_prompt and body.revision + 1 == plan.revision:
             replay = (plan.design_data or {}).get("_last_prompt") == dict(
                 revision=body.revision, prompt=body.write_prompt.model_dump(mode="json"))
         if body.plan_still and body.revision + 1 == plan.revision:
-            replay = body.plan_still.model_dump(mode="json") in (plan.design_data or {}).get("_still_positions", [])
+            # 拆合历史保留旧位置，不能作为现行镜头选图成功的凭据。
+            still = body.plan_still.model_dump(mode="json")
+            replay = (any(shot["id"] == still["shot_id"] for shot in plan.shots)
+                      and still in (plan.design_data or {}).get("_still_positions", []))
         if body.corrections and body.revision + 1 == plan.revision:
             replay = (plan.design_data or {}).get("_last_corrections") == dict(
                 revision=body.revision, choice=body.corrections.model_dump())
@@ -652,8 +654,10 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                 plan.design_data or {}).get("_alternatives", [])
         if body.plan_video and body.revision + 1 == plan.revision:
             positions = (plan.design_data or {}).get("_video_positions", [])
-            previous_positions = [row for row in positions if row["shot_id"] == str(body.plan_video[0].shot_id)]
-            replay = previous_positions == [row.model_dump(mode="json") for row in body.plan_video]
+            shot_id = str(body.plan_video[0].shot_id)
+            previous_positions = [row for row in positions if row["shot_id"] == shot_id]
+            replay = (any(shot["id"] == shot_id for shot in plan.shots)
+                      and previous_positions == [row.model_dump(mode="json") for row in body.plan_video])
         if body.add_shot and body.revision + 1 == plan.revision:
             position = body.shot_position or len(plan.shots)
             if position and position <= len(plan.shots) and plan.shots[position - 1] == body.add_shot.model_dump(mode="json"):
