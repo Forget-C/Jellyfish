@@ -529,10 +529,23 @@ class ShotProduction(BaseModel):
     role: Literal['image', 'start_frame', 'end_frame', 'segment', 'alternative', 'text']
 
 
+class ShotProductionPosition(BaseModel):
+    """镜头内按稳定身份记录用途和动作范围，顺序只决定展示与衔接。"""
+    model_config = ConfigDict(extra='forbid')
+    position_id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
+    purpose: Literal['start_frame', 'end_frame', 'key_frame', 'video', 'segment',
+                     'external', 'live_action', 'audio', 'black', 'post', 'note']
+    start: str = ''
+    end: str = ''
+    handoff: str = ''
+    intent: str = ''
+
+
 class ShotDesignCard(DesignCard):
     """shot 的专用字段及可选直接关系。"""
     type: Literal['direction.shot'] = Field(default='direction.shot', json_schema_extra={'enum': ['direction.shot']})
     shot_id: str | None = Field(default=None, min_length=1, max_length=64)
+    production_positions: list[ShotProductionPosition] = Field(default_factory=list, exclude_if=lambda value: not value)
     productions: list[ShotProduction] = Field(default_factory=list, exclude_if=lambda value: not value)
     narrative_role: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     visible_result: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
@@ -551,6 +564,8 @@ class ShotDesignCard(DesignCard):
     @model_validator(mode='after')
     def ensure_shot_identity(self):
         """独立建镜头时复用稳定卡片身份，预演、保存与重试结果一致。"""
+        if len({item.position_id for item in self.production_positions}) != len(self.production_positions):
+            raise ValueError('同一镜头的制作位置身份不能重复')
         if self.shot_id is None:
             self.shot_id = self.id
         return self

@@ -5,6 +5,7 @@
 import type { InputBinding } from './InputBinding';
 import type { ReferenceDesignField } from './ReferenceDesignField';
 import type { ShotProduction } from './ShotProduction';
+import type { ShotProductionPosition } from './ShotProductionPosition';
 /**
  * shot 的专用字段及可选直接关系。
  */
@@ -15,6 +16,7 @@ export type ShotDesignCard = {
     source_locator?: string;
     type?: 'direction.shot';
     shot_id?: (string | null);
+    production_positions?: Array<ShotProductionPosition>;
     productions?: Array<ShotProduction>;
     narrative_role?: ReferenceDesignField;
     visible_result?: ReferenceDesignField;
