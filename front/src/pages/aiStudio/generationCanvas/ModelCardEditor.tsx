@@ -45,7 +45,7 @@ function audioCapabilityStatus(capability?: AudioCapability) {
 }
 
 /** 模型卡共享受控 Composer 布局，参数由各模态组件表达。 */
-export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, productionAssociation, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
+export function ModelRenderer({ promptRequest, card: raw, savedCard, savedRevision, documentPending, document, disabled, onChange, onModelSelect, onPendingVideoDuration, modelName, defaultModelReason, capability, capabilityError, references, modelOutputs, node, busy, checking, runDisabled, onPrecheck, productionAssociation, sourceActions, defaultModelId, onLocateDesign, editorOpen, suppressAutomaticDefaults }: CardRendererProps) {
   const uiText = useUiText()
   const { token } = theme.useToken()
   const promptEditor = useRef<PromptEditorHandle>(null)
@@ -60,6 +60,16 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const writePrompt = useContext(WritePromptContext)
   const [designOpen, setDesignOpen] = useState(false)
   const [writing, setWriting] = useState(false)
+  const fromShot = linkedShot && card.type !== 'model.text'
+  const hasBody = card.prompt?.segments?.some(part => part.kind !== 'text' || part.text)
+  const openedPrompt = useRef<number>()
+  useEffect(() => {
+    if (!promptRequest || !editorOpen || openedPrompt.current === promptRequest) return
+    openedPrompt.current = promptRequest
+    if (!fromShot || disabled || busy) return
+    if (hasBody) setWriting(true)
+    else setDesignOpen(true)
+  }, [promptRequest, editorOpen, fromShot, disabled, busy, hasBody])
   const [suggestion, setSuggestion] = useState('')
   const [assistantBusy, setAssistantBusy] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -481,9 +491,12 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
           }}>{uiText("保存修改")}</WorkbenchButton>
           <WorkbenchButton size="small" onClick={() => setPromptDraft(undefined)}>{uiText("取消编辑")}</WorkbenchButton>
         </> : <>
-          <WorkbenchButton size="small" disabled={disabled || busy} onClick={startPromptEdit}>{uiText("编辑提示词")}</WorkbenchButton>
+          <WorkbenchButton size="small" disabled={disabled || busy} onClick={fromShot
+            ? () => hasBody ? setWriting(true) : setDesignOpen(true) : startPromptEdit}>
+            {uiText(fromShot ? hasBody ? '重新编写' : '按镜头编写' : '编辑提示词')}</WorkbenchButton>
           <Dropdown trigger={['click']} menu={{ items: [
-            ...(linkedShot && card.type !== 'model.text' ? [{ key: 'design', label: uiText('按设计编写'),
+            ...(fromShot ? [{ key: 'edit', label: uiText('编辑提示词'), disabled: disabled || busy, onClick: startPromptEdit },
+              { key: 'design', label: uiText('按设计编写'),
               disabled: disabled || busy, onClick: () => setDesignOpen(true) }] : []),
             ...(!linkedShot || card.type !== 'model.text' ? [{ key: 'write', label: uiText("智能编写"), disabled: disabled || busy,
               onClick: () => { setAssistantBusy(false); setWriting(true) } }] : []),

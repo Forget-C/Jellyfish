@@ -71,7 +71,7 @@ export function DesignCardEditor({ card: raw, documentPending, savedRevision, de
         </div>
         <ShotParticipants key={card.id} shot={card} document={document} disabled={disabled} onChange={participants => onChange({ ...card, participants })} />
         <ShotArrangements document={document} shot={card} disabled={disabled} onChange={onChange} onCreate={onCreateProductions}
-          planning={(shot, edit) => <ShotPlanning shot={shot} defaultImageModelId={defaultImageModelId} savedRevision={savedRevision} documentPending={documentPending}
+          planning={(shot, edit, alternative) => <ShotPlanning alternative={alternative} onLocateProduction={onLocateProduction} shot={shot} defaultImageModelId={defaultImageModelId} savedRevision={savedRevision} documentPending={documentPending}
             document={document} defaultModelId={defaultModelId} modelOutputs={modelOutputs} onChange={edit} />} />
         <ShotProductions onLocate={onLocateProduction} onTransfer={onTransferProduction} key={String(editorOpen)} shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />
     </section>

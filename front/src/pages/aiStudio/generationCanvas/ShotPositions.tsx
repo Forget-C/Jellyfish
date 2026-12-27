@@ -122,7 +122,7 @@ export type ApplyArrangement = (positions: Position[], additions?: { updateExist
 export function ShotArrangements({ document, shot, disabled, onChange, onCreate, planning }: {
   document: CanvasDocument
   onCreate?: (shot: ShotDesignCard, cards: GenerationCard[], updateExisting?: boolean) => void
-  planning: (shot: ShotDesignCard, edit: ApplyArrangement) => ReactNode
+  planning: (shot: ShotDesignCard, edit: ApplyArrangement, alternative: boolean) => ReactNode
   shot: ShotDesignCard; disabled?: boolean; onChange: (shot: ShotDesignCard) => void
 }) {
   const t = useUiText()
@@ -194,7 +194,7 @@ export function ShotArrangements({ document, shot, disabled, onChange, onCreate,
     </Flex>}
     {warning && <span role="alert">{t('替代范围重叠或片段不连续，请先整理拍法。')}</span>}
     {!draft && !disabled && planning(current ? { ...shot, production_positions: current.production_positions,
-      estimated_duration: current.replaces === 'whole' ? shot.estimated_duration : undefined } : shot, edit)}
+      estimated_duration: current.replaces === 'whole' ? shot.estimated_duration : undefined } : shot, edit, !!current)}
     {!draft && <ShotPositions document={document} key={current?.alternative_id ?? ''} productions={productions}
       items={current ? current.production_positions : items} disabled={disabled} onChange={edit} />}
   </Flex>
