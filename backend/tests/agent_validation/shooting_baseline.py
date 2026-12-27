@@ -1,5 +1,5 @@
 """S02e.4 接入前测量。逐次启动隔离服务，只输出合成业务结果、实收摘要及开销。"""
-from contextlib import closing
+from contextlib import closing, contextmanager
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 from itertools import repeat
@@ -62,7 +62,7 @@ def stream_provider(receipts, case):
 def classify(case):
     if case in ('actor', 'actor-fallback'):
         return 'actor'
-    if case in ('library', 'projects/project'):
+    if case in ('library', 'projects/project', 'library/optimize', 'projects/project/optimize'):
         return 'appearance'
     if case in ('draft', 'draft-gap', 'draft-unlocatable'):
         return 'draft'
@@ -85,8 +85,9 @@ def submit(client, get, case, kind):
         url = actors + '/asset/analysis/tasks'
         body = dict(request_id='asset', description=TEXT, context='当前资产')
     elif kind == 'appearance':
-        url = f'/api/v1/studio/generation-tasks/{case}/appearance-assistance'
-        body = dict(action='extract', text=TEXT)
+        scope = case.removesuffix('/optimize')
+        url = f'/api/v1/studio/generation-tasks/{scope}/appearance-assistance'
+        body = dict(action='extract' if scope == case else 'optimize', text=TEXT)
     else:
         client.patch(CHAPTER, json=dict(raw_text=SOURCE,
                      expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
@@ -123,6 +124,25 @@ def rss(pid):
         return None
 
 
+@contextmanager
+def count_updates(database):
+    """只补记临时库中已提交的任务更新次数和两列字节数，结果仍以公开接口为准。"""
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""
+            CREATE TABLE changes(task TEXT, progress INTEGER, interaction INTEGER);
+            CREATE TRIGGER count_updates AFTER UPDATE ON tasks BEGIN
+              INSERT INTO changes VALUES(new.id, length(cast(new.execution_progress AS blob)),
+                                          length(cast(new.storyboard_interaction AS blob)));
+            END;
+        """)
+        yield db
+
+
+def update_metrics(db, task):
+    return db.execute('SELECT count(*), max(progress), max(interaction) FROM changes WHERE task=?',
+                      (task,)).fetchone()
+
+
 def measure(case, tight=False):
     """在临时库、回环提供方与独立 API、Worker 下回放一次合成样本。
 
@@ -138,21 +158,15 @@ def measure(case, tight=False):
         answer = json.dumps(dict(suggestions=[suggestion], issues=[]), ensure_ascii=False)
         answers = iter([('', 400), (answer, 'stop')]) if case == 'actor-fallback' else repeat((answer, 'stop'))
     elif kind == 'appearance':
-        answers = repeat((TEXT, 'stop'))
+        answer = '黑色短发，左眉有疤。' if case.endswith('/optimize') else TEXT
+        answers = repeat((answer, 'stop'))
     else:
         handler, answers = stream_provider, case
     with workload(answers, provider_handler=handler) as (client, database, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
-        with closing(sqlite3.connect(database)) as db:
-            db.executescript("""
-                CREATE TABLE changes(task TEXT, progress INTEGER, interaction INTEGER);
-                CREATE TRIGGER count_updates AFTER UPDATE ON tasks BEGIN
-                  INSERT INTO changes VALUES(new.id, length(cast(new.execution_progress AS blob)),
-                                              length(cast(new.storyboard_interaction AS blob)));
-                END;
-            """)
+        with count_updates(database) as db:
             start, task, read = submit(client, get, case, kind)
             worker = launch(interrupt='division-two' if tight else None)
             path = '/api/v1/film/tasks/' + task
@@ -161,8 +175,7 @@ def measure(case, tight=False):
             opened = get(read)
             elapsed = monotonic() - start
             print(case, tight, task, round(elapsed, 3), rss(worker.pid), rss(launch.api_pid),
-                  db.execute('SELECT count(*), max(progress), max(interaction) FROM changes WHERE task=?',
-                             (task,)).fetchone(), flush=True)
+                  update_metrics(db, task), flush=True)
             print('receipt', result['status'], result.get('error'), result.get('result'), result.get('usage'))
             print('reopened', opened)
             for entry in receipts:
