@@ -77,7 +77,7 @@ def check_video(capability, video):
         invalid(issues[0][1])
 
 
-def _check_handoffs(positions):
+def check_handoffs(positions):
     # 旧直配只记录时间。手工标注后，各段须共享同一个明确的接点。
     if not any(row.segment for row in positions):
         return
@@ -142,7 +142,7 @@ async def validate_video(db, plan, positions, source_ids=None):
         by_model[model_id] = option.capability
     if len({row.position.position_id for row in positions}) != len(positions):
         raise HTTPException(422, "同镜制作位置不能重复")
-    _check_handoffs(positions)
+    check_handoffs(positions)
     for row in positions:
         bridge = row.segment and row.segment.bridge
         if bridge and bridge.kind == "follow_still":
@@ -213,7 +213,8 @@ def choose_alternative(plan, choice):
     saved = plan.design_data or {}
     alternatives = saved.get("_alternatives", [])
     target = next((row for row in alternatives
-                   if row["positions"][0]["approach_id"] == str(choice.approach_id)), None)
+                   if row["positions"][0]["approach_id"] == str(choice.approach_id)
+                   and any(shot["id"] == row["positions"][0]["shot_id"] for shot in plan.shots)), None)
     if not target:
         raise HTTPException(422, "请指定已有备选拍法")
     key = target["positions"][0]["shot_id"]

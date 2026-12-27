@@ -1,3 +1,4 @@
+import { ProductionImpact } from './ProductionImpact'
 import { ShotStill } from './ShotStill'
 import { ShotVideo } from './ShotVideo'
 import { ShotMerge } from './ShotMerge'
@@ -114,6 +115,7 @@ export function PlanShots({ projectId, plan, busy, save, reportRisk, apply, loca
   }
   return <section aria-label={t('文字分镜')}>
     <h4>{t('文字分镜')} · {plan.shots?.length ?? 0}</h4>
+    <ProductionImpact plan={plan} />
     <OriginalShots plan={plan} disabled={busy || !!draft || !!operation || !!deleting || !!applying}
       start={(shot, at) => { setFilter(''); setDraft(shot); setPosition(at); reportRisk(true) }} />
     {!!plan.shot_issues?.length && <section aria-label={t('分镜规则核对')}>
@@ -177,7 +179,7 @@ export function PlanShots({ projectId, plan, busy, save, reportRisk, apply, loca
       {operation?.kind === 'split' && operation.id === shot.id && <ShotSplit projectId={projectId} plan={plan} shot={shot} busy={busy} save={save}
         close={() => { setOperation(undefined); reportRisk(false) }} />}
       {operation?.kind === 'merge' && operation.id === shot.id && shots[index + 1] &&
-        <ShotMerge first={shot} second={shots[index + 1]} busy={busy} save={save}
+        <ShotMerge plan={plan} first={shot} second={shots[index + 1]} busy={busy} save={save}
           close={() => { setOperation(undefined); reportRisk(false) }} />}
       {deleting === shot.id && <>
         {shots.map((other, i) => plan.shot_designs?.[other.id]?.some(row => row.other_id === shot.id) &&

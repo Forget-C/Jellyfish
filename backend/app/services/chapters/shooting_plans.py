@@ -15,6 +15,7 @@ from app.services.generation_canvas.model_options import default_video_option, g
 from app.services.studio.plan_references import player_images, require_plan_image
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
+from app.services.chapters.shot_production import migrate_production
 from app.services.chapters.shot_merge import join_designs, join_stages
 from app.services.chapters.shot_constraints import shot_issues
 from app.services.chapters.shot_timing import check_beats, check_split, shot_timing
@@ -361,6 +362,7 @@ def _merge_shots(plan, body):
     for key in (request.first, request.second):
         _change_shot(plan, body.model_copy(update=dict(merge_shots=None, delete_shot=key)))
     _change_shot(plan, body.model_copy(update=dict(merge_shots=None, add_shot=joined, shot_position=index + 1)))
+    migrate_production(plan, originals, [joined])
     record = dict(originals=originals, child=str(joined.id))
     designs = {**plan.design_data.get("_shot_designs", {}), str(joined.id): choices}
     plan.design_data = dict(plan.design_data, _shot_designs=designs,
@@ -489,6 +491,7 @@ def _split_shot(plan, body):
     _change_shot(plan, body.model_copy(update=dict(split_shot=None, delete_shot=split.shot_id)))
     for i, part in enumerate(split.parts):
         _change_shot(plan, body.model_copy(update=dict(split_shot=None, add_shot=part, shot_position=index+i+1)))
+    migrate_production(plan, [original], split.parts)
     children = [str(part.id) for part in split.parts]
     designs = dict(plan.design_data.get("_shot_designs", {}))
     unassigned = {}

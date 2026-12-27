@@ -1,3 +1,4 @@
+import { ProductionImpact } from './ProductionImpact'
 import { Button, Input, Space } from 'antd'
 import { useState } from 'react'
 import type { PlanRead, PlanShot, SplitShot } from '../../../../services/generated'
@@ -47,7 +48,12 @@ export function ShotSplit({ projectId, plan, shot, busy, save, close }: {
   const parts = drafts.map((row, i) => ({
     ...row, intent: row.intent.trim(), picture: row.picture?.trim(), sound: row.sound?.trim(),
     technique: row.technique.trim(), duration: i ? seconds(shot.duration - cut) : cut,
-    staging: row.staging ? stagingForSave(row.staging) : undefined, beats: partition(shot, cut, last, !!i),
+    staging: row.staging ? stagingForSave({
+      ...row.staging, players: row.staging.players?.map(p => ({
+        ...p, spans: p.spans?.filter(s => i ? s.start_seconds >= cut : s.end_seconds <= cut)
+          .map(s => i ? { ...s, start_seconds: seconds(s.start_seconds - cut), end_seconds: seconds(s.end_seconds - cut) } : s),
+      })),
+    }) : undefined, beats: partition(shot, cut, last, !!i),
   }))
   const original = originalItems(plan, shot)
   const complete = parts.every(row => row.duration > 0 && row.intent && row.technique && (row.picture || row.sound)
@@ -61,6 +67,7 @@ export function ShotSplit({ projectId, plan, shot, busy, save, close }: {
     <label>{t('切点秒数')}<Input type="number" step="any" min={0} max={shot.duration} value={cut || ''}
       onChange={e => setCut(Number(e.target.value))} /></label>
     <strong>{shot.duration} {t('秒')} → {cut} + {parts[1].duration} {t('秒')}</strong>
+    <ProductionImpact plan={plan} stages={[shot]} cut={cut} />
     {shot.beats?.map((beat, i) => 'first' in beat && beat.start < cut && seconds(beat.start + beat.seconds) > cut &&
       <label key={i}>{t('前镜末字')} · {beat.first}–{beat.last - 1}
         <Input type="number" min={beat.first} max={beat.last - 1} value={last[i] ?? ''}

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const migration = process.argv.includes("--migration")
+const migration = process.argv.includes('--migration')
 const batch = migration || process.argv.includes('--batch-writing')
 const writing = batch || process.argv.includes('--writing')
 const dynamic = process.argv.includes('--dynamic')
@@ -813,10 +813,22 @@ try {
     assert.deepEqual(attempts.filter(row => row.at(-1).includes('"storyboard"')).map(row =>
       JSON.parse(row.at(-1)).storyboard.writing.position.start_seconds), [7, 7, 7])
     if (migration) {
+      await send(controls, { pause_worker: true })
+      const first = page.getByLabel('视频提示词正文').first().locator('xpath=ancestor::div[1]')
+      await first.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
+      await first.getByLabel('本次编写建议').fill('等候核对')
+      const admission = page.waitForResponse(r => r.url().endsWith('/direction-tasks') && r.request().method() === 'POST')
+      await first.getByRole('button', { name: '授权智能编写' }).click()
+      const taskId = (await (await admission).json()).data.task_id
+      const taskPath = api + '/api/v1/film/tasks/' + taskId + '/result'
+      const task = await send(taskPath)
+      assert.equal(task.status, 'queued')
+      assert.equal(task.metadata.target, finished.shots[0].id)
       await click('拆镜')
       await page.getByLabel('切点说明').fill('第三声落下')
       await page.getByLabel('切点秒数').fill('7')
       await page.getByText('制作成果对应', { exact: true }).waitFor({ timeout: 3000 })
+      await page.getByLabel('制作成果对应').getByText(taskId, { exact: false }).waitFor({ timeout: 3000 })
       await click('取消拆镜')
       assert.deepEqual(await send(detail), finished)
       await click('拆镜')
@@ -832,6 +844,31 @@ try {
       const split = await change('确认拆镜')
       assert.deepEqual(split.video_positions.map(v => [v.shot_id, v.start_seconds, v.end_seconds]), [
         [split.shots[0].id, 0, 7], [split.shots[1].id, 0, 5]])
+      assert.deepEqual(split.production_history.position_prompts, finished.position_prompts)
+      assert.equal(split.shots[1].staging.players[0].spans, undefined)
+      const texts = finished.position_prompts.filter(p => p.purpose === 'segment')
+      assert.equal(texts.length, 2)
+      for (const row of texts) assert.deepEqual(split.position_prompts.find(p => p.position_id === row.position_id).text, row.text)
+      await click('与下一镜合并')
+      await page.getByLabel('制作成果对应').waitFor()
+      await click('取消合镜')
+      assert.deepEqual(await send(detail), split)
+      await click('与下一镜合并')
+      const joined = await change('确认合镜')
+      assert.deepEqual(joined.video_positions, finished.video_positions.map(v => ({
+        ...v, approach_id: joined.shots[0].id, shot_id: joined.shots[0].id,
+      })))
+      assert.deepEqual(joined.shots[0].staging, finished.shots[0].staging)
+      assert.equal(joined.shots[0].duration, 12)
+      assert.deepEqual((await send(taskPath)).metadata, task.metadata)
+      assert.equal((await send(taskPath)).status, 'queued')
+      await click('拆镜')
+      await page.getByLabel('切点说明').fill('跨段')
+      const cross = await change('确认拆镜')
+      assert.deepEqual(cross.video_positions, [])
+      assert.equal(cross.position_prompts, undefined)
+      assert.deepEqual(cross.production_history.position_prompts.filter(p => p.shot_id === joined.shots[0].id), joined.position_prompts)
+      result = cross
     }
   } else if (writing) {
     const imagePrompt = page.getByLabel('图片提示词正文').locator('xpath=ancestor::fieldset[1]')
