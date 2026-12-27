@@ -34,6 +34,7 @@ export type CanvasDocument = {
     name: string;
     schema_version?: number;
     cover_file_id?: (string | null);
+    material_notes?: Record<string, string>;
     display_titles?: Record<string, string>;
     cards?: Array<(ShotDesignCard | NamedImageReferenceCard | TextContentCard | CreativeBasisCard | CharacterDescriptionCard | PropDescriptionCard | CostumeDescriptionCard | PlaceDescriptionCard | PickFrameCard | AudioTrackCard | FirstFrameCard | LastFrameCard | ImageContentCard | VideoContentCard | AudioContentCard | TextModelCard | ImageModelCard | VideoModelCard | CheckCard)>;
     edges?: Array<GenerationCanvasEdge>;
