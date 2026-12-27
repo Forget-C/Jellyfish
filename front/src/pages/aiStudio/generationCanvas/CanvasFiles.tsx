@@ -1,3 +1,4 @@
+import { ShotPreview } from './ShotPreview'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Empty, Select, Spin } from 'antd'
 import { ControlOutlined, ArrowLeftOutlined, FileImageOutlined, FolderOpenOutlined, PlayCircleOutlined, SoundOutlined } from '@ant-design/icons'
@@ -23,7 +24,8 @@ type UsageStatus = 'in_use' | 'unused'
 const mediaLabels = { image: '图片', video: '视频', audio: '音频' } as const
 const mediaIcons = { image: FileImageOutlined, video: PlayCircleOutlined, audio: SoundOutlined }
 
-export function CanvasFiles({ canvas, onChange, projectId, chapterId, savedRevision, publication, onLocate, onInspect, onRun, ...context }: ProductionContext & {
+export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapterId, savedRevision, publication, onLocate, onInspect, onRun, ...context }: ProductionContext & {
+  selectedCards: string[]
   onChange?: (doc: ProductionContext['canvas'] | ((current: ProductionContext['canvas']) => ProductionContext['canvas'])) => void
   projectId: string
   chapterId?: string
@@ -49,6 +51,7 @@ export function CanvasFiles({ canvas, onChange, projectId, chapterId, savedRevis
   const fileList = useRef<HTMLUListElement>(null)
   const open = view === 'files'
   const control = view === 'control'
+  const [design, setDesign] = useState(false)
   const [picking, setPicking] = useState(false)
   const [grouped, setGrouped] = useState(false)
   const shots = (canvas.cards ?? []).filter((card): card is ShotDesignCard => card.type === 'direction.shot')
@@ -216,8 +219,12 @@ export function CanvasFiles({ canvas, onChange, projectId, chapterId, savedRevis
           </div>
         </section>}
         <section ref={listArea} tabIndex={-1} className="generation-files" hidden={!!preview} aria-label={uiText('画布文件列表')}>
-          {!!shots.length && <Button size="small" aria-pressed={picking} onClick={() => setPicking(!picking)}>{uiText('镜头选片')}</Button>}
-          {picking && shots.length ? <ShotSelections onLocate={locate} canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
+          {!!shots.length && <div className="generation-files-filters">
+            <Button size="small" aria-pressed={design} onClick={() => setDesign(!design)}>{uiText('设计预览')}</Button>
+            <Button size="small" aria-pressed={!design && picking} onClick={() => { setDesign(false); setPicking(design || !picking) }}>{uiText('镜头选片')}</Button>
+          </div>}
+          {design && shots.length ? <ShotPreview canvas={canvas} selectedCards={selectedCards} catalog={context.catalog} outputs={context.outputs} />
+            : picking && shots.length ? <ShotSelections onLocate={locate} canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
           <div className="generation-files-filters">
             <Select aria-label={uiText('媒体类型')} value={mediaType ?? ''} options={[
               { value: '', label: uiText('全部类型') },

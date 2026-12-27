@@ -1,3 +1,4 @@
+import { presentationShots } from './shotPresentation'
 import { useUiText } from '../../../uiText'
 import { isDesignFieldConfigured } from './designFieldConfiguration'
 import type { CanvasDocument, CanvasResolvedOutput } from '../../../services/generated'
@@ -34,11 +35,7 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
   const board = document.storyboard
   const shots = board?.shots || []
   const shot = shots.find(item => item.card_id === card.id)
-  // 交付顺序优先。手动新增镜头按文档中的相对顺序接续，坐标与层级不参与编号。
-  const current = new Set(document.cards?.filter(item => item.type === 'direction.shot').map(item => item.id))
-  const ordered = new Set(shots.map(item => item.card_id).filter(id => current.has(id)))
-  for (const id of current) ordered.add(id)
-  const number = [...ordered].indexOf(card.id) + 1
+  const number = presentationShots(document).findIndex(item => item.id === card.id) + 1
   const scenes = board?.scenes?.filter(scene => shot && scene.shot_ids.includes(shot.shot_id)) || []
   // 分镜索引只保留交付来源，当前关系按身份汇总，同名对象仍各自展示。
   const participants = new Map(relations.filter(item => item.id === 'participant').map(item => [item.source, item.text]))
