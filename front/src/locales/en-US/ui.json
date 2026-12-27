@@ -694,6 +694,7 @@
   "保留我的修改": "Keep my changes",
   "角色图片": "Character images",
   "角色相册已停写。请在演员详情维护档案照，在角色设定保存长期参考，或在定妆照中管理造型。": "This character gallery is read-only. Manage portraits in actor details, save long-term references in character settings, or edit looks under Looks.",
+  "图片已归档，未写入角色相册或演员相册。": "Image archived without adding it to the character or actor album.",
   "角色档案照已停写，请前往演员详情维护档案照。": "Character portraits are read-only. Manage portraits in the actor details.",
   "请在演员详情维护档案照，在角色设定保存长期参考，或打开定妆照管理造型。": "Manage portraits in actor details, save lasting references in character settings, or open looks to manage styling.",
   "{{count}} 套造型": "{{count}} looks",
