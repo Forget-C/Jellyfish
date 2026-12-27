@@ -219,6 +219,11 @@ class CanvasReadOptions(BaseModel):
     include_history: bool = Field(default=False, description='按需查看当前制作目标的近期历史产物和验收报告。')
     view: Literal['summary', 'detail'] = Field(default='detail', description='summary 只返回 ID、类型和名称；detail 包含正文及关系。')
 
+    def outside_selection(self, context: CanvasAssistantReadContext) -> bool:
+        """仅按已授权快照判断，避免透露其他卡片是否存在。混合查询仍只返回可见交集。"""
+        return bool(context.scope == 'selection' and self.card_ids
+                    and set(self.card_ids).isdisjoint(card['id'] for card in context.cards))
+
     def filters(self) -> dict:
         """Return only the selectors supplied for this read."""
         return self.model_dump(mode='json', include=_READ_FILTER_FIELDS, exclude_none=True)

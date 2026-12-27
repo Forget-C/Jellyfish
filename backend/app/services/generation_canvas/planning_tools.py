@@ -19,6 +19,7 @@ from app.schemas.canvas_assistant_structure import AddCanvasCardTarget, AddModel
 from app.schemas.canvas_edit_intents import CanvasEditIntent, ModelPromptSegmentEdit, VideoDurationEdit
 from app.schemas.generation_canvas import CanvasCompiledInput, CanvasDocument, CanvasRead, VideoModelCard
 from app.services.chat.execution_budget import AttemptBudget, AttemptUsage
+from app.services.generation_canvas.assistant_execution import start_canvas_read
 from app.services.generation_canvas.assistant_context import (
     CanvasReadOptions, context_page, filter_context_cards, prioritize_context_cards,
 )
@@ -71,11 +72,12 @@ class CanvasPlanningTools:
     """创作工具由已授权的会话组装，其中的项目、画布和目标范围由宿主固定。"""
 
     def __init__(self, sessions: async_sessionmaker[AsyncSession], project_id: str | None, canvas_id: str,
-                 context: CanvasAssistantReadContext, planner: CanvasAssistantEditDraft, *, draft: bool = False):
+                 context: CanvasAssistantReadContext, planner: CanvasAssistantEditDraft, *, draft: bool = False, access=None):
         project_id = project_id or None
         if (planner.visible_document.id != canvas_id or planner.visible_document.project_id != project_id
                 or (draft and project_id is not None)):
             raise ValueError('预演上下文与当前画布不符')
+        self.access = access
         self.sessions = sessions
         self.project_id = project_id
         self.canvas_id = canvas_id
@@ -157,10 +159,14 @@ class CanvasPlanningTools:
                 enriched.append(card)
         return enriched
 
-    async def read(self, options: CanvasReadOptions | None = None) -> dict:
+    async def read(self, options: CanvasReadOptions | None = None, *, source='text') -> dict:
         """Read the filtered snapshot and the catalog for this canvas kind."""
         await self.check_read_access()
         options = options or CanvasReadOptions()
+        if options.outside_selection(self.context):
+            return {'status': 'forbidden'}
+        if self.access:
+            await start_canvas_read(self.access, options, source=source)
         catalog = canvas_catalog(kind='scene' if self.project_id else 'free')
         ordered = prioritize_context_cards(self.context, self.planner.user_request)
         cards = filter_context_cards(ordered, self.context.display_titles, **options.filters())
