@@ -1,8 +1,10 @@
 """S09a 11。查阅范围以回环实收为准，任务与正式镜头独立重读。"""
 import json
+from io import BytesIO
 from uuid import uuid4
 
 import pytest
+from PIL import Image
 
 from tests.simplification_baseline import BACKEND, stop, workload
 from .controlled import CHAPTER
@@ -577,3 +579,49 @@ def test_paired_corrections():
         data(client.put(path, json=dict(save, revision=8, corrections=dict(choice, task_ids=[first, last]))))
         assert [row['sound'] for row in data(client.get(path))['shots']] == ['门响；小雨', '', '手写风声；脚步']
         assert len(receipts) == 25
+
+
+def test_reveal_review():
+    """F-03 和 D-03 同一倒叙设计，只有第二镜越过观众的揭示时点。"""
+    assert not (BACKEND / '.env').exists()
+    replies = Replies()
+    with workload(replies, provider_handler=observe, isolated_images=True) as (client, _, receipts, launch):
+        worker = launch()
+        read, _ = setup_script(client, worker, TEXT)
+        rule = '倒叙与现在交叉。黑衣人是林渡，阿旧当时不知，观众到车站才见脸。'
+        scene = dict(id='mill', participants=[dict(id='black', name='黑衣人', object_id='lin')],
+                     items=[dict(id='a', kind='action', text=rule, participant_ids=['black'])])
+        script = dict(scenes=[scene], objects=[dict(id='lin', name='林渡', origin='manual')])
+        chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
+                                                       structured_script=script)))
+        path = CHAPTER + '/shooting-plans/' + str(uuid4())
+        save = dict(edit_token=str(uuid4()), name='倒叙', basis_version=chapter['basis_version'])
+        data(client.put(path, json=dict(save, revision=0)))
+        image = BytesIO()
+        Image.new('RGB', (2, 2), 'black').save(image, format='PNG')
+        file_id = data(client.post('/api/v1/studio/files/upload', data=dict(project_id='project'),
+                                   files={'file': ('front.png', image.getvalue(), 'image/png')}))['id']
+        ref = dict(file_id=file_id, purpose='正面体态参考', source='shot', object_id='script:lin')
+        staging = dict(players=[dict(participant_id='black', reference=ref)])
+        pictures = ['倒叙，帽檐遮脸', '切回现在，进站前第二秒镜中露出全脸']
+        for i, picture in enumerate(pictures):
+            shot = dict(id=str(uuid4()), item_ids=['a'], intent='暂不揭示身份', picture=picture,
+                        technique='近景', duration=3, staging=staging)
+            data(client.put(path, json=dict(save, revision=i+1, add_shot=shot)))
+        initial = data(client.get(path))
+        baseline = read()
+        finding = dict(target='a', position=2, severity='conflict', basis=rule, reason=pictures[1],
+                       impact='观众提前认出林渡', next_step='调整反射角度')
+        replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(findings=[finding])), 'stop')])
+        body = dict(edit_token=save['edit_token'], revision=3, storyboard=True, target='mill',
+                    request_id=str(uuid4()), shot_review=dict(focus='all'))
+        task = execute(client, worker, client.post(path + '/direction-tasks', json=body))
+        assert task['status'] == 'succeeded', task.get('error')
+        messages = receipts[-1]['request']['messages']
+        evidence = json.loads(messages[-1]['content'])
+        assert rule in str(evidence)
+        assert [s['picture'] for s in evidence['storyboard']['inspection']['shots']] == pictures
+        assert task['result']['draft_review'] == dict(findings=[finding], complete=True)
+        assert initial == data(client.get(path)) and baseline == read()
+        for concept in ['正面体态参考', '台词提及', '固定身份', '人物当时认知', '观众已知信息', '泄露时点']:
+            assert concept in messages[0]['content']

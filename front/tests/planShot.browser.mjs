@@ -45,6 +45,15 @@ try {
       ({ id: 'player' + i, object_id: 'lin', name: '林渡', position }))
     scenes[0].items[0] = { id: 'dawn', kind: 'action', text: '林渡递表，另一位林渡接住。', participant_ids: ['player0', 'player1'] }
   }
+  if (images) {
+    script.objects.push({ id: 'jiang', name: '江涛', origin: 'manual' })
+    scenes[0].participants.push({ id: 'mentioned', name: '江涛', object_id: 'jiang' })
+    scenes[0].items[0] = {
+      id: 'dawn', kind: 'dialogue', text: '把表交给江涛。',
+      participant_ids: ['player0', 'player1', 'mentioned'],
+      participation: { player0: { roles: ['speaker'] }, player1: { roles: ['listener'] }, mentioned: { modes: ['mentioned'] } },
+    }
+  }
   await send(path, { structured_script: script }, 'PATCH')
   const list = url + '&canvases=' + id
   if (video) {
@@ -80,6 +89,7 @@ try {
   const fields = { 创作意图: '以远声衬出寂静', 画面: '清晨空厂', 声音: '远处一声汽笛', 拍法: '固定机位留白', 预计秒数: '4.5' }
   if (margin) Object.assign(fields, { 创作意图: '完整呈现敲门与转身', 画面: '门前背影', 声音: '第七秒第三声落下', 拍法: '连续跟拍', 预计秒数: '12' })
   if (staging) Object.assign(fields, { 画面: '递接特写', 创作意图: '交代流向', 动作阶段: '接表', 承接要求: '保持桌边站位' })
+  if (images) Object.assign(fields, { 画面: '递接特写，青年不露脸', 声音: '把表交给江涛。' })
   for (const [label, value] of Object.entries(fields)) await page.getByLabel(label, { exact: true }).fill(value)
   if (staging) {
     await click('安排林渡 · 桌左')
@@ -104,7 +114,7 @@ try {
     image = uploaded.id
     await page.getByRole('button', { name: '指定本镜图片' }).first().click({ timeout: 5000 })
     await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
-    await page.getByLabel('图片用途').fill('只参考右手')
+    await page.getByLabel('图片用途').fill('正面体态参考')
     await page.getByLabel('图片输入顺序').fill('2', { timeout: 4000 })
     if (spans) {
       await page.getByRole('button', { name: '新增动作片段' }).first().click({ timeout: 5000 })
@@ -135,6 +145,8 @@ try {
       assert.equal(a.spans[0].reference.input_order, 1)
       assert.equal((await send(studio + '/files/' + image)).plan_locations[1].span_id, a.spans[0].id)
     }
+    assert.deepEqual(result.shots[0].staging.players.map(p => p.participant_id), ['player0', 'player1'])
+    assert.ok(!result.shots[0].staging.players[1].reference)
     assert.equal(result.shots[0].staging.players[0].reference.file_id, image)
     assert.equal(result.shots[0].staging.players[0].reference.input_order, 2)
     assert.equal((await send(studio + '/files/' + image)).plan_locations[0].participant_id, 'player0')
@@ -376,7 +388,7 @@ try {
   for (const session of [page, other]) {
     const region = session.getByRole('region', { name: '文字分镜' })
     const text = await region.innerText()
-    for (const word of [...Object.values(fields), ...(spans ? ['替身甲', '翻窗背影', '图1.1', '输入顺序 1'] : []), ...(images ? ['只参考右手', '输入顺序 2', image] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
+    for (const word of [...Object.values(fields), ...(spans ? ['替身甲', '翻窗背影', '图1.1', '输入顺序 1'] : []), ...(images ? ['正面体态参考', '输入顺序 2', image] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
     if (margin) {
       for (const word of ['计划使用 12 秒', local ? '计划生成 15 秒' : '计划生成 13 秒', local ? '制作余量 3 秒' : '制作余量 1 秒', '重叠 0 秒', '费用未知',
         '素材实际时长未知', '后期', '保持姿态，不多敲或提前转身', '不重放第三声']) assert.ok(text.includes(word), word)
