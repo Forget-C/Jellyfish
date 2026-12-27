@@ -94,3 +94,45 @@ def check_receipt(database, task, version, target, request_cap):
     call, = json.loads(state)['calls'].values()
     print(task, target, call['status'], call['operation'])
     assert call['operation'] == task and call['status'] == 'received' and call['settled']['requests'] == 1
+
+
+def test_adopt_then_rewrite():
+    raw = '场1 山顶\n雪停。\n场2 独立情境 海边\n潮涨。'
+    answers = [roster(raw), plan('雪停。'), plan('潮涨。'),
+               (json.dumps(dict(changes=[dict(index=0, text='雪已停。')])), 'stop')]
+    endpoint = CHAPTER + '/analysis/tasks'
+    with workload(iter(answers), provider_handler=provider) as (client, _, receipts, launch):
+        worker = launch()
+        read, body = setup_script(client, worker, raw)
+        before = read()
+        task = execute(client, worker, client.post(endpoint, json=body))
+        assert task['status'] == 'succeeded' and not task['result']['applied']
+        candidate = task['result']['script_candidate']
+        assert [json.loads(row['request']['messages'][1]['content'])['raw_text']
+                for row in receipts[1:]] == ['场1 山顶\n雪停。', '场2 独立情境 海边\n潮涨。']
+        assert read() == before
+        saved = client.patch(CHAPTER, json=dict(expected_basis_version=before['basis_version'],
+                                                structured_script=candidate))
+        assert saved.is_success, saved.text
+        adopted = read()
+        first, other = adopted['structured_script']['scenes']
+        rewrite = dict(scope='script', request_id=str(uuid4()), basis_version=adopted['basis_version'],
+                       rewrite=dict(targets=[dict(position=1, scene=first)]),
+                       followup=dict(task_id=task['task_id'], intent='reanalyze_with_new_budget'))
+        revised = execute(client, worker, client.post(endpoint, json=rewrite))
+        assert revised['status'] == 'succeeded', revised
+        assert read() == adopted
+        assert len(receipts) == 4 and '潮涨' not in json.dumps(receipts[-1]['request'], ensure_ascii=False)
+        change, = revised['result']['rewrite_report']['changes']
+        item, = candidate['scenes'][0]['items']
+        assert change == dict(target=item['id'], text='雪已停。')
+        item.update(text=change['text'], revision=dict(task_id=revised['task_id'], generated=change['text'], source=False))
+        saved = client.patch(CHAPTER, json=dict(expected_basis_version=adopted['basis_version'],
+                                                structured_script=candidate))
+        assert saved.is_success, saved.text
+        final = read()
+        original = client.get('/api/v1/film/tasks/' + task['task_id'] + '/result').raise_for_status().json()['data']
+        assert original['result']['script_candidate']['scenes'][0]['items'][0]['text'] == '雪停。'
+        assert final['raw_text'] == raw
+        assert final['structured_script']['scenes'] == [candidate['scenes'][0], other]
+        assert final['structured_script']['conversion']['task_id'] == task['task_id']

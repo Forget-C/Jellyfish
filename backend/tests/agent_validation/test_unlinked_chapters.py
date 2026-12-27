@@ -20,7 +20,11 @@ def test_chapter_only_alias_remains_readable():
     _check_saved_sources(chapter_only=True)
 
 
-def _check_saved_sources(chapter_only):
+def test_publish_alias_from_saved_chapter():
+    _check_saved_sources(chapter_only=False, publish=True)
+
+
+def _check_saved_sources(chapter_only, publish=False):
     replies = []
     with workload(iter(replies), mysql=bool(os.getenv(TARGET_ENV)),
                   provider_handler=measured) as (client, _, receipts, launch):
@@ -50,7 +54,8 @@ def _check_saved_sources(chapter_only):
                 dict(unit=1, name=s, excerpt=s, reason='直接出现', attributes=dict(kind='person'))
                 for s in ('林渡', target)])['identity_reading']['identities']
             people = {item['name']: item['id'] for item in roster}
-            analyze('story_facts', events=[dict(start=0, excerpt=line, action=action, nature='实际发生',
+            checked = dict(start=len(line), excerpt='门外有暗号。', reason='无新增')
+            analyze('story_facts', no_additions=[checked], events=[dict(start=0, excerpt=line, action=action, nature='实际发生',
                     layer='现实', story_time='待定', audience='可见', participants=[
                         dict(start=0, excerpt='林渡', identity_id=people['林渡'], role='主体'),
                         dict(start=4, excerpt=target, identity_id=people[target], role='客体')])])
@@ -61,7 +66,7 @@ def _check_saved_sources(chapter_only):
         other = base + '/other'
         client.post(base, json=dict(id='other', project_id='project', index=2, title='同题', raw_text='')).raise_for_status()
         second = prepare(other, '望向', '阿旧')
-        if chapter_only:
+        if chapter_only or publish:
             def post(url, **data):
                 return client.post(url, json=data).raise_for_status().json()['data']
 
@@ -77,8 +82,21 @@ def _check_saved_sources(chapter_only):
             save_chapter_sync(client, other, json=dict(role_changes=dict(edits={}, confirmation=confirmation,
                                                                         **changes))).raise_for_status()
             alias = next(row for row in read(other + '/project-differences') if row['value'] == '阿旧')
-            post(other + '/suggestion-decisions?project_id=project', token=alias['token'],
-                 action='仅保留本章', reason='此称呼仅用于本章')
+            if publish:
+                assert alias['project_id'] == 'project' and alias['chapter_id'] == 'other'
+                assert alias['target'] == person['id'] and alias['excerpt'] == '阿旧'
+                request_id = str(uuid4())
+                choice = dict(token=alias['token'], action='采用称谓', reason='核对第二章正式称谓',
+                              expected_basis_version=read(other)['basis_version'])
+                path = other + '/project-updates'
+                receipt = post(path + '?project_id=project', request_id=request_id, groups=[choice])
+                assert receipt['results'][0]['applied'], receipt
+                assert read(path + '/' + request_id + '?project_id=project') == receipt
+                updated, = read(PEOPLE)['items']
+                assert updated['id'] == person['id'] and updated['attributes']['aliases'] == ['阿旧']
+            else:
+                post(other + '/suggestion-decisions?project_id=project', token=alias['token'],
+                     action='仅保留本章', reason='此称呼仅用于本章')
             second = read(other + '/history')
         query = dict(name='林渡', project=True, chapter_indices=[1, 2])
         def continue_page(request):
