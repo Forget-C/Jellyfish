@@ -1,4 +1,12 @@
 {
+  "统一所选片段模型": "Set model for selected segments",
+  "纳入统一换模": "Include in model change",
+  "异模衔接，请核对下一段的首帧、画幅和声音": "Different models. Check the next segment’s first frame, aspect ratio and audio",
+  "接点待定": "Cut pending",
+  "时长档位变化，请复核使用秒数和动作接点": "Duration options changed. Check the timing and action cut",
+  "画幅范围变化，请复核构图": "Aspect ratios changed. Check the framing",
+  "声音能力变化，请复核声画衔接": "Audio support changed. Check audio continuity",
+  "参考能力变化，请复核素材绑定": "Reference support changed. Check the linked media",
   "本地内容": "Local content",
   "服务器内容": "Server content",
   "查看完整画布数据": "View full canvas data",

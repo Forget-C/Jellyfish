@@ -198,6 +198,16 @@ try {
   assert.equal(altVideo.input_bindings[0].input_port, 'first_frame')
   assert.equal(altVideo.input_bindings[0].source.card_id, 'photo')
   assert.equal(altVideo.input_bindings[0].source.position, 0)
+  await page.reload()
+  await page.locator('article[data-card-id="door"]').press('Enter')
+  await button('备选 1 · 整镜').click()
+  await button('只规划').click()
+  await page.getByRole('combobox', { name: '规划视频模型' }).click()
+  await page.getByRole('option', { name: 'viduq2', exact: true }).click()
+  await page.getByText(/参考能力变化.*photo/).waitFor({ timeout: 4000 })
+  assert.ok(await button('保留安排').isDisabled())
+  await button('取消').last().click()
+  assert.deepEqual((await read()).document, alt)
   const current = await read()
   const corridor = { ...shot, estimated_duration: { text: '12秒' }, production_positions: [
     { purpose: 'video', position_id: 'walk', start: '走廊', end: '转身', intent: '听完第三声才转身' },

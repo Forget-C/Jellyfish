@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Flex, Input, InputNumber, Select } from 'antd'
+import { Checkbox, Flex, Input, InputNumber, Select } from 'antd'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
-import { StudioGenerationCanvasesService as Canvases, type CanvasCompiledInput, type CanvasModelOption, type ShotDesignCard, type ShotProductionPosition, type VideoModelCard, type VideoModelConfig } from '../../../services/generated'
+import { StudioGenerationCanvasesService as Canvases, type CanvasCompiledInput, type CanvasModelOption, type ShotDesignCard, type ShotVideoPlan, type ShotProductionPosition, type VideoModelCard, type VideoModelConfig } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
 import { VIDEO_MODES } from '../models/MediaCapabilityFields'
@@ -19,6 +19,23 @@ type Props = Pick<CardRendererProps, 'savedRevision' | 'documentPending' | 'docu
   shot: ShotDesignCard; onChange: ApplyArrangement
 }
 type Draft = { frame?: string; model?: string; config?: VideoModelConfig }
+
+// 仅比较本次模式和分辨率的有效能力，接入标识变化本身不影响制作安排。
+function planningLimits({ capability, mode, config }: ShotVideoPlan) {
+  const rule = capability.video_modes?.[mode]
+  const { duration, min, max } = videoOutputChoices(config, capability, mode)
+  return {
+    seconds: JSON.stringify(Array.isArray(duration)
+      ? duration.filter(value => value >= (min ?? 1) && value <= (max ?? 600)).sort((a, b) => a - b)
+      : [!!duration, min, max]),
+    ratios: JSON.stringify([...videoRatios(capability, mode)].sort()),
+    sound: JSON.stringify(videoAudioCapabilities(capability, mode)),
+    references: JSON.stringify([mode, rule?.supported, rule?.max_references, rule?.combine_subjects_and_frames,
+      rule?.audio_reference_input, [...rule?.reference_kinds || []].sort(), [...capability.input_ports].sort(),
+      capability.max_subjects, capability.max_images_per_subject, capability.max_videos_per_subject,
+      capability.max_media_per_subject, capability.max_total_subject_videos, capability.requires_first_frame_for_last_frame]),
+  }
+}
 
 function ActualDuration({ file, title }: { file?: string | null; title?: string }) {
   const t = useUiText()
@@ -38,6 +55,7 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
   const [previews, setPreviews] = useState<Record<string, CanvasCompiledInput | null>>({})
   const [failed, setFailed] = useState(false)
   const [adoptedJoin, setAdoptedJoin] = useState(false)
+  const [selected, setSelected] = useState<string[]>([])
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [whole] = useState<ShotProductionPosition>(() => ({ position_id: crypto.randomUUID(), purpose: 'video' }))
   const [positions, setPositions] = useState(() => shot.production_positions?.length ? shot.production_positions : [whole])
@@ -83,6 +101,9 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     const model = video ? draft?.model ?? position.video_plan?.model_id ?? card?.model_id ?? (defaultModelId && available(defaultModelId) ? defaultModelId : '') : ''
     return { position, id, model, card, video, draft }
   })
+  const segments = rows.filter(row => row.position.purpose === 'segment' && !row.position.external_sources?.length)
+  const targets = segments.filter(row => selected.includes(row.id))
+  const modelOptions = models?.map(option => ({ label: option.name, value: option.id, disabled: option.disabled })) || []
   const ids = JSON.stringify([...new Set(rows.map(row => row.model).filter(id => id && available(id)))])
   useEffect(() => { for (const id of JSON.parse(ids)) void read(id, false) }, [ids, read])
   const cards = JSON.stringify(rows.flatMap(row => row.card ? [row.card.id] : []))
@@ -164,6 +185,10 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     } })
     const previous = positions.slice(0, index).reverse().find(p => p.purpose === 'segment')
     const next = position.purpose === 'segment' && positions[index + 1]?.purpose === 'segment' ? positions[index + 1] : undefined
+    const adjacent = next && rows[index + 1]
+    const saved = position.video_plan
+    const before = saved && planningLimits(saved)
+    const after = capability && planningLimits({ capability, mode, model_id: model, config: { ...config, resolution } })
     const linked = protectedPosition(id)
     const usage = position.use_seconds
     const short = !!(usage && model && config.seconds && usage > config.seconds)
@@ -182,6 +207,18 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     const sources = position.external_sources ?? []
     return <Flex vertical gap="small" key={id}>
       {title}
+      {!create && segments.length > 1 && position.purpose === 'segment' && !sources.length &&
+        <Checkbox checked={selected.includes(id)} onChange={event => setSelected(event.target.checked
+          ? [...selected, id] : selected.filter(item => item !== id))}>{t('纳入统一换模')}</Checkbox>}
+      {model && adjacent?.model && model !== adjacent.model && <small>
+        {t('异模衔接，请核对下一段的首帧、画幅和声音')} · {position.handoff || adjacent.position.start || t('接点待定')}
+      </small>}
+      {before && after && <>
+        {before.seconds !== after.seconds && <small>{t('时长档位变化，请复核使用秒数和动作接点')}</small>}
+        {before.ratios !== after.ratios && <small>{t('画幅范围变化，请复核构图')}</small>}
+        {before.sound !== after.sound && <small>{t('声音能力变化，请复核声画衔接')}</small>}
+        {before.references !== after.references && <small>{t('参考能力变化，请复核素材绑定')} {uses.map(use => use.source.card_id).join('、')}</small>}
+      </>}
       {splitNeeded && (!pairs.length || !action?.trim() || documentPending || !savedRevision
         ? <small>{t('请核对两段可用时长和动作描述并保存画布，或换模、改段、外制、暂留设计。')}</small>
         : <ShotJoin key={JSON.stringify([savedRevision, id, model, config, action, totalSeconds, pairs])}
@@ -229,7 +266,7 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
       {!next && position.handoff && <span>{t('交接')} · {position.handoff}</span>}
       {short && <span role="alert">{t('本段使用时长超过生成时长')}</span>}
       <Select virtual={false} aria-label={t('规划视频模型')} value={model} loading={!models}
-        options={[{ value: '', label: t('手工安排') }, ...models?.map(option => ({ label: option.name, value: option.id, disabled: option.disabled })) || []]}
+        options={[{ value: '', label: t('手工安排') }, ...modelOptions]}
         onChange={value => change({ model: value })} />
       {model && <Flex wrap gap="small">
         <label>{t('生成秒数')} <InputNumber aria-label={t('规划秒数')} placeholder={t('秒数')} min={1} max={600} value={config.seconds}
@@ -251,7 +288,7 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
   })
   const apply = () => {
     // 局部重排只写回明确改过的参数，避免默认模型和能力快照改动相邻位置。
-    if (!create) onChange(adoptedJoin ? updated.map((item, i) => drafts[item.position_id] ? item : positions[i]) : updated)
+    if (!create) onChange(adoptedJoin || rows.some(row => row.draft?.model !== undefined) ? updated.map((item, i) => drafts[item.position_id] ? item : positions[i]) : updated)
     else {
       // 按位置插到后续已有关联之前，保留原有尝试和其他拍法的相对顺序。
       const productions = [...(shot.productions || [])]
@@ -290,6 +327,14 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
       {!!margin && <small>{t('余量可能增加费用，需后期处理，不计入剧情，不自动裁剪。')}</small>}
       {use && estimate && use !== Number(estimate) && <span role="alert">{t('使用总时长与预计不同，请核对其他段后再保留。')}</span>}
       {failed && t('模型读取失败，可保留手工安排')}
+      {targets.length > 1 && <Select virtual={false} aria-label={t('统一所选片段模型')}
+        placeholder={t('统一所选片段模型') + ' · ' + targets.length} options={modelOptions}
+        onChange={(model: string) => {
+          const changes = { ...drafts }
+          for (const { id } of targets) changes[id] = { ...drafts[id], model }
+          setDrafts(changes)
+          setSelected([])
+        }} />}
       {content}
     </Flex>
   </WorkbenchModal>
