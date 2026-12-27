@@ -179,13 +179,16 @@ class CanvasPlanningTools:
 
     async def restore_question_preview(self) -> None:
         """Carry prior valid edits across an answer with current source guards."""
+        async with self.sessions() as db:
+            await self.revalidate_preview(db, await self._current(db))
+
+    async def revalidate_preview(self, db: AsyncSession, current: CanvasRead) -> None:
+        """Recheck each frozen group against current values without regenerating the edits."""
         self._question_preview = self.latest
         if self.latest.plan is None:
             return
-        async with self.sessions() as db:
-            current = await self._current(db)
-            approved, summaries, candidates, issues = [], [], {}, list(self.latest.issues)
-            await self._preserve_question_groups(db, current, approved, summaries, candidates, issues)
+        approved, summaries, candidates, issues = [], [], {}, list(self.latest.issues)
+        await self._preserve_question_groups(db, current, approved, summaries, candidates, issues)
         self.latest = self._result(current, approved, summaries, candidates, issues, self.latest.reused_cards)
 
     async def _preserve_question_groups(self, db, current, approved, summaries, candidates, issues, *, attempts=None):

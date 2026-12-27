@@ -38,7 +38,7 @@ from app.schemas.canvas_assistant import (CanvasAssistantApprovalSetting, Canvas
                                           CanvasAssistantEventPayload)
 from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAssistantProposalIssue
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
-from app.schemas.generation_canvas import CanvasDocument, VideoModelCard
+from app.schemas.generation_canvas import CanvasDocument, CanvasRead, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
 from app.services.generation_canvas.assistant_execution import (
     IncompleteCanvasReply, accept_turn, configure_output, preview_repair, require_new_intent, start_canvas_read,
@@ -1214,8 +1214,13 @@ class CanvasAssistant:
                 session.pending_token = session.pending_until = None
                 session.pending_request = session.pending_checkpoint = None
                 proposal = edit_draft.proposal if edit_draft else None
-                if proposal and model_adapter and (model_adapter.latest_preview.plan is None
-                                                  or model_adapter.latest_preview.plan.revision != locked_canvas.revision):
+                if (proposal and model_adapter and model_adapter.latest_preview.plan
+                        and model_adapter.latest_preview.plan.revision != locked_canvas.revision):
+                    await model_adapter.planning.revalidate_preview(
+                        self.db, CanvasRead.model_validate(locked_canvas, from_attributes=True))
+                    _use_validated_preview(edit_draft, model_adapter.latest_preview)
+                    proposal = edit_draft.proposal
+                if proposal and model_adapter and model_adapter.latest_preview.plan is None:
                     proposal = None
                     edit_draft.proposal_issues.append(CanvasAssistantProposalIssue(message='画布已变化，请重新读取后预演。'))
                 if proposal and conflict:
@@ -1882,6 +1887,7 @@ class CanvasAssistant:
                         edit_draft.observed_basis_ids.update(card['id'] for page in pages
                             if page.get('revision') == context.revision and page.get('view') != 'summary'
                             for card in page['cards'])
+                        edit_draft.unread_card_ids = edit_draft.readable_card_ids - edit_draft.observed_basis_ids
                     if target and (not context.target_card_ids or not any(
                             page.get('revision') == context.revision and page.get('view') != 'summary'
                             and any(card['id'] == target['card_id'] for card in page['cards']) for page in pages)):
@@ -2057,6 +2063,7 @@ class CanvasAssistant:
                 raise question
             if checkpoint:
                 await checkpoint.access.verify()
+            edit_draft.unread_card_ids = edit_draft.readable_card_ids - (read_text_context_coverage(history) or set())
             parsed = await model_adapter.text_reply(raw_reply)
             reply = parsed.reply
             observation = parsed.model_dump(mode='json', include={'canvas_page', 'compiled_input', 'approval_query'},

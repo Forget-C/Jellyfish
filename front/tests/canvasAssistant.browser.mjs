@@ -46,8 +46,8 @@ const refreshRequests = []
 const locationRequests = []
 const intentOnly = process.env.CANVAS_ASSISTANT_INTENT_ONLY
 const namedEdit = '把窗边特写的推近放慢，先给我看改动'
-const readOnly = process.env.CANVAS_ASSISTANT_READ_ONLY
-const proposalOnly = readOnly || intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
+const readCoverageOnly = process.env.CANVAS_ASSISTANT_READ_ONLY
+const proposalOnly = readCoverageOnly || intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
 const proposalRequests = []
 const observed = []
 const replyGates = new Map()
@@ -371,7 +371,7 @@ const provider = createHttpServer(async (request, response) => {
     const draft = result && JSON.parse(result.content)
     const draftText = Array.isArray(turns.at(-1)) ? turns.at(-1)[0]?.text : turns.at(-1)
     const requestDraftCard = draftText?.startsWith('新增潮水文本卡')
-    const requestEdit = draftText === namedEdit || turns.at(-1) === '把这张卡的推近放慢'
+    const requestEdit = draftText === namedEdit || turns.at(-1) === '把这张卡的推近放慢' || draftText === '把所有视频卡的推近放慢'
     const reference = Array.isArray(turns.at(-1)) && turns.at(-1).find(block => block.text?.startsWith('参考素材 1 '))
     const layoutRequest = typeof turns.at(-1) === 'string' && turns.at(-1).startsWith('把布局卡')
     const useSkill = ['只从摄影角度看', '/shot-staging 只从摄影角度看'].includes(turns.at(-1))
@@ -425,7 +425,7 @@ const provider = createHttpServer(async (request, response) => {
           })),
         }) },
       }] }
-    } else if (readOnly && draftText?.startsWith('检查所有视频卡')) {
+    } else if (readCoverageOnly && draftText?.startsWith('检查所有视频卡')) {
       const detail = messages.find(item => item.tool_call_id === 'detail')
       const summary = draftText.endsWith('摘要')
       const query = { card_type: 'model.video', card_ids: ['target', 'other'] }
@@ -656,10 +656,13 @@ const provider = createHttpServer(async (request, response) => {
           target: { kind: 'model_prompt_segment', segment_id: 'text', match_text: '快速推近' }, text: '缓慢推近' })] },
       ]) }] }
     } else if (requestEdit && !proposed) {
+      if (readCoverageOnly) await new Promise(resolve => replyGates.set('draft-read', resolve))
       const card = draft.cards.find(item => item.id === (proposalOnly ? 'target' : draft.target_card_ids[0]))
       const target = { kind: 'video_prompt_segment', segment_id: 'text' }
       const edit = { card_id: card.id, target, text: '缓慢推近' }
-      const operation = preview(card.prompt?.segments?.some(segment => segment.id === 'path') ? [
+      const operation = readCoverageOnly ? preview(['target', 'other'].map(card_id => ({
+        title: card_id + '推近速度', changes: [editChange({ ...edit, card_id })],
+      }))) : preview(card.prompt?.segments?.some(segment => segment.id === 'path') ? [
         { title: '推进轨迹', changes: [editChange(edit), editChange({ card_id: card.id,
           target: { kind: 'video_prompt_segment', segment_id: 'path' }, text: '直线' })] },
         { title: '起点', changes: [editChange({ card_id: card.id,
@@ -2628,6 +2631,7 @@ try {
       body: JSON.stringify({ request_id: 'scope-fixture', expected_revision: saved.revision, document }),
     })
     assert.ok(seeded.ok, await seeded.clone().text())
+    const originalReadDocument = readCoverageOnly ? (await (await fetch(url)).json()).data.document : null
     await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
     await page.locator('[data-card-id="target"]').click()
     await page.getByRole('button', { name: '编辑提示词', exact: true }).click()
@@ -2657,7 +2661,7 @@ try {
     await current.getByText('read_canvas', { exact: true }).last().waitFor()
     await callDetails.click()
     assert.deepEqual(observed.at(-1).target_card_ids, ['other'])
-    if (readOnly) {
+    if (readCoverageOnly) {
       for (const mode of ['摘要', '分页']) {
         proposalRequests.length = 0
         const text = '检查所有视频卡并修改推近，' + mode
@@ -2677,11 +2681,55 @@ try {
           assert.deepEqual(turn.context.observed_card_ids, [detail.cards[0].id])
           assert.match(turn.reply, /1\/2 张相关卡片/)
         } else assert.match(turn.reply, /尚未生成可审批的修改/)
+        const events = await fetch(canvasChatApi + '/' + canvas.id + '/events?follow=false')
+        const completed = (await events.text()).split('\n').filter(line => line.startsWith('data: '))
+          .map(line => JSON.parse(line.slice(6))).find(item => item.turn_id === turn.request_id && item.type === 'turn.completed')
+        assert.equal(completed.detail.reply, turn.reply)
         console.log(canvas.id, turn.request_id, mode, receipts.map(item => item.name))
       }
       await page.reload()
       await open()
-      assert.deepEqual((await (await fetch(url)).json()).data.document, (await seeded.json()).data.document)
+      const savedDocument = originalReadDocument
+      const getDocument = async () => (await (await fetch(url)).json()).data.document
+      assert.deepEqual(await getDocument(), savedDocument)
+      await panel.getByRole('button', { name: '关闭画布助手' }).click()
+      await page.locator('[data-card-id="target"]').click()
+      await page.getByRole('button', { name: '编辑提示词', exact: true }).click()
+      await draft.fill('第一次本地推近')
+      await open()
+      proposalRequests.length = 0
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('把所有视频卡的推近放慢')
+      await panel.getByRole('button', { name: '发送消息' }).click()
+      for (let i = 0; i < 80 && !replyGates.has('draft-read'); i++) await delay(100)
+      const read = JSON.parse(proposalRequests.at(-1).find(item => item.tool_call_id === 'context').content)
+      assert.equal(read.cards[0].prompt.segments[0].text, '第一次本地推近')
+      await draft.fill('后来手改的推近')
+      replyGates.get('draft-read')()
+      replyGates.delete('draft-read')
+      await panel.getByText('已给出修改建议', { exact: true }).last().waitFor()
+      const latest = (await readCanvasChat(canvas.id)).turns.at(-1)
+      console.log(canvas.id, latest.request_id, latest.proposal?.before, latest.proposal_issues)
+      assert.equal(await draft.textContent(), '后来手改的推近')
+      assert.deepEqual(await getDocument(), savedDocument)
+      assert.match(latest.proposal_issues[0].message, /保存或重新读取/)
+      assert.equal(latest.proposal_issues[0].group, 1)
+      assert.deepEqual(latest.proposal.groups.map(group => group.review_cards), [['other']])
+      assert.equal(latest.proposal.before, '另一个同名模型卡')
+      await panel.getByText(/改动目标或来源已变化/).first().waitFor()
+      const agree = activeDecision(approvalTitle).getByRole('button', { name: '同意', exact: true })
+      await agree.waitFor()
+      assert.equal(await agree.isEnabled(), false)
+      await page.getByRole('button', { name: '保存修改', exact: true }).click()
+      const applied = page.waitForResponse(response => response.request().method() === 'POST' && response.url().includes('/proposals/'))
+      await agree.click()
+      const response = await applied
+      assert.ok(response.ok(), await response.text())
+      const actual = await getDocument()
+      assert.equal(actual.cards.find(card => card.id === 'other').prompt.segments[0].text, '缓慢推近')
+      assert.equal(actual.cards.find(card => card.id === 'target').prompt.segments[0].text, '后来手改的推近')
+      await page.reload()
+      await open()
+      assert.deepEqual(await getDocument(), actual)
       continue
     }
     if (intentOnly) {

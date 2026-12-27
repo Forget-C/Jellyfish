@@ -718,11 +718,11 @@ async def test_assistant_edits_catalog_text_fields(canvas_client, monkeypatch, c
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize('scene_owned,canvas_client', [
-    (False, 'sqlite'), (True, 'sqlite'), ('groups', 'sqlite'), ('restart', 'mysql'),
+    (False, 'sqlite'), (True, 'sqlite'), ('groups', 'sqlite'), ('late', 'sqlite'), ('restart', 'mysql'),
     ('conflict-replay', 'sqlite'), ('conflict-replay', 'mysql'),
 ], indirect=['canvas_client'])
 async def test_assistant_edit_requires_approval_and_replays_original_save(canvas_client, monkeypatch, scene_owned, tmp_path):
-    grouped = scene_owned in ('groups', 'restart', 'conflict-replay')
+    grouped = scene_owned in ('groups', 'late', 'restart', 'conflict-replay')
     if scene_owned is True:
         canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '分镜画布'})).json()['data']
         url = canvas_url(f"/canvases/p/{canvas['id']}")
@@ -767,6 +767,12 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
             )
         else:
             name, args = None, None
+        if scene_owned == 'late' and 'call-preview_canvas_changes' in results:
+            card['prompt']['segments'][0]['text'] = '手动环绕'
+            changed = await canvas_client.put(url, json={
+                'request_id': 'late-manual', 'expected_revision': revision, 'document': draft,
+            })
+            assert changed.is_success, changed.text
         message = {'role': 'assistant', 'content': '已给出修改建议'}
         if name:
             message = {'role': 'assistant', 'tool_calls': [{
@@ -783,6 +789,17 @@ async def test_assistant_edit_requires_approval_and_replays_original_save(canvas
               'context': {'draft': draft, 'revision': revision, 'scope': 'selection', 'card_ids': ['target']}}
     proposal = await observe_canvas_turn(canvas_client, assistant, json=source)
     assert proposal.receipt.status_code == 202, proposal.receipt.text
+    if scene_owned == 'late':
+        [remaining] = proposal.detail['proposal']['groups']
+        assert remaining['title'] == '灯光'
+        assert proposal.detail['proposal_issues'][0]['group'] == 1
+        decided = await canvas_client.post(canvas_chat_action_url(assistant, '/proposals/edit-speed'), json={
+            'action': 'approve', 'expected_revision': revision + 1, 'group_ids': [remaining['id']],
+        })
+        assert decided.is_success, decided.text
+        actual = (await canvas_client.get(url)).json()['data']['document']['cards'][0]['prompt']['segments']
+        assert [part['text'] for part in actual] == ['手动环绕', '暖光', '中景']
+        return
     if grouped:
         groups = proposal.detail['proposal']['groups']
         assert [item['title'] for item in groups] == ['运镜', '灯光']
