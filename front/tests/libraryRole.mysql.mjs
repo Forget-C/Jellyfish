@@ -38,7 +38,19 @@ try {
   const photo = await send(entities + 'actor/' + library.id + '/images', { file_id, view_angle: 'FRONT' })
   const roles = entities + 'character'
   const old = { id: crypto.randomUUID(), project_id: id, source_id: library.id, name: '直接建角' }
-  await assert.rejects(send(roles + '/image-source', old), /409 .*演员档案照/)
+  const libraryPhotos = entities + 'actor/' + library.id + '/images'
+  const original = await send(libraryPhotos)
+  const file = studio + '/files/' + file_id
+  const uses = (await send(file)).usages
+  const count = async kind => (await send(entities + kind + '?project_id=' + id)).pagination.total
+  const rejectLegacy = async target => {
+    const request = { ...old, id: target }
+    const { id, project_id, name } = request
+    for (const body of [request, { id, project_id, name, images: [{ file_id, view_angle: 'FRONT' }] }]) {
+      await assert.rejects(send(roles + '/image-source', body), /409 .*演员档案照/)
+    }
+  }
+  await rejectLegacy(old.id)
   const path = roles + '/' + role.id
   await assert.rejects(send(path + '/images', { file_id, view_angle: 'FRONT' }), /409|422/)
   const reference = { role: 'identity', source_kind: 'actor', source_id: library.id,
@@ -56,7 +68,23 @@ try {
   await send(controls, { subject: ['default', 'member'], denied_projects: [id] })
   await assert.rejects(send(importUrl, draft), /403/)
   await send(controls, { subject: ['default', 'admin'] })
-  const count = async kind => (await send(entities + kind + '?project_id=' + id)).pagination.total
+  await page.goto(origin + '/projects/' + id + '?tab=roles')
+  await button(role.name).click()
+  await button('定妆照').click()
+  await button('生成新套').click()
+  await page.getByLabel('新套名称').fill('借图试妆')
+  await button('保存并配置生成').click()
+  await button('本次演员 · 未选角').click()
+  await button('借库图试妆').click()
+  await button('选择参考资源 青峰').click()
+  await button('正面 #' + photo.id).click()
+  await page.getByText(file_id, { exact: true }).waitFor()
+  await button('仅本次外貌参考').click()
+  await button('本次演员 · 未选角').waitFor()
+  await button('取消').last().click()
+  await assert.rejects(assignActor(send, path, library.id), /422/)
+  assert.deepEqual((await send(path)).references, [])
+  assert.equal((await send(path)).default_actor_id, null)
   assert.equal(await count('actor'), 0)
   assert.equal(await count('character'), 1)
   const imports = []
@@ -92,8 +120,22 @@ try {
   await button('保存选角').click()
   await button('核对后保存').waitFor()
   assert.equal((await send(path)).default_actor_id, alternate.id)
+  await rejectLegacy(old.id)
+  await rejectLegacy(role.id)
+  await assert.rejects(assignActor(send, path, library.id), /422/)
+  assert.equal((await send(path)).default_actor_id, alternate.id)
   await button('核对后保存').click()
   await page.getByText('选角已保存').waitFor()
+  assert.equal((await send(path)).default_actor_id, copy.id)
+  await resume()
+  await newRole.click()
+  await button('默认演员 · 青峰乙').waitFor()
+  const draftRole = page.getByRole('dialog', { name: '新建制作角色', exact: true })
+  await draftRole.getByRole('textbox', { name: '名称', exact: true }).fill('取消建角')
+  await draftRole.getByRole('button', { name: '返回', exact: true }).click()
+  await button('放弃修改并离开').click()
+  await draftRole.waitFor({ state: 'hidden' })
+  assert.equal(await count('character'), 1)
   assert.equal((await send(path)).default_actor_id, copy.id)
   await page.setViewportSize({ width: 390, height: 844 })
   await resume()
@@ -108,6 +150,18 @@ try {
   for (const url of [path, roles + '/' + created.id]) {
     assert.equal((await send(url + '/images')).items.filter(row => row.file_id).length, 0)
   }
+  await page.goto(origin + '/assets?tab=actor')
+  await page.getByRole('link', { name: library.name, exact: true }).click()
+  await page.locator('input[value="青峰"]').waitFor()
+  assert.deepEqual(await send(libraryPhotos), original)
+  assert.deepEqual(await (await page.request.get(file + '/download')).body(), buffer)
+  await page.goto(origin + '/projects/' + id + '?tab=roles')
+  await button(created.name).click()
+  await button('默认演员 · 青峰乙').waitFor()
+  assert.equal((await send(path)).default_actor_id, copy.id)
+  assert.deepEqual((await send(file)).usages, uses)
+  assert.deepEqual((await send(profile + '/images')).items.filter(row => row.file_id), images)
+  assert.deepEqual((await send(path)).references, [])
   assert.equal(imports.length, 1)
   assert.equal(await count('actor'), 2)
   assert.equal(await count('character'), 2)
