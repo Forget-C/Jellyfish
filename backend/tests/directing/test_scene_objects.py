@@ -36,7 +36,8 @@ async def test_object_extraction_uses_confirmed_source_and_preserves_candidates_
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, *, max_tokens=None):
+            assert max_tokens and max_tokens > 0
             calls.append(str(messages))
             return SimpleNamespace(content=json.dumps(next(responses), ensure_ascii=False))
 
@@ -242,7 +243,8 @@ async def test_first_object_result_survives_source_and_membership_changes(tmp_pa
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, *, max_tokens=None):
+            assert max_tokens and max_tokens > 0
             calls.append(str(messages))
             return SimpleNamespace(content='{"objects":[{"kind":"character","name":"小雨","excerpt":"小雨提包"}]}')
 

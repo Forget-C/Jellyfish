@@ -150,6 +150,8 @@ def generate_directing_result(kind: str, llm, args: dict):
         "directing_design": "根据场次原文、已有资产与人工意见，设计可拍摄的六部门工作单。已有资产只有适用于本场时才引用其 ID，不得凭空编造资产 ID，不得让资产设定改变原文事实。镜头与节拍使用稳定 ID。保留剧情事实。所有角色、对白、背景行为和摄影必须有因果。未知技术值标 unknown，不适用给理由。不得自称用户确认。每镜必须有摄影行，并明确 participant_ids，引用本工作单的参与对象 ID；包括实际参与的静态车辆与手持物件。明确无对象用空列表，不得省略或使用 null，不因同一节拍或全场名单就把其他镜头对象加入。所有有内容的 Note 必须带 model 来源，reference 使用所提供的 task_identity，version 使用 1。",
         "directing_review": "以六部门分别审查本轮每个镜头出现项。严格保留提供的 roles 和 occurrences，不得减少、更换、合并。同一镜头不同单元分别检查。每行给出 pass 或 revise、具体理由及可执行修改建议。检查共同空间、先后反应、参考绑定、摄影、声音和相邻衔接。模型不能授权用户执行。",
     }[kind]
+    if kind == OBJECT_EXTRACTION_KIND and args.get('known_appearances') is None:
+        instruction += '同一出处的同一人物出现多个独立形象时，分别填写 appearance_kind 和稳定的 appearance_name。临时状态只写入描述。'
     if kind == OBJECT_EXTRACTION_KIND and args.get('known_appearances') is not None:
         if 'repair_objects' in args:
             instruction += (

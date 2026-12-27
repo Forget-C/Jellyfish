@@ -1,6 +1,6 @@
 """前置对象提取交付与场次参考选择，不读取或更新旧场次版本。"""
 
-from app.services.chapters.explanations import explanation_basis, source_version
+from app.services.chapters.explanations import camera_note, explanation_basis, source_version, storyboard_explanations
 from collections import Counter
 from hashlib import sha256
 
@@ -36,6 +36,23 @@ def _source_digest(text: str, version: str, start: int | None) -> str:
     return sha256(f'{version}:{start}:{text}'.encode()).hexdigest()
 
 
+async def extraction_basis_current(db, task):
+    """发出前复查当前场次及允许的材料。选图不改变提取依据，应用时再核对准备修订。"""
+    from app.models.studio import Chapter
+    snapshot = task.input_snapshot
+    result = (await db.execute(select(Sequence, Chapter).join(Chapter, Sequence.chapter_id == Chapter.id).where(
+        Sequence.id == task.target_id, Sequence.is_current.is_(True), Chapter.id == snapshot['chapter_id'],
+        Chapter.project_id == task.project_id,
+    ).with_for_update())).one_or_none()
+    if not result:
+        return False
+    sequence, chapter = result
+    args = snapshot['agent_input']
+    return (args['sequence_id'] == sequence.id and
+            args['source_digest'] == _source_digest(sequence.source_text, sequence.source['version'], sequence.source_start) and
+            args['explanation_version'] == explanation_basis(chapter)['version'])
+
+
 def _candidates(result: SceneObjectExtraction, args: dict) -> list[SceneObjectCandidate]:
     """用冻结文本核对唯一摘录与资产建议，区分共用出处的对象。"""
     text = args['script_text']
@@ -68,6 +85,12 @@ def _candidates(result: SceneObjectExtraction, args: dict) -> list[SceneObjectCa
 def object_candidates(result: SceneObjectExtraction, args: dict) -> list[SceneObjectCandidate]:
     """独立场次不支持把同一对象重复写入准备清单。"""
     objects = _candidates(result, args)
+    for row, candidate in zip(result.objects, objects, strict=True):
+        # 本场不建立章节形象。用明确的稳定形象区分同一出处，重排时仍能保留各自的选图。
+        name = (row.appearance_name or '').strip()
+        if name and row.appearance_kind not in (None, 'temporary'):
+            candidate.id = sha256(f'{candidate.id}:{name}'.encode()).hexdigest()
+            candidate.description = '；'.join(filter(None, (name, candidate.description)))
     if len({item.id for item in objects}) != len(objects):
         raise ValueError('同一对象不可重复提取')
     return objects
@@ -343,9 +366,14 @@ class SceneObjectService(SceneCanvasService):
         model = await get_model_by_category(self.db, ModelCategoryKey.text, model_or_id=body.model_id)
         assets = sorted(await self.assets(), key=lambda asset: (asset.kind, asset.name, asset.id))
         explanations = explanation_basis(chapter) if source.version == source_version(chapter.raw_text) else None
+        # 准备修订仍绑定整章解释版本。仅发送全章适用及与本场相交的原意解释。
+        start = sequence.source_start
+        applicable = [item for item in storyboard_explanations(chapter)
+                      if not camera_note(item['text']) and (item.get('start') is None or
+                          start is not None and item['start'] < start + len(sequence.source_text) and start < item['end'])]
         args = {'sequence_id': sequence_id, 'script_text': sequence.source_text, 'source_start': sequence.source_start, 'source_version': source.version,
                 'source_digest': _source_digest(sequence.source_text, source.version, sequence.source_start),
-                'source_explanations': explanations['items'] if explanations else [],
+                'source_explanations': applicable if explanations else [],
                 'explanation_version': explanations['version'] if explanations else source_version('[]'),
                 'preparation_revision': (sequence.object_preparation or {}).get('revision', 0),
                 'existing_assets': [{'id': asset.id, 'kind': asset.kind, 'name': asset.name, 'description': asset.description[:800]}

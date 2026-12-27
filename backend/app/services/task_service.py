@@ -271,7 +271,7 @@ class TaskService:
             accepted = prior.get(key, {})
             frozen_snapshot[key] = dict(requests=min(requests, accepted.get('requests', requests)),
                                                       seconds=min(seconds, accepted.get('seconds', seconds)))
-            if key in ('note_limits', 'division_limits'):
+            if key in ('note_limits', 'division_limits') or task_budget.workbench_chapter_text(row):
                 freeze_preparation(row, self.db.access.principal, prior)
         if kind == 'chapter_analysis':
             if not chapter_entry(row):

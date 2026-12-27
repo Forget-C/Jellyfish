@@ -178,7 +178,10 @@ def account_operation(root, row, budget, pending):
 
 
 def workbench_chapter_text(task):
-    """工作台划分和整章检查使用提交的章节快照，无需章节补查工具。"""
+    """工作台划分、整章检查和场次提取使用提交的快照，无需章节补查工具。"""
+    from app.services.chapters.source_execution import workbench_extraction
+    if workbench_extraction(task):
+        return True
     return task.kind in ('directing_divide', 'directing_shooting_check') and task.target_type == 'directing_chapter'
 
 
