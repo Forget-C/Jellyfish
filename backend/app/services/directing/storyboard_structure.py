@@ -221,6 +221,11 @@ def validate_structure_repair(original: dict, updated: dict, issues: list[str], 
                 normalized['missed_objects'][index][key] = updated['missed_objects'][index][key]
     if structure_content(normalized) != structure_content(updated):
         raise ValueError('结构纠错改变了镜头结构、原文事实或无关设计正文，修改未采用')
+    # 只允许移除已诊断镜头中的失效、重复引用，保留有效对象和原顺序。
+    known = {item['id'] for item in prepared} | {item['id'] for item in original.get('missed_objects', [])}
+    for index, shot in enumerate(normalized['shots']):
+        if any(issue.startswith(f'shots.{index}.object_ids：') for issue in issues):
+            shot['object_ids'] = list(dict.fromkeys(key for key in shot['object_ids'] if key in known))
     shots = {shot['id']: shot for shot in original['shots']}
     allowed = {('missed_objects', index, key) for index in invalid_objects for key in ('kind', 'name', 'excerpt')}
     subject_gaps = {}
@@ -262,7 +267,7 @@ def validate_structure_repair(original: dict, updated: dict, issues: list[str], 
                 check(left, right, (*path, index))
         else:
             raise ValueError('结构纠错改变了无关内容，修改未采用')
-    check(original, updated)
+    check(normalized, updated)
 
 
 def user_structure_issues(saved: dict, objects: list[dict], *, source_text: str = "") -> list[dict]:
