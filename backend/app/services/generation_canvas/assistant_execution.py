@@ -13,7 +13,7 @@ from pydantic import TypeAdapter
 from app.agent_execution import (
     BasisCheck, BudgetLayer, CallDecision, CallLedger, CallRecord, CallRef, Correction, Eligibility,
     ExecutionBudget, ExecutionContext, ExecutionControl, ExecutionFeedback, ExecutionPolicy,
-    WorkRequest, record_call,
+    NecessaryStep, WorkRequest, record_call,
     ExecutionRules, ModelCheck, Problem, admit,
 )
 from app.core.contracts.model_provider import DispatchStopped
@@ -28,6 +28,7 @@ from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch,
 from app.services.llm.task_dispatch import on_dispatch_loop
 
 
+specialist_plan = ContextVar('canvas_specialist_plan', default=None)
 specialist_id = ContextVar('canvas_specialist', default=None)
 _repair = ContextVar('canvas_preview_repair', default=None)
 
@@ -105,9 +106,20 @@ def accept_turn(access, session, request, model_id, caps, deadline, previous):
     return state
 
 
+NO_FOLLOWUP = '本轮剩余请求额度不足，无法继续后续推理。'
+
+
 def _reservation(state):
     """仅允许在原操作内核实过的模型回执支持下一步。"""
     def reserve(admission, ledger, facts, work):
+        if steps := specialist_plan.get():
+            # 同批并发预占后，已启动的步骤只按账本计量，不再占用计划份额。
+            started = {item.get('specialist') for item in state.get('requests', {}).values()}
+            plan = {key: NecessaryStep({'requests': 1}, 'review', dependencies)
+                    for key, dependencies in steps.items() if key not in started}
+            ledger = replace(ledger, budget=replace(ledger.budget, plan=plan))
+            if specialist_id.get() in plan:
+                work = replace(work, step=specialist_id.get())
         rules = ExecutionRules(admission, ledger)
         model = state['model_id']
         basis = BasisCheck(version_current=True, references_current=True, model=ModelCheck(model, model, enabled=True))
@@ -148,6 +160,10 @@ def _reservation(state):
         if capacity and any(scope == 'model' and check.reason == 'exhausted'
                             for (scope, _), check in capacity.checks.items()):
             raise CanvasContextLimit()
+        if result.decision.reason == 'no_followup' or (capacity and any(
+                key == 'requests' and check.reason == 'exhausted'
+                for (_, key), check in capacity.checks.items())):
+            raise HTTPException(409, NO_FOLLOWUP)
         return result
 
     return reserve
@@ -187,7 +203,9 @@ async def start_evidence_tool(access, name, arguments, *, source, call_id):
         ref = CallRef(uuid4().hex, access.token, 'tool', scope=context.scope)
         facts = Eligibility(principal=principal, operation_id=context.operation_id, scope=context.scope,
                             current_claim=session.pending_token, access=True, approved=True)
-        result = _reservation(state)(admission, ledger, facts, WorkRequest(ref, tool_value='evidence'))
+        # 画布查证可留下独立证据。技能指令与示例需要后续推理才能用于答复。
+        value = 'evidence' if name == 'read_canvas' else 'inference'
+        result = _reservation(state)(admission, ledger, facts, WorkRequest(ref, tool_value=value))
         if result.decision.action != 'continue':
             raise HTTPException(409, 'Canvas assistant read not allowed')
         state = save_ledger(state, record_call(result.ledger, ref, 'executed').ledger)

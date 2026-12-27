@@ -43,7 +43,7 @@ from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument, CanvasRead, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
 from app.services.generation_canvas.assistant_execution import (
-    IncompleteCanvasReply, accept_turn, configure_output, preview_repair, require_new_intent, start_canvas_read,
+    IncompleteCanvasReply, NO_FOLLOWUP, accept_turn, configure_output, preview_repair, require_new_intent, start_canvas_read,
     start_evidence_tool,
 )
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
@@ -226,6 +226,8 @@ def canvas_tools_only(allowed: set[str], max_input_tokens: int | None = None):
 
 
 def _failure_notice(error, code):
+    if error.detail == NO_FOLLOWUP:
+        return NO_FOLLOWUP
     if isinstance(error.__cause__, IncompleteCanvasReply):
         return str(error.__cause__)
     return MODEL_FAILURE_REPLIES.get(MODEL_CHANGED if error.detail == MODEL_CHANGED else code)

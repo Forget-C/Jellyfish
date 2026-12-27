@@ -188,6 +188,8 @@ async def test_design_survives_missing_canvas_read(canvas_client, monkeypatch, f
 @pytest.mark.parametrize('structured', [None, 'flat', 'nested'])
 @pytest.mark.parametrize('write_request', ['写入画布', '按此方案继续'])
 async def test_write_canvas_from_chat_prepares_a_real_preview(canvas_client, monkeypatch, structured, write_request):
+    if structured == "nested":
+        monkeypatch.setitem(OPERATION_LIMITS, "requests", 1)
     async with canvas_client.canvas_sessions.begin() as db:
         model = await db.get(Model, 'canvas-text')
         model.capability_profile = {'tool_calling': False}

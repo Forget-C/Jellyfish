@@ -296,7 +296,7 @@ async def test_revoked_reference_cannot_return_through_summary_or_same_name(reco
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('scope', ['allowed', 'omitted', 'unknown', 'duplicate', 'expanded', 'ungranted', 'frame', 'empty'])
+@pytest.mark.parametrize('scope', ['allowed', 'omitted', 'unknown', 'duplicate', 'expanded', 'ungranted', 'frame', 'empty', 'protected'])
 async def test_delegated_review_scopes_clips_before_design(recorded_media_storage, monkeypatch, scope):
     client = recorded_media_storage
     async with client.canvas_sessions.begin() as db:
@@ -328,6 +328,12 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
         {'id': 'design', 'role': 'storyboard-design', 'task': '建议改镜',
          'card_ids': ['target'], 'depends_on': ['review']},
     ]
+    if scope == 'protected':
+        from app.services.execution_limits import OPERATION_LIMITS
+        monkeypatch.setitem(OPERATION_LIMITS, 'requests', 3)
+        tasks[1].pop('depends_on')
+        tasks[0]['depends_on'] = ['design']
+        tasks.insert(0, {'id': 'extra', 'role': 'storyboard-design', 'task': '额外探索'})
     if scope == 'omitted':
         tasks[0].pop('attachment_file_ids')
     elif scope == 'expanded':
@@ -376,6 +382,11 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
         assert not calls
     turn = await observe_canvas_turn(client, url, json=command)
     assert turn.receipt.status_code == 202
+    if scope == 'protected':
+        assert len(calls) == 3
+        assert '建议改镜' in str(calls[1]) and 'video_url' in str(calls[2])
+        assert turn.event['type'] == 'turn.interrupted'
+        return
     if scope == 'allowed':
         replay = await observe_canvas_turn(client, url, json={**command, 'review_attachment_file_ids': ids})
         assert replay.receipt.status_code == 409

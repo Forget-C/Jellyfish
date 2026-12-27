@@ -1316,6 +1316,57 @@ async def test_canvas_reply_charges_one_dispatch_before_followup(canvas_client, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('tool', [None, 'read_canvas', 'load_canvas_skill'])
+async def test_last_canvas_request_keeps_value(canvas_client, monkeypatch, tool):
+    from app.services.execution_limits import OPERATION_LIMITS
+    monkeypatch.setitem(OPERATION_LIMITS, 'requests', 1)
+    sent = []
+    original = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        sent.append(json.loads(request.content))
+        message = {'role': 'assistant', 'content': '已核对'}
+        reason = 'stop'
+        if tool:
+            reason = 'tool_calls'
+            message = {'role': 'assistant', 'tool_calls': [{
+                'id': 'read', 'type': 'function', 'function': {'name': tool, 'arguments': json.dumps(
+                    {'skill_id': 'shot-staging'} if tool == 'load_canvas_skill' else {})},
+            }]}
+        return httpx.Response(200, request=request, json={
+            'id': 'reply', 'object': 'chat.completion', 'created': 1, 'model': 'canvas-text',
+            'usage': {'prompt_tokens': 1024, 'completion_tokens': 3},
+            'choices': [{'index': 0, 'finish_reason': reason, 'message': message}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'test-key'
+        (await db.get(Model, 'canvas-text')).capability_profile = {
+            'tool_calling': {'declaration': 'supported'}, 'max_output_tokens': 1024,
+        }
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    canvas = (await canvas_client.post('/canvases', json={'name': '累计'})).json()['data']
+    path = f"/canvases/{canvas['id']}"
+    body = {'request_id': 'read-before-reply', 'text': '检查画布', 'context': {
+        'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas',
+    }}
+    result = await observe_canvas_turn(canvas_client, path, json=body)
+    assert result.receipt.status_code == 202 and len(sent) == 1
+    history = (await read_canvas_chat_snapshot(canvas_client, path)).json()['data']['history']
+    if not tool:
+        assert history['turns'][-1]['reply'].startswith('已核对')
+        return
+    assert result.event['type'] == 'turn.interrupted'
+    assert history['pending_request']['request_id'] == body['request_id']
+    events = await read_canvas_events(canvas_client, path)
+    assert [e['payload']['tool_call_id'] for e in events if e['type'] == 'tool.completed'] == (['read'] if tool == 'read_canvas' else [])
+    assert '后续推理' in result.detail['reply']
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('limit, description, allowed', [
     (8191, '', False), (512, '', True), (512, '结构说明' * 4096, False),
 ], ids=['output', 'fits', 'schema'])

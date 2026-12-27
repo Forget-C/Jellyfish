@@ -9,7 +9,7 @@ from langchain_core.tools import ToolException, tool
 
 from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask, CanvasDelegationBatch
 from app.services.generation_canvas.assistant_auto_review import review_without_tools
-from app.services.generation_canvas.assistant_execution import specialist_id
+from app.services.generation_canvas.assistant_execution import specialist_id, specialist_plan
 from app.services.generation_canvas.assistant_skills import load_skill, skill_catalog
 from app.services.generation_canvas.store import CanvasStore
 
@@ -59,8 +59,45 @@ class CanvasDelegation:
             if len(known) > 4:
                 raise ToolException('A turn can use at most four specialist tasks')
             for wave in schedule:
-                await asyncio.gather(*(self._execute(pending[identity]) for identity in wave))
+                token = specialist_plan.set(self._review_plan(pending))
+                try:
+                    await asyncio.gather(*(self._execute(pending[identity]) for identity in wave))
+                finally:
+                    specialist_plan.reset(token)
             return [self.results[item.id] for item in tasks]
+
+    def _media_issue(self, task):
+        ids = task.attachment_file_ids
+        if task.role == 'footage-continuity-review' and not ids:
+            return '未指定获准审看的附件'
+        if ids and (task.role != 'footage-continuity-review' or len(set(ids)) != len(ids)
+                    or any(key not in self._media for key in ids)):
+            return '专项附件超出允许范围、重复或未实际读取'
+        if any(self._media[key][0].observation == 'video_frame' for key in ids):
+            return '仅有视频静帧，无法审看连续画面'
+        return None
+
+    def _review_plan(self, pending):
+        """每批按已核实的前置结果重建仍可执行的审看及其必要前置。图已检查无环。"""
+        def required(key):
+            if key in self.results:
+                return {} if self.results[key].status == 'completed' else None
+            task = pending[key]
+            if self._media_issue(task):
+                return None
+            plan = {key: frozenset(task.depends_on).difference(self.results)}
+            for dependency in task.depends_on:
+                steps = required(dependency)
+                if steps is None:
+                    return None
+                plan.update(steps)
+            return plan
+
+        plan = {}
+        for task in pending.values():
+            if task.role == 'footage-continuity-review':
+                plan.update(required(task.id) or {})
+        return plan
 
     @staticmethod
     def _schedule(pending):
@@ -89,16 +126,10 @@ class CanvasDelegation:
         if all(item.status == 'completed' for item in prerequisites):
             if self._checkpoint:
                 await self._checkpoint.report_progress(started_task=(task.id, task.task))
-            ids = task.attachment_file_ids
-            if task.role == 'footage-continuity-review' and not ids:
-                result.status, result.result = 'failed', '未指定获准审看的附件'
-            elif ids and (task.role != 'footage-continuity-review' or len(set(ids)) != len(ids)
-                          or any(key not in self._media for key in ids)):
-                result.status, result.result = 'failed', '专项附件超出允许范围、重复或未实际读取'
-            elif any(self._media[key][0].observation == 'video_frame' for key in ids):
-                result.status, result.result = 'failed', '仅有视频静帧，无法审看连续画面'
+            if issue := self._media_issue(task):
+                result.status, result.result = 'failed', issue
             else:
-                await self._consult(result, prerequisites, [self._media[key] for key in ids])
+                await self._consult(result, prerequisites, [self._media[key] for key in task.attachment_file_ids])
         record = {'digest': digest, 'result': result.model_dump(mode='json')}
         if self._checkpoint:
             await self._checkpoint.save_delegation(task.id, record)
