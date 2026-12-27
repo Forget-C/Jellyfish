@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Checkbox, Flex, Select } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
-import type { ReferenceDesignField, ShotDesignCard } from '../../../services/generated'
+import type { ReferenceDesignField, ShotDesignCard, ShotSelection } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { designSummarySourceLabel } from './designSummarySource'
 import type { ProductionContext } from './GenerationControl'
 import { ImageCardPreview } from './ImageContentCardSummary'
-import { officialPositions, positionText } from './ShotPositions'
+import { arrangedPositions, officialPositions, positionText } from './ShotPositions'
 import { buildFileDownloadUrl } from '../assets/utils'
+import { candidates } from './ShotSelections'
 import { presentationShots } from './shotPresentation'
 
 const scopes = ['当前镜头', '当前场次', '指定镜头', '全画布'] as const
 
 /** 范围和游标仅属于当前浏览，不回写画布选区、顺序或选片。 */
-export function ShotPreview({ canvas, selectedCards, catalog, outputs }: Pick<ProductionContext, 'canvas' | 'catalog' | 'outputs'> & {
+export function ShotPreview({ runs, canvas, selectedCards, catalog, outputs }: Pick<ProductionContext, 'canvas' | 'catalog' | 'outputs' | 'runs'> & {
   selectedCards: string[]
 }) {
   const t = useUiText()
@@ -37,7 +38,7 @@ export function ShotPreview({ canvas, selectedCards, catalog, outputs }: Pick<Pr
       : index.get(shot.id)?.estimated_seconds
     // 空镜头也占据一个播放位置，禁止直接跳到下一镜。
     return (positions.length ? positions : [undefined]).map(item => ({
-      shotId: shot.id, title: title(shot), item, seconds: item?.use_seconds ?? seconds,
+      shot, title: title(shot), item, seconds,
     }))
   })
   const definitions = Object.fromEntries((catalog?.cards ?? []).map(card => [card.type, card]))
@@ -51,7 +52,8 @@ export function ShotPreview({ canvas, selectedCards, catalog, outputs }: Pick<Pr
       : scope !== '全画布' && <Select aria-label={t('预览镜头')} value={current.id}
         options={shots.map((shot, i) => ({ value: shot.id, label: [i + 1, sceneOf(shot)?.title, title(shot)].filter(Boolean).join(' · ') }))}
         onChange={id => { setCursor(id); if (!sceneOf(shots.find(shot => shot.id === id)!)) setScope('当前镜头') }} />}
-    {!!playlist.length && <ShotPlayback key={JSON.stringify(playlist)} playlist={playlist} />}
+    {!!playlist.length && <ShotPlayback key={JSON.stringify(playlist.map(({ shot, item }) => [shot.id, item?.position_id, item?.alternative]))}
+      playlist={playlist} canvas={canvas} runs={runs} />}
     {visible.map(shot => {
       const sourceName = designSummarySourceLabel(canvas, shot.id, definitions, outputs)
       const text = (field?: ReferenceDesignField) => field?.document
@@ -78,45 +80,113 @@ export function ShotPreview({ canvas, selectedCards, catalog, outputs }: Pick<Pr
 }
 
 type PlaybackEntry = {
+  shot: ShotDesignCard
   title: string
   item?: ReturnType<typeof officialPositions>[number]
   seconds?: number | null
 }
 
-function ShotPlayback({ playlist }: { playlist: PlaybackEntry[] }) {
+function ShotPlayback({ playlist, canvas, runs }: Pick<ProductionContext, 'canvas' | 'runs'> & { playlist: PlaybackEntry[] }) {
   const t = useUiText()
-  const [cursor, setCursor] = useState<number>()
-  const advance = useCallback(() => setCursor(index => index === undefined ? undefined : index + 1), [])
-  if (cursor === undefined) return <Button onClick={() => setCursor(0)}>{t('正式连播')}</Button>
+  const [active, setActive] = useState(false)
+  const [order, setOrder] = useState(() => [...new Set(playlist.map(entry => entry.shot.id))])
+  const [cursor, setCursor] = useState(0)
+  const [trial, setTrial] = useState<{ pick: ShotSelection; item: NonNullable<PlaybackEntry['item']> }>()
+  const [playing, setPlaying] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const entries = order.flatMap(id => playlist.filter(entry => entry.shot.id === id))
+  const entry = entries[cursor]
+  const shotIndex = entry ? order.indexOf(entry.shot.id) : -1
+  const first = (index: number) => entries.findIndex(row => row.shot.id === order[index])
+  const pick = trial?.pick ?? entry?.item?.selection
+  const gap = !pick || failed
+  const move = useCallback((target: number, play: boolean) => {
+    setTrial(undefined)
+    setFailed(false)
+    setPlaying(play)
+    setCursor(target)
+  }, [])
+  const advance = useCallback(() => move(cursor + 1, true), [cursor, move])
+  if (!active) return <Button onClick={() => setActive(true)}>{t('正式连播')}</Button>
+  const shift = (offset: number) => {
+    const next = [...order]
+    next.splice(shotIndex, 1)
+    next.splice(shotIndex + offset, 0, entry.shot.id)
+    setOrder(next)
+    setCursor(cursor + (offset > 0 ? 1 : -1) * entries.filter(row => row.shot.id === order[shotIndex + offset]).length)
+  }
+  // 其他拍法可以逐段试看，离开该位置时仍按正式队列前进。
+  const options = entry ? arrangedPositions(entry.shot).flatMap(item => {
+    const here = item.alternative === entry.item?.alternative && item.position_id === entry.item.position_id
+    if (!here && playlist.some(row => row.shot === entry.shot && row.item?.alternative === item.alternative
+      && row.item.position_id === item.position_id)) return []
+    return candidates(canvas, entry.shot, item, runs)
+      .filter(choice => !here || choice.file_id !== item.selection?.file_id)
+      .map(choice => ({ pick: choice, item, here }))
+  }) : []
   return <Flex vertical gap="small" role="region" aria-label={t('实际成果')}>
-    <Button size="small" onClick={() => setCursor(undefined)}>{t('返回设计预览')}</Button>
-    {playlist[cursor] ? <PlaybackMedia key={cursor} entry={playlist[cursor]} advance={advance} />
-      : <span role="status">{t('连播结束')}</span>}
+    <Button size="small" onClick={() => {
+      move(0, true)
+      setOrder([...new Set(playlist.map(row => row.shot.id))])
+      setActive(false)
+    }}>{t('返回设计预览')}</Button>
+    {entry ? <>
+      <PlaybackMedia key={JSON.stringify([entry.shot.id, entry.item?.position_id, pick?.file_id])}
+        entry={{ ...entry, item: trial?.item ?? entry.item }} pick={pick} playing={playing} setPlaying={setPlaying} failed={failed}
+        fail={() => { setFailed(true); setPlaying(false) }} advance={advance} />
+      <Flex wrap gap={4}>
+        {([-1, 1] as const).map(offset => <Button size="small" key={offset} disabled={first(shotIndex + offset) < 0}
+          onClick={() => move(first(shotIndex + offset), !gap && playing)}>{offset < 0 ? t('上一镜') : t('下一镜')}</Button>)}
+        {([-1, 1] as const).map(offset => <Button size="small" key={'segment' + offset}
+          disabled={entries[cursor + offset]?.shot !== entry.shot}
+          onClick={() => move(cursor + offset, !gap && playing)}>{offset < 0 ? t('上一段') : t('下一段')}</Button>)}
+        {gap && <Button size="small" onClick={advance}>{t('临时跳过')}</Button>}
+        {options.map((choice, i) => <Button key={i} size="small" aria-pressed={trial?.pick.file_id === choice.pick.file_id}
+          onClick={() => { setTrial(choice); setFailed(false); setPlaying(!gap && playing) }}>
+          {t('试看')} · {!choice.here && positionText(t, choice.item) + ' · '}{choice.pick.file_id.slice(0, 8)}</Button>)}
+        {trial && <Button size="small" onClick={() => move(cursor, !gap && playing)}>{t('返回已选')}</Button>}
+      </Flex>
+      <small>{t('临时顺序，正式调序请编辑画布')} · {order.map((_, i) => entries[first(i)].title).join(' → ')}</small>
+      <Flex wrap gap={4}>
+        <Button size="small" disabled={!shotIndex} onClick={() => shift(-1)}>{t('临时前移一镜')}</Button>
+        <Button size="small" disabled={shotIndex === order.length - 1} onClick={() => shift(1)}>{t('临时后移一镜')}</Button>
+      </Flex>
+    </> : <span role="status">{t('连播结束')}</span>}
   </Flex>
 }
 
-function PlaybackMedia({ entry: { title, item, seconds }, advance }: { entry: PlaybackEntry; advance: () => void }) {
+function PlaybackMedia({ entry: { title, item, seconds }, pick, playing, setPlaying, failed, fail, advance }: {
+  entry: PlaybackEntry
+  pick?: ShotSelection | null
+  playing: boolean
+  setPlaying: (value: boolean) => void
+  failed: boolean
+  fail: () => void
+  advance: () => void
+}) {
   const t = useUiText()
-  const pick = item?.selection
   const [url] = useState(() => pick ? buildFileDownloadUrl(pick.file_id) + '?preview=' + crypto.randomUUID() : undefined)
-  const [failed, setFailed] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [duration, setDuration] = useState(0)
-  const timed = seconds && Number.isFinite(seconds) && seconds > 0 ? seconds : undefined
+  const estimate = item?.use_seconds ?? seconds
+  const timed = estimate && Number.isFinite(estimate) && estimate > 0 ? estimate : undefined
   useEffect(() => {
-    if (!loaded || !timed || failed) return
+    if (!playing || !loaded || !timed || failed) return
     const timer = window.setTimeout(advance, timed * 1000)
     return () => window.clearTimeout(timer)
-  }, [loaded, timed, failed, advance])
+  }, [playing, loaded, timed, failed, advance])
   return <>
     <strong>{[title, item && positionText(t, item), pick?.card_id || t('未选片')].filter(Boolean).join(' · ')}</strong>
     {pick && <small>{t('预计时长')} · {timed ? timed + ' s' : t('待定')}
       {duration > 0 && ' · ' + t('实长') + ' · ' + duration.toFixed(2) + ' s'}</small>}
+    {pick?.modality === 'image' && timed && !failed && <Button size="small" onClick={() => setPlaying(!playing)}>
+      {playing ? t('暂停连播') : t('继续连播')}</Button>}
     {failed ? <span role="status">{t('选片原件读取失败')}</span> : pick && (pick.modality === 'image'
       ? <img src={url} alt={title} style={{ width: '100%', maxHeight: 300, objectFit: 'contain' }}
-        onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />
-      : <video src={url} controls playsInline autoPlay style={{ width: '100%', maxHeight: 300 }}
+        onLoad={() => setLoaded(true)} onError={fail} />
+      : <video src={url} controls playsInline autoPlay={playing} onPlay={() => setPlaying(true)}
+        onPause={event => { if (!event.currentTarget.ended) setPlaying(false) }} style={{ width: '100%', maxHeight: 300 }}
         onDurationChange={event => setDuration(event.currentTarget.duration)}
-        onEnded={advance} onError={() => setFailed(true)} />)}
+        onEnded={advance} onError={fail} />)}
   </>
 }
