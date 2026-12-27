@@ -75,6 +75,22 @@ class CanvasBasis:
         '''本次编译目标所属画布。'''
         return self._document.id
 
+    def production_hash(self) -> str:
+        """跨修订确认时绑定制作归属，忽略画布坐标和显示名称。"""
+        for shot in self._document.cards:
+            if shot.type != 'direction.shot':
+                continue
+            for link in shot.productions:
+                if link.model_card_id != self.card.id:
+                    continue
+                owner = (shot.id, shot.shot_id, link.role, link.position_id)
+                for choice in [shot, *shot.alternatives]:
+                    for position in choice.production_positions:
+                        if position.position_id == link.position_id:
+                            return digest((owner, getattr(choice, 'alternative_id', None), position.purpose))
+                return digest(owner)
+        return digest(None)
+
     def submission_inputs_hash(self) -> str:
         """Bind the input and private route independently of the effective capability hashes."""
         execution = self._model_context.execution_config

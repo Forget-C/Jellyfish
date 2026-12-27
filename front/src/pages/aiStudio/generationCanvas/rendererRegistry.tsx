@@ -18,7 +18,7 @@ export type CardRendererProps = {
   onLocateDesign?: (cardId: string, fieldId: string) => void; editorOpen?: boolean; onUndoDesign?: () => void; onDuplicateDesign?: () => void; initialEntry?: string; savedRevision?: number; documentPending?: boolean; savedCard?: GenerationCard; card: GenerationCard; document: CanvasDocument; projectId: string; onChange: (card: GenerationCard) => void | boolean;
   productionAssociation?: ReactNode
   onLocateProduction?: (id: string) => void
-  onCreateProductions?: (shot: GenerationCard, cards: GenerationCard[]) => void
+  onCreateProductions?: (shot: GenerationCard, cards: GenerationCard[], updateExisting?: boolean) => void
   defaultImageModelId?: string | null
   onTransferProduction?: (id: string) => void
   onModelSelect?: (id: string, source?: 'system-default') => void; modelName?: string | null; defaultModelReason?: string;

@@ -108,7 +108,8 @@ class CanvasRuntime:
             basis = prepared['basis']
             self.db.add(CanvasPreview(token=token, canvas_id=canvas_id, card_id=card_id,
                 revision=canvas.revision, basis_hash=basis.submission_inputs_hash(),
-                capability_hashes=basis.submission_capability_hashes(), expires_at=utcnow() + timedelta(minutes=10)))
+                capability_hashes={**basis.submission_capability_hashes(), 'production': basis.production_hash()},
+                expires_at=utcnow() + timedelta(minutes=10)))
             await self.db.flush()
         target = prepared['nodes'][card_id]
         return CanvasPrecheck(revision=canvas.revision, card_id=card_id, execution_nodes=list(prepared['nodes']),
@@ -116,16 +117,20 @@ class CanvasRuntime:
             diagnostics=prepared['diagnostics'], can_run=prepared['can_run'], preview_token=token)
 
     async def submit(self, canvas_id: str, command: CanvasRunSubmit, *,
-                     operation_source: OperationSource = OperationSource.user) -> dict:
+                     operation_source: OperationSource = OperationSource.user, selection_card: str | None = None) -> dict:
         """同一事务固定单卡输入、创建任务并记录回执。"""
         from app.services.generation_canvas.planner import plan, start_node
         canvas = await CanvasStore(self.db, self.project_id).get(canvas_id, lock=True)
         request_hash = digest(command.model_dump(exclude={'request_id'}))
         receipt = await self._receipt(canvas_id, command.request_id, request_hash)
         if receipt:
+            if selection_card and receipt.get('card_id') != selection_card:
+                raise diagnostic('IDEMPOTENCY_CONFLICT', '请求与生成卡不符', {'card_id': selection_card}, status=409)
             return receipt
         preview = await self.db.get(CanvasPreview, command.preview_token)
-        if preview is None or preview.canvas_id != canvas_id or preview.revision != canvas.revision or preview.expires_at <= utcnow():
+        if (preview is None or preview.canvas_id != canvas_id or preview.expires_at <= utcnow()
+                or (selection_card and preview.card_id != selection_card)
+                or (preview.revision != canvas.revision and (not selection_card or preview.capability_hashes is None))):
             raise diagnostic('PREVIEW_STALE', '执行预检已过期，请重新预检', {'canvas_id': canvas_id}, status=409, blocks=['run'])
         prepared = await plan(CanvasCurrentState(self.db, self.project_id), canvas, CanvasPrecheckRequest(card_id=preview.card_id), lock_config=True)
         basis = prepared['basis']
@@ -135,6 +140,8 @@ class CanvasRuntime:
             raise diagnostic('PREVIEW_STALE', '所选模型或供应商不可用，请重新预检',
                              {**unavailable.target, 'capability': 'model_availability'}, status=409, blocks=['run'])
         same_inputs = basis_hash == preview.basis_hash
+        if selection_card and preview.revision != canvas.revision:
+            same_inputs = same_inputs and preview.capability_hashes.get('production') == basis.production_hash()
         if same_inputs and preview.capability_hashes is not None:
             _require_current_capability(basis, preview.capability_hashes)
         if not same_inputs or not prepared['can_run']:

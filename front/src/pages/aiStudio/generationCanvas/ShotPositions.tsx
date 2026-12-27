@@ -117,11 +117,11 @@ const continuous = (ids: string[], range: string[]) => {
 }
 
 /** 查看某种拍法仅切换编辑上下文，始终以当前安排的连续片段界定范围。 */
-export type ApplyArrangement = (positions: Position[], additions?: { cards: GenerationCard[]; productions: ShotDesignCard['productions'] }) => void
+export type ApplyArrangement = (positions: Position[], additions?: { updateExisting?: boolean; cards: GenerationCard[]; productions: ShotDesignCard['productions'] }) => void
 
 export function ShotArrangements({ document, shot, disabled, onChange, onCreate, planning }: {
   document: CanvasDocument
-  onCreate?: (shot: ShotDesignCard, cards: GenerationCard[]) => void
+  onCreate?: (shot: ShotDesignCard, cards: GenerationCard[], updateExisting?: boolean) => void
   planning: (shot: ShotDesignCard, edit: ApplyArrangement) => ReactNode
   shot: ShotDesignCard; disabled?: boolean; onChange: (shot: ShotDesignCard) => void
 }) {
@@ -159,7 +159,7 @@ export function ShotArrangements({ document, shot, disabled, onChange, onCreate,
     warn(false)
     const next = current ? { ...shot, alternatives: alternatives.map(plan => plan === current ? { ...plan, production_positions } : plan) }
       : { ...shot, production_positions }
-    if (additions) onCreate?.({ ...next, productions: additions.productions }, additions.cards)
+    if (additions) onCreate?.({ ...next, productions: additions.productions }, additions.cards, additions.updateExisting)
     else onChange(next)
   }
   if (disabled && !items.length && !alternatives.length) return null

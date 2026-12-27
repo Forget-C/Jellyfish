@@ -6,6 +6,7 @@ import { StudioGenerationCanvasesService as Canvases, type CanvasCompiledInput, 
 import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
 import { VIDEO_MODES } from '../models/MediaCapabilityFields'
+import { VideoPlanUpdate, appliedVideo } from './VideoPlanUpdate'
 import { ShotJoin } from './ShotJoin'
 import { CanvasModelSelect } from './CanvasModelSelect'
 import { roleByPurpose } from './ShotProductions'
@@ -85,7 +86,7 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
   }, [])
   const { read: readImage, details: images } = useCanvasModelDetails()
   const frames = document.cards?.flatMap(item => item.type === 'content.image' && 'file_id' in item && item.file_id && !item.uploading
-    ? [{ value: item.id, label: externalSourceTitle(t, document, item.id) }] : []) || []
+    ? [{ value: item.id, file_id: item.file_id, label: externalSourceTitle(t, document, item.id) }] : []) || []
   const [imageChoices, setImageChoices] = useState<Record<string, string>>({})
   const imageIds = JSON.stringify(create ? positions.flatMap(({ purpose, position_id, external_sources }) => {
     if (!purpose.endsWith('_frame') || external_sources?.length || shot.productions?.some(p => p.position_id === position_id)) return []
@@ -184,6 +185,7 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
         : '')
     // 暂停的位置保留原安排。能力快照只供比对，执行仍以当前预检为准。
     if (model && !issue && capability) updated[index] = { ...position, video_plan: {
+      first_frame: frame ? { card_id: frame.value, file_id: frame.file_id } : card ? position.video_plan?.first_frame : undefined,
       model_id: model, mode, capability, config: { ...config, resolution },
     } }
     if (draft?.model === '') updated[index] = { ...position, video_plan: undefined }
@@ -305,6 +307,7 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
         const position = updated[index]
         const before = productions.findIndex(item => updated.findIndex(p => p.position_id === item.position_id) > index)
         productions.splice(before < 0 ? productions.length : before, 0, {
+          applied_video: card.type === 'model.video' && position.video_plan ? appliedVideo(position.video_plan) : undefined,
           model_card_id: id, position_id: position.position_id, role: roleByPurpose[position.purpose]!,
         })
         return { ...card, id }
@@ -350,12 +353,13 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
 
 export function ShotPlanning(props: Props) {
   const t = useUiText()
-  const [open, setOpen] = useState<'create' | 'plan'>()
+  const [open, setOpen] = useState<'create' | 'plan' | 'update'>()
   return <>
     <Flex wrap gap="small">
       <WorkbenchButton variant="primary" onClick={() => setOpen('create')}>{t('规划并创建')}</WorkbenchButton>
       <WorkbenchButton variant="quiet" onClick={() => setOpen('plan')}>{t('只规划')}</WorkbenchButton>
+      <WorkbenchButton variant="quiet" onClick={() => setOpen('update')}>{t('更新配置')}</WorkbenchButton>
     </Flex>
-    {open && <PlanningDialog {...props} create={open === 'create'} close={() => setOpen(undefined)} />}
+    {open === 'update' ? <VideoPlanUpdate {...props} close={() => setOpen(undefined)} /> : open && <PlanningDialog {...props} create={open === 'create'} close={() => setOpen(undefined)} />}
   </>
 }

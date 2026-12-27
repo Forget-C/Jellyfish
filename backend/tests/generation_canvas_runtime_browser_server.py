@@ -1902,15 +1902,16 @@ async def lifespan(_app):
                 return httpx.Response(200, content=Path(storyboard_video_fixture).read_bytes(),
                                       headers={'Content-Type': 'video/mp4'})
             assert request.method == 'POST' and request.url.host == 'fixture.test'
-            if os.getenv('CANVAS_SINGLE_FRAME') == '1':
+            if os.getenv('CANVAS_SINGLE_FRAME') == '1' or (storyboard_video_fixture and json.loads(request.content).get('n') == 3):
                 from base64 import b64encode
                 from io import BytesIO
                 from PIL import Image
 
                 # Different pixels make an accidental first-result substitution observable.
-                assert json.loads(request.content)['n'] == 2
+                count = json.loads(request.content)['n']
+                assert count == (2 if os.getenv('CANVAS_SINGLE_FRAME') == '1' else 3)
                 images = []
-                for color in ('navy', 'teal'):
+                for color in ('navy', 'teal', 'gold')[:count]:
                     buffer = BytesIO()
                     Image.new('RGB', (640, 360), color).save(buffer, 'PNG')
                     images.append({'b64_json': b64encode(buffer.getvalue()).decode()})

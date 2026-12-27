@@ -161,6 +161,7 @@ try {
   assert.equal(later.type, 'model.video')
   assert.equal(later.model_id, 'planning-default')
   assert.equal(later.config.seconds, 5)
+  assert.equal(attempts[2].applied_video?.config.seconds, 5)
   assert.equal(later.config.resolution, '720p')
   assert.equal(later.prompt?.segments?.length || 0, 0)
   assert.equal(later.input_bindings?.length || 0, 0)
@@ -188,6 +189,7 @@ try {
   const alt = (await read()).document
   const altShot = alt.cards[0]
   const altPosition = altShot.alternatives[0].production_positions[0]
+  assert.deepEqual(altPosition.video_plan.first_frame, { card_id: 'photo', file_id })
   assert.equal(altPosition.video_plan.mode, 'first_frame')
   assert.deepEqual(altShot.production_positions, after.cards[0].production_positions)
   const altId = altShot.productions.find(item => item.position_id === altPosition.position_id).model_card_id
@@ -373,6 +375,70 @@ try {
   const remaining = (await read()).document.cards[0]
   assert.deepEqual(remaining.production_positions.map(item => !!item.manual_rebuild), [false, false, true, false])
   assert.equal(remaining.productions[0].model_card_id, 'trial-0')
+  const batch = await read()
+  for (const position_id of ['original', 'restored', 'edited']) {
+    batch.document.cards[0].production_positions.push({ ...cuts[1], position_id })
+  }
+  await send(endpoint, update(batch.document, batch.revision), 'PUT')
+  await create()
+  await button('确认创建 3 张').click()
+  await save()
+  const staged = await read()
+  const target = (doc, pos) => doc.cards.find(card => card.id === doc.cards[0].productions.find(link => link.position_id === pos).model_card_id)
+  target(staged.document, 'restored').config.seconds = 8
+  await send(endpoint, update(staged.document, staged.revision), 'PUT')
+  const changed = await read()
+  const doc = changed.document
+  target(doc, 'restored').config.seconds = 5
+  target(doc, 'edited').model_id = 'planning-frame'
+  target(doc, 'gap-1').prompt = target(doc, cuts[1].position_id).prompt
+  target(doc, 'gap-1').config.seed = 123
+  doc.cards[0].productions.push({ ...positions[1], position_id: 'gap-1', model_card_id: 'linked' })
+  for (const pos of doc.cards[0].production_positions.slice(3)) pos.video_plan.config.seconds = 8
+  const invalidBasis = structuredClone(doc)
+  invalidBasis.cards[0].productions.find(p => p.applied_video).applied_video.first_frame = { card_id: 'photo', file_id: '' }
+  assert.equal((await page.request.put(endpoint, { data: update(invalidBasis, changed.revision) })).status(), 422)
+  await send(endpoint, update(doc, changed.revision), 'PUT')
+  const refresh = async () => {
+    await page.reload()
+    await page.locator('article[data-card-id="door"]').press('Enter')
+    await button('更新配置').click({ timeout: 5000 })
+  }
+  await refresh()
+  await page.getByText(/需核对/).first().waitFor()
+  await button('确认更新 3 张').click()
+  await save()
+  const revised = (await read()).document
+  for (const pos of ['gap-1', 'original', 'restored']) {
+    const prior = target(doc, pos)
+    assert.equal(prior.config.seconds, 5)
+    assert.deepEqual(target(revised, pos), { ...prior, config: { ...prior.config, seconds: 8 } })
+  }
+  assert.deepEqual(target(revised, 'edited'), target(doc, 'edited'))
+  assert.deepEqual(revised.cards.find(card => card.id === 'linked'), doc.cards.find(card => card.id === 'linked'))
+  const prepared = await send(studio + '/generation-canvases/' + id + '/precheck?project_id=canvas-project', { card_id: two })
+  assert.equal(prepared.input.text, prompts[1])
+  await refresh()
+  assert.ok(await button('确认更新 0 张').isDisabled())
+  await button('取消').last().click()
+  await closeCanvasDetails(page)
+  const frameBatch = await read()
+  const ready = frameBatch.document.cards[0].production_positions
+  ready.find(pos => pos.position_id === 'original').video_plan = altPosition.video_plan
+  const missing = structuredClone(altPosition.video_plan)
+  missing.first_frame.file_id = crypto.randomUUID()
+  ready.find(pos => pos.position_id === 'restored').video_plan = missing
+  await send(endpoint, update(frameBatch.document, frameBatch.revision), 'PUT')
+  await refresh()
+  await page.getByText(/首帧来源已变化/).waitFor({ timeout: 4000 })
+  await button('确认更新 1 张').click()
+  await save()
+  const withFrame = (await read()).document
+  assert.deepEqual(target(withFrame, 'restored'), target(revised, 'restored'))
+  const framed = target(withFrame, 'original')
+  assert.equal(framed.model_id, 'planning-frame')
+  assert.equal(framed.config.ratio, 'auto')
+  assert.deepEqual(framed.input_bindings.map(binding => binding.source), altVideo.input_bindings.map(binding => binding.source))
   const receipts = await send(controls)
   assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
   console.log('Shot planning passed', id)
