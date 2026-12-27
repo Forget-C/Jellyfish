@@ -8,7 +8,7 @@ from app.models.studio_projects import ShootingPlan
 from app.models.task import Task
 from app.schemas.studio.chapter_sources import PlanLoss, PlanTaskLoss
 from app.services.chapters.confirmation_review import digest
-from app.services.studio.plan_references import player_images, visible_plan_references
+from app.services.studio.plan_references import player_images, production_images, visible_plan_references
 from app.services.task_service import TaskService
 
 
@@ -22,8 +22,13 @@ async def losses(db, chapter, plan_id=None, *, lock=False):
         if plan_id:
             raise HTTPException(404, '找不到该拍摄方案')
         return []
+    def production_ids(plan):
+        design = plan.design_data or {}
+        return [file_id for _, file_id, _ in production_images(
+            design.get("_still_positions"), design.get("_video_positions"), design.get("_alternatives"))]
+
     uses = {plan.id: [row['reference_file_id'] for row in plan.object_designs or [] if row.get('reference_file_id')]
-            + [ref['file_id'] for _, _, _, ref in player_images(plan.shots)] for plan in plans}
+            + [ref['file_id'] for _, _, _, ref in player_images(plan.shots)] + production_ids(plan) for plan in plans}
     ids = {file_id for rows in uses.values() for file_id in rows}
     references, hidden = await visible_plan_references(db, ids, {chapter.project_id}) if ids else ([], set())
     jobs = select(Task.id, Task.target_id, Task.title, Task.status).where(

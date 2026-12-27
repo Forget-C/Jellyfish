@@ -301,6 +301,37 @@ try {
       const locations = async () => (await send(studio + '/files/' + file)).plan_locations
       assert.equal((await locations()).length, 2)
       assert.equal((await send(detail + '/discard-preview')).plan.references.length, 2)
+      const changeStill = async attach => {
+        await page.getByRole('button', { name: '修改制作位置' }).nth(2).click()
+        if (attach) {
+          await click('复用项目图片')
+          await page.getByTitle('mill', { exact: true }).click()
+        } else await page.getByRole('button', { name: /解除图片/ }).click()
+        const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click('保存制作位置')
+        const next = (await (await saved).json()).data
+        assert.deepEqual(next.video_positions, result.video_positions)
+        assert.deepEqual(next.shots, result.shots)
+        assert.deepEqual(next.position_prompts, result.position_prompts)
+        result = next
+        assert.deepEqual(await send(detail), result)
+      }
+      await changeStill(false)
+      assert.deepEqual((await locations()).map(row => row.purpose), ['固定承接'])
+      assert.equal((await page.request.delete(studio + '/files/' + file)).status(), 409)
+      const stillId = result.still_positions[2].position.position_id
+      await click('直配视频')
+      await page.getByLabel('承接画面来源').selectOption('still:' + stillId, { timeout: 3000 })
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('保存视频安排')
+      result = (await (await saved).json()).data
+      assert.deepEqual(result.video_positions[0].segment.bridge, { kind: 'follow_still', still_id: stillId })
+      assert.deepEqual(await locations(), [])
+      await page.getByText(/动态跟随替代画面.*等待图片/).first().waitFor({ timeout: 4000 })
+      await changeStill(true)
+      assert.deepEqual((await locations()).map(row => row.purpose), ['图片安排', '动态承接'])
+      assert.deepEqual(result.video_positions[1].references, [])
+      await page.getByText(/动态跟随替代画面.*核对原件/).first().waitFor({ timeout: 4000 })
     }
     if (videoPrompt) {
       const texts = page.getByLabel('视频提示词正文')
