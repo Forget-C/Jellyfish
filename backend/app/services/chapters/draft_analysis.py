@@ -77,7 +77,7 @@ async def submit_analysis(db: AsyncSession, project_id: str, chapter_id: str, dr
         Task.target_id == f'{draft.id}:{edit.revision}', Task.status == 'failed').with_for_update())
     # 迟到响应只结算用量，不能撤销已向用户告知的重复计费风险。
     pending = previous and (previous.error_code == 'chapter_request_unknown'
-                            or (previous.storyboard_interaction or {}).get('request_state') == 'pending')
+                            or (previous.execution_state or {}).get('request_state') == 'pending')
     if accept_duplicate_charge_for != (previous.id if pending else None):
         raise HTTPException(409, '请核对原划分任务并确认重复计费风险')
     request = edit.model_dump(mode="json")

@@ -63,12 +63,16 @@ class Task(Base, TimestampMixin):
         """共享章节执行断点仅归执行进展，未接入的其他业务保留原存放位置。"""
         if self.kind == "chapter_analysis" and self.execution_progress is not None:
             return self.execution_progress.get("chapter")
+        if self.kind == "directing_divide" and self.execution_progress is not None:
+            return self.execution_progress.get("division")
         return self.storyboard_interaction
 
     @execution_state.setter
     def execution_state(self, state: dict[str, Any]) -> None:
         if self.kind == "chapter_analysis" and self.execution_progress is not None:
             self.execution_progress = {**self.execution_progress, "chapter": state}
+        elif self.kind == "directing_divide" and self.execution_progress is not None:
+            self.execution_progress = {**self.execution_progress, "division": state}
         else:
             self.storyboard_interaction = state
 

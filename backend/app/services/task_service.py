@@ -42,7 +42,7 @@ from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.chapters.simplification import freeze_editor
 from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
-    chapter_entry, finish_source, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
+    chapter_entry, finish_source, freeze_division, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
     consistent_source_usage, track_source, transfer_exploration,
 )
 from app.services.chat.lab_activity import analysis_activity, split_operation, start_analysis
@@ -261,6 +261,12 @@ class TaskService:
         if kind in METERED_OPERATIONS and "agent_output_version" in snapshot:
             freeze_editor(row, self.db.access.principal)
         prior = previous.input_snapshot if previous else {}
+        if kind == 'directing_divide':
+            requests, seconds = task_budget.LIMITS[kind]
+            accepted = prior.get('division_limits', {})
+            frozen_snapshot['division_limits'] = dict(requests=min(requests, accepted.get('requests', requests)),
+                                                      seconds=min(seconds, accepted.get('seconds', seconds)))
+            freeze_division(row, self.db.access.principal, prior)
         if kind == 'chapter_analysis':
             if not chapter_entry(row):
                 raise HTTPException(422, '章节分析目标或范围无效')
@@ -292,7 +298,8 @@ class TaskService:
                 for field in ('delivery', 'reading', 'search_results', 'search_ranges'):
                     usage.pop(field, None)
             # 请求中断时最后一个检查点早于实际停止，终态回执还包括等待本次响应的时间。
-            measured = state.get('previous_task_seconds', 0) + state.get('receipt', {}).get('elapsed_ms', 0) / 1000
+            receipt = (previous.execution_progress or state).get('receipt', {}) if kind == 'directing_divide' else state.get('receipt', {})
+            measured = state.get('previous_task_seconds', 0) + receipt.get('elapsed_ms', 0) / 1000
             used = max(state.get('used_seconds', 0), measured)
             saved = state.get('organization') if previous.error_code == 'chapter_request_unknown' else None
             row.execution_state = dict(organization=saved, budget_usage=usage,

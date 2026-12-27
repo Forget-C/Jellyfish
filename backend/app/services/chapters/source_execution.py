@@ -52,6 +52,8 @@ def _basis(task):
              snapshot.get("operation_root"), snapshot.get("agent_input"), snapshot.get("agent_request"),
              snapshot.get("source_limits"), snapshot.get("model_execution_basis"),
              snapshot.get("first_basis_version"), snapshot.get("partial_basis_version")]
+    if task.kind == "directing_divide":
+        facts.extend([task.target_type, snapshot.get("division_limits"), snapshot.get("task_public_metadata")])
     if task.target_type == "chapter_draft_analysis":
         facts.extend([snapshot.get("task_public_metadata"), snapshot.get("last_restoration"),
                       snapshot.get("draft_basis_version")])
@@ -60,6 +62,37 @@ def _basis(task):
     if "source_plan" in snapshot:
         facts.append(snapshot["source_plan"])
     return sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
+
+
+def freeze_division(task, principal, prior):
+    """同稿重试沿用原操作。划分使用独立依据，不能取得原文分析策略或创建其待核索引。"""
+    task.tenant_id = principal.membership.tenant_id
+    task.input_snapshot["operation_root"] = prior.get("operation_root", task.id)
+    task.execution_progress = {"format_version": 1, "division": {}, "division_basis": _basis(task)}
+
+
+def division_admission(task, principal, budget):
+    """核实划分的冻结稿件和当前领取身份。工作台划分保留纯文字能力。"""
+    state = task.execution_progress or {}
+    snapshot = task.input_snapshot
+    if (state.get("format_version") != 1 or state.get("division_basis") != _basis(task)
+            or task.tenant_id != principal.membership.tenant_id or task.initiator_user_id != principal.user.user_id
+            or task.target_type not in ("storyboard_division", "directing_chapter")):
+        raise ProviderDataError("划分依据已失效")
+    model = snapshot["model_execution_basis"]
+    features = describe_operation(model["provider_key"], model["model_name"],
+                                  ModelCapabilityProfile.model_validate(model.get("capability_profile") or {}),
+                                  operation="chat").features
+    scope = frozenset({f"{task.target_id}:0:{len(snapshot['agent_input']['script_text'])}"})
+    context = ExecutionContext(principal, "task", task.id, snapshot["operation_root"], task.kind, scope,
+                               state["division_basis"], scope, supports_tools=features.tool_results,
+                               claim_id=task.worker_instance_id)
+    policy = ExecutionPolicy(budget.requests, budget.task_limits["tools"], budget.task_limits["corrections"],
+                             requires_tools=task.target_type == "storyboard_division")
+    accepted = admit(context, policy)
+    if accepted.action != "request":
+        raise ProviderDataError(f"划分请求未获准：{accepted.reason}")
+    return accepted
 
 
 def freeze_source(task, principal):
@@ -219,7 +252,8 @@ def _apply_work(row, admission, ledger, facts, work, *, model=None):
 
 def reserve_source(root, row, principal, budget, body, output):
     """宿主持有根任务和载体锁。临时估算只为组装输出参数，正式发送按实际 JSON 核准。"""
-    admission = source_admission(row, principal, budget=budget)
+    admission = (division_admission(row, principal, budget) if row.kind == "directing_divide"
+                 else source_admission(row, principal, budget=budget))
     context = admission.context
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     operation = dict(root.execution_state["operation_usage"])
@@ -232,7 +266,7 @@ def reserve_source(root, row, principal, budget, body, output):
         raise ProviderDataError("章节查证需要允许自主调用工具，请检查模型工具选择参数")
     layers = {
         "operation": _layer(budget.operation_limits, operation, budget.estimate, output),
-        "task": _layer(budget.task_limits, previous, budget.estimate, 0),
+        "task": _layer(dict(budget.task_limits, requests=budget.requests), previous, budget.estimate, 0),
     }
     cap = budget.input_cap
     if budget.context_window:
@@ -257,7 +291,8 @@ def reserve_source(root, row, principal, budget, body, output):
     delta = record.reserved["input"] - budget.estimate
     for usage in (budget.usage, operation):
         usage["input"] += delta
-        usage["pending_input"] += delta
+        if budget.source_basis:
+            usage["pending_input"] += delta
     budget.operation_used.update(operation)
     budget.estimate = record.reserved["input"]
     budget.current_response = None
@@ -276,7 +311,8 @@ def reserve_source(root, row, principal, budget, body, output):
     row.execution_state = {**row.execution_state, "budget_usage": budget.usage,
                            "dispatch_budget": budget.report()}
     row.execution_state.pop("provisional_request", None)
-    track_source(root, row, "reserved", ref.call_id)
+    if budget.source_basis:
+        track_source(root, row, "reserved", ref.call_id)
 
 
 def settle_source(root, row, budget):
@@ -293,7 +329,8 @@ def settle_source(root, row, budget):
             budget.usage["delivery"][index].update(material=digest, received=budget.usage["requests"])
     receipt = dict(call, settled=settled, status="received" if budget.current_response else "failed")
     row.execution_progress = {**state, "calls": {**state["calls"], budget.source_call: receipt}}
-    track_source(root, row, "received" if budget.current_response else None, budget.source_call)
+    if budget.source_basis:
+        track_source(root, row, "received" if budget.current_response else None, budget.source_call)
     budget.source_call = None
 
 

@@ -185,7 +185,7 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
         async with access.session() as db:
             try:
                 current = await resolve_task_model_execution(
-                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task) or task.kind == 'shooting_direction',
+                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task) or task.kind in ('shooting_direction', 'directing_divide'),
                 )
             except ProviderDataError as error:
                 raise DispatchDenied("task_model_unavailable", "原模型已停用或接入已变化") from error
@@ -250,10 +250,11 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                     size = len(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode())
                     if size > budget.input_cap or budget.context_window and size + limit > budget.context_window:
                         raise DispatchDenied("task_limit_exceeded", "模型上下文容量不足")
-                if chapter_entry(task):
+                if chapter_entry(task) or (task.kind == "directing_divide" and budget.operation_root):
                     from app.services.chapters.analysis import verify_analysis_basis
                     try:
-                        await verify_analysis_basis(db, task)
+                        if chapter_entry(task):
+                            await verify_analysis_basis(db, task)
                         await TaskService(db).approve_chapter_dispatch(budget, body, limit)
                         await db.commit()
                     except (HTTPException, ProviderDataError, AnalysisBasisChanged) as exc:

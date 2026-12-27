@@ -80,3 +80,12 @@ def test_unknown_case_rejected_before_launch(monkeypatch):
     monkeypatch.setattr('tests.agent_validation.shooting_baseline.workload', unexpected_launch)
     with pytest.raises(ValueError, match='bench-typo'):
         measure('bench-typo')
+
+
+@pytest.mark.parametrize('scope', ['projects/project', 'library'])
+def test_appearance_optimization(scope):
+    result, opened, receipts = measure(scope + '/optimize')
+    assert result['status'] == 'succeeded'
+    assert opened['result']['text'] == '黑色短发，左眉有疤。'
+    request, = receipts
+    assert request['request']['messages'][-1]['content'] == '黑色短发，左眉疤痕。'
