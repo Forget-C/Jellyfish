@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Checkbox, Empty, Flex } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
-import type { CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, ImageModelCard, ShotDesignCard, TextModelCard, VideoModelCard } from '../../../services/generated'
+import type { CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, CanvasSnapshot, ImageModelCard, ShotDesignCard, TextModelCard, VideoModelCard } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { sourceKey } from './promptRules'
@@ -14,13 +14,14 @@ type Model = ImageModelCard | TextModelCard | VideoModelCard
 export type ProductionContext = {
   canvas: CanvasDocument
   catalog?: CanvasCatalog
+  runs: CanvasSnapshot['runs']
   nodes: Record<string, CanvasNodeRead>
   outputs?: Record<string, CanvasResolvedOutput[]>
   onLocate: (id: string, reveal?: boolean) => void
 }
 
 /** 只读当前制作关系和最近运行快照。条件预检与提交仍由原卡发起。 */
-export function GenerationControl({ canvas, catalog, nodes, outputs, onLocate, onPrerequisite, onResults, expanded, toggle, selected, scroll, checked, setChecked, filter, setFilter }: ProductionContext & {
+export function GenerationControl({ canvas, catalog, nodes, runs, outputs, onLocate, onPrerequisite, onResults, expanded, toggle, selected, scroll, checked, setChecked, filter, setFilter }: ProductionContext & {
   checked: string[]
   setChecked: (ids: string[]) => void
   filter: string
@@ -46,6 +47,23 @@ export function GenerationControl({ canvas, catalog, nodes, outputs, onLocate, o
   const byId = new Map(models.map(card => [card.id, card]))
   const shots = cards.filter((card): card is ShotDesignCard => card.type === 'direction.shot')
   const assigned = new Set(shots.flatMap(shot => shot.productions?.map(item => item.model_card_id) ?? []))
+  // 同一位置没有显式主卡时不能按数组顺序推断。外部成果与备选仅允许单独加入。
+  // 更晚的失败或取消不能抹掉先前的成功记录。
+  const completed = new Set(runs.flatMap(run => run.nodes.filter(node =>
+    node.status === 'succeeded' || node.result_set_id || node.outputs.length).map(node => node.card_id)))
+  const exceptions = new Map<string, string>()
+  for (const shot of shots) {
+    const positions = arrangedPositions(shot)
+    for (const link of shot.productions ?? []) {
+      const position = positions.find(item => item.position_id === link.position_id)
+      const reason = !position ? '制作目标待核实'
+        : position.external_sources?.length ? '外部成果仍保留，另行尝试'
+          : position.alternative ? '备选尝试，不切换拍法'
+            : (shot.productions ?? []).filter(item => item.position_id === link.position_id).length > 1
+              ? '多张尝试卡，请单独指定' : undefined
+      if (reason) exceptions.set(link.model_card_id, reason)
+    }
+  }
   const unlinked = models.filter(card => !assigned.has(card.id))
   const { details, read } = useCanvasModelDetails()
   useEffect(() => {
@@ -74,16 +92,20 @@ export function GenerationControl({ canvas, catalog, nodes, outputs, onLocate, o
     const capability = card.model_id && details.get(card.model_id)?.option?.capability
     const incomplete = !text || !capability || card.type !== 'model.' + capability.modality
     const media = card.type === 'model.image' || card.type === 'model.video'
-    const ready = !!outputs && media && !incomplete && !waiting && !activeNode(node)
+    const ready = !!outputs && media && !incomplete && !waiting && !activeNode(node) && node?.status !== 'blocked'
+    const produced = current.length > 0 || completed.has(card.id)
+    const pending = !outputs || activeNode(node)
+    const reason = exceptions.get(card.id) ?? (shots.length && !assigned.has(card.id) ? '制作目标待核实' : undefined)
+    const automatic = ready && !produced && !reason
     const matches: Record<string, boolean> = {
       全部: true, 图片: card.type === 'model.image', 视频: card.type === 'model.video',
-      未生成: !!outputs && !current.length && !node?.outputs.length && !activeNode(node),
+      未生成: !pending && !produced,
       可以生成: ready, 等待素材: waiting, 需要处理: !!incomplete || node?.status === 'blocked',
       上次失败: node?.status === 'failed',
       输入变化: current.some(item => item.basis_current === false) || resultOnlyInHistory(node, current),
       有成果未选片: media && [...current, ...(node?.outputs ?? [])].some(item => !!item.file_id && item.available !== false),
     }
-    return [card.id, { references, text, ready, media, visible: matches[filter] }]
+    return [card.id, { references, text, ready, media, automatic, reason, produced, pending, visible: matches[filter] }]
   }))
   const visible = (id: string) => states.get(id)?.visible
   const visibleIds = models.filter(card => visible(card.id)).map(card => card.id)
@@ -96,8 +118,8 @@ export function GenerationControl({ canvas, catalog, nodes, outputs, onLocate, o
     }
     setChecked([...next])
   }
-  const checkbox = (label: string, ids: string[], caption?: string) => {
-    const targets = [...new Set(ids.filter(id => visible(id) && states.get(id)?.media))]
+  const checkbox = (label: string, ids: string[], caption?: string, individual = false) => {
+    const targets = [...new Set(ids.filter(id => visible(id) && (individual ? states.get(id)?.media : states.get(id)?.automatic)))]
     if (!targets.length) return null
     const count = targets.filter(id => selectedIds.has(id)).length
     const mixed = count > 0 && count < targets.length
@@ -122,7 +144,7 @@ export function GenerationControl({ canvas, catalog, nodes, outputs, onLocate, o
     const count = outputs?.[card.id]?.length ?? 0
     return <article key={card.id} className="generation-drawer-row" aria-current={card.id === selected}>
       <Flex vertical gap={4}>
-        <Flex gap="small">{checkbox(t('选择{{name}}', { name: title }), [card.id])}<strong>{title}</strong></Flex>
+        <Flex gap="small">{checkbox(t('选择{{name}}', { name: title }), [card.id], undefined, true)}<strong>{title}</strong></Flex>
         <span>{card.model_id ? details.get(card.model_id)?.option?.name || card.model_id : t('未选择模型')}
           {seconds ? ' · ' + t('{{count}} 秒', { count: seconds }) : ''} · {t(text ? '已填写正文' : '未填写正文')}</span>
         {references.map(({ binding, source, output, waiting }) => {
@@ -141,6 +163,12 @@ export function GenerationControl({ canvas, catalog, nodes, outputs, onLocate, o
           </Flex>
         })}
         <small>{t(canvasNodeStatusLabels[node?.status] || '尚未生成')} · {outputs ? count ? t('{{count}} 项成果', { count }) : t('尚无成果') : t('正在读取成果')}</small>
+        {state.media && <>
+          {state.reason && <small>{t(state.reason)}</small>}
+          {state.produced && <small>{t('已产出，勾选将重做，可能再次计费')}</small>}
+          {state.pending && <small>{t('待核实')}</small>}
+          {references.some(ref => ref.waiting) && <small>{t('待承接')}</small>}
+        </>}
         {node?.error_message && <small>{node.error_message}</small>}
         <Flex wrap gap="small">
           <Button size="small" onClick={() => onLocate(card.id)}>{t('定位原卡')}</Button>
@@ -152,12 +180,13 @@ export function GenerationControl({ canvas, catalog, nodes, outputs, onLocate, o
 
   return <Flex ref={list} vertical gap="small" className="generation-control">
     <small>{t('在原卡编辑和生成，在任务中心查看技术详情。')}</small>
+    <small>{t('批量勾选仅含明确就绪的当前目标。勾选不代表授权或正式选用。')}</small>
     <Flex gap="small" wrap align="center">
       <select aria-label={t('筛选生成卡')} value={filter} onChange={event => setFilter(event.target.value)}>
         {['全部', '图片', '视频', '未生成', '可以生成', '等待素材', '需要处理', '上次失败', '输入变化', '有成果未选片'].map(name =>
           <option key={name} value={name}>{t(name)}</option>)}
       </select>
-      {checkbox(t('全选媒体卡'), visibleIds, t('全选媒体卡'))}
+      {checkbox(t('选择未生成项'), visibleIds, t('选择未生成项'))}
       <small>{t('已选 {{count}} 张，筛选外 {{hidden}} 张', { count: checked.length, hidden: checked.filter(id => !visible(id)).length })}</small>
     </Flex>
     {filter !== '全部' && !visibleIds.length && <Empty description={t('没有符合筛选条件的生成卡')} />}
