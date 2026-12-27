@@ -71,3 +71,24 @@ def test_provider_disabled_before_asset_retry():
         assert [row['http'] for row in receipts] == [503]
         assert result['status'] == 'failed' and result['error_code'] == 'task_model_unavailable'
         assert result['usage']['stages']['script_character_portrait']['requests'] == 1
+
+
+@pytest.mark.parametrize('target, action', [('projects/project', 'extract'), ('library', 'optimize')])
+def test_appearance_unknown_replays_original_task(target, action):
+    from .test_admission import execute
+
+    assert not (BACKEND / '.env').exists()
+    replies = iter([('', 'unknown'), ('不应发送', 'stop')])
+    with workload(replies, provider_handler=provider) as (client, _, receipts, launch):
+        path = '/api/v1/studio/generation-tasks/' + target + '/appearance-assistance'
+        headers = {'Idempotency-Key': 'appearance-unknown'}
+        body = dict(action=action, text='左眉有疤')
+        accepted = client.post(path, headers=headers, json=body)
+        result = execute(client, launch(), accepted)
+        assert result['status'] == 'failed' and result['error_code'] == 'dispatch_unknown', result
+        replay = client.post(path, headers=headers, json=body).raise_for_status().json()['data']
+        assert replay['task_id'] == result['task_id'] and replay['reused']
+        assert client.post(path, headers=headers, json=dict(body, text='黑色短发')).status_code == 409
+        request, = receipts
+        assert request['request']['messages'][-1] == dict(role='user', content='左眉有疤')
+        assert not request['request'].get('tools') and not result['outputs']
