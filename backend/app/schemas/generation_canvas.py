@@ -543,6 +543,35 @@ class ShotProductionPosition(BaseModel):
     intent: str = ''
 
 
+class ShotAlternative(BaseModel, extra='forbid'):
+    """整镜必须显式指定，避免失效片段意外扩大替代范围。"""
+    alternative_id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
+    replaces: Literal['whole'] | Annotated[list[str], Field(min_length=1)]
+    production_positions: list[ShotProductionPosition] = Field(default_factory=list)
+
+
+def validate_alternatives(positions: list[ShotProductionPosition], alternatives: list[ShotAlternative]):
+    """仅允许连续原片段。相同范围可有多种拍法，不同范围须互斥。"""
+    segments = [p.position_id for p in positions if p.purpose == 'segment']
+    if len({a.alternative_id for a in alternatives}) != len(alternatives):
+        raise ValueError('同一镜头的备选拍法身份不能重复')
+    occupied = {}
+    for alternative in alternatives:
+        scope = alternative.replaces
+        if scope == 'whole':
+            if any(a.replaces != 'whole' for a in alternatives):
+                raise ValueError('整镜与局部替代范围重叠，请先整理拍法')
+            continue
+        if scope[0] not in segments:
+            raise ValueError('替代片段不存在')
+        start = segments.index(scope[0])
+        if segments[start:start + len(scope)] != scope:
+            raise ValueError('请选择顺序连续的原片段')
+        for key in scope:
+            if occupied.setdefault(key, scope) != scope:
+                raise ValueError('替代范围重叠，请先整理拍法')
+
+
 class ShotParticipantReference(BaseModel, extra='forbid'):
     """固定本画布图片的使用意图，不能借此为画布增加未授权文件。"""
     card_id: Text
@@ -573,6 +602,7 @@ class ShotDesignCard(DesignCard):
     design_exceptions: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
     participants: list[ShotParticipant] = Field(default_factory=list, exclude_if=lambda value: not value)
     production_positions: list[ShotProductionPosition] = Field(default_factory=list, exclude_if=lambda value: not value)
+    alternatives: list[ShotAlternative] = Field(default_factory=list, exclude_if=lambda value: not value)
     productions: list[ShotProduction] = Field(default_factory=list, exclude_if=lambda value: not value)
     narrative_role: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     visible_result: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
@@ -596,8 +626,10 @@ class ShotDesignCard(DesignCard):
             raise ValueError('同一镜头的参与者身份不能重复')
         if any(item.binding_id and item.binding_id not in bindings for item in self.participants):
             raise ValueError('参与对象关联已变化，请核对参与者')
-        positions = {item.position_id: item.purpose for item in self.production_positions}
-        if len(positions) != len(self.production_positions):
+        validate_alternatives(self.production_positions, self.alternatives)
+        arranged = [*self.production_positions, *(p for alt in self.alternatives for p in alt.production_positions)]
+        positions = {item.position_id: item.purpose for item in arranged}
+        if len(positions) != len(arranged):
             raise ValueError('同一镜头的制作位置身份不能重复')
         roles = {'key_frame': 'image', 'start_frame': 'start_frame', 'end_frame': 'end_frame',
                  'video': 'segment', 'segment': 'segment'}
@@ -1095,6 +1127,7 @@ class CanvasRunProduction(BaseModel):
     role: str
     position_id: str | None = None
     purpose: str | None = None
+    alternative_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasRunAccepted(BaseModel):

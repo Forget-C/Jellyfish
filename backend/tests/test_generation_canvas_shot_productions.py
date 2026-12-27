@@ -125,7 +125,8 @@ async def test_attempt_requires_matching_position_in_same_shot(runtime, position
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent', 'mysql-first-run'], indirect=True)
-async def test_admission_keeps_original_shot_and_position_after_card_transfer(runtime):
+@pytest.mark.parametrize('alternative', [False, True])
+async def test_admission_keeps_original_shot_and_position_after_card_transfer(runtime, alternative):
     from tests.test_generation_canvas_images import image_card, accept
 
     await image_card(runtime, 1)
@@ -136,6 +137,9 @@ async def test_admission_keeps_original_shot_and_position_after_card_transfer(ru
          'productions': []}
         for key in ('one', 'two')
     ]
+    if alternative:
+        first['alternatives'] = [{'alternative_id': 'night', 'replaces': 'whole',
+                                  'production_positions': first.pop('production_positions')}]
     first['productions'].append({'model_card_id': 'image', 'role': 'start_frame', 'position_id': 'one-start'})
     document['cards'].extend([first, second])
     response = await save(runtime, document, 2, 'assign')
@@ -152,7 +156,23 @@ async def test_admission_keeps_original_shot_and_position_after_card_transfer(ru
     assert receipt['card_id'] == 'image'
     assert receipt['production'] == {
         'shot_card_id': 'one', 'shot_id': 'shot-one', 'role': 'start_frame',
-        'position_id': 'one-start', 'purpose': 'start_frame'}
+        'position_id': 'one-start', 'purpose': 'start_frame',
+        **({'alternative_id': 'night'} if alternative else {})}
     history = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs']
     assert len(history) == 1 and history[0]['id'] == receipt['run_id']
     assert history[0]['production'] == receipt['production']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('other', ['whole', [], ['b'], ['b', 'c'], ['a', 'c'], ['b', 'a'], ['x']])
+async def test_ambiguous_substitution_preserves_original_order(runtime, other):
+    document = runtime.document
+    document['cards'].append({'id': 'door', 'type': 'direction.shot',
+        'production_positions': [{'position_id': key, 'purpose': 'segment'} for key in 'abc'],
+        'alternatives': [{'alternative_id': 'first', 'replaces': ['a', 'b']}]})
+    assert (await save(runtime, document, 1, 'arrange')).is_success
+    before = (await runtime.client.get(runtime.url)).json()['data']
+    document['cards'][-1]['alternatives'].append({'alternative_id': 'other', 'replaces': other})
+    assert (await save(runtime, document, 2, 'ambiguous')).status_code == 422
+    after = (await runtime.client.get(runtime.url)).json()['data']
+    assert after['revision'] == before['revision'] and after['document'] == before['document']
