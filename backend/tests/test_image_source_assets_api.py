@@ -288,7 +288,21 @@ async def test_invalid_upload_and_request_conflict(client):
 
 
 @pytest.mark.asyncio
-async def test_role_conversion_permissions_and_generation(client):
+async def test_deleted_role_is_not_an_accessible_source(client):
+    actor = (await client.get("/api/v1/studio/entities/actor/converted")).json()["data"]
+    assert actor["source_kind"] == "character"
+    assert actor["source_character_id"] is None
+    assert actor["source_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_role_conversion_permissions_and_generation(client, client_db):
+    from app.models.studio import Character
+    response = await client.post("/api/v1/studio/projects", json={"id": "p", "name": "原项目", "style": "真人都市"})
+    assert response.status_code == 201
+    async with client_db[1]() as db:
+        db.add(Character(id="role", project_id="p", name="原角色", library_copy_id="converted"))
+        await db.commit()
     assert (await client.get("/api/v1/studio/entities/actor/converted")).json()["data"]["origin"] == "project"
     listed = (await client.get("/api/v1/studio/entities/actor", params={"source": "role_conversion"})).json()["data"]["items"]
     assert [item["id"] for item in listed] == ["converted"]
