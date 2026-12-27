@@ -87,6 +87,7 @@ services/generation_canvas/assistant_auto_review.py review build_provider_agent_
 services/generation_canvas/assistant_conflict_confirmation.py resolve_conflict_choice CanvasAssistant(db, project_id).send
 services/generation_canvas/assistant_delegation.py _consult agent.ainvoke
 services/generation_canvas/assistant_delegation.py _consult create_deep_agent
+services/generation_canvas/assistant_execution.py summarize client.ainvoke
 services/generation_canvas/assistant_stream.py invoke_with_reply agent.ainvoke
 services/generation_canvas/assistant_stream.py invoke_with_reply agent.astream
 services/generation_canvas/assistant_versioned_approval.py _resume_confirmation_revisions assistant.send

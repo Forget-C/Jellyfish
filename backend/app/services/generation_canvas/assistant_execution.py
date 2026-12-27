@@ -5,10 +5,15 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
 from math import ceil
+from time import time
 from uuid import uuid4
 
+from deepagents.backends import StateBackend
+from deepagents.middleware.summarization import DEEPAGENTS_DEFAULT_SUMMARY_PROMPT, create_summarization_middleware
 from fastapi import HTTPException
 from langchain_core.messages import convert_to_messages
+from langchain_core.messages.utils import get_buffer_string
+from langgraph.constants import TAG_NOSTREAM
 from pydantic import TypeAdapter
 
 from app.agent_execution import (
@@ -20,6 +25,7 @@ from app.agent_execution import (
 from app.core.contracts.model_provider import DispatchStopped
 from app.core.integrations.media_provider import ProviderDataError
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
+from app.services.chat.compaction import COMPACTION_TIMEOUT_SECONDS
 from app.services.chat.tool_results import model_input_tokens
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit
@@ -31,6 +37,7 @@ from app.services.llm.task_dispatch import on_dispatch_loop
 
 specialist_plan = ContextVar('canvas_specialist_plan', default=None)
 specialist_id = ContextVar('canvas_specialist', default=None)
+_summarizing = ContextVar('canvas_summarizing', default=False)
 _repair = ContextVar('canvas_preview_repair', default=None)
 
 
@@ -191,7 +198,8 @@ def _reservation(state):
             return result
 
         control = ExecutionControl(rules.check, decide, receipt)
-        if repair := _repair.get():
+        repair = None if _summarizing.get() else _repair.get()
+        if repair:
             diagnosis, kind = repair
             problem = Problem(state['goal'], state['scope'], 'canvas_preview', kind, state['basis'])
             work = replace(work, correction=Correction(diagnosis, kind, frozenset({problem})))
@@ -324,6 +332,8 @@ async def reserve_reply(access, db, body, caps, model_id):
         raise HTTPException(409, 'Canvas assistant request not allowed') from error
     state['calls'].update(siblings)
     state['requests'][ref.call_id].update(model_id=model_id, specialist=specialist)
+    if _summarizing.get():
+        state['requests'][ref.call_id]['purpose'] = 'runtime_summary'
     session.pending_request = {**pending, 'execution_progress': state}
     turn_id = pending['command']['request_id']
     await db.commit()
@@ -350,3 +360,87 @@ async def reserve_reply(access, db, body, caps, model_id):
             raise IncompleteCanvasReply('模型连接中断，回复未完成。')
 
     return on_dispatch_loop(settle)
+
+
+def compaction_dispatch(access, session, material, caps):
+    """首个被压缩的轮次保存独立操作。重试沿用累计，段间逐次核对会话和模型。"""
+    principal = access.access.principal
+    generation, watermark = session.conversation_generation, session.sequence
+    previous = session.compaction
+    key = (access.canvas_id, material[0]['turn_id'])
+    scope = f'compact:{access.canvas_id}:{generation}:{key[1]}'
+    owner = uuid4().hex
+    deadline = time() + COMPACTION_TIMEOUT_SECONDS
+    digest = CanvasStore.command_digest({'previous': previous, 'turns': material})
+
+    def unchanged(current):
+        return (current and current.conversation_generation == generation and current.sequence == watermark
+                and current.compaction == previous and not current.pending_request)
+
+    async def reserve(db, body, model_id):
+        current = await db.get(CanvasAssistantSession, access.canvas_id, with_for_update=True, populate_existing=True)
+        if not unchanged(current):
+            raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
+        origin = await db.get(CanvasAssistantTurn, key, with_for_update=True)
+        progress = origin.execution_progress or {}
+        state = progress.get('compaction') or {
+            'initiator': principal.user.user_id, 'tenant_id': principal.membership.tenant_id,
+            'operation_id': uuid4().hex, 'goal': 'canvas_compact', 'scope': scope, 'limits': OPERATION_LIMITS.copy(),
+        }
+        if (state['scope'] != scope or state['initiator'] != principal.user.user_id
+                or state['tenant_id'] != principal.membership.tenant_id or time() >= deadline):
+            raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
+        if (has_pending_dispatch(state) or any(call['status'] == 'unknown' for call in state.get('calls', {}).values())
+                or (state.get('owner') != owner and state.get('until', 0) > time())):
+            raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
+        state = {**state, 'owner': owner, 'until': deadline, 'model_id': model_id, 'basis': digest}
+        decision = _admit(principal, state, owner, False)
+        try:
+            updated, ref = reserve_request(state, decision, body, caps, owner, owner,
+                                           input_estimate=_input_estimate(body), reserve=_reservation(state))
+        except CanvasContextLimit as error:
+            raise HTTPException(422, 'CHAT_COMPACTION_INPUT_LIMIT') from error
+        except ProviderDataError as error:
+            if str(error) in ('exhausted', 'protected', 'verify'):
+                raise HTTPException(409, 'CHAT_COMPACTION_LIMIT') from error
+            raise
+        updated['requests'][ref.call_id]['model_id'] = model_id
+        origin.execution_progress = {**progress, 'compaction': updated}
+        await db.commit()
+
+        async def settle(response):
+            async with access.access.session() as writer, writer.begin():
+                latest = await writer.get(CanvasAssistantSession, access.canvas_id, with_for_update=True)
+                row = await writer.get(CanvasAssistantTurn, key, with_for_update=True)
+                active = unchanged(latest)
+                ledger = ((row.execution_progress if row else None) or {}).get('compaction', {})
+                if ref.call_id not in ledger.get('calls', {}):
+                    raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
+                settled, reason = settle_request(ledger, ref, response, active)
+                if not active or reason != 'stop' or not (response.choices[0].text or '').strip():
+                    settled.pop('until', None)
+                row.execution_progress = {**row.execution_progress, 'compaction': settled}
+            if not active:
+                raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
+            if not isinstance(response, str) and reason != 'stop':
+                raise HTTPException(502, 'CHAT_COMPACTION_FAILED')
+
+        return on_dispatch_loop(settle)
+
+    return reserve, owner
+
+
+def runtime_summary(client):
+    """保留框架阈值和历史分割。摘要只交回框架，不作为主答流出或触发工具。"""
+    async def summarize(messages):
+        prompt = DEEPAGENTS_DEFAULT_SUMMARY_PROMPT.format(messages=get_buffer_string(messages, format='xml'))
+        token = _summarizing.set(True)
+        try:
+            response = await client.ainvoke(prompt.rstrip(), config={'tags': [TAG_NOSTREAM]})
+            if not response.text.strip() or response.tool_calls or response.invalid_tool_calls:
+                raise IncompleteCanvasReply('对话整理未完成。')
+            return response.text.strip()
+        finally:
+            _summarizing.reset(token)
+
+    return create_summarization_middleware(client, StateBackend(), summarizer=summarize)
