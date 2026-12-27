@@ -5,12 +5,13 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-class PlayerImage(BaseModel, extra="forbid", str_strip_whitespace=True):
+class PlayerImage(BaseModel, extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation"):
     """固定原件和用途，不以图片顺序或人物姓名定位。"""
     file_id: str = Field(min_length=1, max_length=64)
     object_id: str = Field(min_length=1)
     purpose: str = Field(min_length=1, max_length=500)
     source: Literal["shot", "scene"]
+    input_order: int | None = Field(None, strict=True, ge=1, le=2147483647, exclude_if=lambda v: v is None)
 
 
 class ActionSpan(BaseModel, extra="forbid", str_strip_whitespace=True, allow_inf_nan=False):
@@ -61,6 +62,10 @@ class ShotStaging(BaseModel, extra="forbid", str_strip_whitespace=True, json_sch
         keys = {player.participant_id for player in self.players}
         if len(keys) != len(self.players):
             raise ValueError("同一参与者只能安排一次")
+        orders = [p.reference.input_order for player in self.players for p in (player, *player.spans)
+                  if isinstance(p.reference, PlayerImage) and p.reference.input_order is not None]
+        if len(set(orders)) != len(orders):
+            raise ValueError("同镜图片输入顺序不能重复")
         if transfer := self.transfer:
             if transfer.giver == transfer.receiver or not {transfer.giver, transfer.receiver} <= keys:
                 raise ValueError("请选择本镜两位不同的参与者交接")
