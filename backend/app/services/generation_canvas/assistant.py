@@ -870,11 +870,14 @@ class CanvasAssistant:
             self._require_turn_owner(pending)
         if resuming and pending.get('confirmation_child'):
             confirmation_child = True
+        takeover = bool(on_accepted and answer is None and resuming and not pending.get('question')
+                        and session.pending_token and session.pending_until and session.pending_until <= assistant_lease_now()
+                        and session.pending_checkpoint and pending.get('tool_bindings'))
         if answer is None:
             replay = await self._replayed_send(session, command, pending if resuming else None)
             resume = (resume_interrupted and resuming and not pending.get('question')
                       and (session.pending_until is None or session.pending_until <= assistant_lease_now()))
-            if replay is not None and not resume:
+            if replay is not None and not resume and not takeover:
                 return replay
         if not resuming and not from_queue:
             if await self.db.get(CanvasAssistantQueuedMessage, (canvas_id, command.request_id)) or (
@@ -1086,7 +1089,10 @@ class CanvasAssistant:
         if not resuming:
             session.pending_checkpoint = None
         first_cursor = session.event_cursor
-        if not resuming or on_accepted:
+        if takeover:
+            # Keep the public receipt and cursor of the original admission.
+            first_cursor = await self.turn_replay_cursor(canvas_id, command.request_id)
+        elif not resuming or on_accepted:
             progress = CanvasAssistantProgress.model_validate({
                 **session.pending_request.get('progress', {}), 'request_id': command.request_id, 'model_id': model_id,
                 'streaming': True, 'revision': (context or {}).get('revision'),
@@ -1892,13 +1898,13 @@ class CanvasAssistant:
                     if prior.get('conflict'):
                         return ToolMessage(content='调用编号已使用，请用新编号发起不同请求。',
                                            name=name, tool_call_id=call_id, status='error')
-                    if 'reply' in prior:
-                        return ToolMessage(content=prior['reply'], name=name, tool_call_id=call_id,
-                                           status=prior['status'])
-                    saved = tool_results.get(call_id)
+                    saved = tool_results.get(call_id, prior.get('reply'))
                     if saved is not None:
                         content = saved['content'] if isinstance(saved, dict) else saved
-                        response = ToolMessage(content=content, name=name, tool_call_id=call_id)
+                        status = prior.get('status', 'success')
+                        await checkpoint.report_tool(id=call_id, name=name, recovered=True,
+                                                     state='failed' if status == 'error' else 'completed')
+                        response = ToolMessage(content=content, name=name, tool_call_id=call_id, status=status)
                         _restore_tool_receipts([response], used_skills, layout_draft, tool_results)
                         return response
                     if prior and name in ('request_canvas_check', 'submit_canvas_approval'):
