@@ -249,3 +249,28 @@ def test_competing_roles_need_disambiguating_evidence():
         assert [r['certainty'] for r in clarified['references']] == ['已确定'] * 4
         assert [r['targets'] for r in clarified['references']] == [r['targets'] for r in refs]
         assert clarified['identity_reading'] == after_note
+
+
+def test_draft_references_use_manual_identity_without_reopening_identity_reading():
+    raw = '林渡进门。他落座。'
+    person = dict(id='lin', name='林渡', excerpt='林渡', start=0, end=2, source='manual', mentioned_only=False)
+    ref = dict(excerpt='他', occurrence=1, targets=['lin'], role='主体', reason='承接前句',
+               certainty='已确定', evidence=['林渡进门'])
+    endpoint = CHAPTER.removesuffix('/chapter') + '/drafts/analysis/tasks'
+    draft = dict(request_id=str(uuid4()), project_id='project', draft_id=str(uuid4()),
+                 raw_text=raw, scope='references', source_identities=[person])
+    replies = [(json.dumps(dict(references=[ref])), 'stop')]
+    with workload(iter(replies), provider_handler=provider) as (client, _, calls, launch):
+        before = client.get(CHAPTER).raise_for_status().json()['data']
+        task = execute(client, launch(), client.post(endpoint, json=draft))
+        assert task['status'] == 'succeeded', task.get('error')
+        receipt, = calls
+        payload = json.loads(receipt['request']['messages'][-1]['content'])
+        assert [row['id'] for row in payload['identities']] == ['lin']
+        assert payload['units'] == [dict(unit=1, text=raw)]
+        assert {tool['function']['name'] for tool in receipt['request']['tools']} == {
+            'search_source', 'submit_references'
+        }
+        row, = task['result']['references']
+        assert (row['start'], row['targets']) == (5, ['lin'])
+        assert client.get(CHAPTER).raise_for_status().json()['data'] == before
