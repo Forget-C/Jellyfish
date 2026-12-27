@@ -39,7 +39,7 @@ async def test_faithful_storyboard_builds_real_canvas_candidate_with_verified_so
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             if response := video_prompt_response(messages):
                 return response
             if 'storyboard_draft' in json.loads(messages[1].content):
@@ -237,7 +237,7 @@ async def test_storyboard_repairs_the_invalid_design_subject(tmp_path, monkeypat
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             if response := video_prompt_response(messages):
                 return response
             if 'storyboard_draft' in json.loads(messages[1].content):
@@ -319,7 +319,7 @@ async def test_default_complete_storyboard_keeps_proposals_distinct_from_source_
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             if response := video_prompt_response(messages):
                 return response
             if 'storyboard_draft' in json.loads(messages[1].content):
@@ -405,7 +405,7 @@ async def test_reextract_requires_confirmed_revised_scene_and_undo_restores_sour
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             if response := video_prompt_response(messages):
                 return response
             if 'storyboard_draft' in json.loads(messages[1].content):

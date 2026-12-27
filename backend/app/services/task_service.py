@@ -42,7 +42,7 @@ from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.chapters.simplification import freeze_editor
 from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
-    chapter_entry, finish_source, freeze_preparation, freeze_source, interactive_storyboard, note_entry, object_entry, reserve_source, settle_late_source, settle_source, source_tool_decision,
+    chapter_entry, finish_source, freeze_preparation, freeze_source, storyboard_entry, note_entry, object_entry, reserve_source, settle_late_source, settle_source, source_tool_decision,
     consistent_source_usage, track_source, transfer_exploration,
 )
 from app.services.chat.lab_activity import analysis_activity, split_operation, start_analysis
@@ -261,7 +261,7 @@ class TaskService:
         if (kind in METERED_OPERATIONS and "agent_output_version" in snapshot) or target_type in APPEARANCE_TEXT_TARGETS:
             freeze_editor(row, self.db.access.principal)
         prior = previous.input_snapshot if previous else {}
-        key = 'storyboard_limits' if interactive_storyboard(row) else 'note_limits' if note_entry(row) else {
+        key = 'storyboard_limits' if storyboard_entry(row) else 'note_limits' if note_entry(row) else {
             'directing_divide': 'division_limits', 'directing_object_organize': 'organization_limits',
             'directing_chapter_clues': 'clue_limits',
             'directing_object_extract': 'extraction_limits',
@@ -1549,7 +1549,7 @@ class TaskService:
             reason = '模型请求结果未核实，重试可能重复计费，请确认后再重试'
             reserved = row.execution_state.get('dispatch_budget')
             result = dict(budget=dict(reserved, stop_reason=reason)) if reserved else None
-            if interactive_storyboard(row) and row.result:
+            if storyboard_entry(row) and row.result:
                 result = {**row.result, **(result or {})}
             await self.finish(task_id, error_code='chapter_request_unknown', error=reason, result=result)
             return True

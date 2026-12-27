@@ -27,7 +27,7 @@ async def test_storyboard_retry_confirms_current_basis_and_recovers_same_canvas(
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             if response := video_prompt_response(messages):
                 return response
             if 'storyboard_draft' in json.loads(messages[1].content):

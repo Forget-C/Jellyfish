@@ -30,7 +30,7 @@ async def test_storyboard_stack_changes_require_exact_review_and_restore_as_one_
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, _messages):
+        def invoke(self, _messages, **_options):
             if response := video_prompt_response(_messages):
                 return response
             if 'storyboard_draft' in json.loads(_messages[1].content):

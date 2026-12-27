@@ -88,7 +88,7 @@ async def test_review_retry_uses_the_retained_draft_and_protects_application(tmp
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             args = json.loads(messages[1].content)
             assert 'repair_targets' not in args, '重试审查不得调用正文修正'
             if 'storyboard_draft' in args:
@@ -226,7 +226,7 @@ async def test_targeted_repair_preserves_evidence_and_never_repeats(tmp_path, mo
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             args = json.loads(messages[1].content)
             if 'repair_targets' in args:
                 repairs.append(args)
@@ -410,7 +410,7 @@ async def test_risk_acceptance_requires_exact_conflicts_and_real_restore(tmp_pat
         def __init__(self, **_kwargs):
             pass
 
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             args = json.loads(messages[1].content)
             return SimpleNamespace(content=json.dumps(report if 'storyboard_draft' in args else draft, ensure_ascii=False))
 
@@ -505,7 +505,7 @@ async def test_structural_retry_retains_draft_and_does_not_regenerate(tmp_path, 
     class ControlledModel:
         def __init__(self, **_kwargs):
             pass
-        def invoke(self, messages):
+        def invoke(self, messages, **_options):
             args = json.loads(messages[1].content)
             if 'prompt_unit' in args:
                 from tests.directing.storyboard_prompt_fixture import video_prompt_response
