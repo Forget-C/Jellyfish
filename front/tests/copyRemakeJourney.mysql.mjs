@@ -183,9 +183,17 @@ try {
     assert.equal(input.references[0].source_id, actor.id)
     assert.equal(input.references[0].source_image_id, identity.id)
     assert.deepEqual(input.references.map(ref => [ref.file_id, ref.role]), expected.map(row => row.slice(0, 2)))
+    // 原套可能已显示上一张图的成功提示。只等待本次任务终态，再一次性核对成员和任务。
+    const status = tasks + '/' + receipt.task_id + '/status'
+    for (let i = 0; i < 120; i++) {
+      const task = await send(status)
+      if (['succeeded', 'failed', 'cancelled'].includes(task.status)) break
+      await page.waitForTimeout(250)
+    }
     await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
     await openWork()
     const result = await send(tasks + '/' + receipt.task_id + '/result')
+    assert.equal(result.status, 'succeeded')
     const look = (await looks()).find(row => row.name === name)
     const job = look.tasks.find(row => row.task_id === receipt.task_id)
     const { media_calls, calls } = await send(controls)

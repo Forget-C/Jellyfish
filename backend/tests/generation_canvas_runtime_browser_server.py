@@ -1855,7 +1855,8 @@ async def lifespan(_app):
                     message = {"role": "assistant", "content": "清瘦，短发" if extract else "清瘦，利落短发"}
                     return httpx.Response(200, json={"id": "controlled", "model": payload["model"],
                         "choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})
-                control['media_calls'].append({'path': request.url.path, 'body': payload})
+                call = {'path': request.url.path, 'body': payload}
+                control['media_calls'].append(call)
                 if control.pop('media_submit_reply', None) == 'lost':
                     raise httpx.ReadError('controlled submission response loss', request=request)
                 if control['media_fail_next']:
@@ -1881,6 +1882,9 @@ async def lifespan(_app):
                     Image.new('RGB', (80 + ordinal, 96), (0, ordinal * 40, 80)).save(result, 'PNG')
                 else:
                     Image.new('RGB', (72 if look else 64, 96), 'navy' if look else 'teal').save(result, 'PNG')
+                if os.environ.get('RECORD_IMAGE_DIGEST') == '1':
+                    from hashlib import sha256
+                    call['digest'] = sha256(result.getvalue()).hexdigest()
                 return httpx.Response(200, json={'data': [{'b64_json': b64encode(result.getvalue()).decode()}]})
             if storyboard_video_fixture and request.method == 'POST':
                 control['media_calls'].append({'path': request.url.path, 'body': json.loads(request.content)})
