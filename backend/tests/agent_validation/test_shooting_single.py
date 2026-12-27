@@ -84,15 +84,20 @@ def test_scene_extraction_delivery(selected):
         assert outcome['status'] == 'succeeded', outcome
         assert len(receipts) == outcome['usage']['plan']['requests'] == len(responses)
         assert outcome['usage']['plan']['corrections'] == (0 if selected else 1)
-        request = receipts[0]
-        inputs = json.loads(request['request']['messages'][-1]['content'])
-        assert inputs['script_text'] == line + voice and other not in str(inputs)
-        assert inputs.get('known_mentions', []) == ([] if selected else [lin, zhou, ming])
-        assert inputs.get('production_suggestions', []) == ([lin] if selected else [])
+        for request in receipts:
+            inputs = json.loads(request['request']['messages'][-1]['content'])
+            assert inputs['script_text'] == line + voice and other not in str(inputs)
+            assert inputs.get('known_mentions', []) == ([] if selected else [lin, zhou, ming])
+            assert inputs.get('production_suggestions', []) == ([lin] if selected else [])
         objects = outcome['result']['objects']
         assert [item['name'] for item in objects] == ['林渡', '林渡'] + ([] if selected else ['镜子', '周宁', '终端'])
         assert len({item['id'] for item in objects}) == len(objects)
         assert objects[1]['description'] == '白发'
+        assignments = outcome['result']['assignments']
+        young, old = (assignments[row['id']] for row in objects[:2])
+        assert young['story'] == old['story'] and young['appearance'] != old['appearance']
+        assert [young['name'], old['name']] == ['少年', '老年']
+        assert [row['excerpt'] for row in objects[:2]] == (['林渡'] if selected else [line]) * 2
         if not selected:
             assert '语音角色' in objects[3]['description']
         reopened = data(client.get(path, params=query))
