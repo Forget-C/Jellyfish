@@ -50,13 +50,24 @@ def _check_handoffs(positions):
             raise HTTPException(422, f"{left.end_seconds} 秒的动作接点为空或前后状态不一致")
 
 
-async def save_video(db, plan, positions):
-    """一次保存同镜主拍法的连续安排。按稳定位置身份写入，不按镜号推断。"""
+def _interval(main, source_ids):
+    """只接受按主拍法顺序列出的连续位置，不用秒数猜测对应。"""
+    ids = [v["position"]["position_id"] for v in main]
+    if source_ids[0] not in ids:
+        raise HTTPException(422, "请先整理备选范围")
+    offset = ids.index(source_ids[0])
+    if ids[offset:offset + len(source_ids)] != source_ids:
+        raise HTTPException(422, "请先整理备选范围，按顺序指定连续主位置")
+    return main[offset]["start_seconds"], main[offset + len(source_ids) - 1]["end_seconds"]
+
+
+async def save_video(db, plan, positions, source_ids=None):
+    """一次保存同一拍法的连续安排。按稳定位置身份写入，不按镜号推断。"""
     key = str(positions[0].shot_id)
     shot = next((row for row in plan.shots if row["id"] == key), None)
     if not shot or any(str(row.shot_id) != key for row in positions):
         raise HTTPException(422, "请指定同一有效镜头")
-    if any(row.approach_id != row.shot_id for row in positions):
+    if not source_ids and any(row.approach_id != row.shot_id for row in positions):
         raise HTTPException(422, "请指定本镜主拍法")
     saved = plan.design_data or {}
     models = saved.get("_video_models", {})
@@ -72,7 +83,22 @@ async def save_video(db, plan, positions):
     if len({row.position.position_id for row in positions}) != len(positions):
         raise HTTPException(422, "同镜制作位置不能重复")
     _check_handoffs(positions)
-    start = 0
+    start, end = 0, shot["duration"]
+    alternatives = saved.get("_alternatives", [])
+    if source_ids:
+        main = [v for v in saved.get("_video_positions", []) if v["shot_id"] == key]
+        if not main or main[-1]["end_seconds"] != end:
+            raise HTTPException(422, "请先整理主拍法的制作范围")
+        start, end = _interval(main, source_ids)
+        approach = positions[0].approach_id
+        if (any(v.approach_id != approach for v in positions)
+                or any(row["id"] == str(approach) for row in plan.shots)
+                or any(row["positions"][0]["approach_id"] == str(approach) for row in alternatives)):
+            raise HTTPException(422, "请指定同一个独立备选拍法编号")
+        for row in alternatives:
+            scope = row["source_ids"]
+            if row["positions"][0]["shot_id"] == key and scope != source_ids and set(scope).intersection(source_ids):
+                raise HTTPException(422, "请先整理交叉或嵌套的备选范围")
     for row in positions:
         if row.position.purpose != ("video" if len(positions) == 1 else "segment"):
             raise HTTPException(422, "单段请选择整镜视频，多段请选择制作片段")
@@ -80,7 +106,43 @@ async def save_video(db, plan, positions):
             raise HTTPException(422, "请连续安排镜内范围，生成时长须覆盖本段")
         check_video(option.capability, row)
         start = row.end_seconds
-    if start != shot["duration"]:
+    if start != end:
+        if source_ids:
+            raise HTTPException(422, "制作范围须覆盖指定片段")
         raise HTTPException(422, "制作范围须覆盖整镜")
+    if source_ids:
+        take = dict(source_ids=source_ids, positions=[v.model_dump(mode="json") for v in positions], selected=False)
+        plan.design_data = dict(saved, _alternatives=[*alternatives, take])
+        return
+    primary = [v.model_dump(mode="json") for v in positions]
+    for row in alternatives:
+        parts = row["positions"]
+        if parts[0]["shot_id"] == key and _interval(primary, row["source_ids"]) != (
+                parts[0]["start_seconds"], parts[-1]["end_seconds"]):
+            raise HTTPException(422, "请先整理备选范围，不能改变替代区间")
     other = [row for row in saved.get("_video_positions", []) if row["shot_id"] != key]
-    plan.design_data = dict(saved, _video_positions=other + [v.model_dump(mode="json") for v in positions])
+    plan.design_data = dict(saved, _video_positions=other + primary)
+
+
+def choose_alternative(plan, choice):
+    """只替换同镜同一替代区间的正式选择，保留各拍法原安排。"""
+    saved = plan.design_data or {}
+    alternatives = saved.get("_alternatives", [])
+    target = next((row for row in alternatives
+                   if row["positions"][0]["approach_id"] == str(choice.approach_id)), None)
+    if not target:
+        raise HTTPException(422, "请指定已有备选拍法")
+    key = target["positions"][0]["shot_id"]
+    shot = next((row for row in plan.shots if row["id"] == key), None)
+    main = [v for v in saved.get("_video_positions", []) if v["shot_id"] == key]
+    if not shot or not main or main[-1]["end_seconds"] != shot["duration"]:
+        raise HTTPException(422, "请先整理主拍法的制作范围")
+    if not choice.selected and not target["selected"]:
+        raise HTTPException(422, "请指定正在使用的备选拍法")
+    updated = [
+        dict(row, selected=choice.selected and row is target)
+        if row["positions"][0]["shot_id"] == key and row["source_ids"] == target["source_ids"] else row
+        for row in alternatives
+    ]
+    plan.design_data = dict(saved, _alternatives=updated, _last_alternative_choice=dict(
+        revision=plan.revision, choice=choice.model_dump(mode="json")))
