@@ -13,7 +13,7 @@ import { FileOwnership } from '../files/components/FileOwnership'
 import { CanvasFileUsages } from './CanvasFileUsages'
 import { ImageCardPreview } from './ImageContentCardSummary'
 import { PlaybackContent } from './MediaContentEditor'
-import { arrangedPositions, positionText } from './ShotPositions'
+import { arrangedPositions, positionLabels, positionText } from './ShotPositions'
 import { GenerationControl, type ProductionContext } from './GenerationControl'
 
 type UsageStatus = 'in_use' | 'unused'
@@ -21,11 +21,12 @@ type UsageStatus = 'in_use' | 'unused'
 const mediaLabels = { image: '图片', video: '视频', audio: '音频' } as const
 const mediaIcons = { image: FileImageOutlined, video: PlayCircleOutlined, audio: SoundOutlined }
 
-export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publication, onLocate, onInspect, ...context }: ProductionContext & {
+export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publication, onLocate, onInspect, onRun, ...context }: ProductionContext & {
   projectId: string
   chapterId?: string
   savedRevision: number | undefined
   publication: string
+  onRun: (id: string) => void
   onInspect: (id: string) => void
 }) {
   const canvasId = canvas.id
@@ -99,17 +100,35 @@ export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publi
     return () => { current = false; request.cancel() }
   }, [open, canvasId, projectId, mediaType, sourceCardId, usageStatus, page, queryKey, attempt, savedRevision, publication])
 
+  const formattedTime = new Intl.DateTimeFormat(currentLanguage(), { dateStyle: 'medium', timeStyle: 'short' })
+  // 仅按受理快照和实际输出归属。转移、删除或事后关联生成卡均不能改写历史。
+  const history = new Map<string, { runId: string; shotId?: string; label: string }[]>()
+  if (open) for (const run of context.runs) {
+    const place = run.production
+    const shot = shots.find(item => item.id === place?.shot_card_id && (!place.shot_id || place.shot_id === item.shot_id))
+    const purpose = place?.purpose && Object.hasOwnProperty.call(positionLabels, place.purpose)
+      ? uiText(positionLabels[place.purpose as keyof typeof positionLabels]) : place?.purpose
+    for (const node of run.nodes) for (const output of node.outputs) {
+      if (!output.file_id || output.source.card_id !== node.card_id || output.source.canvas_id !== canvasId) continue
+      const current = context.outputs?.[node.card_id]?.find(item => item.file_id === output.file_id &&
+        item.result_set_id === node.result_set_id && item.source.position === output.source.position)
+      const status = node.status !== 'succeeded' || !node.result_set_id ? uiText('未完整结果')
+        : current?.basis_current === false ? uiText('输入变化') : current ? uiText('当前输出') : uiText('历史结果')
+      const label = [shot ? shotTitle(shot) : place?.shot_card_id, purpose, place?.alternative_id, place?.position_id,
+        uiText('结果 {{index}}', { index: output.source.position + 1 }), status,
+        run.accepted_at && formattedTime.format(new Date(run.accepted_at))].filter(Boolean).join(' · ')
+      const entries = history.get(output.file_id) ?? []
+      entries.push({ runId: run.id, shotId: place?.position_id && purpose ? shot?.id : undefined, label })
+      history.set(output.file_id, entries)
+    }
+  }
+
   // 同一文件可用于多个位置，文件视图和导出仍按文件身份去重。
   const rows = (currentResult?.items ?? []).map(file => {
     const placements = shots.flatMap(shot => {
       const positions = arrangedPositions(shot)
       const title = shotTitle(shot)
-      const labels: string[] = []
-      for (const link of shot.productions ?? []) {
-        if (!file.sources.some(source => source.card_id === link.model_card_id)) continue
-        const position = positions.find(item => item.position_id === link.position_id)
-        labels.push(position ? title + ' · ' + positionText(uiText, position) : title)
-      }
+      const labels = (history.get(file.file_id) ?? []).filter(item => item.shotId === shot.id).map(item => item.label)
       for (const position of positions) {
         if (position.external_sources?.some(source => source.file_id === file.file_id &&
           file.sources.some(item => item.card_id === source.card_id))) {
@@ -138,7 +157,6 @@ export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publi
     : source.name
   const close = () => { previewTrigger.current = undefined; setView(undefined); setPreview(undefined) }
   const locate = (cardId: string) => { close(); onLocate(cardId) }
-  const formattedTime = new Intl.DateTimeFormat(currentLanguage(), { dateStyle: 'medium', timeStyle: 'short' })
 
   const title = uiText(control ? '生成控制' : '画布成果')
   const uniqueSource = preview?.sources.length === 1 ? preview.sources[0] : undefined
@@ -177,6 +195,10 @@ export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publi
             : <PlaybackContent key={preview.file_id} fileId={preview.file_id} type={preview.media_type}
               label={preview.name} poster={resolveAssetUrl(preview.thumbnail)} />}
           <div className="generation-file-detail">
+            {(history.get(preview.file_id) ?? []).map(({ runId, label }, index) => <div key={index}>
+              <small>{label}</small>
+              <Button size="small" onClick={() => { close(); onRun(runId) }}>{uiText('查看运行')}</Button>
+            </div>)}
             <strong>{uiText('当前画布')}</strong>
             <CanvasFileUsages usage={preview.used_by} onLocate={locate} />
             <strong>{uiText('可见文件用途')}</strong>

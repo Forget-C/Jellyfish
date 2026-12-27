@@ -321,6 +321,7 @@ function OwnedCanvasWorkspace({
           checking={!!runtime.checking || runtime.submitting}
           outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} projectId={projectId}
           chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
+          onRun={runId => setAssistantHistoryTarget({ canvasId: document.id, runId })}
           onInspect={cardId => setInspectTarget({ cardId, serial: Date.now() })}
           onLocate={(cardId, reveal) => setCardLocation({ scope, cardId, serial: Date.now(), reveal })} />}
         <CanvasAppearancePicker compact />
