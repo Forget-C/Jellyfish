@@ -1,6 +1,7 @@
+import { PromptActions } from './PromptActions'
 import { videoImageLabels } from './VideoImages'
 import { usePromptImages } from './PromptImages'
-import { Button, Input, Space } from 'antd'
+import { Input } from 'antd'
 import { useState } from 'react'
 import type { PlanRead, PlanShot, VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -63,16 +64,11 @@ export function VideoPrompt({ row, shot, plan, busy, save, model }: {
         onChange={event => setEdit(event.target.value)} />
       <fieldset disabled={busy || !!problem} style={{ border: 0, padding: 0, minWidth: 0 }}>{images.picker}</fieldset>
       {missing && <p role="alert">{t('请核对覆盖和先后顺序')} · {missing}</p>}
-      {edit !== undefined && <p>{t('直接编辑可能偏离设计。若要改变拍法，请先调整设计。')}</p>}
-      <Space wrap>
-        <Button disabled={busy || !!problem || !text.trim() || images.invalid || (!images.changed && text === saved?.text)} onClick={async () => {
-          if (await save({ write_prompt: { shot_id, approach_id, position_id, purpose, text, references: images.references } })) {
-            setEdit(undefined)
-            images.reset()
-          }
-        }}>{t('保存视频正文')}</Button>
-        {(edit !== undefined || images.changed) && <Button disabled={busy} onClick={() => { setEdit(undefined); images.reset() }}>{t('取消编辑')}</Button>}
-      </Space>
+      {edit !== undefined && <p>{t('直接编辑可能偏离设计。若要改变拍法，请先调整设计。')}
+        <a href={'#plan-shot-' + shot_id}>{t('返回本镜设计')}</a></p>}
+      <PromptActions revision={plan.revision} saved={saved} draft={draft.text} blocked={!!problem}
+        prompt={{ shot_id, approach_id, position_id, purpose, text, references: images.references }}
+        editing={edit !== undefined} busy={busy} images={images} save={save} reset={() => setEdit(undefined)} />
       {saved && <details><summary>{t('视频编写依据')}</summary>
         <p>{saved.basis.shot.technique} · {saved.basis.position.start_seconds}–{saved.basis.position.end_seconds} {t('秒')}
           {' · '}{saved.basis.position.position.start} → {saved.basis.position.position.end}

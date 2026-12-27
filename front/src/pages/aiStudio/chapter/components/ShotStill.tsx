@@ -1,3 +1,4 @@
+import { PromptActions } from './PromptActions'
 import { usePromptImages } from './PromptImages'
 import { draftDesignPrompt } from '../../designPrompt'
 import { Button, Input, Space } from 'antd'
@@ -98,12 +99,9 @@ function StillPrompt({ shot, plan, row, busy, save }: {
     {'issue' in result && <div>{t(result.issue)} · {t('可手动编写')}</div>}
     <label>{t('图片提示词正文')}<Input.TextArea autoSize value={text} onChange={e => setEdit(e.target.value)} /></label>
     {images.picker}
-    <Button disabled={busy || !text.trim() || images.invalid || (!images.changed && text === saved?.text)} onClick={async () => {
-      if (await save({ write_prompt: { shot_id, approach_id, position_id, purpose, text, references: images.references } })) {
-        setEdit(undefined)
-        images.reset()
-      }
-    }}>{t('保存图片正文')}</Button>
+    <PromptActions revision={plan.revision} saved={saved} draft={'text' in result ? result.text : undefined}
+      prompt={{ shot_id, approach_id, position_id, purpose, text, references: images.references }}
+      editing={edit !== undefined} busy={busy} images={images} save={save} reset={() => setEdit(undefined)} />
     {saved && <details>
       <summary>{t('编写依据')}</summary>
       <div>{saved.basis.position.position.intent} · {purpose === 'start_frame' ? saved.basis.position.position.start :

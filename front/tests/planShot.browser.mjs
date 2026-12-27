@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const references = process.argv.includes('--references')
+const editPrompt = process.argv.includes('--edit-prompt')
+const references = editPrompt || process.argv.includes('--references')
 const still = process.argv.includes('--still')
 const local = process.argv.includes('--local-handoff')
 const handoff = local || process.argv.includes('--handoff')
@@ -21,7 +22,7 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -637,7 +638,19 @@ try {
   if (references) {
     for (const kind of ['图片', '视频']) {
       const field = page.getByLabel(kind + '提示词正文').first()
-      const text = await field.inputValue() + '，柔光'
+      const originalText = await field.inputValue()
+      if (editPrompt) {
+        await field.fill('先放弃这份调整')
+        if (kind === '视频') {
+          await page.getByText(/直接编辑可能偏离设计/).waitFor()
+          await page.getByRole('link', { name: '返回本镜设计' }).click({ timeout: 3000 })
+          assert.match(page.url(), /#plan-shot-/)
+        }
+        await page.getByRole('button', { name: '取消编辑' }).click({ timeout: 3000 })
+        assert.equal(await field.inputValue(), originalText)
+        assert.deepEqual(await send(detail), result)
+      }
+      const text = originalText + '，柔光'
       await field.fill(text)
       const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
       await page.getByRole('button', { name: '保存' + kind + '正文' }).first().click()
@@ -651,7 +664,24 @@ try {
       }
       assert.ok(target)
       assert.deepEqual(await send(detail), changed)
-      result = changed
+      if (editPrompt) {
+        const undo = page.getByRole('button', { name: '撤销' + kind + '正文修改' })
+        await undo.waitFor({ timeout: 3000 })
+        const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await undo.click()
+        const restored = (await (await receipt).json()).data
+        assert.deepEqual(await storyboardRequests(other, controls).send(detail), restored)
+        for (const key of ['shots', 'shot_designs', 'video_positions', 'still_positions']) {
+          assert.deepEqual(changed[key], result[key])
+          assert.deepEqual(restored[key], result[key])
+        }
+        assert.equal(restored.position_prompts.length, result.position_prompts.length)
+        for (const prompt of result.position_prompts) {
+          assert.deepEqual(restored.position_prompts.find(p => p.position_id === prompt.position_id), prompt)
+        }
+        assert.equal(await field.inputValue(), originalText)
+        result = restored
+      } else result = changed
     }
   }
   if (follow) {
