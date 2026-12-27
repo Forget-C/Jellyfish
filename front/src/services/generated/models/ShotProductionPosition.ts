@@ -19,5 +19,9 @@ export type ShotProductionPosition = {
      */
     use_seconds?: (number | null);
     external_sources?: Array<ShotExternalSource>;
+    /**
+     * 主动解除最后来源后，仅在用户明确选择重建时补卡。
+     */
+    manual_rebuild?: boolean;
     video_plan?: (ShotVideoPlan | null);
 };
