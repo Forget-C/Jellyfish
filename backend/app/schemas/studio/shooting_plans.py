@@ -274,6 +274,20 @@ class PlanShot(ShotContent):
     limit_seconds: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False, description="人工时长上限，独立于预计时长")
 
 
+class MergeShots(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """提交相邻镜头和人工确认的连续拍法，其余内容从所见修订恢复。"""
+    first: UUID
+    second: UUID
+    id: UUID
+    technique: str = Field(min_length=1)
+
+
+class ShotMergeRecord(BaseModel):
+    """按合镜时的顺序保存两阶段来源、拍法与局部时限。"""
+    originals: list[PlanShot]
+    child: UUID
+
+
 class ShotCut(BaseModel, extra="forbid", str_strip_whitespace=True):
     kind: Literal["action", "dialogue", "sound", "time", "script"]
     note: str = Field(min_length=1)
@@ -326,6 +340,7 @@ class PlanSave(BaseModel):
     apply_design: ApplyDesign | None = None
     add_shot: PlanShot | None = None
     edit_shot: PlanShot | None = None
+    merge_shots: MergeShots | None = None
     split_shot: SplitShot | None = None
     move_shot: UUID | None = None
     delete_shot: UUID | None = None
@@ -391,6 +406,7 @@ class PlanRead(PlanIdentity):
     shot_issues: list[ShotIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
     shot_timing: dict[str, ShotTiming] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shot_designs: dict[str, list[ShotDesign]] = Field(default_factory=dict)
+    shot_merges: list[ShotMergeRecord] = Field(default_factory=list)
     shot_splits: list[ShotSplitRecord] = Field(default_factory=list)
     shots: list[PlanShot] = Field(default_factory=list)
     adopted_drafts: dict[str, list[UUID | None]] = Field(default_factory=dict, description="按任务内候选顺序记录正式镜头编号，未采用为 null")

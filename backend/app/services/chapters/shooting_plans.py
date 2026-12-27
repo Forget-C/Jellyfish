@@ -10,10 +10,11 @@ from app.models.directing import StoryboardDraft
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
-from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, ShotSplitRecord
+from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, ShotMergeRecord, ShotSplitRecord
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
+from app.services.chapters.shot_merge import join_designs, join_stages
 from app.services.chapters.shot_constraints import shot_issues
 from app.services.chapters.shot_timing import check_beats, check_split, shot_timing
 from app.services.chapters.shot_designs import apply_design, changes_original, shot_designs
@@ -317,6 +318,24 @@ def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
     plan.design_data = dict(saved, _shots=shots)
 
 
+def _merge_shots(plan, body):
+    """按当前相邻关系替换两镜，复用删除保护与新镜校验，失败时不提交。"""
+    request = body.merge_shots
+    index = next((i for i, row in enumerate(plan.shots) if row["id"] == str(request.first)), None)
+    if index is None or index + 1 >= len(plan.shots) or plan.shots[index + 1]["id"] != str(request.second):
+        raise HTTPException(409, "请先调序，只能按当前顺序合并相邻镜头")
+    originals = plan.shots[index:index + 2]
+    joined = join_stages(*originals, request)
+    choices = join_designs((plan.design_data or {}).get("_shot_designs", {}), *originals)
+    for key in (request.first, request.second):
+        _change_shot(plan, body.model_copy(update=dict(merge_shots=None, delete_shot=key)))
+    _change_shot(plan, body.model_copy(update=dict(merge_shots=None, add_shot=joined, shot_position=index + 1)))
+    record = dict(originals=originals, child=str(joined.id))
+    designs = {**plan.design_data.get("_shot_designs", {}), str(joined.id): choices}
+    plan.design_data = dict(plan.design_data, _shot_designs=designs,
+                            _shot_merges=[*plan.design_data.get("_shot_merges", []), record])
+
+
 async def _adopt_draft(db, chapter, plan, body):
     """一次采用不覆盖人工镜头。按原回执次序保存去向，重复提交不再分配编号。"""
     from app.services.chapters.plan_direction import checked_draft
@@ -401,7 +420,7 @@ async def _select_video(db, plan, choice):
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    shot_actions = (body.adopt_draft, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
+    shot_actions = (body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
     actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
@@ -480,6 +499,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                         and body.apply_design.technique != row["technique"]):
                     _protect_original(plan, body, plan.shots, row, index)
             apply_design(plan, detail(plan), body.apply_design)
+        elif body.merge_shots:
+            _merge_shots(plan, body)
         elif body.adopt_draft:
             await _adopt_draft(db, chapter, plan, body)
         elif body.split_shot:
@@ -605,6 +626,7 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
     result.design_reviews = design_reviews(plan, result.production_objects)
+    result.shot_merges = [ShotMergeRecord.model_validate(row) for row in (plan.design_data or {}).get("_shot_merges", [])]
     result.shot_splits = [ShotSplitRecord.model_validate(row) for row in (plan.design_data or {}).get("_shot_splits", [])]
     result.shot_timing = shot_timing(result)
     result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
