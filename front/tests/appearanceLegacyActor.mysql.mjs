@@ -8,9 +8,11 @@ import { storyRuntime } from './story-runtime.mjs'
 
 assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT && process.env.PORTRAIT_OLD_TREE)
 const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-runtime.mjs')
+const race = process.env.PORTRAIT_RACE
+if (race) assert.ok(['old-first', 'cancel-first', 'success-first'].includes(race))
 async function start(phase, offset = 0) {
   const runtime = await (phase === 'resume' ? storyRuntime : old.storyRuntime)({
-    prefix: 's05a5_t17-', port: 28517, apiPort: 29517,
+    ...(race ? { prefix: 's05a5_t21-', port: 28521, apiPort: 29521 } : { prefix: 's05a5_t17-', port: 28517, apiPort: 29517 }),
     env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', PORTRAIT_CUTOVER: phase, PORTRAIT_TAKEOVER: '1',
       PORTRAIT_REMOTE_OFFSET: String(offset) },
   })
@@ -87,6 +89,9 @@ try {
   assert.equal((await send(result(candidate))).status, 'queued')
   assert.equal((await send(result(queued))).status, 'queued')
   assert.equal((await send(result(late))).status, 'running')
+  // 旧版浏览器提交时另建空槽位，交付前应保持提交后的相册。
+  late.initial = await send(photos(late))
+  assert.ok(late.initial.items.every(item => !item.file_id))
   previous = (await control()).media_calls
   log({ previous, tasks: people.map(p => p.task), late: late.data })
   assert.deepEqual((await control()).calls, [])
@@ -119,22 +124,70 @@ try {
   await until(async () => (await read(result(candidate))).status === 'succeeded')
   const active = (await update()).media_calls.find(c => c.held)
   assert.equal(active.poll, previous[1].submit)
-  await update({ restart_worker: 'takeover' })
-  await until(async () => (await read(result(late))).status === 'succeeded')
+  const cancelFirst = race === 'cancel-first'
+  const cancelLate = () => read(tasks + late.task + '/cancel', {})
+  log({ at: Date.now(), held: active.poll, task: late.task })
+  await update({ restart_worker: 'takeover', hold_next_poll: Boolean(race) })
+  if (race) {
+    await until(async () => (await update()).media_calls.some(c => c.next && c.poll === active.poll))
+    const state = await update()
+    log({ at: Date.now(), restarts: state.restarts, race })
+    assert.equal(state.restarts, 2)
+    assert.ok(!state.late_worker_done)
+    if (race === 'old-first') {
+      await update({ hold_first_poll: false })
+      await until(async () => (await update()).late_worker_done)
+      const pending = await read(result(late))
+      log({ at: Date.now(), oldDone: pending.status })
+      assert.equal(pending.status, 'running')
+      assert.deepEqual(pending.outputs, [])
+      assert.deepEqual(await read(photos(late)), late.initial)
+      assert.ok(!(await update()).media_calls.some(c => c.download === '/' + active.poll + '.png'))
+    }
+    if (cancelFirst) {
+      const receipt = await cancelLate()
+      log({ at: Date.now(), receipt })
+      assert.ok(receipt.cancel_requested)
+      assert.equal(receipt.effective_immediately, false)
+    }
+    await update({ hold_next_poll: false })
+  }
+  const outcome = cancelFirst ? 'cancelled' : 'succeeded'
+  await until(async () => (await read(result(late))).status === outcome)
+  const settled = await read(result(late))
+  log({ at: Date.now(), outcome, remoteCancellation: settled.remote_cancellation, outputs: settled.outputs })
+  if (race === 'success-first') {
+    const receipt = await cancelLate()
+    log({ at: Date.now(), receipt })
+    assert.equal(receipt.status, 'succeeded')
+  }
   const delivered = await read(photos(late))
   await update({ hold_first_poll: false })
   await until(async () => (await update()).late_worker_done)
   assert.deepEqual(await read(photos(late)), delivered)
   const { media_calls: calls } = await update()
-  log({ calls })
+  log({ at: Date.now(), calls })
+  assert.equal((await read(result(late))).status, outcome)
+  assert.deepEqual((await read(result(late))).outputs, settled.outputs)
+  assert.equal(calls.filter(c => c.cancel).length, 0)
+  if (race) {
+    assert.equal(calls.filter(c => c.poll === active.poll).length, 2)
+    assert.ok(calls.find(c => c.next).returned)
+  }
+  if (cancelFirst) {
+    assert.deepEqual(settled.outputs, [])
+    assert.equal(settled.remote_cancellation, 'unconfirmed')
+    assert.deepEqual(delivered, late.initial)
+    assert.ok(!calls.some(c => c.download === '/' + active.poll + '.png'))
+  }
   assert.equal(calls.filter(c => c.submit).length, 2)
   const resumed = calls.find(c => c.submit && c.body.contents[0].text === queued.data.execution_prompt)
   const trial = calls.find(c => c.submit && c.body.contents[0].text.includes(appearance))
   assert.ok(calls.filter(c => c.poll).every(c => [active.poll, resumed.submit, trial.submit].includes(c.poll)))
   assert.ok(!previous.some(c => c.submit === resumed.submit))
-  assert.equal(new Set(calls.filter(c => c.download).map(c => c.digest)).size, 3)
+  assert.equal(new Set(calls.filter(c => c.download).map(c => c.digest)).size, cancelFirst ? 2 : 3)
   assert.equal(resumed.body.contents[0].text, queued.data.execution_prompt)
-  assert.equal(calls.filter(c => c.download).length, 3)
+  assert.equal(calls.filter(c => c.download).length, cancelFirst ? 2 : 3)
   assert.ok(calls.find(c => c.held).returned)
   const archive = await read(result(candidate))
   const [photo] = archive.outputs
@@ -150,6 +203,7 @@ try {
   assert.equal(createHash('sha256').update(await original.body()).digest('hex'), calls.find(c => c.download === '/' + trial.submit + '.png').digest)
   log({ candidate, photo, name: detail.name })
   for (const [person, remote, prompt] of [[late, active.poll, previous[1].body.contents[0].text], [queued, resumed.submit, queued.data.execution_prompt]]) {
+    if (person === late && cancelFirst) continue
     const [output] = (await read(result(person))).outputs
     assert.equal(output.delivery_status, 'published')
     const files = (await read(photos(person))).items.filter(i => i.file_id)
@@ -179,9 +233,9 @@ try {
   await tab.locator('[data-file-id="' + photo.file_id + '"]').getByRole('button', { name: '预览' + detail.name }).click()
   await tab.getByRole('dialog').getByText('仅历史使用', { exact: true }).waitFor()
   await tab.goto(entry)
-  await tab.getByRole('button', { name: late.name, exact: true }).first().click()
+  await tab.getByRole('button', { name: cancelFirst ? queued.name : late.name, exact: true }).first().click()
   await tab.getByRole('button', { name: '查看参数', exact: true }).click({ timeout: 5000 })
-  assert.equal(await tab.getByRole('textbox', { name: '历史提示词' }).inputValue(), previous[1].body.contents[0].text)
+  assert.equal(await tab.getByRole('textbox', { name: '历史提示词' }).inputValue(), cancelFirst ? queued.data.execution_prompt : previous[1].body.contents[0].text)
   await tab.goto(origin)
   await tab.getByRole('button', { name: '任务中心', exact: true }).click()
   await tab.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
