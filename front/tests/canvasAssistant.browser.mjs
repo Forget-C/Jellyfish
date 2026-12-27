@@ -27,11 +27,14 @@ const journey = '把镜头三的推近放慢并整理目标卡片布局，生成
 const raceConflicts = !!process.env.CANVAS_ASSISTANT_CONFLICT_RACE_ONLY
 const conflictRequest = '请修改四张测试构图卡的正文'
 const linkRevisionNote = '将冲突连线改用关联参考'
+const historyMatrix = process.env.CANVAS_ASSISTANT_PARAMETER_ONLY === 'history'
+const matrix = historyMatrix || process.env.CANVAS_ASSISTANT_PARAMETER_ONLY === 'matrix'
 const parameterRequest = '确认 2.5 秒设计时长并更新构图说明'
 const parameterDesign = '用 2.5 秒留出半拍，再切到近景。'
 let continuationRequests = 0
 let elapsed = 0
 let parameterRequests = 0
+let matrixRequests = 0
 const parameterQuestion = '镜头时长组只支持整秒。延长半拍到 3 秒，还是保留 2.5 秒设计、暂缓修改？'
 const parameterChoices = ['将镜头时长参数改为 3 秒，并在视频卡的设计正文中保留原先 2.5 秒的节奏说明，方便后续剪辑时对照', '暂缓这一项', '保留并结束']
 const consecutiveQuestions = '/plan 依次确认情绪和视角'
@@ -112,6 +115,7 @@ let noteSceneSource
 const sceneSourceStarted = new Promise(resolve => { noteSceneSource = resolve })
 const sceneSourceReleased = new Promise(resolve => { releaseSceneSource = resolve })
 const provider = createHttpServer(async (request, response) => {
+  if (matrix) matrixRequests++
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   if (refreshOnly) refreshRequests.push(JSON.parse(Buffer.concat(chunks).toString()))
@@ -681,7 +685,7 @@ const provider = createHttpServer(async (request, response) => {
       } else if (received.get('parameter-answer') === parameterChoices[0] && !received.has('parameter-update')) {
         call = ['parameter-update', preview([duration('3')])]
       } else {
-        content = received.get('parameter-answer')
+        content = matrix ? layoutMarkdown : received.get('parameter-answer')
       }
       answer = call ? { role: 'assistant', content, tool_calls: [{ id: call[0], type: 'function', function: call[1] }] }
         : { role: 'assistant', content }
@@ -2550,17 +2554,20 @@ try {
     }
     console.log('Verified per-card suggestions, typography, destructive scope and atomic multi-group choices on both canvases.')
   } else if (process.env.CANVAS_ASSISTANT_PARAMETER_ONLY) {
-    const cases = [[free, parameterChoices[0]], [scene, '先暂缓时长，仅保留构图说明']]
     const stale = process.env.CANVAS_ASSISTANT_STALE_ONLY
-    if (stale) cases.length = 0
-    for (const answer of stale ? ['时长', '模型', '引用', '其他卡'] : ['保留并结束', '无法确认', '拒答', '否', '放弃可选项']) {
+    const cases = matrix || stale ? [] : [[free, parameterChoices[0]], [scene, '先暂缓时长，仅保留构图说明']]
+    const answers = stale ? ['时长', '模型', '引用', '其他卡'] : ['保留并结束', '无法确认', '拒答', '否', '放弃可选项']
+    const layouts = matrix && await import('./canvasAssistantMatrix.mjs')
+    for (const item of matrix ? layouts.layoutCases() : answers) {
+      const name = matrix ? item.key : item
       const created = await fetch(canvasApi, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: answer }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
       })
       assert.ok(created.ok)
-      cases.push([{ ...(await created.json()).data, name: answer }, stale ? parameterChoices[0] : answer])
+      cases.push([{ ...(await created.json()).data, name }, stale || matrix ? parameterChoices[0] : item, matrix && item])
+      if (historyMatrix) break
     }
-    for (const [canvas, choice] of cases) {
+    for (const [canvas, choice, view] of cases) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)
       const canvasUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id) : canvasApi + '/' + canvas.id
       const modelUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id, '/assistant/model', canvas.project_id)
@@ -2573,6 +2580,9 @@ try {
         { id: 'parameter-shot', type: 'model.video', config: { seconds: 8 } },
         { id: 'parameter-notes', type: 'content.text', text: '构图初稿' },
       ] }
+      if (historyMatrix) draft.display_titles = {
+        'card:parameter-shot': 'Duration', 'card:parameter-notes': 'Composition',
+      }
       if (stale) {
         draft.cards.push({ id: 'other', type: 'content.text', text: '无关' })
         draft.input_order = { 'parameter-shot': { text: ['reference'] } }
@@ -2591,6 +2601,12 @@ try {
       })
       assert.equal(response.status, 202, await response.clone().text())
       const { turn_id: turnId } = (await response.json()).data
+      if (view) {
+        await layouts.checkLayout({ page, view, path, choice, canvasUrl, replyGates, canvas, readCanvasChat,
+          requests: () => parameterRequests })
+        if (historyMatrix) await layouts.checkHistory(page, path, () => matrixRequests)
+        continue
+      }
       await page.goto(path)
       await open()
       const question = panel.getByRole('form', { name: '创作问题' })
@@ -2768,7 +2784,8 @@ try {
       await result.getByText('查看详情', { exact: true }).click()
       await result.getByText(/构图说明 · 已写入/).waitFor()
     }
-    console.log(stale ? 'Verified stale parameter answers and independent canvas changes.'
+    if (matrix) console.log('Canvas assistant matrix passed.')
+    else console.log(stale ? 'Verified stale parameter answers and independent canvas changes.'
       : 'Verified parameter choice and deferral across both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_DESIGN_ONLY) {
     for (const [canvas, outcome] of [[free, '全部'], [scene, '部分']]) {
