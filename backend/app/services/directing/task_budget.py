@@ -199,6 +199,9 @@ class ChapterBudget(ExecutionBudget):
         if kind == 'shooting_direction' and snapshot['agent_input'].get('split'):
             # 只对明确分开授权的缺项分别预留查阅和提交，计数与时间上限仍在同一任务。
             budget.requests *= len(snapshot['agent_input']['parts'])
+        if kind == 'shooting_direction' and (snapshot['agent_input'].get('storyboard') or {}).get('arrange'):
+            # 查阅和安排之后，各组细化及截断续作共同占用分镜额度。
+            budget.requests = LIMITS['directing_storyboard'][0]
         budget.source_basis = (task.execution_progress or {}).get('source_basis')
         # 草稿首次分析可带入同文上游，需要按短编号核对已有提及与反证。
         budget.first_reading = bool(

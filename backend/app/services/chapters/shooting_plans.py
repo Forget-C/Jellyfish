@@ -14,7 +14,7 @@ from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
 from app.services.chapters.shot_constraints import shot_issues
 from app.services.chapters.shot_timing import check_beats, shot_timing
-from app.services.chapters.shot_designs import apply_design, shot_designs
+from app.services.chapters.shot_designs import apply_design, changes_original, shot_designs
 from app.services.chapters.plan_editor import new_editor, require_editor
 from app.services.chapters.production_objects import arranged, check_batch, enumerate_objects, update_designs, validate_designs, validate_looks
 
@@ -223,11 +223,7 @@ def _protect_original(plan, body, shots, shot, index):
         # 多个编号条目可能跨镜，不能用镜号相同推定可合并。
         protected = len(linked) > 1 or bool(shot.get("redesigned"))
         for key in linked:
-            attrs = items[key]["attributes"]
-            seconds = str(float(shot["duration"])).removesuffix(".0")
-            if (attrs.get("duration") and attrs["duration"].replace(" ", "") not in (seconds+"秒", seconds+"s")
-                    or any(attrs[k] not in shot["technique"] for k in ("camera", "movement", "requirement") if attrs.get(k))
-                    or items[key]["text"] not in shot["picture"] + shot["sound"]):
+            if changes_original(items[key], shot):
                 protected = True
             for position, other in enumerate(shots):
                 for source in other["item_ids"]:
