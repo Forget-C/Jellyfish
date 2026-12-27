@@ -1,3 +1,4 @@
+import { useCanvasPreference } from './useCanvasPreference'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Checkbox, Flex, Select } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
@@ -22,7 +23,8 @@ export function ShotPreview({ thumbnails, runs, canvas, selectedCards, catalog, 
   const t = useUiText()
   const shots = presentationShots(canvas)
   const [scope, setScope] = useState<typeof scopes[number]>('当前镜头')
-  const [cursor, setCursor] = useState(() => selectedCards.find(id => shots.some(shot => shot.id === id)))
+  const [cursor, setCursor] = useCanvasPreference(canvas, 'shot', selectedCards.find(id => shots.some(shot => shot.id === id)),
+    value => shots.some(shot => shot.id === value))
   const [specified, setSpecified] = useState<string[]>([])
   const current = shots.find(shot => shot.id === cursor) ?? shots[0]
   const index = new Map(canvas.storyboard?.shots.map(row => [row.card_id, row]))
