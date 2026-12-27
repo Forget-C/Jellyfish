@@ -285,6 +285,7 @@ def test_plan_staging():
         assert data(client.post(path + '/editor', json=dict(action='renew', edit_token=base['edit_token'])))['writable']
         correction = dict(review, request_id=str(uuid4()), prompt_correction=dict(review_id=task['task_id'], index=0))
         correction.pop('prompt_review')
+        correction['storyboard_operation_id'] = str(uuid4())
         for i in [1, 2, 3, 4, 5, -1]:
             assert client.post(url, json=dict(correction, prompt_correction=dict(review_id=task['task_id'], index=i))).status_code == 422
 
@@ -310,7 +311,10 @@ def test_plan_staging():
                 (dict(resolved=False, findings=[], progress='桌左'), '两次')]:
             replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(findings=[finding])), 'stop')])
             record = execute(client, worker, client.post(url, json=dict(review, request_id=str(uuid4()))))
-            retry = dict(correction, request_id=str(uuid4()),
+            if diagnostic == '被遮挡':
+                repeated = dict(correction, request_id=str(uuid4()), prompt_correction=dict(review_id=record['task_id'], index=0))
+                assert client.post(url, json=repeated).status_code == 409
+            retry = dict(correction, request_id=str(uuid4()), storyboard_operation_id=str(uuid4()),
                          prompt_correction=dict(review_id=record['task_id'], index=0, retry=True))
             replies.queue.extend([(lookup, 'tool_calls'), (fix, 'stop'), (json.dumps(verdict), 'stop')])
             if diagnostic == '两次':
@@ -351,7 +355,7 @@ def test_plan_staging():
         def repair(request):
             return json.dumps(dict(json.loads(fix(request)), text=good))
 
-        repaired = measure(dict(correction, prompt_correction=dict(review_id=checked['task_id'], index=0)),
+        repaired = measure(dict(correction, storyboard_operation_id=str(uuid4()), prompt_correction=dict(review_id=checked['task_id'], index=0)),
                            repair, '{"resolved":true,"findings":[]}')
         assert repaired['result']['writing'] == dict(rewritten, text=good)
         assert '发现 1 · 解决 1 · 仍存 0 · 新增 0' in repaired['result']['text']

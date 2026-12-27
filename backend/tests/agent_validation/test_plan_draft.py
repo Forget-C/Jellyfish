@@ -115,7 +115,7 @@ def test_mixed_action_batches():
     """一次授权，第二组截断后仅缩小这一组，重读仍保留第一组。"""
     assert not (BACKEND / '.env').exists()
     replies = Replies()
-    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+    with workload(replies, provider_handler=observe, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)
         items = [dict(id='a', kind='action', text=TEXT, attributes=dict(shot_number='07', duration='4秒')),
@@ -137,7 +137,7 @@ def test_mixed_action_batches():
         replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(order=order)), 'stop'),
                               (json.dumps(dict(shots=shots[:1])), 'stop'), ('{"shots":[', 'length'),
                               (json.dumps(dict(shots=shots[1:2])), 'stop'), (json.dumps(dict(shots=shots[2:])), 'stop'), review])
-        body = dict(edit_token=token, request_id=str(uuid4()), revision=1, storyboard=True, target='mill')
+        body = dict(edit_token=token, request_id=str(uuid4()), revision=1, storyboard=True, storyboard_operation_id=str(uuid4()), target='mill')
         url = path + '/direction-tasks'
         stop(worker)
         accepted = client.post(url, json=body)
@@ -440,6 +440,7 @@ def test_local_correction():
         replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(append='远处汽笛')), 'stop'),
                               (json.dumps(dict(findings=[], resolved=True)), 'stop')])
         stop(worker)
+        body['storyboard_operation_id'] = str(uuid4())
         body['shot_review']['retry'] = True
         accepted = client.post(url, json=body)
         task_id = data(accepted)['task_id']
@@ -462,7 +463,10 @@ def test_local_correction():
         assert review['shots'][0]['sound'] == '远处汽笛'
         assert review['basis']['storyboard']['inspection']['neighbors'] == [neighbor]
         assert data(client.get(path)) == initial
+        renamed = dict(body, request_id=str(uuid4()), shot_review=dict(body['shot_review'], correction='漏掉远处笛声'))
+        assert client.post(url, json=renamed).status_code == 409
         data(client.put(path, json=dict(save, revision=4, adopt_draft=task['task_id'])))
+        body.pop('storyboard_operation_id')
         assert data(client.get(path))['shots'] == [dict(target, sound='远处汽笛'), neighbor, distant]
         assert len(receipts) == baseline + 3
 
@@ -486,6 +490,7 @@ def test_local_correction():
             replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(proposal), 'stop')])
             if outcome:
                 replies.queue.append((json.dumps(outcome), 'stop'))
+            assert data(client.post(path + '/editor', json=dict(action='renew', edit_token=save['edit_token'])))['writable']
             request = dict(body, revision=5, request_id=str(uuid4()), shot_review=action)
             if proposal == dict(append='门合拢'):
                 request['shot_review'] = dict(action, restart=True)

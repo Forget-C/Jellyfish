@@ -261,6 +261,8 @@ class TaskService:
             deadline_at=utcnow() + timedelta(seconds=queue_timeout_seconds),
             retry_of_task_id=retry_of_task_id,
         )
+        if kind == 'shooting_direction' and 'storyboard_limits' in frozen_snapshot:
+            frozen_snapshot.setdefault('operation_root', row.id)
         if kind in EDITOR_OPERATIONS and "agent_output_version" in snapshot:
             freeze_editor(row, self.db.access.principal)
         prior = previous.input_snapshot if previous else {}

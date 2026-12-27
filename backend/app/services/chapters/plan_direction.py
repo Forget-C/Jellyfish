@@ -653,28 +653,38 @@ async def submit_direction(db, chapter, plan_id, body):
     art = scope.parts.get('art', scope).art
     if art and art['place']:
         metadata.update(place_id=art['place']['id'], place_version=place_version(art['place']))
-    receipt = await create_one_shot_task(
+    if body.storyboard_operation_id:
+        request['snapshot_metadata'] = await _operation_snapshot(db, chapter, plan, body, scope)
+    return await create_one_shot_task(
         db, **request, inputs=scope, project_id=chapter.project_id, reject_active=False,
         title='修正正文' if body.prompt_correction else '独立审查正文' if body.prompt_review else '智能编写' if body.writing else '分镜结构建议' if body.structure else '审查已保存分镜' if body.shot_review else '生成分镜草案' if scope.storyboard else '制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
-    if body.storyboard_operation_id:
-        await _bind_operation(db, chapter, plan, receipt.task_id, str(body.storyboard_operation_id))
-    return receipt
 
 
-async def _bind_operation(db, chapter, plan, task_id, operation):
+async def _operation_snapshot(db, chapter, plan, body, scope):
     """在受理章锁内按本人、方案与显式操作编号复用首任务。终态不重置额度。"""
     from app.services.directing import task_budget
 
-    task = await db.get(Task, task_id)
-    prior = await db.scalar(select(Task.input_snapshot).where(
+    members = (
         Task.project_id == chapter.project_id, Task.initiator_user_id == request_initiator(db),
-        Task.kind == PLAN_DIRECTION.key, Task.target_id == plan.id, Task.id != task_id,
+        Task.kind == PLAN_DIRECTION.key, Task.target_id == plan.id,
         Task.input_snapshot['task_public_metadata']['chapter_id'].as_string() == chapter.id,
-        Task.input_snapshot['agent_request']['storyboard_operation_id'].as_string() == operation,
-    ).limit(1))
-    root = prior['operation_root'] if prior else task_id
-    limits = prior['storyboard_limits'] if prior else task_budget.source_limits()['operation']
-    task.input_snapshot = dict(task.input_snapshot, operation_root=root, storyboard_limits=limits)
+        Task.input_snapshot['agent_request']['storyboard_operation_id'].as_string() == str(body.storyboard_operation_id),
+    )
+    prior = await db.scalar(select(Task.input_snapshot).where(*members).limit(1))
+    snapshot = (dict(operation_root=prior['operation_root'], storyboard_limits=prior['storyboard_limits'])
+                if prior else dict(storyboard_limits=task_budget.source_limits()['operation']))
+    if body.shot_review and body.shot_review.correction:
+        # 现有补漏只允许按镜头补声音或动作收尾。换一句描述不能重复启动。
+        issue = ['shot', str(body.shot_review.shot_id), body.shot_review.focus]
+    elif body.prompt_correction:
+        finding = scope.storyboard['inspection']['correction']
+        issue = ['prompt', body.target, finding['position'], finding['layer'], finding['category'],
+                 finding.get('reference'), finding['location']]
+    else:
+        return snapshot
+    if prior and issue in await db.scalars(select(Task.input_snapshot['storyboard_issue']).where(*members)):
+        raise HTTPException(409, '本批已处理该位置的问题，请核对原修正回执')
+    return dict(snapshot, storyboard_issue=issue)
 
 
 async def verify_direction(db, project_id, plan_id, metadata, *, task_id, recording_result=False):
