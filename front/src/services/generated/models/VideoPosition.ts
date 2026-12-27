@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { SegmentNotes } from './SegmentNotes';
 import type { ShotProductionPosition } from './ShotProductionPosition';
+import type { VideoImageInput } from './VideoImageInput';
 /**
  * 主拍法沿用镜头 UUID。起止为镜内秒，生成时长可包含余量。
  */
@@ -21,4 +22,5 @@ export type VideoPosition = {
     seconds: number;
     audio?: (boolean | null);
     references?: Array<'image' | 'video' | 'audio'>;
+    image_inputs?: Array<VideoImageInput>;
 };
