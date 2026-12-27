@@ -3,10 +3,12 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PositionPrompt } from './PositionPrompt';
+import type { PromptCorrection } from './PromptCorrection';
 import type { PromptDraft } from './PromptDraft';
 import type { ShotReview } from './ShotReview';
 import type { StructureRequest } from './StructureRequest';
 export type DirectionRequest = {
+    prompt_correction?: (PromptCorrection | null);
     /**
      * 只读核对单份正文或同镜同拍法按时序连续的片段正文
      */

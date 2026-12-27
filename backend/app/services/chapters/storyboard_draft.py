@@ -110,7 +110,7 @@ def _read_and_propose(llm, scope, skill_name, instruction):
         if not llm.budget.recovering:
             _control(llm, scope, 'model')
         reply = llm.invoke([prompt, *request.messages], tools=tools,
-                           semantic=not reading and skill_name == "plan-shot-correction")
+                           semantic=not reading and skill_name in ("plan-shot-correction", "plan-prompt-correction"))
         expected = 'tool_calls' if reading else 'stop'
         if reply.invalid_tool_calls or reply.response_metadata.get('finish_reason', expected) != expected:
             raise DirectingOutputError('分镜提交不完整')

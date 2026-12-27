@@ -794,6 +794,7 @@ export type { PromptBasis } from './models/PromptBasis';
 export type { PromptBasisStatus } from './models/PromptBasisStatus';
 export type { PromptCategory } from './models/PromptCategory';
 export type { PromptCategoryOptionRead } from './models/PromptCategoryOptionRead';
+export type { PromptCorrection } from './models/PromptCorrection';
 export type { PromptDocument } from './models/PromptDocument';
 export type { PromptDraft } from './models/PromptDraft';
 export type { PromptDraftPreview } from './models/PromptDraftPreview';

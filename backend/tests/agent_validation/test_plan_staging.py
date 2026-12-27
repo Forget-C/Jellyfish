@@ -280,10 +280,48 @@ def test_plan_staging():
             denied = execute(client, worker, client.post(url, json=dict(review, request_id=str(uuid4()))))
             assert denied['status'] == 'failed' and not denied.get('result') and '超出授权' in denied['error']
         assert replies.paths == ['/v1/chat/completions'] * 23
+        correction = dict(review, request_id=str(uuid4()), prompt_correction=dict(review_id=task['task_id'], index=0))
+        correction.pop('prompt_review')
+        for i in [1, 2, 3, 4, 5, -1]:
+            assert client.post(url, json=dict(correction, prompt_correction=dict(review_id=task['task_id'], index=i))).status_code == 422
+
+        def fix(request):
+            board = json.loads(request['messages'][-1]['content'])['storyboard']
+            assert board['inspection']['correction'] == finding
+            return json.dumps(dict(text='图2为桌左青年', check='身份已核对',
+                                   codes=[r['code'] for r in board['prompt_review'][0]['references']]))
+
+        replies.queue.extend([(lookup, 'tool_calls'), (fix, 'stop'), ('{"resolved":true,"findings":[]}', 'stop')])
+        fixed = execute(client, worker, client.post(url, json=correction))
+        assert fixed['status'] == 'succeeded', fixed
+        assert fixed['result']['writing'] == dict(rewritten, text='图2为桌左青年')
+        assert '发现 5 · 解决 1 · 仍存 4 · 新增 0' in fixed['result']['text']
+        assert '图2为桌左青年' in receipts[-1]['request']['messages'][-1]['content']
+        assert client.post(url, json=dict(correction, request_id=str(uuid4()))).status_code == 409
+        for verdict, diagnostic in [
+                (dict(resolved=True, findings=[other[2]]), '被遮挡'),
+                (dict(resolved=False, findings=[], progress='编造'), '无进展'),
+                (dict(resolved=False, findings=[], decision='需确认青年身份'), '需确认青年身份'),
+                (dict(resolved=False, findings=[], evidence='intent'), '无进展'),
+                (dict(resolved=False, findings=[], evidence='交代流向'), '两次'),
+                (dict(resolved=False, findings=[], progress='桌左'), '两次')]:
+            replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(findings=[finding])), 'stop')])
+            record = execute(client, worker, client.post(url, json=dict(review, request_id=str(uuid4()))))
+            retry = dict(correction, request_id=str(uuid4()),
+                         prompt_correction=dict(review_id=record['task_id'], index=0, retry=True))
+            replies.queue.extend([(lookup, 'tool_calls'), (fix, 'stop'), (json.dumps(verdict), 'stop')])
+            if diagnostic == '两次':
+                replies.queue.extend([(lookup, 'tool_calls'), (fix, 'stop'), (json.dumps(verdict), 'stop')])
+            stopped = execute(client, worker, client.post(url, json=retry))
+            assert stopped['status'] == 'succeeded', stopped
+            report = stopped['result']
+            assert report['status'] == 'blocked' and not report.get('writing')
+            assert diagnostic in report['text'] and '解决 0 · 仍存 1' in report['text'], report
+            assert not replies.queue and data(client.get(path)) == updated
         client.patch(MODEL, json=dict(capability_profile=dict(tool_results=False))).raise_for_status()
         unavailable = client.post(url, json=dict(body, request_id=str(uuid4())))
         assert unavailable.status_code == 400 and '工具结果' in unavailable.text
-        assert len(receipts) == 23 and data(client.get(path)) == updated
+        assert len(receipts) == 62 and data(client.get(path)) == updated
         locations = data(client.get(files + file_id))['plan_locations']
         assert [(r['participant_id'], r['purpose']) for r in locations if r.get('position_id') == 'portrait'] == [
             ('right', '正文：体态'), ('left', '正文：主体')]

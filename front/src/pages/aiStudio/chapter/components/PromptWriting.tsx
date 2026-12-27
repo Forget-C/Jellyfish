@@ -98,19 +98,43 @@ export function WritingCandidate({ task, plan, disabled, choose }: {
   const t = useUiText()
   const [edit, setEdit] = useState<string>()
   const [kept, keep] = useState(false)
+  const context = useContext(WritingContext)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const correct = async (index: number, retry: boolean) => {
+    setPending(true)
+    setError('')
+    try {
+      const result = await context?.start(task.metadata?.target, crypto.randomUUID(), false, {
+        storyboard: true, promptCorrection: { review_id: task.task_id, index, retry },
+      })
+      if (result) context?.submitted(result.taskId)
+    } catch (cause) {
+      setError(apiErrorMessage(cause))
+    } finally {
+      setPending(false)
+    }
+  }
   if (task.metadata?.prompt_review) return <fieldset style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
     <legend>{t('正文审查回执')} · {task.task_id.slice(0, 8)}</legend>
     <p>{task.result?.text || task.error || task.status}</p>
     {task.metadata.revision !== plan.revision && <p>{t('方案已更新，请重新核对')}</p>}
+    {error && <p role="alert">{error}</p>}
+    {task.metadata.revision === plan.revision && <p>{t('仅修改所选问题的表达，不换素材。每轮含复查，最多三次文本请求。')}</p>}
     {task.result?.prompt_review?.map((item: { position: string; location: string; layer: string; category: string
       reference?: number; source?: PositionPromptImage; evidence: string; impact: string }, i: number) =>
       <p key={i}>{item.category} · {item.layer} · {item.position} · <strong>{item.location}</strong>
         {item.reference && <> · {t('正文素材')} {item.reference}</>}
         {item.source && <> · {[item.source.participant_id, item.source.span_id, item.source.purpose,
-          item.source.source === 'shot' ? t('镜头') : t('场次'), item.source.file_id].filter(Boolean).join(' · ')}</>} · {item.evidence} · {item.impact}</p>)}
+          item.source.source === 'shot' ? t('镜头') : t('场次'), item.source.file_id].filter(Boolean).join(' · ')}</>} · {item.evidence} · {item.impact}
+        {context && task.metadata?.revision === plan.revision && ['正文', '引用'].includes(item.layer) &&
+          ['技术错误', '设计冲突'].includes(item.category) && <>
+            <Button disabled={disabled || pending || context.reason !== ''} onClick={() => correct(i, false)}>{t('授权修正一次')}</Button>
+            <Button disabled={disabled || pending || context.reason !== ''} onClick={() => correct(i, true)}>{t('授权修正，有进展或新依据可再试一次')}</Button>
+          </>}</p>)}
   </fieldset>
   const candidate: PositionPrompt | undefined = task.result?.writing
-  if (!candidate) return <p>{t('智能编写')} · {task.metadata?.writing} · {task.error || task.status}</p>
+  if (!candidate) return <p>{t('智能编写')} · {task.metadata?.writing} · {task.result?.text || task.error || task.status}</p>
   const text = edit ?? candidate.text
   const current = plan.position_prompts?.find(p => p.shot_id === candidate.shot_id && p.approach_id === candidate.approach_id &&
     p.position_id === candidate.position_id && p.purpose === candidate.purpose)
