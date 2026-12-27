@@ -73,6 +73,7 @@ def test_formal_source_endpoint_repair(cap, short):
             return json.dumps(dict(events=[dict(event(opening['excerpt']), action='在车间外')]))
 
         def verify(request):
+            assert read()['understanding'] == before
             assert len(request['messages']) == 2
             blind = json.loads(request['messages'][-1]['content'])
             assert blind['review_objects'] == [ids['眼镜']] and '工程师的眼镜' in blind['raw_text']
@@ -108,6 +109,11 @@ def test_formal_source_endpoint_repair(cap, short):
         assert {q['start'] for q in result['stages'][0]['questions']} == (set() if short else {27} if continued else {0, 27})
         spans = [[0, 8], [8, 22]] if short else [[8, 22], [22, 34], [34, 46]]
         if continued:
+            gap, = result['stages'][0]['ownership_gaps']
+            assert gap['span'] == [27, 33] and gap['first_request'] == 4
+            assert gap['remaining']['task']['requests'] == 2
+            assert gap['reason'] == 'missing_linked_counterevidence' and not gap['actions']
+            assert not result['coverage']['chapter_complete']
             spans.insert(0, [0, 8])
         assert result['goal']['adopted_events'] == spans
         assert saved['events'] == result['events'] and saved['relations'] == result['relations']
