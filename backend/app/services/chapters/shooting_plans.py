@@ -12,6 +12,7 @@ from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSa
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
+from app.services.chapters.shot_constraints import shot_issues
 from app.services.chapters.shot_timing import check_beats, shot_timing
 from app.services.chapters.shot_designs import apply_design, shot_designs
 from app.services.chapters.plan_editor import new_editor, require_editor
@@ -481,4 +482,5 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.design_reviews = design_reviews(plan, result.production_objects)
     result.shot_timing = shot_timing(result)
     result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
+    result.shot_issues = shot_issues(result)
     return result
