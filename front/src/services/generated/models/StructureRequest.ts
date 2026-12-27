@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export type StructureRequest = {
-    action: 'cue' | 'merge' | 'move' | 'split' | 'add' | 'delete';
+    action: 'cue' | 'merge' | 'move' | 'split' | 'add' | 'delete' | 'handoff';
     ids: Array<string>;
+    guidance?: (string | null);
 };
