@@ -328,6 +328,11 @@ type DraftApproval = {
 function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocked }: DraftApproval & { scene: string; blocked: boolean }) {
   const t = useUiText()
   const { reason, retry } = useToolAdmission()
+  const [waitForScene, setWaitForScene] = useState('')
+  const scenes = plan?.structured_script.scenes ?? []
+  const earlier = scenes.slice(0, scenes.findIndex(row => row.id === scene)).filter(row =>
+    plan?.shooting_order.includes(row.id) && plan.shot_issues?.some(issue =>
+      issue.target === row.id || row.items.some(item => item.id === issue.target)))
   const [draft, setDraft] = useState<PlanCarry>()
   const carry = draft && [...(plan?.direction?.carry ?? []), {
     ...draft, subject: draft.subject.trim(), explanation: draft.explanation.trim(),
@@ -342,6 +347,7 @@ function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocke
   const saving = useRef(false)
   useEffect(() => {
     setDraft(undefined)
+    setWaitForScene('')
     if (!saving.current) {
       setTask('')
       setError('')
@@ -353,7 +359,7 @@ function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocke
     setPending(true)
     setError('')
     try {
-      const result = await start(scene, request, false, { storyboard: true, carry })
+      const result = await start(scene, request, false, { storyboard: true, carry, waitForScene: waitForScene || undefined })
       if (result) {
         setTask(result.taskId)
         submitted(result.taskId)
@@ -368,11 +374,17 @@ function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocke
   return task ? <p role="status">{t('已提交，请在设计进度查看')} · {task.slice(0, 8)}</p> : <>
     <p>{t('仅发送拟生成场次的剧本、明确引用的前场状态、相关设计与要求。默认文本模型独立审查生成结果，直接细化含审查最多请求三次，含原稿镜号或至少三条的场次先安排再分批细化，含截断续作最多请求三十次。不改正式分镜。')}</p>
     {reason && <p>{t(reason)} <Button onClick={retry}>{t('重试')}</Button></p>}
-    {plan && <PlanCarryEditor plan={plan} scene={scene} draft={draft} change={setDraft} disabled={disabled || pending}
+    {!!earlier.length && <label>{t('等待前场正式分镜')}{' '}
+      <select value={waitForScene} disabled={disabled || pending || !!draft} onChange={e => setWaitForScene(e.target.value)}>
+        <option value="">{t('不等待')}</option>
+        {earlier.map(row => <option key={row.id} value={row.id}>{t('第 {{count}} 场', { count: scenes.indexOf(row) + 1 })} · {row.heading || row.location || row.items[0]?.text}</option>)}
+      </select></label>}
+    {waitForScene && <p>{t('第 {{count}} 场', { count: scenes.findIndex(row => row.id === scene) + 1 })} · {t('仅在前场正式分镜覆盖全部条目并通过规则核对后，读取该场镜头。离页后仍可自动启动一次，等待期间可撤销。')}</p>}
+    {plan && !waitForScene && <PlanCarryEditor plan={plan} scene={scene} draft={draft} change={setDraft} disabled={disabled || pending}
       save={rows => void adopt({ ...plan.direction, carry: rows })} />}
     {carry && <Button disabled={disabled || incomplete || pending} onClick={() => void adopt({ ...plan?.direction, carry })}>
       {t('仅保存说明')}</Button>}
-    <Button disabled={disabled || blocked || incomplete || reason !== ''} loading={pending} onClick={() => void submit()}>{carry ? t('保存并授权生成本场分镜草案') : t('授权生成本场分镜草案')}</Button>
+    <Button disabled={disabled || blocked || incomplete || reason !== ''} loading={pending} onClick={() => void submit()}>{waitForScene ? t('授权等待并自动生成一次') : carry ? t('保存并授权生成本场分镜草案') : t('授权生成本场分镜草案')}</Button>
     {error && <p role="alert">{error}</p>}
   </>
 }

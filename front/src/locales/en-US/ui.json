@@ -1,4 +1,11 @@
 {
+  "等待前场正式分镜": "Wait for earlier storyboard",
+  "不等待": "Do not wait",
+  "授权等待并自动生成一次": "Authorize waiting and one automatic run",
+  "撤销等待授权": "Revoke waiting authorization",
+  "停止本场分镜": "Stop this scene’s storyboard",
+  "仅在前场正式分镜覆盖全部条目并通过规则核对后，读取该场镜头。离页后仍可自动启动一次，等待期间可撤销。": "Read the earlier shots once they cover all entries and pass checks. This may run once after leaving the page. Revoke while waiting.",
+  "前场全部条目须有正式镜头并通过规则核对。停止后可手动补齐再授权。": "Earlier shots must cover every entry and pass checks. After stopping, complete them manually and authorize again.",
   "合镜前": "Before merge",
   "与下一镜合并": "Merge with next shot",
   "核对两镜原稿与连续性，无法连续表达请取消合镜": "Check both original shots and cancel if they cannot play continuously.",

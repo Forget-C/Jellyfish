@@ -26,6 +26,7 @@ Profession = Literal['storyboard', 'direction', 'art', 'camera', 'sound', 'editi
 class DirectionRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     structure: StructureRequest | None = None
+    wait_for_scene: str | None = Field(None, min_length=1, description='单独授权等待指定前场正式分镜齐备后自动生成一次本场草案')
     storyboard: bool = Field(False, description='仅生成指定场次的待审文字分镜，不写入正式镜头')
     object_question: ObjectQuestion | None = None
     blocking: bool = Field(False, description="仅为指定剧本条目生成走位候选")
@@ -432,8 +433,10 @@ async def submit_direction(db, chapter, plan_id, body):
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
     profession = body.single_profession()
-    if body.structure and (not body.storyboard or body.redo):
+    if body.structure and (not body.storyboard or body.redo or body.wait_for_scene):
         raise HTTPException(422, "结构建议须单独授权")
+    if body.wait_for_scene and not body.storyboard:
+        raise HTTPException(422, '仅分镜可授权等待直接前场')
     if body.storyboard and (body.coordinate_from or body.suggestion):
         raise HTTPException(422, '分镜草案仅使用本场已采用的设计')
     if body.reveal_check and (not body.camera or body.coordinate_from):
@@ -463,6 +466,10 @@ async def submit_direction(db, chapter, plan_id, body):
         await require_storyboard_tools(db, model_id)
         request['model_id'] = model_id
         metadata['storyboard_model'] = model_id
+        if body.wait_for_scene:
+            from app.services.chapters.plan_wait import authorize_wait
+            await authorize_wait(db, chapter.project_id, plan, body.wait_for_scene, body.target)
+            metadata['wait_for_scene'] = body.wait_for_scene
         if scope.storyboard['design']['space']:
             metadata.update(uses_space=True, space_scene=body.target)
     if scope.parts:
@@ -512,6 +519,9 @@ async def _current_scope(db, project_id, plan, scope):
     if request := (scope.storyboard or {}).get("structure"):
         attach_structure(plan, actual, StructureRequest.model_validate(request))
     # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
+    if scope.storyboard and (previous := scope.storyboard.get('predecessor')):
+        from app.services.chapters.plan_wait import predecessor
+        actual.storyboard['predecessor'] = predecessor(plan, previous['scene'], target)
     actual.problem = scope.problem
     actual.problem_excerpt = scope.problem_excerpt
     actual.excluded = scope.excluded
