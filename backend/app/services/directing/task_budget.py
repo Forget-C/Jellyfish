@@ -514,7 +514,7 @@ class ChapterBudget(ExecutionBudget):
             if self.verify:
                 await self.verify()
             previous = deepcopy(self.usage) if self.operation_root else None
-            with self.request([system, *request.messages], tools, previous=previous) as (estimate, options):
+            with self.request([system, *request.messages], tools, previous=previous) as (_, options):
                 if self.persist:
                     try:
                         await self.persist(True)
@@ -524,7 +524,8 @@ class ChapterBudget(ExecutionBudget):
                         raise
                 response = await handler(request.override(system_message=system, model_settings={**request.model_settings, **options}))
             message = next(item for item in response.result if isinstance(item, AIMessage))
-            self.finish_request(message, estimate)
+            # 发送前按最终报文重算了输入占用，结算时只能扣回这笔实际占用。
+            self.finish_request(message, self.estimate)
             self.remember(message)
             if self.persist:
                 await self.persist(False)
