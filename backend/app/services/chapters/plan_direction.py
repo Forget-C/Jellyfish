@@ -30,6 +30,7 @@ class ShotReview(BaseModel, extra='forbid'):
     shot_id: UUID | None = None
     correction: str | None = Field(None, min_length=1, max_length=500,
                                    description='本镜遗漏问题与已有尝试。仅 sound 补声音或 blocking 补动作收尾，采用后才改稿。')
+    retry: bool = Field(False, strict=True, description='仅局部补漏可授权。独立复查确认新依据或实质进展且额度足够时最多再补一次。')
     scenes: list[str] = Field(default_factory=list, description="除 target 外同时审查的场次")
 
 
@@ -434,6 +435,8 @@ async def _inspection(db, project_id, plan, scope, review):
     """仅目标镜头进入问题定位表，相邻位置只作交接证据。"""
     if (review.shot_id and review.scenes) or len(set([scope.target, *review.scenes])) != len(review.scenes) + 1:
         raise HTTPException(422, '请选择一个镜头或不重复的场次')
+    if review.retry and not review.correction:
+        raise HTTPException(422, '再次修正须先指定单镜遗漏')
     if review.correction is not None and (
             not review.correction.strip() or not review.shot_id or review.focus not in ('sound', 'blocking') or scope.redo):
         raise HTTPException(422, '请指定一个镜头和需要补回的声音或动作收尾')
@@ -473,6 +476,8 @@ async def _inspection(db, project_id, plan, scope, review):
     if review.correction:
         if set(shots[0]['item_ids']) != items:
             raise HTTPException(422, '跨场镜头需要人工核对')
+        if review.retry:
+            scope.storyboard['inspection']['retry'] = True
         scope.storyboard['inspection']['correction'] = review.correction
         scope.storyboard = {key: scope.storyboard[key] for key in ('design', 'inspection', 'review')}
         for key in ('art', 'camera'):
@@ -621,7 +626,8 @@ async def _current_scope(db, project_id, plan, scope):
     # 协调问题来自服务器核实的受阻任务，重新投影时只复用该问题。
     if scope.storyboard and (inspection := scope.storyboard.get('inspection')):
         await _inspection(db, project_id, plan, actual, ShotReview(
-            focus=inspection['focus'], shot_id=inspection['shots'][0]['id'], correction=inspection['correction']))
+            retry=inspection.get('retry', False), focus=inspection['focus'],
+            shot_id=inspection['shots'][0]['id'], correction=inspection['correction']))
         actual.storyboard['inspection']['attempts'] = inspection['attempts']
     if scope.storyboard and (previous := scope.storyboard.get('predecessor')):
         from app.services.chapters.plan_wait import predecessor
