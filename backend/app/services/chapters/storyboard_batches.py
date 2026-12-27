@@ -331,6 +331,13 @@ def _repair_quotes(groups, rejected, patch):
         for link in group.links]}) for group in groups]
 
 
+def _narrowed(links, rejected):
+    """按同一关系的缺证端严格缩小判进展，换说法、调换缺证端均不算。"""
+    return [link for link in links if any(
+        (link['left'], link['right'], link['basis']) == (old['left'], old['right'], old['basis'])
+        and set(link['missing']) < set(old['missing']) for old in rejected)]
+
+
 def _repair(llm, inputs, groups, result, saved):
     """修正只看未通过的成员及必要依据。每轮重新预演，未解决问题严格减少才继续。"""
     members = {item['id']: item for item in inputs['candidates']}
@@ -338,8 +345,24 @@ def _repair(llm, inputs, groups, result, saved):
     reads = result.setdefault('scene_reads', [])
     cache = {read['scene']: _scene_result(inputs, read['scene']) for read in reads}
     rejected = [link for link in result.get('links', []) if link['missing']]
-    while (issues or clues or rejected) and not inputs['stopped'].is_set() and (
-            llm.budget.recovering or llm.budget.usage['corrections'] < CORRECTION_LIMIT):
+    while (issues or clues or rejected) and not inputs['stopped'].is_set():
+        if not llm.budget.recovering:
+            if llm.budget.usage['corrections'] >= CORRECTION_LIMIT:
+                result['repair_stop'] = 'correction_limit'
+                break
+            if llm.budget.usage['requests'] >= llm.budget.requests:
+                result['repair_stop'] = 'request_limit'
+                break
+        if result.get('corrections'):
+            # 其他成员的补交不能为原样遗漏的成员重新开轮。接管也用同一份诊断。
+            previous = result['corrections'][-1]
+            rejected = _narrowed(rejected, previous['rejected'])
+            missing = {key for link in rejected for key in link['missing']}
+            issues = [item for item in issues if item['id'] in missing]
+            clues = []
+            if not issues and not rejected:
+                result['repair_stop'] = 'no_progress'
+                break
         targets = {item['id'] for item in issues}
         allowed = targets.union(*(item['related'] for item in issues)).intersection(members)
         allowed.update(key for link in rejected for key in (link['left'], link['right']) if key in members)
@@ -347,6 +370,7 @@ def _repair(llm, inputs, groups, result, saved):
                     issues=issues, clues=clues, members=[members[key] for key in sorted(allowed)],
                     scenes=[scene['scene'] for scene in inputs['context']])
         if _size(data) > ((inputs['max_tokens'] or 65536) - 2048) * 2:
+            result['repair_stop'] = 'context_limit'
             break
         record = dict(rejected=rejected, issues=issues, checked=[], accepted=False)
         result.setdefault('corrections', []).append(record)
@@ -368,9 +392,12 @@ def _repair(llm, inputs, groups, result, saved):
                 result.update(stop_reason=str(error), completed_batches=len(inputs['finished']),
                               request_limit=llm.budget.requests, seconds_limit=llm.budget.limit_seconds)
             break
+        # 同一关系只能走逐端补引，不能借整组替换撤回已核实的一端。
+        pairs = {frozenset((link['left'], link['right'])) for link in rejected}
         additions = [group for group in patch.groups if targets.intersection(group.members)
                      and allowed.issuperset(group.members) and all(
-                         link.left in targets or link.right in targets for link in group.links)]
+                         (link.left in targets or link.right in targets)
+                         and frozenset((link.left, link.right)) not in pairs for link in group.links)]
         decisions = {item.member: item.model_dump() for item in patch.decisions if item.member in targets}
         changed = set(decisions).union(*(group.members for group in additions)) & targets
         candidate = _repair_quotes(groups, rejected, patch)
@@ -385,14 +412,19 @@ def _repair(llm, inputs, groups, result, saved):
         record['checked'] = [link for link in trial.get('links', []) if link not in result.get('links', [])]
         valid = {(link['left'], link['right']) for link in trial.get('links', []) if link['effective']}
         if any((link['left'], link['right']) not in valid for link in data['valid_links']):
+            result['repair_stop'] = 'invalidated_link'
             break
         restored = {key for link in rejected if (link['left'], link['right']) in valid
                     for key in (link['left'], link['right'])}
         connected = {before[key]['story'] for key in restored if key in before}
         if any(item['id'] not in targets and before[item['id']]['story'] not in connected and any(item[field] != before[item['id']][field]
                for field in ('story', 'appearance', 'reason')) for item in trial['preview']):
+            result['repair_stop'] = 'outside_scope'
             break
-        if not restored and not checked and len(remaining) >= len(issues):
+        resolved = targets.difference(item['id'] for item in remaining)
+        if not restored and not checked and not resolved and not _narrowed(record['checked'], rejected):
+            result['repair_stop'] = ('correction_limit' if llm.budget.usage['corrections'] >= CORRECTION_LIMIT
+                                     else 'no_progress')
             break
         record['accepted'] = True
         rejected = [link for link in trial.get('links', []) if link['missing']]
