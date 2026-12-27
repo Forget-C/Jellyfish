@@ -22,6 +22,10 @@ export type ShotReview = {
      */
     package?: Array<CorrectionPart>;
     /**
+     * 仅局部补漏可授权。独立复查确认新依据或实质进展且额度足够时最多再补一次。
+     */
+    retry?: boolean;
+    /**
      * 除 target 外同时审查的场次
      */
     scenes?: Array<string>;

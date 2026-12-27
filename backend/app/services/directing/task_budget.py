@@ -204,6 +204,9 @@ class ChapterBudget(ExecutionBudget):
             budget.requests = LIMITS['directing_storyboard'][0]
         elif kind == 'shooting_direction' and (snapshot['agent_input'].get('storyboard') or {}).get('review'):
             budget.requests += 1
+            # 冻结的单镜补漏授权只增加一轮查阅、补漏、独立复查的请求空间。
+            if (snapshot['agent_input']['storyboard'].get('inspection') or {}).get('retry'):
+                budget.requests += 3
         budget.source_basis = (task.execution_progress or {}).get('source_basis')
         # 草稿首次分析可带入同文上游，需要按短编号核对已有提及与反证。
         budget.first_reading = bool(

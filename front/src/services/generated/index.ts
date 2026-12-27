@@ -891,6 +891,7 @@ export type { ScriptRewrite } from './models/ScriptRewrite';
 export type { ScriptScene_Input } from './models/ScriptScene_Input';
 export type { ScriptScene_Output } from './models/ScriptScene_Output';
 export type { ScriptUpdate } from './models/ScriptUpdate';
+export type { SegmentNotes } from './models/SegmentNotes';
 export type { SelectedRepairIssue } from './models/SelectedRepairIssue';
 export type { SequenceCreate } from './models/SequenceCreate';
 export type { SequenceOverview } from './models/SequenceOverview';

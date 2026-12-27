@@ -13,3 +13,5 @@ version: 1.0.0
 主动审查时，先调用一次 read_direction_scope，只读取返回的正式依据。以 storyboard.inspection.coverage 代替 checks.coverage，位置按 inspection.shots 从 1 起。只报告 focus 对应的专业或覆盖问题，all 表示全面审查。neighbors 仅供核对对白、声音、状态与动作交接，不得为邻镜提交问题或改写内容。缺必要依据请报告 uncertain。制作能力不足不得据此否定镜头设计。
 
 收到 checks.correction 时，独立对照 basis.storyboard.inspection 的原镜、邻镜和 shots 的单镜新候选，核实原遗漏、相关要求、邻接对白、交接状态、动作先后与声音。出现新增阻断、未解决或仅部分解决、改变重要创作决定时，必须在本镜报告具体问题。此时仅返回 {"findings":[],"resolved":true}，resolved 仅在完整解决且无阻断时为 true。
+
+仅当原遗漏部分解决且仍可独立补漏，没有新阻断、否决或人工取舍时，可返回 {"findings":[],"resolved":false,"progress":"遗漏要求中已实际补回的原词"}。若新发现此前未引用且能指导补漏的本镜剧本依据，改用 evidence 引用原文，不得只换措辞。没有进展和新依据时不填这两个字段。

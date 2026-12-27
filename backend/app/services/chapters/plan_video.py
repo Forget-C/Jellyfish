@@ -39,6 +39,17 @@ def check_video(capability, video):
         invalid(issues[0][1])
 
 
+def _check_handoffs(positions):
+    # 旧直配只记录时间。手工标注后，各段须共享同一个明确的接点。
+    if not any(row.segment for row in positions):
+        return
+    if not all(row.segment for row in positions):
+        raise HTTPException(422, "请逐段核对声画安排")
+    for left, right in zip(positions, positions[1:]):
+        if not left.position.end.strip() or left.position.end != right.position.start:
+            raise HTTPException(422, f"{left.end_seconds} 秒的动作接点为空或前后状态不一致")
+
+
 async def save_video(db, plan, positions):
     """一次保存同镜主拍法的连续安排。按稳定位置身份写入，不按镜号推断。"""
     key = str(positions[0].shot_id)
@@ -60,6 +71,7 @@ async def save_video(db, plan, positions):
         raise HTTPException(422, "视频模型不可用或缺少模式、时长")
     if len({row.position.position_id for row in positions}) != len(positions):
         raise HTTPException(422, "同镜制作位置不能重复")
+    _check_handoffs(positions)
     start = 0
     for row in positions:
         if row.position.purpose != ("video" if len(positions) == 1 else "segment"):

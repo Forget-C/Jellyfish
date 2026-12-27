@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.agent_execution import (
     BasisCheck, BudgetLayer, CallLedger, CallRef, Eligibility, ExecutionBudget, ExecutionContext,
-    ExecutionFeedback, ExecutionPolicy, ExecutionRules, ModelCheck, WorkRequest, admit,
+    ExecutionFeedback, ExecutionPolicy, ExecutionRules, ModelCheck, WorkRequest, admit, check_budget,
 )
 from app.models.task import Task
 from app.schemas.studio.shot_content import ShotContent
@@ -53,7 +53,9 @@ def _control(llm, scope, kind, covered=frozenset()):
             goal='storyboard_draft', scope=items, authorized_scope=authorized, claim_id=budget.worker_id,
             basis=f"{task.target_id}:{meta['revision']}:{scope.target}",
             supports_tools=meta.get('storyboard_model') == snapshot['model_execution_basis']['model_id'])
-        policy = ExecutionPolicy(requests=budget.requests, tools=1, corrections=0, requires_tools=True)
+        inspection = scope.storyboard.get('inspection', {})
+        rounds = 2 if inspection.get('retry') else int(bool(inspection.get('correction')))
+        policy = ExecutionPolicy(requests=budget.requests, tools=max(1, rounds), corrections=rounds, requires_tools=True)
         admission = admit(context, policy)
         limits = dict(requests=budget.requests, tools=budget.task_limits['tools'], corrections=budget.task_limits['corrections'])
         layer = BudgetLayer(limits, {key: budget.usage[key] for key in limits})
@@ -102,7 +104,8 @@ def _read_and_propose(llm, scope, skill_name, instruction):
             raise DirectingOutputError('未读到本场分镜依据')
         if not llm.budget.recovering:
             _control(llm, scope, 'model')
-        reply = llm.invoke([prompt, *request.messages], tools=tools)
+        reply = llm.invoke([prompt, *request.messages], tools=tools,
+                           semantic=not reading and skill_name == "plan-shot-correction")
         expected = 'tool_calls' if reading else 'stop'
         if reply.invalid_tool_calls or reply.response_metadata.get('finish_reason', expected) != expected:
             raise DirectingOutputError('分镜提交不完整')
@@ -142,6 +145,22 @@ def generate_draft(llm, scope):
         coverage = inspection['coverage']
         if correction:
             shots, review = _correct(llm, scope, reply.text, inspection)
+            if review.progress:
+                if not inspection.get('retry'):
+                    review.findings[-1].next_step = '未授权再次修正'
+                elif llm.budget.recovering or _can_retry(llm.budget):
+                    prior = json.dumps(dict(candidate=shots[0].model_dump(), progress=review.progress),
+                                       ensure_ascii=False)
+                    second, _ = _read_and_propose(llm, scope, name, instruction + '仅剩一次。上次候选及复查资料：' + prior)
+                    updated, checked = _correct(llm, scope, second.text, inspection, previous_shots=shots)
+                    if updated and checked.complete and not checked.findings:
+                        shots, review = updated, checked
+                    else:
+                        review.findings.extend(checked.findings)
+                        reason = '候选重复，' if not updated and not checked.findings else ''
+                        review.findings[-1].next_step = reason + '已达两次修正上限，请人工核对'
+                else:
+                    review.findings[-1].next_step = '追加修正与必要复查余量不足'
             return shots, _control(llm, scope, None, frozenset(coverage)), review
         gaps = _coverage_gaps(scope, coverage) if inspection['focus'] in ('all', 'coverage') else []
         review = _read_review(reply, gaps, coverage)
@@ -155,7 +174,17 @@ def generate_draft(llm, scope):
     return shots, _control(llm, scope, None, covered), review
 
 
-def _correct(llm, scope, text, inspection):
+def _can_retry(budget):
+    """整轮申请须同时留出查阅、提交和独立复查。实际外发仍按完整输入逐次核对。"""
+    report = budget.report()
+    used = report['task']['used']
+    need = dict(requests=3, tools=1, corrections=1, input=max(3, used['input']), output=max(3, used['output']))
+    layers = {key: BudgetLayer({k: report[key]['limits'][k] for k in need},
+                               {k: report[key]['used'][k] for k in need}) for key in ('task', 'operation')}
+    return budget.remaining_seconds > 0 and check_budget(ExecutionBudget(layers), need).reason == 'allow'
+
+
+def _correct(llm, scope, text, inspection, previous_shots=None):
     """仅服务端组装候选，不能用模型提供的编号或整镜覆盖原稿。"""
     original = inspection['shots'][0]
     field = 'sound' if inspection['focus'] == 'sound' else 'picture'
@@ -175,11 +204,13 @@ def _correct(llm, scope, text, inspection):
     candidate = DraftShot.model_validate(original, extra='ignore').model_dump()
     candidate[field] = '；'.join(filter(None, (previous, addition.strip())))
     shots = [DraftShot.model_validate(candidate)]
+    if shots == previous_shots:
+        return [], DraftReview(findings=[], complete=False)
     review = review_draft(llm, scope, shots)
     if not review.complete and not review.findings:
         review.findings.append(Finding(target=original['item_ids'][0], position=1, severity='uncertain',
                                        basis=inspection['correction'], reason='未能确认问题已完全解决',
-                                       impact='原稿保持不变', next_step='请人工核对候选与邻镜'))
+                                       impact='原稿保持不变', next_step='没有可核实的新依据或进展，请人工核对候选与邻镜'))
     return shots, review
 
 
@@ -275,6 +306,8 @@ class Finding(BaseModel, extra='forbid', str_strip_whitespace=True, str_min_leng
 
 
 class DraftReview(BaseModel):
+    progress: str | None = Field(None, exclude=True)
+    evidence: str | None = Field(None, exclude=True)
     findings: list[Finding]
     complete: bool
 
@@ -322,7 +355,20 @@ def review_draft(llm, scope, shots):
         _control(llm, scope, 'model')
     reply = llm.invoke([SystemMessage(content=skill.instructions()),
                         HumanMessage(content=json.dumps(payload, ensure_ascii=False))])
-    return _read_review(reply, gaps, coverage, correction)
+    review = _read_review(reply, gaps, coverage, correction)
+    if review.progress or review.evidence:
+        inspection = scope.storyboard['inspection']
+        field = 'sound' if inspection['focus'] == 'sound' else 'picture'
+        candidate = getattr(shots[0], field)
+        if quote := review.evidence:
+            if (len(quote) >= 2 and quote not in correction and quote not in candidate
+                    and any(quote in row['text'] for row in scope.scenes[0]['items'])):
+                review.progress = '新依据：' + quote
+        elif quote := review.progress:
+            if not (len(quote) >= 2 and quote in correction and quote in candidate
+                    and quote not in inspection['shots'][0].get(field, '')):
+                review.progress = None
+    return review
 
 
 def _read_review(reply, gaps, coverage, correction=None):
@@ -336,6 +382,11 @@ def _read_review(reply, gaps, coverage, correction=None):
     if not isinstance(data, dict) or not isinstance(data.get('findings'), list):
         return review
     if correction:
+        if not gaps and data.get('resolved') is False and data['findings'] == []:
+            if set(data) == {'findings', 'resolved', 'progress'} and isinstance(data['progress'], str):
+                review.progress = data['progress'].strip()
+            if set(data) == {'findings', 'resolved', 'evidence'} and isinstance(data['evidence'], str):
+                review.evidence = data['evidence'].strip()
         review.complete = data.pop('resolved', None) is True and set(data) == {'findings'}
     else:
         review.complete = set(data) == {'findings'}

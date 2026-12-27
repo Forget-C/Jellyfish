@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const video = process.argv.includes('--video')
+const segments = process.argv.includes('--segments')
+const video = segments || process.argv.includes('--video')
 const staging = process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -96,6 +97,42 @@ try {
     result = (await response.json()).data
     assert.equal(result.video_positions[0].seconds, 5)
     assert.deepEqual(result, await send(detail))
+  }
+  if (segments) {
+    const original = result.video_positions[0].position.position_id
+    const saveVideo = async () => {
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('保存视频安排')
+      const response = await saved
+      assert.ok(response.ok(), await response.text())
+      result = (await response.json()).data
+      assert.deepEqual(result, await send(detail))
+      assert.equal(result.shots.length, 1)
+      await page.getByRole('button', { name: '保存视频安排' }).waitFor({ state: 'hidden' })
+      assert.ok(result.video_positions.every(v => v.approach_id === result.shots[0].id))
+    }
+    await click('直配视频')
+    await click('拆分本段')
+    await page.getByLabel('接点秒数').fill('3')
+    await page.getByLabel('共享动作接点').fill('汽笛已响，机位不动', { timeout: 4000 })
+    await page.getByLabel('承接方式').fill('声音延续')
+    await page.getByLabel('承担次数').first().fill('1')
+    await page.getByLabel('承担次数').last().fill('0')
+    await saveVideo()
+    const [a, b] = result.video_positions
+    assert.equal(a.position.position_id, original)
+    assert.equal(a.end_seconds, 3)
+    assert.equal(b.position.start, '汽笛已响，机位不动')
+    assert.deepEqual(b.segment.sources, [original])
+    await click('返回画布列表')
+    await click(plan.name)
+    await click('直配视频')
+    assert.equal(await page.getByLabel('承接方式').inputValue(), '声音延续')
+    await click('合并下一段')
+    await saveVideo()
+    assert.equal(result.video_positions.length, 1)
+    assert.equal(result.video_positions[0].segment.count, 1)
+    assert.ok(result.video_positions[0].segment.sources.includes(b.position.position_id))
   }
   await click('返回画布列表')
   await click(plan.name)
