@@ -1,13 +1,15 @@
 import { PromptComparison } from './PromptComparison'
+import { expandPrompt } from './expandPrompt'
 import { videoDraft, missingLine } from './videoDraft'
 import { Button, Input } from 'antd'
 import { createContext, useContext, useState } from 'react'
-import type { PlanRead, PositionPrompt, TaskResultRead } from '../../../../services/generated'
+import type { PlanRead, PositionPrompt, PositionPromptImage, TaskResultRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import type { ShotChange, usePlanName } from './ShootingPlanName'
 
 export const WritingContext = createContext<{
+  plan?: PlanRead | null
   start: ReturnType<typeof usePlanName>['startDirection']
   submitted: (id: string) => void
   reason?: string
@@ -24,14 +26,36 @@ export function PromptWriting({ draft, disabled }: { draft: PositionPrompt; disa
   const [request, setRequest] = useState(() => crypto.randomUUID())
   if (!context) return null
   const { start, submitted, reason, retry } = context
-  const submit = async () => {
+  const { plan } = context
+  const sequence = [draft]
+  if (draft.purpose === 'segment' && plan) {
+    const videos = [...(plan.video_positions ?? []), ...(plan.alternatives ?? []).flatMap(a => a.positions)]
+      .filter(v => v.shot_id === draft.shot_id && v.approach_id === draft.approach_id)
+      .sort((a, b) => a.start_seconds - b.start_seconds)
+    const index = videos.findIndex(v => v.position.position_id === draft.position_id)
+    for (let i = index + 1; index >= 0 && i < videos.length; i++) {
+      if (videos[i - 1].end_seconds !== videos[i].start_seconds) break
+      const saved = plan.position_prompts?.find(p => p.shot_id === draft.shot_id && p.approach_id === draft.approach_id &&
+        p.purpose === 'segment' && p.position_id === videos[i].position.position_id)
+      if (!saved) break
+      const { shot_id, approach_id, position_id, purpose, text, references } = saved
+      sequence.push({ shot_id, approach_id, position_id, purpose, text, references })
+    }
+  }
+  const submit = async (review?: PositionPrompt[]) => {
     setPending(true)
     setError('')
     try {
-      const result = await start(draft.shot_id, request, false, { storyboard: true, writing: draft, suggestion })
+      const promptReview = review?.map(item => {
+        const { expanded } = expandPrompt(item.text, plan?.shot_designs?.[draft.shot_id] ?? [])
+        if (expanded.includes('{{设计:')) throw new Error(t('请先修复失效的动态引用'))
+        return { ...item, text: expanded }
+      })
+      const result = await start(draft.shot_id, review ? crypto.randomUUID() : request, false,
+        review ? { storyboard: true, promptReview } : { storyboard: true, writing: draft, suggestion })
       if (result) {
         submitted(result.taskId)
-        setSuggestion('')
+        if (!review) setSuggestion('')
         setRequest(crypto.randomUUID())
       }
     } catch (cause) {
@@ -40,15 +64,31 @@ export function PromptWriting({ draft, disabled }: { draft: PositionPrompt; disa
       setPending(false)
     }
   }
-  return <details>
+  return <>
+  <details>
     <summary>{t('智能编写')}</summary>
     <p>{t('仅发送本位置安排、相关设计、现稿、素材说明和本次建议。最多两次文本请求，候选需确认后采用。')}</p>
     <Input.TextArea aria-label={t('本次编写建议')} value={suggestion} maxLength={2000} disabled={pending}
       onChange={e => { setSuggestion(e.target.value); setRequest(crypto.randomUUID()) }} />
     {reason && <p>{t(reason)} <Button onClick={retry}>{t('重新检查')}</Button></p>}
-    <Button loading={pending} disabled={disabled || reason !== ''} onClick={submit}>{t('授权智能编写')}</Button>
-    {error && <p role="alert">{error}</p>}
+    <Button loading={pending} disabled={disabled || reason !== ''} onClick={() => submit()}>{t('授权智能编写')}</Button>
   </details>
+  <details>
+    <summary>{t('独立审查正文')}</summary>
+    <p>{t('只读核对当前展开正文、素材说明、相关设计、相邻要求和模型条件。最多两次文本请求，不改稿。')}</p>
+    {reason && <p>{t(reason)} <Button onClick={retry}>{t('重新检查')}</Button></p>}
+    <Button loading={pending} disabled={disabled || !draft.text.trim() || reason !== ''} onClick={() => submit([draft])}>
+      {t('授权审查单份')}
+    </Button>
+    {sequence.length > 1 && <>
+      <p>{t('连续审查包含当前稿及以下已保存片段')} · {sequence.slice(1).map(p => p.position_id).join('、')}</p>
+      <Button loading={pending} disabled={disabled || !draft.text.trim() || reason !== ''} onClick={() => submit(sequence)}>
+        {t('授权审查连续片段')} · {sequence.length}
+      </Button>
+    </>}
+  </details>
+  {error && <p role="alert">{error}</p>}
+  </>
 }
 
 /** 同一位置复用按设计编写的覆盖提示，依据已变时仅可对照。 */
@@ -58,6 +98,17 @@ export function WritingCandidate({ task, plan, disabled, choose }: {
   const t = useUiText()
   const [edit, setEdit] = useState<string>()
   const [kept, keep] = useState(false)
+  if (task.metadata?.prompt_review) return <fieldset style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+    <legend>{t('正文审查回执')} · {task.task_id.slice(0, 8)}</legend>
+    <p>{task.result?.text || task.error || task.status}</p>
+    {task.metadata.revision !== plan.revision && <p>{t('方案已更新，请重新核对')}</p>}
+    {task.result?.prompt_review?.map((item: { position: string; location: string; layer: string; category: string
+      reference?: number; source?: PositionPromptImage; evidence: string; impact: string }, i: number) =>
+      <p key={i}>{item.category} · {item.layer} · {item.position} · <strong>{item.location}</strong>
+        {item.reference && <> · {t('正文素材')} {item.reference}</>}
+        {item.source && <> · {[item.source.participant_id, item.source.span_id, item.source.purpose,
+          item.source.source === 'shot' ? t('镜头') : t('场次'), item.source.file_id].filter(Boolean).join(' · ')}</>} · {item.evidence} · {item.impact}</p>)}
+  </fieldset>
   const candidate: PositionPrompt | undefined = task.result?.writing
   if (!candidate) return <p>{t('智能编写')} · {task.metadata?.writing} · {task.error || task.status}</p>
   const text = edit ?? candidate.text

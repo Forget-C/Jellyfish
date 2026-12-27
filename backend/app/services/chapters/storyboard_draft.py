@@ -84,7 +84,7 @@ def _control(llm, scope, kind, covered=frozenset()):
 
 def _read_and_propose(llm, scope, skill_name, instruction):
     """Deep Agent 限定一次只读查阅和一次提交，共用方案 Worker 的外发及恢复控制。"""
-    feedback = scope.model_dump_json(exclude={'storyboard': {'original'}} if scope.storyboard.get('writing') else None)
+    feedback = scope.model_dump_json(exclude={'storyboard': {'original'}})
 
     @tool
     def read_direction_scope() -> str:
