@@ -43,6 +43,11 @@ async def test_chapter_canvas_counts_and_project_access(api, members):
     assert (await api.get("chapters", params=params)).json()["data"]["items"][0]["canvas_count"] == 1
     members.operate.clear()
     assert (await api.get(url, params=params)).status_code == 200
+    chat = "chat/sessions/canvas/" + canvas["id"]
+    turn = {"request_id": "read-only", "text": "给我建议"}
+    assert (await api.post(chat + "/turns", params=params, json=turn)).status_code == 403
+    snapshot = (await api.get(chat + "/snapshot", params=params)).json()["data"]
+    assert snapshot["history"]["turns"] == []
     assert (await api.post(path, params={**params, "request_id": str(uuid4())})).status_code == 403
     command = dict(document=canvas["document"], expected_revision=0, request_id="edit")
     assert (await api.put(url, params=params, json=command)).status_code == 403

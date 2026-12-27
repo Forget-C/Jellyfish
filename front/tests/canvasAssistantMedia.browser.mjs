@@ -10,19 +10,27 @@ import { browserCleanup, browserOutput, captureBackend } from './browser-runtime
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const output = await browserOutput('jellyfish-canvas-assistant-media-')
-const api = 'http://127.0.0.1:8464'
+const specialists = process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY === 'specialists'
+const apiPort = specialists ? '18681' : '8464'
+const webPort = specialists ? 17681 : 4464
+const api = 'http://127.0.0.1:' + apiPort
 const canvases = api + '/api/v1/studio/generation-canvases'
-const browserBase = 'http://127.0.0.1:4464'
+const browserBase = 'http://127.0.0.1:' + webPort
 const observed = []
+const delivery = ['delivery', 'pointer-delivery'].includes(process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY)
+const delegation = specialists && await import('./canvasAssistantSpecialists.mjs')
 const provider = createHttpServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
-  const { model, messages, stream } = JSON.parse(Buffer.concat(chunks))
+  const body = JSON.parse(Buffer.concat(chunks))
+  if (specialists) return delegation.respond(body, response)
+  const { model, messages, stream } = body
+  if (delivery) observed.push(messages)
   const hasSkill = messages.some(message => message.role === 'tool' && message.tool_call_id === 'review')
-  if (!hasSkill) observed.push(messages.filter(message => message.role === 'user').at(-1).content)
+  if (!delivery && !hasSkill) observed.push(messages.filter(message => message.role === 'user').at(-1).content)
   if (stream) {
     const hasContext = messages.some(message => message.role === 'tool' && message.tool_call_id === 'read-context')
-    const delta = model === 'browser-assistant-model'
+    const delta = delivery ? { role: 'assistant', content: '已核对本轮素材' } : model === 'browser-assistant-model'
       ? { role: 'assistant', content: '已比较参考素材 1 和 2' }
       : hasSkill
       ? { role: 'assistant', content: '看过连续画面和音轨。建议保留现有节奏。' }
@@ -47,7 +55,7 @@ await new Promise((resolve, reject) => provider.once('error', reject).listen(0, 
 const python = process.env.CANVAS_BROWSER_PYTHON
 const backend = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'python']), '-m', 'tests.generation_canvas_browser_server'], {
   cwd: join(root, '../backend'),
-  env: { ...process.env, CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: '8464',
+  env: { ...process.env, CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_PORT: apiPort,
     CANVAS_BROWSER_ASSISTANT_PROVIDER: 'http://127.0.0.1:' + provider.address().port,
     CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'), CANVAS_BROWSER_ASSISTANT_REVIEW: '1' },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -69,10 +77,15 @@ try {
   assert.ok(response.ok)
   const canvas = (await response.json()).data
   server = await createViteServer({
-    root, server: { host: '127.0.0.1', port: 4464, strictPort: true, open: false, proxy: { '/api': api } },
+    root, cacheDir: join(output, 'vite'), server: { host: '127.0.0.1', port: webPort, strictPort: true, open: false, proxy: { '/api': api } },
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
+  if (process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY) {
+    const warmup = await browser.newPage()
+    await warmup.goto(browserBase + '/canvases')
+    await warmup.close()
+  }
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
   page.setDefaultTimeout(8000)
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
@@ -82,6 +95,18 @@ try {
   const file = await fetch(api + '/api/v1/studio/files/upload', { method: 'POST', body: uploadForm })
   assert.ok(file.ok, await file.clone().text())
 
+  if (specialists) await delegation.verify(page, canvas, api, browserBase)
+  else if (process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY) {
+    const { checkPendingAttachments } = await import('./canvasAssistantAttachments.mjs')
+    await checkPendingAttachments({ page, canvas, api, browserBase, png, observed,
+      libraryId: (await file.json()).data.id, delivery })
+  } else await checkMedia(page, canvas, png)
+} finally {
+  await cleanup()
+  provider.close()
+}
+
+async function checkMedia(page, canvas, png) {
   await page.goto(browserBase + '/canvases/' + canvas.id)
   const panel = page.getByRole('complementary', { name: '画布助手' })
   const open = () => page.getByRole('button', { name: '打开画布助手', exact: true }).click()
@@ -137,7 +162,4 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.screenshot({ path: join(output, 'reference-history-narrow.png') })
   console.log('Assistant retains image references and displays the observed video and synchronized audio interval.')
-} finally {
-  await cleanup()
-  provider.close()
 }

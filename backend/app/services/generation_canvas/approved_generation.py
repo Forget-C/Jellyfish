@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.contracts.task import OperationSource
 from app.services.generation_canvas.approval_access import advance_due_approvals, authorized_canvas, denied_decisions
+from app.models.canvas_assistant import CanvasAssistantGeneration
 from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.models.generation_canvas import CanvasPreview
 from app.models.task import Task
@@ -290,15 +291,32 @@ async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id
     # Recover the original admission before running a fresh precheck or touching the provider.
     admission = await runs.read_receipt(canvas_id, generation_id)
     if admission is None:
-        admission = await _admit(db, entry, generation_id, now)
+        admission = await _admit(db, entry, generation_id, now, request.object_id)
     if admission:
         entry.state = 'admitted'
         entry.admission = admission.model_dump(mode='json')
         entry.task_id, = admission.task_ids
 
 
+async def _text_variant(db, entry, object_id):
+    """仅以助手保存的逐版审批号识别同一指令。在受理事务内固定首任务，不更改任务间的独立交付。"""
+    source, _, ordinal = object_id.rpartition(':')
+    if not source:
+        return
+    generation = await db.get(CanvasAssistantGeneration, (entry.canvas_id, source))
+    if not generation or generation.requested_count == 1 or generation.card_id != entry.card_id:
+        return
+    versions = (generation.input_approval or {}).get('versioned', {})
+    if versions.get(ordinal, {}).get('request_id') != entry.request_id:
+        return
+    first = await db.get(CanvasGenerationApproval, versions['1']['request_id'])
+    if not first or (ordinal != '1' and not first.task_id):
+        raise HTTPException(409, '首版任务受理依据缺失')
+    return {'first': first.request_id, 'root_id': None if ordinal == '1' else first.task_id}
+
+
 async def _admit(db: AsyncSession, entry: CanvasGenerationApproval, generation_id: str,
-                 now: datetime) -> CanvasRunAccepted | None:
+                 now: datetime, object_id: str) -> CanvasRunAccepted | None:
     try:
         async with db.begin_nested():
             _, token = await _precheck(db, entry.project_id, entry.canvas_id, entry.card_id)
@@ -307,7 +325,7 @@ async def _admit(db: AsyncSession, entry: CanvasGenerationApproval, generation_i
                                  {'card_id': entry.card_id}, status=409, blocks=['run'])
             result = await canvas_runs(db, entry.project_id).submit(entry.canvas_id, CanvasRunSubmit(
                 request_id=generation_id, preview_token=token.token,
-            ), operation_source=OperationSource.assistant)
+            ), operation_source=OperationSource.assistant, text_variant=await _text_variant(db, entry, object_id))
             await db.delete(token)
             return result
     except HTTPException as error:

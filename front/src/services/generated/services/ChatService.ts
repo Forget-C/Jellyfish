@@ -7,6 +7,7 @@ import type { ApiResponse_CanvasAssistantGenerationRead_ } from '../models/ApiRe
 import type { ApiResponse_CanvasAssistantHistory_ } from '../models/ApiResponse_CanvasAssistantHistory_';
 import type { ApiResponse_CanvasAssistantLayout_ } from '../models/ApiResponse_CanvasAssistantLayout_';
 import type { ApiResponse_CanvasAssistantProposalResult_ } from '../models/ApiResponse_CanvasAssistantProposalResult_';
+import type { ApiResponse_CanvasAssistantQueueItem_ } from '../models/ApiResponse_CanvasAssistantQueueItem_';
 import type { ApiResponse_ChatSessionSnapshot_ } from '../models/ApiResponse_ChatSessionSnapshot_';
 import type { ApiResponse_ChatTurnReceipt_ } from '../models/ApiResponse_ChatTurnReceipt_';
 import type { ApiResponse_LabChatSnapshot_ } from '../models/ApiResponse_LabChatSnapshot_';
@@ -540,6 +541,77 @@ export class ChatService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Enqueue Canvas Message
+     * 明确指定下一轮处理，普通发送和续答仍使用原入口。
+     * @returns ApiResponse_CanvasAssistantQueueItem_ Successful Response
+     * @throws ApiError
+     */
+    public static chatCanvasEnqueue({
+        canvasId,
+        requestBody,
+        projectId = '',
+        xConversationGeneration,
+    }: {
+        canvasId: string,
+        requestBody: CanvasAssistantMessage,
+        projectId?: string,
+        xConversationGeneration?: number,
+    }): CancelablePromise<ApiResponse_CanvasAssistantQueueItem_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chat/sessions/canvas/{canvas_id}/queue',
+            path: {
+                'canvas_id': canvasId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Remove Canvas Message
+     * 仅原发起人可在受理为轮次前撤回。
+     * @returns ApiResponse_CanvasAssistantQueueItem_ Successful Response
+     * @throws ApiError
+     */
+    public static chatCanvasRemoveQueued({
+        canvasId,
+        requestId,
+        projectId = '',
+        xConversationGeneration,
+    }: {
+        canvasId: string,
+        requestId: string,
+        projectId?: string,
+        xConversationGeneration?: number,
+    }): CancelablePromise<ApiResponse_CanvasAssistantQueueItem_> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/api/v1/studio/chat/sessions/canvas/{canvas_id}/queue/{request_id}',
+            path: {
+                'canvas_id': canvasId,
+                'request_id': requestId,
+            },
+            headers: {
+                'X-Conversation-Generation': xConversationGeneration,
+            },
+            query: {
+                'project_id': projectId,
+            },
             errors: {
                 422: `Validation Error`,
             },

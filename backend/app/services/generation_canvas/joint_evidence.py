@@ -86,6 +86,7 @@ async def observe_joint(sessions, task, model):
                                outcome='indeterminate', message='未取得覆盖接缝两侧的有效证据。')
     sides = dict(zip(('left', 'right'), observation['pair'], strict=True))
     context, media, blocks = {'scope': result.boundary}, {}, []
+    positions = {'left': '前段末尾', 'right': '后段开头'}
     for side, row in sides.items():
         context[side] = {'modality': row['modality']}
         if row['modality'] == 'text':
@@ -94,7 +95,7 @@ async def observe_joint(sessions, task, model):
         edge = 'end' if side == 'left' else 'start'
         observed, block = await read_media(sessions, task.project_id, row, edge, method)
         if not block:
-            result.message = '接缝的一侧无法读取，未向模型提交。'
+            result.message = f'{positions[side]}无法读取，未向模型提交。'
             return result
         media[side] = observed
         if bounds := observed.video_range:
@@ -110,6 +111,8 @@ async def observe_joint(sessions, task, model):
         return None
     located = [locate_evidence(result, row, side, getattr(answer, side), media.get(side)) for side, row in sides.items()]
     if not all(located):
+        missing = '、'.join(positions[side] for side, valid in zip(sides, located, strict=True) if not valid)
+        result.message = f'{missing}缺少有效证据，无法判断衔接。'
         return result
     result.suggestion = answer.suggestion
     if answer.outcome == 'conforming' and (method == 'frames' or any(

@@ -127,7 +127,8 @@ class CanvasRuntime:
             diagnostics=prepared['diagnostics'], can_run=prepared['can_run'], preview_token=token)
 
     async def submit(self, canvas_id: str, command: CanvasRunSubmit, *,
-                     operation_source: OperationSource = OperationSource.user, selection_card: str | None = None) -> dict:
+                     operation_source: OperationSource = OperationSource.user, selection_card: str | None = None,
+                     text_variant: dict | None = None) -> dict:
         """同一事务固定单卡输入、创建任务并记录回执。"""
         from app.services.generation_canvas.planner import plan, start_node
         canvas = await CanvasStore(self.db, self.project_id).get(canvas_id, lock=True)
@@ -181,6 +182,8 @@ class CanvasRuntime:
         for file_id in known_files:
             await require_available_file(self.db, file_id=file_id)
         private = basis.to_snapshot()
+        if text_variant and basis.card.model_modality == 'text':
+            private['text_variant'] = text_variant
         # 受理顺序独立于时间戳和事件保留期限。
         private['admitted_cursor'] = head.cursor + 1
         node = CanvasRunNode(id=uuid4().hex, run_id=run.id, canvas_id=canvas_id, card_id=card_id,

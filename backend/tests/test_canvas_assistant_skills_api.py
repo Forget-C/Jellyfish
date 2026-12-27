@@ -100,3 +100,55 @@ async def test_assistant_loads_requested_professional_skills_and_retains_their_v
     assert calls == list(cases.values())[:-1]
     assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
     assert (await canvas_client.get(url + '/runtime')).json()['data']['runs'] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('repeat', [False, True])
+async def test_skill_preload_and_active_example_reads_share_turn_budget(canvas_client, monkeypatch, repeat):
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'test-key'
+        (await db.get(Model, 'canvas-text')).capability_profile = {'tool_calling': {'declaration': 'supported'}}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    canvas = (await canvas_client.post('/canvases', json={'name': '摄影咨询'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    real_send = httpx.AsyncClient.send
+    received = []
+
+    def call(identifier, name):
+        arguments = {} if name == 'read_canvas' else {'skill_id': 'shot-staging'}
+        return {'id': identifier, 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(arguments)}}
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await real_send(client, request, **kwargs)
+        body = json.loads(request.content)
+        received.append(body)
+        calls = []
+        if len(received) == 1:
+            calls = [call('load', 'load_canvas_skill')] + [call(f'page-{i}', 'read_canvas') for i in range(30)]
+        elif len(received) == 2 or (len(received) == 3 and repeat):
+            calls = [call(f'example-{len(received)}', 'read_canvas_skill_example')]
+        answer = {'role': 'assistant', **({'tool_calls': calls} if calls else {'content': '保持钥匙方向。'})}
+        return httpx.Response(200, request=request, json={
+            'id': 'plan', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'tool_calls' if calls else 'stop', 'message': answer}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    command = {'request_id': 'skill-budget', 'text': '/plan /shot-staging 只讨论景别',
+               'context': {'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas'}}
+    result = await observe_canvas_turn(canvas_client, url, json=command)
+    assert len(received) == 3
+    assert '固定机位' in str(received[0]['messages'])
+    tools = {msg['tool_call_id']: msg['content'] for msg in received[-1]['messages'] if msg['role'] == 'tool'}
+    assert len(tools) == 32 and '钥匙' in tools['example-2']
+    assert json.loads(tools['load'])['version'] == '1.0.0'
+    assert all(not tool['function']['name'].startswith('propose_') for tool in received[-1]['tools'])
+    if repeat:
+        assert result.event['type'] == 'turn.interrupted'
+    else:
+        assert result.detail['reply'] == '保持钥匙方向。'
+        assert (await observe_canvas_turn(canvas_client, url, json=command)).detail == result.detail
+        assert len(received) == 3
+    assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
+    assert (await canvas_client.get(url + '/runtime')).json()['data']['runs'] == []

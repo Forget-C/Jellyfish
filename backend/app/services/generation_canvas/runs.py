@@ -33,7 +33,7 @@ class CanvasRuns(Protocol):
     """单卡受理与已提交结果。调用方管理事务和已授权资源作用域。"""
 
     async def submit(self, canvas_id: str, command: CanvasRunSubmit, *,
-                     operation_source: OperationSource = OperationSource.user) -> CanvasRunAccepted:
+                     operation_source: OperationSource = OperationSource.user, text_variant: dict | None = None) -> CanvasRunAccepted:
         """使用已核对的预检凭据受理单卡并记录回执。"""
         ...
 
@@ -164,9 +164,9 @@ class _ScopedCanvasRuns:
         self.history = CanvasHistoricalContent(db, project_id)
 
     async def submit(self, canvas_id: str, command: CanvasRunSubmit, *,
-                     operation_source: OperationSource = OperationSource.user) -> CanvasRunAccepted:
+                     operation_source: OperationSource = OperationSource.user, text_variant: dict | None = None) -> CanvasRunAccepted:
         return CanvasRunAccepted.model_validate(await self.runtime.submit(
-            canvas_id, command, operation_source=operation_source))
+            canvas_id, command, operation_source=operation_source, text_variant=text_variant))
 
     async def read_receipt(self, canvas_id: str, request_id: str, command: CanvasRunSubmit | None = None) -> CanvasRunAccepted | None:
         return await self.runtime.read_receipt(canvas_id, request_id, command)

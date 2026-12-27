@@ -78,7 +78,7 @@ async def generated_mcp_video(runtime, image_storage, monkeypatch, tmp_path, req
 
     def supplier(request):
         if request.url.path.endswith('/chat/completions'):
-            chunk = {'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': None}]}
+            chunk = {'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': 'stop'}]}
             message = f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n'
             return httpx.Response(200, text=message, headers={'Content-Type': 'text/event-stream'})
         if request.url.host == 'frozen.test':

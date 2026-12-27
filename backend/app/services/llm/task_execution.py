@@ -77,7 +77,7 @@ def _dispatch_profile(profile, tool_free):
 
 async def resolve_task_model_execution(
     db: AsyncSession, basis: ModelExecutionBasis, category: ModelCategoryKey, *, verify_model: bool = True,
-    for_dispatch: bool = False, tool_free: bool = False,
+    for_dispatch: bool = False, tool_free: bool = False, frozen_text_mode: str | None = None,
 ) -> ResolvedProviderConfig:
     """核对原始服务入口。已受理的远端任务按原任务 ID 查询时可跳过型号核对。"""
     provider = await db.get(Provider, basis.provider_id, with_for_update=for_dispatch)
@@ -94,7 +94,16 @@ async def resolve_task_model_execution(
         if model.name != basis.model_name:
             raise ProviderDataError("task_model_name_changed")
         # 默认参数沿用受理值，预占时锁定服务和模型，核对协议与声明能力。
-        if for_dispatch and (_dispatch_profile(model.capability_profile, tool_free)
+        if for_dispatch and frozen_text_mode:
+            # 单卡沿用已受理的协议与响应模式。新增流式支持不影响原普通请求。
+            current = dict(model.capability_profile or {})
+            accepted = dict(basis.capability_profile or {})
+            if frozen_text_mode != 'streaming':
+                current.pop('native_streaming', None)
+                accepted.pop('native_streaming', None)
+            if current != accepted:
+                raise ProviderDataError("task_model_capability_changed")
+        elif for_dispatch and (_dispatch_profile(model.capability_profile, tool_free)
                              != _dispatch_profile(basis.capability_profile, tool_free)
                              or bool((model.params or {}).get("use_responses_api"))
                              != bool(basis.model_params.get("use_responses_api"))):

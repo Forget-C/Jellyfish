@@ -369,6 +369,18 @@ class TaskService:
                               and analysis and 'capacity' in analysis and retryable_analysis(previous, snapshot))
             if (retry_of_task_id or model_revision) and analysis and prior['agent_input'] == snapshot['agent_input']:
                 row.execution_state['analysis'] = deepcopy(analysis)
+        if kind == 'canvas_check' or (kind == 'text_chat' and target_type == 'canvas_node'):
+            from app.services.generation_canvas.store import CanvasStore
+            # 每版独立冻结任务输入，只有同一助手指令下的正文版本共用首版操作。
+            root_id = row.id
+            if kind == 'text_chat' and operation_source == OperationSource.assistant:
+                from app.models.generation_canvas import CanvasRunNode
+                node = await self.db.get(CanvasRunNode, target_id)
+                if variant := (node.execution_snapshot or {}).get('text_variant'):
+                    frozen_snapshot['canvas_variants'] = dict(canvas=node.canvas_id, card=node.card_id, first=variant['first'])
+                    root_id = variant['root_id'] or row.id
+            frozen_snapshot.update(operation_root=root_id, execution_policy=dict(requests=1, tools=0, corrections=0))
+            row.execution_progress = dict(format_version=1, basis=CanvasStore.command_digest(frozen_snapshot))
         self.db.add(row)
         await self.db.flush()
         self._publish_status(row)
@@ -744,6 +756,9 @@ class TaskService:
 
     async def reserve_model_request(self, task, reserve, body, retry):
         """调用方已在本事务锁定并核对任务，预占与重试依据一并保存。"""
+        if task.kind == 'canvas_check':
+            from app.services.generation_canvas.check_media import require_check_inputs
+            await require_check_inputs(self.db, task)
         root = await operation_owner(self.db, task)
         state, ref = reserve(task, root, self.db.access.principal, body)
         if state.get('active_since_ms'):

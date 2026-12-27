@@ -7,7 +7,7 @@ function appendExchange(turns: CanvasAssistantExchange[], incoming: CanvasAssist
   const combined = [...turns, incoming]
   const revisions = new Map<string, (CanvasAssistantFieldRevision | null)[]>()
   for (const turn of combined) {
-    if (!turn.proposal || !turn.revises) continue
+    if (!turn.proposal || !turn.revises || turn.revises_group_id) continue
     const changes = revisions.get(turn.revises) ?? []
     revisions.set(turn.revises, [...changes, turn.revises_field ?? null])
   }

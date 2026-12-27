@@ -107,7 +107,7 @@ async def test_mcp_reconnect_reads_output_completed_while_connection_closed(runt
     command = await run_command(runtime, 'publish-output')
 
     def provider_reply(_request):
-        chunk = {'choices': [{'index': 0, 'delta': {'content': '在断线后完成的正文'}, 'finish_reason': None}]}
+        chunk = {'choices': [{'index': 0, 'delta': {'content': '在断线后完成的正文'}, 'finish_reason': 'stop'}]}
         return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
                               headers={'Content-Type': 'text/event-stream'})
 

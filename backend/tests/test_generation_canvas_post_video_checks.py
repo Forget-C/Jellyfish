@@ -20,10 +20,11 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('check_model', 'field'), [
-    ('qwen3-vl-plus', 'prompt:motion:0'), ('qwen3.8-omni-flash', 'prompt:motion:0'), ('qwen3-vl-plus', 'change'),
+@pytest.mark.parametrize(('check_model', 'field', 'complete'), [
+    ('qwen3-vl-plus', 'prompt:motion:0', True), ('qwen3-vl-plus', 'change', True),
+    ('qwen3.8-omni-flash', 'prompt:motion:0', True), ('qwen3.8-omni-flash', 'prompt:motion:0', False),
 ])
-async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(runtime, image_storage, tmp_path, monkeypatch, check_model, field):
+async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(runtime, image_storage, tmp_path, monkeypatch, check_model, field, complete):
     if not (shutil.which('ffmpeg') and shutil.which('ffprobe')):
         pytest.skip('ffmpeg and ffprobe required')
     original = tmp_path / 'original.mp4'
@@ -81,6 +82,8 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
                 chunks = [{'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': part},
                                         'finish_reason': None}]}
                           for part in (reply[:len(reply) // 2], reply[len(reply) // 2:])]
+                if complete:
+                    chunks[-1]['choices'][0]['finish_reason'] = 'stop'
                 events = ''.join(f'data: {json.dumps(chunk)}\n\n' for chunk in chunks)
                 return httpx.Response(200, text=events + 'data: [DONE]\n\n', headers={'Content-Type': 'text/event-stream'})
             return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
@@ -174,6 +177,9 @@ async def test_post_check_sends_audio_free_video_and_validates_evidence_ranges(r
             assert len(calls) == 1 and report['product']['result_set_id'] == product['result_set_id']
             expected = '由红转蓝' if field == 'change' else '先出现红色区域'
             assert expected in str(calls[0][0]) and '修改为先蓝后红' not in str(calls[0][0])
+            if not complete:
+                assert not report['results'] and report['executions'][0]['status'] == 'failed'
+                return
             result, = report['results']
             assert result['outcome'] == 'conforming' and '音轨未核验' in result['boundary']
             media, = result['observed_media']

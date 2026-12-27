@@ -1,6 +1,7 @@
 """画布助手只能复用仍有效的本轮资料，不向模型提供身份与授权对象。"""
 
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, field
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIde
 from app.core.permissions import PermissionUnavailable
 from app.core.tenant_access import TenantAccess
 from app.models.canvas_assistant import CanvasAssistantSession
+from app.services.generation_canvas.assistant_execution import reserve_reply
 from app.services.generation_canvas.assistant_media import ReferenceMedia, resolve_assistant_media
 from app.services.generation_canvas.store import CanvasStore
 from app.models.llm import ModelCategoryKey
@@ -16,6 +18,9 @@ from app.services.llm.provider_resolver import resolve_provider_config_from_prov
 from app.services.llm.resolver import get_model_by_category, get_provider_by_model_or_id
 from app.services.llm.task_execution import freeze_model_execution, without_model_credentials
 from app.services.studio.project_access import require_project
+
+
+MODEL_CHANGED = 'ASSISTANT_MODEL_CHANGED'
 
 
 @dataclass(frozen=True)
@@ -29,23 +34,40 @@ class CanvasAgentAccess:
     references: tuple[tuple[str, int], ...]
     sources: tuple[ReferenceMedia, ...]
 
-    def dispatch(self, model, provider, budget=None):
+    progress_lock: asyncio.Lock = field(default_factory=asyncio.Lock, compare=False)
+
+    def dispatch(self, model, provider, budget=None, caps=None, *, compact=None, received=None):
         """绑定到传输层，子 Agent、压缩和自动重试沿用原模型及取材范围。"""
         config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
         basis = freeze_model_execution(model, provider, config)
+        model_basis = CanvasStore.command_digest(basis.model_dump(mode='json'))
+        if received and received['model'] != model_basis:
+            raise HTTPException(409, MODEL_CHANGED)
 
         async def authorize(body):
             if body.get('model') != basis.model_name or without_model_credentials(body) != body:
                 raise HTTPException(403, 'Unexpected assistant model input')
-            await self.verify()
-            async with self.access.session() as db:
-                item = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=basis.model_id)
-                owner = await get_provider_by_model_or_id(db, item)
-                current = resolve_provider_config_from_provider(provider=owner, category=ModelCategoryKey.text)
+            async with self.progress_lock, self.access.session() as db:
+                # 取得进展锁和会话行锁后才核权并读取模型。独立审批已由审批事务锁定。
+                session = None
+                if caps or compact:
+                    session = await db.get(CanvasAssistantSession, self.canvas_id, with_for_update=True)
+                await self.verify()
+                try:
+                    item = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=basis.model_id)
+                    owner = await get_provider_by_model_or_id(db, item)
+                    current = resolve_provider_config_from_provider(provider=owner, category=ModelCategoryKey.text)
+                except HTTPException as error:
+                    raise HTTPException(error.status_code, MODEL_CHANGED) from error
                 if current != config or freeze_model_execution(item, owner, current) != basis:
-                    raise HTTPException(409, 'Assistant model changed')
-            if budget:
-                budget.check()
+                    raise HTTPException(409, MODEL_CHANGED)
+                if budget:
+                    budget.check()
+                if compact:
+                    return await compact(db, session, body, basis.model_id)
+                if caps:
+                    return await reserve_reply(self, db, session, body, caps, basis.model_id, model_basis)
+            return None
 
         return authorize
 

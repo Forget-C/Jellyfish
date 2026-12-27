@@ -8,12 +8,29 @@ from PIL import Image
 import pytest
 
 from app.models.llm import Model
+from app.services.execution_limits import OPERATION_LIMITS
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
 from tests.chat_events import (canvas_chat_action_url, observe_canvas_turn, read_canvas_chat_snapshot,
                               read_canvas_events, save_canvas_for_chat)
 from tests.test_canvas_assistant_edit_api import assistant_edit_model  # pylint: disable=unused-import
 from tests.test_canvas_assistant_media_api import recorded_media_storage  # pylint: disable=unused-import
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
+
+
+def test_new_video_duration_contract_preserves_integer_semantics():
+    from pydantic import ValidationError
+
+    from app.schemas.canvas_assistant_edit import ProposedBatchModelCard
+
+    def video(seconds):
+        return ProposedBatchModelCard.model_validate({'kind': 'add_model_card', 'modality': 'video', 'seconds': seconds})
+
+    normalized = video(3.0)
+    assert type(normalized.seconds) is int and normalized.seconds == 3
+    assert video(normalized.seconds) == normalized == video(3.0)
+    for invalid in (2.5, 3.0000000000000004, 0.0, -2.0, True, '2.5'):
+        with pytest.raises(ValidationError):
+            video(invalid)
 
 
 def mock_structure_reply(monkeypatch, change):
@@ -109,7 +126,10 @@ async def test_design_survives_a_failed_native_preview(canvas_client, monkeypatc
         assert design in turn['reply']
         if include_valid_group is not None:
             assert turn['proposal_issues'][0]['group'] == 1
+        if include_valid_group is False:
+            assert '尚未生成可审批的修改' in turn['reply']
         if include_valid_group:
+            assert '尚未生成可审批的修改' not in turn['reply']
             assert [group['title'] for group in turn['proposal']['groups']] == ['S04 镜头备注']
         else:
             assert turn['proposal'] is None
@@ -168,6 +188,8 @@ async def test_design_survives_missing_canvas_read(canvas_client, monkeypatch, f
 @pytest.mark.parametrize('structured', [None, 'flat', 'nested'])
 @pytest.mark.parametrize('write_request', ['写入画布', '按此方案继续'])
 async def test_write_canvas_from_chat_prepares_a_real_preview(canvas_client, monkeypatch, structured, write_request):
+    if structured == "nested":
+        monkeypatch.setitem(OPERATION_LIMITS, "requests", 1)
     async with canvas_client.canvas_sessions.begin() as db:
         model = await db.get(Model, 'canvas-text')
         model.capability_profile = {'tool_calling': False}
@@ -671,6 +693,8 @@ async def test_preview_reports_duration_and_structure_errors_without_losing_inde
             'card': {'kind': 'add_model_card', 'modality': 'video', 'seconds': 2.5}}]},
         {'title': '图片不接受时长', 'changes': [{'kind': 'add_card', 'reference': 'image-creation',
             'card': {'kind': 'add_model_card', 'modality': 'image', 'seconds': 5}}]},
+        {'title': '新视频整数等值', 'changes': [{'kind': 'add_card', 'reference': 'integral-creation',
+            'card': {'kind': 'add_model_card', 'modality': 'video', 'seconds': 3.0, 'prompt': '逆光'}}]},
     ]
     tool_receipts = []
     original_send = httpx.AsyncClient.send
@@ -701,20 +725,28 @@ async def test_preview_reports_duration_and_structure_errors_without_losing_inde
     assert '2.5 秒' in turn['reply']
     edit, = turn['proposal']['groups'][0]['edits']
     assert (edit['card_id'], edit['after']) == ('integral', '3')
+    assert [group['id'] for group in turn['proposal']['groups']] == ['1', '7']
     receipt, = tool_receipts
+    assert [(r['group'], r['remaining']) for r in receipt['preview_attempts']] == [(n, 2) for n in range(2, 7)]
     indexed = {(item['group'], item['operation'], item['field']): item['message'] for item in receipt['issues']}
     assert '2.5' in indexed[2, 1, 'change.text']
-    assert '正整数秒' in indexed[2, 1, 'change.text']
+    for diagnosis in (indexed[2, 1, 'change.text'], indexed[5, 1, 'add_card.card.add_model_card.seconds']):
+        assert '正整数秒' in diagnosis and '暂缓' in diagnosis
     assert any(group == 3 and operation == 1 and field.endswith('change.text') for group, operation, field in indexed)
     assert '3.0' in indexed[4, 1, 'change.text']
     assert '至少 4 秒、至多 4 秒' in indexed[4, 1, 'change.text']
     assert '2.5' in indexed[5, 1, 'add_card.card.add_model_card.seconds']
     assert '视频' in indexed[6, 1, 'add_card.card.add_model_card.seconds']
     assert turn['proposal_issues'] == receipt['issues']
-    approval = await approve_structure(canvas_client, url, canvas, turn['proposal'])
+    approval = await canvas_client.post(canvas_chat_action_url(url, '/proposals/structure'), json={
+        'action': 'approve', 'expected_revision': canvas['revision'], 'group_ids': ['1', '7'],
+    })
     assert approval.status_code == 200, approval.text
     written = approval.json()['data']['canvas']['document']
-    assert {card['id']: card['config']['seconds'] for card in written['cards'] if card['type'] == 'model.video'} == {
+    new_card, = [card for card in written['cards'] if card['id'] not in {c['id'] for c in document['cards']}]
+    assert new_card['config']['seconds'] == 3
+    assert {card['id']: card['config']['seconds'] for card in written['cards']
+            if card['type'] == 'model.video' and card != new_card} == {
         'integral': 3, 'fractional': 8, 'restricted': 4,
     }
 
@@ -722,7 +754,8 @@ async def test_preview_reports_duration_and_structure_errors_without_losing_inde
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize('surface', ['free', 'scene', 'draft'])
-async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client, monkeypatch, surface):
+@pytest.mark.parametrize('finished', [False, True], ids=['partial', 'stop'])
+async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client, monkeypatch, surface, finished):
     import asyncio
     from uuid import uuid4
 
@@ -767,6 +800,10 @@ async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client,
                 yield ('data: ' + json.dumps(chunk) + '\n\n').encode()
                 started.set()
                 await released.wait()
+            if finished or self.valid:
+                final = {'id': 'proposal', 'model': 'canvas-text', 'choices': [{
+                    'index': 0, 'delta': {}, 'finish_reason': 'stop'}]}
+                yield ('data: ' + json.dumps(final) + '\n\n').encode()
             yield b'data: [DONE]\n\n'
 
     async def respond(client, request, **kwargs):
@@ -795,6 +832,23 @@ async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client,
         released.set()
         failed = await sending
     assert failed.receipt.status_code == 202, failed.receipt.text
+    if not finished:
+        # 已声明 finish_reason 却始终为空时，[DONE] 不足以确认完成。不得用修正请求覆盖未决调用。
+        assert failed.event['type'] == 'turn.interrupted'
+        assert (await observe_canvas_turn(canvas_client, url, json=command)).detail == failed.detail
+        assert len(calls) == 1
+        assert not failed.detail.get('proposal')
+        duplicate = dict(command, request_id='same-work', text='  按此方案继续  ')
+        assert (await observe_canvas_turn(canvas_client, url, json=duplicate)).receipt.status_code == 409
+        assert len(calls) == 1
+        another = dict(command, request_id='another', text='请另做一版逐镜方案')
+        assert (await observe_canvas_turn(canvas_client, url, json=another)).event['type'] == 'turn.completed'
+        history = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']
+        assert [(turn['request_id'], turn['text']) for turn in history['turns']] == [
+            ('large', '按此方案继续'), ('another', '请另做一版逐镜方案')]
+        assert (await observe_canvas_turn(canvas_client, url, json=duplicate)).receipt.status_code == 409
+        assert len(calls) == 2
+        return
     assert len(calls) == 2 and '上一份提案未通过校验' in str(calls[-1]['messages'][-1]['content'])
     turn = failed.detail
     assert (await observe_canvas_turn(canvas_client, url, json=command)).detail == turn
@@ -813,6 +867,12 @@ async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client,
     assert approved.status_code == 200, approved.text
     saved = (await canvas_client.get(path + suffix)).json()['data']
     assert len(saved['document']['cards']) == len(before['document']['cards']) + 59
+    changed = dict(command, context=dict(command['context'], revision=saved['revision']))
+    assert (await observe_canvas_turn(canvas_client, url, json=changed)).receipt.status_code == 409
+    setting = await canvas_client.patch(path + '/assistant/approval' + suffix, json={'approval_mode': 'automatic'})
+    assert setting.status_code == 200
+    assert (await observe_canvas_turn(canvas_client, url, json=command)).receipt.status_code == 409
+    assert len(calls) == 2
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
@@ -1171,13 +1231,14 @@ async def test_approved_video_inputs_compile_once(canvas_client, monkeypatch, su
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('answer', 'change_target'), [
-    ('改为 3 秒', False), ('暂缓这一项', False), ('改为 3 秒', True), ('暂缓这一项', 'capability'), ('暂缓这一项', 'deleted'),
+    ('保留并结束', False), ('否', False), ('无法确认', False), ('拒答', False), ('放弃可选项', False),
+    ('改为 3 秒', False), ('暂缓这一项', False), ('改为 3 秒', True), ('改为 3 秒', 'target_model'), ('暂缓这一项', 'capability'), ('暂缓这一项', 'deleted'),
 ])
 async def test_parameter_question_preserves_design_and_independent_preview(canvas_client, monkeypatch, answer, change_target):
     from app.models.llm import Provider
     from tests.chat_events import canvas_chat_url, wait_for_chat_event
 
-    if change_target in ('capability', 'deleted'):
+    if change_target in ('capability', 'deleted', 'target_model'):
         async with canvas_client.canvas_sessions.begin() as db:
             db.add(Provider(id='choice-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
             await db.flush()
@@ -1188,6 +1249,8 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
         {'id': 'shot', 'type': 'model.video', 'config': {'seconds': 8}},
         {'id': 'notes', 'type': 'content.text', 'text': '初稿'},
     ]}
+    if change_target == 'target_model':
+        document['cards'][0]['model_id'] = 'choice-video'
     if change_target in ('capability', 'deleted'):
         document['cards'].append(
             {'id': 'other', 'type': 'model.video', 'model_id': 'choice-video', 'config': {'ratio': '16:9', 'seconds': 5}})
@@ -1198,6 +1261,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
     canvas = (await canvas_client.get(path)).json()['data']
     design = '用 2.5 秒留出半拍，再切到近景。'
     options = ['改为 3 秒', '暂缓这一项']
+    sends = []
     tool_send = httpx.AsyncClient.send
 
     def edit_group(title, card, field, value):
@@ -1212,6 +1276,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
         received = {m['tool_call_id']: m['content'] for m in payload['messages'] if m['role'] == 'tool'}
         call = None
         content = None
+        sends.append(received)
         if not received:
             call = ('read', 'read_canvas', {})
         elif 'original-preview' not in received:
@@ -1221,14 +1286,14 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
                 *([edit_group('另一镜', 'other', 'video_duration', '6')] if change_target in ('capability', 'deleted') else []),
             ]})
             content = design
-        elif 'parameter' not in received:
-            call = ('parameter', 'ask_canvas_question', {'question': '保留设计值或改为 3 秒？', 'options': options})
+        elif 'parameter' not in received or (not change_target and 'repeat' not in received):
+            call = ('repeat' if 'parameter' in received else 'parameter', 'ask_canvas_question', {'question': '保留设计值或改为 3 秒？', 'options': options})
         elif received['parameter'] == options[0] and 'updated-preview' not in received:
             call = ('updated-preview', 'preview_canvas_changes', {
                 'groups': [edit_group('镜头时长', 'shot', 'video_duration', '3')],
             })
         else:
-            content = received['parameter']
+            content = received.get('repeat', received['parameter'])
         message = {'role': 'assistant', 'content': content}
         if call:
             message['tool_calls'] = [{'id': call[0], 'type': 'function',
@@ -1253,7 +1318,7 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
     expected_groups = ['说明', '另一镜'] if change_target in ('capability', 'deleted') else ['说明']
     assert [group['title'] for group in question['preview']['proposal']['groups']] == expected_groups
     current_document = canvas['document']
-    if change_target in ('capability', 'deleted'):
+    if change_target in ('capability', 'deleted', 'target_model'):
         async with canvas_client.canvas_sessions.begin() as db:
             model = await db.get(Model, 'choice-video')
             if change_target == 'deleted':
@@ -1270,13 +1335,28 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
         })
         assert changed.is_success, changed.text
         current_document = (await canvas_client.get(path)).json()['data']['document']
+    count = len(sends)
     session = canvas_chat_url(path)
     accepted = await canvas_client.post(session + '/turns/choose-duration/answer',
                                        json={'question_id': question['id'], 'answer': answer})
     assert accepted.status_code == 202, accepted.text
-    completed = await wait_for_chat_event(canvas_client, session, 'choose-duration', 'turn.completed',
+    completed = await wait_for_chat_event(canvas_client, session, 'choose-duration', 'turn.completed', 'question.asked',
                                           after=accepted.json()['data']['cursor'])
+    assert completed['type'] == 'turn.completed'
     result = completed['detail']
+    if answer == '保留并结束':
+        assert len(sends) == count
+        assert design in result['reply']
+        assert result['preview'] == question['preview']
+        assert result['proposal_issues']
+        assert not result.get('proposal')
+        assert (await canvas_client.get(path)).json()['data']['document'] == current_document
+        return
+    if change_target is True or change_target == 'target_model':
+        assert len(sends) == count
+        assert '原答复未采用' in result['reply']
+    if not change_target:
+        assert answer in result['reply']
     assert design in result['reply']
     group_titles = {group['title'] for group in result['proposal']['groups']}
     assert group_titles == ({'说明', '镜头时长'} if answer == options[0] and not change_target else {'说明'})
@@ -1287,16 +1367,20 @@ async def test_parameter_question_preserves_design_and_independent_preview(canva
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('repeated,used,pause,malformed_target', [
-    (False, 3, False, False), (True, 2, False, False), (True, 2, True, False), (False, 3, False, True),
+@pytest.mark.parametrize('scenario,used,pause', [
+    ('linked', 3, False), ('cycle', 3, False), ('repeat', 2, False), ('repeat', 2, True), ('malformed', 3, False),
+    ('cycle', 3, True), ('regression', 3, True), ('repeat', 2, 'successor'),
 ])
 async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
-    canvas_client, monkeypatch, repeated, used, pause, malformed_target,
+    canvas_client, monkeypatch, scenario, used, pause,
 ):
     from tests.chat_events import canvas_chat_url, wait_for_chat_event
 
     canvas = (await canvas_client.post('/canvases', json={'name': '预演重试'})).json()['data']
     url = f"/canvases/{canvas['id']}/assistant"
+    regression = scenario == 'regression'
+    repeated = scenario == 'repeat'
+    malformed_target = scenario == 'malformed' or regression
     design = '节奏由慢转快。'
     responses = {}
     original = httpx.AsyncClient.send
@@ -1312,13 +1396,23 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
         index = len(responses)
         if not receipts:
             call = ('read', 'read_canvas', {})
-        elif pause and 'preview-choice' not in receipts:
+        elif pause == 'successor' and index == used and 'attempt-1' in receipts:
+            call = ('preview-choice', 'ask_canvas_question', {'question': '继续其他设计吗？', 'continue_for': 'preview',
+                    'preview_scope': responses['attempt-1']['preview_attempts'][0]['scope']})
+        elif pause is True and index == 1 and 'preview-choice' not in receipts:
             call = ('preview-choice', 'ask_canvas_question', {'question': '要继续尝试预演吗？', 'options': ['继续']})
-        elif index <= used:
+        elif index < used or (index == used and (scenario != 'linked' or retrying)):
             bad = {'title': f'问题重试 {index}', 'changes': [{'kind': 'edit_field', 'change': {
                 'card_id': 'missing', 'target': {'kind': 'card_text'},
-                'text': '尝试' if repeated else f'尝试 {index}',
+                'text': '尝试' if repeated else f'尝试 {index % 2}',
             }}]}
+            if repeated and not pause:
+                bad['changes'].insert(index % 2, {
+                    'kind': 'add_card', 'reference': 'second', 'card': {'kind': 'add_text_card', 'text': '结尾'},
+                })
+            if regression and index:
+                bad['changes'].append({'kind': 'add_card', 'reference': 'note',
+                                       'card': {'kind': 'add_text_card', 'text': '近景'}})
             if malformed_target:
                 bad['changes'][0]['change']['target']['unexpected'] = index
             groups = [bad]
@@ -1335,11 +1429,13 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
             'finish_reason': 'tool_calls' if call else 'stop'}]})
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
-    outcome = await observe_canvas_turn(canvas_client, url, json={
+    retrying = False
+    command = {
         'request_id': 'preview-budget', 'text': '把这套镜头设计写入画布', 'context': {
             'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas',
         },
-    })
+    }
+    outcome = await observe_canvas_turn(canvas_client, url, json=command)
     assert outcome.receipt.status_code == 202, outcome.receipt.text
     exchange = outcome.detail
     if pause:
@@ -1348,28 +1444,51 @@ async def test_failed_preview_attempts_are_bounded_and_preserve_other_groups(
         refreshed = (await read_canvas_chat_snapshot(canvas_client, path)).json()['data']['history']
         question = refreshed['pending_question']
         session = canvas_chat_url(path)
-        admitted = await canvas_client.post(session + '/turns/preview-budget/answer',
-                                           json={'question_id': question['id'], 'answer': '继续'})
+        reply = {'question_id': question['id'], 'answer': '继续'}
+        if pause == 'successor':
+            assert question['continuation'] == 'new_turn'
+            reply['continuation'] = 'continue'
+        admitted = await canvas_client.post(session + '/turns/preview-budget/answer', json=reply)
         assert admitted.status_code == 202, admitted.text
-        completed = await wait_for_chat_event(canvas_client, session, 'preview-budget', 'turn.completed',
+        completed = await wait_for_chat_event(canvas_client, session, admitted.json()['data']['turn_id'], 'turn.completed',
                                               after=admitted.json()['data']['cursor'])
         exchange = completed['detail']
     first_attempt = responses['attempt-0']['preview_attempts'][-1]
     assert {key: value for key, value in first_attempt.items() if key != 'scope'} == {
         'group': 2, 'limit': 3, 'used': 1, 'remaining': 2, 'reason': None,
     }
+    if regression:
+        revised = responses['attempt-1']
+        assert '回退' in revised['issues'][0]['message']
+        assert '镜头备注' in revised['issues'][0]['message']
+        assert not revised['proposal']
+        return
+    last = responses[f'attempt-{used - 1}']['issues'][0]['message']
+    assert f'已预演 {used} 次' in last
+    if not repeated and not malformed_target:
+        assert '无效候选间往返' in last
+    assert f'自动修正 {used - 1} 次' in last
+    assert exchange['proposal_issues'][0]['message'] == last
+    if scenario == 'linked':
+        retrying = True
+        linked = dict(command, request_id='linked', retry={'mode': 'linked', 'source_request_id': command['request_id']})
+        successor = await observe_canvas_turn(canvas_client, url, json=linked)
+        assert successor.detail['operation']['id'] == exchange['operation']['id']
     stopped = responses[f'attempt-{used}']['preview_attempts'][0]
     assert stopped['scope'] == first_attempt['scope']
     assert {key: value for key, value in stopped.items() if key != 'scope'} == {'group': 1, 'limit': 3, 'used': used, 'remaining': 0,
                        'reason': 'unchanged' if repeated else 'limit_reached'}
+    if pause == 'successor':
+        return
     assert design in exchange['reply']
     assert [group['title'] for group in exchange['proposal']['groups']] == ['镜头备注']
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('repeated,attempts', [(True, 2), (False, 3)])
-async def test_text_preview_repair_receives_the_remaining_attempts(canvas_client, monkeypatch, repeated, attempts):
+@pytest.mark.parametrize('repeated,attempts,limit', [(True, 2, 12), (False, 3, 12), (False, 2, 1)])
+async def test_text_preview_repair_receives_the_remaining_attempts(canvas_client, monkeypatch, repeated, attempts, limit):
+    monkeypatch.setitem(OPERATION_LIMITS, 'corrections', limit)
     async with canvas_client.canvas_sessions.begin() as db:
         model = await db.get(Model, 'canvas-text')
         model.capability_profile = {'tool_calling': {'declaration': 'unsupported'}}
@@ -1462,7 +1581,8 @@ async def test_secondary_preview_reports_exhausted_attempts(canvas_client, monke
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('options', 'cuts', 'expected'), [
-    ([], False, []), ([], True, []), ([5, 10, 15], False, [15]), ([5], False, [5, 5, 5]), (list(range(1, 16)), True, [6, 2, 7]),
+    ([6], True, [6]), ([], False, []), ([], True, []), ([5, 10, 15], False, [15]), ([5], False, [5, 5, 5]),
+    ([2, 6, 7], True, [6, 2, 7]), ([2, 5, 6, 7], True, [6]), (list(range(1, 16)), True, [6, 2, 7]),
 ])
 async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, options, cuts, expected):
     from app.models.llm import ModelSettings, Provider
@@ -1483,6 +1603,7 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
                                                   'document': seeded})
         assert saved.is_success
         canvas = (await canvas_client.get(url)).json()['data']
+    completions = []
     original = httpx.AsyncClient.send
 
     async def respond(client, request, **kwargs):
@@ -1517,15 +1638,17 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
         if planning:
             message['content'] = '分镜方案：' + '、'.join(f'{value} 秒' for value in seconds)
         if not updating and '逐卡核对' in str(users[-1]) and not body.get('tools'):
+            completions.append(body)
             message['content'] = json.dumps({'segments': [
                 {'title': op['display_title'], 'prompt': op['card']['prompt'], 'seconds': op['card']['seconds'], **({'reference': 'part-0'} if cut_requested and op['reference'] == 'part-0' else {})}
-                for op in groups[0]['changes']]}, ensure_ascii=False)
+                for op in groups[0]['changes'] if allowed not in ([6], [2, 6, 7], [2, 5, 6, 7]) or op['reference'] != 'part-0']}, ensure_ascii=False)
         elif not updating and allowed == [5] and 'read' in receipts:
             message['content'] = '我将建立三张视频卡，每段 5 秒。'
         elif not planning and 'preview' not in receipts:
             if cut_requested and allowed and not updating:
                 groups[0]['changes'] = groups[0]['changes'][:1]
-                groups[0]['changes'][0]['card'].pop('seconds')
+                if allowed not in ([6], [2, 6, 7], [2, 5, 6, 7]):
+                    groups[0]['changes'][0]['card'].pop('seconds')
             key, name, args = ('preview', 'preview_canvas_changes', {'groups': groups}) if 'read' in receipts or seconds == [15] else (
                 'read', 'read_canvas', {})
             message.update(tool_calls=[{'id': key, 'type': 'function', 'function': {
@@ -1537,8 +1660,30 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
     plan = await send_structure(canvas_client, url, canvas, SCRIPT + (CUTS if cuts else CONTINUOUS) + '先给出分镜方案', request_id='plan')
     assert plan['proposal'] is None and all(f'{sec} 秒' in plan['reply'] for sec in expected)
-    command = SCRIPT + CUTS + '请直接拆分镜并创建视频卡' if cuts and not options else '按此方案继续'
+    command = SCRIPT + CUTS + '请直接拆分镜并创建视频卡' if cuts and not options else (
+        '请按方案创建视频卡' if options == [5] else '按此方案继续')
+    if options == [2, 5, 6, 7]:
+        command = '请新建两张视频卡'
+    assert not completions
     exchange = await send_structure(canvas_client, url, canvas, command)
+    assert len(completions) == int(bool(expected) and expected != [15])
+    if options == [6]:
+        assert exchange['proposal_issues']
+        assert 'S01' in str(exchange['proposal'])
+        assert 'S02' not in str(exchange['proposal'])
+        assert '按上述镜头建卡。' in exchange['reply']
+        assert '缩小范围' in exchange['reply']
+        assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
+        return
+    if options == [2, 5, 6, 7]:
+        assert '补全参数' in exchange['reply']
+        assert '尚缺 1 张视频卡' in exchange['reply']
+        assert len(exchange['proposal']['groups']) == 1
+        assert 'S02' not in str(exchange['proposal'])
+        return
+    assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
+    if options == [5]:
+        assert SCRIPT in str(completions[0]['messages'][-3:])
     if not options:
         assert not exchange['proposal']
         assert '视频模型不可用' in str(exchange['proposal_issues'])

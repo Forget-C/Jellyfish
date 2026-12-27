@@ -64,7 +64,7 @@ async def test_other_shot_reuses_result_after_original_shot_removed(runtime):
 
     def reply(request):
         requests.append(json.loads(request.content))
-        chunk = {'choices': [{'index': 0, 'delta': {'content': '独立结果'}, 'finish_reason': None}]}
+        chunk = {'choices': [{'index': 0, 'delta': {'content': '独立结果'}, 'finish_reason': 'stop'}]}
         return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
                               headers={'Content-Type': 'text/event-stream'})
 

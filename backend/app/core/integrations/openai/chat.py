@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Any
@@ -16,6 +17,14 @@ from app.core.contracts.model_provider import (
     ProviderChatMessage,
     ProviderChatResult,
 )
+
+
+async def settle_cancelled(receipt, reason, cancelled):
+    """业务回执可能在记账后抛出中断原因，保留异常链并让宿主继续取消。"""
+    try:
+        await receipt(reason)
+    except Exception as error:
+        raise cancelled from error
 
 
 def collect_tool_calls(calls, fragments):
@@ -192,7 +201,8 @@ class OpenAICompatibleChat(OpenAIConnection):
                         break
                     if event.event == "error":
                         if receipt:
-                            await settle_interruption("failed")
+                            failure = "failed"
+                            await settle_interruption(failure)
                         yield ProviderChatEvent(kind="error", error="Provider reported a stream error")
                         return
                     if not event.data:
@@ -200,7 +210,8 @@ class OpenAICompatibleChat(OpenAIConnection):
                     chunk = event.json()
                     if "error" in chunk:
                         if receipt:
-                            await settle_interruption("failed")
+                            failure = "failed"
+                            await settle_interruption(failure)
                         yield ProviderChatEvent(kind="error", error="Provider reported a stream error")
                         return
                     if isinstance(report := chunk.get("usage"), dict) and report:
@@ -218,6 +229,11 @@ class OpenAICompatibleChat(OpenAIConnection):
                             yield delta
                         if delta.finish_reason and finished.get(delta.choice) != "refusal":
                             finished[delta.choice] = delta.finish_reason
+        except asyncio.CancelledError as cancelled:
+            # 用户停止时只确认已收到的响应及实报用量，未回报的部分继续占用。
+            if receipt and failure in ("sent", "partial"):
+                await settle_cancelled(settle_interruption, failure, cancelled)
+            raise
         except (httpx.HTTPError, SSEError, ValueError, TypeError, AttributeError):
             if receipt:
                 await settle_interruption(failure)

@@ -7,12 +7,14 @@ import type { CanvasAssistantConfirmationQuestion } from './CanvasAssistantConfi
 import type { CanvasAssistantConflictRetry } from './CanvasAssistantConflictRetry';
 import type { CanvasAssistantDraftContext } from './CanvasAssistantDraftContext';
 import type { CanvasAssistantFieldRevision } from './CanvasAssistantFieldRevision';
+import type { CanvasAssistantRetry } from './CanvasAssistantRetry';
 /**
  * Send a turn with a stable request identity for retries.
  */
 export type CanvasAssistantMessage = {
     request_id: string;
     text: string;
+    retry?: (CanvasAssistantRetry | null);
     stream_reply?: boolean;
     context?: (CanvasAssistantDraftContext | null);
     submit_preview_id?: (string | null);
@@ -26,4 +28,8 @@ export type CanvasAssistantMessage = {
     confirmation_feedback?: (CanvasAssistantConfirmationQuestion | null);
     canvas_references?: Array<CanvasAssistantCardReference>;
     attachment_file_ids?: Array<string>;
+    /**
+     * Subset of this message’s attachments the creator permits a footage reviewer to receive.
+     */
+    review_attachment_file_ids?: Array<string>;
 };

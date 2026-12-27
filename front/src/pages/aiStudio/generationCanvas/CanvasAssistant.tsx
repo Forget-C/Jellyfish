@@ -17,7 +17,7 @@ import { useChatCompaction } from '../../../services/chatCompaction'
 import { useChatTurnLifecycle } from '../../../services/chatTurnLifecycle'
 import { canvasAssistantLifecycle } from './canvasAssistantLifecycle'
 import { ApiError, LlmService, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, CanvasAssistantVersionConfirmationChoice, FileRead, ModelRead } from '../../../services/generated'
+import type { CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, CanvasAssistantVersionConfirmationChoice, ModelRead } from '../../../services/generated'
 import { AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBatchSelection, type CardReviewScope } from './AssistantProposal'
 import { AssistantMarkdownTable } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
@@ -31,13 +31,14 @@ import type { AssistantLayoutOutcome } from './assistantLayoutEditor'
 import { AssistantGeneration } from './AssistantGeneration'
 import { AssistantActionSummary } from './AssistantActionSummary'
 import { useUiText } from '../../../uiText'
-import { CanvasAssistantAttachments, CanvasAssistantEvidence } from './CanvasAssistantAttachments'
+import { CanvasAssistantAttachments, CanvasAssistantEvidence, type PendingReference } from './CanvasAssistantAttachments'
 import { readDraftAssistant } from './draftAssistant'
 import { proposalHighlight, type AssistantHighlight } from './assistantHighlight'
 import { readCardReference } from './cardClipboard'
 import './canvasAssistant.css'
 
 function confirmationKind(text: string) {
+  if (/^全部同意[。！!]?$/.test(text)) return 'displayed'
   if (/^(全部确认|同意全部)[。！!]?$/.test(text)) return 'all'
   if (/^确认[。！!]?$/.test(text)) return 'selected'
   if (/^写入画布[。！!]?$/.test(text)) return 'write'
@@ -81,7 +82,7 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   canvasId: string
   applyManual: (cardId: string, text: string) => Promise<boolean>
   writePrompt?: Ref<WritePrompt>
@@ -104,7 +105,8 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
   recoverApproval?: { sourceId: string; submissionId: string; retry: () => Promise<boolean> }
   onConversationReset: (generation: number, turnIds: string[]) => void
   approvalDisabled: boolean
-  applyLayout: (sourceId: string, proposal: CanvasAssistantLayout, claim: () => Promise<void>) => Promise<AssistantLayoutOutcome>
+  hasLayoutReceipt: (sourceId: string) => boolean
+  applyLayout: (sourceId: string, proposal: CanvasAssistantLayout, claim: () => Promise<boolean>) => Promise<AssistantLayoutOutcome>
   openRun: (runId: string) => void
   readDraft: () => Pick<CanvasAssistantDraftContext, 'draft' | 'revision' | 'layout_positions'>
 }) {
@@ -145,7 +147,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
     setCardReferences(previous => [...new Set([...previous, ...ids])])
     pending.current = undefined
   }
-  const [referenceFiles, setReferenceFiles] = useState<FileRead[]>([])
+  const [referenceFiles, setReferenceFiles] = useState<PendingReference[]>([])
   const [uploadingReference, setUploadingReference] = useState(false)
   const [confirmationHint, setConfirmationHint] = useState<string>()
   const composer = useRef<HTMLFormElement>(null)
@@ -227,6 +229,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
         if (!isCurrentConversation()) return
       }
       const message = code === 'CANVAS_ASSISTANT_REPLY_ACTIVE' ? '请先停止助手回复或等待回复结束，再重置对话。'
+        : code === 'CANVAS_ASSISTANT_RECEIPT_PENDING' ? '请先核实助手未确认的模型回执，再重置对话。'
         : code === 'CANVAS_APPROVED_EDIT_PENDING' ? '请等待已批准的画布修改完成，再重置对话。'
         : code === 'CANVAS_APPROVED_GENERATION_PENDING' || code === 'CANVAS_TASK_BUSY' ? '请等待画布生成任务结束，再重置对话。'
         : '暂时无法确认对话是否已重置，请重新读取对话。'
@@ -382,7 +385,12 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
     }
   }, [progress])
 
+  // A typed decision must not follow the queue to a different card or version.
+  const typedScope = useRef<string>()
+  const displayedScope = () => queuedDecisions.length === 1 && activeDecision?.startsWith('approval:')
+    ? cardReviewScopes.current.get(activeDecision.slice(9))?.displayedScope?.() : undefined
   const updateDraft = (value: string) => {
+    if (!draftText) typedScope.current = displayedScope()
     setConfirmationHint(undefined)
     setDraft(value)
     if (!value.trim()) setRepairSource(undefined)
@@ -390,23 +398,33 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
     setSendError(undefined)
   }
 
-  const waitingLayout = turns?.find(turn => turn.layout?.state === 'executing' || !turn.stopped && turn.layout?.state === 'waiting')
-  const layoutEditor = useRef(applyLayout)
-  layoutEditor.current = applyLayout
+  const layouts = useMemo(() => turns?.filter(turn =>
+    turn.layout?.state === 'executing' || !turn.stopped && turn.layout?.state === 'waiting'), [turns])
+  const layoutEditor = useRef({ applyLayout, hasLayoutReceipt })
+  layoutEditor.current = { applyLayout, hasLayoutReceipt }
 
   useEffect(() => {
-    if (!waitingLayout?.layout || approvalDisabled) return
-    const { layout, request_id: sourceId } = waitingLayout
+    if (!layouts?.length || approvalDisabled) return
     let active = true
     let busy = false
     const execute = async () => {
       if (!active || busy) return
+      // An executing plan can only replay its local receipt. Skip unknown plans so independent work can proceed.
+      const editor = layoutEditor.current
+      const turn = layouts.find(item => item.layout?.state === 'waiting' || editor.hasLayoutReceipt(item.request_id))
+      if (!turn?.layout) return
+      const { layout, request_id: sourceId } = turn
       busy = true
       try {
-        const outcome = await layoutEditor.current(sourceId, layout, async () => {
-          await chatClient.canvasLayout({ projectId, canvasId, sourceId, xConversationGeneration: conversationGeneration, requestBody: { action: 'claim' } })
+        const outcome = layout.state === 'executing' ? 'applied' : await editor.applyLayout(sourceId, layout, async () => {
+          const { meta } = await chatClient.canvasLayout({
+            projectId, canvasId, sourceId, xConversationGeneration: conversationGeneration, requestBody: { action: 'claim' },
+          })
+          if (meta?.claimed === true) return true
+          if (active) await refresh()
+          return false
         })
-        if (!active || outcome === 'deferred') return
+        if (outcome === 'deferred') return
         const { data } = await chatClient.canvasLayout({
           projectId, canvasId, sourceId, xConversationGeneration: conversationGeneration, requestBody: { action: outcome },
         })
@@ -422,7 +440,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
     }
     const timer = window.setInterval(() => void execute(), 500)
     return () => { active = false; window.clearInterval(timer) }
-  }, [waitingLayout, approvalDisabled, canvasId, projectId, conversationGeneration, refresh])
+  }, [layouts, approvalDisabled, canvasId, projectId, conversationGeneration, refresh])
 
   useEffect(() => {
     if (!open || !localDraft) return
@@ -669,7 +687,9 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
       const activeScope = activeDecision?.startsWith('conflict:') ? conflictReviewScopes.current.get(activeDecision.slice(9))
         : activeDecision?.startsWith('preview:') ? previewReviewScopes.current.get(activeDecision.slice(8))
         : activeDecision?.startsWith('approval:') ? cardReviewScopes.current.get(activeDecision.slice(9)) : undefined
-      if (!batchPending && !submittingBatch && activeScope && !activeScope.disabled && (intent === 'selected' || intent === 'revise')
+      const displayedApproval = intent === 'displayed' && typedScope.current && typedScope.current === displayedScope()
+      if (!batchPending && !submittingBatch && activeScope && !activeScope.disabled
+        && (displayedApproval || intent === 'selected' || intent === 'revise')
         && activeScope.choose?.(intent === 'revise' ? 'revise' : 'approve', intent === 'revise' ? text : undefined)) {
         setDraft('')
         setConfirmationHint(undefined)
@@ -702,6 +722,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
           stream_reply: true,
           repairs: repairSource,
           attachment_file_ids: referenceFiles.map(file => file.id),
+          review_attachment_file_ids: referenceFiles.filter(file => file.allowReview).map(file => file.id),
           canvas_references: crossCanvas,
           context: { ...readDraft(), scope: 'auto', card_ids: explicitReferences.length ? explicitReferences : selectedCards },
         }
@@ -817,7 +838,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
         turnId,
         questionId,
         send: () => bound.answer({turnId, requestBody: {question_id: questionId, answer, continuation,
-          ...(pendingQuestion.card_selection && { current_canvas: { ...readDraft(), scope: 'canvas' as const } })}},
+          ...(!pendingQuestion.continuation && { current_canvas: { ...readDraft(), scope: 'canvas' as const } })}},
           continuation === 'continue' && pendingQuestion.continuation === 'new_turn'),
       })
       if (!result || !panelOpen.current || !isCurrentConversation()) return
@@ -959,6 +980,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
     if (!mapping.size) return null
     return <section aria-label={uiText('重新预演审批')}>
       <AssistantEditGroups groups={entries.map(([id, { group }]) => ({ ...group, id }))} undone={[]}
+        versionOf={group => mapping.get(group.id)!.version.request_id}
         placement={decisionPlacement('preview:' + turn.request_id, true)}
         reviewStorageKey={reviewKey(projectId, canvasId, 'card', turn.request_id)}
         cardTitles={cardTitles}
@@ -1179,7 +1201,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
               else conflictReviewScopes.current.delete(turn.request_id)
             }}>
           {proposalActions(turn)}
-          {previewBatches.has(turn.request_id) ? null : turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} audit={turn.approval_audit}
+          {previewBatches.has(turn.request_id) ? null : turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} versionOf={() => turn.request_id} audit={turn.approval_audit}
             placement={decisionPlacement('approval:' + turn.request_id, true)}
             reviewStorageKey={reviewKey(projectId, canvasId, 'card', turn.request_id)}
             onReviewScopeChange={scope => {

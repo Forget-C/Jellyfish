@@ -11,7 +11,7 @@ from tests.test_generation_canvas_api import canvas_client, canvas_file_store  #
 
 @pytest.mark.asyncio
 async def test_large_canvas_tool_result_keeps_evidence_and_read_coverage(canvas_client, monkeypatch):
-    original = '只在本轮编辑器可见的具体说明' * 1200
+    original = '只在本轮编辑器可见的具体说明' * 1200 + '黄昏逆光' + '未请求的尾段'
     tool_results = []
     resumed_content = []
     real_send = httpx.AsyncClient.send
@@ -37,17 +37,24 @@ async def test_large_canvas_tool_result_keeps_evidence_and_read_coverage(canvas_
                                            if message.get('tool_call_id') == 'read-large')
                 else:
                     tool_results.append(messages[-1])
-                answer = {'role': 'assistant', 'content': '已分析'}
+                detail = json.loads(messages[-1]['content']) if messages[-1]['tool_call_id'] == 'excerpt' else {}
+                answer = {'role': 'assistant', 'content': '应考虑轮廓光' if detail.get('content') == '黄昏逆光' else '已分析'}
                 finish = 'stop'
         else:
-            past_card = {'回读第一轮的 notes': 'notes', '回读未见 later': 'later'}.get(messages[-1]['content'])
+            past_card = {'回读第一轮的 notes': 'notes', '回读未见 later': 'later', '只核对光线': 'notes', '无效长度': 'notes'}.get(messages[-1]['content'])
             arguments = {'limit': 1, 'card_type': 'content.text'}
             if past_card:
                 arguments['read_reference'] = {
                     **json.loads(tool_results[0]['content'])['read_reference'], 'card_id': past_card,
                 }
+            excerpt = messages[-1]['content'] == '只核对光线'
+            if messages[-1]['content'] == '无效长度':
+                arguments['read_reference']['char_limit'] = 0
+            if excerpt:
+                arguments['offset'] = light_offset
+                arguments['read_reference']['char_limit'] = 4
             answer = {'role': 'assistant', 'tool_calls': [{
-                'id': 'reread' if past_card else 'read-large', 'type': 'function',
+                'id': 'excerpt' if excerpt else 'reread' if past_card else 'read-large', 'type': 'function',
                 'function': {'name': 'read_canvas', 'arguments': json.dumps(arguments)},
             }]}
             finish = 'tool_calls'
@@ -91,8 +98,8 @@ async def test_large_canvas_tool_result_keeps_evidence_and_read_coverage(canvas_
     assert answered.status_code == 202, answered.text
     completed = await wait_for_chat_event(canvas_client, session, 'large-turn', 'turn.completed',
                                           after=answered.json()['data']['cursor'])
-    assert completed['detail']['context']['observed_card_ids'] == ['notes']
-    assert '本轮读取 1/2' in completed['detail']['reply']
+    assert completed['detail']['context']['observed_card_ids'] == []
+    assert '本轮读取 0/2' in completed['detail']['reply']
     assert resumed_content == [result['content']]
 
     changed_draft = dict(canvas['document'], cards=[dict(draft['cards'][0], text='本轮修改后的正文')])
@@ -108,6 +115,18 @@ async def test_large_canvas_tool_result_keeps_evidence_and_read_coverage(canvas_
     assert receipt['next_offset'] == len(receipt['content'])
     assert tool_results[-1]['tool_call_id'] == 'reread'
     assert not turn.detail['context'].get('observed_card_ids')
+    light_offset = receipt['content'].index('只在本轮') + original.index('黄昏逆光')
+    turn = await observe_canvas_turn(canvas_client, assistant, json={
+        'request_id': 'excerpt-turn', 'text': '只核对光线',
+        'context': {'draft': changed_draft, 'revision': canvas['revision'], 'scope': 'canvas'},
+    })
+    assert turn.event['type'] == 'turn.completed', turn.detail
+    fragment = json.loads(tool_results[-1]['content'])
+    assert fragment['content'] == '黄昏逆光'
+    assert fragment['next_offset'] == light_offset + 4
+    assert '应考虑轮廓光' in turn.detail['reply']
+    assert not turn.detail.get('proposal')
+    assert not turn.detail['context'].get('observed_card_ids')
 
     turn = await observe_canvas_turn(canvas_client, assistant, json={
         'request_id': 'unseen-turn', 'text': '回读未见 later',
@@ -115,6 +134,13 @@ async def test_large_canvas_tool_result_keeps_evidence_and_read_coverage(canvas_
     assert turn.event['type'] == 'turn.completed', turn.detail
     assert json.loads(tool_results[-1]['content'])['status'] == 'unavailable'
     assert '稍后读取' not in tool_results[-1]['content']
+
+    turn = await observe_canvas_turn(canvas_client, assistant, json={
+        'request_id': 'invalid-length', 'text': '无效长度',
+    })
+    assert turn.event['type'] == 'turn.completed', turn.detail
+    assert 'char_limit' in tool_results[-1]['content']
+    assert '只在本轮' not in tool_results[-1]['content']
 
 
 @pytest.mark.asyncio
@@ -173,9 +199,13 @@ async def test_canvas_context_limit_keeps_non_streamed_prose_and_actual_read_rec
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('name', ['inspect_canvas_inputs', 'preview_canvas_changes', 'delegate_canvas_tasks'])
-async def test_large_canvas_result_before_model_context_and_scoped_reread(canvas_client, monkeypatch, name):
-    original = '当时实际采用的原文' * (560 if name == 'delegate_canvas_tasks' else 1750)
+@pytest.mark.parametrize(('name', 'copies'), [
+    ('inspect_canvas_inputs', 1750), ('preview_canvas_changes', 1750),
+    ('preview_canvas_changes', 1200), ('delegate_canvas_tasks', 560),
+])
+async def test_large_canvas_result_before_model_context_and_scoped_reread(canvas_client, monkeypatch, name, copies):
+    original = '当时实际采用的原文' * copies
+    only_summary = name == 'preview_canvas_changes' and copies == 1750
     tool_results = []
     specialist_calls = []
     resumed_results = []
@@ -192,7 +222,7 @@ async def test_large_canvas_result_before_model_context_and_scoped_reread(canvas
         cards = [{'id': 'notes', 'type': 'content.text', 'text': original}]
         text = '把所选卡的文字改为新正文'
         args = {'groups': [{'title': '修改正文', 'changes': [{'kind': 'edit_field', 'change': {
-            'card_id': 'notes', 'target': {'kind': 'card_text'}, 'text': '新正文',
+            'card_id': 'notes', 'target': {'kind': 'card_text'}, 'text': '新正文' * (2000 if copies == 1200 else 1),
         }}]}]}
     else:
         args = {'tasks': [{'id': f'specialist-{i}', 'role': 'storyboard-design', 'task': f'规划独立镜头 {i}'}
@@ -217,7 +247,10 @@ async def test_large_canvas_result_before_model_context_and_scoped_reread(canvas
             }]
         elif received and received[-1]['tool_call_id'] == 'inspect-question':
             resumed_results.extend(json.loads(item['content']) for item in received if item['tool_call_id'] == name)
+        elif only_summary and received and received[-1]['tool_call_id'] == name:
+            tool_results.append(received[-1]['content'])
         elif received and received[-1]['tool_call_id'] in (name, 'reread-result'):
+            assert received[-1]['content'].startswith('{'), received[-1]['content']
             tool_results.append(json.loads(received[-1]['content']))
             if received[-1]['tool_call_id'] == 'inspect_canvas_inputs':
                 message['tool_calls'] = [{
@@ -241,7 +274,7 @@ async def test_large_canvas_result_before_model_context_and_scoped_reread(canvas
         provider = await db.get(Provider, 'canvas-provider')
         provider.api_key = 'local-test-key'
         db.add(Model(id='tool-model', name='tool-model', category='text', provider_id=provider.id,
-                     capability_profile={'tool_calling': {'declaration': 'supported'}, 'max_input_tokens': 16000}))
+                     capability_profile={'tool_calling': {'declaration': 'supported'}, 'max_input_tokens': 32000 if copies == 1200 else 16000}))
         db.add(ModelSettings(id=1, default_text_model_id='tool-model'))
     canvas = (await canvas_client.post('/canvases', json={'name': '超大依据'})).json()['data']
     url = f"/canvases/{canvas['id']}"
@@ -270,6 +303,12 @@ async def test_large_canvas_result_before_model_context_and_scoped_reread(canvas
     else:
         assert turn.event['type'] == 'turn.completed', turn.detail
     [receipt] = tool_results
+    if only_summary:
+        assert '请先用 read_canvas' in receipt
+        assert not turn.detail.get('proposal')
+        assert '尚未读取可用于修改的卡片正文' in turn.detail['reply']
+        assert (await canvas_client.get(url)).json()['data']['revision'] == canvas['revision']
+        return
     assert receipt['status'] == 'success'
     assert receipt['summarized'] is True
     assert receipt['read_reference'] == {'turn_id': 'result-turn', 'tool_call_id': name}

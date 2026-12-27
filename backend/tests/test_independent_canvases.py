@@ -104,7 +104,7 @@ async def test_independent_text_generation_survives_reopen_and_retains_history(r
     active_delete = await runtime.client.delete(runtime.url, params={'expected_revision': 1})
     assert active_delete.status_code == 409
     def reply(_request):
-        chunk = {'choices': [{'index': 0, 'delta': {'content': '独立结果'}, 'finish_reason': None}]}
+        chunk = {'choices': [{'index': 0, 'delta': {'content': '独立结果'}, 'finish_reason': 'stop'}]}
         return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
                               headers={'Content-Type': 'text/event-stream'})
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as transport:

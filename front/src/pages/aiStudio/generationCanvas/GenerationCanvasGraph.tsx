@@ -495,6 +495,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     validIds: [...new Set([...nodes.map(node => node.id), ...groups.map(group => group.id), ...cachedResultIds])], arrange: arrangeCards,
     onStorageError: setStorageError }, nodes, sizesReady ? cardSizes : {}, viewportWidth)
   if (assistantLayout) assistantLayout.current = {
+    hasReceipt: sourceId => layout.ready && !!layout.view.assistantReceipts?.includes(sourceId),
     positions: () => layout.ready ? Object.fromEntries(visibleCardIds.flatMap(id => {
       const point = layout.view.positions[id]
       return point ? [[id, point]] : []

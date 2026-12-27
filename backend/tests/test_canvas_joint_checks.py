@@ -46,8 +46,8 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
         ('alt', 'alt', 'review'), ('a', 'a', 'review'), ('b', 'b', 'review'), ('only', 'a', 'single'))]
     document['input_order'] = {'review': {'check_basis': ['alt', 'a', 'b']}, 'single': {'check_basis': ['only']}}
     await save_canvas(client, url, document, 1)
-    calls, clips = [], []
-    for color in ('red', 'blue', 'green'):
+    calls, clips, pairs = [], [], []
+    for color in ('red', 'blue', 'green', 'white'):
         file = tmp_path / f'{color}.mp4'
         subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color={color}:s=64x64:r=10:d=3',
                         '-c:v', 'libx264', str(file)], check=True)
@@ -65,11 +65,13 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
                 video = base64.b64decode(block['video_url']['url'].split(',')[1])
                 rgb = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', 'pipe:0', '-frames:v', '1', '-f',
                                                'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], input=video)
-                colors.append(max(range(3), key=rgb.__getitem__))
-            assert colors in ([0, 2], [2, 1])
+                colors.append(3 if min(rgb[:3]) > 200 else max(range(3), key=rgb.__getitem__))
+            pairs.append(tuple(colors))
             reply = {'outcome': 'nonconforming', 'message': '接缝换手', 'suggestion': '统一持物手',
                      'left': {'description': '左手', 'start_ms': 2000, 'end_ms': 3000},
-                     'right': {'description': '右手', 'start_ms': 0, 'end_ms': 600 if len(calls) in (1, 4, 5, 6) else 4000}}
+                     'right': {'description': '右手', 'start_ms': 0, 'end_ms': 600}}
+            if colors == [1, 2] and len(pairs) > 6:
+                reply['right'] = None
             if len(calls) == 2:
                 reply['left']['end_ms'] = 2500
                 reply['right'].update(start_ms=500, end_ms=1000)
@@ -235,7 +237,6 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             assert {row['run_id'] for row in unlinked['products']} == set(versions)
             assert len(calls) == 5
             # 再生成后，按旧顺序提交的预览和受理都不能沿用已替换的版本。
-            clips.append((tmp_path / 'green.mp4').read_bytes())
             preview = (await client.post(url + '/precheck', json={'card_id': 'alt'})).json()['data']
             (await client.post(url + '/runs', json={'request_id': 'again', 'preview_token': preview['preview_token']})).raise_for_status()
             await advance()
@@ -275,5 +276,47 @@ async def test_joint_check_pins_both_sides(runtime, image_storage, tmp_path, mon
             assert first['source']['card_id'] == 'clip' and 'run_id' not in first
             assert [first['file_id'], second['file_id']] == [old['file_id'], other['file_id']]
             assert len(latest['results']) == 1
+            assert pairs[:2] == [(0, 2), (0, 2)] and sorted(pairs[4:]) == [(0, 2), (1, 2)]
+            assert sorted(pairs[2:4]) == [(0, 2), (2, 1)]
+            # 备选 alt 已换为白片。仅确认原红片引用、蓝片和绿片。
+            green = {key: current[key] for key in selected[0]}
+            first_order = [ref, selected[1], green]
+            second_order = [ref, green, selected[1]]
+            before = len(pairs)
+            history = []
+            previous_hash = None
+            for index, order in enumerate((first_order, second_order)):
+                body = {'products': order, 'check_model_id': 'joint'}
+                preview = (await client.post(endpoint + '/preview', json=body)).raise_for_status().json()['data']
+                assert preview['estimated_calls'] == 2
+                submission = {**body, 'request_id': f'ordered-{index}', 'expected_calls': 2}
+                if history:
+                    stale = await client.post(endpoint + '/runs', json={**submission, 'basis_hash': previous_hash})
+                    assert stale.status_code == 409
+                previous_hash = preview['basis_hash']
+                accepted = (await client.post(endpoint + '/runs', json={**submission, 'basis_hash': previous_hash})).raise_for_status()
+                await advance()
+                await advance()
+                reports = (await client.get(url + '/checks/review/reports')).raise_for_status().json()['data']
+                current_report, = [row for row in reports if row['id'] == accepted.json()['data']['id']]
+                history.append(current_report)
+                expected = [first, other, current] if index == 0 else [first, current, other]
+                assert current_report['joint_products'] == expected
+                assert sorted(pairs[before:]) == ([(0, 2), (2, 1)] if index == 0 else [(0, 1), (1, 2)])
+                before = len(pairs)
+            assert history[0] in reports
+            for entry in history:
+                findings = {finding['item_id']: finding for finding in entry['results']}
+                assert set(findings) == {'joint:0', 'joint:1'}
+                for index in (0, 1):
+                    finding = findings[f'joint:{index}']
+                    expected = entry['joint_products'][index:index + 2]
+                    if entry is history[1] and index == 1:
+                        assert finding['outcome'] == 'indeterminate'
+                        assert '后段开头' in finding['message']
+                        expected = expected[:1]
+                    else:
+                        assert finding['outcome'] == 'nonconforming'
+                    assert [row['file_id'] for row in finding['observed_media']] == [row['file_id'] for row in expected]
         finally:
             worker.text_pool.shutdown(wait=False)

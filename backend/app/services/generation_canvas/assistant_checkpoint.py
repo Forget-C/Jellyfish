@@ -20,6 +20,7 @@ from app.schemas.interaction import ChatToolCall
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
 from app.services.generation_canvas.assistant_events import CARDS_READ, append_custom_event, publish_events, publish_skill_event, publish_tool_event, tool_call_read
 
+CHECKPOINT_FULL = 'Canvas assistant checkpoint exceeds the turn limit'
 CHECKPOINT_LIMIT = 8 * 1024 * 1024
 CHECKPOINT_DATA_LIMIT = 32 * 1024 * 1024
 MEDIA_KEY = '__jellyfish_canvas_checkpoint_media__'
@@ -135,10 +136,10 @@ class CanvasGraphSnapshot(InMemorySaver):
         payload = (self.storage, [(key, list(inner.items())) for key, inner in self.writes.items()], list(self.blobs.items()))
         codec, data = self._serialize.dumps_typed(payload)
         if len(data) > CHECKPOINT_DATA_LIMIT:
-            raise HTTPException(422, 'Canvas assistant checkpoint exceeds the turn limit')
+            raise HTTPException(422, CHECKPOINT_FULL)
         snapshot = codec.encode() + b'\0' + compress(data, 1)
         if len(snapshot) > CHECKPOINT_LIMIT:
-            raise HTTPException(422, 'Canvas assistant checkpoint exceeds the turn limit')
+            raise HTTPException(422, CHECKPOINT_FULL)
         return snapshot
 
 
@@ -150,7 +151,7 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
         self.access = access
         self._sessions = db.access.sessions()
         self._canvas_id, self._token = canvas_id, token
-        self._lock = asyncio.Lock()
+        self._lock = access.progress_lock
         self._execution_budget = execution_budget
 
     @staticmethod
@@ -174,7 +175,7 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             if not result.rowcount:
                 raise HTTPException(409, 'Canvas assistant reply lease expired')
 
-    async def report_tool(self, **call):
+    async def report_tool(self, *, recovered=False, **call):
         """Commit a public tool identity before the next model step."""
         async with self._lock, self._sessions() as db:
             session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
@@ -190,8 +191,12 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
                 CanvasAssistantEvent.canvas_id == self._canvas_id, CanvasAssistantEvent.source_id == turn_id,
                 CanvasAssistantEvent.kind.in_(TOOL_EVENTS), CanvasAssistantEvent.payload['id'].as_string() == call['id'],
             ).order_by(CanvasAssistantEvent.cursor.desc()).limit(1))
-            if transition := advance_tool_call(tool_call_read(event) if event else None,
-                                               ChatToolCall.model_validate(call), live=live):
+            previous = tool_call_read(event) if event else None
+            if recovered:
+                if not live or not previous or previous.state != 'started' or previous.name != call['name']:
+                    return
+                call['started_at'] = previous.active_since
+            if transition := advance_tool_call(previous, ChatToolCall.model_validate(call), live=live):
                 publish_tool_event(db, session, turn_id, transition)
                 await self._commit(db)
 
@@ -213,7 +218,33 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             await append_custom_event(db, session, session.pending_request['command']['request_id'], kind, payload)
             await self._commit(db)
 
-    async def save_tool_result(self, call_id: str, content: str | dict, observed_cards=()):
+    async def bind_tool(self, call_id, digest, *, outcome=None):
+        """Bind each turn-local ID before dispatch, retaining unfinished calls across takeover."""
+        async with self._lock, self._sessions() as db:
+            session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
+            if session is None or session.pending_token != self._token:
+                raise HTTPException(409, 'Canvas assistant reply lease expired')
+            pending = session.pending_request
+            bindings = pending.get('tool_bindings', {})
+            prior = bindings.get(call_id)
+            if prior and prior['digest'] != digest:
+                return {'conflict': True}
+            if not prior and call_id in pending.get('tool_results', {}):
+                # Older receipts have no proof of the original arguments.
+                return {'conflict': True}
+            if prior and outcome is None and not prior.get('paused'):
+                # An evidence call can be charged before its result reaches the graph.
+                executed = pending['execution_progress'].get('tools', {}).values()
+                if ('reply' not in prior and call_id not in pending.get('tool_results', {})
+                        and any(item.get('tool_call_id') == call_id for item in executed)):
+                    raise HTTPException(409, 'Canvas tool result is unavailable')
+                return prior
+            binding = {'digest': digest, **(outcome or {})}
+            session.pending_request = {**pending, 'tool_bindings': {**bindings, call_id: binding}}
+            await self._commit(db)
+            return {}
+
+    async def save_tool_result(self, call_id: str, content: str | dict, observed_cards=(), *, preview=None):
         """Save the result receipt and publish only its public read coverage."""
         async with self._lock, self._sessions() as db:
             session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
@@ -224,6 +255,8 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             if call_id in results:
                 return results[call_id]
             session.pending_request = {**pending, 'tool_results': {**results, call_id: content}}
+            if preview is not None:
+                self._save_preview(session, preview)
             if observed_cards:
                 await append_custom_event(db, session, pending['command']['request_id'], CARDS_READ, {'cards': observed_cards})
             await self._commit(db)
@@ -258,9 +291,11 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             if previous != value:
                 session.pending_request = {**pending, 'progress': value}
                 event = 'message.updated' if 'reply' in changes else 'turn.progress'
+                # Keep the append base in the immutable event so replay needs no prior subscription.
+                base = (previous.get('reply') or '') if event == 'message.updated' else ''
                 publish_events(db, session, CanvasAssistantExchange(
                     request_id=progress.request_id, text=pending['command']['text'], sequence=session.sequence + 1,
-                    model_id=progress.model_id, reply='', progress=progress,
+                    model_id=progress.model_id, reply=base if (progress.reply or '').startswith(base) else '', progress=progress,
                 ), event)
             await self._commit(db)
 
@@ -270,7 +305,7 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
             if session is None or session.pending_token != self._token:
                 raise HTTPException(409, 'Canvas assistant reply lease expired')
-            session.pending_request = {**session.pending_request, 'validated_preview': preview.model_dump(mode='json')}
+            self._save_preview(session, preview)
             await self._commit(db)
 
     async def correction_receipt(self, key, reply=None):
@@ -288,6 +323,14 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             await self._commit(db)
             return reply
 
+    @staticmethod
+    def _save_preview(session, preview):
+        # 工具与正文预演共用问题历史，终态归档时只需保留进展中的次数与诊断。
+        pending = session.pending_request
+        value = preview.model_dump(mode='json')
+        progress = {**pending['execution_progress'], 'attempt_state': value['attempt_state']}
+        session.pending_request = {**pending, 'validated_preview': value, 'execution_progress': progress}
+
     async def save_delegation(self, identity, receipt):
         """Commit one completed specialist result while this turn still owns its lease."""
         async with self._lock, self._sessions() as db:
@@ -296,7 +339,10 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
                 await db.rollback()
                 raise HTTPException(409, 'Canvas assistant reply lease expired')
             pending = session.pending_request
-            session.pending_request = {**pending, 'delegations': {**pending.get('delegations', {}), identity: receipt}}
+            responses = dict(pending.get('specialist_responses', {}))
+            responses.pop(identity, None)
+            session.pending_request = {**pending, 'specialist_responses': responses,
+                                       'delegations': {**pending.get('delegations', {}), identity: receipt}}
             await self._commit(db)
 
     async def aput(self, config, checkpoint, metadata, new_versions):

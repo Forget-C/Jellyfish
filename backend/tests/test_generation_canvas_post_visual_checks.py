@@ -288,8 +288,12 @@ async def test_post_visual_check_shares_real_media_preserves_evidence_and_leaves
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('modality', ['image', 'video'])
-@pytest.mark.parametrize('quality', [False, True])
-async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, image_storage, tmp_path, modality, quality):
+@pytest.mark.parametrize(('quality', 'finish', 'change'), [
+    (False, 'stop', None), (True, 'stop', None), (False, 'length', None),
+    (False, 'stop', 'revoke'), (False, 'stop', 'download'), (False, 'stop', 'swap'), (False, 'stop', 'cancel'),
+])
+async def test_independent_media_checks_uploaded_bytes_and_pins_file(
+        runtime, image_storage, tmp_path, modality, quality, finish, change, monkeypatch):
     from app.api.v1.routes.studio.files import router
     runtime.app.include_router(router, prefix="/files")
     client, url, document = runtime.client, runtime.url, runtime.document
@@ -304,12 +308,12 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
     for color in ['red', 'blue']:
         if modality == 'image':
             data = solid_png((255, 0, 0) if color == 'red' else (0, 0, 255))
-            upload = (color + '.png', data, 'image/png')
+            upload = ('shot.png', data, 'image/png')
         else:
             path = tmp_path / (color + '.mp4')
             subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color={color}:s=64x64:r=10:d=2',
                             '-c:v', 'libx264', str(path)], check=True)
-            upload = (path.name, path.read_bytes(), 'video/mp4')
+            upload = ('shot.mp4', path.read_bytes(), 'video/mp4')
         result = await client.post('/files/upload', files={'file': upload},
             data={'project_id': runtime.project_id, 'usage_kind': 'canvas_upload', 'source_ref': runtime.canvas_id})
         files.append(result.raise_for_status().json()['data']['id'])
@@ -322,14 +326,31 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
     inspect = checks + '/contents/asset'
     calls = []
 
-    def provider(request):
+    async def revoke_blue():
+        from sqlalchemy import delete
+        from app.models.studio import FileUsage
+        async with runtime.sessions.begin() as db:
+            await db.execute(delete(FileUsage).where(FileUsage.file_id == files[1]))
+
+    async def swap():
+        source['file_id'] = files[1]
+        await save_canvas(client, url, document, 2)
+
+    async def provider(request):
+        if change == 'swap' and not calls:
+            await swap()
+        if change == 'revoke' and calls:
+            await revoke_blue()
+        if change == 'cancel' and calls:
+            current, _ = (await client.get(checks + '/reports')).raise_for_status().json()['data']
+            (await client.post(checks + f"/reports/{current['id']}/cancel")).raise_for_status()
         content = json.loads(request.content)['messages'][1]['content']
         calls.append(content[1])
         requirement, = json.loads(content[0]['text'])['requirements']
         evidence = {'evidence_start_ms': 500, 'evidence_end_ms': 1500} if modality == 'video' else {}
         answer = {'item_id': requirement['item_id'], 'outcome': 'conforming', 'message': '已观察画面',
                   'visible_evidence': '左上角有红色区域', **evidence}
-        return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
+        return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': finish, 'message': {
             'role': 'assistant', 'content': json.dumps({'results': [answer]})}}]})
 
     async def submit():
@@ -358,15 +379,39 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
                 assert report['results'][0]['outcome'] == 'indeterminate'
                 return
             (await client.post(inspect + '/runs', json=await submit())).raise_for_status()
-            source['file_id'] = files[1]
-            await save_canvas(client, url, document, 2)
+            if change != 'swap':
+                await swap()
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
+            saved = (await client.get(url)).raise_for_status().json()['data']['document']
+            assert saved['cards'][0]['file_id'] == files[1]
+            if change == 'swap':
+                historical, = (await client.get(checks + '/reports')).raise_for_status().json()['data']
+                assert historical['content']['file_id'] == files[0] and historical['results']
+            if finish == 'length':
+                report, = (await client.get(checks + '/reports')).json()['data']
+                assert report['content']['file_id'] == files[0] and len(calls) == 1
+                assert not report['results'] and report['executions'][0]['status'] == 'failed'
+                return
             (await client.post(inspect + '/runs', json=await submit())).raise_for_status()
+            if change == 'download':
+                from app.core import storage
+                download = storage.download_file
+
+                async def withdraw(**kwargs):
+                    content = await download(**kwargs)
+                    await revoke_blue()
+                    return content
+
+                monkeypatch.setattr(storage, 'download_file', withdraw)
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
             new, old = (await client.get(checks + '/reports')).json()['data']
             assert [row['content']['file_id'] for row in (old, new)] == files
+            if change == 'download':
+                assert len(calls) == 1 and old['results']
+                assert not new['results'] and new['executions'][0]['status'] == 'failed'
+                return
             assert len(calls) == 2 and calls[0] != calls[1]
             assert calls[0]['type'] == modality + '_url'
             media, = old['results'][0]['observed_media']
@@ -375,6 +420,13 @@ async def test_independent_media_checks_uploaded_bytes_and_pins_file(runtime, im
                 assert media['evidence_range'] == {'start_ms': 500, 'end_ms': 1500}
             else:
                 assert base64.b64decode(calls[0]['image_url']['url'].split(',')[1]) == solid_png((255, 0, 0))
+                assert base64.b64decode(calls[1]['image_url']['url'].split(',')[1]) == solid_png((0, 0, 255))
+            if change == 'cancel':
+                assert not new['results'] and new['executions'][0]['status'] == 'cancelled'
+                return
+            if change == 'revoke':
+                assert not new['results'] and new['executions'][0]['status'] == 'failed', new
+                return
             lead = {'item_id': old['items'][0]['id'], 'clarification': '确认原画面'}
             assert (await client.post(checks + f"/reports/{old['id']}/recheck", json={**lead, 'request_id': 'old'})).status_code == 404
             assert len(calls) == 2

@@ -546,7 +546,7 @@ async def test_canvas_model_receives_active_execution_budget(canvas_client, monk
 async def test_slow_canvas_turn_keeps_its_lease_and_can_be_stopped(canvas_client, monkeypatch):
     import asyncio
     from datetime import datetime, timedelta
-    from app.services.generation_canvas import assistant, assistant_checkpoint
+    from app.services.generation_canvas import assistant, assistant_checkpoint, assistant_execution
 
     anchor = datetime(2026, 11, 29)
     elapsed = 0
@@ -556,17 +556,20 @@ async def test_slow_canvas_turn_keeps_its_lease_and_can_be_stopped(canvas_client
 
     monkeypatch.setattr(assistant, 'assistant_lease_now', clock)
     monkeypatch.setattr(assistant_checkpoint, 'assistant_lease_now', clock)
+    monkeypatch.setattr(assistant_execution, 'assistant_lease_now', clock)
     monkeypatch.setattr(assistant_checkpoint, 'LEASE_HEARTBEAT_SECONDS', .01)
     async with canvas_client.canvas_sessions.begin() as db:
         (await db.get(Provider, 'canvas-provider')).api_key = 'local'
         db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
 
+    requests = []
     ready, released, cancelled = asyncio.Event(), asyncio.Event(), asyncio.Event()
     send = httpx.AsyncClient.send
 
     async def respond(client, request, **kwargs):
         if request.url.host != 'example.test':
             return await send(client, request, **kwargs)
+        requests.append(request)
         ready.set()
         try:
             await released.wait()
@@ -593,12 +596,18 @@ async def test_slow_canvas_turn_keeps_its_lease_and_can_be_stopped(canvas_client
         elapsed = 135
         snapshot = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
         assert snapshot['pending_progress']['streaming'] is True
+        assert snapshot['pending_progress']['execution_budget'] == {
+            'limit_seconds': 300, 'used_seconds': 135, 'remaining_seconds': 165, 'running': True,
+        }
+        replay = await canvas_client.post(url + '/turns', json={'request_id': 'slow', 'text': '你好'})
+        assert replay.json() == receipt.json()
         blocked = await canvas_client.post(url + '/turns', json={'request_id': 'competing', 'text': '你好'})
         assert blocked.status_code == 409, blocked.text
         stopped = await canvas_client.post(url + '/turns/slow/stop/snapshot')
         assert stopped.status_code == 200, stopped.text
         assert stopped.json()['data']['turns'][0]['stopped'] is True
         await asyncio.wait_for(cancelled.wait(), 3)
+        assert len(requests) == 1
     finally:
         released.set()
         # HTTP 中断先于后台会话和续租事务释放，避免事件循环关闭时再次取消清理。
@@ -609,8 +618,8 @@ async def test_slow_canvas_turn_keeps_its_lease_and_can_be_stopped(canvas_client
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-@pytest.mark.parametrize('preview_mode', ['edit', 'layout'])
-async def test_canvas_deadline_keeps_design_and_valid_preview(canvas_client, monkeypatch, preview_mode):
+@pytest.mark.parametrize('preview_mode,finish_at', [('edit', 300), ('layout', 300), ('edit', 299)])
+async def test_canvas_deadline_keeps_design_and_valid_preview(canvas_client, monkeypatch, preview_mode, finish_at):
     from app.models.llm import Model
     from app.services.chat import execution_budget
 
@@ -635,8 +644,8 @@ async def test_canvas_deadline_keeps_design_and_valid_preview(canvas_client, mon
         requests.append(json.dumps(payload['messages'], ensure_ascii=False))
         completed = [item['tool_call_id'] for item in payload['messages'] if item['role'] == 'tool']
         if 'preview' in completed:
-            elapsed = 300
-            message = {'role': 'assistant', 'content': '超过预算的正文'}
+            elapsed = finish_at
+            message = {'role': 'assistant', 'content': '最终正文'}
             finish = 'stop'
         else:
             elapsed = 10 if 'read' not in completed else 250
@@ -676,13 +685,22 @@ async def test_canvas_deadline_keeps_design_and_valid_preview(canvas_client, mon
         'stream_reply': True, 'context': context,
     })
     assert response.status_code == 202, response.text
-    await wait_for_chat_event(canvas_client, url, 'deadline', 'turn.completed')
+    terminal = await wait_for_chat_event(canvas_client, url, 'deadline', 'turn.completed')
     assert '剩余 50 秒' in requests[-1]
     history = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
     turn = history['turns'][0]
-    assert design in turn['reply']
-    assert '超时' in turn['reply']
-    assert '超过预算的正文' not in turn['reply']
+    if finish_at == 300:
+        assert design in turn['reply']
+        assert '超时' in turn['reply']
+        assert '最终正文' not in turn['reply']
+    else:
+        assert '最终正文' in turn['reply']
+    assert len(requests) == 3
+    for result in (terminal['detail'], turn):
+        assert result.get('error_code') == ('ASSISTANT_MODEL_TIMEOUT' if finish_at == 300 else None)
+        assert result['progress']['execution_budget'] == {
+            'limit_seconds': 300, 'used_seconds': finish_at, 'remaining_seconds': 0 if finish_at == 300 else 1, 'running': False,
+        }
     if preview_mode == 'layout':
         assert turn['layout']['placement']['positions']['positioned']['x'] == 250
     else:

@@ -59,7 +59,7 @@ def restore_snapshot(task: Task, inputs: Sequence[tuple[TaskInput, FileItem]]) -
     if task.target_type == "character_look_image_slot":
         data["supplement_sources"] = (data.get("asset_image_request") or {}).get("supplement_sources", [])
     # 任务展示和执行路由独立于用户生成输入契约。
-    for key in ("retry_request_id", "archive_source", "model_name", "provider_key", "execution_config", "task_result_presentation", "asset_image_request",
+    for key in ("operation_root", "execution_policy", "retry_request_id", "archive_source", "model_name", "provider_key", "execution_config", "task_result_presentation", "asset_image_request",
                 "source_character_id", "candidate_actor", "candidate_appearance", "candidate_purposes", "candidate_view", "portrait_basis"):
         data.pop(key, None)
     target_type = task.target_type

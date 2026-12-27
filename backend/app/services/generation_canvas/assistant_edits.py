@@ -40,6 +40,7 @@ from app.services.generation_canvas.errors import CanvasDomainError
 from app.services.generation_canvas.graph import validate_graph
 
 
+_DURATION_CHOICE = '视频时长须为正整数秒。请确认可执行的整秒时长，或保留设计值并暂缓这一项。'
 SHOT_GROUP_CODE = re.compile(r'(?<![\w-])S\d{2,}(?![\w-])', re.ASCII | re.IGNORECASE)
 
 
@@ -51,10 +52,17 @@ class ExistingCardChoice(ToolException):
         super().__init__('请选择沿用的卡片，或明确要求另建副本：' + '、'.join(card_ids))
 
 
+def _missing_detail(missing: set[str]) -> str:
+    ids = json.dumps(sorted(missing), ensure_ascii=False)
+    return (f'本轮尚未核对卡片正文，缺少的 card_ids 为 {ids}。请用 read_canvas 的 detail 视图分批补读，'
+            '保留用户已定选择，取得正文后再预演本组。无读取权限、无正文或仅剩必要复核额度时停止本组并说明缺口。')
+
+
 class _PreviewFieldIssue(ToolException):
     """Locate a field validation result in its original model operation."""
 
-    def __init__(self, field: str, message: str):
+    def __init__(self, field: str | None, message: str, missing=()):
+        self.missing = tuple(sorted(missing))
         super().__init__(message)
         self.field = field
 
@@ -89,11 +97,13 @@ class CanvasAssistantEditDraft:
     def __init__(self, context: CanvasAssistantReadContext, saved_document: CanvasDocument, visible_document=None):
         target_ids = set(context.target_card_ids)
         self.observed_basis_ids: set[str] = set()
+        self.unread_card_ids: set[str] = set()
         self.readable_card_ids = {card['id'] for card in context.cards}
         self.cards = {card['id']: card for card in context.cards if card['id'] in target_ids}
         self.saved_cards = {card.id: card for card in saved_document.cards if card.id in self.cards}
         self.visible_document = visible_document or saved_document
         self.proposal: CanvasAssistantProposal | None = None
+        self.detail_gaps: dict[tuple[int, int], tuple[str, ...]] = {}
         self.proposal_issues: list[CanvasAssistantProposalIssue] = []
         self.user_request = ''
         self.writing_shot_plan = False
@@ -183,9 +193,16 @@ class CanvasAssistantEditDraft:
         if saved is None or self.cards[card_id]['type'] != saved.type:
             raise ToolException('Choose an existing card in the locked scope')
         card = type(saved).model_validate(self.cards[card_id])
-        if isinstance(target, ModelPromptSegmentEdit) and target.basis_ids:
-            if card_id in target.basis_ids or not set(target.basis_ids).issubset(self.observed_basis_ids & self.readable_card_ids):
-                raise _PreviewFieldIssue('change.target', '请先读取本轮实际使用的创作依据正文。')
+        if isinstance(target, ModelPromptSegmentEdit):
+            sources = set(target.basis_ids or ())
+            if target.text_source_id:
+                sources.add(target.text_source_id)
+            if card_id in sources:
+                raise _PreviewFieldIssue('change.target', '目标卡不能作为自身的创作依据，请用户确认其他来源。')
+            if not sources.issubset(self.readable_card_ids):
+                raise _PreviewFieldIssue('change.target', '创作依据不存在或超出本轮可读范围，停止本组，请用户确认可用来源。')
+            if missing := sources - self.observed_basis_ids:
+                raise _PreviewFieldIssue('change.target', _missing_detail(missing), missing)
         if isinstance(target, AcceptanceRequirementEdit) and any(
                 source.card_id not in self.readable_card_ids for source in target.sources):
             raise _PreviewFieldIssue('change.target', '请选择当前范围内的验收候选。')
@@ -197,7 +214,7 @@ class CanvasAssistantEditDraft:
         except CanvasDomainError as error:
             message = error.detail['message']
             if isinstance(target, VideoDurationEdit):
-                message = self._duration_feedback(card, text, message)
+                message = self._duration_feedback(card, text, _DURATION_CHOICE)
             raise _PreviewFieldIssue('change.text', message) from error
         if isinstance(target, ModelPromptSegmentEdit):
             if target.requirement_id:
@@ -208,8 +225,6 @@ class CanvasAssistantEditDraft:
                 normalized = ''
             if target.text_source_id:
                 from app.services.generation_canvas.prompt_revision import source_text
-                if target.text_source_id not in self.observed_basis_ids & self.readable_card_ids:
-                    raise _PreviewFieldIssue('change.target', '请先读取动态引用的来源。')
                 normalized = source_text(self.visible_document, target.text_source_id)
                 if not normalized:
                     raise _PreviewFieldIssue('change.target', '请选择有内容的文本卡。')
@@ -247,6 +262,7 @@ class CanvasAssistantEditDraft:
         """Preview independent groups atomically and report failures against original positions."""
         if self.proposal:
             raise ToolException('A preview has already been prepared for this turn')
+        self.detail_gaps = {}
         self.proposal_issues = list(blocked or ())
         blocked_groups = {issue.group for issue in self.proposal_issues}
         if not 1 <= len(groups) <= 8:
@@ -280,6 +296,8 @@ class CanvasAssistantEditDraft:
                     operation = path[1] + 1 if len(path) > 1 and path[0] == 'changes' and isinstance(path[1], int) else None
                     field = '.'.join(str(part) for part in (path[2:] if operation else path))
                     message = issue['msg'][:480]
+                    if field == 'add_card.card.add_model_card.seconds' and issue['type'] in ('int_type', 'greater_than'):
+                        message = _DURATION_CHOICE
                     value = issue.get('input')
                     if issue['type'] != 'missing' and isinstance(value, (int, float, str)):
                         value = value[:48] + '…' if isinstance(value, str) and len(value) > 48 else value
@@ -351,6 +369,8 @@ class CanvasAssistantEditDraft:
                     validate_graph(local.visible_document, self.visible_document)
             except ToolException as error:
                 submitted = parsed[member].changes[position - 1]
+                if isinstance(error, _PreviewFieldIssue) and error.missing:
+                    self.detail_gaps[member, position] = error.missing
                 field = error.field if isinstance(error, _PreviewFieldIssue) else None
                 if isinstance(submitted, ProposedBatchCard) and isinstance(operation, ProposedBatchField):
                     field = 'add_card.card.add_model_card.seconds'
@@ -441,10 +461,22 @@ class CanvasAssistantEditDraft:
         return CanvasAssistantProposalIssue(
             group=group, operation=position, field=field, message=message, candidate_ids=candidates,
             source_card=operation.source_card if isinstance(operation, ProposedBatchConnection) else None,
-            target_card=operation.target_card if isinstance(operation, ProposedBatchConnection) else None,
+            target_card=(operation.change.card_id if isinstance(operation, ProposedBatchField) else
+                         operation.target_card if isinstance(operation, ProposedBatchConnection) else None),
         )
 
     def _batch_operation(self, local, operation, references):
+        # Only existing cards require prior detail. New references are resolved within this group.
+        if isinstance(operation, (VideoTextUse, VideoCharacterUse, ProposedBatchConnection)):
+            required = (operation.source_card, operation.target_card)
+        elif isinstance(operation, ProposedBatchField):
+            required = (operation.change.card_id,)
+        elif isinstance(operation, ProposedBatchRemoval):
+            required = (operation.card_id,)
+        else:
+            required = ()
+        if missing := self.unread_card_ids.intersection(required):
+            raise _PreviewFieldIssue(None, _missing_detail(missing), missing)
         if isinstance(operation, (VideoTextUse, VideoCharacterUse)):
             use = operation.model_copy(update={k: references.get(v, v) for k, v in (
                 ('source_card', operation.source_card), ('target_card', operation.target_card))})

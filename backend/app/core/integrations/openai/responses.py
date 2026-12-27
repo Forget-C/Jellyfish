@@ -9,7 +9,7 @@ import httpx
 from httpx_sse import EventSource, SSEError
 
 from app.core.contracts.model_provider import UnsupportedModelInput, ProviderChatEvent, ProviderChatResult
-from app.core.integrations.openai.chat import OpenAIConnection, collect_tool_calls
+from app.core.integrations.openai.chat import OpenAIConnection, collect_tool_calls, settle_cancelled
 
 
 def _inputs(messages):
@@ -192,15 +192,21 @@ class OpenAIResponses(OpenAIConnection):
                         if receipt:
                             choice = ProviderChatEvent("completed", text="".join(parts), finish_reason=reason,
                                                        tool_calls=list(calls.values()), response_id=event["response"].get("id"))
-                            await receipt(ProviderChatResult([choice], _usage(event["response"])))
+                            finish, receipt = receipt, None
+                            await finish(ProviderChatResult([choice], _usage(event["response"])))
                         yield ProviderChatEvent("completed", finish_reason=reason, usage=_usage(event["response"]),
                                                 response_id=event["response"].get("id"))
                         return
                     elif kind in ("response.failed", "response.cancelled", "error"):
                         if receipt:
-                            await receipt("failed")
+                            finish, receipt = receipt, None
+                            await finish("failed")
                         yield ProviderChatEvent("error", error="Provider reported a Responses error")
                         return
+        except asyncio.CancelledError as cancelled:
+            if receipt:
+                await settle_cancelled(receipt, "partial" if parts or has_calls else "sent", cancelled)
+            raise
         except (httpx.HTTPError, SSEError, KeyError, TypeError, ValueError):
             if receipt:
                 await receipt("partial" if parts or has_calls else "sent")

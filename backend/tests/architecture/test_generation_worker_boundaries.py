@@ -16,6 +16,10 @@ def test_only_task_service_constructs_or_updates_task_rows():
                  if isinstance(node, ast.ImportFrom) and node.module == "app.models.task"
                  for alias in node.names if alias.name == "Task"}
         for node in ast.walk(tree):
+            if (path.parent == root / "services/generation_canvas" and isinstance(node, ast.Attribute)
+                    and isinstance(node.ctx, ast.Store) and node.attr in {"input_snapshot", "execution_progress"}
+                    and isinstance(node.value, ast.Name) and node.value.id == "task"):
+                violations.append(f"{path.relative_to(root)}:{node.lineno}")
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
                 continue
             creates = node.func.id in names

@@ -22,11 +22,13 @@ _CANVAS_DISCOVERY = re.compile(
     r'整张画布|整个画布|整场|全场|全画布|(?:其他|其余|剩余|同类|所有|全部|每张)[^。？！\n]{0,16}(?:卡|镜头)|'
     r'\b(?:whole canvas|all cards|other cards|remaining cards|all video cards)\b', re.I,
 )
+_SINGLE_CARD = re.compile(r'(?:这|那)张(?:模型|视频|图片|文本)?卡|\b(?:this|that) card\b', re.I)
 _CURRENT_SELECTION = re.compile(r'当前(?:选区|选择|选中)|只(?:改|修改|处理)选中的?卡|\bcurrent selection\b', re.I)
 
 
 def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistantDraftContext,
-                              intent: str = '', supplements: tuple[str, ...] = ()) -> CanvasAssistantReadContext:
+                              intent: str = '', supplements: tuple[str, ...] = (), *,
+                              chosen: str | None = None) -> CanvasAssistantReadContext:
     """Read the local snapshot without modifying or resolving any other canvas."""
     try:
         draft = CanvasDocument.model_validate(request.draft)
@@ -41,6 +43,7 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
         raise HTTPException(422, 'Canvas assistant context contains an invalid target')
     targets = list(cards) if request.scope == 'canvas' else selection
     priority = set()
+    ambiguous = set()
     scope = 'canvas' if request.scope == 'auto' else request.scope
     if request.scope == 'auto':
         intent, shots, priority, whole_canvas = automatic_targets(draft, intent, supplements)
@@ -50,7 +53,16 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
             cards[key].type == 'direction.shot' for key in shots if key in cards
         )):
             raise HTTPException(422, 'CANVAS_TARGET_UNRESOLVED')
-        if _CURRENT_SELECTION.search(intent):
+        if priority and not whole_canvas:
+            labels = {key: visible_card_name(cards[key].model_dump(), draft.display_titles.get(f'card:{key}')).casefold()
+                      for key in priority}
+            counts = Counter(labels.values())
+            ambiguous = {key for key, label in labels.items() if counts[label] > 1 and label in intent.casefold()}
+        elif not whole_canvas and _SINGLE_CARD.search(intent):
+            priority = set(selection or cards)
+            if len(selection) != 1:
+                ambiguous = priority.copy()
+        if _CURRENT_SELECTION.search(intent) and not priority:
             targets, priority, scope = selection, set(), 'selection'
         elif generation and not whole_canvas:
             if shots is None:
@@ -67,12 +79,19 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
             # 自动范围下也先定位镜头，再按当前制作展开，避免把整张画布都授权给初稿。
             targets = [key for key in cards if key in priority and cards[key].type == 'direction.shot'] if priority else selection
             scope = 'selection'
+        elif priority and not whole_canvas:
+            # 点名范围只展开实际采用的依据，不能将临时选区作为额外授权。
+            targets = [key for key in cards if key in priority]
+            scope = 'selection'
         else:
             priority.update(selection)
             targets = sorted(cards, key=lambda card_id: card_id not in priority)
 
+    # 同名项可以读来区分，但只有用户明确选定后才允许变更。保留其他独立目标。
+    targets = [key for key in targets if key not in ambiguous or key == chosen]
     production = production_scope(draft, targets, intent)
     adopted = dict.fromkeys(sorted(targets, key=lambda card_id: card_id not in priority))
+    adopted.update(dict.fromkeys(key for key in cards if key in ambiguous))
     adopted.update(dict.fromkeys(production))
     adopted.update(dict.fromkeys(edge.source_card for edge in draft.edges
                                   if edge.target_card in targets and edge.target_port == 'check_basis' and edge.source_card in cards))
@@ -190,6 +209,11 @@ def automatic_targets(draft, intent, supplements):
 def names_card(intent, card, display_title=None) -> bool:
     """Match existing card labels or an ID delimited from nearby identifier characters."""
     folded = intent.casefold()
+    if display_title and '｜' in display_title:
+        label = display_title.partition('｜')[0].strip()
+        if re.fullmatch(r'[a-zA-Z]+[0-9]+', label) and re.search(
+                r'(?<![a-z0-9_-])' + label.casefold() + r'(?![a-z0-9_-])', folded):
+            return True
     names = [display_title, getattr(card, 'name', None), getattr(card, 'title', None)]
     return (any(isinstance(name, str) and len(name) >= 2 and name.casefold() in folded for name in names)
             or len(card.id) >= 2 and bool(re.search(r'(?<![a-z0-9_-])' + re.escape(card.id.casefold())
@@ -219,6 +243,11 @@ class CanvasReadOptions(BaseModel):
     include_history: bool = Field(default=False, description='按需查看当前制作目标的近期历史产物和验收报告。')
     view: Literal['summary', 'detail'] = Field(default='detail', description='summary 只返回 ID、类型和名称；detail 包含正文及关系。')
 
+    def outside_selection(self, context: CanvasAssistantReadContext) -> bool:
+        """仅按已授权快照判断，避免透露其他卡片是否存在。混合查询仍只返回可见交集。"""
+        return bool(context.scope == 'selection' and self.card_ids
+                    and set(self.card_ids).isdisjoint(card['id'] for card in context.cards))
+
     def filters(self) -> dict:
         """Return only the selectors supplied for this read."""
         return self.model_dump(mode='json', include=_READ_FILTER_FIELDS, exclude_none=True)
@@ -230,6 +259,7 @@ class CanvasReadReference(BaseModel):
     turn_id: str | None = None
     tool_call_id: str | None = None
     card_id: str | None = None
+    char_limit: int | None = Field(default=None, ge=1, description='仅补读自 offset 起所需的字符数。')
 
 
 def prioritize_context_cards(context: CanvasAssistantReadContext, request: str) -> list[dict]:
@@ -368,7 +398,9 @@ def _canvas_read_payload(content):
 def canvas_read_page(message):
     """Recognize a successful scoped page and leave historical fragments out of coverage."""
     if message.type == 'tool' and message.name == 'read_canvas' and message.status == 'success':
-        return _canvas_read_payload(message.content)
+        page = _canvas_read_payload(message.content)
+        # The requested view is retained in the receipt for reconstruction only.
+        return {**page, 'view': 'summary'} if page and page.get('summarized') else page
     return None
 
 
@@ -399,8 +431,8 @@ def has_canvas_detail(pages):
 
 def read_context_coverage(pages, cards, display_titles):
     """Count only bodies, using the union of the corresponding filters as the coverage scope."""
-    detail_pages = [page for page in pages if page.get('view') != 'summary']
-    observed = {card['id'] for page in detail_pages for card in page['cards']}
+    detail_pages = [page for page in pages if page.get('view') != 'summary' or page.get('summarized')]
+    observed = {card['id'] for page in detail_pages if not page.get('summarized') for card in page['cards']}
     selectors = {(page.get('card_type'), tuple(page.get('card_ids', ())) or None, page.get('query'))
                  for page in detail_pages}
     if (None, None, None) in selectors:

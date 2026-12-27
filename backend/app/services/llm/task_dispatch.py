@@ -152,7 +152,7 @@ def on_dispatch_loop(verify):
     return authorize
 
 
-def _unsupported_format(basis, body):
+def unsupported_format(basis, body):
     """仅明确声明不支持时走原 Agent 的普通请求分支，缺省声明沿用原协议。"""
     fmt = body.get("response_format") or (body.get("text") or {}).get("format")
     kind = fmt.get("type") if isinstance(fmt, dict) else None
@@ -190,6 +190,8 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                 current = await resolve_task_model_execution(
                     db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task) or preparation,
                     tool_free=task.target_type in APPEARANCE_TEXT_TARGETS,
+                    frozen_text_mode=(task.input_snapshot['execution_config'].get('text_response_mode')
+                                      if task.kind == 'text_chat' and task.target_type == 'canvas_node' else None),
                 )
             except ProviderDataError as error:
                 raise DispatchDenied("task_model_unavailable", "原模型已停用或接入已变化") from error
@@ -208,7 +210,7 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                 ref = await TaskService(db).reserve_model_request(current_task, reserve, body, retry)
                 await db.commit()
 
-                if _unsupported_format(basis, body):
+                if unsupported_format(basis, body):
                     await settle_model(access, task.id, ref, "unsent")
                     raise UnsupportedModelInput("原模型明确不支持该结构化格式")
 

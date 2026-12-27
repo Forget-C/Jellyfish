@@ -10,7 +10,7 @@ from langchain_core.tools import StructuredTool, ToolException
 from langchain_core.utils.json_schema import dereference_refs
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, ValidationError, WithJsonSchema, model_validator
 
-from app.schemas.canvas_assistant_edit import CanvasAssistantProposalIssue, ProposedCanvasBatchGroup
+from app.schemas.canvas_assistant_edit import ProposedCanvasBatchGroup
 from app.schemas.generation_canvas import CanvasCompiledInput
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalRequestView, ApprovalService, Key
 from app.services.generation_canvas.approval_tools import (
@@ -174,7 +174,7 @@ class CanvasModelAdapter:
             return {**checked.tool_result(), 'version': self.approval.version if checked.plan and self.approval else None}
         return await _tool_result(preview_result())
 
-    async def preview_planned_videos(self, reply: str) -> CanvasPlanningPreview | None:
+    async def preview_planned_videos(self, reply: str, *, target_count: int | None) -> CanvasPlanningPreview | None:
         """Materialize independent new segments through the same revision and capability checks."""
         current = self.latest_preview.video_creations()
         try:
@@ -182,7 +182,7 @@ class CanvasModelAdapter:
         except ValidationError:
             command = None
         if not command or not command.segments:
-            return self._hold_unverified_videos() if current else None
+            return None
         if len(current) == len(command.segments) and all(
                 card['seconds'] == part.seconds and (card['reference'] == part.reference if part.reference
                                                      else card['title'] == part.title)
@@ -194,14 +194,20 @@ class CanvasModelAdapter:
         slots = {op['reference']: (group, op) for group in groups for op in group['changes']
                  if op['kind'] == 'add_card' and op['card'].get('modality') == 'video'}
         matched = [part.reference for part in command.segments if part.reference]
-        if current and (len(slots) != len(current) or matched != list(slots)):
-            return self._hold_unverified_videos()
+        incomplete = [card['reference'] for card in current if card['seconds'] is None]
+        new_titles = [part.title for part in command.segments if not part.reference]
+        if (len(slots) != len(current) or matched not in (incomplete, list(slots))
+                or len(set(new_titles)) != len(new_titles)
+                or set(new_titles).intersection(card['title'] for card in current)
+                or target_count is not None and len(current) + len(new_titles) > target_count):
+            return None
         pending = []
-        last_group = None
+        last_group = list(slots.values())[-1][0] if slots and not matched else None
         for part in command.segments:
             if part.reference and part.reference in slots:
                 group, op = slots[part.reference]
-                op['card']['seconds'] = part.seconds
+                if part.reference in incomplete:
+                    op['card']['seconds'] = part.seconds
                 position = group['changes'].index(op)
                 group['changes'][position:position] = pending
                 pending = []
@@ -216,12 +222,15 @@ class CanvasModelAdapter:
             groups.append({'title': '分镜制作片段', 'changes': pending})
             if self.latest_preview.plan:
                 await self.planning.restore_question_preview()
-        return await self.planning.preview(groups)
-
-    def _hold_unverified_videos(self) -> CanvasPlanningPreview:
-        issue = CanvasAssistantProposalIssue(message='视频提案与分镜方案未能逐卡对应，请核对缺项及秒数后再送审。')
-        self.planning.latest = CanvasPlanningPreview(issues=(*self.latest_preview.issues, issue),
-                                                    attempt_state=self.latest_preview.attempt_state)
+        original = self.latest_preview
+        result = await self.planning.preview(groups)
+        if current and result.issues:
+            # 补段可能与首段同组。失败时重新核对原组，保留本次诊断和已消费的机会。
+            self.planning.latest = original.model_copy(update={
+                'issues': result.issues, 'attempt_state': result.attempt_state,
+            })
+            await self.planning.restore_question_preview()
+            self.planning.latest = self.latest_preview.model_copy(update={'preview_attempts': result.preview_attempts})
         return self.latest_preview
 
     async def _inspect(self, card_id: str, group_id: str | None = None, preview_id: str | None = None) -> str:

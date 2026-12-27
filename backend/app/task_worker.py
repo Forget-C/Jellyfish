@@ -1919,6 +1919,11 @@ class TaskWorker:
             if not params.get('use_responses_api'):
                 params['extra_body'] = {**params.get('extra_body', {}), 'enable_thinking': False}
         params = runtime_text_parameters(params, config)
+        reserve = None
+        if task.kind == 'canvas_check' or (task.kind == 'text_chat' and task.target_type == 'canvas_node'):
+            from app.services.generation_canvas.text_execution import configure_text, reserve_text
+            configure_text(params, frozen, check=task.kind == 'canvas_check')
+            reserve = reserve_text
         if streaming is not None:
             params.update(streaming=streaming, disable_streaming=not streaming)
         params.update(model=frozen.model_name, api_key=config.api_key, base_url=config.base_url,
@@ -1935,6 +1940,7 @@ class TaskWorker:
     async def _canvas_check(self, task: Task) -> None:
         """Execute one semantic item and publish only its validated observation."""
         import json
+        from app.services.generation_canvas.check_media import require_check_inputs
         from app.services.generation_canvas.check_product_text import (
             PRODUCT_TEXT_CATEGORY, PRODUCT_TEXT_INSTRUCTIONS, parse_product_text,
         )
@@ -1981,7 +1987,7 @@ class TaskWorker:
             return
         access = await verify_execution(self, task)
         async with access.session() as db:
-            await TaskService(db).finish(task.id, result=result)
+            await TaskService(db).finish(task.id, result=result, deliver=require_check_inputs)
             await db.commit()
 
     async def _canvas_reference_check(self, task: Task, observation: dict):

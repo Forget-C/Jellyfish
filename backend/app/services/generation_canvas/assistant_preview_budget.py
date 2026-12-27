@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 import re
 
+from app.agent_execution import Judgment
 from app.schemas.canvas_assistant_edit import (
     CanvasAssistantEditGroup, CanvasAssistantProposalIssue, ProposedCanvasBatchGroup,
 )
@@ -14,7 +15,20 @@ from app.services.chat.execution_budget import AttemptBudget, AttemptUsage
 
 PREVIEW_ATTEMPT_LIMIT = 3
 _BATCH_SCOPE = 'preview_batch_shape'
-_EXHAUSTED = '此问题的预演额度已用完。请交付已有设计、询问用户或在新轮次继续。'
+_EXHAUSTED = '此问题的预演额度已用完。请交付已有设计或询问用户。仅追加时间不会重置预演次数。'
+
+
+class PreviewHistory(AttemptUsage):
+    """The first two failed judgments suffice for the three-preview window."""
+
+    judgments: tuple[Judgment, ...]
+
+
+class StoppedPreview(AttemptUsage):
+    """Keep the last unresolved cause on the server when a later call is skipped."""
+
+    diagnostic: str
+    missing: tuple[str, ...] = ()
 
 
 def _digest(value) -> str:
@@ -109,9 +123,11 @@ class _Group:
             return self.operation_scopes[issue.operation - 1] or self.scope
         return self.scope
 
-    def fingerprint(self, issues: list[CanvasAssistantProposalIssue]) -> str:
-        return _digest(([_effective_input(change) for change in self.changes],
-                        sorted((issue.field or '', issue.message) for issue in issues)))
+    def judgment(self, issues: list[CanvasAssistantProposalIssue]) -> Judgment:
+        candidate = _digest(sorted(_digest(_effective_input(change)) for change in self.changes))
+        diagnosis = _digest(sorted(_digest((issue.field, issue.source_card, issue.target_card,
+                                             sorted(issue.candidate_ids or ()))) for issue in issues))
+        return Judgment(candidate, diagnosis, 'preview_canvas_changes')
 
 
 class CanvasPreviewAttempts:
@@ -126,15 +142,31 @@ class CanvasPreviewAttempts:
             changes = raw.get('changes') if isinstance(raw, dict) else None
             self.groups[index] = _Group(changes if isinstance(changes, list) else [])
 
-    def overlaps(self, summary: CanvasAssistantEditGroup) -> bool:
+    def overlaps(self, summary: CanvasAssistantEditGroup, number: int | None = None) -> bool:
         """Avoid retaining a previously valid group that this batch is replacing."""
-        requested = {scope for group in self.groups.values() for scope in group.operation_scopes if scope}
+        groups = (self.groups[number],) if number is not None else self.groups.values()
+        requested = {scope for group in groups for scope in group.operation_scopes if scope}
         for edit in summary.edits:
             if edit.origin_reference and _digest(('new_card', edit.origin_reference)) in requested:
                 return True
             if _digest((edit.card_id, _target_identity(edit.target.model_dump(mode='json')))) in requested:
                 return True
         return False
+
+    def mark_regressions(self, issues, previous) -> None:
+        """A failed replacement invalidates the prior approval unit as a whole."""
+        for issue in issues:
+            if issue.group in self.groups:
+                titles = [group.title for group in previous if self.overlaps(group, issue.group)]
+                if titles:
+                    issue.message += f" 原预演组「{'、'.join(titles)}」回退，关联修改需整组重新核对。"
+
+    def reassess(self, observed: set[str]) -> None:
+        """Only a newly satisfied detail dependency can release an early stop."""
+        for scope, prior in self.budget.usage.items():
+            if (isinstance(prior, StoppedPreview) and prior.reason == 'unchanged'
+                    and prior.used < PREVIEW_ATTEMPT_LIMIT and prior.missing and observed.issuperset(prior.missing)):
+                self.budget.usage[scope] = AttemptUsage(used=prior.used)
 
     def blocked(self) -> dict[int, str]:
         """Preserve group positions while skipping exhausted independent work."""
@@ -148,7 +180,7 @@ class CanvasPreviewAttempts:
                 blocked[number] = exhausted
         return blocked
 
-    def record(self, issues: list[CanvasAssistantProposalIssue], blocked: dict[int, str]) -> tuple[dict, ...]:
+    def record(self, issues: list[CanvasAssistantProposalIssue], blocked: dict[int, str], detail_gaps) -> tuple[dict, ...]:
         """Account once per failed problem and return model-facing receipts."""
         failures = defaultdict(list)
         for issue in issues:
@@ -161,10 +193,25 @@ class CanvasPreviewAttempts:
         counted = set()
         for (number, scope), detected in failures.items():
             if scope not in counted:
-                fingerprint = self.groups[number].fingerprint(detected) if number else _digest([
-                    len(self.groups), [issue.message for issue in detected],
-                ])
-                self.budget.spend(scope, fingerprint=fingerprint)
+                prior = self.budget.usage.get(scope)
+                history = prior.judgments if isinstance(prior, PreviewHistory) else ()
+                judgment = self.groups[number].judgment(detected) if number else Judgment(
+                    _digest(len(self.groups)), 'batch_size', 'preview_canvas_changes')
+                repetition = judgment.repetition(history, alternative=False)
+                self.budget.spend(scope, fingerprint=_digest((judgment.candidate, judgment.diagnosis)))
+                usage = self.budget.usage[scope]
+                if not usage.reason:
+                    self.budget.usage[scope] = PreviewHistory(**usage.model_dump(), judgments=(*history, judgment))
+                else:
+                    reason = {'no_progress': '候选与诊断未变化。', 'judgment_cycle': '在无效候选间往返。'}.get(repetition, '')
+                    missing = detail_gaps.get((number, detected[0].operation), ())
+                    notice = ('本组暂停，补齐上述正文后可用剩余一次机会重验。'
+                              if missing and usage.used < PREVIEW_ATTEMPT_LIMIT else _EXHAUSTED)
+                    detected[0].message = (
+                        f'{detected[0].message} {reason}已预演 {usage.used} 次，'
+                        f'其中自动修正 {usage.used - 1} 次。{notice}'
+                    )
+                    self.budget.usage[scope] = StoppedPreview(**usage.model_dump(), diagnostic=detected[0].message, missing=missing)
                 counted.add(scope)
             status = {'scope': scope, **self.budget.report(scope)}
             prior = receipts.get(number)
@@ -173,6 +220,8 @@ class CanvasPreviewAttempts:
         return tuple({'group': number or None, **status} for number, status in sorted(receipts.items()))
 
     @staticmethod
-    def exhausted_issues(blocked: dict[int, str]) -> list[CanvasAssistantProposalIssue]:
+    def exhausted_issues(blocked: dict[int, str], previous: dict[str, AttemptUsage]) -> list[CanvasAssistantProposalIssue]:
         """Provide an actionable issue for each group skipped by the budget."""
-        return [CanvasAssistantProposalIssue(group=number or None, message=_EXHAUSTED) for number in blocked]
+        return [CanvasAssistantProposalIssue(
+            group=number or None, message=usage.diagnostic if isinstance(usage, StoppedPreview) else _EXHAUSTED,
+        ) for number, scope in blocked.items() if (usage := previous.get(scope))]

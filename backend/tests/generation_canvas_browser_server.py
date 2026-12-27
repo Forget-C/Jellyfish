@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import uvicorn
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 from app.core.db import Base
 from app.dependencies import get_db
 from app.main import app
@@ -12,12 +13,33 @@ from app.models.studio import Project
 
 from tests.isolated_mysql import isolated_mysql_url, require_separate_mysql_database
 
+if os.environ.get('CANVAS_ASSISTANT_CONTINUATION_ONLY'):
+    from datetime import datetime, timedelta
+    from app.services.chat import execution_budget
+    from app.services.generation_canvas import assistant_checkpoint
+
+    clock = Path(os.environ['CANVAS_BROWSER_DATABASE']).with_name('elapsed')
+
+    def elapsed():
+        return int(clock.read_text()) if clock.exists() else 0
+
+    class LeaseClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(seconds=elapsed())
+
+    assistant_checkpoint.datetime = LeaseClock
+    execution_budget.monotonic = elapsed
+
+# 页面切换会取消旧 SSE 连接，不让 SQLite 回收中的连接被其他轮次复用。
+location_test = os.environ.get('CANVAS_ASSISTANT_LOCATION_ONLY')
 if mysql_target := os.environ.get('CANVAS_ASSISTANT_MYSQL_URL'):
     target = isolated_mysql_url(mysql_target)
     require_separate_mysql_database(target)
     engine = create_async_engine(target, isolation_level='READ COMMITTED')
 else:
-    engine = create_async_engine('sqlite+aiosqlite:///' + os.environ['CANVAS_BROWSER_DATABASE'])
+    engine = create_async_engine('sqlite+aiosqlite:///' + os.environ['CANVAS_BROWSER_DATABASE'],
+                             **({'poolclass': NullPool} if location_test or os.environ.get('CANVAS_ASSISTANT_REFRESH_ONLY') else {}))
 sessions = async_sessionmaker(engine, expire_on_commit=False)
 
 
@@ -62,7 +84,9 @@ async def prepare():
                                  ('video_inputs', 'audio_inputs', 'tool_calling')
                              }))
             await db.flush()
-            db.add(ModelSettings(id=1, tenant_id='default', default_text_model_id='browser-assistant-model'))
+            db.add(ModelSettings(id=1, tenant_id='default', default_text_model_id='browser-assistant-model',
+                                 default_video_model_id='original-video-generator'
+                                 if os.environ.get('CANVAS_ASSISTANT_VIDEO_COMPLETION') else None))
     await engine.dispose()
 
 
@@ -113,7 +137,39 @@ def configure_approval_gate(filename):
     assistant_versioned_approval.execute_assistant_edit_request = execute_when_released
 
 
+def configure_location_identities():
+    """仅定位专项在隔离进程中提供两个额外身份。"""
+    from fastapi import Header
+    from app.api.identity import get_identity_provider
+    from app.api.permissions import get_permission_policy
+    from app.core.identity import Principal, SingleUserIdentityProvider, TenantMembership, UserIdentity
+    from app.core.permissions import ProjectAccess, SingleUserPermissionPolicy
+
+    class LocationIdentity(SingleUserIdentityProvider):
+        def __init__(self, subject: str = Header('', alias='X-Canvas-Test-Subject')):
+            self.subject = subject
+
+        async def current(self):
+            if self.subject not in ('denied', 'foreign'):
+                return await super().current()
+            foreign = self.subject == 'foreign'
+            return Principal(user=UserIdentity(user_id=self.subject, display_name=self.subject),
+                             membership=TenantMembership(tenant_id='other' if foreign else 'default',
+                                                         is_tenant_admin=foreign))
+
+    class LocationPermissions(SingleUserPermissionPolicy):
+        async def access_for(self, principal, project_id):
+            if principal.membership.tenant_id == 'other' and project_id is None:
+                return ProjectAccess.OPERATE
+            return await super().access_for(principal, project_id)
+
+    app.dependency_overrides[get_identity_provider] = LocationIdentity
+    app.dependency_overrides[get_permission_policy] = LocationPermissions
+
+
 if __name__ == '__main__':
+    if location_test:
+        configure_location_identities()
     if os.environ.get('CANVAS_ASSISTANT_BUDGET_ONLY'):
         from app.services.generation_canvas import assistant, assistant_checkpoint
         assistant.MODEL_DEADLINE_SECONDS = 5

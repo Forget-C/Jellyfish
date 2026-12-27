@@ -16,6 +16,7 @@ import { useConfirmationBatch, type ReadyConfirmationBatch } from './useConfirma
 type Decision = 'approve' | 'reject'
 
 export type CardReviewScope = {
+  displayedScope?: () => string | undefined
   disabled: boolean
   choose?: (action: 'approve' | 'revise', text?: string) => boolean
 }
@@ -64,7 +65,7 @@ function DraftPreview({ edit, document, changes = [], candidate }: {
         uiText('输出 {{position}}', { position: source.position + 1 }))].join(' · ')
       : [uiText('适用于全部关联目标'), ...new Set(linked.map(edge => name(edge.source_card)))].join(' · ')}</p>
   }
-  if (target.kind !== 'model_prompt_segment' || !('segment_id' in target)) return null
+  if (!['model_prompt_segment', 'video_prompt_segment'].includes(target.kind) || !('segment_id' in target)) return null
   const whole = wholePrompt(edit, document)
   return <>
     {preview?.shot_card_id && <p>{sourceName(preview.shot_card_id)}{preview.segment_index && ' · ' + uiText('第 {{index}} / {{total}} 段', {
@@ -185,10 +186,11 @@ export type ApprovalBatchSelection = {
 }
 
 /** Select independent groups while preserving a single save and undo for the chosen set. */
-export function AssistantEditGroups({ onManual, groups, undone, current, editDisabled, placement,
+export function AssistantEditGroups({ onManual, groups, versionOf, undone, current, editDisabled, placement,
   readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, onReviewScopeChange, onBatchReady, onFeedback, feedbackState }: {
   onManual?: (groupIds: string[], cardId: string, text: string) => Promise<void>
   groups: CanvasAssistantEditGroup[]
+  versionOf?: (group: CanvasAssistantEditGroup) => string
   undone: string[]
   audit?: CanvasAssistantApprovalAudit[] | null
   readOnly?: boolean
@@ -207,6 +209,7 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
   const uiText = useUiText()
   const [firstGroupId] = useState(() => groups.find(group => groupIsPending(group, audit))?.id)
   const reviewHeading = useRef<HTMLHeadingElement | null>(null)
+  const reviewContent = useRef<HTMLElement>(null)
   const currentDraft = current()
   const document = currentDraft as CanvasDocument
   const pending = useMemo(() => groups.filter(group => groupIsPending(group, audit)), [groups, audit])
@@ -248,7 +251,15 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
   }, [activeCardId, visible, activeFeedback])
   useLayoutEffect(() => {
     if (!activeReview || !visible) return
-    onReviewScopeChange?.({ disabled: editDisabled || editing || !!activeFeedback,
+    onReviewScopeChange?.({ disabled: editDisabled || editing || noneSelected || !!activeFeedback,
+      displayedScope: () => {
+        const content = reviewContent.current
+        const version = versionOf?.(activeGroups[0])
+        if (!content || !version || generationCount || batch.needsNewFinalChoice ||
+          activeGroups.some(group => versionOf?.(group) !== version || groupHasChanged(group)) ||
+          content.querySelector('details:not([open])')) return undefined
+        return JSON.stringify([version, activeCardId, activeGroups.map(group => group.id)])
+      },
       choose: (action, text) => {
         if (editDisabled || editing || activeFeedback || noneSelected) return false
         chooseBatchCard(action, text)
@@ -337,14 +348,17 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
     })
   }
 
-  const groupDetails = (batchReview && placement ? [] : groups).map(group => {
+  const groupDetails = (batchReview && placement ? activeGroups : groups).map(group => {
+    const version = batchReview && placement && versionOf?.(group)
     const isPending = pending.includes(group)
     const outcome = [...(audit ?? [])].reverse().find(entry => entry.group_ids?.includes(group.id))?.outcome
     const conflict = isPending && groupHasChanged(group)
     return <div key={group.id} className="canvas-assistant-edit-group">
       <details key={activeReview ? activeReview[0] : undefined}
         open={!batchReview && (outcome === 'conflict' || (isPending && (group.id === firstGroupId || conflict)))}>
-        <summary>{isPending ? readOnly ? uiText(group.title) : conflict ? uiText('与当前画布冲突') : uiText('查看差异')
+        <summary title={version || undefined}>{version ? <>{uiText(group.title)} · {uiText('待审版本 {{version}} · {{count}} 项', {
+          version: version.slice(0, 8), count: group.edits.length,
+        })} · {uiText('查看差异')}</> : isPending ? readOnly ? uiText(group.title) : conflict ? uiText('与当前画布冲突') : uiText('查看差异')
           : <>{uiText(group.title)} · <span>{uiText(group.state === 'applied' ? (undone.includes(group.id) ? '曾写入，后已撤销' : '已写入画布')
             : outcome === 'approved' ? '已批准，等待执行'
             : outcome === 'failed' ? '执行失败' : outcome === 'blocked' ? '执行受阻'
@@ -418,7 +432,7 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
         reviewHeading.current = element
         if (element) element.dataset.approvalReviewHeading = ''
       }} meta={uiText('第 {{step}} / {{total}} 张', { step: batch.index + 1, total: batch.count })}>
-      <section className="canvas-assistant-confirmation-content">
+      <section ref={reviewContent} className="canvas-assistant-confirmation-content">
         <strong>{uiText('当前问题')}</strong>
         <p className="canvas-assistant-confirmation-summary">{activeGroups.some(groupHasChanged) && uiText('画布内容已变化') + ' · '}
           {uiText(activeGroups[0].title)}
@@ -457,7 +471,7 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
             </p>)}
           </div>)}
         </>}
-        {!selectable && !alternatives && activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && ['model_prompt_segment', 'acceptance_requirement'].includes(edit.target.kind))
+        {!selectable && !alternatives && activeGroups.flatMap(group => group.edits).filter(edit => edit.card_id === activeReview[0] && ['model_prompt_segment', 'video_prompt_segment', 'acceptance_requirement'].includes(edit.target.kind))
           .map(edit => <DraftPreview key={JSON.stringify(edit.target)} candidate={editing ? draft.text : undefined} edit={edit} document={document} changes={activeGroups.flatMap(group => group.edits)} />)}
         {activeGroups.flatMap(group => group.edits).map(edit => 'affected_shots' in edit.target &&
           edit.target.affected_shots.length > 0 && <details key={edit.card_id}>
@@ -470,6 +484,7 @@ export function AssistantEditGroups({ onManual, groups, undone, current, editDis
           </details>)}
         <strong>{uiText('影响范围')}</strong>
         <p>{confirmationScopeSummary(activeGroups.map(group => ({ group })), activeReview[0], document, uiText, generationCount)}</p>
+        {groupDetails}
       </section>
       {batch.needsNewFinalChoice && <small>{uiText('待确认范围已变化，请重新核对最后一张卡。')}</small>}
       {editing && single && edit && onManual ? <>
@@ -526,7 +541,7 @@ function proposalSuggestion(edits: CanvasAssistantChange[], uiText: ReturnType<t
   return uiText('建议{{actions}}。', { actions: [...actions].join('、') })
 }
 
-function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<typeof useUiText>) {
+export function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<typeof useUiText>) {
   if (target.kind === 'acceptance_requirement') return uiText('验收要求')
   if (target.kind === 'card_display_title') return uiText('卡面标题')
   if (target.kind === 'reference_name') return uiText('参考名称')
@@ -535,7 +550,7 @@ function fieldLabel(target: CanvasAssistantChange['target'], uiText: ReturnType<
   return target.kind === 'card_text' ? uiText('文本内容') : uiText('提示词')
 }
 
-export function currentText(draft: Record<string, unknown>, edit: CanvasAssistantChange) {
+export function currentText(draft: Record<string, unknown>, edit: Pick<CanvasAssistantChange, 'target' | 'card_id'>) {
   const { target } = edit
   const document = draft as CanvasDocument
   const cardId = edit.card_id

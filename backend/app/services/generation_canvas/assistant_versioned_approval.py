@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
 from app.schemas.canvas_assistant import CanvasAssistantConflictRetry, CanvasAssistantExchange, CanvasAssistantMessage
 from app.schemas.canvas_assistant_edit import (
@@ -161,6 +162,10 @@ class _CanvasAutomaticPolicy:
                 or turn.canvas_references or not turn.context or turn.context.get('check_issue') or not turn.proposal or
                 (turn.approval_requests or {}).get('edit') != request.id):
             return None
+        # 同操作的待答或中断轮持有最新余额，不能从旧提案另发自动复核。
+        pending = (session.pending_request or {}).get('execution_progress') or {}
+        if pending.get('operation_id') and pending['operation_id'] == (turn.execution_progress or {}).get('operation_id'):
+            return None
         history, _, _ = await reusable_history(store, [turn])
         if not history:
             return None
@@ -196,8 +201,19 @@ class _CanvasAutomaticPolicy:
         return AutomaticApprovalBasis(
             authority_revision=f'{session.approval_revision}:{canvas.revision}', actor_id=access.actor_id,
             user_request=turn.text, effects=effects, allowed_effects=frozenset(allowed), explicit_effects=explicit,
-            evidence={'diff': group.model_dump(mode='json'), 'targets': turn.context['target_card_ids']},
+            evidence={'diff': group.model_dump(mode='json'), 'authority': 'canvas_edit',
+                      'targets': sorted({effect.target_id for effect in effects})},
         )
+
+
+async def _require_edit_member(db):
+    # 锁等待和跨事务执行均可能跨过撤权，不能沿用入口身份签发或回传画布。
+    try:
+        await db.access.verify_member()
+    except (InvalidMembership, MissingIdentity, UnknownUser) as error:
+        raise HTTPException(403, 'Canvas assistant access denied') from error
+    except IdentityUnavailable as error:
+        raise HTTPException(503, 'Canvas assistant access unavailable') from error
 
 
 async def _locked_turn(db, project_id, canvas_id, source_id):
@@ -209,6 +225,7 @@ async def _locked_turn(db, project_id, canvas_id, source_id):
     turn = await db.get(CanvasAssistantTurn, (canvas_id, source_id), with_for_update=True, populate_existing=True)
     if not session or not turn or not turn.proposal:
         raise HTTPException(404, 'Canvas assistant proposal not found')
+    await _require_edit_member(db)
     require_unexpired_approval(turn, 'edit')
     if not (turn.approval_requests or {}).get('edit'):
         raise expired_approval()
@@ -227,21 +244,22 @@ def _http_error(error: ApprovalError):
 async def _automatic_decisions(db, sessions, project_id, turn, request, groups):
     canvas_id, source_id, model_id = turn.canvas_id, turn.request_id, turn.model_id
     await db.rollback()
-    guard = CanvasAgentAccess(db.access, project_id, canvas_id, None, (), ())
+    guard = CanvasAgentAccess(db.access, project_id or None, canvas_id, None, (), ())
     policy = _CanvasAutomaticPolicy(guard, source_id)
     access = canvas_operator_access(canvas_id, source='automatic')
 
-    async def validate(current_db, evidence):
+    async def validate(current_db, evidence, *, lock=False):
         """每次实际外发前复查本组是否仍待决定，且没有新决定改变审看依据。"""
+        # 人工拒绝其他组不会改变画布修订。发送前先等画布与轮次锁，再读分组状态和决定。
+        basis = await policy.load_basis(current_db, request, evidence.group_id, lock=lock)
+        if not basis or basis.evidence != evidence.evidence:
+            raise HTTPException(409, '审批依据已变化')
         approvals = ApprovalService(current_db)
         current = await approvals.read(access, request.id)
         if (not current.active or current.version != evidence.version
                 or current.group_states.get(evidence.group_id) != 'pending'
                 or await approvals.list_decisions(access, request.id) != evidence.previous_decisions):
             raise HTTPException(409, '审批状态已变化')
-        basis = await policy.load_basis(current_db, current, evidence.group_id, lock=False)
-        if not basis or basis.evidence != evidence.evidence:
-            raise HTTPException(409, '审批依据已变化')
         return basis.authority_revision
 
     reviewer = canvas_approval_reviewer(sessions, model_id, guard, validate)
@@ -623,6 +641,7 @@ async def decide_confirmation_choices(db, project_id, canvas_id, source_id, body
     approved = [decision for decision in decisions.values() if decision.action == 'approve']
     if approved:
         await execute_assistant_edit_request(sessions, request.id, canvas_id, project_id, len(request.group_ids))
+        await _require_edit_member(db)
     revision_failures, in_progress = await _resume_confirmation_revisions(db, project_id, canvas_id, source_id, body,
         [choice for choice in revisions if choice.group_id not in failed])
     if revision_failures:
@@ -710,6 +729,23 @@ async def decide_proposal_version(
         if automatic:
             if body.action != 'approve' or body.approve_layout:
                 raise HTTPException(422, '自动审批仅能批准已明确授权的改动')
+            # 已转人工的组保留原复核意见，重送不能再付费或覆盖人工决定。
+            for entry in turn.approval_audit or ():
+                if entry['mode'] != 'automatic' or entry['outcome'] != 'manual_required':
+                    continue
+                if body.decision_id and body.decision_id == entry.get('decision_id') and list(groups) != entry['group_ids']:
+                    raise HTTPException(409, '原复核对应的改动组已变化')
+                if set(groups).intersection(entry['group_ids']):
+                    if list(groups) != entry['group_ids'] or any(request.group_states[g] != 'pending' for g in groups):
+                        raise HTTPException(409, '请核对原组的人工审批状态')
+                    review = CanvasAssistantIndependentReview.model_validate(entry['review'])
+                    break
+            if review:
+                return CanvasAssistantProposalResult(
+                    proposal=CanvasAssistantProposal.model_validate(turn.proposal),
+                    canvas=await CanvasStore(db, project_id).read(canvas_id), automatic_review=review,
+                    generation=await read_generation(db, canvas_id, source_id),
+                )
             choices, review = await _automatic_decisions(db, sessions, project_id, turn, request, groups)
             _, session, turn = await _locked_turn(db, project_id, canvas_id, source_id)
             require_conversation_generation(session.conversation_generation, conversation_generation)
@@ -744,6 +780,7 @@ async def decide_proposal_version(
     await db.commit()
     if choices and body.action == 'approve':
         await execute_assistant_edit_request(sessions, request.id, canvas_id, project_id, len(request.group_ids))
+        await _require_edit_member(db)
     # A new transaction sees the accepted decision and any Worker progress.
     db.expire_all()
     turn = await db.get(CanvasAssistantTurn, (canvas_id, source_id), populate_existing=True)

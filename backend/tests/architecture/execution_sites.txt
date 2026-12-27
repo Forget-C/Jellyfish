@@ -49,7 +49,7 @@ services/chapters/storyboard_draft.py independent_review llm.invoke
 services/chat/analysis_tools.py _simplify SCRIPT_SIMPLIFICATION.invoke
 services/chat/analysis_tools.py _simplify SCRIPT_SIMPLIFICATION.invoke
 services/chat/analysis_tools.py simplify_script build_provider_agent_model
-services/chat/commands.py send CanvasAssistant(worker_db, project or '').send
+services/chat/commands.py execute_canvas assistant.send
 services/chat/commands.py send laboratory.send
 services/chat/commands.py send text_trials.send
 services/chat/compaction.py summarize_conversation client.ainvoke
@@ -80,7 +80,7 @@ services/directing/task_budget.py invoke model.invoke
 services/directing/task_budget.py invoke self.budget.request
 services/generation/media_execution.py _authorized_download client.send
 services/generation/runtime/text_chat_streaming.py _stream_chat model.stream
-services/generation_canvas/assistant.py _finish_budget_question self.send
+services/generation_canvas/assistant.py _finish_question self.send
 services/generation_canvas/assistant.py _model_client build_text_chat_model
 services/generation_canvas/assistant.py _reply build_chat_agent
 services/generation_canvas/assistant.py _reply build_chat_agent
@@ -88,12 +88,16 @@ services/generation_canvas/assistant.py _reply build_chat_agent
 services/generation_canvas/assistant.py _reply build_chat_agent
 services/generation_canvas/assistant.py _reply writer.ainvoke
 services/generation_canvas/assistant.py answer self.send
+services/generation_canvas/assistant.py drain_queue self.send
 services/generation_canvas/assistant_auto_review.py _review_with_agent agent.ainvoke
 services/generation_canvas/assistant_auto_review.py _review_with_agent create_deep_agent
 services/generation_canvas/assistant_auto_review.py review build_provider_agent_model
 services/generation_canvas/assistant_conflict_confirmation.py resolve_conflict_choice CanvasAssistant(db, project_id).send
 services/generation_canvas/assistant_delegation.py _consult agent.ainvoke
 services/generation_canvas/assistant_delegation.py _consult create_deep_agent
+services/generation_canvas/assistant_execution.py invoke self.provider.invoke
+services/generation_canvas/assistant_execution.py stream self.provider.stream
+services/generation_canvas/assistant_execution.py summarize client.ainvoke
 services/generation_canvas/assistant_stream.py invoke_with_reply agent.ainvoke
 services/generation_canvas/assistant_stream.py invoke_with_reply agent.astream
 services/generation_canvas/assistant_versioned_approval.py _resume_confirmation_revisions assistant.send

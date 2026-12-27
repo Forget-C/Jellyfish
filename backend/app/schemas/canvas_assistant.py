@@ -135,11 +135,21 @@ class CanvasAssistantConfirmationQuestion(BaseModel):
 CanvasAssistantConfirmationFeedbackIntent = Literal['answer', 'clarify', 'revise']
 
 
+class CanvasAssistantRetry(BaseModel):
+    """Start a new turn. Duplicate billing consent covers only the specified source call."""
+
+    model_config = ConfigDict(extra='forbid')
+    source_request_id: str = Field(min_length=1, max_length=64, pattern=r'^[a-zA-Z0-9_-]+$')
+    mode: Literal['linked', 'changed_basis', 'independent']
+    accept_duplicate_call_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$', exclude_if=lambda value: value is None)
+
+
 class CanvasAssistantMessage(BaseModel):
     """Send a turn with a stable request identity for retries."""
 
     request_id: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'^[a-zA-Z0-9_-]+$')]
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)]
+    retry: CanvasAssistantRetry | None = Field(default=None, exclude_if=lambda value: value is None)
     stream_reply: bool = Field(default=False, exclude_if=lambda value: not value)
     context: CanvasAssistantDraftContext | None = None
     submit_preview_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$', exclude_if=lambda value: value is None)
@@ -156,9 +166,16 @@ class CanvasAssistantMessage(BaseModel):
         default_factory=list, max_length=4,
     )
 
+    review_attachment_file_ids: list[str] = Field(
+        default_factory=list, max_length=4, exclude_if=lambda value: not value,
+        description='Subset of this message’s attachments the creator permits a footage reviewer to receive.',
+    )
+
     @model_validator(mode='after')
     def check_attachment_identity(self):
         other_edit = self.revises or self.repairs or self.canvas_references or self.attachment_file_ids
+        if self.retry and (self.confirmation_question or self.confirmation_feedback or self.submit_preview_id or self.conflict_retry):
+            raise ValueError('Retry cannot grant confirmation or submission authority')
         if self.confirmation_question and self.confirmation_feedback:
             raise ValueError('Choose one confirmation input mode')
         if (self.confirmation_question or self.confirmation_feedback) and any((
@@ -177,6 +194,9 @@ class CanvasAssistantMessage(BaseModel):
             raise ValueError('A conflict retry requires a canvas context and its own approval scope')
         if len(set(self.attachment_file_ids)) != len(self.attachment_file_ids):
             raise ValueError('Assistant attachments must be distinct')
+        allowed = set(self.review_attachment_file_ids)
+        if len(allowed) != len(self.review_attachment_file_ids) or not allowed.issubset(self.attachment_file_ids):
+            raise ValueError('Review permissions must select distinct attachments from this message')
         return self
 
 
@@ -270,6 +290,7 @@ class CanvasAssistantProgress(BaseModel):
     tool_calls: list[ChatToolCall] = Field(default_factory=list, exclude_if=lambda calls: not calls)
     phase: CanvasAssistantPhase | None = None
     phase_started_at: dict[str, datetime] = Field(default_factory=dict)
+    duplicate_call_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     request_id: str
     scope: Literal['selection', 'canvas'] | None = None
     revision: int | None = None
@@ -284,12 +305,24 @@ class CanvasAssistantProgress(BaseModel):
     subtasks: list[CanvasAssistantSubtask] = Field(default_factory=list)
 
 
+class CanvasAssistantOperation(BaseModel):
+    """Request accounting at the end of this turn, including linked predecessors."""
+
+    id: str
+    settled_requests: int
+    reserved_requests: int
+    remaining_requests: int
+
+
 class CanvasAssistantExchange(BaseModel):
     """A completed turn in the order visible to the user."""
 
     model_config = ConfigDict(from_attributes=True)
 
+    duplicate_call_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     request_id: str
+    retry: CanvasAssistantRetry | None = Field(default=None, exclude_if=lambda value: value is None)
+    operation: CanvasAssistantOperation | None = Field(default=None, exclude_if=lambda value: value is None)
     continued_turn_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     text: str
     context: CanvasAssistantReadContext | None = None

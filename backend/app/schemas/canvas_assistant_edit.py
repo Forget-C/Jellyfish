@@ -244,6 +244,14 @@ class ProposedBatchModelCard(AddModelCard):
     seconds: int | None = Field(default=None, gt=0, strict=True,
                                description='仅用于视频模型卡。整段生成时长，填写正整数秒。')
 
+    @field_validator('seconds', mode='before')
+    @classmethod
+    def normalize_video_seconds(cls, value):
+        """Accept whole JSON numbers without rounding fractional designs or coercing booleans."""
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        return value
+
     @field_validator('seconds')
     @classmethod
     def validate_video_duration(cls, value, info: ValidationInfo):

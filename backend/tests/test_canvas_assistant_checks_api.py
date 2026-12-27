@@ -19,11 +19,11 @@ from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 @pytest.mark.parametrize(('runtime', 'chapter', 'mode'), [
     (kind, chapter, mode)
     for kind, chapter in [('independent', False), ('scene', False), ('scene', True)]
-    for mode in (['input', 'product', 'quality', 'bad_quality', 'historical', 'silent', 'decline', 'stale', 'outside', 'incomplete', 'batch',
+    for mode in (['input', 'lost_write', 'unknown_write', 'product', 'quality', 'bad_quality', 'historical', 'silent', 'decline', 'stale', 'outside', 'incomplete', 'batch',
                   'materials', 'partial', 'cancel_partial', 'direct', 'rules', 'after_materials', 'advice', 'after', 'choose', 'draft'] if not chapter
                  else ['materials', 'partial', 'cancel_partial', 'stale', 'after_materials'])
 ], indirect=['runtime'])
-async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter):
+async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter, tmp_path):
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
         model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
@@ -182,8 +182,9 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter):
         text = '请验收刚才的生成结果'
         plan = (await client.get(url + '/checks/check/batch', params={**canvas_params(url), 'stage': 'post'})).json()['data']
         args = {'card_id': 'check', 'stage': 'post', 'keys': [row['key'] for row in plan if not row.get('reason')]}
-    paused = await observe_canvas_turn(client, url, json={'request_id': 'once', 'text': text,
-        'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'selection', 'card_ids': ['model' if mode == 'rules' else 'm', 'check']}})
+    command = {'request_id': 'once', 'text': text,
+        'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'selection', 'card_ids': ['model' if mode == 'rules' else 'm', 'check']}}
+    paused = await observe_canvas_turn(client, url, json=command)
     assert 'request_canvas_check' in sent[-1]
     if mode in ('bad_quality', 'historical', 'silent'):
         assert paused.event['type'] == 'turn.completed', paused.detail
@@ -275,11 +276,49 @@ async def test_one_time_assistant_check(runtime, monkeypatch, mode, chapter):
         async with runtime.sessions.begin() as db:
             model = await db.get(Model, runtime.model_id)
             model.name = 'changed-after-confirmation-preview'
+    if mode in ('lost_write', 'unknown_write'):
+        import sqlite3
+
+        def drop_trigger():
+            # 后台写事务也在当前事件循环中推进，等待 SQLite 锁时让出执行权。
+            with sqlite3.connect(tmp_path / 'runs.db') as database:
+                database.execute('DROP TRIGGER expire_check_owner')
+
+        with sqlite3.connect(tmp_path / 'runs.db') as database:
+            boundary = ("canvas_assistant_events WHEN NEW.kind='tool.started'" if mode == 'unknown_write'
+                        else 'generation_canvas_check_reports')
+            database.execute(f'''CREATE TRIGGER expire_check_owner AFTER INSERT ON {boundary}
+                BEGIN UPDATE canvas_assistant_sessions SET pending_token='lost', pending_until=CURRENT_TIMESTAMP
+                WHERE canvas_id=NEW.canvas_id; END''')
     response = await client.post(session + '/turns/once/answer', json={
         'question_id': question['id'], 'answer': question['options'][int(mode == 'decline')]})
     assert response.status_code == 202, response.text
+    if mode == 'unknown_write':
+        await wait_for_chat_event(client, session, 'once', 'tool.started', after=response.json()['data']['cursor'])
+        await asyncio.to_thread(drop_trigger)
+        replay = await client.post(session + '/turns', json=command)
+        assert replay.status_code == 202 and replay.json() == paused.receipt.json()
+        interrupted = await wait_for_chat_event(client, session, 'once', 'turn.interrupted', 'turn.completed')
+        assert interrupted['type'] == 'turn.interrupted'
+        assert not (await client.get(url + '/checks/check/reports')).json()['data']
+        assert len(sent) == 2 and not calls
+        worker.text_pool.shutdown(wait=False)
+        return
+    if mode == 'lost_write':
+        async with asyncio.timeout(8):
+            while not (reports := (await client.get(url + '/checks/check/reports')).json()['data']):
+                await asyncio.sleep(.02)
+        [original_report] = reports
+        await asyncio.to_thread(drop_trigger)
+        replay = await client.post(session + '/turns', json=command)
+        assert replay.status_code == 202 and replay.json() == paused.receipt.json()
+        assert (await client.get(url + '/checks/check/reports')).json()['data'] == [original_report]
     done = await wait_for_chat_event(client, session, 'once', 'turn.completed', 'turn.interrupted')
     assert done['type'] == 'turn.completed', done
+    if mode == 'lost_write':
+        events = await read_chat_events(client, session)
+        assert [e['payload']['tool_call_id'] for e in events if e['type'] == 'tool.completed'] == [
+            'read_canvas', 'request_canvas_check']
     assert len(sent) == 2  # 核对范围后只提交验收，不再请求创作模型续写。
     if mode in ('decline', 'stale'):
         assert not (await client.get(url + '/checks/check/reports')).json()['data']

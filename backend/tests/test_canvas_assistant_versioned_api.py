@@ -171,18 +171,29 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
         assert [card['text'] for card in saved['document']['cards']] == ['第一镜晨光']
         assert not response.json()['data'].get('confirmation_in_progress')
         if batch == 'mixed-expired':
-            assert revision_calls == 2
-        exchanges = (await read_canvas_chat_snapshot(canvas_client, path, params=params)).json()['data']['history']['turns']
+            # 首次修订已送达，租约到期并不能确认未执行。重放审批也不能授权第二次外发。
+            assert revision_calls == 1
+        history = (await read_canvas_chat_snapshot(canvas_client, path, params=params)).json()['data']['history']
+        exchanges = history['turns']
         [message] = [item for item in exchanges if item.get('confirmation_submission')]
         assert message['text'] == choice['confirmation_text']
         source = next(item for item in exchanges if item['request_id'] == 'two-shots')
-        expected = 'pending' if batch == 'mixed-failed-revision' else 'superseded'
+        incomplete = batch in ('mixed-failed-revision', 'mixed-expired')
+        expected = 'pending' if incomplete else 'superseded'
         assert [item['state'] for item in source['proposal']['groups']] == ['applied', 'rejected', expected, 'pending']
-        [revision] = [item for item in exchanges if item.get('revises') == 'two-shots']
-        if batch == 'mixed-failed-revision':
-            assert revision['proposal'] is None
+        revisions = [item for item in exchanges if item.get('revises') == 'two-shots']
+        if incomplete:
             assert [(issue['group_id'], issue['title']) for issue in message['confirmation_issues']] == [(third['id'], '第三镜')]
+        if batch == 'mixed-expired':
+            assert not revisions
+            assert history['pending_request']['revises'] == 'two-shots'
+            assert history['pending_progress']['error_code']
+            assert not history['pending_progress']['streaming']
+        elif batch == 'mixed-failed-revision':
+            [revision] = revisions
+            assert revision['proposal'] is None
         else:
+            [revision] = revisions
             assert not message.get('confirmation_issues')
             assert revision['proposal']['groups'][0]['edits'][0]['target']['card']['text'] == '第三镜侧面'
             assert len(revision['proposal']['groups']) == 1
@@ -191,6 +202,10 @@ async def test_assistant_partial_approval_uses_original_version_and_actual_recei
             'group_ids': [fourth['id']],
         })
         assert later.is_success, later.text
+        if batch == 'mixed-expired':
+            assert revision_calls == 1
+            updated = (await canvas_client.get(path, params=params)).json()['data']
+            assert [card['text'] for card in updated['document']['cards']] == ['第一镜晨光', '第四镜等待']
         return
     if batch:
         choice = {**choice, 'group_ids': [first['id'], second['id']],

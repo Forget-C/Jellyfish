@@ -77,8 +77,8 @@ async def _observe(file_id: str, source: ReferenceMedia | None, capability: Effe
     return attachment, None
 
 
-async def describe_assistant_media(text, file_ids, sources, *, capability):
-    """Create model content and retain only the labels of evidence actually included."""
+async def describe_assistant_media(text, file_ids, sources, *, capability, specialist_media=None, review_ids=()):
+    """Build main input and optionally index each sent media block with its own receipt and label."""
     if not file_ids:
         return text, None
     evidence = await asyncio.gather(*(_observe(file_id, sources.get(file_id), capability)
@@ -94,9 +94,14 @@ async def describe_assistant_media(text, file_ids, sources, *, capability):
     for index, (attachment, block) in enumerate(evidence, 1):
         detail = attachment.model_dump(mode='json')
         observations.append(detail)
-        content.append({'type': 'text', 'text': f'参考素材 {index} ' + json.dumps(detail, ensure_ascii=False)})
+        label = {'type': 'text', 'text': f'参考素材 {index} ' + json.dumps(detail, ensure_ascii=False)}
+        if attachment.file_id in review_ids:
+            label['text'] += '（允许专项审看）'
+        content.append(label)
         if block:
             content.append(block)
+            if specialist_media is not None and attachment.file_id in review_ids:
+                specialist_media[attachment.file_id] = (attachment, label, block)
     return content, observations
 
 

@@ -139,6 +139,10 @@ async def _generation_recovery(client, canvas_id, path, params, state, *, respon
         unknown = (_data(await read_canvas_chat_snapshot(client, path, params=params))['history'])['turns'][-1]['generation']
         original, = unknown['versions']
         assert original['state'] == ('failed' if response_body is not None else 'unknown'), unknown
+        if response_body is None:
+            refused = await client.post(canvas_chat_url(path) + '/reset', params=params)
+            assert refused.status_code == 409, refused.text
+            assert refused.json()['detail']['code'] == 'CANVAS_TASK_BUSY'
         async with _worker(client.canvas_sessions, client=transport, submit=1) as restarted:
             async with client.canvas_sessions.begin() as db:
                 await TaskService(db).interrupt_previous_workers(worker_id=restarted.worker_id)
@@ -268,6 +272,40 @@ async def test_approval_and_receipt_recover_after_disconnect(canvas_client, imag
         assert repeated['receipt'] == expected and repeated['canvas']['document'] == doc
     if not scene and loss == 'after':
         await _generation_recovery(client, canvas_id, path, params, stored)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('scene', [False, True])
+async def test_reset_keeps_the_applied_group_and_file_use(canvas_client, monkeypatch, scene):
+    client = canvas_client
+    _, path, params, file_id = await _canvas(client, scene=scene, native=not scene)
+    _control_model(monkeypatch, not scene)
+    before = _data(await client.get(path, params=params))
+    turn = (await observe_canvas_turn(client, path, json={
+        'request_id': 'two-shots', 'text': '采用角色图并调整两个镜头的输入',
+        'context': {'scope': 'canvas', 'revision': before['revision'], 'draft': before['document']},
+    })).detail
+    first, second = turn['proposal']['groups']
+    session = canvas_chat_url(path)
+    choice = {'action': 'approve', 'expected_revision': before['revision'], 'group_ids': [first['id']],
+              'decision_id': 'first-choice'}
+    approval = session + '/proposals/two-shots'
+    result = _data(await client.post(approval, params=params, json=choice))
+    saved = result['canvas']
+    assert saved['revision'] == before['revision'] + 1
+    assert len(_video_bindings(saved['document'])['direct']) == 1
+    usages = _data(await client.get('/files/' + file_id))['usages']
+    assert any(item['usage_kind'] == 'canvas_content' for item in usages)
+    cleared = _data(await client.post(session + '/reset', params=params))
+    assert cleared['history']['turns'] == []
+    for old in (choice, {**choice, 'group_ids': [second['id']], 'decision_id': 'second-choice'}):
+        assert (await client.post(approval, params=params, json=old)).status_code == 409
+    async with _worker(client.canvas_sessions) as worker:
+        await worker.tick()
+    assert _data(await read_canvas_chat_snapshot(client, path, params=params)) == cleared
+    current = _data(await client.get(path, params=params))
+    assert current['document'] == saved['document'] and current['revision'] == saved['revision']
+    assert _data(await client.get('/files/' + file_id))['usages'] == usages
 
 
 @pytest.mark.asyncio
