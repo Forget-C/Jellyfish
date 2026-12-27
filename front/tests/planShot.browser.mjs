@@ -234,6 +234,14 @@ try {
       const saved = await send(detail, body, 'PUT')
       assert.deepEqual(saved.video_positions[0].image_inputs, [shared])
       assert.deepEqual(await send(detail), saved)
+      const invalid = async (image_inputs, message) => {
+        const invalidRow = { ...row, references: image_inputs.map(() => 'image'), image_inputs }
+        await assert.rejects(send(detail, { ...body, revision: saved.revision, plan_video: [invalidRow] }, 'PUT'), message)
+        assert.deepEqual(await send(detail), saved)
+      }
+      await invalid([{ ...shared, role: 'subject' }, { ...shared, role: 'start_frame' }], /422.*互斥/)
+      await invalid([{ ...shared, file_id: 'wrong' }], /422.*原件/)
+      await invalid([shared, shared, shared], /422.*超出/)
       result = saved
     }
     if (handoff) {

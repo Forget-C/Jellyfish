@@ -1,10 +1,46 @@
 """方案内直配视频位置，不创建运行资源。"""
+from collections import Counter
+
 from fastapi import HTTPException
 
 from app.services.generation_canvas.capabilities import (
     canvas_video_ratios, video_mode_reference_issues, video_planning_seconds,
 )
+from app.services.studio.plan_references import player_images
 from app.services.generation_canvas.model_options import get_video_planning_option
+
+
+def _check_images(shot, capability, row):
+    """按每次输入核对用途和原件，多个指向共用同一次处理和模型额度。"""
+    if not row.image_inputs:
+        return
+
+    def invalid(reason):
+        raise HTTPException(422, f"{row.position.position_id} · {reason}")
+
+    refs = {(pid, span): ref for _, pid, span, ref in player_images([shot])}
+    roles = [image.role for image in row.image_inputs]
+    if "subject" in roles and set(roles).intersection({"start_frame", "end_frame"}):
+        invalid("主体与首尾帧互斥，请调整用途或换模式")
+    expected = {"first_frame": ["start_frame"], "first_last_frames": ["start_frame", "end_frame"]}
+    role = {"key_frames": "key_frame", "subject_reference": "subject"}.get(row.mode, "reference")
+    if roles != expected.get(row.mode, [role] * len(roles)) or row.references.count("image") != len(roles):
+        invalid("请核对当前模式的图片用途、顺序和数量")
+    subjects = Counter()
+    for index, image in enumerate(row.image_inputs, 1):
+        keys = [(source.participant_id, str(source.span_id) if source.span_id else None)
+                for source in image.sources]
+        if len(set(keys)) != len(keys) or any(refs.get(k, {}).get("file_id") != image.file_id for k in keys):
+            invalid(f"第 {index} 项原件或参与位置已变化，请重新指定")
+        if len({refs[k]["purpose"] for k in keys}) > 1:
+            invalid(f"第 {index} 项图片用途不同，不能共用输入")
+        if image.role == "subject":
+            subjects[tuple(sorted({k[0] for k in keys}))] += 1
+    if capability.max_subjects is not None and len(subjects) > capability.max_subjects:
+        invalid("主体数量超出当前模式范围")
+    if capability.max_images_per_subject is not None and any(
+            count > capability.max_images_per_subject for count in subjects.values()):
+        invalid("单个主体图片数量超出当前模式范围")
 
 
 def check_video(capability, video):
@@ -121,6 +157,7 @@ async def validate_video(db, plan, positions, source_ids=None):
             raise HTTPException(422, "单段请选择整镜视频，多段请选择制作片段")
         if row.start_seconds != start or not start < row.end_seconds <= start + row.seconds:
             raise HTTPException(422, "请连续安排镜内范围，生成时长须覆盖本段")
+        _check_images(shot, by_model[row.model_id], row)
         check_video(by_model[row.model_id], row)
         start = row.end_seconds
     if start != end:
