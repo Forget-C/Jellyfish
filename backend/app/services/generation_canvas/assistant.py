@@ -41,7 +41,7 @@ from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
 from app.services.generation_canvas.assistant_execution import accept_turn, configure_output
-from app.services.generation_canvas.assistant_access import CanvasAgentAccess, reusable_history
+from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
 from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
 from app.services.generation_canvas.assistant_checkpoint import (
     CanvasCheckpointer, CheckpointMediaUnavailable, assistant_lease_heartbeat, assistant_lease_now,
@@ -118,6 +118,7 @@ MODEL_INPUT_UNSUPPORTED = 'ASSISTANT_MODEL_INPUT_UNSUPPORTED'
 CANVAS_PREVIEW_TOOLS = {PREVIEW_TOOL, 'preview_canvas_structure', 'preview_canvas_layout'}
 CONTEXT_LIMIT_NOTICE = '已达到当前模型的上下文上限。可缩小分析范围或另发一轮继续。'
 MODEL_FAILURE_REPLIES = {
+    MODEL_CHANGED: '本轮使用的模型或服务配置已变更或不可用，后续请求已暂停。请检查配置或重新选择助手模型。',
     MODEL_INPUT_UNSUPPORTED: '当前模型协议无法传输本轮媒体输入，请选择支持该输入的模型或调整附件。',
     MODEL_TIMEOUT: '助手处理超时，可以发送新消息继续本轮未完成的工作。',
     MODEL_FAILED: '模型未能完成回复，可以发送新消息继续。',
@@ -1400,7 +1401,7 @@ class CanvasAssistant:
             progress = pending.get('progress') or {'request_id': command.request_id, 'model_id': model_id}
             partial_reply = error.partial_reply if isinstance(error, CanvasContextLimit) else ''
             prose = max((progress.get('reply') or '', partial_reply), key=len)
-            notices = [prose, MODEL_FAILURE_REPLIES.get(error_code)]
+            notices = [prose, MODEL_FAILURE_REPLIES.get(MODEL_CHANGED if error.detail == MODEL_CHANGED else error_code)]
             read_cards = []
             if error_code == CONTEXT_LIMIT_ERROR:
                 notices.append(CONTEXT_LIMIT_NOTICE)

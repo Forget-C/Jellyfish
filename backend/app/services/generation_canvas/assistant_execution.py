@@ -1,5 +1,6 @@
 """画布主轮次沿用会话租约。外发预占与回包分别在短事务内更新原轮进展。"""
 
+import json
 from contextvars import ContextVar
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
 from app.services.chat.tool_results import model_input_tokens
 from app.services.execution_limits import OPERATION_LIMITS
+from app.services.generation_canvas.assistant_budget import CanvasContextLimit
 from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
 from app.services.generation_canvas.store import CanvasStore
 from app.services.llm.execution_ledger import OUTPUT_KEYS, reserve_request, settle_request
@@ -94,6 +96,10 @@ def _reservation(state):
 
         control = ExecutionControl(rules.check, decide, receipt)
         control.decide(work)
+        capacity = result.decision.capacity
+        if capacity and any(scope == 'model' and check.reason == 'exhausted'
+                            for (scope, _), check in capacity.checks.items()):
+            raise CanvasContextLimit()
         return result
 
     return reserve
@@ -111,6 +117,10 @@ async def reserve_reply(access, db, body, caps, model_id):
     estimate = None
     if 'messages' in body:
         size = model_input_tokens(convert_to_messages(body['messages']), None, body.get('tools', []))
+        # 与聊天消息采用相同的字符估算，覆盖消息和原生工具列表之外的声明。
+        for key in ('response_format', 'functions', 'instructions', 'system', 'prompt'):
+            if value := body.get(key):
+                size += (len(json.dumps(value, ensure_ascii=False, separators=(',', ':'))) + 1) // 2
         estimate = ('chat_messages', size)
     # 只读同批专项并发时，其他专项的未回包调用仍在共享预算中占用额度。
     # 当前专项只检查自身重发风险，主答必须等所有调用核实后才能继续。

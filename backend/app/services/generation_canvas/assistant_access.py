@@ -20,6 +20,9 @@ from app.services.llm.task_execution import freeze_model_execution, without_mode
 from app.services.studio.project_access import require_project
 
 
+MODEL_CHANGED = 'ASSISTANT_MODEL_CHANGED'
+
+
 @dataclass(frozen=True)
 class CanvasAgentAccess:
     """主助手、并行子任务与工具共用不可变原范围，各自打开短会话。"""
@@ -43,11 +46,14 @@ class CanvasAgentAccess:
                 raise HTTPException(403, 'Unexpected assistant model input')
             await self.verify()
             async with self.access.session() as db:
-                item = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=basis.model_id)
-                owner = await get_provider_by_model_or_id(db, item)
-                current = resolve_provider_config_from_provider(provider=owner, category=ModelCategoryKey.text)
+                try:
+                    item = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=basis.model_id)
+                    owner = await get_provider_by_model_or_id(db, item)
+                    current = resolve_provider_config_from_provider(provider=owner, category=ModelCategoryKey.text)
+                except HTTPException as error:
+                    raise HTTPException(error.status_code, MODEL_CHANGED) from error
                 if current != config or freeze_model_execution(item, owner, current) != basis:
-                    raise HTTPException(409, 'Assistant model changed')
+                    raise HTTPException(409, MODEL_CHANGED)
                 if budget:
                     budget.check()
                 if caps:
