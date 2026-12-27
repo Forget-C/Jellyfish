@@ -77,7 +77,9 @@ async def prepare():
                                  ('video_inputs', 'audio_inputs', 'tool_calling')
                              }))
             await db.flush()
-            db.add(ModelSettings(id=1, tenant_id='default', default_text_model_id='browser-assistant-model'))
+            db.add(ModelSettings(id=1, tenant_id='default', default_text_model_id='browser-assistant-model',
+                                 default_video_model_id='original-video-generator'
+                                 if os.environ.get('CANVAS_ASSISTANT_VIDEO_COMPLETION') else None))
 
 
 def configure_media_storage():

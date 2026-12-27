@@ -61,7 +61,8 @@ const unchangedRequest = '核对这张卡是否为缓慢推近，一致则不用
 const batchOnly = ['mixed', 'failed', 'approval'].includes(singleCard)
 const batchRequest = '按这张卡设计镜头，预演修改和新增卡片连线'
 const durationRequest = '把这张卡改为 3.0 秒，另建一个 2.5 秒的镜头，先核对参数'
-const proposalOnly = singleCard || readCoverageOnly || intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
+const videoCompletion = process.env.CANVAS_ASSISTANT_VIDEO_COMPLETION
+const proposalOnly = videoCompletion || singleCard || readCoverageOnly || intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
 const proposalRequests = []
 function slowPush(read) {
   assert.deepEqual(read.cards.map(card => card.id), ['target'])
@@ -135,6 +136,19 @@ const provider = createHttpServer(async (request, response) => {
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
   if (proposalOnly) proposalRequests.push(messages)
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
+  if (videoCompletion && !tools && feedbackText?.includes('逐卡核对')) {
+    const content = JSON.stringify({ segments: [{ title: 'S01 · 雨巷', prompt: '沿街缓慢推近', seconds: 8 }] })
+    if (stream) {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      response.end('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { role: 'assistant', content },
+        finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n')
+      return
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.end(JSON.stringify({ id: 'segments', object: 'chat.completion', created: 1, model,
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] }))
+    return
+  }
   if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && !tools && stream) {
     const delta = { role: 'assistant', content: feedbackText }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -506,6 +520,14 @@ const provider = createHttpServer(async (request, response) => {
       answer = { role: 'assistant', tool_calls: [{
         id: 'context', type: 'function', function: { name: 'read_canvas', arguments: '{}' },
       }] }
+    } else if (videoCompletion) {
+      answer = { role: 'assistant', content: '分镜方案：雨巷缓慢推近 8 秒。' }
+      if (draftText === '按此方案继续' && !proposed) {
+        answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview([
+          { title: '独立参考', changes: [{ kind: 'add_card', reference: 'street',
+            card: { kind: 'add_text_card', text: '雨巷参考' } }] },
+        ]) }] }
+      }
     } else if (draftText?.includes('侧面角色参考验收')) {
       const groups = [{ title: '侧面角色', changes: [
         { kind: 'add_card', reference: 'hero', card: { kind: 'add_catalog_card', card_type: 'reference.character' } },
@@ -1673,6 +1695,49 @@ try {
       assert.equal(await decisionEntry(approvalTitle).count(), 0)
     }
     console.log('Verified explicit budget continuation and deferral across both canvas kinds.')
+  } else if (videoCompletion) {
+    for (const canvas of [free, scene]) {
+      const query = canvas.project_id ? '?project_id=' + canvas.project_id : ''
+      const read = async () => (await (await fetch(canvasApi + '/' + canvas.id + query)).json()).data.document
+      const before = await read()
+      await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
+      await open()
+      await panel.getByRole('combobox', { name: '助手模型' }).click()
+      await page.locator('.ant-select-item-option').getByText('browser-tool-model · 可读画布与提出修改', { exact: true }).click()
+      await panel.getByText('browser-tool-model', { exact: true }).waitFor()
+      for (const text of ['/plan 只给雨巷分镜方案', canvas.project_id ? '按此方案继续' : '请按方案创建视频卡']) {
+        proposalRequests.length = 0
+        await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
+        const receipt = page.waitForResponse(reply =>
+          new URL(reply.url()).pathname.endsWith('/turns') && reply.request().method() === 'POST')
+        await panel.getByRole('button', { name: '发送消息' }).click()
+        const accepted = await receipt
+        assert.equal(accepted.status(), 202)
+        const planning = text.startsWith('/plan')
+        await panel.getByText(planning ? '分镜方案：雨巷缓慢推近' : '已补充视频卡').last().waitFor()
+        const turn = (await readCanvasChat(canvas.id, query)).turns.at(-1)
+        assert.equal(turn.request_id, (await accepted.json()).data.turn_id)
+        const replay = await fetch(accepted.url(), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: accepted.request().postData(),
+        })
+        assert.equal(replay.status, 202)
+        assert.deepEqual((await replay.json()).data, (await accepted.json()).data)
+        console.log(turn.request_id, text, proposalRequests.length, turn.proposal?.groups.map(group => group.title))
+        assert.equal(turn.text, text)
+        assert.equal(proposalRequests.length, planning ? 2 : canvas.project_id ? 4 : 3)
+        assert.ok(proposalRequests[1].some(item => item.tool_call_id === 'context'))
+        if (planning) assert.ok(!turn.proposal)
+        else {
+          assert.match(proposalRequests.at(-1).at(-1).content, /逐卡核对.*本轮读卡依据/s)
+          assert.match(JSON.stringify(turn.proposal), /沿街缓慢推近/)
+          assert.ok(turn.proposal.groups.every(group => group.state === 'pending'))
+          assert.equal(turn.proposal.groups.length, canvas.project_id ? 2 : 1)
+          if (canvas.project_id) assert.match(JSON.stringify(turn.proposal), /雨巷参考/)
+        }
+        assert.deepEqual(await read(), before)
+        assert.equal(videoRequests.length, 0)
+      }
+    }
   } else if (process.env.CANVAS_ASSISTANT_LOCAL_ONLY) {
     const url = canvasApi + '/' + free.id
     const read = async () => (await (await fetch(url)).json()).data
