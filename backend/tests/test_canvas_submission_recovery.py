@@ -40,13 +40,28 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
     assert saved.status_code == 200, saved.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'video'})).json()['data']
     assert preview['can_run'], preview['diagnostics']
-    accepted = (await runtime.client.post(runtime.url + '/runs', json={
-        'request_id': 'run', 'preview_token': preview['preview_token'],
-    })).json()['data']
+    original = {'request_id': 'run', 'preview_token': preview['preview_token']}
+    if engine.dialect.name == 'mysql':
+        # Race two request IDs and their retries. Recover the winner independently by receipt.
+        rival = {**original, 'request_id': 'rival'}
+        commands = [original, rival, original, rival]
+        replies = await asyncio.gather(*(runtime.client.post(runtime.url + '/runs', json=item) for item in commands))
+        assert sorted(reply.status_code for reply in replies) == [200, 200, 409, 409]
+        winners = [item for item, reply in zip(commands, replies) if reply.status_code == 200]
+        assert winners[0] == winners[1]
+        original = winners[0]
+        for reply in replies:
+            if reply.status_code == 409:
+                assert reply.json()['detail']['code'] == 'RUN_SCOPE_BUSY'
+        accepted = (await runtime.client.post(runtime.url + '/run-receipt', json=original)).json()['data']
+        assert all(reply.json()['data'] == accepted for reply in replies if reply.status_code == 200)
+    else:
+        accepted = (await runtime.client.post(runtime.url + '/runs', json=original)).json()['data']
     task_id, = accepted['task_ids']
     calls = []
 
     async def reread():
+        assert (await runtime.client.post(runtime.url + '/run-receipt', json=original)).json()['data'] == accepted
         data = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
         run, = data['runs']
         assert run['id'] == accepted['run_id']
@@ -159,7 +174,6 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
         assert (await reread())['stage'] == ('submission_unknown' if lost else 'submitting')
         assert len(calls) == int(lost)
         if unsupported:
-            original = {'request_id': 'run', 'preview_token': preview['preview_token']}
             async def submit(command):
                 return await runtime.client.post(runtime.url + '/runs', json=command)
 
