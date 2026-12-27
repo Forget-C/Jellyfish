@@ -10,7 +10,9 @@ process.env.S05A_NO_GENERATION = '1'
 const url = process.env.CANVAS_BROWSER_DATABASE_URL
 assert.match(url ?? '', /^mysql\+aiomysql:\/\/[^/?#]+@127\.0\.0\.1:\d+\/jellyfish_check_s05a5_\w+$/)
 assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
-const ownership = process.env.CHECK_OWNERSHIP === '1'
+const lastUse = process.env.CHECK_LAST_USE === '1'
+const samples = []
+const ownership = lastUse || process.env.CHECK_OWNERSHIP === '1'
 const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-runtime.mjs')
 async function start(phase) {
   const runtime = await (phase === 'before' ? old.storyRuntime : storyRuntime)({
@@ -18,6 +20,7 @@ async function start(phase) {
     apiPort: process.env.CHECK_RECOVERY ? 25432 : process.env.CHECK_PEOPLE ? 25613 : process.env.VERIFY_ORIGINALS ? 25525 : 25403,
     env: { PORTRAIT_CUTOVER: phase, CHAPTER_IDENTITY_TEST: '1' },
     ...(ownership ? { port: 25825, apiPort: 25826 } : {}),
+    ...(lastUse ? { port: 25933, apiPort: 25934 } : {}),
     ...(process.env.CHECK_RELEASE ? { port: 25434, apiPort: 25435 } : {}),
   })
   const page = await runtime.device(process.env.CHECK_RELEASE ? { viewport: { width: 1440, height: 900 } } : {})
@@ -55,6 +58,15 @@ try {
   }
   assert.equal(side.is_primary, false)
   if (ownership) {
+    if (lastUse) {
+      for (const [color, view_angle] of [['pink', 'BACK'], ['red', 'TOP']]) {
+        const file = await picture(color)
+        const response = await first.page.request.post(files + 'upload', { multipart: { project_id, file } })
+        const file_id = (await response.json()).data.id
+        hashes[file_id] = digest(file.buffer)
+        samples.push({ member: await first.send(role + '/images', { file_id, view_angle }), bytes: file.buffer })
+      }
+    }
     const uploaded = await first.page.request.post(files + 'upload', { multipart: {
       file: await picture('purple'), project_id, usage_kind: 'character_image',
     } })
@@ -179,7 +191,8 @@ try {
   }
   if (ownership) {
     const { checkOwnership } = await import('./checkOwnership.mjs')
-    await checkOwnership({ ...next, inventory, project_id, side, original, legacy, other })
+    await checkOwnership({ ...next, inventory, project_id, side, original, legacy, other,
+      lastUse: lastUse && { samples, hashes, role } })
   }
   if (process.env.CHECK_RELEASE === '1') {
     const { checkRelease } = await import('./checkRelease.mjs')
