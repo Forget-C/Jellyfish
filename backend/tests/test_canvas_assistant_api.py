@@ -159,7 +159,7 @@ async def test_assistant_discovers_cards_from_conversation(canvas_client, monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mode', ['summary', 'parallel_summary', 'detail'])
+@pytest.mark.parametrize('mode', ['summary', 'parallel_summary', 'detail', 'partial'])
 async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, monkeypatch, mode):
     async with canvas_client.canvas_sessions.begin() as db:
         provider = await db.get(Provider, 'canvas-provider')
@@ -209,11 +209,15 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
         elif read_detail and 'detail' not in receipts:
             assert json.loads(receipts['first'])['cards'] == [{'id': 'two', 'name': 'S05｜金光砸下 vs 斯派修姆光线', 'type': 'model.video'}]
             action = ('detail', 'read_canvas', {'card_ids': ['two']})
+        elif mode == 'partial' and 'detail' not in receipts:
+            action = ('detail', 'read_canvas', {**search, 'view': 'detail'})
         elif 'preview' not in receipts:
             if read_detail:
                 [card] = json.loads(receipts['detail'])['cards']
                 assert card['prompt']['segments'][0]['text'] == '镜头正文'
             action = preview
+        elif mode == 'partial':
+            assert 'detail' in receipts['preview']
         elif not read_detail:
             assert 'detail' in receipts['preview']
         message = {'role': 'assistant', 'content': prose}
@@ -230,6 +234,11 @@ async def test_assistant_reads_filtered_summaries_before_preview(canvas_client, 
         'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'auto', 'card_ids': ['hero']}})
     assert result.event['type'] == 'turn.completed'
     assert prose in result.detail['reply']
+    if mode == 'partial':
+        assert '1/2 张相关卡片' in result.detail['reply']
+        assert result.detail['context']['observed_card_ids'] == ['one']
+        assert not result.detail['proposal']
+        return
     assert '其他卡片未审看' not in result.detail['reply']
     if read_detail:
         assert result.detail['context']['observed_card_ids'] == ['two']

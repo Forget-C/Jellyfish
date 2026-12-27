@@ -80,6 +80,7 @@ class CanvasAssistantEditDraft:
     def __init__(self, context: CanvasAssistantReadContext, saved_document: CanvasDocument, visible_document=None):
         target_ids = set(context.target_card_ids)
         self.observed_basis_ids: set[str] = set()
+        self.unread_card_ids: set[str] = set()
         self.readable_card_ids = {card['id'] for card in context.cards}
         self.cards = {card['id']: card for card in context.cards if card['id'] in target_ids}
         self.saved_cards = {card.id: card for card in saved_document.cards if card.id in self.cards}
@@ -427,6 +428,17 @@ class CanvasAssistantEditDraft:
         )
 
     def _batch_operation(self, local, operation, references):
+        # Only existing cards require prior detail. New references are resolved within this group.
+        if isinstance(operation, (VideoTextUse, VideoCharacterUse, ProposedBatchConnection)):
+            required = (operation.source_card, operation.target_card)
+        elif isinstance(operation, ProposedBatchField):
+            required = (operation.change.card_id,)
+        elif isinstance(operation, ProposedBatchRemoval):
+            required = (operation.card_id,)
+        else:
+            required = ()
+        if self.unread_card_ids.intersection(required):
+            raise ToolException('请先用 read_canvas 的 detail 视图读取涉及的卡片正文。')
         if isinstance(operation, (VideoTextUse, VideoCharacterUse)):
             use = operation.model_copy(update={k: references.get(v, v) for k, v in (
                 ('source_card', operation.source_card), ('target_card', operation.target_card))})
