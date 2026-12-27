@@ -13,7 +13,7 @@ import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPrevi
 import { isEditCapabilityIssue } from './videoCardOptions'
 
 const impactCodes = new Set(['SUBJECT_IMAGE_UNSUPPORTED', 'SUBJECT_IMAGE_AMBIGUOUS', 'SUBJECT_IMAGE_SKIPPED',
-  'VIDEO_REFERENCE_UNAVAILABLE', 'SUBJECT_IMAGE_COUNT_WARNING', 'CREATIVE_REFERENCE_IMAGE_MISSING', 'NATIVE_AUDIO_OUTPUT_UNAVAILABLE'])
+  'VIDEO_REFERENCE_COMBINATION_OMITTED', 'VIDEO_REFERENCE_UNAVAILABLE', 'SUBJECT_IMAGE_COUNT_WARNING', 'CREATIVE_REFERENCE_IMAGE_MISSING', 'NATIVE_AUDIO_OUTPUT_UNAVAILABLE'])
 
 function impactsSubmission(issue: CanvasDiagnostic) {
   return !issue.blocks.includes('run') && impactCodes.has(issue.code)

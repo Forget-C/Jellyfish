@@ -788,7 +788,7 @@ try {
   const combinationPreview = page.getByRole('dialog', { name: '运行预检', exact: true })
   await combinationPreview.getByRole('alert').filter({ hasText: /首帧本次跳过/ }).waitFor()
   await combinationPreview.getByRole('region', { name: '本次参考', exact: true }).getByText('主体参考 · Straße', { exact: true }).waitFor()
-  await combinationPreview.getByRole('button', { name: '生成视频', exact: true }).click({ trial: true })
+  await combinationPreview.getByRole('button', { name: '仍然生成视频', exact: true }).click({ trial: true })
   await combinationPreview.getByRole('button', { name: '返回画布', exact: true }).click()
   await combinationPreview.waitFor({ state: 'hidden' })
   await modeUses.getByRole('button', { name: '取消首帧 @图片1', exact: true }).click()
