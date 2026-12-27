@@ -116,6 +116,8 @@ try {
   const finalShot = (await read()).document.cards[0]
   assert.deepEqual(finalShot.production_positions, segments)
   assert.equal(finalShot.alternatives[0].production_positions[0].video_plan.model_id, 'planning-default')
+  await send(api + '/api/v1/llm/models', { id: 'planning-frame', name: 'viduq3-pro',
+    category: 'video', provider_id: 'planning-video-provider' })
   const upload = await page.request.post(studio + '/files/upload', { multipart: {
     project_id: 'canvas-project', usage_kind: 'generation_upload', file: { name: 'photo.png', mimeType: 'image/png',
       buffer: execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=128x128',
@@ -171,6 +173,15 @@ try {
   await button('规划并创建').click()
   await page.getByRole('combobox', { name: '采用首帧' }).click({ timeout: 5000 })
   await page.getByRole('option', { name: /photo/ }).click()
+  const planDialog = page.getByRole('dialog', { name: '规划并创建' })
+  await planDialog.getByText(/参考数量限制待核实/).waitFor()
+  assert.ok(await button('确认创建 0 张').isDisabled())
+  await page.getByRole('combobox', { name: '规划视频模型' }).click()
+  await page.getByRole('option', { name: 'viduq3-pro', exact: true }).click()
+  await planDialog.getByText(/画幅待核实/).waitFor()
+  await page.getByRole('combobox', { name: '画幅' }).click()
+  await page.getByText('auto', { exact: true }).click()
+  await planDialog.getByText('单段可拍', { exact: true }).waitFor()
   await button('确认创建 1 张').click()
   await save()
   const alt = (await read()).document
@@ -180,10 +191,81 @@ try {
   assert.deepEqual(altShot.production_positions, after.cards[0].production_positions)
   const altId = altShot.productions.find(item => item.position_id === altPosition.position_id).model_card_id
   const altVideo = alt.cards.find(item => item.id === altId)
+  assert.equal(altVideo.model_id, 'planning-frame')
+  assert.equal(altVideo.config.ratio, 'auto')
   assert.equal(altVideo.input_bindings.length, 1)
   assert.equal(altVideo.input_bindings[0].input_port, 'first_frame')
   assert.equal(altVideo.input_bindings[0].source.card_id, 'photo')
   assert.equal(altVideo.input_bindings[0].source.position, 0)
+  const current = await read()
+  const corridor = { ...shot, estimated_duration: { text: '12秒' }, production_positions: [
+    { purpose: 'video', position_id: 'walk', start: '走廊', end: '转身', intent: '听完第三声才转身' },
+  ] }
+  await send(endpoint, update({ ...current.document, cards: [corridor, ...current.document.cards.slice(1)] }, current.revision), 'PUT')
+  await open()
+  await button('拆分片段').click({ timeout: 5000 })
+  const usage = page.getByRole('spinbutton', { name: '使用秒数' })
+  const generation = page.getByRole('spinbutton', { name: '规划秒数' })
+  await usage.first().fill('7')
+  await usage.last().fill('5')
+  await page.getByLabel('动作接点', { exact: true }).fill('第三声敲击结束')
+  await generation.first().fill('7')
+  await generation.last().fill('5')
+  await page.getByText(/请核对时长档位/).waitFor()
+  assert.ok(await button('保留安排').isDisabled())
+  await generation.first().fill('8')
+  await page.getByText(/预计 12 秒.*使用 12 秒.*计划生成 13 秒.*余量 1 秒/).waitFor()
+  await button('保留安排').click()
+  await save()
+  const afterSplit = await read()
+  assert.equal(afterSplit.document.cards.length, current.document.cards.length)
+  const cuts = afterSplit.document.cards[0].production_positions
+  assert.deepEqual(cuts.map(item => [item.use_seconds, item.video_plan.config.seconds]), [[7, 8], [5, 5]])
+  assert.deepEqual([cuts[0].start, cuts[0].handoff, cuts[1].start, cuts[1].end], ['走廊', '第三声敲击结束', '第三声敲击结束', '转身'])
+  await open()
+  await button('合并下一段').click()
+  assert.equal(await usage.count(), 1)
+  await button('取消').last().click()
+  assert.deepEqual((await read()).document.cards[0].production_positions, cuts)
+  for (const use_seconds of [0, -1, '7']) {
+    const invalid = { ...corridor, production_positions: [{ ...cuts[0], use_seconds }] }
+    const rejected = await page.request.put(endpoint, { data: update({ ...current.document, cards: [invalid] }, afterSplit.revision) })
+    assert.equal(rejected.status(), 422)
+  }
+  await open()
+  await button('合并下一段').click()
+  await page.getByText('本段使用时长超过生成时长').waitFor()
+  assert.ok(await button('保留安排').isDisabled())
+  await page.getByRole('combobox', { name: '规划视频模型' }).click()
+  await page.getByRole('option', { name: '手工安排' }).click()
+  await button('保留安排').click()
+  const merged = await save()
+  assert.deepEqual([merged.start, merged.end, merged.use_seconds], ['走廊', '转身', 12])
+  assert.match(merged.intent, /听完第三声才转身.*第三声敲击结束/)
+  assert.equal(merged.video_plan, undefined)
+  // 将已保存的两个规划分别用作合成生成卡输入，预检只授权被选中的那张卡。
+  const prompts = ['林渡走到走廊，三声敲击，第七秒结束后保持姿势', '停顿后转身']
+  const trialCards = cuts.map(({ video_plan }, index) => ({
+    id: 'trial-' + index, type: 'model.video', model_id: video_plan.model_id, config: video_plan.config,
+    prompt: { segments: [{ id: 'action', kind: 'text', text: prompts[index] }] },
+  }))
+  const positions = cuts.map((cut, index) => ({
+    role: 'segment', position_id: cut.position_id, model_card_id: trialCards[index].id,
+  }))
+  await send(endpoint, update({ ...afterSplit.document, cards: [
+    { ...afterSplit.document.cards[0], productions: positions }, ...afterSplit.document.cards.slice(1), ...trialCards,
+  ] }, (await read()).revision), 'PUT')
+  const planned = await read()
+  let plannedSeconds = 0
+  for (const [index, card] of trialCards.entries()) {
+    const check = await send(studio + '/generation-canvases/' + id + '/precheck?project_id=canvas-project', { card_id: card.id })
+    assert.equal(check.can_run, true, JSON.stringify(check.diagnostics))
+    assert.deepEqual(check.execution_nodes, [card.id])
+    assert.equal(check.revision, planned.revision)
+    assert.equal(check.input.text, prompts[index])
+    plannedSeconds += planned.document.cards.find(item => item.id === card.id).config.seconds
+  }
+  assert.equal(plannedSeconds, 13)
   const receipts = await send(controls)
   assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
   console.log('Shot planning passed', id)

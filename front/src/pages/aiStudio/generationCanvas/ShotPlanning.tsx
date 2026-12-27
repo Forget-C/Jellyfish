@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Flex, InputNumber, Select } from 'antd'
+import { Flex, Input, InputNumber, Select } from 'antd'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { StudioGenerationCanvasesService as Canvases, type CanvasCompiledInput, type CanvasModelOption, type ShotDesignCard, type ShotProductionPosition, type VideoModelCard, type VideoModelConfig } from '../../../services/generated'
@@ -10,6 +10,7 @@ import { CanvasModelSelect } from './CanvasModelSelect'
 import { roleByPurpose } from './ShotProductions'
 import type { GenerationCard } from './graphRules'
 import { type ApplyArrangement, externalSourceTitle, positionLabels } from './ShotPositions'
+import { buildFileDownloadUrl } from '../assets/utils'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
 import { compiledVideoReferences, videoAudioCapabilities, videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
 
@@ -18,6 +19,18 @@ type Props = Pick<CardRendererProps, 'savedRevision' | 'documentPending' | 'docu
 }
 type Draft = { frame?: string; model?: string; config?: VideoModelConfig }
 
+function ActualDuration({ file, title }: { file?: string | null; title?: string }) {
+  const t = useUiText()
+  const [seconds, setSeconds] = useState<number>()
+  return <small>
+    {title && title + ' · '}{t('实长')} {seconds ? seconds + ' ' + t('秒') : t(file ? '待核实' : '待文件')}
+    {file && <video hidden preload="metadata" src={buildFileDownloadUrl(file)} onLoadedMetadata={event => {
+      const value = event.currentTarget.duration
+      if (Number.isFinite(value)) setSeconds(value)
+    }} />}
+  </small>
+}
+
 function PlanningDialog({ savedRevision, documentPending, shot, document, modelOutputs, defaultModelId, defaultImageModelId, onChange, create, close }: Props & { create: boolean; close: () => void }) {
   const t = useUiText()
   const [models, setModels] = useState<CanvasModelOption[]>()
@@ -25,7 +38,13 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
   const [failed, setFailed] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [whole] = useState<ShotProductionPosition>(() => ({ position_id: crypto.randomUUID(), purpose: 'video' }))
-  const positions = shot.production_positions?.length ? shot.production_positions : [whole]
+  const [positions, setPositions] = useState(() => shot.production_positions?.length ? shot.production_positions : [whole])
+  const estimate = shot.estimated_duration?.text?.trim().match(/^(\d+(?:\.\d+)?)\s*(?:秒|s)?$/i)?.[1]
+  const protectedPosition = (id: string) => positions.some(item => item.position_id === id && item.external_sources?.length) ||
+    shot.productions?.some(item => item.position_id === id) ||
+    shot.alternatives?.some(item => Array.isArray(item.replaces) && item.replaces.includes(id))
+  const replace = (index: number, count: number, ...items: ShotProductionPosition[]) =>
+    setPositions([...positions.slice(0, index), ...items, ...positions.slice(index + count)])
   const { read, details } = useCanvasModelDetails(true)
   useEffect(() => {
     let active = true
@@ -79,9 +98,11 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
   const loading = (JSON.parse(imageIds) as string[]).some(id => !images.has(id)) || !models || (!documentPending && rows.some(row => row.card && !(row.card.id in previews))) || rows.some(row => row.model && available(row.model) && !details.has(row.model))
   const updated = [...positions]
   const additions: { index: number; card: GenerationCard }[] = []
+  const times: { use?: number | null; generated?: number | null; conflict: boolean }[] = []
   const content = rows.map(({ position, id, model, card, video, draft }, index) => {
     const title = <strong>{t(positionLabels[position.purpose])} {index + 1} {position.intent}</strong>
     if (create && (position.external_sources?.length || shot.productions?.some(p => p.position_id === id))) {
+      if (video) times.push({ use: position.use_seconds, generated: card?.config?.seconds, conflict: false })
       return <div key={id}>{title} · {t('沿用已有来源')}</div>
     }
     if (create && position.purpose.endsWith('_frame')) {
@@ -111,9 +132,9 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     const rule = capability?.video_modes?.[mode]
     const ratios = videoRatios(capability, mode)
     const audio = videoAudioCapabilities(capability, mode)
-    const estimated = position.purpose === 'video' && shot.estimated_duration?.text?.trim().match(/^(\d+(?:\.\d+)?)\s*(?:秒|s)?$/i)
+    const estimated = position.purpose === 'video' && estimate
     const config = { ...card?.config, ...position.video_plan?.config, ...draft?.config }
-    config.seconds ??= estimated ? Math.ceil(Number(estimated[1])) : undefined
+    config.seconds ??= estimated ? Math.ceil(Number(estimated)) : undefined
     config.ratio ??= ratios[0]
     const choices = videoOutputChoices(config, capability, mode)
     const resolution = config.resolution || (choices.needsResolution ? choices.resolutions[0] : choices.resolution)
@@ -140,6 +161,16 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
       type: 'model.video', id: '', model_id: plan.model_id, config: plan.config, input_bindings: bindings,
     } })
     const previous = positions.slice(0, index).reverse().find(p => p.purpose === 'segment')
+    const next = position.purpose === 'segment' && positions[index + 1]?.purpose === 'segment' ? positions[index + 1] : undefined
+    const linked = protectedPosition(id)
+    const usage = position.use_seconds
+    const short = !!(usage && model && config.seconds && usage > config.seconds)
+    const edited = draft || (position !== whole && !shot.production_positions?.includes(position))
+    times.push({ use: usage, generated: model ? config.seconds : undefined,
+      conflict: short || !!(model && issue && edited) })
+    const cutTime = times.every(time => time.use) ? Number(times.reduce((sum, time) => sum + Number(time.use), 0).toFixed(3)) : undefined
+    const file = card && modelOutputs?.[card.id]?.find(output => output.modality === 'video' && output.available !== false)?.file_id
+    const sources = position.external_sources ?? []
     return <Flex vertical gap="small" key={id}>
       {title}
       {create && !model && <span>{t('请先选择视频模型')}</span>}
@@ -147,13 +178,40 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
         options={frames} value={frame?.value} onChange={frame => change({ frame })} />}
       {create && !frame && position.purpose === 'segment' && position.start?.trim() && previous?.handoff?.trim() === position.start.trim() &&
         <span>{t('等待前段素材，尚未采用首帧')} · {position.start}</span>}
-      {position.handoff && <span>{t('交接')} · {position.handoff}</span>}
+      <Flex wrap gap="small" align="center">
+        <label>{t('使用秒数')} <InputNumber aria-label={t('使用秒数')} value={usage} min={0.001}
+          onChange={use_seconds => replace(index, 1, { ...position, use_seconds })} /></label>
+        {(file || !sources.length) && <ActualDuration key={file} file={file} />}
+        {sources.map(source => <ActualDuration key={source.file_id} file={source.file_id}
+          title={externalSourceTitle(t, document, source.card_id)} />)}
+        <WorkbenchButton disabled={!!linked} onClick={() => {
+          const second = crypto.randomUUID()
+          const segment = { ...position, purpose: 'segment' as const, use_seconds: undefined }
+          replace(index, 1, { ...segment, end: '', handoff: '' }, { ...segment, position_id: second, start: '', intent: '' })
+          if (draft) setDrafts({ ...drafts, [second]: { ...draft, frame: undefined } })
+        }}>{t('拆分片段')}</WorkbenchButton>
+        {next && <WorkbenchButton disabled={!!linked || !!protectedPosition(next.position_id)} onClick={() => {
+          replace(index, 2, { ...position, end: next.end, handoff: next.handoff,
+            intent: [position.intent, ...new Set([position.end, position.handoff, next.start]), next.intent].filter(Boolean).join(' · '),
+            use_seconds: usage && next.use_seconds ? usage + next.use_seconds : undefined })
+        }}>{t('合并下一段')}</WorkbenchButton>}
+      </Flex>
+      {(linked || next && protectedPosition(next.position_id)) && <small>{t('关联生成卡、外部文件或备选范围的片段不可直接拆合')}</small>}
+      {next && <label>{t('动作接点')} {cutTime && ' · ' + cutTime + ' ' + t('秒')}
+        <Input aria-label={t('动作接点')} value={position.handoff || ''} placeholder={t('同步本段结束及下段起始状态')}
+          onChange={event => {
+            const handoff = event.target.value
+            replace(index, 2, { ...position, end: handoff, handoff }, { ...next, start: handoff })
+          }} />
+      </label>}
+      {!next && position.handoff && <span>{t('交接')} · {position.handoff}</span>}
+      {short && <span role="alert">{t('本段使用时长超过生成时长')}</span>}
       <Select virtual={false} aria-label={t('规划视频模型')} value={model} loading={!models}
         options={[{ value: '', label: t('手工安排') }, ...models?.map(option => ({ label: option.name, value: option.id, disabled: option.disabled })) || []]}
         onChange={value => change({ model: value })} />
       {model && <Flex wrap gap="small">
-        <InputNumber aria-label={t('规划秒数')} placeholder={t('秒数')} min={1} max={600} value={config.seconds}
-          onChange={seconds => change({ config: { ...config, seconds } })} />
+        <label>{t('生成秒数')} <InputNumber aria-label={t('规划秒数')} placeholder={t('秒数')} min={1} max={600} value={config.seconds}
+          onChange={seconds => change({ config: { ...config, seconds } })} /></label>
         <Select allowClear aria-label={t('分辨率')} placeholder={t('分辨率')} value={resolution} options={choices.resolutions.map(value => ({ value }))}
           onChange={resolution => change({ config: { ...config, resolution } })} />
         <Select allowClear aria-label={t('画幅')} placeholder={t('画幅')} value={config.ratio} options={ratios.map(value => ({ value }))}
@@ -189,9 +247,15 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
   }
   const missing = positions.some(p => roleByPurpose[p.purpose] && !p.external_sources?.length &&
     !shot.productions?.some(item => item.position_id === p.position_id))
+  const total = (field: 'use' | 'generated') => times.length && times.every(time => time[field])
+    ? Number(times.reduce((sum, time) => sum + Number(time[field]), 0).toFixed(3)) : undefined
+  const use = total('use')
+  const generated = total('generated')
+  const margin = generated && use && generated >= use ? Number((generated - use).toFixed(3)) : undefined
+  const seconds = (value?: number | string) => value ? value + ' ' + t('秒') : t('待定')
   return <WorkbenchModal open title={t(create ? '规划并创建' : '只规划')} onCancel={close} width={560} footer={<WorkbenchDialogActions secondary={null}>
     <WorkbenchButton onClick={close}>{t('取消')}</WorkbenchButton>
-    <WorkbenchButton variant="primary" disabled={loading || create && !additions.length} onClick={apply}>
+    <WorkbenchButton variant="primary" disabled={loading || times.some(time => time.conflict) || create && !additions.length} onClick={apply}>
       {create ? t('确认创建') + ' ' + additions.length + ' ' + t('张') : t('保留安排')}
     </WorkbenchButton>
   </WorkbenchDialogActions>}>
@@ -199,6 +263,9 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
       {create ? t('只创建已核实模型的缺项，不调用智能规划、不编写、不制作。') : t('仅核对能力，不调用智能规划、不建卡、不制作。')}
       {create && !missing && <span>{t('无需新增生成卡')}</span>}
       <small>{t('费用未知')} · {t('提示词限制未知')}</small>
+      <span>{t('预计')} {seconds(estimate)} · {t('使用')} {seconds(use)} · {t('计划生成')} {seconds(generated)} · {t('余量')} {margin ?? '—'} {t('秒')}</span>
+      {!!margin && <small>{t('余量可能增加费用，需后期处理，不计入剧情，不自动裁剪。')}</small>}
+      {use && estimate && use !== Number(estimate) && <span role="alert">{t('使用总时长与预计不同，请核对其他段后再保留。')}</span>}
       {failed && t('模型读取失败，可保留手工安排')}
       {content}
     </Flex>

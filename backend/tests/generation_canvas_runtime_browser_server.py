@@ -2081,7 +2081,7 @@ async def prepare():
                             base_url='https://video.test'))
             await db.flush()
             db.add_all([Model(id='planning-default', name='viduq2', category='video', provider_id='planning-video-provider',
-                              capability_profile={'video_modes': {mode: {'duration_by_resolution': {'720p': [5]}}
+                              capability_profile={'video_modes': {mode: {'duration_by_resolution': {'720p': [5, 8]}}
                                   for mode in ('text_to_video', 'first_frame')}}),
                         Model(id='planning-alternate', name='viduq2-pro', category='video', provider_id='planning-video-provider')])
         if os.getenv('CANVAS_TEST_EMPTY_PROJECT') == '1':

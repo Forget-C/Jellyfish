@@ -14,6 +14,10 @@ export type ShotProductionPosition = {
     end?: string;
     handoff?: string;
     intent?: string;
+    /**
+     * 预计使用秒数，不含生成余量，不作为成片实长或裁剪指令。
+     */
+    use_seconds?: (number | null);
     external_sources?: Array<ShotExternalSource>;
     video_plan?: (ShotVideoPlan | null);
 };
