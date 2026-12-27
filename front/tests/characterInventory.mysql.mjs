@@ -213,6 +213,9 @@ try {
   }
 } finally { await next.cleanup() }
 if (release) {
+  if (process.env.CHECK_STALE) execFileSync(process.env.CANVAS_TEST_PYTHON, ['-m', 'alembic', 'upgrade', 'head'], {
+    cwd: new URL('../../backend/', import.meta.url), env: { ...process.env, DATABASE_URL: url }, stdio: 'inherit',
+  })
   const restarted = await start('resume')
   try { await release(restarted) } finally { await restarted.cleanup() }
 }

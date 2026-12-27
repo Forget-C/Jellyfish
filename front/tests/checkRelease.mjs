@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
+import { assignActor, editLook } from './lookConfirmations.mjs'
 
 export async function checkRelease({ next, report, project_id, role, side, hashes, before, original }) {
   const run = (action, request, extra = {}) => JSON.parse(execFileSync(process.env.CANVAS_TEST_PYTHON, [
@@ -8,6 +9,32 @@ export async function checkRelease({ next, report, project_id, role, side, hashe
     '--project-id', project_id, '--api-port', new URL(next.api).port, '--member-id', String(side.id),
   ], { cwd: new URL('../../backend/', import.meta.url), encoding: 'utf8', stdio: 'pipe', input: JSON.stringify(request),
     env: { ...process.env, JELLYFISH_CHARACTER_RETIREMENT_URL: process.env.CANVAS_BROWSER_DATABASE_URL, ...extra } }))
+  const stale = process.env.CHECK_STALE === '1'
+  const trace = event => process.stdout.write(JSON.stringify({ event, time: Date.now(), project_id, member: side.id }) + '\n')
+  const actor = stale ? crypto.randomUUID() : null
+  const suite = role + '/looks/' + before.looks[0].id
+  if (stale) {
+    trace('plan')
+    const input = { inventory: JSON.parse(report), hashes }
+    const old = run('plan', input)
+    const receipt = run('rehearse', { ...input, plan: old }, { JELLYFISH_REHEARSAL_APPROVAL: old.digest })
+    trace('edit')
+    await next.send(next.studio + '/entities/actor', { id: actor, project_id, name: '吴凡' })
+    await assignActor(next.send, role, actor)
+    await editLook(next.send, suite, { description: '新工装' })
+    trace('stale release')
+    assert.throws(() => run('release', { ...input, plan: old, rehearsal: receipt, operator: 'admin' }, {
+      JELLYFISH_RELEASE_APPROVAL: 'release:admin:' + old.digest,
+      JELLYFISH_RELEASE_BACKUP: process.env.JELLYFISH_BROWSER_OUTPUT + '/stale.json',
+    }), error => error.status === 2 && !error.stdout)
+    trace('refused')
+    assert.deepEqual(await next.send(role + '/images'), before.images)
+    const looks = await next.send(role + '/looks')
+    assert.equal(looks[0].description, '新工装')
+    assert.deepEqual(looks[0].references, before.looks[0].references)
+    before = { ...before, looks }
+    report = JSON.stringify(run('inventory', {}))
+  }
   const baseline = { inventory: JSON.parse(report), hashes }
   const plan = run('plan', baseline)
   const rehearsal = run('rehearse', { ...baseline, plan }, { JELLYFISH_REHEARSAL_APPROVAL: plan.digest })
@@ -54,7 +81,7 @@ export async function checkRelease({ next, report, project_id, role, side, hashe
     assert.deepEqual(await (await page.request.get(file + '/download')).body(), original)
     assert.deepEqual((await send(role + '/images')).items, before.images.items.filter(p => p.id !== side.id))
     assert.deepEqual(await send(role + '/looks'), before.looks)
-    assert.equal((await send(role)).default_actor_id, null)
+    assert.equal((await send(role)).default_actor_id, actor)
     assert.deepEqual(await send(api + '/api/v1/film/tasks?project_id=' + project_id), before.tasks)
     const current = run('inventory', {})
     assert.deepEqual(current.files, baseline.inventory.files)
@@ -67,5 +94,30 @@ export async function checkRelease({ next, report, project_id, role, side, hashe
   return async runtime => {
     await open(runtime)
     await verify(runtime)
+    if (stale) {
+      const { send, studio, page } = runtime
+      trace('new use')
+      const replacement = crypto.randomUUID()
+      await send(studio + '/entities/actor', { id: replacement, project_id, name: '齐海' })
+      await assignActor(send, role, replacement)
+      const album = studio + '/entities/actor/' + replacement + '/images'
+      const photo = await send(album, { file_id: side.file_id, view_angle: 'RIGHT' })
+      const file = studio + '/files/' + side.file_id
+      const photos = await send(album)
+      assert.ok(photos.items.some(item => item.id === photo.id && item.file_id === side.file_id))
+      const current = await send(file)
+      assert.ok(current.asset_locations.some(row => row.asset_id === replacement && row.image_id === photo.id))
+      trace('replay')
+      reject(request, { ...approved, JELLYFISH_RELEASE_BACKUP: backup + '.replay' })
+      trace('refused')
+      assert.deepEqual(await send(file), current)
+      assert.deepEqual(await send(album), photos)
+      assert.deepEqual(await send(role + '/looks'), before.looks)
+      assert.equal((await send(role)).default_actor_id, replacement)
+      assert.deepEqual(await (await page.request.get(file + '/download')).body(), original)
+      await send(controls, { subject: ['default', 'reader'], denied_projects: [project_id] })
+      assert.ok([403, 404].includes((await page.request.get(file + '/download')).status()))
+      await send(controls, { subject: ['default', 'admin'] })
+    }
   }
 }
