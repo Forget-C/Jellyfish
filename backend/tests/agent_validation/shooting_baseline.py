@@ -49,6 +49,10 @@ def stream_provider(receipts, case, *, usage=None):
                 self.send_error(400)
                 return
             text = case(request) if callable(case) else reply(request, case)
+            if text == 429:
+                receipt.update(http=429)
+                self.send_error(429)
+                return
             if isinstance(text, list):
                 delta = dict(tool_calls=[dict(item, index=i) for i, item in enumerate(text)])
                 finish = 'tool_calls'
