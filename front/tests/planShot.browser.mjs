@@ -77,6 +77,7 @@ try {
   assert.deepEqual(result.direction, initial.direction)
   assert.equal(result.shots.length, 1)
   assert.deepEqual(result.shots[0].item_ids, ['dawn'])
+  await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
   await click('返回画布列表')
   await click(plan.name)
   if (design) {

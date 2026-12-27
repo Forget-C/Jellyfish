@@ -7,6 +7,23 @@ const moves = { alias: '局部称呼', interval: '出入时段', position: '位�
 const handoff = { prop: '交接物品', moment: '交接时点', from_hand: '递出用手', to_hand: '接收用手' }
 const parties = { giver: '递出者', receiver: '接收者' }
 
+/** 回执按公共契约补齐默认值，空的可选说明不返回。 */
+export function stagingForSave(value: ShotStaging): ShotStaging {
+  const trim = (text?: string) => text?.trim() ?? ''
+  const { players, transfer } = value
+  return {
+    phase: trim(value.phase), continuity: trim(value.continuity),
+    ownership: trim(value.ownership) || undefined, audience: trim(value.audience) || undefined,
+    players: players?.length ? players.map(p => ({
+      participant_id: p.participant_id, alias: trim(p.alias), interval: trim(p.interval),
+      position: trim(p.position), gaze: trim(p.gaze), holding: trim(p.holding),
+      action: trim(p.action), belief: trim(p.belief) || undefined,
+    })) : undefined,
+    transfer: transfer ? { ...transfer, prop: trim(transfer.prop), moment: trim(transfer.moment),
+      from_hand: trim(transfer.from_hand), to_hand: trim(transfer.to_hand) } : undefined,
+  }
+}
+
 /** 只列实际参与所选条目的人。姓名、位置与局部称呼仅供辨认。 */
 export function ShotStagingFields({ plan, shot, change }: {
   plan: PlanRead

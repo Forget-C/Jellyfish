@@ -1,4 +1,4 @@
-import { ShotStagingFields } from './ShotStagingFields'
+import { ShotStagingFields, stagingForSave } from './ShotStagingFields'
 import { Button, Input, Space } from 'antd'
 import { ShotDesigns, type ShotDesignProps } from './ShotDesigns'
 import type { ShotChange } from './ShootingPlanName'
@@ -53,6 +53,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
   const submit = async () => {
     if (!draft) return
     const shot = { ...draft }
+    if (draft.staging) shot.staging = stagingForSave(draft.staging)
     for (const field of fields) shot[field] = draft[field]?.trim() ?? ''
     shot.original_number = shot.original_number?.trim() || null
     if (await save(editing ? { edit_shot: shot } : { add_shot: shot, shot_position: position })) {
