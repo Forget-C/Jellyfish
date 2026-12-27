@@ -418,9 +418,29 @@ def settle_source(root, row, budget):
     budget.source_call = None
 
 
+async def verify_organization_read(db, row, budget):
+    """指定成员限制写入。补读允许同方案关联场次，在工具扣费前锁定并核对原始出处。"""
+    from app.models.directing import StoryboardDraft
+    from app.services.chapters.storyboard_organization import draft_scene_context
+    from app.services.chapters.storyboards import read_draft
+    from app.services.directing.task_budget import BudgetExceeded
+    from app.services.studio.project_access import require_chapter
+
+    draft = await db.get(StoryboardDraft, row.target_id, with_for_update=True)
+    if not draft or draft.stage != "configure":
+        raise BudgetExceeded("整理方案已失效")
+    chapter = await require_chapter(db, draft.chapter_id, "execute", lock=True)
+    scene = budget.current_response["organization_reads"][-1]
+    frozen = next((item for item in row.input_snapshot["scene_context"] if item["scene"] == scene), None)
+    if (chapter.project_id != row.project_id or not frozen
+            or frozen not in draft_scene_context(read_draft(draft))):
+        raise BudgetExceeded("整理场次依据已变化")
+
+
 def source_tool_decision(root, row, principal, budget):
     """持有操作及任务锁时试算单个工具。实际累计仍由 account_operation 一次写入。"""
-    admission = source_admission(row, principal, budget=budget)
+    admission = (preparation_admission(row, principal, budget) if row.target_type == "storyboard_organization"
+                 else source_admission(row, principal, budget=budget))
     scope = admission.context.scope
     facts = Eligibility(principal=principal, operation_id=root.id, scope=scope, access=True, approved=True,
                         current_claim=row.worker_instance_id)
@@ -440,7 +460,7 @@ def source_tool_decision(root, row, principal, budget):
     planned = planned_requests(reviews) if budget.tool_value == "inference" else 0
     ledger = CallLedger(ExecutionBudget({
         "operation": layer(budget.operation_limits, root.execution_state["operation_usage"]),
-        "task": layer(budget.task_limits, row.execution_state["budget_usage"], task=True),
+        "task": layer(dict(budget.task_limits, requests=budget.requests), row.execution_state["budget_usage"], task=True),
     }, other_planned={"requests": planned}))
     decision, capacity, _ = _apply_work(row, admission, ledger, facts, WorkRequest(ref, tool_value=budget.tool_value))
     return decision, capacity
