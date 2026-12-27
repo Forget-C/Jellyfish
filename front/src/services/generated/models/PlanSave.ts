@@ -10,8 +10,13 @@ import type { ParticipantArrangement } from './ParticipantArrangement';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
+import type { PlanVideoSelection } from './PlanVideoSelection';
 import type { SharedLook } from './SharedLook';
 export type PlanSave = {
+    /**
+     * 省略时新方案使用可规划默认模型，已有方案保持原值
+     */
+    video_selection?: (PlanVideoSelection | null);
     add_shot?: (PlanShot | null);
     edit_shot?: (PlanShot | null);
     move_shot?: (string | null);

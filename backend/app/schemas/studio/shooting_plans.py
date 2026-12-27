@@ -221,7 +221,14 @@ class PlanShot(ShotContent):
     limit_seconds: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False, description="人工时长上限，独立于预计时长")
 
 
+class PlanVideoSelection(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """创建时选择全方案起点，已有方案只改指定场次。"""
+    scene_id: str | None = Field(None, min_length=1)
+    model_id: str | None = Field(min_length=1, description="模型编号，null 明确仅做设计")
+
+
 class PlanSave(BaseModel):
+    video_selection: PlanVideoSelection | None = Field(None, description="省略时新方案使用可规划默认模型，已有方案保持原值")
     add_shot: PlanShot | None = None
     edit_shot: PlanShot | None = None
     move_shot: UUID | None = None
@@ -262,6 +269,7 @@ class PlanSummary(PlanIdentity):
 
 class PlanRead(PlanIdentity):
     shots: list[PlanShot] = Field(default_factory=list)
+    video_models: dict[str, str | None] = Field(default_factory=dict, description="按正式场次保存的目标模型编号，null 仅做设计")
     requirements: PlanRequirements | None
     chapter_id: str
     basis_version: str

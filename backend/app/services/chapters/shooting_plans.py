@@ -9,6 +9,7 @@ from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
 from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanSummary
+from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
 from app.services.chapters.plan_editor import new_editor, require_editor
@@ -220,6 +221,31 @@ def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
     plan.design_data = dict(saved, _shots=shots)
 
 
+async def _select_video(db, plan, choice):
+    """仅新选时核验规划能力。已固定的场次不因接入条件改变而重新选模。"""
+    if choice is None:
+        default = await default_video_option(db, planning=True)
+        model_id = default.id if default else None
+    else:
+        model_id = choice.model_id
+        if model_id:
+            option = await get_video_planning_option(db, model_id, selecting=True)
+            if option.unavailable_reason == "model_not_found":
+                raise HTTPException(422, "目标模型已删除，请换模或仅做设计")
+            if option.unavailable_reason == "provider_disabled":
+                raise HTTPException(422, "提供方已停用，请换模或仅做设计")
+            if option.category != "video":
+                raise HTTPException(422, "所选模型不是视频模型，请换模或仅做设计")
+            if not option.capability:
+                raise HTTPException(422, "缺少视频时长配置，请换模或仅做设计")
+    data = plan.design_data or {}
+    if choice and choice.scene_id:
+        models = {**data.get("_video_models", {}), choice.scene_id: model_id}
+    else:
+        models = {scene["id"]: model_id for scene in plan.structured_script["scenes"]}
+    plan.design_data = dict(data, _video_models=models)
+
+
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
     shot_actions = (body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
@@ -228,6 +254,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
     if sum(bool(value) for value in actions) > 1:
         raise HTTPException(422, "请分别保存镜头、导演决定、制作对象、参与安排、用途与制作取舍")
+    choice = body.video_selection
+    if choice and bool(choice.scene_id) != bool(body.revision):
+        raise HTTPException(422, "创建方案时统一选模，已有方案请指定场次")
     if body.expected_project_requirements is not None:
         if not body.revision or body.requirements is None:
             raise HTTPException(422, "核对项目要求需提交已有方案的修订与完整要求")
@@ -265,12 +294,17 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                     if row != body.add_object.model_dump(mode="json"):
                         raise HTTPException(409, "制作对象编号已占用")
                     return plan
-        if not any(actions) and body.revision == 0 and plan.initial_name == body.name:
+        models = (plan.design_data or {}).get("_video_models", {})
+        if choice and choice.scene_id:
+            _validate_order(plan, [choice.scene_id])
+        same_choice = not choice or (models.get(choice.scene_id) == choice.model_id if choice.scene_id
+                                     else all(value == choice.model_id for value in models.values()))
+        if same_choice and not any(actions) and body.revision == 0 and plan.initial_name == body.name:
             return plan
         same_order = body.shooting_order is None or body.shooting_order == plan.shooting_order
         same_requirements = body.requirements is None or body.requirements.model_dump() == plan.requirements
         same_direction = direction is None or direction == plan.direction
-        same_content = body.name == plan.name and same_order and same_direction and same_requirements
+        same_content = same_choice and body.name == plan.name and same_order and same_direction and same_requirements
         same_arrangements = arrangements is None or arrangements == plan.arrangements
         same_design = designs == (plan.object_designs or []) and shared == (plan.shared_looks or [])
         if any(shot_actions) and not same_content:
@@ -376,6 +410,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                 raise HTTPException(422, "仅共同设计的局部例外可以填写原因")
     if direction is not None:
         plan.design_data = adopted_basis(plan, previous, direction, body.requirements, reveal_target=reveal_target)
+    if not body.revision or choice:
+        await _select_video(db, plan, choice)
     if not body.revision:
         db.add(plan)
     if body.requirements is not None:
@@ -397,6 +433,7 @@ def preview_production_objects(chapter, basis_version):
 def detail(plan: ShootingPlan) -> PlanRead:
     """按方案持有的剧本恢复直接列入和手动添加的制作对象。"""
     result = PlanRead.model_validate(plan)
+    result.video_models = (plan.design_data or {}).get("_video_models", {})
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
     result.design_reviews = design_reviews(plan, result.production_objects)
