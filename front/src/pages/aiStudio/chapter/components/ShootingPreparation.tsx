@@ -373,7 +373,10 @@ function ShootingScope({ positions, waits, plan, scenes, order, change, work, de
         <p>{t('尚未授权，查阅不允许改动。')} {t('预计处理 {{count}} 个剧本条目', {
           count: scenes.filter(scene => generate.includes(scene.id)).reduce((sum, scene) => sum + scene.items.length, 0),
         })} · {t('费用未知')}</p>
-        <p>{t('目标视频模型')} · {plan?.requirements?.target_video_model || t('未指定')}</p>
+        <p>{t('目标视频模型')} · {t('意向')} · {plan?.requirements?.target_video_model || t('未指定')}</p>
+        {plan && scenes.map((scene, index) => work.includes(scene.id) && <p key={scene.id}>
+          {t('第 {{count}} 场', { count: index + 1 })} · {plan.video_models?.[scene.id] ?? t('仅生成分镜设计')}
+        </p>)}
         {scenes.map((scene, index) => reading.includes(scene.id) && <details open key={scene.id}>
           <summary>{t('仅查阅第 {{count}} 场', { count: index + 1 })}</summary>
           {scene.items.map(item => <p key={item.id}>{item.text}</p>)}

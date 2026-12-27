@@ -15,6 +15,10 @@ export type PlanRead = {
     name: string;
     revision: number;
     shots?: Array<PlanShot>;
+    /**
+     * 按正式场次保存的目标模型编号，null 仅做设计
+     */
+    video_models?: Record<string, (string | null)>;
     requirements: (PlanRequirements | null);
     chapter_id: string;
     basis_version: string;

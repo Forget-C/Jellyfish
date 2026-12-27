@@ -747,6 +747,7 @@ export type { PlanSync } from './models/PlanSync';
 export type { PlanSyncResult } from './models/PlanSyncResult';
 export type { PlanTaskLoss } from './models/PlanTaskLoss';
 export type { PlanTiming } from './models/PlanTiming';
+export type { PlanVideoSelection } from './models/PlanVideoSelection';
 export type { PortraitEditSource } from './models/PortraitEditSource';
 export type { PreferredLookChoice } from './models/PreferredLookChoice';
 export type { PrepareLook } from './models/PrepareLook';
