@@ -93,6 +93,11 @@ def test_manual_organization(scope):
             for count, receipt in enumerate(receipts[1:]):
                 system = receipt['request']['messages'][0]['content']
                 assert f'模型请求 {count}/12' in system and '/300 秒' in system, system[-500:]
+            # 存储补证只区分执行断点与交互事实，业务结果以上方重读为准。
+            progress, interaction = db.execute(
+                'SELECT execution_progress, storyboard_interaction FROM tasks WHERE id=?', (task,)).fetchone()
+            assert interaction is None and update_metrics(db, task)[2] is None
+            assert 'organization' not in json.loads(progress)['objects']
             assert outcome['usage']['plan']['tools'] == 1
             assert outcome['usage']['plan']['corrections'] == 1
             assert any(message['role'] == 'tool' and '蓝帽落地。' in message['content']
@@ -129,7 +134,7 @@ def test_organization_reclaim_obeys_accepted_and_runtime_limits():
 
     task = Task(id='organize', kind='directing_object_organize', target_type='storyboard_organization',
                 target_id='draft', input_snapshot={'organization_limits': dict(requests=16, seconds=600)},
-                storyboard_interaction={'budget_usage': {'requests': 11}})
+                execution_progress={'objects_basis': 'accepted', 'objects': {'budget_usage': {'requests': 11}}})
     budget = ChapterBudget.for_task(task, 600)
     assert (budget.requests, budget.limit_seconds) == (12, 300)
     budget.start_request(['末批'])
@@ -141,3 +146,46 @@ def test_organization_reclaim_obeys_accepted_and_runtime_limits():
     task.input_snapshot['organization_limits'] = dict(requests=2, seconds=60)
     budget = ChapterBudget.for_task(task, 45)
     assert (budget.requests, budget.limit_seconds) == (2, 45)
+
+
+def test_reextract_same_member_invalidates_original_organization_scope():
+    from .test_shooting_batch import data, prepare
+
+    assert not (BACKEND / '.env').exists()
+    prop = dict(kind='prop', name='红伞', excerpt='红伞', description='旧物')
+    reply = [({'content': json.dumps(dict(objects=[prop]))}, 'stop')], 'chunks'
+    with workload(iter([('{"clues":[]}', 'stop'), reply, reply]), provider_handler=provider) as (client, _, receipts, launch):
+        path, body = prepare(client)
+        query = dict(project_id='project')
+
+        def overview():
+            return data(client.get(path + '/cross-scene-objects', params=query))
+
+        def extract(previous):
+            payload = dict(body, request_id=str(uuid4()), targets={'a': previous})
+            task = data(client.post(path + '/object-batch', params=query, json=payload))['object_task_ids']['a']
+            wait_for(worker, lambda: data(client.get('/api/v1/film/tasks/' + task + '/status'))['status'] == 'succeeded')
+            item, = overview()['items']
+            assert item['candidate']['name'] == '红伞' and item['task_id'] == task
+            return task, item['candidate']['id']
+
+        worker = launch()
+        first, original = extract(None)
+        second, current = extract(first)
+        assert first != second and original == current
+        before = overview()['items']
+        visible = {current: second}
+
+        def submit(members):
+            payload = dict(request_id=str(uuid4()), revision=body['revision'], scope='custom', members=members, visible=visible)
+            return client.post(path + '/object-organization', params=query, json=payload)
+
+        assert submit({original: first}).status_code == 409
+        task, = data(submit(visible))['organization_tasks']
+        wait_for(worker, lambda: overview().get('report'))
+        opened = overview()
+        assert opened['items'] == before and opened['report']['id'] == task
+        entry, = opened['report']['entries']
+        assert (entry['id'], entry['task'], entry['stale']) == (current, second, False)
+        assert len(receipts) == 3
+        print('replacement', first, original, second, current, task, entry['reason'])
