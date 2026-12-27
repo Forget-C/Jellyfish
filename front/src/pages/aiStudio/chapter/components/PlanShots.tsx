@@ -4,7 +4,8 @@ import { OriginalShots, originalItems } from './OriginalShots'
 import { Button, Input, Popconfirm, Space } from 'antd'
 import { ShotDesigns, type ShotDesignProps } from './ShotDesigns'
 import type { ShotChange } from './ShootingPlanName'
-import { useState } from 'react'
+import { useDesignFocus } from './designFocus'
+import { useLayoutEffect, useState } from 'react'
 import type { PlanRead, PlanShot } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
@@ -24,6 +25,15 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
   const [position, setPosition] = useState<number>()
   const [deleting, setDeleting] = useState<string>()
   const [filter, setFilter] = useState('')
+  const [destination, setDestination] = useState<string>()
+  useDesignFocus('shot', id => { setFilter(''); setDestination(id) }, busy || !!draft || !!deleting || !!applying, '')
+  useLayoutEffect(() => {
+    if (!destination) return
+    const article = document.getElementById('plan-shot-' + destination)
+    article?.focus()
+    article?.scrollIntoView({ block: 'center' })
+    setDestination(undefined)
+  }, [destination])
   const shots = plan.shots ?? []
   const total = Number(shots.reduce((sum, shot) => sum + shot.duration, 0).toFixed(9))
   const exact = plan.requirements?.timings?.['']?.exact
@@ -67,6 +77,8 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       {range && <><br />{t('声画范围')} · {range.scope}
         {range.handoff && <> · {t('交接位置')} · {range.handoff}</>}</>}
       {camera && <><br />{t('摄影方向')} · {camera.text} {changed && t('待核对')}</>}
+      <Button size="small" disabled={busy || navigatingDisabled || !!draft || !!applying || !!deleting}
+        onClick={() => locate({ part: 'objects', target: id })}>{t('核对本镜制作对象')}</Button>
     </p>
   }
   const update = (change: Partial<PlanShot>) => {
@@ -110,7 +122,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
         {positions.map(row => <option key={row.id} value={row.id}>{row.text}</option>)}
       </select>
     </label>}
-    {plan.shots?.map((shot, index) => (!filter || shot.item_ids.includes(filter)) && <article key={shot.id}>
+    {plan.shots?.map((shot, index) => (!filter || shot.item_ids.includes(filter)) && <article key={shot.id} id={'plan-shot-' + shot.id} tabIndex={-1}>
       <strong>{t('第 {{count}} 镜', { count: index + 1 })} · {shot.duration} {t('秒')}</strong>
       {shot.original_number && <> · {t('原稿镜号')} {shot.original_number}</>}
       {timing(shot)}
