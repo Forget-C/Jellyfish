@@ -38,8 +38,12 @@ try {
   const protectedData = await other()
   const row = name => page.getByRole('region', { name, exact: true })
   const choose = (field, name) => row(field).getByRole('button', { name: name === '手改' ? /^手\s*改$/ : name, exact: true }).click()
+  // 先等有权用户打开菜单，再切换身份，确保拒绝发生在读取对照资料时。
+  await button('更多操作').click()
+  const update = page.getByRole('menuitem', { name: '更新入库副本', exact: true })
+  await update.waitFor()
   await send(controls, { subject: ['other', 'admin'] })
-  await review()
+  await update.click()
   await page.getByText('加载失败', { exact: true }).waitFor()
   assert.equal(await button('批量采用').count(), 0)
   await send(controls, { subject: ['default', 'admin'] })
