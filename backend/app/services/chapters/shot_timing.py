@@ -51,3 +51,40 @@ def shot_timing(plan):
         if last != len(items[key][1].text):
             row.issues.append("对白未完")
     return result
+
+
+def check_split(original, parts):
+    """切点只改变镜内坐标。保留超时段，按原有时段顺序逐一核对并行内容。"""
+    left, right = parts
+    if round(left.duration + right.duration, 9) != round(original.duration, 9):
+        raise HTTPException(422, "拆镜请保持预计总时长，调时请单独保存")
+    if any((part.item_ids, part.original_number, part.limit_seconds, part.source_ranges, part.redesigned) !=
+           (original.item_ids, original.original_number, original.limit_seconds, original.source_ranges,
+            original.redesigned) for part in parts):
+        raise HTTPException(422, "请保留原镜剧本位置、原稿和时限")
+    transfers = [part.staging.transfer for part in parts if part.staging and part.staging.transfer]
+    if transfers != ([original.staging.transfer] if original.staging and original.staging.transfer else []):
+        raise HTTPException(422, "请将原镜交接安排在实际换手的一镜")
+    before, after = iter(left.beats), iter(right.beats)
+    cut = left.duration
+    for beat in original.beats:
+        end = round(beat.start + beat.seconds, 9)
+        pieces = []
+        if beat.start < cut:
+            pieces.append((next(before, None), beat.start, min(end, cut) - beat.start))
+        if end > cut:
+            pieces.append((next(after, None), max(0, beat.start - cut), end - max(beat.start, cut)))
+        for piece, start, seconds in pieces:
+            if (not piece or piece.kind != beat.kind or round(piece.start - start, 9)
+                    or round(piece.seconds - seconds, 9)):
+                raise HTTPException(422, "请按切点保留原镜声画和停顿")
+        if beat.kind == "dialogue":
+            first = beat.first
+            for piece, _, _ in pieces:
+                if piece.item_id != beat.item_id or piece.first != first:
+                    raise HTTPException(422, "请按原顺序分配同一句对白")
+                first = piece.last + 1
+            if first != beat.last + 1:
+                raise HTTPException(422, "请完整保留原镜对白")
+    if next(before, None) or next(after, None):
+        raise HTTPException(422, "拆镜不能额外增加声画时段")

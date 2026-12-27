@@ -8,12 +8,12 @@ from app.models.directing import StoryboardDraft
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
-from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary
+from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, ShotSplitRecord
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
 from app.services.chapters.shot_constraints import shot_issues
-from app.services.chapters.shot_timing import check_beats, shot_timing
+from app.services.chapters.shot_timing import check_beats, check_split, shot_timing
 from app.services.chapters.shot_designs import apply_design, changes_original, shot_designs
 from app.services.chapters.plan_editor import new_editor, require_editor
 from app.services.chapters.production_objects import arranged, check_batch, enumerate_objects, update_designs, validate_designs, validate_looks
@@ -295,6 +295,36 @@ def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
     plan.design_data = dict(saved, _shots=shots)
 
 
+def _split_shot(plan, body):
+    """原镜退役与两个新镜写入共用一次方案修订和事务。"""
+    split = body.split_shot
+    key = str(split.shot_id)
+    index = next((i for i, row in enumerate(plan.shots) if row["id"] == key), None)
+    if index is None:
+        raise HTTPException(409, "镜头已不存在")
+    original = plan.shots[index]
+    check_split(PlanShot.model_validate(original), split.parts)
+    choices = (plan.design_data or {}).get("_shot_designs", {}).get(key, {})
+    if set(split.second_designs) - choices.keys():
+        raise HTTPException(422, "请选择原镜已落实的设计")
+    _change_shot(plan, body.model_copy(update=dict(split_shot=None, delete_shot=split.shot_id)))
+    for i, part in enumerate(split.parts):
+        _change_shot(plan, body.model_copy(update=dict(split_shot=None, add_shot=part, shot_position=index+i+1)))
+    children = [str(part.id) for part in split.parts]
+    designs = dict(plan.design_data.get("_shot_designs", {}))
+    for source, choice in choices.items():
+        second = source in split.second_designs
+        if (start := choice.get("cue_start")) is not None:
+            second = start >= split.parts[0].duration
+            if second:
+                choice = dict(choice, cue_start=start - split.parts[0].duration)
+        child = children[int(second)]
+        designs.setdefault(child, {})[source] = choice
+    record = dict(original=original, children=children, kind=split.kind, note=split.note)
+    plan.design_data = dict(plan.design_data, _shot_designs=designs,
+                            _shot_splits=[*plan.design_data.get("_shot_splits", []), record])
+
+
 async def _select_video(db, plan, choice):
     """仅新选时核验规划能力。已固定的场次不因接入条件改变而重新选模。"""
     if choice is None:
@@ -322,7 +352,7 @@ async def _select_video(db, plan, choice):
 
 async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: PlanSave) -> ShootingPlan:
     """调用方先锁章。重放只返回当前值，改名不会切换到后来的剧本。"""
-    shot_actions = (body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
+    shot_actions = (body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
     actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
@@ -397,6 +427,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
                         and body.apply_design.technique != row["technique"]):
                     _protect_original(plan, body, plan.shots, row, index)
             apply_design(plan, detail(plan), body.apply_design)
+        elif body.split_shot:
+            _split_shot(plan, body)
         elif any(shot_actions):
             _change_shot(plan, body)
         if body.object_review:
@@ -517,6 +549,7 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
     result.design_reviews = design_reviews(plan, result.production_objects)
+    result.shot_splits = [ShotSplitRecord.model_validate(row) for row in (plan.design_data or {}).get("_shot_splits", [])]
     result.shot_timing = shot_timing(result)
     result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
     result.shot_issues = shot_issues(result)

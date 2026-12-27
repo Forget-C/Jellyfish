@@ -11,17 +11,18 @@ import { ApiError, StudioChaptersService, type PlanVideoSelection, type ObjectRe
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
-export type ShotChange = Pick<PlanSave, 'add_shot' | 'edit_shot' | 'move_shot' | 'confirm_original' | 'shot_position' | 'delete_shot'>
+export type ShotChange = Pick<PlanSave, 'split_shot' | 'add_shot' | 'edit_shot' | 'move_shot' | 'confirm_original' | 'shot_position' | 'delete_shot'>
 
 /** 断网后独立重读也要核对完整列表，不能将另一编辑者的同修订写入视为成功。 */
 function expectedShots(before: PlanShot[], change: ShotChange) {
   const rows = [...before]
-  const target = change.edit_shot?.id ?? change.move_shot ?? change.delete_shot
+  const target = change.split_shot?.shot_id ?? change.edit_shot?.id ?? change.move_shot ?? change.delete_shot
   const index = target ? rows.findIndex(row => row.id === target) : rows.length
   if (index < 0) return null
   const previous = target ? rows.splice(index, 1)[0] : undefined
   const incoming = change.add_shot ?? change.edit_shot ?? previous
-  if (!change.delete_shot && incoming) rows.splice(change.shot_position ? change.shot_position - 1 : index, 0, incoming)
+  if (change.split_shot) rows.splice(index, 0, ...change.split_shot.parts)
+  else if (!change.delete_shot && incoming) rows.splice(change.shot_position ? change.shot_position - 1 : index, 0, incoming)
   return rows.map(row => row.beats?.length === 0 ? { ...row, beats: undefined } : row)
 }
 

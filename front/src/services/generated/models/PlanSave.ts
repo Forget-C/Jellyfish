@@ -13,6 +13,7 @@ import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
 import type { PlanVideoSelection } from './PlanVideoSelection';
 import type { SharedLook } from './SharedLook';
+import type { SplitShot } from './SplitShot';
 export type PlanSave = {
     /**
      * 省略时新方案使用可规划默认模型，已有方案保持原值
@@ -21,6 +22,7 @@ export type PlanSave = {
     apply_design?: (ApplyDesign | null);
     add_shot?: (PlanShot | null);
     edit_shot?: (PlanShot | null);
+    split_shot?: (SplitShot | null);
     move_shot?: (string | null);
     delete_shot?: (string | null);
     /**

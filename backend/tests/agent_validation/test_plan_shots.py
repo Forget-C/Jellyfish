@@ -226,4 +226,16 @@ def test_night_factory_design():
         assert moved['shots'][0]['id'] == current(cue)['other_id']
         removed = put(18, delete_shot=other['id'])
         assert other['id'] not in removed['shot_designs'] and current(cue)['changed']
+        put(19, apply_design=local)
+        put(20, apply_design=dict(shot_id=shot['id'], source=cue, status='here', note='第三声', cue_start=3.5))
+        children = [dict(shot, id=str(uuid4()), duration=d) for d in (2, 3)]
+        split = put(21, split_shot=dict(shot_id=shot['id'], kind='sound', note='第二声后切',
+                                        parts=children, second_designs=[camera]))
+        for i, child in enumerate(children):
+            designs = {row['source']: row for row in split['shot_designs'][child['id']]}
+            assert designs[camera]['status'] == ('exception' if i else None)
+            assert designs[cue].get('cue_start') == (1.5 if i else None)
+            assert {row['content']['variation'] for row in designs.values()
+                    if row['part'] == 'objects'} == {'黑衣袖口卷起', '握柄朝下'}
+        assert split == data(client.get(path))
         assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']

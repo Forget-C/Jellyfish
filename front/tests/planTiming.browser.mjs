@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const split = process.argv.includes('--split')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-timing-', port: 37107, apiPort: 38107,
+  prefix: 's09a-timing-', port: split ? 37122 : 37107, apiPort: split ? 38122 : 38107,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -51,11 +52,36 @@ try {
     await rows.nth(i).getByText('林渡 · ' + line.text.slice(i*2, i*2+2), { exact: true }).waitFor()
   }
   assert.equal(await region.getByRole('alert').count(), 0)
-  await save(() => rows.last().getByRole('button', { name: '上移' }).click())
-  await click('返回画布列表')
-  await click('等我')
-  await rows.nth(1).getByText('对白断句').waitFor()
-  await rows.nth(2).getByText('对白重复或错序').waitFor()
+  if (split) {
+    const beforeCut = await send(detail)
+    const start = () => rows.first().getByRole('button', { name: '拆镜', exact: true }).click({ timeout: 5000 })
+    await start()
+    await click('取消拆镜')
+    assert.deepEqual(await send(detail), beforeCut)
+    await start()
+    await region.getByLabel('切点类型').selectOption('dialogue')
+    await region.getByLabel('切点说明').fill('等字后切到手')
+    await region.getByLabel('切点秒数').fill('1')
+    await region.getByLabel('前镜末字').fill('1')
+    await region.getByLabel('后镜画面').fill('手松开')
+    await save(() => click('确认拆镜'))
+    await click('返回画布列表')
+    await click('等我')
+    await rows.first().getByText('林渡 · 等', { exact: true }).waitFor()
+    await rows.nth(1).getByText('林渡 · 我', { exact: true }).waitFor()
+    assert.match(await rows.nth(1).innerText(), /手松开/)
+    assert.match(await rows.first().innerText(), /等字后切到手/)
+    const afterCut = await send(detail)
+    assert.deepEqual(afterCut.shots.slice(2), beforeCut.shots.slice(1))
+    assert.deepEqual(afterCut.shot_splits[0].original, beforeCut.shots[0])
+    assert.equal(await region.getByRole('alert').count(), 0)
+  } else {
+    await save(() => rows.last().getByRole('button', { name: '上移' }).click())
+    await click('返回画布列表')
+    await click('等我')
+    await rows.nth(1).getByText('对白断句').waitFor()
+    await rows.nth(2).getByText('对白重复或错序').waitFor()
+  }
   const current = await region.innerText()
   assert.match(current, /分镜预计合计 · 6 秒/)
   assert.match(current, /明确总时长 · 6 秒/)
