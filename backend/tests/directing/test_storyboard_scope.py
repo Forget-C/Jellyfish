@@ -10,7 +10,7 @@ from tests.directing.storyboard_prompt_fixture import video_prompt_response
 import pytest
 
 from app.models.llm import Model, Provider
-from app.models.studio import Chapter, Character, CharacterImage, ProjectPropLink, Prop, PropImage
+from app.models.studio import Chapter, Character, CharacterImage, FileUsage, ProjectPropLink, Prop, PropImage
 from app.task_worker import TaskWorker
 from tests.directing.storyboard_scope_fixture import START, END, SCRIPT, complex_design
 from tests.directing.test_api import client_for
@@ -21,6 +21,37 @@ async def read_data(client, method, path, body=None):
     response = await client.request(method, path, json=body)
     assert response.is_success, response.text
     return response.json()['data']
+
+
+async def choose_fixed_portrait(client, path):
+    """新分镜只带人物身份，用户在已保存的画布上明确选图并采用到对应制作片段。"""
+    saved = await read_data(client, 'GET', path)
+    doc = saved['document']
+    cards = {card['id']: card for card in doc['cards']}
+    ref = next(card for card in cards.values() if card['type'] == 'reference.character')
+    assert not ref.get('scene_object_source') and not ref.get('image_binding')
+    doc['cards'].append({'id': 'portrait', 'type': 'content.image', 'file_id': 'image1'})
+
+    def connect(source, target, port, key):
+        doc['edges'].append({'id': key, 'source_card': source, 'source_port': 'image',
+                             'target_card': target, 'target_port': port})
+        doc['input_order'].setdefault(target, {}).setdefault(port, []).append(key)
+        return {'canvas_id': doc['id'], 'card_id': source, 'port_id': 'image', 'position': 0}
+
+    ref['image_binding'] = {'file_id': 'image1', 'source': connect('portrait', ref['id'], 'image_source', 'select')}
+    for shot in doc['storyboard']['shots']:
+        for use in shot['reference_uses']:
+            if use['object_id'] != ref['name_binding']['object_id']:
+                continue
+            assert not use['active']
+            model = cards[use['model_card_id']]
+            port = 'image' if model['type'] == 'model.image' else 'subject_image'
+            key = use['binding_id']
+            model['input_bindings'].append({'id': key, 'input_port': port, 'prompt_owned': False,
+                'subject_name': ref['name'] if port == 'subject_image' else None,
+                'source': connect(ref['id'], model['id'], port, key)})
+            use['active'] = True
+    await read_data(client, 'PUT', path, {'request_id': 'pick-portrait', 'expected_revision': saved['revision'], 'document': doc})
 
 
 def verify_productions(document, modality):
@@ -91,6 +122,7 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
             db.add_all([Model(id='scope-text', name='fixture-text', category='text', provider_id='scope-openai'),
                         Model(id='scope-image', name='gpt-image-1', category='image', provider_id='scope-openai'),
                         Model(id='scope-video', name='viduq2', category='video', provider_id='scope-vidu'),
+                        FileUsage(file_id='image1', project_id='p1', usage_kind='generation_upload'),
                         CharacterImage(character_id='scope-character', file_id='image1', is_primary=True)])
         chapter_path = '/api/v1/studio/projects/p1/directing/chapters/ch1'
         chapter = await read_data(client, 'GET', chapter_path)
@@ -119,6 +151,7 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
                 path = canvas_url('/api/v1/studio/generation-canvases/p1/') + task['canvas_id']
                 await read_data(client, 'PUT', path, {'request_id': 'storyboard:' + task['task_id'],
                     'expected_revision': candidate['base_revision'], 'document': candidate['document']})
+                await choose_fixed_portrait(client, path)
                 return path, await read_data(client, 'GET', path)
 
             image_path, image = await build('scope-image')
