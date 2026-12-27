@@ -1657,7 +1657,8 @@ class CanvasAssistant:
                 batch_messages = _canvas_read_batch_messages(runtime, tool_results, context, cards)
                 if read_reference is not None:
                     captured = captured_canvas_read(read_history, CanvasReadReference.model_validate(read_reference), current_turn=turn_id)
-                    page = budgeted_canvas_fragment(captured, offset=options.offset, tool_call_id=runtime.tool_call_id,
+                    page = budgeted_canvas_fragment(captured, offset=options.offset, char_limit=read_reference.char_limit,
+                                                   tool_call_id=runtime.tool_call_id,
                                                    tools=tools, system=system, budget=max_input_tokens,
                                                    messages=batch_messages)
                 elif context is None:
@@ -1687,8 +1688,8 @@ class CanvasAssistant:
                     page = budgeted_tool_page(context, candidates, options=options, limit=min(options.limit, page_size),
                                              runtime=runtime, tools=tools, system=system, budget=max_input_tokens,
                                              messages=batch_messages)
-                    if read_names and options.view == 'detail':
-                        ids = {card['id'] for card in json.loads(page)['cards']}
+                    if read_names and options.view == 'detail' and not (receipt := json.loads(page)).get('summarized'):
+                        ids = {card['id'] for card in receipt['cards']}
                         observed_cards = card_read_details(read_names[0], [card for card in candidates if card['id'] in ids],
                                                           read_names[1])
                 if checkpoint:
@@ -2441,7 +2442,7 @@ def budgeted_tool_page(context, cards, *, options, limit, runtime, tools, system
     return _empty_canvas_page(context, cards, options)
 
 
-def budgeted_canvas_fragment(captured, *, offset, tool_call_id, tools, system, budget, messages):
+def budgeted_canvas_fragment(captured, *, offset, char_limit, tool_call_id, tools, system, budget, messages):
     """Read the frozen evidence without turning a large result into another oversized result."""
     if captured is None:
         unavailable = json.dumps({'status': 'unavailable', 'reason': '此会话没有匹配的已读画布依据。'}, ensure_ascii=False)
@@ -2458,7 +2459,7 @@ def budgeted_canvas_fragment(captured, *, offset, tool_call_id, tools, system, b
         return (empty if _canvas_read_fits_request(empty, tool_call_id, tools, system, budget, messages)
                 else _CONTEXT_LIMITED_READ)
     return largest_tool_result_fragment(
-        len(raw), offset, encode, budget,
+        min(len(raw), offset + char_limit) if char_limit else len(raw), offset, encode, budget,
         fits_request=lambda fragment: _canvas_read_fits_request(fragment, tool_call_id, tools, system, budget, messages),
     ) or _CONTEXT_LIMITED_READ
 
