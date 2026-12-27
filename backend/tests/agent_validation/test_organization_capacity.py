@@ -129,19 +129,13 @@ def test_pair_planning_bounds_remaining_work():
 @pytest.mark.parametrize('guard', ['manual', 'identity', 'quote'])
 def test_cross_batch_evidence_survives_only_with_compatible_endpoints(guard):
     from app.core.contracts.directing.scene_objects import StoryGroup
-    from app.models.directing import StoryboardDraft
+    from .test_organization_preview import scenario
     from app.models.task import Task
     from app.services.chapters.storyboard_batches import combine
     from app.services.chapters.storyboard_organization import draft_scene_context, preview
     from app.services.chapters.storyboards import read_draft
 
-    scenes = [dict(id=key, title=key, span=dict(start=i * 5, end=i * 5 + 5)) for i, key in enumerate('abc')]
-    row = StoryboardDraft(id=uuid4().hex, name='雨天', stage='configure', revision=1,
-                          raw_text='红伞落地。红伞撑开。红伞收起。', scenes=scenes)
-    members = {key: dict(id=key, scene=key, story=key, task='source', kind='prop', name='红伞',
-                         excerpt=row.raw_text[i * 5:i * 5 + 5], description='', label=None, group_name=None,
-                         appearance='default', fresh=True, adopted=False, protected=False, unknown=False,
-                         edited=False, requested=False) for i, key in enumerate('abc')}
+    row, members = scenario()
     if guard == 'identity':
         members['a']['source_identity_id'] = 'first'
         members['c']['source_identity_id'] = 'second'
