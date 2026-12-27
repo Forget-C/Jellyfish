@@ -45,6 +45,12 @@ def test_capability_reads_and_explicit_probe():
         history = MODEL + '/capability-verifications'
         assert client.get(history).raise_for_status().json()['data'] == []
         assert client.get(MODEL).raise_for_status().json()['data']['effective_capabilities']
+        for path, body in [
+            (PROVIDER + '/test-call', dict(category='text', model='gpt-4o', prompt='生成本章分镜')),
+            (history, dict(capability='tool_calling', messages=[dict(role='user', content='分析章节')])),
+        ]:
+            assert client.post(path, json=body).status_code == 422
+        assert client.get(history).raise_for_status().json()['data'] == []
         assert not receipts
         checked = client.post(history, json=dict(capability='tool_calling')).raise_for_status().json()['data']
         assert checked['outcome'] == 'passed', checked
@@ -54,6 +60,8 @@ def test_capability_reads_and_explicit_probe():
         failed = client.post(PROVIDER + '/test-call', json=dict(category='text', model='gpt-4o'))
         assert failed.raise_for_status().json()['data']['outcome'] == 'remote_error'
         assert len(receipts) == 3
+        assert receipts[0]['request']['tools'][0]['function']['name'] == 'verify_capability'
+        assert receipts[2]['request']['messages'] == [dict(role='user', content='回复 OK')]
 
 
 def test_cancel_optimization_during_candidate_poll():
