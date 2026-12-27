@@ -10,7 +10,7 @@ from .controlled import BACKEND, CHAPTER, provider, wait_for, workload
 from .shooting_baseline import count_updates, rss, update_metrics
 
 
-@pytest.mark.parametrize('scope', ['all', 'custom', 'replace', 'move', 'queries', 'limit', 'repeat', 'organization-read', 'followup', 'settled'])
+@pytest.mark.parametrize('scope', ['backtrack', 'proof', 'partial', 'all', 'custom', 'replace', 'move', 'queries', 'limit', 'repeat', 'organization-read', 'followup', 'settled'])
 def test_manual_organization(scope):
     assert not (BACKEND / '.env').exists()
     with workload(answers(scope), provider_handler=provider) as (client, database, receipts, launch):
@@ -20,8 +20,10 @@ def test_manual_organization(scope):
 
         path = CHAPTER + '/storyboard-drafts/' + str(uuid4())
         query = dict(project_id='project')
-        keys = {'queries': 'abc', 'limit': 'abcdefghijkl'}.get(scope, 'ab')
+        keys = {'proof': 'abc', 'backtrack': 'abc', 'queries': 'abc', 'limit': 'abcdefghijkl'}.get(scope, 'ab')
         raw = '红伞落地。蓝帽落地。' + '空场无人。' * (len(keys) - 2)
+        if scope in ('proof', 'backtrack'):
+            raw = '红伞落地。蓝帽落地。绿鞋落地。'
         data(client.patch(CHAPTER, json=dict(raw_text=raw,
                                             expected_basis_version=data(client.get(CHAPTER))['basis_version'])))
         scenes = [dict(id=key, title=key, span=dict(start=i * 5, end=i * 5 + 5)) for i, key in enumerate(keys)]
@@ -29,7 +31,8 @@ def test_manual_organization(scope):
                                                             stage='configure', scenes=scenes)))
         client.headers['X-Storyboard-Window'] = str(uuid4())
         data(client.post(path + '/editor', params=query, json=dict(action='open')))
-        for key, name in zip('ab', ['红伞', '蓝帽'], strict=True):
+        names = ['红伞', '蓝帽', '绿鞋'] if scope in ('proof', 'backtrack') else ['红伞', '蓝帽']
+        for key, name in zip(keys[:len(names)], names, strict=True):
             body = dict(revision=draft['revision'], scene_id=key, scope='object', object_id='new',
                         choices={'new': None}, object_kind='prop', object_action='add', object_name=name,
                         object_span=dict(start=0, end=5))
@@ -40,11 +43,11 @@ def test_manual_organization(scope):
 
         before = overview()['items']
         visible = {row['candidate']['id']: row['task_id'] for row in before}
-        members = visible if scope == 'all' else {
+        members = visible if scope in ('all', 'partial', 'proof', 'backtrack') else {
             row['candidate']['id']: row['task_id'] for row in before if row['candidate']['name'] == '红伞'
         }
         body = dict(request_id=str(uuid4()), revision=draft['revision'],
-                    scope='all' if scope == 'all' else 'custom', members=members, visible=visible)
+                    scope='all' if scope in ('all', 'partial', 'proof', 'backtrack') else 'custom', members=members, visible=visible)
         if scope in ('replace', 'move'):
             mismatch = dict(body, request_id=str(uuid4()), members=dict.fromkeys(members, 'other-task'))
             assert client.post(path + '/object-organization', params=query, json=mismatch).status_code == 409
@@ -93,6 +96,32 @@ def test_manual_organization(scope):
                 assert entry['stale'] and entry['reason'] == 'expired'
                 assert len(receipts) == 1
                 return
+            if scope in ('proof', 'backtrack'):
+                assert outcome['usage']['plan']['requests'] == len(receipts) == 5
+                assert outcome['usage']['plan']['corrections'] == 2
+                assert outcome['usage']['plan']['tools'] == 1
+                report = opened['report']
+                first, second = report['corrections']
+                if scope == 'backtrack':
+                    assert outcome['result']['repair_stop'] == 'correction_limit'
+                    assert first['accepted'] and not second['accepted']
+                    assert report['links'][1]['left_quote'] == '蓝帽落地。'
+                    assert len(report['links'][1]['missing']) == 1
+                    return
+                assert first['accepted'] and second['accepted']
+                assert len(first['rejected'][0]['missing']) == 2
+                assert len(second['rejected'][0]['missing']) == 1
+                assert len(report['links']) == 2
+                assert all(link['reason'] == 'suggestion' for link in report['links'])
+                assert any(msg['role'] == 'tool' and '蓝帽落地。' in msg['content']
+                           for msg in receipts[3]['request']['messages'])
+                return
+            if scope == 'partial':
+                assert len(receipts) == 3
+                assert outcome['usage']['plan']['corrections'] == 1
+                assert sorted(item['reason'] for item in opened['report']['preview']) == ['independent', 'unfinished']
+                assert outcome['result']['repair_stop'] == 'no_progress'
+                return
             if scope in ('limit', 'repeat'):
                 assert outcome['usage']['plan']['tools'] == (10 if scope == 'limit' else 1)
                 assert len(receipts) == (13 if scope == 'limit' else 4)
@@ -140,7 +169,19 @@ def test_manual_organization(scope):
 def answers(scope):
     """首次故意漏交，补读第二场后只对已送达的缺项作出判断。"""
     yield '{"clues":[]}', 'stop'
+    if scope in ('proof', 'backtrack'):
+        yield from proof_replies(scope)
+        return
     yield '{"groups":[]}', 'stop'
+    if scope == 'partial':
+        def partial(request):
+            message = next(row for row in request['messages'] if row['role'] == 'user')
+            item = json.loads(message['content'])['organization_repair']['members'][0]
+            return json.dumps(dict(groups=[], decisions=[dict(member=item['id'], outcome='independent', evidence=item['excerpt'])]))
+
+        yield partial, 'stop'
+        yield '{"groups":[]}', 'stop'
+        return
     call = dict(index=0, id='look', type='function',
                 function=dict(name='read_organization_scene', arguments='{"scene":"b"}'))
     if scope in ('limit', 'repeat'):
@@ -226,3 +267,29 @@ def test_reextract_same_member_invalidates_original_organization_scope():
         assert (entry['id'], entry['task'], entry['stale']) == (current, second, False)
         assert len(receipts) == 3
         print('replacement', first, original, second, current, task, entry['reason'])
+
+
+def proof_replies(scope):
+    def initial(request):
+        message = next(row for row in request['messages'] if row['role'] == 'user')
+        items = json.loads(message['content'])['organization_members']
+        a, b, c = sorted(items, key=lambda item: item['scene'])
+        links = [dict(left=a['id'], right=b['id'], basis='identity', left_quote=a['excerpt'], right_quote=b['excerpt']),
+                 dict(left=b['id'], right=c['id'], basis='identity', left_quote='蓝帽', right_quote='绿鞋')]
+        return json.dumps(dict(groups=[dict(members=[a['id'], b['id'], c['id']], evidence='落地', links=links)]))
+
+    def amend(request):
+        message = next(row for row in request['messages'] if row['role'] == 'user')
+        data = json.loads(message['content'])['organization_repair']
+        link, = data['rejected_links']
+        quote = '绿鞋' if len(link['missing']) == 2 else '绿鞋落地。'
+        patch = dict(left=link['left'], right=link['right'], basis='identity', left_quote='蓝帽落地。', right_quote=quote)
+        if scope == 'backtrack' and len(link['missing']) == 1:
+            patch.update(left_quote='蓝帽', right_quote='绿鞋')
+        return json.dumps(dict(groups=[dict(members=[link['left'], link['right']], evidence='落地', links=[patch])]))
+
+    yield initial, 'stop'
+    yield [dict(index=0, id='read-b', type='function',
+                function=dict(name='read_organization_scene', arguments='{"scene":"b"}'))], 'tool_calls'
+    yield amend, 'stop'
+    yield amend, 'stop'

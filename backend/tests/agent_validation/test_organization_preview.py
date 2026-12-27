@@ -149,3 +149,20 @@ def test_missing_proof_identifies_only_unsupported_endpoint():
     assert links[0]['effective'] and entries['b']['story'] == 'a'
     assert not links[1]['effective'] and links[1]['missing'] == ['c']
     assert entries['c']['reason'] == 'invalid_evidence'
+
+
+def test_recheck_after_manual_release_obeys_new_counterevidence():
+    row, members = scenario()
+    pair = [('a', 'b', 'identity')]
+    members['b']['protected'] = True
+    entries, _ = project(row, members, pair)
+    assert entries['b']['reason'] == 'protected'
+    members['b']['protected'] = False
+    entries, links = project(row, members, pair)
+    assert links[0]['effective'] and entries['b']['story'] == 'a'
+    unchanged = entries['c']
+    members['a']['source_identity_id'] = 'first'
+    members['b']['source_identity_id'] = 'second'
+    entries, links = project(row, members, pair)
+    assert entries['c'] == unchanged
+    assert not links[0]['effective'] and entries['b']['reason'] == 'protected'
