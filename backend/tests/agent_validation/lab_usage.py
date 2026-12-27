@@ -16,12 +16,18 @@ def _metered(requests, _case):
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             requests.append(body)
             case = body.get('messages', body.get('input'))[0]['content']
+            if case == 'timeout':
+                sleep(.6)
+                return
             if case.isdigit():
                 self.send_error(int(case))
                 return
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
+            if case == 'headers':
+                sleep(.6)
+                return
             reports = {
                 'split': [{'prompt_tokens': 8, 'prompt_tokens_details': {'cached_tokens': 3}},
                           {'completion_tokens': 0, 'cost_micros': 0}],
@@ -106,3 +112,21 @@ def _late_usage(state):
     assert settle_request(updated, ref, report, False)[0] == updated
     with pytest.raises(ProviderDataError):
         settle_request(updated, ref, ProviderChatResult([], {'completion_tokens': 3}), False)
+
+
+def test_timeout_after_provider_received_request():
+    with workload(None, provider_handler=_metered) as (client, database, requests, _):
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("UPDATE models SET params=? WHERE id='model'", (json.dumps({'timeout': .2}),))
+        session = client.post('/api/v1/studio/experiment-sessions', json={'lab_type': 'text'}).json()['data']['id']
+        url = '/api/v1/studio/chat/sessions/text/' + session
+        for case in ('timeout', 'headers'):
+            assert _submit(client, url, case, 'model', case)['type'] == 'turn.failed'
+        assert [r['messages'][0]['content'] for r in requests] == ['timeout', 'headers']
+        with closing(sqlite3.connect(database)) as db:
+            rows = db.execute("SELECT payload FROM experiment_messages WHERE role='user' ORDER BY sequence")
+            unknown, sent = [next(iter(json.loads(row[0])['_execution_progress']['calls'].values())) for row in rows]
+        assert unknown['status'] == 'unknown' and unknown['reserved']['requests'] == 1
+        assert not unknown['settled']
+        assert sent['status'] == 'sent' and sent['settled'] == {'requests': 1}
+        assert sent['reserved']['input'] > 0 and sent['reserved']['output'] > 0
