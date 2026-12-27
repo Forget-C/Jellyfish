@@ -7,7 +7,7 @@
  */
 export type ShotProductionPosition = {
     position_id: string;
-    purpose: 'start_frame' | 'end_frame' | 'key_frame' | 'video' | 'segment' | 'external' | 'live_action' | 'audio' | 'black' | 'post' | 'note';
+    purpose: 'start_frame' | 'end_frame' | 'key_frame' | 'image' | 'video' | 'segment' | 'external' | 'live_action' | 'audio' | 'black' | 'post' | 'note';
     start?: string;
     end?: string;
     handoff?: string;

@@ -946,6 +946,7 @@ export type { SplitReceipt } from './models/SplitReceipt';
 export type { SplitShot } from './models/SplitShot';
 export type { SplitTarget } from './models/SplitTarget';
 export type { StageUsage } from './models/StageUsage';
+export type { StillPosition } from './models/StillPosition';
 export type { StopGeneration } from './models/StopGeneration';
 export type { StoryAdjustment } from './models/StoryAdjustment';
 export type { StoryboardAnswer } from './models/StoryboardAnswer';

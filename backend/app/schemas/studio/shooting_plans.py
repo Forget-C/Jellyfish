@@ -363,7 +363,17 @@ class VideoPosition(BaseModel, extra="forbid", allow_inf_nan=False, str_strip_wh
     references: list[Literal["image", "video", "audio"]] = Field(default_factory=list)
 
 
+class StillPosition(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """主拍法下的单张图片或外部要求。项目图片仅作为计划来源。"""
+    shot_id: UUID
+    approach_id: UUID
+    position: ShotProductionPosition
+    source: str = Field("", max_length=512)
+    file_id: str | None = Field(None, min_length=1, max_length=64)
+
+
 class PlanSave(BaseModel):
+    plan_still: StillPosition | None = Field(None, description="按位置新增或修改一项图片或外部安排")
     plan_video: list[VideoPosition] | None = Field(None, min_length=1, description="同镜主拍法的完整视频安排")
     adopt_structure: str | None = Field(None, min_length=1, max_length=64, description="采用本修订明确授权的结构建议")
     adopt_draft: str | None = Field(None, min_length=1, max_length=64, description="采用已审分镜任务中的合格镜头")
@@ -441,6 +451,7 @@ class PlanRead(PlanIdentity):
     shot_splits: list[ShotSplitRecord] = Field(default_factory=list)
     shots: list[PlanShot] = Field(default_factory=list)
     adopted_drafts: dict[str, list[UUID | None]] = Field(default_factory=dict, description="按任务内候选顺序记录正式镜头编号，未采用为 null")
+    still_positions: list[StillPosition] = Field(default_factory=list)
     video_positions: list[VideoPosition] = Field(default_factory=list)
     video_models: dict[str, str | None] = Field(default_factory=dict, description="按正式场次保存的目标模型编号，null 仅做设计")
     requirements: PlanRequirements | None

@@ -15,8 +15,13 @@ import type { PlanShot } from './PlanShot';
 import type { PlanVideoSelection } from './PlanVideoSelection';
 import type { SharedLook } from './SharedLook';
 import type { SplitShot } from './SplitShot';
+import type { StillPosition } from './StillPosition';
 import type { VideoPosition } from './VideoPosition';
 export type PlanSave = {
+    /**
+     * 按位置新增或修改一项图片或外部安排
+     */
+    plan_still?: (StillPosition | null);
     /**
      * 同镜主拍法的完整视频安排
      */
