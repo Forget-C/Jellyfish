@@ -686,7 +686,9 @@ try {
     const full = page.getByLabel('当前展开全文').first()
     assert.equal(await full.textContent(), '摄影机全程跟拍\n摄影机全程跟拍\n强调\n摄影机全程跟拍\n对白：别动！')
     const limit = page.getByLabel('手填字符上限').first()
-    await limit.fill('10', { timeout: 3000 })
+    await limit.fill('0', { timeout: 3000 })
+    await page.getByText('字符上限应为正整数').waitFor({ timeout: 3000 })
+    await limit.fill('10')
     await click('移除这行固定文字')
     await page.getByText(/仍超限.*手动/).waitFor({ timeout: 3000 })
     assert.equal(await full.textContent(), '摄影机全程跟拍\n强调\n摄影机全程跟拍\n对白：别动！')
@@ -696,6 +698,16 @@ try {
     await page.getByRole('button', { name: '取消编辑', exact: true }).click()
     assert.equal(await full.textContent(), '开头摄影机全程跟拍，结尾')
     assert.deepEqual(await send(detail), result)
+    await click('编辑摄影方向')
+    await page.getByLabel('摄影场次').selectOption('mill')
+    await page.getByLabel('本场摄影方向').fill('从侧面跟拍')
+    const change = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('采用摄影方向')
+    const updated = (await (await change).json()).data
+    assert.deepEqual(updated.position_prompts, result.position_prompts)
+    assert.deepEqual(await send(detail), updated)
+    await page.getByText('开头从侧面跟拍，结尾', { exact: true }).first().waitFor({ timeout: 4000 })
+    result = updated
   }
   if (references) {
     for (const kind of ['图片', '视频']) {

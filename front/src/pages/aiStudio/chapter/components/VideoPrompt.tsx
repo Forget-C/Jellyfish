@@ -5,7 +5,7 @@ import { usePromptImages } from './PromptImages'
 import { useState } from 'react'
 import type { PlanRead, PlanShot, VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-import { videoDraft, missingLine } from './videoDraft'
+import { videoDraft } from './videoDraft'
 import type { ShotChange } from './ShootingPlanName'
 
 export function VideoPrompt({ row, previous, shot, plan, busy, save, model }: {
@@ -30,7 +30,6 @@ export function VideoPrompt({ row, previous, shot, plan, busy, save, model }: {
     ? !source ? '请核对图片来源' : source.file_id ? '动态承接图片已绑定，请核对首帧输入' : '动态承接等待图片'
     : 'position_id' in bridge ? '等待前段输出的文件末帧'
     : 'file_id' in bridge ? '固定承接图片已指定，请核对首帧输入' : '等待人工选帧')
-  const missing = draft.text && missingLine(text, draft.text)
   return <div style={{ overflowWrap: 'anywhere' }}>
     <p>{row.start_seconds}–{row.end_seconds} {t('秒')} · {t('视频提示词')} · {t(edit !== undefined || images.changed ? '尚未保存' : saved ? '已保存' : '按设计编写')}
       {' · '}{t('提示词限制未知')}{problem && <strong> · {t(problem)}</strong>}
@@ -44,9 +43,8 @@ export function VideoPrompt({ row, previous, shot, plan, busy, save, model }: {
     </div>)}
     {(!problem || saved) && <>
       <PromptPreview row={row} designs={plan.shot_designs?.[shot_id] ?? []} text={text} setEdit={setEdit}
-        busy={busy || !!problem} label="视频提示词正文" />
+        busy={busy || !!problem} draft={draft.text} label="视频提示词正文" />
       <fieldset disabled={busy || !!problem} style={{ border: 0, padding: 0, minWidth: 0 }}>{images.picker}</fieldset>
-      {missing && <p role="alert">{t('请核对覆盖和先后顺序')} · {missing}</p>}
       {edit !== undefined && <p>{t('直接编辑可能偏离设计。若要改变拍法，请先调整设计。')}
         <a href={'#plan-shot-' + shot_id}>{t('返回本镜设计')}</a></p>}
       <PromptActions revision={plan.revision} saved={saved} draft={draft.text} blocked={!!problem}
@@ -56,6 +54,8 @@ export function VideoPrompt({ row, previous, shot, plan, busy, save, model }: {
         <p>{saved.basis.shot.technique} · {saved.basis.position.start_seconds}–{saved.basis.position.end_seconds} {t('秒')}
           {' · '}{saved.basis.position.position.start} → {saved.basis.position.position.end}
           {' · '}{saved.basis.position.segment?.action} · {saved.basis.position.segment?.sound}</p>
+        {saved.basis.designs.map((item: NonNullable<PlanRead['shot_designs']>[string][number]) =>
+          <div key={item.source}>{item.source} · {item.content.text} · {item.note}</div>)}
       </details>}
     </>}
   </div>

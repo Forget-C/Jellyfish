@@ -99,7 +99,7 @@ function StillPrompt({ shot, plan, row, busy, save }: {
     <legend>{t(purposes[purpose])} · {t('按设计编写')}</legend>
     {'issue' in result && <div>{t(result.issue)} · {t('可手动编写')}</div>}
     <PromptPreview row={row} designs={plan.shot_designs?.[shot_id] ?? []} text={text} setEdit={setEdit}
-      busy={busy} label="图片提示词正文" />
+      busy={busy} draft={'text' in result ? result.text : undefined} label="图片提示词正文" />
     {images.picker}
     <PromptActions revision={plan.revision} saved={saved} draft={'text' in result ? result.text : undefined}
       prompt={{ shot_id, approach_id, position_id, purpose, text, references: images.references }}
