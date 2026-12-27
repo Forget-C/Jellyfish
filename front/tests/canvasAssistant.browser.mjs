@@ -47,6 +47,7 @@ const admissions = process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY === 'receipts
   ? { release: false } : undefined
 const reviewCalls = []
 const repairGenerations = []
+const submitText = '请按当前配置生成一版'
 const approvalReviews = []
 const reviewInputs = []
 const prompts = []
@@ -161,6 +162,7 @@ const provider = createHttpServer(async (request, response) => {
   }
   if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && !tools && stream) {
     repairGenerations.push(feedbackText)
+    if (repairGenerations.length === 2) await new Promise(resolve => replyGates.set(submitText, resolve))
     const delta = { role: 'assistant', content: feedbackText }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     response.end('data: ' + JSON.stringify({ id: 'generated', model, choices: [{ index: 0, delta, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n')
@@ -452,7 +454,9 @@ const provider = createHttpServer(async (request, response) => {
     const editChange = change => ({ kind: 'edit_field', change })
     const preview = groups => ({ name: 'preview_canvas_changes', arguments: JSON.stringify({ groups }) })
     let answer = { role: 'assistant', content: requestEdit ? '已给出修改建议' : useSkill ? '建议保持景别，再选择机位。' : '找到原先的草稿' }
-    if (result && process.env.CANVAS_ASSISTANT_PREPARE_ONLY) {
+    if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && draftText === submitText) {
+      answer = { role: 'assistant', content: '按当前配置提交。' }
+    } else if (result && process.env.CANVAS_ASSISTANT_PREPARE_ONLY) {
       const review = draft.cards.find(card => card.id === 'check')
       const requirement = (requirement_id, text, sources) => editChange({ card_id: review.id, text,
         target: { kind: 'acceptance_requirement', requirement_id, sources } })
@@ -1412,9 +1416,47 @@ try {
       }
       throw Error('未生成指定版本')
     }
-    const first = await generate('original')
+    const direct = await generate('original')
+    await page.reload()
+    await page.locator('[data-card-id="target"]').click()
+    await open()
+    await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(submitText)
+    await panel.getByRole('button', { name: '发送消息' }).click()
+    for (let i = 0; i < 120 && !replyGates.has(submitText); i++) await delay(100)
+    assert.ok(replyGates.has(submitText))
+    await panel.getByRole('button', { name: '关闭画布助手' }).click()
+    const version = async () => {
+      const turns = (await readCanvasChat(free.id)).turns.filter(turn => turn.text === submitText)
+      assert.equal(turns.length, 1)
+      return turns[0].generation.versions[0]
+    }
+    const admission = await version()
+    const runs = (await request('/runtime')).runs
+    assert.equal(runs.length, 2)
+    const task = id => runs.find(run => run.id === id).nodes[0].task_id
+    assert.ok(['queued', 'running'].includes(admission.state))
+    assert.notEqual(task(direct.run_id), task(admission.run_id))
+    for (const [id, source] of [[direct.run_id, 'user'], [admission.run_id, 'assistant']]) {
+      const result = await (await fetch(api + '/api/v1/film/tasks/' + task(id) + '/result')).json()
+      assert.equal(result.data.operation_source, source)
+    }
+    assert.deepEqual((await request(checks + '/products')).map(row => row.run_id), [direct.run_id])
+    assert.equal(reviewCalls.length, 0)
+    replyGates.get(submitText)()
+    await page.reload()
+    await open()
+    await panel.getByText('已授权生成版本数 1 · 已生成', { exact: true }).waitFor()
+    const completed = await version()
+    assert.equal(completed.request_id, admission.request_id)
+    assert.equal(completed.run_id, admission.run_id)
+    assert.equal(completed.state, 'succeeded')
+    const first = (await request(checks + '/products')).find(row => row.run_id === admission.run_id)
+    assert.ok(first)
+    assert.equal(reviewCalls.length, 0)
+    console.log({ direct: direct.run_id, assistant: first.run_id, task: task(first.run_id) })
     const path = checks + '/products/' + first.run_id + '/' + first.node_id + '/0'
     const plan = await request(path)
+    assert.equal(reviewCalls.length, 0)
     const report = await request(path + '/runs', { request_id: 'first', expected_revision: plan.revision,
       basis_hash: plan.basis.basis_hash, expected_calls: 1 })
     const history = page.getByRole('region', { name: '检查报告' })
@@ -1452,9 +1494,11 @@ try {
     } finally {
       await reader.close()
     }
-    assert.deepEqual(repairGenerations, ['左手持伞'])
+    assert.deepEqual(repairGenerations, ['左手持伞', '左手持伞'])
     assert.equal(reviewCalls.length, 1)
-    assert.equal((await request(checks + '/products')).length, 1)
+    assert.deepEqual((await request(checks + '/products')).map(row => row.run_id), [first.run_id])
+    assert.deepEqual((await request('/runtime')).runs.map(run => run.nodes[0].task_id),
+      runs.map(run => run.nodes[0].task_id))
     const second = await generate('repaired')
     await reopen()
     await history.getByText(/已应用 ·/).click()
@@ -1466,6 +1510,7 @@ try {
     await history.locator('blockquote').filter({ hasText: '右手持伞' }).first().waitFor()
     const [review, original] = await request(checks + '/reports')
     assert.equal(original.id, report.id)
+    assert.deepEqual(repairGenerations, ['左手持伞', '左手持伞', '右手持伞'])
     assert.equal(review.repair_id, original.repairs[0].id)
     assert.deepEqual(original.repairs[0].review_ids, [review.id])
     assert.deepEqual(reviewCalls.map(call => call.output_text), ['左手持伞', '右手持伞'])

@@ -65,6 +65,7 @@ async def _controlled_text_generation(runtime, monkeypatch, second_started=None,
 @pytest.mark.parametrize(('action', 'expected'), [
     ('stop', ['succeeded', 'succeeded']),
     ('withdraw_other', ['succeeded'] * 3),
+    ('stop_reply', ['succeeded'] * 3),
     ('cancel', ['succeeded', 'cancelled', 'succeeded']),
 ])
 async def test_three_versions_keep_independent_deliveries(runtime, monkeypatch, action, expected):
@@ -94,6 +95,28 @@ async def test_three_versions_keep_independent_deliveries(runtime, monkeypatch, 
                 cancelled = await runtime.client.post(endpoint + f"/runs/{second['id']}/cancel" + suffix)
                 assert cancelled.status_code == 200, cancelled.text
                 assert cancelled.json()['data']['nodes'][0]['task_id'] == second['nodes'][0]['task_id']
+            elif action == 'stop_reply':
+                replying, proceed = asyncio.Event(), asyncio.Event()
+                original_send = httpx.AsyncClient.send
+
+                async def hold_reply(client, request, **kwargs):
+                    if request.url.host == 'frozen.test':
+                        replying.set()
+                        await proceed.wait()
+                    return await original_send(client, request, **kwargs)
+
+                monkeypatch.setattr(httpx.AsyncClient, 'send', hold_reply)
+                reply = asyncio.create_task(observe_canvas_turn(runtime.client, assistant, json={
+                    **command, 'request_id': 'question', 'text': '只给我一句提示词建议',
+                }))
+                try:
+                    await asyncio.wait_for(replying.wait(), 5)
+                    stop = canvas_chat_action_url(assistant, '/turns/question/stop/snapshot')
+                    stopped = await runtime.client.post(stop)
+                    assert stopped.status_code == 200, stopped.text
+                finally:
+                    proceed.set()
+                    await reply
             else:
                 target = 'variants'
                 if action == 'withdraw_other':
@@ -119,6 +142,9 @@ async def test_three_versions_keep_independent_deliveries(runtime, monkeypatch, 
         finally:
             resumed.text_pool.shutdown(wait=False)
     history = (await read_canvas_chat_snapshot(runtime.client, assistant)).json()['data']['history']
+    if action == 'stop_reply':
+        question = history['turns'][1]
+        assert question['stopped'] and not question['reply'] and not question['generation']
     if action == 'withdraw_other':
         withdrawn = history['turns'][1]['generation']
         assert withdrawn['state'] == 'stopped' and withdrawn['versions'] == []
