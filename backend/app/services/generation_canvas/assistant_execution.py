@@ -30,6 +30,7 @@ from app.services.chat.tool_results import model_input_tokens
 from app.services.execution_limits import OPERATION_LIMITS
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit
 from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
+from app.services.generation_canvas.errors import diagnostic
 from app.services.generation_canvas.store import CanvasStore
 from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch, reserve_request, save_ledger, settle_request
 from app.services.llm.task_dispatch import on_dispatch_loop
@@ -81,9 +82,11 @@ def _intent(request):
                                        if key not in ('request_id', 'stream_reply')})
 
 
-def require_new_intent(request, pending, turns):
+def require_new_intent(request, pending, turns, compaction=None):
     """中断轮可能已被其他独立工作归档，仍按原调用的最新回执判定。"""
     intent = _intent(request)
+    if any(state.get('intent') == intent for state in (compaction or {}).get('retired', [])):
+        raise HTTPException(409, 'Assistant request still awaiting a receipt')
     if (pending and _intent(pending['command']) == intent
             and (not pending.get('failure_reply') or has_pending_dispatch(pending.get('execution_progress')))):
         raise HTTPException(409, 'Resume the original assistant turn')
@@ -348,6 +351,8 @@ async def reserve_reply(access, db, body, caps, model_id):
                 current.pending_request = {**latest, 'execution_progress': updated}
             else:
                 turn = await writer.get(CanvasAssistantTurn, (access.canvas_id, turn_id), with_for_update=True)
+                if _settle_retired(current, ref, response):
+                    return
                 if turn and ref.call_id in (turn.execution_progress or {}).get('calls', {}):
                     turn.execution_progress, _ = settle_request(turn.execution_progress, ref, response, False)
                 return
@@ -360,6 +365,47 @@ async def reserve_reply(access, db, body, caps, model_id):
             raise IncompleteCanvasReply('模型连接中断，回复未完成。')
 
     return on_dispatch_loop(settle)
+
+
+def reset_progress(session, archived):
+    """已知未决回执先核实。在途压缩或已停止的在途回复仅保留计量，不保留正文。"""
+    retired = []
+    pending = (session.pending_request or {}).get('execution_progress')
+    for state in [*(session.compaction or {}).get('retired', []), pending, *archived]:
+        if not state:
+            continue
+        progress = {**state}
+        compression = progress.pop('compaction', None)
+        for ledger in (progress, compression):
+            if not has_pending_dispatch(ledger):
+                continue
+            calls = ledger.get('calls', {})
+            if (ledger.get('pending_tasks') or any(
+                    call['status'] in ('sent', 'partial', 'unknown')
+                    or (call['status'] == 'reserved' and ledger.get('requests', {}).get(key, {}).get('approval'))
+                    for key, call in calls.items())):
+                raise diagnostic('CANVAS_ASSISTANT_RECEIPT_PENDING', '请先核实助手未确认的模型回执，再重置对话。',
+                                 {'canvas_id': session.canvas_id}, status=409, blocks=['reset'])
+            retired.append({key: ledger[key] for key in (
+                'calls', 'requests', 'layers', 'operation_id', 'initiator', 'tenant_id', 'scope', 'intent', 'goal',
+            ) if key in ledger})
+    return {'retired': retired} if retired else None
+
+
+def _settle_retired(session, ref, response):
+    """旧调用按原标识结算，禁止用正文或原工具结果推进新对话。"""
+    if not session:
+        return False
+    retired = list((session.compaction or {}).get('retired', []))
+    for index, ledger in enumerate(retired):
+        if ref.call_id in ledger['calls']:
+            updated, _ = settle_request(ledger, ref, response, False)
+            retired.pop(index)
+            if has_pending_dispatch(updated):
+                retired.append(updated)
+            session.compaction = {'retired': retired} if retired else None
+            return True
+    return False
 
 
 def compaction_dispatch(access, session, material, caps):
@@ -390,7 +436,7 @@ def compaction_dispatch(access, session, material, caps):
         if (state['scope'] != scope or state['initiator'] != principal.user.user_id
                 or state['tenant_id'] != principal.membership.tenant_id or time() >= deadline):
             raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
-        if (has_pending_dispatch(state) or any(call['status'] == 'unknown' for call in state.get('calls', {}).values())
+        if (has_pending_dispatch(state)
                 or (state.get('owner') != owner and state.get('until', 0) > time())):
             raise HTTPException(409, 'CHAT_COMPACTION_BUSY')
         state = {**state, 'owner': owner, 'until': deadline, 'model_id': model_id, 'basis': digest}
@@ -414,12 +460,15 @@ def compaction_dispatch(access, session, material, caps):
                 row = await writer.get(CanvasAssistantTurn, key, with_for_update=True)
                 active = unchanged(latest)
                 ledger = ((row.execution_progress if row else None) or {}).get('compaction', {})
-                if ref.call_id not in ledger.get('calls', {}):
+                if _settle_retired(latest, ref, response):
+                    active = False
+                elif ref.call_id not in ledger.get('calls', {}):
                     raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
-                settled, reason = settle_request(ledger, ref, response, active)
-                if not active or reason != 'stop' or not (response.choices[0].text or '').strip():
-                    settled.pop('until', None)
-                row.execution_progress = {**row.execution_progress, 'compaction': settled}
+                else:
+                    settled, reason = settle_request(ledger, ref, response, active)
+                    if not active or reason != 'stop' or not (response.choices[0].text or '').strip():
+                        settled.pop('until', None)
+                    row.execution_progress = {**row.execution_progress, 'compaction': settled}
             if not active:
                 raise HTTPException(409, 'CHAT_COMPACTION_CHANGED')
             if not isinstance(response, str) and reason != 'stop':
