@@ -1,4 +1,5 @@
 // 样本 K、O。只在第 46 票前的隔离服务提交旧槽位，切换后重读同库。
+import { migratePortraitFixture } from './portraitCutover.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -9,7 +10,7 @@ assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT && process.env.PORTRAIT_OLD_TREE)
 const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-runtime.mjs')
 async function start(phase, offset = 0) {
   const runtime = await (phase === 'resume' ? storyRuntime : old.storyRuntime)({
-    prefix: 's05a3_t47-', port: 28347, apiPort: 29347,
+    prefix: 's05a5_t17-', port: 28517, apiPort: 29517,
     env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', PORTRAIT_CUTOVER: phase, PORTRAIT_TAKEOVER: '1',
       PORTRAIT_REMOTE_OFFSET: String(offset) },
   })
@@ -35,6 +36,8 @@ const [late, queued, cancelled, unknown] = people
 const photos = person => actors + '/' + person.id + '/images'
 const result = person => tasks + person.task + '/result'
 const entry = origin + '/projects/' + project.id + '?tab=actors'
+const candidate = {}
+const appearance = '候选红发'
 let template, previous
 try {
   await send(studio + '/projects', project)
@@ -76,6 +79,12 @@ try {
   await submit(queued)
   await submit(cancelled)
   assert.equal((await send(tasks + cancelled.task + '/cancel', {})).status, 'cancelled')
+  const endpoint = studio + '/generation-tasks/projects/' + project.id + '/appearance-candidates'
+  candidate.task = (await send(endpoint, { appearance })).task_id
+  for (const person of [...people, candidate]) {
+    assert.equal((await send(result(person))).initiator_user_id, 'admin')
+  }
+  assert.equal((await send(result(candidate))).status, 'queued')
   assert.equal((await send(result(queued))).status, 'queued')
   assert.equal((await send(result(late))).status, 'running')
   previous = (await control()).media_calls
@@ -88,6 +97,7 @@ try {
 } finally {
   await cleanup()
 }
+migratePortraitFixture('f14156a3b76e')
 const current = await start('resume', previous.length)
 try {
   const { page: tab, send: read, control: update } = current
@@ -106,6 +116,7 @@ try {
   await update({ hold_first_poll: true, pause_worker: false, media_hold: false })
   await until(async () => (await update()).media_calls.some(c => c.held))
   await until(async () => (await read(result(queued))).status === 'succeeded')
+  await until(async () => (await read(result(candidate))).status === 'succeeded')
   const active = (await update()).media_calls.find(c => c.held)
   assert.equal(active.poll, previous[1].submit)
   await update({ restart_worker: 'takeover' })
@@ -116,13 +127,28 @@ try {
   assert.deepEqual(await read(photos(late)), delivered)
   const { media_calls: calls } = await update()
   log({ calls })
-  assert.equal(calls.filter(c => c.submit).length, 1)
-  const resumed = calls.find(c => c.submit)
+  assert.equal(calls.filter(c => c.submit).length, 2)
+  const resumed = calls.find(c => c.submit && c.body.contents[0].text === queued.data.execution_prompt)
+  const trial = calls.find(c => c.submit && c.body.contents[0].text.includes(appearance))
+  assert.ok(calls.filter(c => c.poll).every(c => [active.poll, resumed.submit, trial.submit].includes(c.poll)))
   assert.ok(!previous.some(c => c.submit === resumed.submit))
-  assert.equal(new Set(calls.filter(c => c.download).map(c => c.digest)).size, 2)
+  assert.equal(new Set(calls.filter(c => c.download).map(c => c.digest)).size, 3)
   assert.equal(resumed.body.contents[0].text, queued.data.execution_prompt)
-  assert.equal(calls.filter(c => c.download).length, 2)
+  assert.equal(calls.filter(c => c.download).length, 3)
   assert.ok(calls.find(c => c.held).returned)
+  const archive = await read(result(candidate))
+  const [photo] = archive.outputs
+  assert.equal(photo.delivery_status, 'skipped')
+  assert.equal(photo.delivery_reason, 'appearance_candidate')
+  assert.equal(archive.metadata.appearance_candidate.execution_prompt, trial.body.contents[0].text)
+  const candidateFile = studio + '/files/' + photo.file_id
+  const detail = await read(candidateFile)
+  assert.deepEqual(detail.asset_locations, [])
+  assert.equal(detail.usage_status, 'history')
+  const original = await tab.request.get(candidateFile + '/download')
+  assert.ok(original.ok())
+  assert.equal(createHash('sha256').update(await original.body()).digest('hex'), calls.find(c => c.download === '/' + trial.submit + '.png').digest)
+  log({ candidate, photo, name: detail.name })
   for (const [person, remote, prompt] of [[late, active.poll, previous[1].body.contents[0].text], [queued, resumed.submit, queued.data.execution_prompt]]) {
     const [output] = (await read(result(person))).outputs
     assert.equal(output.delivery_status, 'published')
@@ -149,6 +175,9 @@ try {
   }
   assert.equal((await read(result(unknown))).stage, 'submission_unknown')
   assert.equal((await read(result(cancelled))).status, 'cancelled')
+  await tab.goto(origin + '/projects/' + project.id + '?tab=files')
+  await tab.locator('[data-file-id="' + photo.file_id + '"]').getByRole('button', { name: '预览' + detail.name }).click()
+  await tab.getByRole('dialog').getByText('仅历史使用', { exact: true }).waitFor()
   await tab.goto(entry)
   await tab.getByRole('button', { name: late.name, exact: true }).first().click()
   await tab.getByRole('button', { name: '查看参数', exact: true }).click({ timeout: 5000 })
@@ -157,10 +186,16 @@ try {
   await tab.getByRole('button', { name: '任务中心', exact: true }).click()
   await tab.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
   const history = tab.getByRole('dialog', { name: '任务历史' })
+  await history.locator('[data-row-key="' + candidate.task + '"]').getByRole('button', { name: '查看结果' }).click()
+  const panel = tab.getByRole('dialog', { name: '任务结果' })
+  await panel.getByText('已归档，待采用').waitFor()
+  assert.equal(await panel.locator('li img').getAttribute('data-preview-file-id'), photo.file_id)
+  await tab.keyboard.press('Escape')
+  await panel.waitFor({ state: 'hidden' })
   await history.locator('[data-row-key="' + unknown.task + '"]').getByRole('button', { name: '查看结果' }).click({ timeout: 5000 })
   await tab.getByRole('dialog', { name: '任务结果' }).getByText(/外发受理未知.*重复消耗/).waitFor({ timeout: 4000 })
   for (const person of people) await replay(person)
-  assert.deepEqual((await read(tasks + '?project_id=' + project.id)).items.map(i => i.task_id).sort(), people.map(p => p.task).sort())
+  assert.deepEqual((await read(tasks + '?project_id=' + project.id)).items.map(i => i.task_id).sort(), [...people, candidate].map(p => p.task).sort())
   assert.deepEqual((await update()).media_calls, calls)
   assert.deepEqual((await update()).calls, [])
 } finally {
