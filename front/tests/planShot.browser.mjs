@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const still = process.argv.includes('--still')
 const segments = process.argv.includes('--segments')
 const video = segments || process.argv.includes('--video')
 const staging = process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: still ? 37152 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: still ? 38152 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -85,6 +86,40 @@ try {
   assert.equal(result.shots.length, 1)
   assert.deepEqual(result.shots[0].item_ids, ['dawn'])
   await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
+  if (still) {
+    const buffer = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1])
+    const upload = await page.request.post(studio + '/files/upload', { multipart: {
+      project_id: 'canvas-project', file: { name: 'mill.png', mimeType: 'image/png', buffer: Buffer.from(buffer, 'base64') },
+    } })
+    assert.ok(upload.ok(), await upload.text())
+    const file = (await upload.json()).data.id
+    const expected = result.shots
+    const purposes = ['start_frame', 'end_frame', 'key_frame', 'image', 'external']
+    for (const purpose of purposes) {
+      await page.getByRole('button', { name: '图片与外部制作', exact: true }).click({ timeout: 5000 })
+      await page.getByLabel('制作用途').selectOption(purpose)
+      await page.getByLabel('制作要求').fill('清晨空厂 · ' + purpose)
+      await page.getByLabel('范围起点').fill('汽笛前')
+      if (purpose === 'external') await page.getByLabel('制作来源').fill('外拍组')
+      if (purpose === 'image') {
+        await click('复用项目图片')
+        await page.getByTitle('mill', { exact: true }).click()
+      }
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('保存制作位置')
+      const response = await saved
+      assert.ok(response.ok(), await response.text())
+      result = (await response.json()).data
+      assert.deepEqual(await send(detail), result)
+      await page.getByRole('button', { name: '保存制作位置' }).waitFor({ state: 'hidden' })
+    }
+    assert.deepEqual(result.shots, expected)
+    assert.deepEqual(result.video_positions, [])
+    assert.deepEqual(result.still_positions.map(row => row.position.purpose), purposes)
+    assert.equal(new Set(result.still_positions.map(row => row.position.position_id)).size, 5)
+    assert.equal(result.still_positions[3].file_id, file)
+    assert.equal(result.still_positions[4].source, '外拍组')
+  }
   if (video) {
     assert.equal(result.video_models.mill, 'story-video-model')
     await page.getByRole('button', { name: '直配视频' }).click({ timeout: 5000 })
@@ -136,6 +171,12 @@ try {
   }
   await click('返回画布列表')
   await click(plan.name)
+  if (still) {
+    for (const row of result.still_positions) {
+      const text = await page.getByText(row.position.intent, { exact: false }).first().innerText()
+      assert.ok(text.includes('汽笛前') && text.includes(row.source || row.file_id || '待补素材'), text)
+    }
+  }
   if (design) {
     await click('核对共同设计')
     assert.equal(await page.getByLabel('摄影场次').inputValue(), 'mill')

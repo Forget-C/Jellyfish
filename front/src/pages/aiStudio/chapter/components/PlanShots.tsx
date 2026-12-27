@@ -1,3 +1,4 @@
+import { ShotStill } from './ShotStill'
 import { ShotVideo } from './ShotVideo'
 import { ShotMerge } from './ShotMerge'
 import { ShotSplit, SplitOrigin } from './ShotSplit'
@@ -16,7 +17,8 @@ const labels = { intent: '创作意图', picture: '画面', sound: '声音', tec
 const fields = Object.keys(labels) as Array<keyof typeof labels>
 
 /** 正式镜头只取自保存回执。重复提交同一稿沿用镜头编号。 */
-export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigatingDisabled }: ShotDesignProps & {
+export function PlanShots({ projectId, plan, busy, save, reportRisk, apply, locate, navigatingDisabled }: ShotDesignProps & {
+  projectId: string
   plan: PlanRead
   busy: boolean
   save: (change: ShotChange) => Promise<boolean>
@@ -149,6 +151,9 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       {shot.item_ids.map(id => source(id, shot))}
       <ShotStagingFields plan={plan} shot={shot} />
       {fields.map(field => shot[field] && <p key={field}>{t(labels[field])} · {shot[field]}</p>)}
+      <ShotStill projectId={projectId} plan={plan} shot={shot} save={save} busy={busy || !!draft || !!operation || !!deleting}
+        active={applying === 'still-' + shot.id} blocked={!!applying}
+        toggle={open => { setApplying(open ? 'still-' + shot.id : undefined); reportRisk(open) }} />
       <ShotVideo plan={plan} shot={shot} save={save} busy={busy || !!draft || !!operation || !!deleting}
         active={applying === 'video-' + shot.id} blocked={!!applying}
         toggle={open => { setApplying(open ? 'video-' + shot.id : undefined); reportRisk(open) }} />
