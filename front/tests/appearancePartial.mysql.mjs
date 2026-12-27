@@ -1,3 +1,4 @@
+import { retryReceipt } from './personReceipt.mjs'
 // 样本 M。正面在途，侧面先归档，背面首次明确被拒。按具体原任务核实重试范围。
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -9,6 +10,7 @@ const { api, studio, origin, device, cleanup } = await storyRuntime({
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
+  const peer = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', { id: crypto.randomUUID(), name: '潮汐', style: '真人都市' })
@@ -64,6 +66,7 @@ try {
       await page.locator('.ant-select-item-option:visible').getByText(name, { exact: true }).click()
       await page.locator('.ant-select-item-option:visible').first().waitFor({ state: 'hidden' })
     }
+    if (portrait) await retryReceipt(page, peer, api, '**/actor-portraits/*', data => data.task_ids)
     const pending = page.waitForResponse(r => r.url().includes(portrait ? '/actor-portraits/' : '/appearance-candidates') && r.request().method() === 'POST')
     await button(portrait ? '生成并补入档案' : '生成候选').click()
     const initial = await pending
