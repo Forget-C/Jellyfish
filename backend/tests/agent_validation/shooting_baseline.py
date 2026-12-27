@@ -48,7 +48,7 @@ def stream_provider(receipts, case):
             if not request.get('stream'):
                 self.send_error(400)
                 return
-            text = reply(request, case)
+            text = case(request) if callable(case) else reply(request, case)
             chunk = dict(choices=[dict(index=0, delta=dict(content=text), finish_reason='stop')])
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')

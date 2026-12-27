@@ -130,3 +130,11 @@ def test_division_reopens_execution_checkpoint_with_shared_receipt():
     assert task.execution_progress == {'format_version': 1, 'division': {'request_state': 'received'},
                                        'receipt': {'model': 'test'}}
     assert task.storyboard_interaction is None
+
+
+def test_division_preserves_tighter_accepted_limits_on_reclaim():
+    task, _ = parent(1)
+    task.input_snapshot['division_limits'] = dict(requests=2, seconds=60)
+    budget = ChapterBudget.for_task(task, 240)
+    assert (budget.requests, budget.limit_seconds) == (2, 60)
+    assert ChapterBudget.for_task(task, 30).limit_seconds == 30

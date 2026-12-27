@@ -42,7 +42,7 @@ from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.chapters.simplification import freeze_editor
 from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
-    chapter_entry, finish_source, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
+    chapter_entry, finish_source, freeze_division, freeze_source, reserve_source, settle_late_source, settle_source, source_tool_decision,
     consistent_source_usage, track_source, transfer_exploration,
 )
 from app.services.chat.lab_activity import analysis_activity, split_operation, start_analysis
@@ -260,10 +260,13 @@ class TaskService:
         )
         if kind in EDITOR_OPERATIONS and "agent_output_version" in snapshot:
             freeze_editor(row, self.db.access.principal)
-        if kind == 'directing_divide':
-            # 仅新任务使用共享进展。已受理的旧划分继续原断点，重试通过 execution_state 继承。
-            row.execution_progress = {'format_version': 1, 'division': {}}
         prior = previous.input_snapshot if previous else {}
+        if kind == 'directing_divide':
+            requests, seconds = task_budget.LIMITS[kind]
+            accepted = prior.get('division_limits', {})
+            frozen_snapshot['division_limits'] = dict(requests=min(requests, accepted.get('requests', requests)),
+                                                      seconds=min(seconds, accepted.get('seconds', seconds)))
+            freeze_division(row, self.db.access.principal, prior)
         if kind == 'chapter_analysis':
             if not chapter_entry(row):
                 raise HTTPException(422, '章节分析目标或范围无效')

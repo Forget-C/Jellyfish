@@ -196,6 +196,9 @@ class ChapterBudget(ExecutionBudget):
             budget.division_input = task.input_snapshot.get("agent_input")
         budget.project_id = task.project_id
         snapshot = task.input_snapshot
+        if kind == 'directing_divide' and (limits := snapshot.get('division_limits')):
+            budget.requests = min(budget.requests, limits['requests'])
+            budget.limit_seconds = min(budget.limit_seconds, limits['seconds'])
         if kind == 'shooting_direction' and snapshot['agent_input'].get('split'):
             # 只对明确分开授权的缺项分别预留查阅和提交，计数与时间上限仍在同一任务。
             budget.requests *= len(snapshot['agent_input']['parts'])
