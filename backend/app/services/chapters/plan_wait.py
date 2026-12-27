@@ -5,7 +5,6 @@ from sqlalchemy import select
 from app.models.task import Task
 from app.services.chapters.direction_agent import DirectionScope
 from app.services.chapters.shooting_plans import detail
-from app.services.task_events import append_task_status
 from app.services.task_service import WAITING_PLAN_STORYBOARD, TaskService, utcnow
 
 
@@ -73,10 +72,7 @@ async def refresh_waits(db, project_id, plan):
         elif previous:
             scope.storyboard['predecessor'] = previous
             review_neighbors(plan, scope)
-            task.input_snapshot = dict(snapshot, agent_input=scope.model_dump(mode='json'),
-                                       task_public_metadata=dict(meta, revision=plan.revision))
-            task.stage = 'queued'
-            append_task_status(db, task)
+            await TaskService(db).wake_plan_storyboard(task, scope.model_dump(mode='json'), plan.revision)
 
 
 def require_boards(plan, scope, wait_for_scene=None, *, recheck=False):

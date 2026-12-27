@@ -44,7 +44,7 @@ from app.services.chapters.simplification import freeze_editor
 from app.services.chapters.source_reviews import guard_storyboard, plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
     chapter_entry, duplicate_call, finish_source, freeze_preparation, freeze_source, storyboard_entry, note_entry, preparation_key, preparation_limits, reserve_source, settle_late_source, settle_source, source_tool_decision,
-    consistent_source_usage, track_source, transfer_exploration,
+    attach_predecessor, consistent_source_usage, track_source, transfer_exploration,
 )
 from app.services.chat.lab_activity import analysis_activity, split_operation, start_analysis
 from app.services.chat.tool_calls import close_unconfirmed_calls
@@ -200,6 +200,16 @@ class TaskService:
     def __init__(self, db: AsyncSession) -> None:
         """绑定一个事务会话；实例不跨并发请求共享。"""
         self.db = db
+
+    async def wake_plan_storyboard(self, task, inputs, revision):
+        """调用方持有方案及等待任务行锁，前场齐备后只解锁原任务。"""
+        if task.kind != 'shooting_direction' or task.status != TaskStatus.queued or task.stage != WAITING_PLAN_STORYBOARD:
+            return
+        if task.deadline_at <= utcnow() or not attach_predecessor(task, inputs, revision):
+            await self.finish(task.id, error_code='plan_wait_invalid', error='等待授权已失效，请核对当前方案后重新授权')
+            return
+        task.stage = 'queued'
+        self._publish_status(task)
 
     async def retire_targets(self, condition):
         """调用方已锁定目标。保留任务原始归属、状态、实收和最后业务更新时间。"""
@@ -1486,11 +1496,17 @@ class TaskService:
 
     async def _settle_operation_time(self, row):
         budget = task_budget.active_budget.get()
-        if not budget or budget.task_id != row.id or not budget.operation_root:
+        running = budget and budget.task_id == row.id and budget.operation_root
+        root_id = budget.operation_root if running else (row.input_snapshot or {}).get('operation_root')
+        if not running:
             if chapter_entry(row) and (row.execution_state or {}).get('claim_start_used_seconds') is not None:
                 await self._recover_claim_time(row, row.updated_at)
+            # 接管或取消没有活跃预算，仍须释放没有发送的后续复查，不注销已发请求。
+            if not root_id or not row.input_snapshot.get('plan_storyboard_limits'):
+                return
+        root = row if row.id == root_id else await self._operation_root(root_id)
+        if root is None:
             return
-        root = row if row.id == budget.operation_root else await self._operation_root(budget.operation_root)
         state = root.execution_state or {}
         if row.target_type == "storyboard_draft":
             save_review(root, row.id, None)
@@ -1499,6 +1515,8 @@ class TaskService:
             holds.pop(row.id)
             state = dict(state, storyboard_holds=holds)
             root.execution_state = state
+        if not running:
+            return
         # 同批冻结同一提供方。仅服务级故障阻止后续预留，已发请求仍按原回执结算。
         if budget.provider_unavailable and row.input_snapshot.get('chapter_batch'):
             state = {**state, 'batch_outage': True}

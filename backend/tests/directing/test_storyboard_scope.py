@@ -193,7 +193,8 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
                 unit = writer['prompt_unit']
                 assert unit['shot']['object_ids'] == unit['segment']['object_ids']
                 assert 'reference_uses' not in unit['shot'] and 'reference_overrides' not in unit['shot']
-                assert len(writer['references']) == 1
+                # 写稿时旧角色主图未获授权。画布上明确选用后才参与实际提交。
+                assert writer['references'] == []
                 checked = await read_data(client, 'POST', video_path + '/precheck', {'card_id': model_id})
                 assert checked['can_run'], checked['diagnostics']
                 assert include in checked['input']['text'] and exclude not in checked['input']['text']

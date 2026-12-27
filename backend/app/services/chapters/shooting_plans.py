@@ -882,15 +882,10 @@ async def prompt_basis(db, chapter, plan, prompt):
 
 async def _check_prompt_images(db, chapter, shot, position, references):
     """显示编号和镜头默认顺序不参与匹配。片段图片只可用于相交的视频范围。"""
-    spans = {(player["participant_id"], span["id"]): span
-             for player in (shot.get("staging") or {}).get("players", []) for span in player.get("spans", [])}
+    interval = (position.start_seconds, position.end_seconds) if isinstance(position, VideoPosition) else None
     choices = {}
-    for _, participant, span_id, image in player_images([shot]):
+    for _, participant, span_id, image in player_images([shot], interval=interval):
         key = (participant, span_id)
-        if span_id and isinstance(position, VideoPosition):
-            span = spans[key]
-            if span["end_seconds"] <= position.start_seconds or span["start_seconds"] >= position.end_seconds:
-                continue
         choices[key] = {k: v for k, v in image.items() if k != "input_order"}
     for index, ref in enumerate(references, 1):
         key = (ref["participant_id"], ref.get("span_id"))

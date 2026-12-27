@@ -1846,8 +1846,8 @@ class HarnessProvider(BaseChatModel):
 
 def controlled_model(**params):
     from app.services.directing.task_budget import active_budget
-    # 划分时的缺口补分析也使用真实的 Deep Agents 入口。
-    if getattr(active_budget.get(), 'kind', None) == 'directing_divide':
+    # 整章分析和划分时的缺口补分析都通过真实的 Deep Agents 入口。
+    if getattr(active_budget.get(), 'kind', None) in ('chapter_analysis', 'directing_divide'):
         return HarnessProvider(**params)
     if os.getenv("CANVAS_TEST_SOURCE_REVIEW") or os.getenv('CANVAS_BROWSER_ANALYSIS'):
         return HarnessProvider(**params)

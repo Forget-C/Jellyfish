@@ -174,6 +174,19 @@ def preparation_limits(task):
     }.get(task.kind)
 
 
+def attach_predecessor(task, inputs, revision):
+    """核对等待时冻结的原授权，只换入已核准的前场和相邻镜头，不重置进展和额度。"""
+    state = task.execution_progress or {}
+    snapshot = task.input_snapshot
+    meta = snapshot['task_public_metadata']
+    if (state.get('direction_basis') != _basis(task)
+            or inputs['storyboard']['predecessor']['scene'] != meta.get('wait_for_scene')):
+        return False
+    task.input_snapshot = dict(snapshot, agent_input=inputs, task_public_metadata=dict(meta, revision=revision))
+    task.execution_progress = {**state, 'direction_basis': _basis(task)}
+    return True
+
+
 def freeze_preparation(task, principal, prior):
     """同稿重试沿用原操作。划分使用独立依据，不能取得原文分析策略或创建其待核索引。"""
     task.tenant_id = principal.membership.tenant_id

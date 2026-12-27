@@ -1277,16 +1277,18 @@ try {
       body: JSON.stringify({ model_id: 'browser-tool-model' }) })
     assert.ok(model.ok, await model.clone().text())
     await page.reload()
-    await page.locator('[data-card-id="check"]').click()
+    const selectedCheck = page.locator('[data-card-id="check"]')
+    await selectedCheck.press('Enter')
     await page.keyboard.press('Escape')
+    assert.equal(await selectedCheck.getAttribute('data-selected'), 'true')
     await open()
     await panel.getByText('browser-tool-model', { exact: true }).waitFor()
     const proposal = activeDecision(approvalTitle)
     const prepare = async () => {
       await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('仅根据当前选中验收卡及关联雨夜文字，整理构图和持伞动作的验收要求，不执行')
       await panel.getByRole('button', { name: '发送消息' }).click()
-      await proposal.getByText(/适用于全部关联目标.*雨夜.*brief/).waitFor({ timeout: 10000 })
-      await proposal.getByText(/已指定材料.*雨夜.*brief.*输出 1/).waitFor()
+      await proposal.getByText(/适用于全部关联目标.*雨夜.*brief/).filter({ visible: true }).waitFor({ timeout: 10000 })
+      await proposal.getByText(/已指定材料.*雨夜.*brief.*输出 1/).filter({ visible: true }).waitFor()
     }
     const receipt = panel.getByRole('status', { name: '画布执行结果' }).last()
     await prepare()
@@ -1303,9 +1305,10 @@ try {
     await proposal.getByRole('button', { name: '输入其他意见' }).click()
     await proposal.getByRole('textbox', { name: '其他意见' }).fill('改为右手始终握伞')
     await proposal.getByRole('button', { name: '确认', exact: true }).click()
-    await proposal.getByText(/右手始终握伞.*已指定材料/).waitFor()
+    await proposal.getByText(/右手始终握伞.*已指定材料/).filter({ visible: true }).waitFor()
     assert.ok(observed.length)
     for (const draft of observed) {
+      assert.deepEqual(draft.target_card_ids, ['check'])
       assert.deepEqual(draft.cards.map(card => card.id).sort(), ['brief', 'check'])
     }
     const applied = page.waitForResponse(response => response.request().method() === 'POST' && response.url().includes('/proposals/'))

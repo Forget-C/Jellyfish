@@ -1,4 +1,6 @@
 """在本轮审查授权内逐卡给出候选，不写画布、不重新分配引用或生成媒体。"""
+from contextlib import nullcontext
+from hashlib import sha256
 import json
 from typing import Literal
 
@@ -6,6 +8,7 @@ from fastapi import HTTPException
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field, ValidationError
 
+from app.services.generation_canvas.assistant_execution import preview_repair
 from app.services.generation_canvas.assistant_stream import invoke_with_reply
 
 
@@ -71,13 +74,17 @@ async def corrections(raw, context, limit, agent, budget, checkpoint):
                                                           if k in ('intent', 'start', 'end', 'handoff') and v}
 
     async def ask(label, instruction, payload):
-        key = f"{payload['card_id']}:{payload['attempt']}:{label}"
+        # 同一问题换请求号或改写诊断措辞都不能获得第三次修正。
+        issue = payload['issue']
+        key = sha256(json.dumps([issue['card_id'], issue['segment_id'], issue['layer'],
+                                 payload['attempt'], label]).encode()).hexdigest()
         recorded = await checkpoint.correction_receipt(key)
         if recorded is not None:
             return recorded
         message = HumanMessage(content=label + '：' + instruction + '\n' + json.dumps(payload, ensure_ascii=False))
         async with budget.timeout():
-            result = await invoke_with_reply(agent, {'messages': [message]}, None, None)
+            with preview_repair('semantic') if label == '修正候选' else nullcontext():
+                result = await invoke_with_reply(agent, {'messages': [message]}, None, None)
         return await checkpoint.correction_receipt(key, result['messages'][-1].text.strip())
 
     used = set()

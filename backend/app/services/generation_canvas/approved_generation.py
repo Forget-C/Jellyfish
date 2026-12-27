@@ -23,7 +23,8 @@ from app.services.approval import (
     ApprovalSubmission,
 )
 from app.services.generation_canvas.errors import diagnostic
-from app.services.generation_canvas.generation_inputs import canvas_generation_inputs
+from app.services.generation_canvas.planner import verify_media
+from app.services.generation_canvas.runtime import CanvasRuntime
 from app.services.generation_canvas.runs import canvas_runs
 from app.services.generation_canvas.store import CanvasStore
 from app.services.task_service import SUBMISSION_IN_FLIGHT, SUBMISSION_UNKNOWN, TaskService, utcnow
@@ -73,8 +74,9 @@ def _displayed_inputs(preview: CanvasPrecheck) -> dict:
 
 
 async def _precheck(db: AsyncSession, project_id: str | None, canvas_id: str,
-                    card_id: str) -> tuple[CanvasPrecheck, CanvasPreview | None]:
-    preview = await canvas_generation_inputs(db, project_id).precheck(canvas_id, CanvasPrecheckRequest(card_id=card_id))
+                    card_id: str, *, check_storage=True) -> tuple[CanvasPrecheck, CanvasPreview | None]:
+    preview = await CanvasRuntime(db, project_id).precheck(
+        canvas_id, CanvasPrecheckRequest(card_id=card_id), check_storage=check_storage)
     token = await db.get(CanvasPreview, preview.preview_token) if preview.preview_token else None
     return preview, token
 
@@ -128,7 +130,7 @@ class CanvasGenerationApprovals:
             ):
                 raise ApprovalError('idempotency_conflict', '该幂等键已用于另一份生成预演')
             return previous
-        preview, token = await _precheck(self.db, project_id, canvas_id, card_id)
+        preview, token = await _precheck(self.db, project_id, canvas_id, card_id, check_storage=False)
         if staged_preview and (token is None or staged_preview.basis_hash != token.basis_hash
                                or staged_preview.precheck.preview_token is not None
                                or _displayed_inputs(staged_preview.precheck) != _displayed_inputs(preview)):
@@ -247,6 +249,17 @@ async def advance_approved_canvas_generations(sessions: async_sessionmaker[Async
 
 async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id: str | None,
                    now: datetime, *, denied=False) -> None:
+    access = ApprovalAccess(scope=_scope(canvas_id), actor_id='canvas-generation-worker',
+                            permissions={'read'}, source='service')
+    verified = None
+    if not denied and await authorized_canvas(db, project_id, canvas_id, 'execute', lock=False):
+        # 等待决定时不访问存储。仅探测已批准的快照，取得写锁后重读决定和实际输入。
+        prior = await db.get(CanvasGenerationApproval, request_id)
+        if prior and not prior.admission and prior.next_scan_at and prior.next_scan_at <= now:
+            decisions = await ApprovalService(db).list_decisions(access, request_id)
+            if decisions and decisions[0].action != 'reject':
+                files = {item['file_id']: item['modality'] for item in prior.preview['input'].get('media', [])}
+                verified = await verify_media(db, files)
     exists = not denied and await authorized_canvas(db, project_id, canvas_id, 'execute')
     entry = await db.get(CanvasGenerationApproval, request_id, with_for_update=True, populate_existing=True,
                            options=[defer(CanvasGenerationApproval.preview, raiseload=True)] if denied else None)
@@ -263,8 +276,6 @@ async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id
         else:
             entry.next_scan_at = now + _RECHECK if pending else None
         return
-    access = ApprovalAccess(scope=_scope(canvas_id), actor_id='canvas-generation-worker',
-                            permissions={'read'}, source='service')
     approvals = ApprovalService(db)
     request = await approvals.read(access, request_id)
     decisions = await approvals.list_decisions(access, request_id)
@@ -291,7 +302,11 @@ async def _advance(db: AsyncSession, request_id: str, canvas_id: str, project_id
     # Recover the original admission before running a fresh precheck or touching the provider.
     admission = await runs.read_receipt(canvas_id, generation_id)
     if admission is None:
-        admission = await _admit(db, entry, generation_id, now, request.object_id)
+        if verified is None:
+            # 决定可能在预读后才生效。下一轮在锁外核实，不把尚未探测误判为原件丢失。
+            entry.next_scan_at = now + _RECHECK
+            return
+        admission = await _admit(db, entry, generation_id, now, request.object_id, verified)
     if admission:
         entry.state = 'admitted'
         entry.admission = admission.model_dump(mode='json')
@@ -316,18 +331,19 @@ async def _text_variant(db, entry, object_id):
 
 
 async def _admit(db: AsyncSession, entry: CanvasGenerationApproval, generation_id: str,
-                 now: datetime, object_id: str) -> CanvasRunAccepted | None:
+                 now: datetime, object_id: str, verified) -> CanvasRunAccepted | None:
     try:
         async with db.begin_nested():
-            _, token = await _precheck(db, entry.project_id, entry.canvas_id, entry.card_id)
+            _, token = await _precheck(db, entry.project_id, entry.canvas_id, entry.card_id, check_storage=False)
             if token is None or token.basis_hash != entry.basis_hash:
                 raise diagnostic('GENERATION_BASIS_CHANGED', '实际生成输入已变化，请核对后重新审批',
                                  {'card_id': entry.card_id}, status=409, blocks=['run'])
-            result = await canvas_runs(db, entry.project_id).submit(entry.canvas_id, CanvasRunSubmit(
+            result = await CanvasRuntime(db, entry.project_id).submit(entry.canvas_id, CanvasRunSubmit(
                 request_id=generation_id, preview_token=token.token,
-            ), operation_source=OperationSource.assistant, text_variant=await _text_variant(db, entry, object_id))
+            ), operation_source=OperationSource.assistant, verified_media=verified,
+                text_variant=await _text_variant(db, entry, object_id))
             await db.delete(token)
-            return result
+            return CanvasRunAccepted.model_validate(result)
     except HTTPException as error:
         detail = error.detail
         code = detail.get('code') if isinstance(detail, dict) else None

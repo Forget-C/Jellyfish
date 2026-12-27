@@ -5,7 +5,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, AsyncHTTPTransport, Response
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.dependencies import get_db
@@ -14,6 +14,29 @@ from app.models.studio_asset_images import CharacterImage
 from tests.chapter_save import save_chapter
 from tests.services.test_task_mysql import isolated_database_url
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
+
+
+def _serve_text(monkeypatch, respond):
+    """只替换外部 HTTP 传输，保留发送前授权、调用身份和迟到结算。"""
+    import json
+
+    async def reply(_, request):
+        assert request.url.host == 'text.test'
+        body = json.loads(request.content)
+        text = respond(body['messages'])
+        if text is None:
+            # 明确拒绝与网络中断有不同的重试权限。
+            return Response(400, json={'error': {'message': 'rejected'}})
+        if body.get('stream'):
+            event = {'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': text}, 'finish_reason': 'stop'}],
+                     'usage': {'prompt_tokens': 300, 'completion_tokens': 80, 'total_tokens': 380}}
+            return Response(200, headers={'Content-Type': 'text/event-stream'},
+                            text=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n")
+        return Response(200, json={'choices': [{
+            'index': 0, 'message': {'role': 'assistant', 'content': text}, 'finish_reason': 'stop',
+        }], 'usage': {'prompt_tokens': 300, 'completion_tokens': 80, 'total_tokens': 380}})
+
+    monkeypatch.setattr(AsyncHTTPTransport, 'handle_async_request', reply)
 
 
 @pytest.mark.integration
@@ -127,7 +150,7 @@ async def test_concurrent_direct_creation():
 
 
 @asynccontextmanager
-async def _default_model(client):
+async def _default_model(client, *, bounded=False):
     from app.bootstrap import bootstrap_all_registries
     bootstrap_all_registries()
     provider, model = uuid4().hex, uuid4().hex
@@ -137,6 +160,10 @@ async def _default_model(client):
         'base_url': 'https://text.test/v1', 'status': 'active'})).raise_for_status()
     (await client.post(llm + '/models', json={
         'id': model, 'name': model, 'category': 'text', 'provider_id': provider})).raise_for_status()
+    if bounded:
+        # 预留一笔未知回执后仍有重试空间，不更改真实的任务或操作上限。
+        (await client.patch(llm + '/models/' + model, json={
+            'capability_profile': {'max_output_tokens': 4096}})).raise_for_status()
     settings = llm + '/model-settings'
     original = (await client.get(settings)).raise_for_status().json()['data']['default_text_model_id']
     (await client.put(settings, json={'default_text_model_id': model})).raise_for_status()
@@ -468,7 +495,7 @@ async def test_storyboard_first_delivery(monkeypatch):
                     assert (await client.post(target, params=query, json=payload)).status_code == 409
     finally:
         app.dependency_overrides.pop(get_db, None)
-        worker.text_pool.shutdown(wait=True)
+        await asyncio.to_thread(worker.text_pool.shutdown, wait=True)
         await engine.dispose()
 
 
@@ -477,13 +504,9 @@ async def test_storyboard_first_delivery(monkeypatch):
 @pytest.mark.parametrize('action', ['edit', 'restart', 'move', 'confirm', 'delete', 'note', 'replace', 'divide', 'deduplicate', 'split'])
 async def test_late_organization_rechecks_each_member(monkeypatch, action):
     """乱序完成后重试整理，保留手改，失败场补提时复用其余成员的归属。"""
-    from langchain_core.language_models.chat_models import BaseChatModel
-    from langchain_core.messages import AIMessage
-    from langchain_core.outputs import ChatGeneration, ChatResult
     import json
     from threading import Event
     from app import task_worker
-
 
     restart = action == 'restart'
     release_first, release_group = Event(), Event()
@@ -491,58 +514,60 @@ async def test_late_organization_rechecks_each_member(monkeypatch, action):
     calls = []
     parts = ['林甲是林渡，左眉有疤。', '林乙是林渡，左眉有疤。', '林丙是林渡，左眉有疤。', '林丁见林乙林丙，左眉有疤。']
 
-    class ExternalModel(BaseChatModel):
-        @property
-        def _llm_type(self):
-            return 'organization-test'
+    def respond(messages):
+        args = json.loads(messages[1]['content'])
+        # 首判遗漏全部成员，暂停第二轮，交错操作后再让修正结果到达。
+        if args.get('organization_members') and len(calls) == 1:
+            previews.append(args['organization_members'])
+            return '{"groups":[]}'
+        if members := args.get('organization_members') or args.get('organization_repair', {}).get('members'):
+            calls.append(members)
+            if len(calls) == 1:
+                return None
+            assert release_group.wait(15)
+            result = {'groups': [{'members': [item['id'] for item in members if action == 'replace' or item['name'] != '林甲' or len(calls) <= (3 if restart else 2)],
+                                  'formal_name': '林渡', 'evidence': '左眉有疤', 'description': '左眉有疤'}]}
+            group = result['groups'][0]
+            if action in ('split', 'edit', 'restart') and len(calls) == (3 if restart else 2):
+                # A 的编辑会使含 A 的共同提议整体失效。B、C 用独立且有双方依据的提议。
+                group['members'] = [item['id'] for item in members if item['scene'] in ('b', 'c')]
+                result['decisions'] = [dict(member=item['id'], outcome='independent', evidence=item['excerpt'])
+                                       for item in members if item['scene'] == 'a']
+            included = [item for item in members if item['id'] in group['members']]
+            group['links'] = [
+                dict(left=left['id'], right=right['id'], basis='identity',
+                     left_quote=left['excerpt'], right_quote=right['excerpt'])
+                for index, left in enumerate(included) for right in included[index + 1:]]
+            if action == 'split':
+                group.pop('description')
+                if len(calls) > 2:
+                    left, right = [item for item in members if item['scene'] in ('b', 'c')]
+                    group.update(members=[left['id'], right['id']], split_members=[right['id']],
+                                 counter_scene='d', counter_quote='林丁见林乙林丙', links=[{
+                                     'left': left['id'], 'right': right['id'], 'basis': 'continuity',
+                                     'left_quote': left['excerpt'], 'right_quote': right['excerpt']}])
+                    result['decisions'] = [{'member': item['id'], 'outcome': 'independent', 'evidence': item['excerpt']}
+                                           for item in members if item['scene'] in ('a', 'd')]
+            if action == 'deduplicate':
+                anchor = next(item for item in members if item['name'] == '林甲')
+                result['groups'][0]['links'] = [
+                    {'left': anchor['id'], 'right': other['id'], 'left_quote': anchor['excerpt'],
+                     'right_quote': other['excerpt'], 'basis': 'duplicate' if other['scene'] == 'a' else 'action'}
+                    for other in members if other != anchor]
+        else:
+            text = args['script_text']
+            if text == parts[0]:
+                assert release_first.wait(15)
+            if text == parts[-1] and not calls:
+                return None
+            result = {'objects': [{'name': text[:2], 'kind': 'character', 'excerpt': text,
+                                   'description': '左眉有疤，' + text[:2]}]}
+            if text == parts[0] and action == 'deduplicate':
+                result['objects'].append({'name': '伤疤男子', 'kind': 'character', 'excerpt': '左眉有疤。',
+                                          'description': '林甲的别称'})
+        return json.dumps(result)
 
-        def bind_tools(self, tools, **kwargs):
-            return self.bind(tools=tools)
-
-        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-            args = json.loads(messages[1].content)
-            # 首判遗漏全部成员，暂停第二轮，交错操作后再让修正结果到达。
-            if args.get('organization_members') and len(calls) == 1:
-                previews.append(args['organization_members'])
-                return ChatResult(generations=[ChatGeneration(message=AIMessage(content='{"groups":[]}'))])
-            if members := args.get('organization_members') or args.get('organization_repair', {}).get('members'):
-                calls.append(members)
-                if len(calls) == 1:
-                    raise RuntimeError('整理失败')
-                assert release_group.wait(15)
-                result = {'groups': [{'members': [item['id'] for item in members if action == 'replace' or item['name'] != '林甲' or len(calls) <= (3 if restart else 2)],
-                                      'formal_name': '林渡', 'evidence': '左眉有疤', 'description': '左眉有疤'}]}
-                if action == 'split':
-                    group = result['groups'][0]
-                    group.pop('description')
-                    if len(calls) > 2:
-                        left, right = [item for item in members if item['scene'] in ('b', 'c')]
-                        group.update(members=[left['id'], right['id']], split_members=[right['id']],
-                                     counter_scene='d', counter_quote='林丁见林乙林丙', links=[{
-                                         'left': left['id'], 'right': right['id'], 'basis': 'continuity',
-                                         'left_quote': left['excerpt'], 'right_quote': right['excerpt']}])
-                        result['decisions'] = [{'member': item['id'], 'outcome': 'independent', 'evidence': item['excerpt']}
-                                               for item in members if item['scene'] in ('a', 'd')]
-                if action == 'deduplicate':
-                    anchor = next(item for item in members if item['name'] == '林甲')
-                    result['groups'][0]['links'] = [
-                        {'left': anchor['id'], 'right': other['id'], 'left_quote': anchor['excerpt'],
-                         'right_quote': other['excerpt'], 'basis': 'duplicate' if other['scene'] == 'a' else 'action'}
-                        for other in members if other != anchor]
-            else:
-                text = args['script_text']
-                if text == parts[0]:
-                    assert release_first.wait(15)
-                if text == parts[-1] and not calls:
-                    raise RuntimeError('第四场失败')
-                result = {'objects': [{'name': text[:2], 'kind': 'character', 'excerpt': text,
-                                       'description': '左眉有疤，' + text[:2]}]}
-                if text == parts[0] and action == 'deduplicate':
-                    result['objects'].append({'name': '伤疤男子', 'kind': 'character', 'excerpt': '左眉有疤。',
-                                              'description': '林甲的别称'})
-            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps(result)))])
-
-    monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
+    _serve_text(monkeypatch, respond)
     engine = create_async_engine(isolated_database_url())
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -554,7 +579,7 @@ async def test_late_organization_rechecks_each_member(monkeypatch, action):
     app.dependency_overrides[get_db] = database
     worker = task_worker.TaskWorker(sessions)
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client, _default_model(client):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client, _default_model(client, bounded=True):
             (await client.post('projects', json={'id': project, 'name': project, 'style': '真人都市'})).raise_for_status()
             raw = ''.join(parts)
             edges = [len(''.join(parts[:i])) for i in range(5)]
@@ -618,7 +643,9 @@ async def test_late_organization_rechecks_each_member(monkeypatch, action):
                     await worker.tick()
                 assert len(calls) == 2
                 retry = path + '/object-organization/' + interrupted + '/retry'
-                (await client.post(retry, params=query, json={})).raise_for_status()
+                assert (await client.post(retry, params=query, json={})).status_code == 409
+                consent = dict(query, accept_duplicate_for_task_id=interrupted)
+                (await client.post(retry, params=consent, json={})).raise_for_status()
                 pending = await until(lambda _: len(calls) == 3)
             assert len(previews) == 1
             edited = next(item for item in calls[-1] if item['name'] == '林甲')
@@ -709,7 +736,7 @@ async def test_late_organization_rechecks_each_member(monkeypatch, action):
         release_first.set()
         release_group.set()
         app.dependency_overrides.pop(get_db, None)
-        worker.text_pool.shutdown(wait=True)
+        await asyncio.to_thread(worker.text_pool.shutdown, wait=True)
         await engine.dispose()
 
 
@@ -717,9 +744,6 @@ async def test_late_organization_rechecks_each_member(monkeypatch, action):
 @pytest.mark.asyncio
 async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch, image_storage):
     """候选暂存不提前采用，过期窗口、修订或批次均不能覆盖已确认内容。"""
-    from langchain_core.language_models.chat_models import BaseChatModel
-    from langchain_core.messages import AIMessage
-    from langchain_core.outputs import ChatGeneration, ChatResult
     import json
     from threading import Event
     from app import task_worker
@@ -728,26 +752,21 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
     release.set()
     appearances = []
 
-    class ExternalModel(BaseChatModel):
-        @property
-        def _llm_type(self):
-            return 'object-test'
+    def respond(messages):
+        started.set()
+        assert release.wait(15)
+        if fail.is_set():
+            return None
+        result = ('{"objects":[{"name":"小雨","kind":"character","excerpt":"小雨。","description":"蓝衣"},'
+                  '{"name":"雨","kind":"prop","excerpt":"雨。","description":"落雨"}]}')
+        if appearances:
+            result = json.dumps({'objects': [
+                {'kind': 'character', 'name': '小雨', 'excerpt': '小雨。', 'local_group': 'rain',
+                 'appearance_kind': 'age', 'appearance_name': label, 'description': label + '蓝衣'}
+                for label in appearances]})
+        return result
 
-        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-            started.set()
-            assert release.wait(15)
-            if fail.is_set():
-                raise RuntimeError('本场重提失败')
-            result = ('{"objects":[{"name":"小雨","kind":"character","excerpt":"小雨。","description":"蓝衣"},'
-                      '{"name":"雨","kind":"prop","excerpt":"雨。","description":"落雨"}]}')
-            if appearances:
-                result = json.dumps({'objects': [
-                    {'kind': 'character', 'name': '小雨', 'excerpt': '小雨。', 'local_group': 'rain',
-                     'appearance_kind': 'age', 'appearance_name': label, 'description': label + '蓝衣'}
-                    for label in appearances]})
-            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=result))])
-
-    monkeypatch.setattr(task_worker, 'build_langchain_chat', lambda **_: ExternalModel())
+    _serve_text(monkeypatch, respond)
     engine = create_async_engine(isolated_database_url())
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -759,7 +778,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
     app.dependency_overrides[get_db] = database
     worker = task_worker.TaskWorker(sessions)
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client, _default_model(client):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test/api/v1/studio/') as client, _default_model(client, bounded=True):
             (await client.post('projects', json={'id': project, 'name': project, 'style': '真人都市'})).raise_for_status()
             raw = '小雨。小雨。'
             (await client.post('chapters', json={'id': chapter, 'project_id': project, 'title': '小雨',
@@ -1392,17 +1411,19 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                 return await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
                     'revision': version, 'decisions': {}, 'group_names': {'new:costume': '造型组'},
                     'group_changes': {first: {'task_id': batch, 'story_id': 'new:costume',
-                        'reference_changed': True, 'asset_id': role, 'image_file_id': file}}})
+                        'reference_changed': True, 'asset_id': role if file else None, 'image_file_id': file}}})
 
-            assert (await group_reference(snapshot['revision'], files[1])).status_code == 409
+            for file in files:
+                blocked = await group_reference(snapshot['revision'], file)
+                assert blocked.status_code == 409 and '角色相册已停用' in blocked.text
             assert await read() == snapshot
-            grouped, other_edit, during = await asyncio.gather(group_reference(snapshot['revision'], files[0]),
+            grouped, other_edit, during = await asyncio.gather(group_reference(snapshot['revision'], None),
                 stage(new, snapshot['revision'], batch, name='其他输入'), read())
             assert sorted([grouped.status_code, other_edit.status_code]) == [200, 409]
             if not grouped.is_success:
                 updated = await read()
                 assert updated['story_names'] == snapshot['story_names']
-                (await group_reference(updated['revision'], files[0])).raise_for_status()
+                (await group_reference(updated['revision'], None)).raise_for_status()
             result = await read()
             for version in [during, result]:
                 change = version['candidate_edits']['a']['items'][first]
@@ -1410,7 +1431,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                     assert not change.get('asset_id')
                     continue
                 assert version['story_names'][change['story_id']] == '造型组'
-                assert (change['asset_id'], change['image_file_id']) == (role, files[0])
+                assert not change.get('asset_id') and not change.get('image_file_id')
                 assert change['selected'] is False
             joint = {'revision': result['revision'], 'decisions': {
                 second: {'task_id': batch, 'story_id': second},
@@ -1443,11 +1464,10 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             assert await read() == result
             joint['decisions'][target]['image_file_id'] = files[1]
             _, concurrent = await asyncio.gather(replace_legacy(files[0]), submit())
-            assert concurrent.status_code in (200, 409)
-            if concurrent.status_code == 409:
-                assert await read() == result
-                joint['decisions'][target]['image_file_id'] = files[0]
-                (await submit()).raise_for_status()
+            assert concurrent.status_code == 409
+            assert await read() == result
+            joint['decisions'][target].update(asset_id=None, image_file_id=None)
+            (await submit()).raise_for_status()
             committed = await read()
             assert committed['revision'] == result['revision'] + 1
             assert len(committed['contexts']['a']['objects']) == 2
@@ -1564,6 +1584,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
                 'revision': prior, 'group_changes': {first: reference}, 'decisions': {}})
             assert ignored.status_code == 409
             assert (await read())['revision'] == prior
+            reference.update(asset_id=None, image_file_id=None)
             moved = await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
                 'revision': prior, 'group_changes': {first: reassigned}, 'decisions': {first: reference}})
             linked = moved.raise_for_status().json()['data']
@@ -1586,19 +1607,11 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             deletion_review = (await client.get(f'entities/character/{costume}/removal')).json()['data']['review']
             saved, deleted, during = await asyncio.gather(resolve(confirmed['revision'], changes),
                 client.delete(f'entities/character/{costume}', params={'review': deletion_review}), read())
-            assert saved.status_code in (200, 409)
+            assert saved.status_code == 409
             assert deleted.status_code in (200, 409)
             last = await read()
-            assert during['contexts'] in (confirmed['contexts'], last['contexts'])
-            if saved.is_success:
-                assert last['contexts']['a']['objects'][0] == {
-                    **confirmed['contexts']['a']['objects'][0], 'asset_id': costume,
-                    'image_file_id': files[1], 'name': '新造型'}
-                replay = await resolve(confirmed['revision'], changes)
-                assert replay.raise_for_status().json()['data']['revision'] == last['revision']
-            else:
-                assert last['contexts'] == confirmed['contexts']
-                assert last['revision'] == confirmed['revision']
+            assert during['contexts'] == last['contexts'] == confirmed['contexts']
+            assert last['revision'] == confirmed['revision']
 
             # 两形象共用同一段，逆序返回时不可互换编辑与参考，换主图后保留原引用并提示失效。
             path = f'chapters/{chapter}/storyboard-drafts/{uuid4()}'
@@ -1612,8 +1625,19 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
             older_id = older['candidate']['id']
             assert key != older_id and young['story_id'] == older['story_id']
             await replace_legacy(files[0])
-            (await stage(new, start['revision'], initial_task, description='少年的衣着', reference_changed=True,
-                         asset_id=role, image_file_id=files[0])).raise_for_status()
+            refused = await stage(new, start['revision'], initial_task, description='少年的衣着',
+                                  reference_changed=True, asset_id=role, image_file_id=files[0])
+            assert refused.status_code == 409 and '角色相册已停用' in refused.text
+            assert await read() == start
+            (await stage(new, start['revision'], initial_task, description='少年的衣着')).raise_for_status()
+            # 仅构造升级前已绑定的历史输入，后续经公开接口核对保护和迟到回执。
+            from app.models.directing import StoryboardDraft
+            from copy import deepcopy
+            async with sessions.begin() as db:
+                existing = await db.get(StoryboardDraft, start['id'], with_for_update=True)
+                edits = deepcopy(existing.candidate_edits)
+                edits['a']['items'][key].update(reference_changed=True, asset_id=role, image_file_id=files[0])
+                existing.candidate_edits = edits
             start = await read()
             (await client.post(path + '/cross-scene-objects', params=query, headers=new, json={
                 'revision': start['revision'], 'decisions': {older_id: {'task_id': initial_task,
@@ -1690,7 +1714,7 @@ async def test_candidate_edits_follow_window_revision_and_extraction(monkeypatch
     finally:
         release.set()
         app.dependency_overrides.pop(get_db, None)
-        worker.text_pool.shutdown(wait=True)
+        await asyncio.to_thread(worker.text_pool.shutdown, wait=True)
         await engine.dispose()
 
 
@@ -2204,7 +2228,7 @@ async def test_partial_organization_undo(monkeypatch):
             assert not (await overview())['undo']
     finally:
         app.dependency_overrides.pop(get_db, None)
-        worker.text_pool.shutdown(wait=True)
+        await asyncio.to_thread(worker.text_pool.shutdown, wait=True)
         await engine.dispose()
 
 
@@ -2337,5 +2361,5 @@ async def test_parallel_extraction_reserves_operation_budget(monkeypatch):
         release.set()
         await asyncio.gather(*worker.jobs.values(), return_exceptions=True)
         app.dependency_overrides.pop(get_db, None)
-        worker.text_pool.shutdown(wait=True)
+        await asyncio.to_thread(worker.text_pool.shutdown, wait=True)
         await engine.dispose()

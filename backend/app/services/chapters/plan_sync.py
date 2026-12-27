@@ -10,7 +10,7 @@ from app.schemas.studio.shooting_plans import PlanSync, PlanSyncResult
 from app.services.chapters.plan_editor import require_editor
 from app.services.chapters.direction_agent import DirectionScope, LABELS
 from app.services.chapters.plan_direction import matching_inputs
-from app.services.task_service import WAITING_PLAN_STORYBOARD
+from app.services.task_service import WAITING_PLAN_STORYBOARD, usage_projection
 from app.services.task_visibility import TARGET_COLUMNS, TaskRead, task_reads
 from app.services.chapters.production_objects import enumerate_objects, validate_designs, validate_looks
 
@@ -200,7 +200,7 @@ async def _task_impacts(db, project_id, proposed, mapping):
     rows = (await db.execute(select(*TARGET_COLUMNS, Task.title, Task.status, Task.stage, Task.result,
         Task.input_snapshot['agent_input'].label('scope'),
         Task.input_snapshot['task_public_metadata'].label('meta'),
-        Task.storyboard_interaction['receipt'].label('usage')).where(
+        usage_projection().label('usage')).where(
             Task.project_id == project_id, Task.target_type == 'shooting_direction',
             Task.target_id == proposed.id, Task.target_removed.is_(False),
             Task.input_snapshot['task_public_metadata']['chapter_id'].as_string() == proposed.chapter_id

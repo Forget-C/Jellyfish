@@ -133,6 +133,7 @@ try {
   mixed.cards.push({ id: 'photo', type: 'content.image', file_id })
   door.production_positions = [
     { purpose: 'start_frame', position_id: 'frame' },
+    { purpose: 'image', position_id: 'still' },
     { ...segments[0], position_id: 'second' },
     { ...segments[1], position_id: 'later' },
     { purpose: 'live_action', position_id: 'real', external_sources: [{ card_id: 'photo', file_id }] },
@@ -146,11 +147,15 @@ try {
     await page.getByRole('menuitem', { name: '规划并创建', exact: true }).click({ timeout: 5000 })
   }
   await create()
-  await page.getByRole('combobox', { name: '规划图片模型' }).click()
-  await page.getByRole('option', { name: 'gpt-image-1', exact: true }).click()
+  for (const name of ['规划图片模型 · 起始图 · 1', '规划图片模型 · 独立图片 · 2']) {
+    const model = page.getByRole('combobox', { name, exact: true })
+    await model.click()
+    await page.getByRole('option', { name: 'gpt-image-1', exact: true }).waitFor()
+    await model.press('Enter')
+  }
   await page.getByText(/等待前段素材/).first().waitFor()
   await page.getByRole('checkbox', { name: /创建后进入编写/ }).check()
-  await button('确认创建 2 张').click()
+  await button('确认创建 3 张').click()
   const writing = page.getByRole('dialog', { name: '选择编写目标' })
   await writing.getByRole('button', { name: /起始图/ }).waitFor()
   await writing.getByRole('button', { name: /制作片段/ }).waitFor()
@@ -158,19 +163,21 @@ try {
   await writing.getByRole('button', { name: '取消' }).click()
   await save()
   const after = (await read()).document
-  assert.equal(after.cards.length, mixed.cards.length + 2)
+  assert.equal(after.cards.length, mixed.cards.length + 3)
   const attempts = after.cards[0].productions
-  assert.deepEqual(attempts.map(item => item.position_id), ['frame', 'second', 'later'])
-  assert.equal(attempts[1].model_card_id, 'linked')
+  assert.deepEqual(attempts.map(item => item.position_id), ['frame', 'still', 'second', 'later'])
+  assert.equal(attempts[2].model_card_id, 'linked')
+  assert.equal(attempts[1].role, 'image')
+  assert.equal(after.cards.find(card => card.id === attempts[1].model_card_id).type, 'model.image')
   assert.deepEqual(after.cards.find(item => item.id === 'linked'), mixed.cards.find(item => item.id === 'linked'))
   const image = after.cards.find(item => item.id === attempts[0].model_card_id)
   assert.equal(image.type, 'model.image')
   assert.equal(image.model_id, 'story-image-model')
-  const later = after.cards.find(item => item.id === attempts[2].model_card_id)
+  const later = after.cards.find(item => item.id === attempts[3].model_card_id)
   assert.equal(later.type, 'model.video')
   assert.equal(later.model_id, 'planning-default')
   assert.equal(later.config.seconds, 5)
-  assert.equal(attempts[2].applied_video?.config.seconds, 5)
+  assert.equal(attempts[3].applied_video?.config.seconds, 5)
   assert.equal(later.config.resolution, '720p')
   assert.equal(later.prompt?.segments?.length || 0, 0)
   assert.equal(later.input_bindings?.length || 0, 0)
@@ -222,16 +229,16 @@ try {
   await button('取消').last().click()
   assert.deepEqual((await read()).document, alt)
   await button('当前拍法').click()
-  await button('实拍 4').click()
+  await button('实拍 5').click()
   await page.getByRole('button', { name: /^解除外部成果 / }).click()
   await page.getByRole('button', { name: /^解除制作归属 / }).first().click()
   await save()
   const detached = await read()
   assert.deepEqual(detached.document.cards[0].production_positions.map(item => !!item.manual_rebuild),
-    [true, false, false, true, false])
+    [true, false, false, false, true, false])
   await create()
   await button('重建起始图 1').click({ timeout: 3000 })
-  await page.getByRole('combobox', { name: '规划图片模型' }).click()
+  await page.getByRole('combobox', { name: '规划图片模型 · 起始图 · 1' }).click()
   await page.getByRole('option', { name: 'gpt-image-1', exact: true }).click()
   await button('确认创建 1 张').click()
   await save()
@@ -464,6 +471,9 @@ try {
   const reviewRow = pos => page.getByRole('group', { name: target(review.document, pos).id, exact: true })
   await reviewRow('edited').getByText(/本次提案/).waitFor({ timeout: 4000 })
   await reviewRow('edited').getByRole('button', { name: '保留手改' }).click()
+  // 缺少上次应用依据且同位置有多张尝试，不按显示顺序默认覆盖。
+  assert.equal(await reviewRow('gap-1').count(), 0)
+  await page.getByRole('button', { name: new RegExp(target(review.document, 'gap-1').id) }).click()
   await reviewRow('gap-1').getByRole('button', { name: '采用整组' }).click()
   for (const pos of ['edited', 'gap-1']) {
     const selected = reviewRow(pos).getByRole('button', { pressed: true })

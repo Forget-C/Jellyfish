@@ -1930,7 +1930,6 @@ class TaskWorker:
                       max_retries=0, timeout=self.limits.request_seconds, http_async_client=self.client)
         declaration = ModelCapabilityProfile.model_validate(frozen.capability_profile or {})
         capability = describe_operation(frozen.provider_key, frozen.model_name, declaration, operation="chat").features
-        reserve = None
         if task.target_type in APPEARANCE_TEXT_TARGETS:
             active_editor_usage.set(EditorUsage(task.id, frozen.provider_key, frozen.model_name))
             reserve = editor_reservation(params, declaration, self.worker_id, lab_control=None)

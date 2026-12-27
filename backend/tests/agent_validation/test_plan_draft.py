@@ -205,7 +205,9 @@ def test_mixed_action_batches():
         interrupted = submit(order, (json.dumps(dict(shots=shots[:1])), 'stop'), ('', 'unknown'))
         assert interrupted['status'] == 'failed'
         assert interrupted['metadata']['draft_checkpoint'] == dict(shots=shots[:1], remaining=[2, 3])
-        assert not interrupted.get('result')
+        # 未完成的分镜只作检查点，执行回执仍须保留预算。
+        assert set(interrupted['result']) == {'budget'}
+        assert interrupted['result']['budget']['task']['used']['requests'] > 0
         assert data(client.get(path)) == initial
 
         save = dict(edit_token=token, name='清晨', revision=1, basis_version=chapter['basis_version'],

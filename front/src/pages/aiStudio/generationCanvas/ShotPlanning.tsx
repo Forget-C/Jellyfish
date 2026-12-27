@@ -6,7 +6,7 @@ import { StudioGenerationCanvasesService as Canvases, type CanvasCompiledInput, 
 import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
 import { VIDEO_MODES } from '../models/MediaCapabilityFields'
-import { VideoPlanUpdate, appliedVideo, videoChanges } from './VideoPlanUpdate'
+import { VideoPlanUpdate, appliedVideo, plannedAttempt, videoChanges } from './VideoPlanUpdate'
 import { BatchWriting } from './BatchWriting'
 import { ShotJoin } from './ShotJoin'
 import { CanvasModelSelect } from './CanvasModelSelect'
@@ -16,6 +16,9 @@ import { type ApplyArrangement, externalSourceTitle, positionLabels } from './Sh
 import { buildFileDownloadUrl } from '../assets/utils'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
 import { compiledVideoReferences, videoAudioCapabilities, videoOutputChoices, videoRatios, videoReferenceIssue, videoReferenceMode, videoReferenceUses } from './videoCardOptions'
+
+const isImagePosition = (purpose: CanvasProductionPosition['purpose']) =>
+  ['image', 'start_frame', 'end_frame'].includes(roleByPurpose[purpose] ?? '')
 
 type Props = Pick<CardRendererProps, 'savedRevision' | 'documentPending' | 'document' | 'defaultModelId' | 'defaultImageModelId' | 'modelOutputs'> & {
   shot: ShotDesignCard; onChange: ApplyArrangement
@@ -91,14 +94,14 @@ function PlanningDialog({ onWrite, savedRevision, documentPending, shot, documen
     ? [{ value: item.id, file_id: item.file_id, label: externalSourceTitle(t, document, item.id) }] : []) || []
   const [imageChoices, setImageChoices] = useState<Record<string, string>>({})
   const imageIds = JSON.stringify(create ? positions.flatMap(({ purpose, position_id, external_sources }) => {
-    if (!purpose.endsWith('_frame') || external_sources?.length || shot.productions?.some(p => p.position_id === position_id)) return []
+    if (!isImagePosition(purpose) || external_sources?.length || shot.productions?.some(p => p.position_id === position_id)) return []
     return imageChoices[position_id] || defaultImageModelId || []
   }) : [])
   useEffect(() => { for (const id of JSON.parse(imageIds)) void readImage(id, false) }, [imageIds, readImage])
   const available = (id?: string | null) => models?.some(option => option.id === id && !option.disabled)
   const rows = positions.map(position => {
     const id = position.position_id
-    const attempt = shot.productions?.find(item => item.position_id === id)
+    const attempt = plannedAttempt(shot, id)
     const card = document.cards?.find((item): item is VideoModelCard => item.type === 'model.video' && item.id === attempt?.model_card_id)
     const draft = drafts[id]
     const video = position.purpose === 'video' || position.purpose === 'segment'
@@ -139,7 +142,7 @@ function PlanningDialog({ onWrite, savedRevision, documentPending, shot, documen
         </WorkbenchButton>
       </div>
     }
-    if (create && position.purpose.endsWith('_frame')) {
+    if (create && isImagePosition(position.purpose)) {
       const image = imageChoices[id] || defaultImageModelId
       const option = image && images.get(image)?.option
       const mode = option && option.capability?.image_modes?.text_to_image
@@ -147,7 +150,7 @@ function PlanningDialog({ onWrite, savedRevision, documentPending, shot, documen
         type: 'model.image', id: '', model_id: image, config: { count: 1, resolution_profile: mode.default_resolution_profile },
       } })
       return <Flex vertical gap="small" key={id}>{title}
-        <CanvasModelSelect category="image" virtual={false} aria-label={t('规划图片模型')} value={image || undefined}
+        <CanvasModelSelect category="image" virtual={false} aria-label={[t('规划图片模型'), t(positionLabels[position.purpose]), index + 1].join(' · ')} value={image || undefined}
           modelName={option ? option.name : undefined} placeholder={t('请选择图片模型')}
           onChange={value => setImageChoices({ ...imageChoices, [id]: value || '' })} />
         {!(mode && mode.supported) && <span>{t('请先选择支持文生图的模型')}</span>}

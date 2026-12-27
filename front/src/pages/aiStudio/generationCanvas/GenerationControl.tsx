@@ -47,6 +47,10 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
 }) {
   const t = useUiText()
   const [review, setReview] = useState<CanvasPrecheck[]>()
+  const [excluded, setExcluded] = useState<string[]>([])
+  const [step, setStep] = useState<number>()
+  const stepTitle = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => { stepTitle.current?.focus() }, [step])
   // 取消绑定实际节点，不能将勾选转移到同卡后续的另一轮运行。
   const [targets, setTargets] = useState<string[]>([])
   const cancellable = Object.values(nodes).filter(node => node.task_id && activeNode(node) && node.stage !== 'cancelling')
@@ -264,40 +268,56 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
         redo: items.filter(item => item.state?.produced).length, risks: items.filter(item => item.risk).length,
       })
     }
+    const included = entries.filter(item => item.allowed && !excluded.includes(item.card.id))
+    const current = step === undefined ? entries : entries.slice(step, step + 1)
     return <Flex key="review" vertical gap="small" className="generation-control">
       <strong>{t('全部安排')} · {summary(entries)}</strong>
-      <strong>{t('可提交')} · {summary(entries.filter(item => item.allowed))}</strong>
+      <strong>{t('可提交')} · {summary(included)}</strong>
       <span>{t('费用未知')}</span>
-      <Button disabled={checking || unresolved || !entries.some(item => item.allowed)} onClick={() => {
+      <Flex wrap align="center" gap="small">
+        {step === undefined ? <Button onClick={() => setStep(0)}>{t('逐项核对')}</Button> : <>
+          <Button onClick={() => setStep(undefined)}>{t('返回总览')}</Button>
+          <Button disabled={!step} onClick={() => setStep(step - 1)}>{t('上一张卡')}</Button>
+          <span ref={stepTitle} tabIndex={-1}>{t('第 {{step}} / {{total}} 张', { step: step + 1, total: entries.length })}</span>
+          <Button disabled={step + 1 >= entries.length} onClick={() => setStep(step + 1)}>{t('下一张卡')}</Button>
+        </>}
+      </Flex>
+      <Button disabled={checking || unresolved || !included.length} onClick={() => {
         setReview(undefined)
-        void submitSelection(entries.filter(item => item.allowed).map(item => item.preview),
-          entries.filter(item => !item.allowed).map(({ preview }) => ({
+        void submitSelection(included.map(item => item.preview),
+          entries.filter(item => !item.allowed || excluded.includes(item.card.id)).map(({ preview }) => ({
             card_id: preview.card_id, status: 'skipped',
-            message: preview.duplicate_charge_task_id ? t('原请求可能已收费，请在原卡单独核对')
+            message: excluded.includes(preview.card_id) ? t('未提交') : preview.duplicate_charge_task_id ? t('原请求可能已收费，请在原卡单独核对')
               : preview.diagnostics?.find(issue => issue.blocks.includes('run'))?.message ?? t('未就绪'),
           })))
       }}>{t('确认生成就绪项')}</Button>
       <Button onClick={() => setReview(undefined)}>{t('取消核对')}</Button>
-      {entries.map(({ preview, card, shot, position, state, allowed }) => <details key={card.id}>
-        <summary>{canvas.display_titles?.['card:' + card.id] || card.id} · {t(allowed ? '可提交' : '未就绪')}</summary>
-        {shot && <p>{canvas.display_titles?.['card:' + shot.id] || shot.name} · {position && positionText(t, position)}</p>}
-        {position && <p>{[position.start, position.end, position.handoff, position.intent].filter(Boolean).join(' · ')}</p>}
+      {current.map(({ preview, card, shot, position, state, allowed }) => <section key={card.id}>
+        <Checkbox checked={allowed && !excluded.includes(card.id)} disabled={checking || !allowed}
+          onChange={event => setExcluded(event.target.checked ? excluded.filter(id => id !== card.id) : [...excluded, card.id])}>
+          {t('本次提交 {{name}}', { name: canvas.display_titles?.['card:' + card.id] || card.id })}
+        </Checkbox>
+        {state?.produced && <p>{t('已产出，勾选将重做，可能再次计费')}</p>}
         {preview.duplicate_charge_task_id && <p role="alert">
           {t('原请求可能已收费，请在原卡单独核对')} · {preview.duplicate_charge_task_id}
         </p>}
-        {state?.pending && <p>{t('待核实')}</p>}
-        {state?.reason && <p>{t(state.reason)}</p>}
-        {state?.produced && <p>{t('已产出，勾选将重做，可能再次计费')}</p>}
-        <RunPreview preview={preview} canvas={canvas} catalog={catalog} includeImpacts
-          onLocate={target => onLocate(String(target.card_id || card.id))} />
-        {preview.input.prompt_basis_status?.map(item => <p key={item.card_id}>
-          {t('创作依据')} · {canvas.display_titles?.['card:' + item.card_id] || item.card_id}
-        </p>)}
-        {preview.input.used?.map(output => <p key={sourceKey(output.source)}>
-          {canvas.display_titles?.['card:' + output.source.card_id] || output.source.card_id} · {output.source.port_id} · {t('结果位置 {{position}}', { position: output.source.position + 1 })} · {output.file_id}
-        </p>)}
-        <Button size="small" onClick={() => onLocate(card.id)}>{t('定位原卡')}</Button>
-      </details>)}
+        <details key={step ?? 'all'} open={step !== undefined}>
+          <summary>{canvas.display_titles?.['card:' + card.id] || card.id} · {t(!allowed ? '未就绪' : excluded.includes(card.id) ? '未提交' : '可提交')}</summary>
+          {shot && <p>{canvas.display_titles?.['card:' + shot.id] || shot.name} · {position && positionText(t, position)}</p>}
+          {position && <p>{[position.start, position.end, position.handoff, position.intent].filter(Boolean).join(' · ')}</p>}
+          {state?.pending && <p>{t('待核实')}</p>}
+          {state?.reason && <p>{t(state.reason)}</p>}
+          <RunPreview preview={preview} canvas={canvas} catalog={catalog} includeImpacts
+            onLocate={target => onLocate(String(target.card_id || card.id))} />
+          {preview.input.prompt_basis_status?.map(item => <p key={item.card_id}>
+            {t('创作依据')} · {canvas.display_titles?.['card:' + item.card_id] || item.card_id}
+          </p>)}
+          {preview.input.used?.map(output => <p key={sourceKey(output.source)}>
+            {canvas.display_titles?.['card:' + output.source.card_id] || output.source.card_id} · {output.source.port_id} · {t('结果位置 {{position}}', { position: output.source.position + 1 })} · {output.file_id}
+          </p>)}
+          <Button size="small" onClick={() => onLocate(card.id)}>{t('定位原卡')}</Button>
+        </details>
+      </section>)}
     </Flex>
   }
 
@@ -323,7 +343,11 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
     <small>{t('在原卡编辑和生成，在任务中心查看技术详情。')}</small>
     <small>{t('批量勾选仅含明确就绪的当前目标。勾选不代表授权或正式选用。')}</small>
     <Flex gap="small" wrap align="center">
-      <Button disabled={!checkCards || !checked.length || checking || unresolved} onClick={async () => setReview(await checkCards?.(checked))}>{t('核对本次生成')}</Button>
+      <Button disabled={!checkCards || !checked.length || checking || unresolved} onClick={async () => {
+        setStep(undefined)
+        setExcluded([])
+        setReview(await checkCards?.(checked))
+      }}>{t('核对本次生成')}</Button>
       <select aria-label={t('筛选生成卡')} value={filter} onChange={event => setFilter(event.target.value)}>
         {controlFilters.map(name =>
           <option key={name} value={name}>{t(name)}</option>)}

@@ -62,7 +62,12 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
             priority = set(selection or cards)
             if len(selection) != 1:
                 ambiguous = priority.copy()
-        if _CURRENT_SELECTION.search(intent) and not priority:
+        # 明确指定选中的验收卡时，已关联的核对材料只提供依据，不能代替写入目标。
+        selected_review = (len(selection) == 1 and cards[selection[0]].type == 'review.check'
+                           and not whole_canvas and not ambiguous
+                           and priority.issubset({edge.source_card for edge in draft.edges
+                                                 if edge.target_card == selection[0] and edge.target_port == 'check_basis'}))
+        if _CURRENT_SELECTION.search(intent) and (not priority or selected_review):
             targets, priority, scope = selection, set(), 'selection'
         elif generation and not whole_canvas:
             if shots is None:

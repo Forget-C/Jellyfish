@@ -70,10 +70,10 @@ async def advance_due_approvals(sessions, model, advance, now, limit, identities
             logger.warning('Canvas approval %s will retry: %s', request_id, type(error).__name__)
 
 
-async def authorized_canvas(db: TenantAsyncSession, project_id, canvas_id, action):
+async def authorized_canvas(db: TenantAsyncSession, project_id, canvas_id, action, *, lock=True):
     """目标归属和当前操作权限独立于历史批准。"""
     try:
-        canvas = await CanvasStore(db, project_id).get(canvas_id, lock=True)
+        canvas = await CanvasStore(db, project_id).get(canvas_id, lock=lock)
         if project_id:
             await require_project(db, project_id, action)
     except HTTPException as error:

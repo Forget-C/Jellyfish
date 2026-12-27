@@ -1274,11 +1274,16 @@ async def test_mysql_free_canvas_can_execute_in_its_creation_second(runtime):
 @pytest.mark.parametrize('runtime', ['independent'], indirect=True)
 async def test_run_selection_preserves_accepted_items_and_rechecks_material_changes(runtime):
     import copy
+    from tests.test_generation_canvas_images import image_card
+    await image_card(runtime, 1)
     client, url, document = runtime.client, runtime.url, runtime.document
     other = copy.deepcopy(document['cards'][0])
     other['id'] = 'other'
     document['cards'].append(other)
-    assert (await client.put(url, json={'request_id': 'add', 'expected_revision': 1, 'document': document})).status_code == 200
+    async with runtime.sessions.begin() as db:
+        db.add(Model(id='only-text', name='text-model', category='text', provider_id=runtime.provider_id))
+    document['cards'].append(dict(id='words', type='model.text', model_id='only-text', prompt=copy.deepcopy(other['prompt'])))
+    assert (await client.put(url, json={'request_id': 'add', 'expected_revision': 2, 'document': document})).status_code == 200
     items = []
     for card in document['cards']:
         preview = (await client.post(url + '/precheck', json={'card_id': card['id']})).json()['data']
@@ -1290,11 +1295,12 @@ async def test_run_selection_preserves_accepted_items_and_rechecks_material_chan
     assert (await client.post(endpoint, json=[])).status_code == 422
     mismatch = (await client.post(endpoint, json=[{**items[0], 'card_id': 'other'}])).json()['data']
     assert mismatch[0]['status'] == 'stale'
-    document['display_titles'] = {'card:m': 'Renamed'}
+    document['display_titles'] = {'card:image': 'Renamed'}
     other['prompt']['segments'][0]['text'] = 'Changed'
-    assert (await client.put(url, json={'request_id': 'edit', 'expected_revision': 2, 'document': document})).status_code == 200
+    assert (await client.put(url, json={'request_id': 'edit', 'expected_revision': 3, 'document': document})).status_code == 200
     result = (await client.post(endpoint, json=items)).json()['data']
-    assert [item['status'] for item in result] == ['accepted', 'stale']
+    assert [item['status'] for item in result] == ['accepted', 'stale', 'blocked']
+    assert result[2].get('receipt') is None
     assert (await client.post(endpoint, json=items)).json()['data'] == result
     busy = (await client.post(endpoint, json=[{**items[0], 'request_id': 'again'}])).json()['data']
     assert busy[0]['status'] == 'busy'
@@ -1309,11 +1315,24 @@ async def test_run_selection_preserves_accepted_items_and_rechecks_material_chan
     assert wrong.json()['detail']['code'] == 'IDEMPOTENCY_CONFLICT'
     assert (await client.post(url + '/run-receipt', json={**rejected, 'request_id': 'missing'})).json()['data'] is None
     other['prompt']['segments'][0]['text'] = document['cards'][0]['prompt']['segments'][0]['text']
-    assert (await client.put(url, json={'request_id': 'restore', 'expected_revision': 3, 'document': document})).status_code == 200
+    assert (await client.put(url, json={'request_id': 'restore', 'expected_revision': 4, 'document': document})).status_code == 200
     assert (await client.post(endpoint, json=items)).json()['data'] == result
     fresh = (await client.post(url + '/precheck', json={'card_id': 'other'})).json()['data']
     retry = {**items[1], 'request_id': 'retry', 'preview_token': fresh['preview_token']}
     assert (await client.post(endpoint, json=[retry])).json()['data'][0]['status'] == 'accepted'
+
+
+@pytest.mark.asyncio
+async def test_single_card_display_rename_does_not_invalidate_first_admission(runtime):
+    url = runtime.url
+    preview = (await runtime.client.post(url + '/precheck', json={'card_id': 'm'})).json()['data']
+    runtime.document['display_titles'] = {'card:m': '新显示名'}
+    saved = await runtime.client.put(url, json={'request_id': 'rename', 'expected_revision': 1, 'document': runtime.document})
+    assert saved.status_code == 200
+    command = {'request_id': 'first', 'preview_token': preview['preview_token']}
+    run = await runtime.client.post(url + '/runs', json=command)
+    assert run.status_code == 200, run.text
+    assert (await runtime.client.post(url + '/runs', json=command)).json() == run.json()
 
 
 @pytest.mark.asyncio

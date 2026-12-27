@@ -20,7 +20,7 @@ def _check_images(shot, capability, row):
     def invalid(reason):
         raise HTTPException(422, f"{row.position.position_id} · {reason}")
 
-    refs = {(pid, span): ref for _, pid, span, ref in player_images([shot])}
+    refs = {(pid, span): ref for _, pid, span, ref in player_images([shot], interval=(row.start_seconds, row.end_seconds))}
     roles = [image.role for image in row.image_inputs]
     if "subject" in roles and set(roles).intersection({"start_frame", "end_frame"}):
         invalid("主体与首尾帧互斥，请调整用途或换模式")

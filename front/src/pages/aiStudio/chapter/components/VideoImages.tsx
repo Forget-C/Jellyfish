@@ -4,8 +4,9 @@ import { useUiText } from '../../../../uiText'
 
 export const videoImageLabels = { reference: '普通参考', subject: '主体', start_frame: '首帧', end_frame: '尾帧', key_frame: '关键帧' }
 
-function candidates(shot: PlanShot) {
+function candidates(shot: PlanShot, row: VideoPosition) {
   return (shot.staging?.players ?? []).flatMap(player => [player, ...(player.spans ?? [])].flatMap(item => {
+    if ('id' in item && (item.end_seconds <= row.start_seconds || item.start_seconds >= row.end_seconds)) return []
     const image = item.reference
     if (!image || typeof image !== 'object') return []
     const source: VideoImageSource = { participant_id: player.participant_id, ...('id' in item ? { span_id: item.id } : {}) }
@@ -26,7 +27,7 @@ function expected(mode: VideoPosition['mode'], index: number): VideoImageInput['
 export function imageIssue(shot: PlanShot, row: VideoPosition, cap: CanvasModelCapability) {
   const inputs = row.image_inputs
   if (!inputs?.length) return ''
-  const options = candidates(shot)
+  const options = candidates(shot, row)
   const rule = cap.video_modes?.[row.mode]
   if (inputs.some(i => i.role === 'subject') && inputs.some(i => ['start_frame', 'end_frame'].includes(i.role)))
     return '主体与首尾帧互斥，请调整用途或换模式'
@@ -45,7 +46,7 @@ export function VideoImages({ shot, row, cap, change }: {
   shot: PlanShot; row: VideoPosition; cap: CanvasModelCapability; change: (images: VideoImageInput[]) => void
 }) {
   const t = useUiText()
-  const options = candidates(shot)
+  const options = candidates(shot, row)
   const inputs = row.image_inputs ?? []
   if (!options.length && !inputs.length) return null
   const issue = imageIssue(shot, row, cap)

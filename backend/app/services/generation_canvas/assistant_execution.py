@@ -208,7 +208,8 @@ def accept_turn(access, session, request, model_id, caps, deadline, previous, *,
                     raise HTTPException(409, 'Canvas assistant retry time exhausted')
                 total = replace(total, settled=total.settled | {'seconds': ceil(used)})
                 state.update(operation_id=retry['operation_id'], prior_seconds=used,
-                             attempt_state=retry.get('attempt_state', {}))
+                             attempt_state=retry.get('attempt_state', {}),
+                             prompt_attempts=retry.get('prompt_attempts', []))
                 state['limits']['seconds'] = min(deadline, remaining)
                 state['layers'] = _LAYERS.dump_python({'operation': total, 'task': BudgetLayer(state['limits'])}, mode='json')
         if predecessor:
@@ -219,7 +220,8 @@ def accept_turn(access, session, request, model_id, caps, deadline, previous, *,
                 raise HTTPException(409, 'Canvas assistant predecessor unavailable')
             elapsed, seconds, layers = _continue_time(principal, source, predecessor, access.token, deadline)
             state.update(operation_id=source['operation_id'], prior_seconds=elapsed,
-                         attempt_state=source.get('attempt_state', {}))
+                         attempt_state=source.get('attempt_state', {}),
+                         prompt_attempts=source.get('prompt_attempts', []))
             state['limits']['seconds'] = seconds
             state['layers'] = {**layers, 'task': {'limits': state['limits']}}
     else:

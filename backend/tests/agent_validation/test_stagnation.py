@@ -28,13 +28,14 @@ def test_stop_worker(tool, queries):
 
     body = candidate()
     body['classifications'][1]['events'][0]['participants'].pop()
-    rounds = [] if tool == 'load_source_method' else [
+    # 默认三次请求下，末次进度工具无后续读取额度。在提交前单独核对重复空查。
+    rounds = [] if tool in ('load_source_method', 'event_progress') else [
         (call('submit_events', 'submit', request='one', body=body), 'tool_calls')]
     first, second = [call(tool, str(i), **({'query': q} if q else {})) for i, q in enumerate(queries)]
     rounds.append((first, 'tool_calls'))
     with analyze(inputs(True), {}, merge_owner=True, shared=True, rounds=rounds,
-                 candidate_requests=8, variant='C', delivery='tool_calls', final_reply=lambda _: second) as run:
-        if tool == 'load_source_method':
+                 delivery='tool_calls', final_reply=lambda _: second) as run:
+        if tool in ('load_source_method', 'event_progress'):
             assert run.status['status'] == 'failed'
             assert '无进展' in str(run.result)
             return

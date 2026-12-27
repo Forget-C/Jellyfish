@@ -319,7 +319,15 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             receipts = pending.get('prompt_corrections', {})
             if key in receipts and reply is None:
                 return receipts[key]
-            session.pending_request = {**pending, 'prompt_corrections': {**receipts, key: reply or ''}}
+            # 同一轮接管可读原回执。关联重试只继承占位，不复制或再次发送旧正文。
+            progress = pending['execution_progress']
+            attempts = progress.get('prompt_attempts', [])
+            if reply is None:
+                if key in attempts:
+                    return ''
+                progress = {**progress, 'prompt_attempts': [*attempts, key]}
+            session.pending_request = {**pending, 'execution_progress': progress,
+                                       'prompt_corrections': {**receipts, key: reply or ''}}
             await self._commit(db)
             return reply
 

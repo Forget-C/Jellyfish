@@ -218,3 +218,18 @@ async def test_direct_position(tmp_path):
                 mixed[0], dict(mixed[1], **values)]))
             assert rejected.status_code == 422 and "late" in rejected.text and reason in rejected.text
             assert (await client.get(path)).json()["data"] == current
+
+
+def test_local_reference_does_not_extend_to_adjacent_video_positions():
+    from app.services.studio.plan_references import player_images
+
+    shot = {"staging": {"players": [{
+        "participant_id": "lead", "reference": {"file_id": "ordinary"},
+        "spans": [{"id": "jump", "start_seconds": 2, "end_seconds": 4,
+                   "reference": {"file_id": "double"}}],
+    }]}}
+    def files(start, end):
+        return [image["file_id"] for *_, image in player_images([shot], interval=(start, end))]
+
+    assert files(0, 2) == files(4, 8) == ["ordinary"]
+    assert files(1, 3) == files(2, 4) == ["ordinary", "double"]

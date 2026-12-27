@@ -150,6 +150,9 @@ async function exercise() {
       await page.getByRole('checkbox', { name: '为每张卡的一项正文或引用问题提供修正候选' }).check({ timeout: 3000 })
       if (!once) await page.getByRole('checkbox', { name: '有新依据或实质进展时允许再修正一次' }).check()
     }
+    const linked = correct && process.argv.includes('--linked')
+    const initial = linked && page.waitForRequest(request =>
+      request.method() === 'POST' && request.url().includes('/chat/sessions/canvas/' + id + '/turns'))
     await button('开始审查').click()
     if (correct) {
       const panel = page.getByRole('complementary', { name: '画布助手' })
@@ -170,6 +173,23 @@ async function exercise() {
       const expected = [['draft', 1], ['next', 1]]
       if (!once && !stalled) expected.push(['next', 2])
       assert.deepEqual(corrections, expected)
+      if (initial) {
+        const original = (await initial).postDataJSON()
+        const retryId = crypto.randomUUID()
+        const session = studio + '/chat/sessions/canvas/' + id
+        await send(session + '/turns', { ...original, request_id: retryId,
+          retry: { mode: 'linked', source_request_id: original.request_id } })
+        let result
+        for (let i = 0; i < 100 && !result; i++) {
+          const snapshot = (await send(session + '/snapshot')).history
+          result = snapshot.turns.find(turn => turn.request_id === retryId)
+          if (!result) await page.waitForTimeout(100)
+        }
+        assert.ok(result, '关联重试须取得终态回执')
+        assert.equal(requests.length, 10, '关联重试只能重新读取和核对，不增加修正次数')
+        assert.deepEqual(corrections, expected)
+        assert.deepEqual((await send(path)).document.cards.find(card => card.id === 'draft').prompt.segments, draft.prompt.segments)
+      }
       console.log('Prompt correction passed', id, corrections)
       return
     }

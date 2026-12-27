@@ -106,11 +106,22 @@ class CanvasRuntime:
             node.canvas_id == canvas_id, node.card_id == card_id).order_by(cursor.desc()).limit(1))).first()
         return latest.task_id if latest and latest.stage == 'tracking_stopped' else None
 
-    async def precheck(self, canvas_id: str, command: CanvasPrecheckRequest) -> CanvasPrecheck:
+    async def verify_submission(self, canvas_id, command):
+        """预检凭据只记录被采用的文件，原回执重放不依赖存储服务。"""
+        from app.services.generation_canvas.planner import verify_media
+        await CanvasStore(self.db, self.project_id).ensure_access(canvas_id)
+        if await self.db.get(CanvasRunReceipt, (canvas_id, command.request_id)):
+            return {}
+        preview = await self.db.get(CanvasPreview, command.preview_token)
+        if not preview or preview.canvas_id != canvas_id or preview.expires_at <= utcnow():
+            return {}
+        return await verify_media(self.db, (preview.capability_hashes or {}).get('media_files', {}))
+
+    async def precheck(self, canvas_id: str, command: CanvasPrecheckRequest, *, check_storage=True) -> CanvasPrecheck:
         """预检不占用节点，令牌绑定当前修订和实际使用依据。"""
         canvas = await CanvasStore(self.db, self.project_id).get(canvas_id)
         from app.services.generation_canvas.planner import plan
-        prepared = await plan(CanvasCurrentState(self.db, self.project_id), canvas, command)
+        prepared = await plan(CanvasCurrentState(self.db, self.project_id), canvas, command, check_storage=check_storage)
         card_id = command.card_id
         risk = await self._charge_risk(canvas_id, card_id)
         token = uuid4().hex if prepared['can_run'] else None
@@ -118,7 +129,8 @@ class CanvasRuntime:
             basis = prepared['basis']
             self.db.add(CanvasPreview(token=token, canvas_id=canvas_id, card_id=card_id,
                 revision=canvas.revision, basis_hash=basis.submission_inputs_hash(),
-                capability_hashes={**basis.submission_capability_hashes(), 'production': basis.production_hash(), 'duplicate_charge': risk},
+                capability_hashes={**basis.submission_capability_hashes(), 'production': basis.production_hash(),
+                    'duplicate_charge': risk, 'media_files': {item.file_id: item.modality for item in basis.compiled.media}},
                 expires_at=utcnow() + timedelta(minutes=10)))
             await self.db.flush()
         target = prepared['nodes'][card_id]
@@ -128,9 +140,11 @@ class CanvasRuntime:
 
     async def submit(self, canvas_id: str, command: CanvasRunSubmit, *,
                      operation_source: OperationSource = OperationSource.user, selection_card: str | None = None,
-                     text_variant: dict | None = None) -> dict:
+                     text_variant: dict | None = None, verified_media=None) -> dict:
         """同一事务固定单卡输入、创建任务并记录回执。"""
         from app.services.generation_canvas.planner import plan, start_node
+        if verified_media is None:
+            verified_media = await self.verify_submission(canvas_id, command)
         canvas = await CanvasStore(self.db, self.project_id).get(canvas_id, lock=True)
         request_hash = digest(command.model_dump(exclude={'request_id'}))
         receipt = await self._receipt(canvas_id, command.request_id, request_hash)
@@ -141,7 +155,7 @@ class CanvasRuntime:
         preview = await self.db.get(CanvasPreview, command.preview_token)
         if (preview is None or preview.canvas_id != canvas_id or preview.expires_at <= utcnow()
                 or (selection_card and preview.card_id != selection_card)
-                or (preview.revision != canvas.revision and (not selection_card or preview.capability_hashes is None))):
+                or (preview.revision != canvas.revision and preview.capability_hashes is None)):
             raise diagnostic('PREVIEW_STALE', '执行预检已过期，请重新预检', {'canvas_id': canvas_id}, status=409, blocks=['run'])
         prepared = await plan(CanvasCurrentState(self.db, self.project_id), canvas, CanvasPrecheckRequest(card_id=preview.card_id), lock_config=True)
         basis = prepared['basis']
@@ -151,7 +165,10 @@ class CanvasRuntime:
             raise diagnostic('PREVIEW_STALE', '所选模型或供应商不可用，请重新预检',
                              {**unavailable.target, 'capability': 'model_availability'}, status=409, blocks=['run'])
         same_inputs = basis_hash == preview.basis_hash
-        if selection_card and preview.revision != canvas.revision:
+        if selection_card and basis.card.model_modality not in ('image', 'video'):
+            raise diagnostic('INVALID_SELECTION', '集中生成仅支持图片和视频，请在原卡单独执行文本生成',
+                             {'card_id': preview.card_id}, blocks=['run'])
+        if preview.revision != canvas.revision:
             same_inputs = same_inputs and preview.capability_hashes.get('production') == basis.production_hash()
         if same_inputs and preview.capability_hashes is not None:
             _require_current_capability(basis, preview.capability_hashes)
@@ -164,6 +181,10 @@ class CanvasRuntime:
             occupied = await self.db.get(CanvasRunNode, occupancy.node_id)
             raise diagnostic('RUN_SCOPE_BUSY', f'卡片 {card_id} 仍由运行 {occupied.run_id} 占用，请等待真实终态后重新发起',
                 {'card_id': card_id, 'run_id': occupied.run_id, 'node_id': occupied.id}, status=409, blocks=['run'])
+        # 跨修订的首次确认可复用有效输入。已受理的旧令牌不能换请求号再扣费。
+        if preview.revision != canvas.revision and await self.db.scalar(select(CanvasRunReceipt.request_id).where(
+                CanvasRunReceipt.canvas_id == canvas_id, CanvasRunReceipt.request_hash == request_hash).limit(1)):
+            raise diagnostic('PREVIEW_STALE', '执行预检已使用，请重新预检', {'card_id': card_id}, status=409, blocks=['run'])
         risk = await self._charge_risk(canvas_id, card_id)
         if (command.acknowledge_duplicate_charge_for_task_id != risk
                 or (preview.capability_hashes or {}).get('duplicate_charge') != risk
@@ -180,7 +201,10 @@ class CanvasRuntime:
         from app.services.studio.files import require_available_file
         known_files = sorted({media.file_id for media in basis.compiled.media})
         for file_id in known_files:
-            await require_available_file(self.db, file_id=file_id)
+            file = await require_available_file(self.db, file_id=file_id)
+            if verified_media.get(file_id) != (file.type, file.storage_key):
+                raise diagnostic('PREVIEW_STALE', '引用原件不可用或已更换，请重新预检',
+                                 {'card_id': card_id}, status=409, blocks=['run'])
         private = basis.to_snapshot()
         if text_variant and basis.card.model_modality == 'text':
             private['text_variant'] = text_variant

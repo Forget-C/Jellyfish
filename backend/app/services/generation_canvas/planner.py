@@ -8,11 +8,11 @@ from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.generation_canvas.reference_rules import storyboard_reference_warnings
 
 
-async def _media_problem(db, item):
+async def _media_problem(db, file_id, modality, verified=None):
     """先核权再读原件元数据。存储未配置或请求失败时不签发运行凭证。"""
     missing = ('OUTPUT_MISSING', '引用文件不可用，请恢复原文件或重新选择素材')
     try:
-        file = await require_available_file(db, file_id=item.file_id, expected_type=item.modality, lock=False)
+        file = await require_available_file(db, file_id=file_id, expected_type=modality, lock=False)
     except HTTPException:
         return missing
     try:
@@ -21,7 +21,19 @@ async def _media_problem(db, item):
         return missing
     except (RuntimeError, OSError):
         return ('REFERENCE_STORAGE_UNAVAILABLE', '暂时无法核对引用文件，请稍后重新预检')
-    return None if info.size else ('OUTPUT_MISSING', '引用文件为空，请恢复原文件或重新选择素材')
+    if not info.size:
+        return ('OUTPUT_MISSING', '引用文件为空，请恢复原文件或重新选择素材')
+    if verified is not None:
+        verified[file_id] = (modality, file.storage_key)
+    return None
+
+
+async def verify_media(db, files):
+    """写事务加锁前按受理依据核实原件，锁内只比对文件身份和状态。"""
+    verified = {}
+    for file_id, modality in files.items():
+        await _media_problem(db, file_id, modality, verified)
+    return verified
 
 
 async def _media_diagnostics(db, card, media):
@@ -30,7 +42,7 @@ async def _media_diagnostics(db, card, media):
     checked = {}
     for item in media:
         if item.file_id not in checked:
-            checked[item.file_id] = await _media_problem(db, item)
+            checked[item.file_id] = await _media_problem(db, item.file_id, item.modality)
         if problem := checked[item.file_id]:
             target = {'card_id': card.id, 'source_card_id': item.source.card_id, 'path': ['input_bindings']}
             for ref, path in prompt_references(card):
@@ -41,7 +53,7 @@ async def _media_diagnostics(db, card, media):
     return issues
 
 
-async def plan(current_state, canvas, command, *, lock_config=False):
+async def plan(current_state, canvas, command, *, lock_config=False, check_storage=True):
     """只规划当前模型并固定直接输入；保留单节点计划结构供受理与快照消费。"""
     if command.kind != 'single' or command.card_ids:
         from app.services.generation_canvas.errors import diagnostic
@@ -64,7 +76,7 @@ async def plan(current_state, canvas, command, *, lock_config=False):
     nodes = {card_id: {'compiled': compiled, 'basis': basis.public_basis}}
     reused = {item.result_set_id for item in compiled.used if item.result_set_id}
     diagnostics = list(compiled.diagnostics)
-    if compiled.can_run and compiled.media:
+    if check_storage and not lock_config and compiled.can_run and compiled.media:
         diagnostics.extend(await _media_diagnostics(current_state.db, basis.card, compiled.media))
     if basis.card.type == 'model.image':
         diagnostics.extend(storyboard_reference_warnings(context, basis.card, basis.capability, model_outputs=outputs))

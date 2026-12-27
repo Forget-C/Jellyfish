@@ -610,25 +610,45 @@ async def submit_direction(db, chapter, plan_id, body):
         raise HTTPException(422, '揭示核对只适用于单项摄影')
     if body.prompt_correction:
         from app.services.chapters.prompt_review import correction_scope
+        title = '修正正文'
         scope = await correction_scope(db, chapter, plan, body)
     elif body.prompt_review:
         from app.services.chapters.prompt_review import review_scope as prompt_scope
+        title = '独立审查正文'
         scope = await prompt_scope(db, chapter, plan, body)
     elif body.writing:
         from app.services.chapters.plan_writing import writing_scope
+        title = '智能编写'
         scope = await writing_scope(db, chapter, plan, body)
     elif body.object_question:
         if any((body.redo, body.suggestion, body.coordinate_from, body.collaboration)):
             raise HTTPException(422, '制作补查仅授权一个疑点')
         from app.services.chapters.plan_object_review import review_scope
+        title = '制作对象补查'
         scope = review_scope(plan, body.target, body.object_question)
     elif body.collaboration:
         if any((body.redo, body.suggestion, body.coordinate_from)):
             raise HTTPException(422, '协作任务不可混合单项授权')
+        title = '专业协作'
         scope = await collaboration_scope(db, chapter.project_id, plan, body.target, body.collaboration == 'split', body.art_place)
     else:
         scope = await requested_scope(db, chapter.project_id, plan, body.target, body.redo, body.art_place,
                                       body.suggestion, reveal_check=body.reveal_check, profession=profession)
+
+        if body.structure:
+            title = '分镜结构建议'
+        elif body.shot_review:
+            title = '审查已保存分镜'
+        elif body.reveal_check:
+            title = '跨专业揭示核对'
+        elif scope.parts or scope.problem:
+            title = '专业协作'
+        else:
+            title = {
+                'storyboard': '生成分镜草案', 'blocking': '生成人物走位', 'editing': '生成本场剪辑',
+                'performance': '生成人物表演', 'sound': '生成条目声音', 'camera': '生成本场摄影',
+                'art': '生成本场美术', 'direction': '生成导演决定', 'objects': '制作对象补查',
+            }[profession]
     if body.structure:
         await attach_structure(db, plan, scope, body.structure)
     if body.shot_review:
@@ -688,7 +708,7 @@ async def submit_direction(db, chapter, plan_id, body):
         request['snapshot_metadata'] = await _operation_snapshot(db, chapter, plan, body, scope)
     return await create_one_shot_task(
         db, **request, inputs=scope, project_id=chapter.project_id, reject_active=False,
-        title='修正正文' if body.prompt_correction else '独立审查正文' if body.prompt_review else '智能编写' if body.writing else '分镜结构建议' if body.structure else '审查已保存分镜' if body.shot_review else '生成分镜草案' if scope.storyboard else '制作对象补查' if scope.objects else '跨专业揭示核对' if body.reveal_check else '专业协作' if scope.parts or scope.problem else '生成人物走位' if scope.blocking else '生成本场剪辑' if scope.editing else '生成人物表演' if scope.performance else '生成条目声音' if scope.sound else '生成本场摄影' if scope.camera else '生成本场美术' if scope.art else '生成导演决定', metadata=metadata)
+        title=title, metadata=metadata)
 
 
 async def _operation_snapshot(db, chapter, plan, body, scope):

@@ -27,11 +27,14 @@ async def submit_selection(access: TenantAccess, project_id: str, canvas_id: str
                 await canvas_lifecycle(db, project_id).ensure_access(canvas_id)
                 if project_id:
                     await require_project(db, project_id, 'execute')
+                runtime = CanvasRuntime(db, project_id)
+                verified = await runtime.verify_submission(canvas_id, command)
                 # 先锁画布，再用保存点隔离可能已创建的运行。明确拒绝与成功共用请求身份。
                 await CanvasStore(db, project_id).get(canvas_id, lock=True)
                 try:
                     async with db.begin_nested():
-                        receipt = await CanvasRuntime(db, project_id).submit(canvas_id, command, selection_card=item.card_id)
+                        receipt = await runtime.submit(canvas_id, command, selection_card=item.card_id,
+                                                       verified_media=verified)
                     result = CanvasSelectionResult(card_id=item.card_id, status='accepted', receipt=receipt)
                 except CanvasDomainError as exc:
                     status = {'RUN_SCOPE_BUSY': 'busy', 'PREVIEW_STALE': 'stale'}.get(exc.detail['code'], 'blocked')

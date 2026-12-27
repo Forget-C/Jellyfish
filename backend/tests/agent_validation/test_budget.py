@@ -29,7 +29,7 @@ def test_budget_receipt():
 
 
 @pytest.mark.parametrize('scope, key, value, expected, reason', [
-    ('task', 'requests', 99, 3, '任务模型请求次数已达上限'),
+    ('task', 'requests', 99, 3, '工具结果没有后续读取额度：任务请求缺口1'),
     ('operation', 'requests', 1, 1, '操作总预算：模型请求次数已达上限'),
     ('task', 'tools', 1, 2, '任务工具次数已达上限'),
     ('operation', 'tools', 1, 2, '操作总预算：工具次数已达上限'),
@@ -48,7 +48,8 @@ def test_limits(scope, key, value, expected, reason):
     if key == 'tools':
         assert report['operation']['used']['tools'] == report['task']['used']['tools'] == 1
     if key == 'requests' and scope == 'task':
-        assert report['task']['used']['tools'] == 3
+        # 第三笔已送达，工具无后续读取额度，拦截在工具执行前。
+        assert report['task']['used']['tools'] == report['operation']['used']['tools'] == 2
     if receipts:
         assert 'operation' in receipts[0]['request']['messages'][0]['content']
 
@@ -81,11 +82,14 @@ def test_parallel_tools():
 def exercise(limits, expected, reason, *, simulated=None, parallel=False, mysql=False):
     assert not (BACKEND / '.env').exists(), '须在无 backend/.env 的干净工作树运行'
     options = {'tighten': json.dumps(limits)}
-    rounds = [([dict(type='function', id=f'call{i}', function=dict(name='load_source_method', arguments='{}'))],
-               'tool_calls') for i in range(4)]
+    # 连续空查会先触发停滞。用一次有回执的无效提交分隔工具查询，单独验证累计额度。
+    calls = [('load_source_method', {}), ('submit_events', {'request': 'incomplete', 'body': {}}),
+             ('event_progress', {}), ('search_source', {'query': '林渡'})]
+    rounds = [([dict(type='function', id=f'call{i}', function=dict(name=name, arguments=json.dumps(args)))],
+               'tool_calls') for i, (name, args) in enumerate(calls)]
 
     if parallel:
-        rounds[0][0].append(rounds[1][0][0])
+        rounds[0][0].append(rounds[2][0][0])
 
     def loopback(receipts, case):
         return provider(receipts, case, usage=simulated)

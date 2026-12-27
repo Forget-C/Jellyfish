@@ -54,14 +54,23 @@ function reconcile(document: CanvasDocument, card: VideoModelCard, plan: ShotVid
   return next
 }
 
-export function videoChanges(document: CanvasDocument, shot: ShotDesignCard) {
+// 调整展示顺序不能改变规划的更新目标。多次尝试没有唯一应用依据时由用户指定。
+export function plannedAttempt(shot: ShotDesignCard, id: string) {
+  const links = (shot.productions || []).filter(item => item.position_id === id)
+  const applied = links.filter(item => item.applied_video)
+  return links.length === 1 ? links[0] : applied.length === 1 ? applied[0] : undefined
+}
+
+export function videoChanges(document: CanvasDocument, shot: ShotDesignCard, targets: Record<string, string> = {}) {
   const productions = shot.productions || []
   const positions = shot.production_positions || []
   return positions.flatMap(({ video_plan, position_id }, index) => {
     if (!video_plan) return []
     // 与只规划入口一致，额外尝试不参与。
-    const at = productions.findIndex(item => item.position_id === position_id)
-    const link = productions[at]
+    const link = plannedAttempt(shot, position_id) || productions.find(item =>
+      item.position_id === position_id && item.model_card_id === targets[position_id])
+    if (!link) return []
+    const at = productions.indexOf(link)
     const card = document.cards?.find((item): item is VideoModelCard => item.id === link?.model_card_id && item.type === 'model.video')
     if (!card) return []
     const result = reconcile(document, card, video_plan, link.applied_video, false, true)
@@ -89,11 +98,12 @@ export function VideoPlanUpdate({ document, shot, onChange, close }: {
 }) {
   const t = useUiText()
   const [choices, choose] = useState<Record<string, 'keep' | 'apply'>>({})
+  const [targets, setTargets] = useState<Record<string, string>>({})
   let kept = 0
   const productions = [...(shot.productions || [])]
   const cards: VideoModelCard[] = []
   const positions = shot.production_positions || []
-  const rows = videoChanges(document, shot).map(({ index, at, position_id, card, video_plan, result, proposal, current, basis, signature }) => {
+  const rows = videoChanges(document, shot, targets).map(({ index, at, position_id, card, video_plan, result, proposal, current, basis, signature }) => {
     const conflict = typeof result === 'string'
     const link = productions[at]
     const key = JSON.stringify([position_id, card.id, signature])
@@ -136,6 +146,17 @@ export function VideoPlanUpdate({ document, shot, onChange, close }: {
   </WorkbenchDialogActions>}>
     <Flex vertical gap="small">
       {t('按已有规划更新视频卡，保留正文和额外尝试。制作前请重新预检。')}
+      {positions.map(({ position_id, video_plan }, i) => {
+        const links = productions.filter(item => item.position_id === position_id)
+        if (!video_plan || links.length < 2 || plannedAttempt(shot, position_id)) return null
+        return <Flex key={position_id} wrap gap="small">
+          {t('位置')} {i + 1} · {t('请选择更新目标')}
+          {links.map(link => <WorkbenchButton key={link.model_card_id} aria-pressed={targets[position_id] === link.model_card_id}
+            onClick={() => setTargets({ ...targets, [position_id]: link.model_card_id })}>
+            {document.display_titles?.['card:' + link.model_card_id]} · {link.model_card_id}
+          </WorkbenchButton>)}
+        </Flex>
+      })}
       {rows}
       {!cards.length && t('没有可自动更新的配置')}
     </Flex>

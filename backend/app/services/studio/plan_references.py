@@ -106,7 +106,7 @@ def production_images(current, stills, videos, alternatives, prompts):
                 yield prompt, ref["file_id"], "正文：" + ref["purpose"], ref
 
 
-def player_images(shots):
+def player_images(shots, *, interval=None):
     """按实际参与位置列出固定原件。明确不用及待核对都不占用文件。"""
     for shot in shots:
         for player in (shot.get("staging") or {}).get("players", []):
@@ -114,6 +114,8 @@ def player_images(shots):
             if isinstance(ref, dict):
                 yield shot, player["participant_id"], None, ref
             for span in player.get("spans", []):
+                if interval and (span["end_seconds"] <= interval[0] or span["start_seconds"] >= interval[1]):
+                    continue
                 ref = span.get("reference")
                 if isinstance(ref, dict):
                     yield shot, player["participant_id"], span["id"], ref
