@@ -63,14 +63,29 @@ def direction_request_limit(inputs):
     return requests * len(inputs['parts']) if inputs.get('split') else requests
 
 
+def _unique_limits(pairs):
+    # 默认 JSON 后值覆盖前值，可能丢失更严的层级或资源。
+    entries = dict(pairs)
+    if len(entries) != len(pairs):
+        raise ValueError('额度声明重复')
+    return entries
+
+
 def source_limits(raw='{}', *, facts_only=False):
     """只受理能收紧现行硬上限的服务端约束，固定在任务快照中。"""
     requests = FACT_REQUEST_LIMIT if facts_only else LIMITS['chapter_analysis'][0]
     defaults = dict(requests=requests, seconds=LIMITS['chapter_analysis'][1],
                     tools=TOOL_LIMIT, corrections=CORRECTION_LIMIT, input=INPUT_LIMIT, output=OUTPUT_LIMIT)
     result = {'task': defaults, 'operation': OPERATION_LIMITS.copy()}
-    for scope, entries in json.loads(raw).items():
+    settings = json.loads(raw, object_pairs_hook=_unique_limits)
+    if not isinstance(settings, dict):
+        raise ValueError('额度声明须为对象')
+    for scope, entries in settings.items():
+        if scope not in result or not isinstance(entries, dict):
+            raise ValueError('额度层级或声明无效')
         for key, value in entries.items():
+            if key not in result[scope]:
+                raise ValueError('未知额度资源')
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 raise ValueError('额度须为非负整数')
             result[scope][key] = min(result[scope][key], value)
