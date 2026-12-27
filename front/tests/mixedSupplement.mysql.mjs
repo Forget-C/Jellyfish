@@ -101,6 +101,10 @@ try {
   assert.deepEqual(job.generation.supplement_sources, [{ image_id: selected.id, actor_id: a.id }])
   const current = (await send(looks)).find(x => x.id === mixed.id)
   assert.equal(current.images.length, 3)
+  for (const old of mixed.images.filter(image => image.id !== stale.id)) {
+    assert.deepEqual(current.images.find(image => image.id === old.id), old)
+  }
+  assert.equal((await send(entity)).description, role.description)
   assert.equal(current.images.find(x => x.file_id === job.generation.file_id).actual_actor.id, a.id)
   await button(role.name).click()
   await button('定妆照').click()
@@ -117,6 +121,8 @@ try {
       await page.getByRole('radio', { name: actor.name, exact: true }).check()
       await button('确认选择').click()
     } else await button('本次留空').click()
+    await button('预览提示词').click()
+    const preview = await page.getByLabel('最终提示词').inputValue()
     const submitted = page.waitForResponse(r => r.url().endsWith('/' + look.id + '/tasks'))
     await generate.click()
     const response = await submitted
@@ -139,6 +145,7 @@ try {
     assert.equal(runtime.media_calls.length, count)
     const sent = runtime.media_calls.at(-1).body
     assert.equal(sent.images.length, 1)
+    assert.equal(sent.prompt, preview)
     assert.equal(sent.prompt, task.generation.execution_prompt)
     assert.equal(sent.model, 'gpt-image-1')
     assert.equal(sent.n, 1)

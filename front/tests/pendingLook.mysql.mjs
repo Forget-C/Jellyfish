@@ -33,7 +33,13 @@ try {
   assert.deepEqual(creations, [])
   const role = await save('/character', '保存设定')
   assert.equal(creations.length, 1)
-  const url = studio + '/entities/character/' + role.id + '/looks'
+  const entity = studio + '/entities/character/' + role.id
+  const url = entity + '/looks'
+  const checkUnassigned = async () => {
+    assert.equal((await send(entity)).default_actor_id, null)
+    assert.deepEqual((await send(studio + '/entities/actor?project_id=' + id)).items, [])
+  }
+  await checkUnassigned()
   await click('定妆照')
   await click('新建空套')
   await page.getByRole('textbox', { name: '新套名称' }).fill('工装')
@@ -60,6 +66,7 @@ try {
   assert.equal(saved.images[0].is_primary, true)
   assert.equal(saved.images[0].is_view_default, true)
   assert.deepEqual(await send(url), [saved])
+  await checkUnassigned()
   await click('新建定妆照')
   await page.getByRole('textbox', { name: '套名' }).fill('雨夜')
   await input.setInputFiles(file)
@@ -81,6 +88,7 @@ try {
     await page.locator('figure img[alt="' + item.name + '"]').evaluate(image => image.decode())
     await page.getByText(/实际演员未记录/).first().waitFor()
   }
+  await checkUnassigned()
   console.log(role.id, saved.id, direct.id)
 } finally {
   await cleanup()
