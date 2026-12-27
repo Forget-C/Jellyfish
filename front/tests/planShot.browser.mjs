@@ -4,6 +4,7 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const batch = process.argv.includes('--batch-writing')
 const writing = batch || process.argv.includes('--writing')
+const dynamic = process.argv.includes('--dynamic')
 const editPrompt = process.argv.includes('--edit-prompt')
 const references = writing || editPrompt || process.argv.includes('--references')
 const still = process.argv.includes('--still')
@@ -11,7 +12,7 @@ const local = process.argv.includes('--local-handoff')
 const handoff = local || process.argv.includes('--handoff')
 const follow = process.argv.includes('--follow')
 const bridge = follow || process.argv.includes('--bridge')
-const videoPrompt = references || process.argv.includes('--video-prompt')
+const videoPrompt = dynamic || references || process.argv.includes('--video-prompt')
 const margin = bridge || videoPrompt || handoff || process.argv.includes('--margin')
 const alternative = process.argv.includes('--alternative')
 const mixed = process.argv.includes('--mixed')
@@ -24,7 +25,7 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: batch ? 37154 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: batch ? 38154 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: batch ? 37154 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: batch ? 38154 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -246,6 +247,10 @@ try {
       if (bridge) await page.getByLabel('承接画面来源').selectOption('last_frame', { timeout: 3000 })
       await page.getByLabel('声音起止').first().fill('第七秒结束第三声')
       await page.getByLabel('声音起止').last().fill('不重放第三声')
+      if (follow) {
+        await page.getByLabel('本镜结束状态').fill('背对门')
+        await page.getByLabel('动作与运镜').last().fill('转身，带出走廊')
+      }
       if (videoPrompt) {
         await page.getByLabel('本镜起始状态').fill('门前举手', { timeout: 4000 })
         await page.getByLabel('本镜结束状态').fill('背对门')
@@ -288,6 +293,7 @@ try {
       const [first] = result.video_positions
       assert.deepEqual(first.segment.bridge, { kind: 'last_frame', position_id: first.position.position_id })
       assert.deepEqual(await send(detail), result)
+      if (follow) await page.locator('p').filter({ hasText: /7–12 秒.*可编写.*等待前段输出的文件末帧/ }).waitFor({ timeout: 3000 })
       for (const value of ['manual', 'image:' + result.still_positions[2].file_id]) {
         await click('直配视频')
         assert.ok(await page.getByRole('button', { name: '拆分本段' }).first().isDisabled())
@@ -298,6 +304,21 @@ try {
         result = (await (await updated).json()).data
         assert.deepEqual(result.video_positions[0].segment.bridge, value === 'manual' ? { kind: 'manual' } :
           { kind: 'alternative', file_id: result.still_positions[2].file_id })
+        if (follow && value === 'manual') {
+          const body = page.getByLabel('视频提示词正文').last()
+          const draft = await body.inputValue({ timeout: 4000 })
+          assert.match(draft, /第三声已落，尚未转身.*转身，带出走廊.*不重放第三声/s)
+          assert.doesNotMatch(draft, /图\d|第七秒结束第三声/)
+          await body.fill(draft + '，停稳')
+          const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+          await page.getByRole('button', { name: '保存视频正文' }).last().click()
+          result = (await (await receipt).json()).data
+          assert.deepEqual(result.position_prompts[0].references ?? [], [])
+          await click('返回画布列表')
+          await click(plan.name)
+          assert.equal(await body.inputValue(), draft + '，停稳')
+          await page.locator('p').filter({ hasText: /7–12 秒.*可编写.*保持姿态，不多敲或提前转身.*等待人工选帧.*暂不可提交/ }).waitFor({ timeout: 3000 })
+        }
         assert.deepEqual(result.video_positions[1].references, [])
         assert.deepEqual(await send(detail), result)
       }
@@ -334,6 +355,13 @@ try {
       assert.deepEqual(result.video_positions[0].segment.bridge, { kind: 'follow_still', still_id: stillId })
       assert.deepEqual(await locations(), [])
       await page.getByText(/动态跟随替代画面.*等待图片/).first().waitFor({ timeout: 4000 })
+      const pending = page.locator('p').filter({ hasText: /7–12 秒.*动态承接等待图片/ })
+      await pending.waitFor({ timeout: 3000 })
+      await changeStill(true)
+      await page.locator('p').filter({ hasText: /7–12 秒.*动态承接图片已绑定/ }).waitFor({ timeout: 3000 })
+      await changeStill(false)
+      await pending.waitFor({ timeout: 3000 })
+      assert.deepEqual(await locations(), [])
       await changeStill(true)
       assert.deepEqual((await locations()).map(row => row.purpose), ['图片安排', '动态承接'])
       assert.deepEqual(result.video_positions[1].references, [])
@@ -358,6 +386,13 @@ try {
       if (references) {
         await page.getByRole('checkbox', { name: /翻窗背影/ }).check({ timeout: 4000 })
         await page.getByRole('checkbox', { name: /正面体态参考/ }).check()
+      }
+      if (dynamic) {
+        await page.getByText('展开预览', { exact: true }).first().click({ timeout: 3000 })
+        await texts.first().fill('开头，结尾')
+        await texts.first().evaluate(el => el.setSelectionRange(2, 2))
+        await page.getByRole('button', { name: /插入动态文字.*摄影机全程跟拍/ }).first().click()
+        assert.equal(await page.getByLabel('当前展开全文').first().textContent(), '开头摄影机全程跟拍，结尾')
       }
       await commitVideo(savePrompt.first())
       const first = result.position_prompts[0]
@@ -620,6 +655,10 @@ try {
     const text = await region.innerText()
     for (const word of [...Object.values(fields), ...(spans ? ['替身甲', '翻窗背影', '图1.1', '输入顺序 1'] : []), ...(images ? ['正面体态参考', '输入顺序 2', image] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
     if (videoPrompt) {
+      if (dynamic) {
+        await region.getByText('展开预览', { exact: true }).first().click()
+        assert.equal(await region.getByLabel('当前展开全文').first().textContent(), '开头摄影机全程跟拍，结尾')
+      }
       if (references) {
         assert.equal(await region.getByLabel('图片提示词正文').inputValue(), '青年背影')
         assert.equal(await region.getByRole('checkbox', { checked: true, name: /翻窗背影|正面体态参考/ }).count(), 4)
@@ -639,6 +678,38 @@ try {
     assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
   }
   assert.deepEqual(await storyboardRequests(other, controls).send(detail), result)
+  if (dynamic) {
+    const field = page.getByLabel('视频提示词正文').first()
+    const marker = '{{设计:["camera","mill"]}}'
+    assert.equal(await field.inputValue(), '开头' + marker + '，结尾')
+    await field.fill([direction, marker, '强调', marker, '对白：别动！'].join('\n'))
+    await page.getByText(/固定文字与动态引用重复/).first().waitFor({ timeout: 3000 })
+    const full = page.getByLabel('当前展开全文').first()
+    assert.equal(await full.textContent(), '摄影机全程跟拍\n摄影机全程跟拍\n强调\n摄影机全程跟拍\n对白：别动！')
+    const limit = page.getByLabel('手填字符上限').first()
+    await limit.fill('0', { timeout: 3000 })
+    await page.getByText('字符上限应为正整数').waitFor({ timeout: 3000 })
+    await limit.fill('10')
+    await click('移除这行固定文字')
+    await page.getByText(/仍超限.*手动/).waitFor({ timeout: 3000 })
+    assert.equal(await full.textContent(), '摄影机全程跟拍\n强调\n摄影机全程跟拍\n对白：别动！')
+    await field.fill('{{设计:["camera","旧场"]}}')
+    await page.getByText(/技术问题.*待解析/).waitFor({ timeout: 3000 })
+    assert.doesNotMatch(await full.textContent(), /摄影机全程跟拍/)
+    await page.getByRole('button', { name: '取消编辑', exact: true }).click()
+    assert.equal(await full.textContent(), '开头摄影机全程跟拍，结尾')
+    assert.deepEqual(await send(detail), result)
+    await click('编辑摄影方向')
+    await page.getByLabel('摄影场次').selectOption('mill')
+    await page.getByLabel('本场摄影方向').fill('从侧面跟拍')
+    const change = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('采用摄影方向')
+    const updated = (await (await change).json()).data
+    assert.deepEqual(updated.position_prompts, result.position_prompts)
+    assert.deepEqual(await send(detail), updated)
+    await page.getByText('开头从侧面跟拍，结尾', { exact: true }).first().waitFor({ timeout: 4000 })
+    result = updated
+  }
   if (references) {
     for (const kind of ['图片', '视频']) {
       const field = page.getByLabel(kind + '提示词正文').first()
@@ -705,6 +776,7 @@ try {
       [result.still_positions[0], result.video_positions[1]].map(r => r.position.position_id).sort())
     assert.doesNotMatch(JSON.stringify(calls), /每声之间停一秒/)
     assert.deepEqual(await send(detail), result)
+    await panel.getByRole('button', { name: '保存本份正文' }).first().waitFor({ timeout: 3000 })
     const adopt = panel.getByRole('button', { name: '保存本份正文' })
     const saveBatch = async () => {
       const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
@@ -863,5 +935,5 @@ try {
   if (handoff || writing) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + (batch ? 10 : writing ? 4 : 2))
   else assert.deepEqual(after.direction_calls, before.direction_calls)
   for (const key of ['analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
-  console.log(id, plan.id, result.shots[0].id, result.revision, writing ? 'writing' : handoff ? 'handoff' : 'manual save and two reads, no extra calls')
+  console.log(id, plan.id, result.shots[0].id, result.revision, batch ? 'batch writing' : writing ? 'writing' : handoff ? 'handoff' : 'manual save and two reads, no extra calls')
 } finally { await cleanup() }

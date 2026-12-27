@@ -1,3 +1,4 @@
+import { PromptPreview } from './PromptPreview'
 import { PromptActions } from './PromptActions'
 import { usePromptImages } from './PromptImages'
 import { stillDraft } from './stillDraft'
@@ -86,7 +87,8 @@ function StillPrompt({ shot, plan, row, busy, save }: {
   return <fieldset disabled={busy}>
     <legend>{t(purposes[purpose])} · {t('按设计编写')}</legend>
     {'issue' in result && <div>{t(result.issue)} · {t('可手动编写')}</div>}
-    <label>{t('图片提示词正文')}<Input.TextArea autoSize value={text} onChange={e => setEdit(e.target.value)} /></label>
+    <PromptPreview row={row} designs={plan.shot_designs?.[shot_id] ?? []} text={text} setEdit={setEdit}
+      busy={busy} draft={'text' in result ? result.text : undefined} label="图片提示词正文" />
     {images.picker}
     <PromptActions revision={plan.revision} saved={saved} draft={'text' in result ? result.text : undefined}
       prompt={{ shot_id, approach_id, position_id, purpose, text, references: images.references }}
