@@ -13,9 +13,19 @@ async def seed_reference(database):
 
     from app.models.studio import FileItem, Prop, PropImage
 
-    image = database.parent / 'manual.png'
+    if database is None:
+        import os
+        from pathlib import Path
+        from tempfile import gettempdir
+        from tests.isolated_mysql import TARGET_ENV, isolated_mysql_url
+        url = isolated_mysql_url(os.environ[TARGET_ENV])
+        assert url.host == '127.0.0.1'
+        image = Path(gettempdir()) / (url.database + '.png')
+    else:
+        url = f'sqlite+aiosqlite:///{database}'
+        image = database.parent / 'manual.png'
     Image.new('RGB', (8, 8), 'blue').save(image)
-    engine = create_async_engine(f'sqlite+aiosqlite:///{database}')
+    engine = create_async_engine(url)
     try:
         async with async_sessionmaker(engine).begin() as db:
             db.add(Prop(tenant_id='default', id='manual', project_id='project', name='手工道具'))

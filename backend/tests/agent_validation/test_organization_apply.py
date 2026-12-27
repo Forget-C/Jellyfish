@@ -21,7 +21,7 @@ def test_split_images():
     run_organization(cancel=False, split=True)
 
 
-def run_organization(*, cancel, split=False):
+def run_organization(*, cancel, split=False, timing=None, edit=True):
     entered, release = Event(), Event()
 
     def extract(request):
@@ -49,7 +49,7 @@ def run_organization(*, cancel, split=False):
         path, body = prepare(client, '红伞落地。红伞举起。红伞收起。蓝帽落地。蓝帽飞走。')
         body['targets'] = dict.fromkeys('abcde')
         query = dict(project_id='project')
-        data(client.post(path + '/object-batch', params=query, json=body))
+        accepted = data(client.post(path + '/object-batch', params=query, json=body))
         objects = path + '/cross-scene-objects'
 
         def read():
@@ -70,7 +70,7 @@ def run_organization(*, cancel, split=False):
                     file_id=file_id, view_angle='FRONT', is_primary=True)))
                 images[color] = file_id
 
-        worker = launch()
+        worker = launch(interrupt='formal-organization-' + timing if timing else None)
         try:
             wait_for(worker, entered.is_set)
             task, = data(client.get(path, params=query))["organization_tasks"]
@@ -93,23 +93,47 @@ def run_organization(*, cancel, split=False):
                 assert joined['image_file_id'] == images['red']
                 data(client.post(objects, params=query, json=move('new:solo', 'blue')))
                 assert client.post(objects, params=query, json=original).status_code == 409
-                saved = read()
-            else:
+            elif edit:
                 choice = dict(task_id=c['task_id'], story_id=key)
                 change = dict(revision=before['revision'], decisions={key: choice}, expected_impact={})
                 data(client.post(objects, params=query, json=change))
-                saved = read()
+            saved = read()
             if cancel:
                 client.post(url + '/cancel', json={}).raise_for_status()
         finally:
             release.set()
+        if timing:
+            assert worker.wait(timeout=40) == (81 if timing == 'before' else 82)
+            committed = read()
+            assert len(receipts) == 7
+            if timing == 'before':
+                assert committed['items'] == saved['items']
+                assert data(client.get(url + '/status'))['status'] != 'succeeded'
+            replay = client.post(path + '/object-batch', params=query, json=body)
+            if edit or timing == "after":
+                assert replay.status_code == 409 and '划分已变化' in replay.text
+            else:
+                assert data(replay)['object_task_ids'] == accepted['object_task_ids']
+            assert data(client.get(path, params=query))['object_task_ids'] == accepted['object_task_ids']
+            worker = launch()
         wait_for(worker, lambda: data(client.get(url + '/status'))['status'] in ('failed', 'succeeded', 'cancelled'))
         outcome = data(client.get(url + '/result'))
         print(task, outcome['status'], outcome['error'], len(receipts))
+        if timing == 'before' and edit:
+            assert outcome['status'] == 'failed' and '整理依据已变化' in outcome['error']
+            assert read()['items'] == saved['items'] and len(receipts) == 7
+            return
         assert outcome['status'] == ('cancelled' if cancel else 'succeeded')
         opened = read()
+        if timing == 'after':
+            assert opened == committed
         rows = {item['scene_id']: item for item in opened['items']}
         assert set(rows) == set('abcde')
+        if not edit:
+            assert rows['a']['story_id'] and rows['a']['story_id'] == rows['b']['story_id'] == rows['c']['story_id']
+            assert rows['d']['story_id'] and rows['d']['story_id'] == rows['e']['story_id']
+            assert len(receipts) == 7
+            return
         if split:
             chosen = next(item for item in saved['items'] if item['scene_id'] == 'c')
             assert rows['c']['story_id'] == chosen['story_id'] != joined['story_id']

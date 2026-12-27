@@ -15,6 +15,10 @@ from .test_shooting_single import seed_reference
 
 @pytest.mark.parametrize('limit', [1, None])
 def test_selected_storyboards(limit):
+    selected_storyboards(limit)
+
+
+def selected_storyboards(limit, timing=None):
     assert not (BACKEND / '.env').exists()
     lines = dict(a='镜1：伞。', b='蓝帽落地。', c='绿鞋落地。', d='雪花落地。')
     raw = ''.join(lines.values())
@@ -28,7 +32,8 @@ def test_selected_storyboards(limit):
         return json.dumps(dict(shots=[dict(id='fall', excerpt=inputs['script_text'],
                                            object_ids=[item['id'] for item in inputs['objects']])]))
 
-    with storyboard_workload(reply, worker_env=task_cap(limit), provider_handler=stream_provider) as (client, database, receipts, launch):
+    with storyboard_workload(reply, worker_env=task_cap(limit), provider_handler=stream_provider,
+                             mysql=bool(timing), interrupt_delivery=timing) as (client, database, receipts, launch):
         asyncio.run(seed_reference(database))
         data(client.patch(CHAPTER, json=dict(raw_text=raw,
                                             expected_basis_version=data(client.get(CHAPTER))['basis_version'])))
@@ -91,7 +96,15 @@ def test_selected_storyboards(limit):
             delivery.update(revision=read()['revision'], task_ids=[ids['b']])
             assert deliver(task_ids=list(ids.values())).status_code == 409
             assert deliver(canvas_id=str(uuid4())).status_code == 409
-            assert deliver().is_success  # 丢弃首个响应正文
+            if timing:
+                interrupted = deliver()
+                print(ids['b'], timing, interrupted.status_code, len(receipts))
+                assert interrupted.status_code == 500
+                if timing == 'before':
+                    assert not data(client.get(CHAPTER + '/canvases', params=query))['items']
+                    assert read()['revision'] == delivery['revision']
+            if timing != 'after':
+                assert deliver().is_success  # 丢弃首个响应正文
             checked = data(client.post(path + '/delivery-check', params=query, json=delivery))
             assert checked['delivered_tasks'] == {'b': ids['b']}
             canvas = '/api/v1/studio/generation-canvases/' + accepted['canvas_id']
@@ -127,6 +140,10 @@ def test_selected_storyboards(limit):
 
 @pytest.mark.parametrize('action', ['repair', 'reject', 'pending'])
 def test_storyboard_backfill(action):
+    backfill(action)
+
+
+def backfill(action, timing=None):
     assert not (BACKEND / '.env').exists()
     first, second = '蓝帽落地。', '红伞沾满雨滴。'
     raw = first + second + '红伞收起。'
@@ -144,7 +161,7 @@ def test_storyboard_backfill(action):
             shots=[dict(id='fall', excerpt=first, object_ids=[inputs['objects'][0]['id']]),
                    dict(id='rain', excerpt=second, object_ids=['umbrella'])]))
 
-    with storyboard_workload(reply, provider_handler=stream_provider) as (client, database, receipts, launch):
+    with storyboard_workload(reply, provider_handler=stream_provider, mysql=bool(timing)) as (client, database, receipts, launch):
         asyncio.run(seed_reference(database))
         data(client.patch(CHAPTER, json=dict(raw_text=raw,
                                             expected_basis_version=data(client.get(CHAPTER))['basis_version'])))
@@ -169,7 +186,7 @@ def test_storyboard_backfill(action):
             edit.update(revision=draft['revision'], scene_id='b', object_name='红伞')
             draft = data(client.put(path + '/context', params=query, json=edit))
         data(client.post(path + '/generate', params=query, json=dict(revision=draft['revision'], request_id=str(uuid4()))))
-        worker = launch()
+        worker = launch(interrupt='formal-repair-' + timing if timing else None)
 
         def finished():
             return read()['runs'][0]['status'] in ('failed', 'succeeded')
@@ -231,10 +248,26 @@ def test_storyboard_backfill(action):
         assert manual in objects and len(objects) == 2
         assert not next(obj for obj in objects if obj['id'] == missed['member_id'])['image_file_id']
         assert len(receipts) == 2
-        choose('repair')
+        repair = dict(revision=confirmed['revision'], task_id=original['task_id'], action='backfill',
+                      missed_id='umbrella', backfill_choice='repair')
+        data(client.post(path + '/revise', params=query, json=repair))
+        if timing:
+            assert worker.wait(timeout=40) == (81 if timing == 'before' else 82)
+            at_stop, = read()['runs']
+            print(at_stop['task_id'], at_stop['status'], len(receipts))
+            assert (at_stop['status'] == 'succeeded') == (timing == 'after')
+            assert len(receipts) == 3
+            worker = launch()
         wait_for(worker, finished)
         revised, = read()['runs']
         print(revised['task_id'], len(receipts))
+        if timing:
+            replay = client.post(path + '/revise', params=query, json=repair)
+            assert replay.status_code == 409 and '当前候选' in replay.text
+            assert read()['runs'] == [revised]
+            assert revised['task_id'] == at_stop['task_id']
+            if timing == 'after':
+                assert revised == at_stop
         assert revised['status'] == 'succeeded', revised
         assert revised['backfill'][1]['choice'] == 'repair'
         assert len(receipts) == 3 and sent[-1]['recheck_shot_ids'] == ['rain']

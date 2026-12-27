@@ -497,7 +497,7 @@ async def test_risk_acceptance_requires_exact_conflicts_and_real_restore(tmp_pat
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('outcome', ['correct', 'unsafe', 'unsafe_association', 'choice', 'choice_timeout', 'choice_custom', 'notes_conflict', 'shared', 'shared_unsafe', 'shared_multiple'])
+@pytest.mark.parametrize('outcome', ['correct', 'unsafe', 'unsafe_association', 'choice', 'choice_timeout', 'choice_rejected', 'choice_custom', 'notes_conflict', 'shared', 'shared_unsafe', 'shared_multiple'])
 async def test_structural_retry_retains_draft_and_does_not_regenerate(tmp_path, monkeypatch, outcome):
     notes = '仅将四项共享站位排除镜头 01，保留其他范围和正文' if outcome == 'shared_multiple' else '保留等待表演，仅补齐张三的出镜关联'
     calls = []
@@ -535,6 +535,8 @@ async def test_structural_retry_retains_draft_and_does_not_regenerate(tmp_path, 
                     'instruction': '把已登记的张三 zs 加入镜头 only 的 object_ids'}]}))
             if len(calls) >= 3 and outcome.startswith('notes_conflict'):
                 return SimpleNamespace(content=json.dumps({'structure_choices': [], 'reason': '意见要求删改等待正文，请修改意见后重试'}))
+            if len(calls) == 3 and outcome == 'choice_rejected':
+                httpx.Response(400, request=httpx.Request('POST', 'https://fixture.test/v1')).raise_for_status()
             if len(calls) == 3 and outcome == 'choice_timeout':
                 raise httpx.ReadTimeout('controlled structural correction timeout')
             if len(calls) >= 3:
@@ -589,19 +591,27 @@ async def test_structural_retry_retains_draft_and_does_not_regenerate(tmp_path, 
             await worker.tick()
             await asyncio.gather(*worker.jobs.values())
             result = await read_data(client, 'GET', path + '/' + retry['task_id'])
-            if outcome == 'choice_timeout':
+            if outcome in ('choice_timeout', 'choice_rejected'):
                 assert result['status'] == 'failed'
                 again = await read_data(client, 'GET', path + '/' + retry['task_id'] + '/retry/basis')
                 assert again['structure_only']
                 assert again['current_attempt']['title'] == '本轮执行未完成'
                 assert again['current_attempt']['diagnostics'] == [result['error']]
                 assert len(again['user_issues']) == 1
-                resumed = await read_data(client, 'POST', path + '/' + retry['task_id'] + '/retry', {
+                resume = await client.post(path + '/' + retry['task_id'] + '/retry', json={
                     'request_id': 'resume-structure', 'basis_token': again['basis']['token'], 'structure_choice_id': 'include'})
+                if outcome == 'choice_timeout':
+                    assert resume.status_code == 409 and '未核实' in resume.text
+
                 await worker.tick()
                 await asyncio.gather(*worker.jobs.values())
-                result = await read_data(client, 'GET', path + '/' + resumed['task_id'])
-            if outcome.startswith('notes_conflict'):
+                if outcome == 'choice_rejected':
+                    resumed = resume.raise_for_status().json()['data']
+                    result = await read_data(client, 'GET', path + '/' + resumed['task_id'])
+            if outcome == 'choice_timeout':
+                assert len(calls) == 3 and not prompt_notes
+                assert await read_data(client, 'GET', path + '/' + retry['task_id']) == result
+            elif outcome.startswith('notes_conflict'):
                 assert result['status'] == 'failed'
                 next_basis = await read_data(client, 'GET', path + '/' + retry['task_id'] + '/retry/basis')
                 assert next_basis['previous_correction_notes'] == notes
@@ -631,7 +641,7 @@ async def test_structural_retry_retains_draft_and_does_not_regenerate(tmp_path, 
             else:
                 assert result['status'] == 'succeeded', result
                 assert result['pending_application']
-                assert len(calls) == (5 if outcome == 'choice_timeout' else 4)
+                assert len(calls) == (5 if outcome == 'choice_rejected' else 4)
             if outcome == 'shared_multiple':
                 assert prompt_notes == [notes, notes]
                 assert all(f'blocking_{index}' in calls[2][-1].content.split('"issues":')[1] for index in range(4))

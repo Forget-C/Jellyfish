@@ -313,6 +313,28 @@ if __name__ == '__main__':
                 os._exit(81)
 
         sys.setprofile(stop_before_adoption)
+    elif sys.argv[1].startswith('formal-'):
+        from sqlalchemy import event
+        from sqlalchemy.orm import Session
+        from app.models.generation_canvas import CanvasSaveReceipt
+        from app.models.task import Task
+
+        @event.listens_for(Session, 'after_flush')
+        def formal_flushed(session, _context):
+            target = sys.argv[1].split('-')[1]
+            if any((target == 'save' and isinstance(row, CanvasSaveReceipt))
+                   or (isinstance(row, Task) and row.status == 'succeeded' and (
+                       target == 'organization' and row.kind == 'directing_object_organize'
+                       or target == 'repair' and row.input_snapshot.get('chapter_revision_from')))
+                   for row in [*session.new, *session.dirty]):
+                if sys.argv[1].endswith('-before'):
+                    os._exit(81)
+                session.info['formal_written'] = True
+
+        @event.listens_for(Session, 'after_commit')
+        def formal_committed(session):
+            if not session.in_nested_transaction() and session.info.get('formal_written'):
+                os._exit(82)
     elif sys.argv[1] in ('applied-2', 'chapter-committed'):
         from sqlalchemy import event
         from sqlalchemy.orm import Session
