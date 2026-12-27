@@ -63,6 +63,19 @@ try {
   await page.getByRole('button', { name: /^智能创建/ }).click()
   await send(controls, { pause_worker: true })
   const image = await send(studio + '/generation-tasks/projects/' + project.id + '/appearance-candidates', { appearance: '独立长发候选' })
+  await send(api + '/api/v1/llm/models/canvas-runtime-text/capability-verifications')
+  const appearance = page.getByRole('textbox', { name: '外貌要求', exact: true })
+  await appearance.fill('取消前短发')
+  const submitted = page.waitForResponse(r => r.url().endsWith('/appearance-assistance') && r.request().method() === 'POST')
+  await button('优化提示词').click()
+  const cancelled = (await (await submitted).json()).data.task_id
+  await appearance.fill('取消后手改')
+  await send(api + '/api/v1/film/tasks/' + cancelled + '/cancel', { reason: '保留手改' })
+  await page.getByText('任务已取消', { exact: true }).first().waitFor()
+  assert.equal(await appearance.inputValue(), '取消后手改')
+  assert.equal((await result(cancelled)).status, 'cancelled')
+  assert.equal((await result(image.task_id)).cancel_requested, false)
+  assert.equal((await send(controls)).calls.length, 1)
   const second = await optimize('清瘦，短发', ['library_appearance_text', 'default', null])
   await page.reload()
   for (const id of [first, second]) assert.equal((await result(id)).result.text, '清瘦，利落短发')
@@ -107,7 +120,7 @@ try {
   assert.equal(after.calls.length, 3)
   assert.deepEqual(after.calls[2].messages.slice(1), [{ role: 'user', content: '短发，清瘦' }])
   assert.doesNotMatch(JSON.stringify(after.calls[2]), /银色卷发|江涛|工装|巡夜人|image_url/)
-  recordEvidence({ first, second, third, image: image.task_id, look: look.id })
+  recordEvidence({ cancelled, first, second, third, image: image.task_id, look: look.id })
 } finally {
   await cleanup()
 }

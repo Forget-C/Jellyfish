@@ -100,6 +100,8 @@ try {
   await appearance().fill('方脸，短发')
   await assist('提取基础外貌')
   await suggestion.waitFor({ timeout: 12000 })
+  assert.equal(await appearance().inputValue(), '方脸，短发')
+  assert.equal(await suggestion.inputValue(), (await result(textTasks[3])).result.text)
   await button('放弃建议').click()
   const library = (await send(tasks)).items.find(row => row.task_id === textTasks[3])
   assert.deepEqual([library.target_type, library.target_id, library.project_id], ['library_appearance_text', 'default', null])
