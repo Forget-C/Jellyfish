@@ -25,3 +25,5 @@
 - 55.4 通过受控计数。准备后模型、媒体请求、任务及画布无增量。真实语义与费用未验，未观测用量未知。未跑 MySQL、阶段正对照和全量回归。
 
 无项目 .env，Node 25.9.0、pnpm 10.34.10、Python 3.12.7。backend 下 uv sync --offline --frozen，根目录 pnpm --dir front install --offline --frozen-lockfile。backend 下 .venv/bin/python -m pytest --noconftest -q tests/agent_validation/test_plan_staging.py 首次沙箱禁止回环绑定，获批复跑 1 过。根目录核空闲端口 37155、38155 后 CANVAS_TEST_PYTHON="$PWD/backend/.venv/bin/python" node front/tests/planShot.browser.mjs --edit-prompt 通过，既有 Vite 和 Node 警告。pnpm --dir front exec eslint src/pages/aiStudio/chapter/components/{PromptActions,ShotStill,VideoPrompt}.tsx 和 pnpm --dir front run typecheck 通过。回环进程结束，四个合成目录已清理。
+
+同步 7d8fa73a9 后 typecheck、含文件保护的 test_plan_staging.py 和 --edit-prompt 再过。章 a137f6c1、方案 40013fad、镜 f48c7b4c 修订 12，已清理第五个合成目录。
