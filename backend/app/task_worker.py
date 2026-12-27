@@ -1492,9 +1492,10 @@ class TaskWorker:
                 if candidate and (candidate.get('repair_details') or {}).get('status') == 'applied':
                     remaining = [issue for issue in report.issues if issue not in selected.issues]
                     added = [issue for issue in checked.issues if issue not in remaining]
-                    if any(issue.kind != 'suggestion' for issue in added):
+                    blocking = next((issue for issue in added if issue.kind != 'suggestion'), None)
+                    if blocking:
                         return {**draft, 'repair_details': {'status': 'rejected',
-                            'reason': '修正未消除原问题或产生新问题，已保留上次草案。',
+                            'reason': f'修正未消除原问题或产生新问题，已保留上次草案。复查发现：{blocking.requirements}',
                             'before_review': report.model_dump(mode='json'), 'changes': []}}, report
                     # 相邻镜头参与复查仅用于核对衔接，不能据此撤销未选中的问题。
                     checked = StoryboardReviewReport(issues=remaining + added)
@@ -1770,7 +1771,8 @@ class TaskWorker:
         review = await self._run_script(task, llm, inputs, stopped, execute=review_storyboard)
         if repair:
             previous = StoryboardReviewReport.model_validate(repair['report'])
-            review = merge_recheck(previous, review, inputs['recheck_shot_ids'])
+            # 邻镜只参与衔接复查，未被修改的独立问题仍须保留。
+            review = merge_recheck(previous, review, repair.get('changed_shot_ids', inputs['recheck_shot_ids']))
             checkpoint['rechecked_storyboard_shots'] = inputs['recheck_shot_ids']
         elif checkpoint.get('approved_change_question'):
             checkpoint['rechecked_storyboard_shots'] = [shot['id'] for shot in inputs['storyboard_draft']['shots']]
