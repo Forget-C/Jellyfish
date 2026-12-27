@@ -102,11 +102,15 @@ async def archive_question(db, session, pending_id):
 
 async def retire(db, args, report, at):
     """单草稿与单画布的等待和核清的旧队列一起收尾，无关只读历史不参与变更。"""
-    if (set(report['drafts']) != {args.draft} or set(report['canvases']) != {args.canvas}
+    # 同库对象批次可保留自己的编辑稿，但不能漏掉另一份等待或未核清的交付。
+    drafts = report['drafts']
+    if (args.draft not in drafts or any(entry['release'] or entry['block']
+                                       for key, entry in drafts.items() if key != args.draft)
+            or set(report['canvases']) != {args.canvas}
             or set(report['approvals']) != {args.approval}):
         raise ValueError('scope changed: 请复核任务、草稿、画布和审批范围')
     draft = await db.get(StoryboardDraft, args.draft)
-    waiting = report['drafts'][args.draft]
+    waiting = drafts[args.draft]
     if draft.revision != args.revision or draft.stage != 'configure' or draft.task_ids:
         raise ValueError('请复核分镜修订及已有任务')
     if waiting['block'] or not waiting['release'] or sorted(draft.waiting_authorizations) != waiting['release']:
@@ -173,7 +177,9 @@ async def retire(db, args, report, at):
 async def verify_closed(db):
     """完整后态仍须无阻断、无旧等待，不能单凭同号任务或某个状态认定处理结束。"""
     report = await inventory(db)
-    if report['blocked'] or any(entry['release'] for group in report['counts'] for entry in report[group].values()):
+    # 文件只有保护和阻断项，不是可解除的旧触发。归属异常仍由全局阻断处理。
+    triggers = report['counts'].keys() - {'files'}
+    if report['blocked'] or any(entry['release'] for group in triggers for entry in report[group].values()):
         raise ValueError('清单仍有未处理的旧触发')
 
 
