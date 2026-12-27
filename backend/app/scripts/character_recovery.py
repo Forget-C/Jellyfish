@@ -7,7 +7,7 @@ from sqlalchemy import select, text
 
 from app.models import Character, CharacterImage, CharacterLook
 from app.models.character_looks import BorrowedLookImage
-from app.models.task import Task, TaskInput
+from app.models.task import Task, TaskInput, TaskOutput
 from app.scripts.character_originals import verify
 
 
@@ -27,7 +27,7 @@ async def scope(connection, args):
             "api_port": args.api_port, "tenant_id": args.tenant_id, "project_id": args.project_id}
 
 
-async def retained_digest(connection, member):
+async def retained_digest(connection, member, project_id):
     """只读清单只列人工字段名。另绑定固定参考所在角色和套别内容，防止两次非空编辑沿用旧批准。"""
     references = member["fixed_references"]
     roles = {member["character_id"], *(item["character_id"] for item in references)}
@@ -36,6 +36,12 @@ async def retained_digest(connection, member):
     for model, ids in ((Character, roles), (CharacterLook, looks)):
         statement = select(model.__table__).where(model.id.in_(ids)).order_by(model.id)
         rows.extend(dict(row) for row in (await connection.execute(statement)).mappings())
+    if member["empty"]:
+        # 空槽没有文件可关联任务，保留项目交付回执以识别补交。单纯新受理尚无输出。
+        outputs = select(TaskOutput.task_id, TaskOutput.ordinal, TaskOutput.file_id, TaskOutput.delivery_status).join(
+            Task, Task.id == TaskOutput.task_id).where(Task.project_id == project_id).order_by(
+            TaskOutput.task_id, TaskOutput.ordinal)
+        rows.extend(dict(row) for row in (await connection.execute(outputs)).mappings())
     return digest(rows)
 
 
@@ -91,10 +97,42 @@ def _permission_file(report, request):
     return {"permission_file_id": key, "project_ids": record["project_ids"]}
 
 
-async def recovery_plan(connection, args, report, request):
-    """只处理单个无依赖空槽或已核实的非主图。最新清单与事前清单必须一致。"""
-    if report != request["inventory"]:
+def _affected_inventory(report, member_id, request):
+    """只绑定本成员、同一原件的使用、涉及的角色选角与选图。空槽另保留核权文件。"""
+    member = next((row for row in report["members"] if row["member_id"] == member_id), None)
+    if not member:
         raise ValueError
+    key = member["file_id"] or request["permission_file_id"]
+    positions = [row for row in report["positions"]
+                 if row["file_id"] == key or row.get("member_id") == member_id]
+    people = report["people"]
+    roles = {member["character_id"], *(row["character_id"] for row in positions if "character_id" in row)}
+    looks = {row["look_id"] for row in positions if row.get("look_id")}
+    suites = [row for row in people["looks"] if row["id"] in looks]
+    roles.update(row["character_id"] for row in suites)
+    characters = [row for row in people["characters"] if row["id"] in roles]
+    actors = {row["actor_id"] for row in characters}
+    actors.update(row["actor_id"] for row in people["photos"] if row["file_id"] == key)
+    return {
+        "tenant_id": report["tenant_id"], "project_id": report["project_id"],
+        "members": [row for row in report["members"] if row["member_id"] == member_id or row["file_id"] == key],
+        "positions": positions, "files": {key: report["files"][key]},
+        "people": {
+            "characters": characters, "looks": suites,
+            "images": [row for row in people["images"] if row["look_id"] in looks],
+            "actors": [row for row in people["actors"] if row["id"] in actors],
+            "photos": [row for row in people["photos"] if row["actor_id"] in actors],
+        },
+    }
+
+
+async def recovery_plan(connection, args, report, request):
+    """逐项重建批准范围。全项目任务、外部使用与在线权限仍按原有规则复核。"""
+    report = _affected_inventory(report, args.member_id, request)
+    prior = _affected_inventory(request["inventory"], args.member_id, request)
+    if report != prior:
+        raise ValueError
+    request = {**request, "inventory": prior}
     target = await scope(connection, args)
     if args.action in ("rehearse", "release") and request["plan"]["scope"] != target:
         raise ValueError
@@ -116,7 +154,7 @@ async def recovery_plan(connection, args, report, request):
         "loss": "仅在事务内移除这一旧成员及其角度默认关系，原件与固定参考不变",
         "recovery": {"row_sha256": digest(row), "method": "原位按完整行恢复并比对，随后回滚整个事务"},
         "inventory_sha256": digest(report),
-        "retained_sha256": await retained_digest(connection, member),
+        "retained_sha256": await retained_digest(connection, member, args.project_id),
     }
     if member["empty"]:
         plan["loss"] = "仅移除这个无图空槽，不改动文件和其他成员"

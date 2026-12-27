@@ -52,6 +52,10 @@ export async function checkRelease({ next, report, project_id, role, side, hashe
       data: { file_id: side.file_id, view_angle: 'RIGHT' },
     })).status(), 409)
   }
+  // 演练后从另一位演员的工装图建独立库副本，原批准不应失效。
+  const checkCopy = stale ? await publishCopy(next, project_id, before.looks[0].images[0].file_id) : null
+  const expected = stale ? run('inventory', {}) : baseline.inventory
+  if (stale) assert.notDeepEqual(expected.people, baseline.inventory.people)
   const listing = next.studio + '/files?project_id=' + project_id
   const fileIds = async send => (await send(listing)).items.map(item => item.id).sort()
   const files = await fileIds(next.send)
@@ -84,8 +88,9 @@ export async function checkRelease({ next, report, project_id, role, side, hashe
     assert.equal((await send(role)).default_actor_id, actor)
     assert.deepEqual(await send(api + '/api/v1/film/tasks?project_id=' + project_id), before.tasks)
     const current = run('inventory', {})
-    assert.deepEqual(current.files, baseline.inventory.files)
-    assert.deepEqual(current.people, baseline.inventory.people)
+    assert.deepEqual(current.files, expected.files)
+    assert.deepEqual(current.people, expected.people)
+    await checkCopy?.({ send, page })
     await send(controls, { subject: ['default', 'reader'], denied_projects: [project_id] })
     assert.ok([403, 404].includes((await page.request.get(file + '/download')).status()))
     await send(controls, { subject: ['default', 'admin'] })
@@ -112,6 +117,7 @@ export async function checkRelease({ next, report, project_id, role, side, hashe
       trace('refused')
       assert.deepEqual(await send(file), current)
       assert.deepEqual(await send(album), photos)
+      await checkCopy(runtime)
       assert.deepEqual(await send(role + '/looks'), before.looks)
       assert.equal((await send(role)).default_actor_id, replacement)
       assert.deepEqual(await (await page.request.get(file + '/download')).body(), original)
@@ -119,5 +125,33 @@ export async function checkRelease({ next, report, project_id, role, side, hashe
       assert.ok([403, 404].includes((await page.request.get(file + '/download')).status()))
       await send(controls, { subject: ['default', 'admin'] })
     }
+  }
+}
+
+async function publishCopy({ send, studio, page }, project_id, file_id) {
+  const actors = studio + '/entities/actor'
+  const source = await send(actors, { id: crypto.randomUUID(), project_id, name: '独立演员' })
+  const album = actors + '/' + source.id + '/images'
+  const added = await send(album, { file_id, view_angle: 'FRONT' })
+  const { id, view_angle, is_primary, is_view_default } = (await send(album)).items.find(row => row.id === added.id)
+  const library = await send(actors + '/' + source.id + '/publish-to-library', {
+    name: '独立副本', expected_actor_fields: {},
+    expected_profile_images: [{ id, file_id, view_angle, is_primary, is_view_default }],
+  })
+  const target = actors + '/' + library.id + '/images'
+  const photos = await send(target)
+  const copy = photos.items.find(row => row.file_id)
+  assert.notEqual(copy.file_id, file_id)
+  const files = studio + '/files/'
+  const original = await page.request.get(files + file_id + '/download')
+  assert.ok(original.ok())
+  const bytes = await original.body()
+  const detail = await send(files + copy.file_id)
+  return async runtime => {
+    assert.deepEqual(await runtime.send(target), photos)
+    assert.deepEqual(await runtime.send(files + copy.file_id), detail)
+    const response = await runtime.page.request.get(files + copy.file_id + '/download')
+    assert.ok(response.ok())
+    assert.deepEqual(await response.body(), bytes)
   }
 }
