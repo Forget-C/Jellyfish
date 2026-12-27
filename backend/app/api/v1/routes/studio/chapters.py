@@ -964,12 +964,12 @@ async def save_shooting_plan(
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/copies", operation_id="copy_shooting_plan")
 async def copy_shooting_plan(
-    chapter_id: str, plan_id: UUID, body: PlanCopy, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+    chapter_id: str, plan_id: UUID, body: PlanCopy, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"), preview: bool | None = None,
 ) -> ApiResponse[PlanRead]:
-    """按选定类别另建独立方案。"""
+    """按选定类别另建独立方案，预览只核对不保存。"""
     chapter = await require_chapter(db, chapter_id, "update", lock=True)
     await require_chapter(db, chapter_id, "read")
-    return success_response(shooting_plans.detail(await plan_copy.create(db, chapter, str(plan_id), body)))
+    return success_response(shooting_plans.detail(await plan_copy.create(db, chapter, str(plan_id), body, preview=preview)))
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/direction-tasks", operation_id="generate_plan_direction")

@@ -15,4 +15,16 @@ export type PlanCopy = {
     statement: boolean;
     designs: boolean;
     objects: boolean;
+    /**
+     * 按原顺序复用指定正式镜头
+     */
+    shot_ids?: (Array<string> | null);
+    /**
+     * 带入这些镜头的图片及外部位置
+     */
+    still_shot_ids?: (Array<string> | null);
+    /**
+     * 视频主拍法及所选备选，备选须同时选主拍法
+     */
+    approach_ids?: (Array<string> | null);
 };

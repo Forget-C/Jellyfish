@@ -362,9 +362,36 @@ def test_plan_staging():
         locations = data(client.get(files + file_id))['plan_locations']
         assert [(r['participant_id'], r['purpose']) for r in locations if r.get('position_id') == 'portrait'] == [
             ('right', '正文：体态'), ('left', '正文：主体')]
+        stale = updated
+        key = shots[-1]['id']
+        copy = dict(target_id=str(uuid4()), name='只看递表', revision=stale['revision'],
+                    basis_version=base['basis_version'], requirements=False, designs=False,
+                    statement=False, objects=True, shot_ids=[key])
+        rejected = client.post(path + '/copies?preview=true', json=copy)
+        assert rejected.status_code == 422 and key in rejected.text and 'right' in rejected.text
         data(edit_refs('none', 'none'))
         retained = data(client.get(files + file_id))['plan_locations']
         assert retained == [r for r in locations if r.get('position_id') == 'portrait']
         assert client.delete(files + file_id + '/projects/project', params=dict(request_id=str(uuid4()))).status_code == 409
         preview = data(client.get(path + '/discard-preview'))['plan']['references']
         assert all(r in preview for r in retained)
+
+        source = data(edit_refs(ref, 'none'))
+        copy['revision'] = source['revision']
+        target = path.rsplit('/', 1)[0] + '/' + copy['target_id']
+        copied = data(client.post(path + '/copies', json=copy))
+        assert copied['shots'] == source['shots'][-1:] and not copied.get('position_prompts')
+        assert not copied['adopted_drafts'] and not data(client.get(target + '/discard-preview'))['plan']['tasks']
+        token = str(uuid4())
+        data(client.post(target + '/editor', json=dict(edit_token=token, action='open')))
+        edit = dict(copied['shots'][0], picture='副本特写')
+        changed = data(client.put(target, json=dict(base, name=copy['name'], edit_token=token, revision=1, edit_shot=edit)))
+        assert data(client.get(path)) == source
+        data(edit_refs('none', 'none'))
+        data(client.post(path + '/editor', json=dict(edit_token=base['edit_token'], action='release')))
+        discard = data(client.get(path + '/discard-preview'))
+        client.delete(path, params=dict(token=discard['token'])).raise_for_status()
+        assert client.get(path).status_code == 404 and data(client.get(target)) == changed
+        use, = data(client.get(files + file_id))['plan_locations']
+        assert use['plan_id'] == copied['id'] and use['shot_id'] == key
+        assert client.delete(files + file_id).status_code == 409 and len(receipts) == 73

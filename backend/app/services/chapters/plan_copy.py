@@ -10,7 +10,10 @@ from app.schemas.studio.shooting_plans import PlanCopy, PlanDirection, PlanSyncR
 from app.services.chapters.plan_sync import map_script
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
 from app.services.chapters.production_objects import enumerate_objects, validate_designs, validate_looks
-from app.services.chapters.shooting_plans import project_place, read
+from app.services.chapters.shooting_plans import check_shot_images, check_shot_staging, detail, project_place, read
+from app.services.chapters.plan_still import save_still
+from app.services.chapters.plan_video import save_video
+from app.services.generation_canvas.model_options import get_video_planning_option
 from app.services.studio.plan_references import require_plan_image
 
 
@@ -62,7 +65,63 @@ def _designs(source, target, positions):
     return result
 
 
-async def create(db, chapter, source_id: str, body: PlanCopy) -> ShootingPlan:
+async def _videos(db, target, view, requested):
+    """先重验主拍法的完整范围，再按所选备选重建替代关系。"""
+    selected = set(map(str, requested))
+    primary = {row["id"] for row in target.shots} & selected
+    scenes = {item["id"]: scene["id"] for scene in target.structured_script["scenes"]
+              for item in scene["items"]}
+    models = {scenes[item]: view.video_models.get(scenes[item]) for shot in target.shots
+              if shot["id"] in primary for item in shot["item_ids"]}
+    for model in sorted(filter(None, set(models.values()))):
+        if not (await get_video_planning_option(db, model, selecting=True)).capability:
+            raise HTTPException(422, f"{model} · 请重新核对视频目标模型")
+    target.design_data = dict(target.design_data, _video_models=models)
+    copied = set()
+    for key in sorted(primary):
+        positions = [row for row in view.video_positions if str(row.shot_id) == key]
+        if positions:
+            await save_video(db, target, positions)
+            copied.add(key)
+    for alt in view.alternatives:
+        first = alt.positions[0]
+        if str(first.approach_id) in selected and str(first.shot_id) in primary:
+            await save_video(db, target, alt.positions, alt.source_ids)
+            target.design_data["_alternatives"][-1]["selected"] = alt.selected
+            copied.add(str(first.approach_id))
+    if len(copied) != len(requested):
+        raise HTTPException(422, "请核对镜头、主拍法与备选拍法")
+
+
+async def _storyboard(db, chapter, source, target, body, mapping):
+    """只带入对应的正式条目，重新核实副本实际使用。"""
+    view = detail(source)
+    chosen = set(map(str, body.shot_ids or []))
+    stills = set(map(str, body.still_shot_ids or []))
+    shots = [row for row in source.shots if row["id"] in chosen]
+    eligible = {str(row.shot_id) for row in view.still_positions}
+    if (len(shots) != len(body.shot_ids or []) or not stills <= chosen & eligible
+            or len(stills) != len(body.still_shot_ids or [])):
+        raise HTTPException(422, "请核对正式镜头与图片位置")
+    allowed = {item["id"] for scene in source.structured_script["scenes"]
+               if scene["id"] in source.shooting_order for item in scene["items"]}
+    if mapping:
+        allowed.intersection_update(mapping.safe)
+    target.design_data = dict(target.design_data or {}, _shots=shots)
+    for shot in shots:
+        if not allowed.issuperset(shot["item_ids"]):
+            raise HTTPException(409, f'{shot["id"]} · 请核对目标剧本条目')
+        check_shot_staging(target, shot)
+    await check_shot_images(db, chapter, target)
+    for row in view.still_positions:
+        if str(row.shot_id) in stills:
+            try:
+                await save_still(db, chapter, target, row)
+            except HTTPException as exc:
+                raise HTTPException(exc.status_code, f"{row.position.position_id} · {exc.detail}") from exc
+
+
+async def create(db, chapter, source_id: str, body: PlanCopy, *, preview=False) -> ShootingPlan:
     """调用方已持章锁。复用创建重放字段，副本按完整意图匹配，改名后仍能重读。"""
     intent = "copy:" + sha256((source_id + body.model_dump_json(exclude_none=True)).encode()).hexdigest()
     key = (chapter.id, str(body.target_id))
@@ -88,11 +147,12 @@ async def create(db, chapter, source_id: str, body: PlanCopy) -> ShootingPlan:
         direction = PlanDirection.model_validate(_designs(source, target, positions) if body.designs else {})
         direction.statement = source.direction.get("statement", "") if body.statement else ""
         target.design_data = adopted_basis(target, None, direction.model_dump(), None)
+    mapping = None
     if body.chapter_version:
         current = ChapterRead.model_validate(chapter)
         if current.basis_version != body.chapter_version:
             raise HTTPException(409, "正式章节已更新，请重新打开核对")
-        _, changes = map_script(target, current, PlanSyncResult())
+        mapping, changes = map_script(target, current, PlanSyncResult())
         for field, value in changes.items():
             setattr(target, field, value)
     # 只锁定最终仍被引用的文件与场所，随副本在同一事务建立保护。
@@ -101,6 +161,12 @@ async def create(db, chapter, source_id: str, body: PlanCopy) -> ShootingPlan:
             await project_place(db, chapter.project_id, art["place_id"])
     for file_id in sorted({row["reference_file_id"] for row in target.object_designs or [] if row.get("reference_file_id")}):
         await require_plan_image(db, chapter, file_id)
+    if body.shot_ids or body.still_shot_ids or body.approach_ids:
+        await _storyboard(db, chapter, source, target, body, mapping)
+    if body.approach_ids:
+        await _videos(db, target, detail(source), body.approach_ids)
+    if preview:
+        return target
     db.add(target)
     await db.flush()
     return target
