@@ -1897,8 +1897,10 @@ async def lifespan(_app):
                     while control['media_hold']:
                         await asyncio.sleep(.02)
                     return httpx.Response(200, json={'task_id': 'storyboard-video'})
+                control.setdefault('video_queries', []).append(request.url.path)
                 return httpx.Response(200, json={'status': 'succeeded', 'creations': [{'url': 'https://media.test/storyboard.mp4'}]})
             if storyboard_video_fixture and request.url.host == 'media.test':
+                control.setdefault('video_downloads', []).append(request.url.path)
                 return httpx.Response(200, content=Path(storyboard_video_fixture).read_bytes(),
                                       headers={'Content-Type': 'video/mp4'})
             assert request.method == 'POST' and request.url.host == 'fixture.test'
