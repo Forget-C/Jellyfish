@@ -46,7 +46,8 @@ const refreshRequests = []
 const locationRequests = []
 const intentOnly = process.env.CANVAS_ASSISTANT_INTENT_ONLY
 const namedEdit = '把窗边特写的推近放慢，先给我看改动'
-const proposalOnly = intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
+const readOnly = process.env.CANVAS_ASSISTANT_READ_ONLY
+const proposalOnly = readOnly || intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
 const proposalRequests = []
 const observed = []
 const replyGates = new Map()
@@ -406,6 +407,21 @@ const provider = createHttpServer(async (request, response) => {
           })),
         }) },
       }] }
+    } else if (readOnly && draftText?.startsWith('检查所有视频卡')) {
+      const detail = messages.find(item => item.tool_call_id === 'detail')
+      const summary = draftText.endsWith('摘要')
+      const query = { card_type: 'model.video', card_ids: ['target', 'other'] }
+      const call = (id, fn) => ({ role: 'assistant', tool_calls: [{ id, type: 'function', function: fn }] })
+      const read = options => ({ name: 'read_canvas', arguments: JSON.stringify({ ...query, ...options }) })
+      if (!result) answer = call('context', read({ view: 'summary' }))
+      else if (!summary && !detail) answer = call('detail', read({ view: 'detail', limit: 1 }))
+      else if (!proposed) {
+        const seen = detail && JSON.parse(detail.content).cards[0].id
+        const unread = draft.cards.find(item => item.id !== seen)
+        answer = call('proposal', preview([{ title: '调整推近', changes: [editChange({
+          card_id: unread.id, target: { kind: 'video_prompt_segment', segment_id: 'text' }, text: '缓慢推近',
+        })] }]))
+      } else answer = { role: 'assistant', content: summary ? '摘要检查结束' : '分页检查结束' }
     } else if (draftText === '请确认要优化的镜头') {
       const choice = messages.find(item => item.tool_call_id === 'target-choice')
       answer = choice ? { role: 'assistant', content: '已收到目标选择' } : { role: 'assistant', tool_calls: [{
@@ -2623,6 +2639,33 @@ try {
     await current.getByText('read_canvas', { exact: true }).last().waitFor()
     await callDetails.click()
     assert.deepEqual(observed.at(-1).target_card_ids, ['other'])
+    if (readOnly) {
+      for (const mode of ['摘要', '分页']) {
+        proposalRequests.length = 0
+        const text = '检查所有视频卡并修改推近，' + mode
+        await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
+        await panel.getByRole('button', { name: '发送消息' }).click()
+        await panel.getByText(mode + '检查结束').waitFor()
+        const turn = (await readCanvasChat(canvas.id)).turns.at(-1)
+        assert.equal(turn.text, text)
+        const receipts = proposalRequests.at(-1).filter(item => item.role === 'tool')
+        const summary = JSON.parse(receipts[0].content)
+        assert.deepEqual(summary.cards.map(item => item.id).sort(), ['other', 'target'])
+        assert.ok(summary.cards.every(item => !item.prompt))
+        assert.equal(turn.proposal, null)
+        if (mode === '分页') {
+          const detail = JSON.parse(receipts[1].content)
+          assert.equal(detail.next_offset, 1)
+          assert.deepEqual(turn.context.observed_card_ids, [detail.cards[0].id])
+          assert.match(turn.reply, /1\/2 张相关卡片/)
+        } else assert.match(turn.reply, /尚未生成可审批的修改/)
+        console.log(canvas.id, turn.request_id, mode, receipts.map(item => item.name))
+      }
+      await page.reload()
+      await open()
+      assert.deepEqual((await (await fetch(url)).json()).data.document, (await seeded.json()).data.document)
+      continue
+    }
     if (intentOnly) {
       const { verifyIntent } = await import('./canvasAssistantProposal.mjs')
       await verifyIntent({ page, panel, open, canvas, url, canvasChatApi, readCanvasChat, requests: proposalRequests,
