@@ -71,6 +71,11 @@ try {
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
+  if (process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY) {
+    const warmup = await browser.newPage()
+    await warmup.goto(browserBase + '/canvases')
+    await warmup.close()
+  }
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
   page.setDefaultTimeout(8000)
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
@@ -80,6 +85,16 @@ try {
   const file = await fetch(api + '/api/v1/studio/files/upload', { method: 'POST', body: uploadForm })
   assert.ok(file.ok, await file.clone().text())
 
+  if (process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY) {
+    const { checkPendingAttachments } = await import('./canvasAssistantAttachments.mjs')
+    await checkPendingAttachments({ page, canvas, api, browserBase, png, observed })
+  } else await checkMedia(page, canvas, png)
+} finally {
+  await cleanup()
+  provider.close()
+}
+
+async function checkMedia(page, canvas, png) {
   await page.goto(browserBase + '/canvases/' + canvas.id)
   const panel = page.getByRole('complementary', { name: '画布助手' })
   const open = () => page.getByRole('button', { name: '打开画布助手', exact: true }).click()
@@ -126,7 +141,4 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.screenshot({ path: join(output, 'reference-history-narrow.png') })
   console.log('Assistant retains image references and displays the observed video and synchronized audio interval.')
-} finally {
-  await cleanup()
-  provider.close()
 }
