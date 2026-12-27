@@ -1,3 +1,4 @@
+import { replay, verifyReplay } from './planReplay.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
@@ -42,6 +43,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(copying ? { port: 37164, apiPort: 38164 } : {}),
   ...(exiting ? { port: 37169, apiPort: 38169 } : {}),
   ...(resume ? { port: 37165, apiPort: 38165 } : {}),
+  ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -1027,6 +1029,10 @@ journey: try {
     assert.match(rule[2], /第三声已落，尚未转身.*第三声后转身.*谁在那儿.*不重放第三声/s)
     assert.deepEqual(mixedTexts, [smart[0], rule[1], smart[2]])
   } else if (batch) {
+    await verifyReplay(page, '**/direction-tasks', 'POST', body =>
+      body.writing && { ...body, writing: { ...body.writing, text: '替换正文' } })
+    await verifyReplay(page, '**/' + plan.id, 'PUT', body =>
+      body.write_prompt && { ...body, write_prompt: { ...body.write_prompt, text: '替换正文' } })
     await page.getByText('批量编写', { exact: true }).click({ timeout: 4000 })
     const methods = panel.getByLabel('编写方式')
     assert.equal(await methods.count(), 3)

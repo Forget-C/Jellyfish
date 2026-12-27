@@ -1,11 +1,13 @@
 """S09a 11。查阅范围以回环实收为准，任务与正式镜头独立重读。"""
 import json
+import os
 from io import BytesIO
 from uuid import uuid4
 
 import pytest
 from PIL import Image
 
+from tests.isolated_mysql import TARGET_ENV
 from tests.simplification_baseline import BACKEND, stop, workload
 from .controlled import CHAPTER
 from .test_admission import execute, MODEL
@@ -13,11 +15,12 @@ from .test_script_batches import setup_script
 from .test_shooting_factory import TEXT, Replies, observe, lookup, data
 
 
-@pytest.mark.parametrize('route', ['direct', 'camera', 'space'])
+@pytest.mark.parametrize('route', ['direct', 'camera', 'space', 'unknown'])
 def test_plan_draft(route):
     assert not (BACKEND / '.env').exists()
     replies = Replies()
-    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+    mysql = route == 'unknown' and bool(os.getenv(TARGET_ENV))
+    with workload(replies, provider_handler=observe, mysql=mysql) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)
         scenes = [dict(id='mill', location='工厂', items=[dict(id='dawn', kind='action', text=TEXT)]),
@@ -43,6 +46,16 @@ def test_plan_draft(route):
         replies.queue.append((json.dumps(dict(findings=findings)), 'stop'))
         body = dict(edit_token=token, request_id=str(uuid4()), revision=2, storyboard=True, target='mill')
         url = path + '/direction-tasks'
+        if route == 'unknown':
+            replies.queue[1] = ('', 'unknown')
+            task = execute(client, worker, client.post(url, json=body))
+            assert task['error_code'] == 'chapter_request_unknown', task
+            assert execute(client, worker, client.post(url, json=body)) == task
+            assert client.post(url, json=dict(body, request_id=str(uuid4()))).status_code == 409
+            assert task['usage']['plan']['unavailable'] >= 1, task['usage']
+            assert len(receipts) == 3
+            assert data(client.get(path)) == initial
+            return
         if route == 'space':
             space = dict(targets=['mill'], layout='东侧共用门', conflict=True)
             design = dict(statement='保留空寂', camera=camera, art=dict(mill=dict(text='暗厂房')), spaces=[space])
@@ -156,12 +169,6 @@ def test_mixed_action_batches():
             replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(order=arrangement)), 'stop'), *answers])
             return execute(client, worker, client.post(url, json=dict(body, request_id=str(uuid4()))))
 
-        interrupted = submit(order, (json.dumps(dict(shots=shots[:1])), 'stop'), ('', 'unknown'))
-        assert interrupted['status'] == 'failed'
-        assert interrupted['metadata']['draft_checkpoint'] == dict(shots=shots[:1], remaining=[2, 3])
-        assert not interrupted.get('result')
-        assert data(client.get(path)) == initial
-
         single_group = [dict(row, beat='厂房') for row in order]
         assert submit(single_group, (json.dumps(dict(shots=shots)), 'stop'), review)['result']['shots'] == shots
         for invalid in [order[:2], [dict(order[0], item_ids=['a', 'c']), order[1]],
@@ -179,6 +186,12 @@ def test_mixed_action_batches():
         shots[0]['staging'] = dict(phase='汽笛响起', continuity='灯仍暗')
         candidate = submit(single_group, (json.dumps(dict(shots=shots)), 'stop'),
                            (json.dumps(dict(findings=findings)), 'stop'))
+        interrupted = submit(order, (json.dumps(dict(shots=shots[:1])), 'stop'), ('', 'unknown'))
+        assert interrupted['status'] == 'failed'
+        assert interrupted['metadata']['draft_checkpoint'] == dict(shots=shots[:1], remaining=[2, 3])
+        assert not interrupted.get('result')
+        assert data(client.get(path)) == initial
+
         save = dict(edit_token=token, name='清晨', revision=1, basis_version=chapter['basis_version'],
                     adopt_draft=candidate['task_id'])
         count = len(receipts)

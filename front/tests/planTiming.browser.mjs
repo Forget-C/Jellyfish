@@ -1,3 +1,4 @@
+import { replay, verifyReplay } from './planReplay.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
@@ -7,6 +8,7 @@ const split = process.argv.includes('--split')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-timing-', port: merge ? 37124 : split ? 37122 : 37107, apiPort: merge ? 38124 : split ? 38122 : 38107,
+  ...(replay ? { port: 37172, apiPort: 38172 } : {}),
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -53,6 +55,10 @@ try {
     await rows.nth(i).getByText('林渡 · ' + line.text.slice(i*2, i*2+2), { exact: true }).waitFor()
   }
   assert.equal(await region.getByRole('alert').count(), 0)
+  await verifyReplay(page, '**/' + initial.id, 'PUT', body => {
+    if (body.split_shot) return { ...body, split_shot: { ...body.split_shot, note: '改切点' } }
+    if (body.merge_shots) return { ...body, merge_shots: { ...body.merge_shots, technique: '改拍法' } }
+  })
   if (merge) {
     const prior = await send(detail)
     const start = () => rows.first().getByRole('button', { name: '与下一镜合并' }).click({ timeout: 5000 })

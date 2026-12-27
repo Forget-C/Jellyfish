@@ -13,6 +13,7 @@ from app.schemas.studio.projects import ChapterRead, ProjectRequirements
 from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, PositionPromptRead, ProductionHistory, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.plan_references import player_images, require_plan_image
+from app.services.studio.story_change_log import fingerprint
 from app.services.studio.project_access import require_project
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
 from app.services.chapters.shot_production import migrate_production
@@ -628,6 +629,12 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             if not record.get("batch") and record["revision"] == body.revision == plan.revision - 1:
                 return plan
             raise HTTPException(409, "这份草案已采用，请核对正式镜头")
+        # 拆合会撤下原镜。仅紧邻修订、同一决定可核实原操作，不再查找或重建原镜。
+        structure = None
+        if body.split_shot or body.merge_shots or body.adopt_structure:
+            structure = fingerprint(body.model_dump(mode="json", exclude={"edit_token"}))
+            if body.revision + 1 == plan.revision and structure == (plan.design_data or {}).get("_last_structure"):
+                return plan
         replay = False
         if body.write_prompt and body.revision + 1 == plan.revision:
             replay = (plan.design_data or {}).get("_last_prompt") == dict(
@@ -689,6 +696,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             _split_shot(plan, body)
         elif any(shot_actions):
             _change_shot(plan, body)
+        if structure:
+            plan.design_data = dict(plan.design_data or {}, _last_structure=structure)
         if any(shot_actions):
             await check_shot_images(db, chapter, plan, before)
         if body.object_review:

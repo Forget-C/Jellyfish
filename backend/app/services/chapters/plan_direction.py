@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.contracts.task import TaskStatus
 from app.core.tenant_access import request_initiator
@@ -404,12 +404,19 @@ def _work(scope):
 async def _require_independent(db, chapter, plan_id, scope):
     """章锁下检查每个在途任务，避免协作与单项重复受理。"""
     requested = _work(scope)
+    # 未决外发不因换请求编号变成一次可重试的失败。只拦截同一份分镜输入。
     active = await db.scalars(select(Task).where(
         Task.project_id == chapter.project_id,
         Task.input_snapshot['task_public_metadata']['chapter_id'].as_string() == chapter.id,
         Task.target_type == 'shooting_direction', Task.target_id == plan_id, Task.kind == PLAN_DIRECTION.key,
-        Task.target_removed.is_(False), Task.status.in_((TaskStatus.queued, TaskStatus.running))))
+        Task.target_removed.is_(False), or_(
+            Task.status.in_((TaskStatus.queued, TaskStatus.running)),
+            (Task.status == TaskStatus.failed) & (Task.error_code == 'chapter_request_unknown'))))
     for row in active:
+        if row.status == TaskStatus.failed:
+            if scope.storyboard and row.input_snapshot['agent_input'] == scope.model_dump(mode='json'):
+                raise HTTPException(409, '原分镜请求结果与消耗待核实，请先查看原任务回执')
+            continue
         pending = DirectionScope.model_validate(row.input_snapshot['agent_input'])
         # 只有两份独立正文可以并行。整镜审查、拆合等仍按原范围互斥。
         if (scope.storyboard or {}).get('writing') and (pending.storyboard or {}).get('writing'):
