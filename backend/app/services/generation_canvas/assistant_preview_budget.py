@@ -17,6 +17,12 @@ _BATCH_SCOPE = 'preview_batch_shape'
 _EXHAUSTED = '此问题的预演额度已用完。请交付已有设计、询问用户或在新轮次继续。'
 
 
+class StoppedPreview(AttemptUsage):
+    """Keep the last unresolved cause on the server when a later call is skipped."""
+
+    diagnostic: str
+
+
 def _digest(value) -> str:
     encoded = json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
     return sha256(encoded).hexdigest()
@@ -110,7 +116,7 @@ class _Group:
         return self.scope
 
     def fingerprint(self, issues: list[CanvasAssistantProposalIssue]) -> str:
-        return _digest(([_effective_input(change) for change in self.changes],
+        return _digest((sorted(_digest(_effective_input(change)) for change in self.changes),
                         sorted((issue.field or '', issue.message) for issue in issues)))
 
 
@@ -165,6 +171,14 @@ class CanvasPreviewAttempts:
                     len(self.groups), [issue.message for issue in detected],
                 ])
                 self.budget.spend(scope, fingerprint=fingerprint)
+                usage = self.budget.usage[scope]
+                if usage.reason:
+                    reason = '候选与诊断未变化。' if usage.reason == 'unchanged' else ''
+                    detected[0].message = (
+                        f'{detected[0].message} {reason}已预演 {usage.used} 次，'
+                        f'其中自动修正 {usage.used - 1} 次。{_EXHAUSTED}'
+                    )
+                    self.budget.usage[scope] = StoppedPreview(**usage.model_dump(), diagnostic=detected[0].message)
                 counted.add(scope)
             status = {'scope': scope, **self.budget.report(scope)}
             prior = receipts.get(number)
@@ -173,6 +187,8 @@ class CanvasPreviewAttempts:
         return tuple({'group': number or None, **status} for number, status in sorted(receipts.items()))
 
     @staticmethod
-    def exhausted_issues(blocked: dict[int, str]) -> list[CanvasAssistantProposalIssue]:
+    def exhausted_issues(blocked: dict[int, str], previous: dict[str, AttemptUsage]) -> list[CanvasAssistantProposalIssue]:
         """Provide an actionable issue for each group skipped by the budget."""
-        return [CanvasAssistantProposalIssue(group=number or None, message=_EXHAUSTED) for number in blocked]
+        return [CanvasAssistantProposalIssue(
+            group=number or None, message=usage.diagnostic if isinstance(usage, StoppedPreview) else _EXHAUSTED,
+        ) for number, scope in blocked.items() if (usage := previous.get(scope))]

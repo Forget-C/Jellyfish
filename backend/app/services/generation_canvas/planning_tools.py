@@ -25,7 +25,7 @@ from app.services.generation_canvas.assistant_context import (
 )
 from app.services.generation_canvas.assistant_edits import CanvasAssistantEditDraft
 from app.services.generation_canvas.assistant_preview_budget import (
-    PREVIEW_ATTEMPT_LIMIT, CanvasPreviewAttempts, auxiliary_preview_scope, preview_fingerprint,
+    PREVIEW_ATTEMPT_LIMIT, CanvasPreviewAttempts, StoppedPreview, auxiliary_preview_scope, preview_fingerprint,
 )
 from app.services.generation_canvas.model_options import default_video_option, get_canvas_model_option
 from app.services.generation_canvas.catalog import canvas_catalog
@@ -46,7 +46,7 @@ class CanvasPlanningPreview(BaseModel):
     proposal: CanvasAssistantProposal | None = None
     issues: tuple[CanvasAssistantProposalIssue, ...] = ()
     reused_cards: tuple[str, ...] = ()
-    attempt_state: dict[str, AttemptUsage] = Field(default_factory=dict)
+    attempt_state: dict[str, StoppedPreview | AttemptUsage] = Field(default_factory=dict)
     preview_attempts: tuple[dict, ...] = ()
 
     def tool_result(self) -> dict:
@@ -268,7 +268,7 @@ class CanvasPlanningTools:
             if default and default.capability:
                 draft.default_video_model_id = default.id
                 draft.video_inputs[1][default.id] = default.capability
-            exhausted = attempts.exhausted_issues(blocked)
+            exhausted = attempts.exhausted_issues(blocked, attempts.budget.usage)
             proposed = draft.preview_batch(groups, blocked=exhausted) if 0 not in blocked else None
             issues = exhausted if 0 in blocked else draft.proposal_issues
             if _changed_cards(draft.visible_document, current.document, draft.reused_cards):
@@ -297,7 +297,7 @@ class CanvasPlanningTools:
             scope = auxiliary_preview_scope(name, arguments)
             budget = AttemptBudget(PREVIEW_ATTEMPT_LIMIT, self.latest.attempt_state)
             if budget.blocked(scope):
-                issue = CanvasPreviewAttempts.exhausted_issues({0: scope})[0].message
+                issue = CanvasPreviewAttempts.exhausted_issues({0: scope}, budget.usage)[0].message
             else:
                 result = await invoke()
                 if not isinstance(result, ToolMessage):

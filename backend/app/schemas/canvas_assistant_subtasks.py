@@ -18,6 +18,7 @@ class CanvasDelegatedTask(BaseModel):
     role: Role
     task: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
     card_ids: list[str] = Field(default_factory=list, max_length=10)
+    attachment_file_ids: list[str] = Field(default_factory=list, max_length=4)
     depends_on: list[str] = Field(default_factory=list, max_length=3)
 
 

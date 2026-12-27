@@ -26,4 +26,8 @@ export type CanvasAssistantPendingRequest = {
     confirmation_feedback?: (CanvasAssistantConfirmationQuestion | null);
     canvas_references?: Array<CanvasAssistantCardReference>;
     attachment_file_ids?: Array<string>;
+    /**
+     * Subset of this message’s attachments the creator permits a footage reviewer to receive.
+     */
+    review_attachment_file_ids?: Array<string>;
 };

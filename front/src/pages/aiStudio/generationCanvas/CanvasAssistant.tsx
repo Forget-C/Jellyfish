@@ -16,7 +16,7 @@ import { useChatCompaction } from '../../../services/chatCompaction'
 import { useChatTurnLifecycle } from '../../../services/chatTurnLifecycle'
 import { canvasAssistantLifecycle } from './canvasAssistantLifecycle'
 import { ApiError, LlmService, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, CanvasAssistantVersionConfirmationChoice, FileRead, ModelRead } from '../../../services/generated'
+import type { CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, CanvasAssistantVersionConfirmationChoice, ModelRead } from '../../../services/generated'
 import { AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBatchSelection, type CardReviewScope } from './AssistantProposal'
 import { AssistantMarkdownTable } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
@@ -30,7 +30,7 @@ import type { AssistantLayoutOutcome } from './assistantLayoutEditor'
 import { AssistantGeneration } from './AssistantGeneration'
 import { AssistantActionSummary } from './AssistantActionSummary'
 import { useUiText } from '../../../uiText'
-import { CanvasAssistantAttachments, CanvasAssistantEvidence } from './CanvasAssistantAttachments'
+import { CanvasAssistantAttachments, CanvasAssistantEvidence, type PendingReference } from './CanvasAssistantAttachments'
 import { readDraftAssistant } from './draftAssistant'
 import { proposalHighlight, type AssistantHighlight } from './assistantHighlight'
 import { readCardReference } from './cardClipboard'
@@ -142,7 +142,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
     setCardReferences(previous => [...new Set([...previous, ...ids])])
     pending.current = undefined
   }
-  const [referenceFiles, setReferenceFiles] = useState<FileRead[]>([])
+  const [referenceFiles, setReferenceFiles] = useState<PendingReference[]>([])
   const [uploadingReference, setUploadingReference] = useState(false)
   const [confirmationHint, setConfirmationHint] = useState<string>()
   const composer = useRef<HTMLFormElement>(null)
@@ -687,6 +687,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
           stream_reply: true,
           repairs: repairSource,
           attachment_file_ids: referenceFiles.map(file => file.id),
+          review_attachment_file_ids: referenceFiles.filter(file => file.allowReview).map(file => file.id),
           canvas_references: crossCanvas,
           context: { ...readDraft(), scope: 'auto', card_ids: explicitReferences.length ? explicitReferences : selectedCards },
         }

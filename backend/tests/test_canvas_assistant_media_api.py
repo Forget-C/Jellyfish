@@ -293,3 +293,115 @@ async def test_revoked_reference_cannot_return_through_summary_or_same_name(reco
     assert 'unavailable' in actual
     for excluded in ('image_url', own, 'same.png', '蓝色调摘要', '深蓝背景', '核对旧版底色'):
         assert excluded not in actual
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('scope', ['allowed', 'omitted', 'unknown', 'duplicate', 'expanded', 'ungranted', 'frame', 'empty'])
+async def test_delegated_review_scopes_clips_before_design(recorded_media_storage, monkeypatch, scope):
+    client = recorded_media_storage
+    async with client.canvas_sessions.begin() as db:
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.api_key = 'local-test-key'
+        provider.provider_key = 'aliyun_bailian'
+        model = await db.get(Model, 'canvas-text')
+        model.name = 'qwen3.8-omni-flash'
+        model.capability_profile = {'video_inputs': scope != 'frame', 'image_inputs': True, 'tool_calling': True}
+        db.add(ModelSettings(id=1, default_text_model_id=model.id))
+    ids = []
+    for color in ('red', 'green', 'blue'):
+        clip = subprocess.run([
+            'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=c={color}:s=128x128:r=10:d=2',
+            '-c:v', 'libx264', '-bf', '0', '-threads', '1', '-movflags', 'frag_keyframe+empty_moov',
+            '-f', 'mp4', 'pipe:1',
+        ], check=True, capture_output=True, timeout=15).stdout
+        upload = await client.post('/files/upload', files={'file': (color + '.mp4', clip, 'video/mp4')})
+        ids.append(upload.json()['data']['id'])
+    canvas = (await client.post('/canvases', json={'name': '衔接'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    draft = {**canvas['document'], 'cards': [
+        {'id': key, 'type': 'model.video', 'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': text}]}}
+        for key, text in [('target', '蓝色风筝'), ('excluded', '橘色雨伞')]
+    ]}
+    tasks = [
+        {'id': 'review', 'role': 'footage-continuity-review', 'task': '核对衔接',
+         'attachment_file_ids': [ids[2], ids[0]]},
+        {'id': 'design', 'role': 'storyboard-design', 'task': '建议改镜',
+         'card_ids': ['target'], 'depends_on': ['review']},
+    ]
+    if scope == 'omitted':
+        tasks[0].pop('attachment_file_ids')
+    elif scope == 'expanded':
+        tasks[0]['attachment_file_ids'].append(ids[1])
+    elif scope == 'duplicate':
+        tasks[0]['attachment_file_ids'] = [ids[0], ids[0]]
+    elif scope == 'unknown':
+        tasks[0]['attachment_file_ids'][1] = 'missing'
+    calls = []
+    real_send = httpx.AsyncClient.send
+
+    async def respond(http_client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await real_send(http_client, request, **kwargs)
+        body = json.loads(request.content)
+        calls.append(body)
+        answer = {'role': 'assistant', 'content': {2: '' if scope == 'empty' else '蓝切红反差大', 3: '增加过渡镜头'}.get(len(calls), '综合建议')}
+        if len(calls) == 1:
+            answer = {'role': 'assistant', 'tool_calls': [{
+                'index': 0, 'id': 'dispatch', 'type': 'function', 'function': {
+                    'name': 'delegate_canvas_tasks', 'arguments': json.dumps({'tasks': tasks}),
+                },
+            }]}
+        if body.get('stream'):
+            chunk = {'id': 'clips', 'object': 'chat.completion.chunk', 'created': 1, 'model': body['model'],
+                     'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop',
+                                  'delta': answer}]}
+            return httpx.Response(200, request=request, headers={'content-type': 'text/event-stream'},
+                                  content=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n')
+        return httpx.Response(200, request=request, json={
+            'id': 'clips', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop',
+                         'message': answer}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    command = {
+        'review_attachment_file_ids': [] if scope == 'ungranted' else [ids[2], ids[0]],
+        'request_id': 'clips', 'text': '只交第三、第一段给审看，核对后再请分镜改镜', 'attachment_file_ids': ids,
+        'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'canvas'},
+    }
+    if scope == 'allowed':
+        for invalid in [[ids[0], ids[0]], ['missing']]:
+            rejected = await observe_canvas_turn(client, url, json={**command, 'review_attachment_file_ids': invalid})
+            assert rejected.receipt.status_code == 422
+        assert not calls
+    turn = await observe_canvas_turn(client, url, json=command)
+    assert turn.receipt.status_code == 202
+    if scope == 'allowed':
+        replay = await observe_canvas_turn(client, url, json={**command, 'review_attachment_file_ids': ids})
+        assert replay.receipt.status_code == 409
+    assert turn.detail['proposal'] is None
+    turns = (await read_canvas_chat_snapshot(client, url)).json()['data']['history']['turns']
+    assert turns[-1]['subtasks'] == turn.detail['subtasks']
+    if scope != 'allowed':
+        assert [item['status'] for item in turn.detail['subtasks']] == ['failed', 'blocked']
+        assert len(calls) == (3 if scope == 'empty' else 2)
+        return
+    assert len(calls) == 4
+    main, review, design, synthesis = calls
+
+    def videos(body):
+        return [block['video_url'] for block in body['messages'][-1]['content'] if block['type'] == 'video_url']
+
+    red, _, blue = videos(main)
+    assert videos(review) == [blue, red] and blue != red
+    assert ids[1] not in str(review) and 'green.mp4' not in str(review)
+    assert not review.get('tools') and not design.get('tools')
+    payload = json.loads(design['messages'][-1]['content'])
+    assert payload['前置结果'] == ['蓝切红反差大']
+    assert '蓝色风筝' in str(payload) and '橘色雨伞' not in str(design)
+    assert all(key not in str(design) for key in ids) and 'video_url' not in str(design)
+    assert '增加过渡镜头' in str(synthesis)
+    reviewed, designed = turn.detail['subtasks']
+    assert [item['file_id'] for item in reviewed['evidence']] == [ids[2], ids[0]]
+    assert [skill['id'] for skill in reviewed['skills']] == ['footage-review']
+    assert designed['status'] == 'completed' and designed['evidence'] == []
