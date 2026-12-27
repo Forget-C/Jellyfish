@@ -30,7 +30,7 @@ from app.core.contracts.source_analysis import SourceDecision
 from app.schemas.task import TaskCreatedRead
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.directing import task_budget
-from app.services.chapters.editor_usage import EDITOR_OPERATIONS, METERED_OPERATIONS, active_editor_usage
+from app.services.chapters.editor_usage import APPEARANCE_TEXT_TARGETS, EDITOR_OPERATIONS, METERED_OPERATIONS, active_editor_usage
 from app.services.directing.task_budget import ChapterBudget
 from app.schemas.interaction import ChatToolCall
 from app.services.llm.execution_ledger import has_pending_dispatch, model_layers, operation_owner, receipt_digest, settle_request
@@ -258,7 +258,7 @@ class TaskService:
             deadline_at=utcnow() + timedelta(seconds=queue_timeout_seconds),
             retry_of_task_id=retry_of_task_id,
         )
-        if kind in METERED_OPERATIONS and "agent_output_version" in snapshot:
+        if (kind in METERED_OPERATIONS and "agent_output_version" in snapshot) or target_type in APPEARANCE_TEXT_TARGETS:
             freeze_editor(row, self.db.access.principal)
         prior = previous.input_snapshot if previous else {}
         if kind == 'directing_divide':
@@ -365,7 +365,7 @@ class TaskService:
             return existing, True
         if source.status not in TERMINAL_TASK_STATUSES:
             raise HTTPException(409, detail="task_retry_requires_terminal")
-        if source.kind in METERED_OPERATIONS:
+        if source.kind in METERED_OPERATIONS or source.target_type in APPEARANCE_TEXT_TARGETS:
             if not source.input_snapshot.get("operation_root"):
                 raise HTTPException(409, detail="task_retry_basis_unavailable")
             try:

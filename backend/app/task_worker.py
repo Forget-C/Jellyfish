@@ -52,7 +52,7 @@ from app.models.generation_canvas import CanvasRunNode
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError, InterruptedDirection
-from app.services.chapters.editor_usage import EDITOR_OPERATIONS, METERED_OPERATIONS, EditorUsage, active_editor_usage
+from app.services.chapters.editor_usage import APPEARANCE_TEXT_TARGETS, EDITOR_OPERATIONS, METERED_OPERATIONS, EditorUsage, active_editor_usage
 from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, SourceQuestion, active_budget, workbench_division
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.chapters.storyboard_delivery import advance_delivery
@@ -795,7 +795,7 @@ class TaskWorker:
         if task.kind == "canvas_check":
             await self._canvas_check(task)
             return
-        if task.target_type in {"canvas_node", "appearance_text", "library_appearance_text"}:
+        if task.target_type == "canvas_node" or task.target_type in APPEARANCE_TEXT_TARGETS:
             await self._generated_text(task)
             return
         stopped = Event()
@@ -1893,11 +1893,14 @@ class TaskWorker:
             params.update(streaming=streaming, disable_streaming=not streaming)
         params.update(model=frozen.model_name, api_key=config.api_key, base_url=config.base_url,
                       max_retries=0, timeout=self.limits.request_seconds, http_async_client=self.client)
-        capability = describe_operation(frozen.provider_key, frozen.model_name, ModelCapabilityProfile.model_validate(
-            frozen.capability_profile or {},
-        ), operation="chat").features
+        declaration = ModelCapabilityProfile.model_validate(frozen.capability_profile or {})
+        capability = describe_operation(frozen.provider_key, frozen.model_name, declaration, operation="chat").features
+        reserve = None
+        if task.target_type in APPEARANCE_TEXT_TARGETS:
+            active_editor_usage.set(EditorUsage(task.id, frozen.provider_key, frozen.model_name))
+            reserve = editor_reservation(params, declaration, self.worker_id, lab_control=None)
         return build_langchain_chat(provider_key=frozen.provider_key, tools_available=capability.tool_results,
-                                    authorize=text_dispatch(self, task, frozen_model_basis(frozen), config), **params)
+                                    authorize=text_dispatch(self, task, frozen_model_basis(frozen), config, reserve=reserve), **params)
 
     async def _canvas_check(self, task: Task) -> None:
         """Execute one semantic item and publish only its validated observation."""

@@ -9,6 +9,7 @@ from app.schemas.task import StageUsage, TaskUsage
 EDITOR_OPERATIONS = {'chapter_idea', 'script_consistency', 'script_optimize', 'script_simplify'}
 # 资产分析复用逐笔预占和终态计量，仍由原 Agent 校验候选，不走章节恢复。
 ASSET_ANALYSES = {"script_character_portrait", "script_scene_info", "script_prop_info", "script_costume_info"}
+APPEARANCE_TEXT_TARGETS = {"appearance_text", "library_appearance_text"}
 METERED_OPERATIONS = EDITOR_OPERATIONS | ASSET_ANALYSES
 
 

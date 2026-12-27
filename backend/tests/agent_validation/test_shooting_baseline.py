@@ -44,7 +44,14 @@ def test_appearance_text(case):
     assert result['status'] == 'succeeded'
     assert opened['result']['text'] == '黑色短发，左眉疤痕。'
     request, = receipts
-    assert request['request']['messages'][-1]['content'] == '黑色短发，左眉疤痕。'
+    body = request['request']
+    assert not body.get('stream') and not body.get('tools')
+    system, selected = body['messages']
+    assert system['role'] == 'system' and isinstance(system['content'], str)
+    assert selected == dict(role='user', content='黑色短发，左眉疤痕。')
+    stage = opened['usage']['stages']['text_chat']
+    assert stage['requests'] == stage['unavailable'] == 1
+    assert stage['tools'] == 0 and opened['outputs'] == []
 
 
 @pytest.mark.parametrize('case', ['actor', 'actor-fallback'])
