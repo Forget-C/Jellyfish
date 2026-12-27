@@ -210,3 +210,27 @@ def test_inference_only_tool_requires_remaining_tokens(resource):
     assert (result.decision.action, result.decision.reason) == ("stop", "no_followup")
     assert result.ledger == ledger
     assert ae.reserve_work(accepted, ledger, CURRENT, replace(tool, tool_value="evidence")).decision.action == "continue"
+
+
+@pytest.mark.parametrize("result", ["empty", "unchanged"])
+def test_fixing_one_item_keeps_it_deliverable_when_another_regresses(result):
+    missing = ae.Problem("校对", "a", "15:17", "缺端", "rev1")
+    owner = replace(missing, object_ref="b", nature="所属")
+    allowed = ae.admit(PAIR.context, replace(PAIR.policy, allow_empty=True))
+    previous = ae.verify(allowed, ae.ExecutionFeedback(
+        frozenset({"b"}), local=True,
+        findings=(ae.Finding(missing, "diagnosis"), ae.Finding(owner, "resolved")),
+    ))
+    assert previous.progress.unresolved == {missing}
+    checked = ae.verify(previous, ae.ExecutionFeedback(
+        SCOPE, local=True, findings=(ae.Finding(missing, "resolved"), ae.Finding(owner, "diagnosis")),
+    ))
+    assert checked.progress.unresolved == {owner}
+    report = ae.ExecutionFeedback(
+        frozenset({"b"}), retained=SCOPE, deliverable=BOTH, **{result: BOTH},
+    )
+    partial = ae.verify(checked, report)
+    assert (partial.action, partial.reason) == ("finish", "unresolved")
+    assert partial.outcome.completed == partial.outcome.deliverable == SCOPE
+    assert partial.outcome.pending == {"b"}
+    assert not partial.outcome.adopted
