@@ -528,6 +528,7 @@ class ShotProduction(BaseModel):
     model_config = ConfigDict(extra='forbid')
     model_card_id: str = Field(min_length=1, max_length=64)
     role: Literal['image', 'start_frame', 'end_frame', 'segment', 'alternative', 'text']
+    position_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ShotProductionPosition(BaseModel):
@@ -567,8 +568,14 @@ class ShotDesignCard(DesignCard):
     @model_validator(mode='after')
     def ensure_shot_identity(self):
         """独立建镜头时复用稳定卡片身份，预演、保存与重试结果一致。"""
-        if len({item.position_id for item in self.production_positions}) != len(self.production_positions):
+        positions = {item.position_id: item.purpose for item in self.production_positions}
+        if len(positions) != len(self.production_positions):
             raise ValueError('同一镜头的制作位置身份不能重复')
+        roles = {'key_frame': 'image', 'start_frame': 'start_frame', 'end_frame': 'end_frame',
+                 'video': 'segment', 'segment': 'segment'}
+        for item in self.productions:
+            if item.position_id is not None and roles.get(positions.get(item.position_id, '')) != item.role:
+                raise ValueError('制作位置不存在或与生成卡用途不符')
         if self.shot_id is None:
             self.shot_id = self.id
         return self

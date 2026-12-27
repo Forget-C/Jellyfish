@@ -8,4 +8,5 @@
 export type ShotProduction = {
     model_card_id: string;
     role: 'image' | 'start_frame' | 'end_frame' | 'segment' | 'alternative' | 'text';
+    position_id?: (string | null);
 };
