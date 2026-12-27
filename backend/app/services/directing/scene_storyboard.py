@@ -933,7 +933,10 @@ class SceneStoryboardService(SceneObjectService):
             raise RevisionConflict('分镜仍有未解决的制作或结构冲突，请先处理待定方案')
         if 'interactive_initial_revision' in task.input_snapshot and body.expected_revision != task.input_snapshot['interactive_initial_revision']:
             raise RevisionConflict('画布已更新，请核对后再处理此分镜结果')
-        if task.result.get('approved_change_question') and not await storyboard_source_matches(self.db, task, sequence, chapter):
+        # 新画布的首存授权绑定启动时的场次依据，审查通过不能替代保存时再核对。
+        initial_save = 'interactive_initial_revision' in task.input_snapshot and 'review_current_document' not in task.input_snapshot
+        if (initial_save or task.result.get('approved_change_question')) and not await storyboard_source_matches(
+                self.db, task, sequence, chapter):
             raise RevisionConflict('确认后的分镜依据已变化，请重新核对')
         candidate = StoryboardCandidate.from_task_result(task.result)
         current = CanvasDocument.model_validate(canvas.document)
