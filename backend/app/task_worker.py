@@ -52,7 +52,7 @@ from app.models.generation_canvas import CanvasRunNode
 from app.models.task import Task
 from app.services.file_cleanup import FileCleaner, ORPHAN_AUDIT_LOGGER
 from app.services.directing.errors import DirectingOutputError, InterruptedDirection
-from app.services.chapters.editor_usage import EDITOR_OPERATIONS, EditorUsage, active_editor_usage
+from app.services.chapters.editor_usage import EDITOR_OPERATIONS, METERED_OPERATIONS, EditorUsage, active_editor_usage
 from app.services.directing.task_budget import BudgetedModel, BudgetExceeded, ChapterBudget, SourceQuestion, active_budget, workbench_division
 from app.services.directing.review_revision import ReviewRevisionService
 from app.services.chapters.storyboard_delivery import advance_delivery
@@ -809,7 +809,7 @@ class TaskWorker:
         if version is not None and operation is None:
             raise ProviderDataError("task_agent_version_unavailable")
         async with self.sessions() as db:
-            if task.kind in EDITOR_OPERATIONS:
+            if task.kind in METERED_OPERATIONS:
                 editor_admission(task, db.access.principal)
             agent_input = task.input_snapshot.get('agent_input', {})
             if task.input_snapshot.get('prior_members'):
@@ -848,7 +848,7 @@ class TaskWorker:
                 params["http_async_client"] = self.client
             if task.kind != "text_chat":
                 params["callbacks"] = [ScriptStopHandler(stopped, monotonic() + self.limits.execution_seconds)]
-            if task.kind in EDITOR_OPERATIONS:
+            if task.kind in METERED_OPERATIONS:
                 usage = EditorUsage(task.id, cfg.provider_key, model_name)
                 active_editor_usage.set(usage)
             directing = task.kind in {"directing_storyboard", STORYBOARD_CHECK_KIND, "directing_object_extract", "directing_shooting_check", "directing_divide", "directing_design", "directing_review", "directing_review_revision"}
@@ -860,7 +860,7 @@ class TaskWorker:
             declaration = ModelCapabilityProfile.model_validate(profile or {})
             capability = describe_operation(cfg.provider_key, model_name, declaration, operation="chat").features
             reserve = None
-            if task.kind in EDITOR_OPERATIONS:
+            if task.kind in METERED_OPERATIONS:
                 def lab_control(current):
                     state = {**current.execution_progress, "model": current.input_snapshot["model_execution_basis"]}
                     return reply_reservation(state, basis)
