@@ -722,7 +722,8 @@ async def test_preview_reports_duration_and_structure_errors_without_losing_inde
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize('surface', ['free', 'scene', 'draft'])
-async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client, monkeypatch, surface):
+@pytest.mark.parametrize('finished', [False, True], ids=['partial', 'stop'])
+async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client, monkeypatch, surface, finished):
     import asyncio
     from uuid import uuid4
 
@@ -767,6 +768,10 @@ async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client,
                 yield ('data: ' + json.dumps(chunk) + '\n\n').encode()
                 started.set()
                 await released.wait()
+            if finished:
+                final = {'id': 'proposal', 'model': 'canvas-text', 'choices': [{
+                    'index': 0, 'delta': {}, 'finish_reason': 'stop'}]}
+                yield ('data: ' + json.dumps(final) + '\n\n').encode()
             yield b'data: [DONE]\n\n'
 
     async def respond(client, request, **kwargs):
@@ -795,6 +800,13 @@ async def test_large_canvas_proposal_recovers_from_invalid_output(canvas_client,
         released.set()
         failed = await sending
     assert failed.receipt.status_code == 202, failed.receipt.text
+    if not finished:
+        # 已声明 finish_reason 却始终为空时，[DONE] 不足以确认完成。不得用修正请求覆盖未决调用。
+        assert failed.event['type'] == 'turn.interrupted'
+        assert (await observe_canvas_turn(canvas_client, url, json=command)).detail == failed.detail
+        assert len(calls) == 1
+        assert not failed.detail.get('proposal')
+        return
     assert len(calls) == 2 and '上一份提案未通过校验' in str(calls[-1]['messages'][-1]['content'])
     turn = failed.detail
     assert (await observe_canvas_turn(canvas_client, url, json=command)).detail == turn
