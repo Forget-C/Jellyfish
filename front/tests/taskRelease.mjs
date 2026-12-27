@@ -65,7 +65,21 @@ export async function before(current, record) {
   assert.ok(!(await current.send(images)).items.some(i => i.id === empty.id))
 }
 
+function audit(current, state) {
+  assert.throws(() => run(current, 'audit', shared.id, [['default', project], ['default', 'canvas-project']]), error => {
+    assert.equal(error.status, 1, error.stderr.toString())
+    const report = JSON.parse(error.stdout)
+    assert.equal(report.decision, 'blocked')
+    assert.ok(report.unverified.includes('pending_messages'))
+    log({ taskStates: report.task_states, slotStates: report.slot_tasks })
+    assert.ok(report.task_states[state] > 0)
+    if (state === 'running') assert.ok(report.slot_tasks.running > 0)
+    return true
+  })
+}
+
 export async function during(current, record, child) {
+  audit(current, 'running')
   const input = baseline(current)
   const member = input.inventory.members.find(m => m.tasks.some(t => t.id === record.task))
   log({ member: member.member_id, tasks: member.tasks, reason: member.reason })
@@ -106,6 +120,7 @@ export async function submit(current, until) {
     assert.throws(() => run(current, 'plan', shared.id, input), e => e.status === 2 && !e.stdout.length)
     log({ refused: shared.id })
   }
+  audit(current, 'queued')
   await control({ pause_worker: false })
   await until(async () => (await control()).media_calls.at(-1)?.reply === 'held_timeout')
   log({ outbound: task_id })
@@ -114,6 +129,7 @@ export async function submit(current, until) {
   await control({ media_hold: false })
   await until(async () => (await send(result)).stage === 'submission_unknown')
   log({ unknown: task_id })
+  audit(current, 'submission_unknown')
   refuse()
   await control({ subject: ['default', 'reader'] })
   const hidden = await page.request.get(result)
