@@ -814,6 +814,22 @@ try {
     assert.deepEqual(attempts.filter(row => row.at(-1).includes('"storyboard"')).map(row =>
       JSON.parse(row.at(-1)).storyboard.writing.position.start_seconds), [7, 7, 7])
     if (migration) {
+      const savePosition = async button => {
+        const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await button.click()
+        const response = await saved
+        assert.ok(response.ok(), await response.text())
+        return storyboardRequests(other, controls).send(detail)
+      }
+      const manual = page.getByLabel('视频提示词正文').first()
+      await manual.fill((await manual.inputValue()) + '，手写保持三声')
+      await savePosition(page.getByRole('button', { name: '保存视频正文' }).first())
+      await page.getByLabel('替代末段').selectOption('0')
+      await click('新增备选拍法')
+      const source = await savePosition(page.getByRole('button', { name: '保存备选拍法' }))
+      assert.equal(source.alternatives.length, 1)
+      const usage = async () => (await send(studio + '/files/' + image)).plan_locations
+      const originalUsage = await usage()
       await send(controls, { pause_worker: true })
       const first = page.getByLabel('视频提示词正文').first().locator('xpath=ancestor::div[1]')
       await first.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
@@ -824,14 +840,15 @@ try {
       const taskPath = api + '/api/v1/film/tasks/' + taskId + '/result'
       const task = await send(taskPath)
       assert.equal(task.status, 'queued')
-      assert.equal(task.metadata.target, finished.shots[0].id)
+      assert.equal(task.metadata.target, source.shots[0].id)
       await click('拆镜')
       await page.getByLabel('切点说明').fill('第三声落下')
       await page.getByLabel('切点秒数').fill('7')
       await page.getByText('制作成果对应', { exact: true }).waitFor({ timeout: 3000 })
       await page.getByLabel('制作成果对应').getByText(taskId, { exact: false }).waitFor({ timeout: 3000 })
       await click('取消拆镜')
-      assert.deepEqual(await send(detail), finished)
+      assert.deepEqual(await send(detail), source)
+      assert.deepEqual(await usage(), originalUsage)
       await click('拆镜')
       await page.getByLabel('切点说明').fill('第三声落下')
       await page.getByLabel('切点秒数').fill('7')
@@ -845,9 +862,12 @@ try {
       const split = await change('确认拆镜')
       assert.deepEqual(split.video_positions.map(v => [v.shot_id, v.start_seconds, v.end_seconds]), [
         [split.shots[0].id, 0, 7], [split.shots[1].id, 0, 5]])
-      assert.deepEqual(split.production_history.position_prompts, finished.position_prompts)
+      assert.deepEqual(split.production_history.position_prompts, source.position_prompts)
+      assert.equal(split.alternatives[0].positions[0].shot_id, split.shots[0].id)
+      assert.ok(split.position_prompts.some(p => p.text.includes('手写保持三声')))
+      assert.ok((await usage()).every(row => row.shot_id !== source.shots[0].id))
       assert.equal(split.shots[1].staging.players[0].spans, undefined)
-      const texts = finished.position_prompts.filter(p => p.purpose === 'segment')
+      const texts = source.position_prompts.filter(p => p.purpose === 'segment')
       assert.equal(texts.length, 2)
       for (const row of texts) assert.deepEqual(split.position_prompts.find(p => p.position_id === row.position_id).text, row.text)
       await click('与下一镜合并')
@@ -856,11 +876,13 @@ try {
       assert.deepEqual(await send(detail), split)
       await click('与下一镜合并')
       const joined = await change('确认合镜')
-      assert.deepEqual(joined.video_positions, finished.video_positions.map(v => ({
+      assert.deepEqual(joined.video_positions, source.video_positions.map(v => ({
         ...v, approach_id: joined.shots[0].id, shot_id: joined.shots[0].id,
       })))
-      assert.deepEqual(joined.shots[0].staging, finished.shots[0].staging)
+      assert.deepEqual(joined.shots[0].staging, source.shots[0].staging)
       assert.equal(joined.shots[0].duration, 12)
+      assert.equal(joined.alternatives[0].positions[0].shot_id, joined.shots[0].id)
+      assert.ok(joined.position_prompts.some(p => p.text.includes('手写保持三声')))
       assert.deepEqual((await send(taskPath)).metadata, task.metadata)
       assert.equal((await send(taskPath)).status, 'queued')
       await click('拆镜')
