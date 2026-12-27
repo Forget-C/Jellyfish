@@ -388,11 +388,11 @@ const provider = createHttpServer(async (request, response) => {
           change: { kind: 'chapter_scene', title: '初雨', excerpt: '天亮了。', shots: [{ description: '远景看天边微光' }] },
         }),
       } }] }
-    } else if (draftText === '修改追逐的标题' && result) {
+    } else if (draftText === '分析窗边特写，修改追逐的标题' && result) {
       const choice = messages.find(item => item.tool_call_id === 'target-choice')
       answer = choice ? { role: 'assistant', content: '原追逐卡已移除，未处理。' } : { role: 'assistant', tool_calls: [{
         id: 'target-choice', type: 'function', function: { name: 'ask_canvas_question', arguments: JSON.stringify({
-          question: '修改哪张追逐卡？', candidates: draft.cards.map(item => ({
+          question: '修改哪张追逐卡？', candidates: draft.cards.filter(item => item.id.startsWith('race-')).map(item => ({
             card_id: item.id, summary: item.prompt.segments[0].text,
           })),
         }) },

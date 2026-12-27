@@ -73,7 +73,6 @@ export async function verifyPendingProposal({
   console.log(canvas.id, id, turn.proposal.groups.map(group => group.id))
 }
 
-
 export async function verifyIntent(input) {
   const { page, panel, canvas, url, requests, readCanvasChat, namedEdit } = input
   const get = async () => (await (await fetch(url)).json()).data
@@ -82,13 +81,14 @@ export async function verifyIntent(input) {
     await panel.getByRole('button', { name: '发送消息' }).click()
   }
   requests.length = 0
-  await send('修改追逐的标题')
+  await send('分析窗边特写，修改追逐的标题')
   const chooser = panel.getByRole('form', { name: '创作问题' })
   await chooser.getByRole('button', { name: /街尾追逐/ }).waitFor()
   assert.equal(requests.length, 2)
   const read = JSON.parse(requests[1].find(item => item.tool_call_id === 'context').content)
-  assert.deepEqual(read.cards.map(item => item.id), ['race-a', 'race-b'])
-  assert.deepEqual(read.target_card_ids, [])
+  assert.deepEqual(read.cards.map(item => item.id), ['target', 'race-a', 'race-b'])
+  assert.deepEqual(read.target_card_ids, ['target'])
+  assert.equal(read.cards[0].prompt.segments[0].text, '已保存正文')
   const saved = await get()
   const document = saved.document
   document.cards = document.cards.filter(item => item.id !== 'race-a')
@@ -103,7 +103,8 @@ export async function verifyIntent(input) {
   assert.match(JSON.stringify(requests.at(-1)), /race-a 已不存在或不在允许范围/)
   const latest = (await readCanvasChat(canvas.id)).turns.at(-1)
   assert.ok(!latest.proposal && !latest.generation)
-  assert.deepEqual(latest.context.target_card_ids, [])
+  assert.deepEqual(latest.context.target_card_ids, ['target'])
+  assert.equal(requests.length, 3)
   console.log('removed', canvas.id, latest.request_id, requests.length)
   const before = await get()
   requests.length = 0

@@ -614,7 +614,14 @@ class CanvasAssistant:
                                                tuple(item['text'] for item in pending.get('instructions', [])), chosen=chosen)
             if chosen:
                 available = chosen in scoped.target_card_ids
-                scoped.target_card_ids = [chosen] if available else []
+                # 选卡只解决本次询问的歧义，保留仍在范围内的独立点名项。
+                original = pending.get('context') or {}
+                independent = (set(original['target_card_ids']) - set(pending['card_choices'].values())
+                               if original.get('scope') == 'selection' else set())
+                scoped.target_card_ids = [key for key in scoped.target_card_ids if key == chosen or key in independent]
+                if scoped.layout_positions:
+                    scoped.layout_positions = {key: value for key, value in scoped.layout_positions.items()
+                                               if key in scoped.target_card_ids}
                 resolution = (f'用户选定卡片 ID {chosen}。先按 ID 读取最新正文，再继续原任务。' if available
                               else f'选定的卡片 {chosen} 已不存在或不在允许范围。请说明并重新请用户选择。')
             else:
@@ -1083,8 +1090,8 @@ class CanvasAssistant:
                         on_phase=(lambda phase: checkpoint.report_progress(phase=phase)) if command.stream_reply else None,
                         max_input_tokens=capability.max_input_tokens, question_answers=model_answers, delegation=delegation,
                         read_names=(canvas_id, command.context.draft.get('display_titles', {})) if command.context else None,
-                        selection_hint=command.context.card_ids if command.context and command.context.scope == 'auto'
-                        and scoped.scope == 'canvas' else (),
+                        selection_hint=(command.context.card_ids if command.context and command.context.scope == 'auto'
+                                        and scoped.scope == 'canvas' else ()),
                         read_history=read_history,
                     )
                     reply, skills, observed = await run_reply_stream(canvas_id, command.request_id, result)
