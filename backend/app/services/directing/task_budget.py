@@ -454,9 +454,15 @@ class ChapterBudget(ExecutionBudget):
             tools = [convert_to_openai_tool(tool) for tool in request.tools]
             if self.verify:
                 await self.verify()
-            with self.request([system, *request.messages], tools) as (estimate, options):
+            previous = deepcopy(self.usage) if self.operation_root else None
+            with self.request([system, *request.messages], tools, previous=previous) as (estimate, options):
                 if self.persist:
-                    await self.persist(True)
+                    try:
+                        await self.persist(True)
+                    except BudgetExceeded:
+                        if previous:
+                            self.usage = previous
+                        raise
                 response = await handler(request.override(system_message=system, model_settings={**request.model_settings, **options}))
             message = next(item for item in response.result if isinstance(item, AIMessage))
             self.finish_request(message, estimate)
@@ -508,7 +514,7 @@ class ChapterBudget(ExecutionBudget):
     @asynccontextmanager
     async def repair(self, scope):
         """同一问题只尝试一次，修复和复查不得超出两层预算。"""
-        self.correct('semantic')
+        # 修正占用随首笔实际模型申请入账，避免修正前检查点提前写入用量。
         self.usage['scopes'].append(scope)
         self.local = ChapterBudget('local_repair', self.remaining_seconds, {})
         try:
@@ -556,6 +562,8 @@ class ChapterBudget(ExecutionBudget):
             check_reservation(self.usage, 'output', 1 - remaining)
             raise BudgetExceeded('任务输出 Token 额度已用尽', 'task', 'output')
         if self.local:
+            if not self.local.usage['requests']:
+                self.correct('semantic')
             self.local.start_request(messages, tools)
         stage = self.base_stage
         if self.local:

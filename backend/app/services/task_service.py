@@ -40,7 +40,7 @@ from app.schemas.storyboard_interaction import StoryboardDialogueMessage
 
 from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.chapters.simplification import freeze_editor
-from app.services.chapters.source_reviews import plan_review, reserve_review, save_review
+from app.services.chapters.source_reviews import guard_storyboard, plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
     chapter_entry, finish_source, freeze_preparation, freeze_source, storyboard_entry, note_entry, object_entry, reserve_source, settle_late_source, settle_source, source_tool_decision,
     consistent_source_usage, track_source, transfer_exploration,
@@ -1350,6 +1350,8 @@ class TaskService:
             return
         root = row if row.id == budget.operation_root else await self._operation_root(budget.operation_root)
         state = root.execution_state or {}
+        if row.target_type == "storyboard_draft":
+            save_review(root, row.id, None)
         # 同批冻结同一提供方。仅服务级故障阻止后续预留，已发请求仍按原回执结算。
         if budget.provider_unavailable and row.input_snapshot.get('chapter_batch'):
             state = {**state, 'batch_outage': True}
@@ -1436,7 +1438,9 @@ class TaskService:
                 plan_review(root, row, budget.event_progress)
         if pending is None and root and budget.fact_plan and not budget.tool_value:
             save_review(root, row.id, budget.fact_plan)
-        if pending and root:
+        if root and row.target_type == "storyboard_draft" and (pending or budget.tool_value):
+            guard_storyboard(root, row, budget, tool=budget.tool_value)
+        elif pending and root:
             reserve_review(root, row, budget)
         if pending is False and (row.execution_progress or {}).get("pending_review"):
             state = dict(row.execution_progress)
