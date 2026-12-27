@@ -213,10 +213,34 @@ class ReviewedProposal(ObjectProposal):
     selected: bool
 
 
+class ShotBeat(BaseModel, extra="forbid"):
+    """本镜内的并行声画和局部停顿，起点和持续时长均以秒计。"""
+    kind: Literal["picture", "offscreen", "pause", "voiceover", "sound", "black"]
+    start: float = Field(ge=0, strict=True, allow_inf_nan=False)
+    seconds: float = Field(gt=0, strict=True, allow_inf_nan=False)
+
+
+class DialogueBeat(BaseModel, extra="forbid"):
+    """本镜起点起算。对白引用正式条目，从一开始计 Unicode 码点，含首尾。"""
+    kind: Literal["dialogue"]
+    start: float = Field(ge=0, strict=True, allow_inf_nan=False)
+    seconds: float = Field(gt=0, strict=True, allow_inf_nan=False)
+    item_id: str
+    first: int = Field(ge=1, strict=True)
+    last: int = Field(ge=1, strict=True)
+
+
+class ShotTiming(BaseModel):
+    estimated: float
+    lines: list[str] = Field(default_factory=list)
+    issues: list[str] = Field(default_factory=list)
+
+
 class PlanShot(ShotContent):
     """方案内稳定镜头编号与正式剧本条目，列表位置仅表示呈现顺序。"""
     id: UUID
     item_ids: list[str] = Field(min_length=1)
+    beats: list[ShotBeat | DialogueBeat] = Field(default_factory=list, exclude_if=lambda value: not value)
     original_number: str | None = Field(None, min_length=1, max_length=64, description="原稿指定镜号，创建后保留")
     limit_seconds: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False, description="人工时长上限，独立于预计时长")
 
@@ -300,6 +324,7 @@ class ShotDesign(BaseModel):
 
 
 class PlanRead(PlanIdentity):
+    shot_timing: dict[str, ShotTiming] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shot_designs: dict[str, list[ShotDesign]] = Field(default_factory=dict)
     shots: list[PlanShot] = Field(default_factory=list)
     video_models: dict[str, str | None] = Field(default_factory=dict, description="按正式场次保存的目标模型编号，null 仅做设计")
