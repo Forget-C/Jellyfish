@@ -13,7 +13,8 @@ assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
 const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-runtime.mjs')
 async function start(phase) {
   const runtime = await (phase === 'before' ? old.storyRuntime : storyRuntime)({
-    prefix: 's05a5-t01-', port: 25402, apiPort: 25403,
+    prefix: 's05a5-t01-', port: process.env.VERIFY_ORIGINALS ? 25524 : 25402,
+    apiPort: process.env.VERIFY_ORIGINALS ? 25525 : 25403,
     env: { PORTRAIT_CUTOVER: phase, CHAPTER_IDENTITY_TEST: '1' },
   })
   const page = await runtime.device({})
@@ -24,6 +25,8 @@ const id = crypto.randomUUID()
 const first = await start('before')
 const role = first.studio + '/entities/character/' + id
 const files = first.studio + '/files/'
+const hashes = {}
+const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 let front, side, original, look
 try {
   await first.send(first.studio + '/projects', { id: project_id, name: '甲', style: '真人都市' })
@@ -37,16 +40,19 @@ try {
     const upload = await first.page.request.post(files + 'upload', { multipart: { project_id, file } })
     assert.ok(upload.ok(), await upload.text())
     const file_id = (await upload.json()).data.id
+    hashes[file_id] = digest(file.buffer)
     side = await first.send(role + '/images', { file_id, view_angle: angle })
     if (angle === 'FRONT') front = side
     original = file.buffer
   }
   assert.equal(side.is_primary, false)
+  const blue = await picture('blue')
   const created = await first.page.request.post(role + '/looks', { multipart: {
-    request_id: crypto.randomUUID(), name: '工装', view_angle: 'FRONT', file: await picture('blue'),
+    request_id: crypto.randomUUID(), name: '工装', view_angle: 'FRONT', file: blue,
   } })
   assert.ok(created.ok(), await created.text())
   look = (await created.json()).data
+  hashes[look.images[0].file_id] = digest(blue.buffer)
   await editLook(first.send, role + '/looks/' + look.id, { references: [
     { file_id: side.file_id, role: 'identity' },
     { file_id: front.file_id, role: 'identity', source_kind: 'character', source_id: id,
@@ -59,7 +65,6 @@ const next = await start('resume')
 try {
   const { page, send, api, origin } = next
   const file = files + side.file_id
-  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
   const snapshot = async () => {
     const download = await page.request.get(file + '/download')
     assert.equal(download.status(), 200)
@@ -116,6 +121,10 @@ try {
   assert.equal(row.size_bytes, original.length)
   assert.deepEqual(row.fixed_references, [{ character_id: id, look_id: look.id, position: 1 }])
   assert.equal(row.decision, 'candidate')
+  if (process.env.VERIFY_ORIGINALS === '1') {
+    const { verifyOriginals } = await import('./verifyOriginals.mjs')
+    await verifyOriginals({ report, project_id, page, send, api, file, side, front, original, digest, hashes })
+  }
   await page.goto(origin + '/projects/' + project_id + '?tab=roles')
   await page.getByRole('button', { name: '林渡', exact: true }).click()
   await page.locator('input[value="林渡"]').waitFor()
