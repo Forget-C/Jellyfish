@@ -29,7 +29,7 @@ const parameterRequest = '确认 2.5 秒设计时长并更新构图说明'
 const parameterDesign = '用 2.5 秒留出半拍，再切到近景。'
 let parameterRequests = 0
 const parameterQuestion = '镜头时长组只支持整秒。延长半拍到 3 秒，还是保留 2.5 秒设计、暂缓修改？'
-const parameterChoices = ['将镜头时长参数改为 3 秒，并在视频卡的设计正文中保留原先 2.5 秒的节奏说明，方便后续剪辑时对照', '暂缓这一项']
+const parameterChoices = ['将镜头时长参数改为 3 秒，并在视频卡的设计正文中保留原先 2.5 秒的节奏说明，方便后续剪辑时对照', '暂缓这一项', '保留并结束']
 const consecutiveQuestions = '/plan 依次确认情绪和视角'
 const replayedQuestion = '这一段要用哪种视角？'
 const replayedReply = '已确认情绪和视角'
@@ -2222,7 +2222,7 @@ try {
       assert.ok(await submit.isDisabled())
       await question.evaluate(el => el.scrollIntoView({ block: 'center' }))
       await question.screenshot({ path: join(output, storyboard ? 'question-narrow-dark.png' : 'question-desktop-light.png') })
-      if (choice !== parameterChoices[0]) {
+      if (!parameterChoices.includes(choice)) {
         const custom = question.getByRole('textbox', { name: '自定义回答' })
         await custom.fill(choice)
         assert.ok(await submit.isEnabled())
