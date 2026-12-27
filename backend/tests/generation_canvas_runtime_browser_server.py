@@ -1572,7 +1572,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
+        for key in ('media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1833,6 +1833,11 @@ async def lifespan(_app):
                         # 只延迟旧执行者的一次 HTTP 响应，新执行者仍能按同一远端号查询。
                         call['held'] = True
                         while control['hold_first_poll']:
+                            await asyncio.sleep(.02)
+                        call['returned'] = True
+                    elif control.get('hold_next_poll'):
+                        call['next'] = True
+                        while control['hold_next_poll']:
                             await asyncio.sleep(.02)
                         call['returned'] = True
                     job = {'id': remote, 'status': 'processing'}
