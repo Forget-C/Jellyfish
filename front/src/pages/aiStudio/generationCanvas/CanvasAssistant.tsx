@@ -203,6 +203,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
   const pendingServerRequest = snapshot?.pending_request
   const liveRequest = pendingServerRequest
   const progress = snapshot?.pending_progress
+  const completedCalls = progress?.tool_calls?.filter(call => call.state === 'completed') ?? []
   const toolActivity = useWorkbenchChatToolActivity(progress?.tool_calls)
   const toolDisclosure = useWorkbenchChatToolDisclosure(canvasId)
   const pendingQuestion = snapshot?.pending_question
@@ -1286,6 +1287,12 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
                     {uiText('提交回答')}
                   </WorkbenchButton>
                 </>}>
+                {progress?.execution_budget && <div>
+                  {uiText('本轮剩余 {{seconds}} 秒，已完成 {{count}} 项工具调用', {
+                    seconds: progress.execution_budget.remaining_seconds, count: completedCalls.length,
+                  })}
+                  {!!completedCalls.length && <WorkbenchChatToolCalls calls={completedCalls} />}
+                </div>}
                 <div className="wb-chat-decision-choices">
                   {pendingQuestion.continuation ? <>
                     <WorkbenchChatChoice disabled={sending} onChoose={() => void answerQuestion('继续', 'continue')}>
