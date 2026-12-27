@@ -42,6 +42,13 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
   const scenes = board?.scenes?.filter(scene => shot && scene.shot_ids.includes(shot.shot_id)) || []
   // 分镜索引只保留交付来源，当前关系按身份汇总，同名对象仍各自展示。
   const participants = new Map(relations.filter(item => item.id === 'participant').map(item => [item.source, item.text]))
+  for (const item of card.participants || []) {
+    if (item.binding_id) {
+      const source = card.input_bindings?.find(binding => binding.id === item.binding_id)?.source
+      if (source) participants.delete(sourceKey(source))
+    }
+    participants.set('person:' + item.participant_id, [item.identity, item.look].filter(Boolean).join(' · ') || uiText('待定'))
+  }
   const models = new Set((card.productions || []).map(item => item.model_card_id))
   const production = [...models].some(id => !document.cards?.some(item => item.id === id))
     ? uiText('待核对') : models.size ? uiText('已关联') + ' ' + models.size : card.production_positions?.length ? uiText('已安排') + ' ' + card.production_positions.length : uiText('未安排')

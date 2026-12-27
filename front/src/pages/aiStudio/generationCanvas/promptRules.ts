@@ -23,6 +23,14 @@ export function referenceProtection(document: CanvasDocument, disconnectPolicy: 
     && source.card_id === sourceCard && (!result || source.port_id === result.port_id && source.position === result.position)
   for (const card of document.cards || []) {
     if (removedConsumers.includes(card.id) || receiverId && card.id !== receiverId) continue
+    if ('participants' in card) for (const person of card.participants || []) {
+      if (!receiverId && person.references?.some(ref => ref.card_id === sourceCard)) {
+        add(card.id, person.participant_id, uiText('请先移除镜头参与者的图片参考'))
+      }
+      if (person.binding_id && card.input_bindings?.some(binding => binding.id === person.binding_id && matches(binding.source))) {
+        add(card.id, person.participant_id, uiText('请先解除镜头参与者的对象关联'))
+      }
+    }
     if (card.type === 'review.check' && 'acceptance_requirements' in card) {
       for (const item of card.acceptance_requirements || []) for (const part of item.document?.segments || []) {
         if (part.kind === 'reference' && matches(part.source)) blockers.push({

@@ -35,6 +35,7 @@ export function retiredAcceptance(card: GenerationCard) {
 /** 所有采用都必须显式解除；候选边不属于卡片配置，不影响资格。 */
 export function copyRestriction(card: GenerationCard): string | undefined {
   if (retiredAcceptance(card)) return '请刷新画布后重新复制卡片'
+  if ('participants' in card && card.participants?.some(person => person.references?.length)) return '请先解除镜头参与者的图片参考'
   const hasReference = (value: unknown): boolean => {
     if (!value || typeof value !== 'object') return false
     if (Array.isArray(value)) return value.some(hasReference)
