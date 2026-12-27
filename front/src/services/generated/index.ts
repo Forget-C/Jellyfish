@@ -767,6 +767,7 @@ export type { PositionPromptImage } from './models/PositionPromptImage';
 export type { PositionPromptRead } from './models/PositionPromptRead';
 export type { PreferredLookChoice } from './models/PreferredLookChoice';
 export type { PrepareLook } from './models/PrepareLook';
+export type { ProductionHistory } from './models/ProductionHistory';
 export type { ProductionMapping } from './models/ProductionMapping';
 export type { ProductionObject } from './models/ProductionObject';
 export type { ProductionSuggestion } from './models/ProductionSuggestion';

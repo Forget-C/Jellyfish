@@ -1,7 +1,7 @@
 import type { PlanRead, StillPosition } from '../../../../services/generated'
 import { draftDesignPrompt } from '../../designPrompt'
 
-export function stillDraft(plan: PlanRead, { shot_id, position }: StillPosition) {
+export function stillDraft(plan: Pick<PlanRead, 'shot_designs'>, { shot_id, position }: StillPosition) {
   const designs = (plan.shot_designs?.[shot_id] ?? []).filter(item =>
     ['camera', 'art', 'objects'].includes(item.part) && item.status !== 'elsewhere' && item.status !== 'production')
   const camera = designs.filter(item => item.part === 'camera')

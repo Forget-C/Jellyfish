@@ -8,6 +8,7 @@ import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
 import type { PositionPromptRead } from './PositionPromptRead';
+import type { ProductionHistory } from './ProductionHistory';
 import type { ProductionObject } from './ProductionObject';
 import type { ReviewedProposal } from './ReviewedProposal';
 import type { SharedLook } from './SharedLook';
@@ -23,6 +24,7 @@ export type PlanRead = {
     id: string;
     name: string;
     revision: number;
+    production_history?: (ProductionHistory | null);
     position_prompts?: Array<PositionPromptRead>;
     shot_issues?: Array<ShotIssue>;
     shot_timing?: Record<string, ShotTiming>;

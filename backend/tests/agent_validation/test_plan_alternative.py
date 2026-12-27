@@ -97,4 +97,58 @@ async def test_actual_cut_replaces_shot_not_segments(tmp_path):
         split = dict(shot_id=key, kind="time", note="第四秒切入", parts=parts)
         saved = data(await client.put(path, json=dict(base, revision=4, split_shot=split)))
         assert saved == data(await client.get(path))
-        assert saved["shots"] == parts and not saved["alternatives"] and not saved["video_positions"]
+        assert saved["shots"] == parts
+        left, right = (part["id"] for part in parts)
+        assert [(row["shot_id"], row["start_seconds"], row["end_seconds"])
+                for row in saved["video_positions"]] == [(left, 0, 4), (right, 0, 4), (right, 4, 8)]
+        [take] = saved["alternatives"]
+        assert take["positions"][0]["shot_id"] == left
+        choice = dict(approach_id=alt["positions"][0]["approach_id"], selected=True)
+        chosen = data(await client.put(path, json=dict(base, revision=5, choose_alternative=choice)))
+        assert chosen["alternatives"][0]["selected"]
+        merged = dict(first=left, second=right, id=str(uuid4()), technique="连续跟拍")
+        rejected = await client.put(path, json=dict(base, revision=6, merge_shots=dict(merged, id=key)))
+        assert rejected.status_code == 409
+        assert data(await client.get(path)) == chosen
+        joined = data(await client.put(path, json=dict(base, revision=6, merge_shots=merged)))
+        assert joined == data(await client.get(path))
+        assert joined["video_positions"] == [dict(row, shot_id=merged["id"], approach_id=merged["id"])
+                                             for row in main["video_positions"]]
+        assert joined["alternatives"][0]["selected"]
+        assert joined["alternatives"][0]["positions"][0]["shot_id"] == merged["id"]
+
+
+@pytest.mark.asyncio
+async def test_prompt_with_retimed_position_stays_on_original(tmp_path):
+    """位置编号相同但范围已改，不能把旧正文当成新范围的完整对应。"""
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        path, base, key, main = await setup_plan(client, sessions)
+        prompt = dict(shot_id=key, approach_id=key, position_id="a", purpose="segment", text="四秒内敲三声")
+        written = data(await client.put(path, json=dict(base, revision=3, write_prompt=prompt)))
+        positions = main["video_positions"]
+        positions[0]["end_seconds"] = positions[1]["start_seconds"] = 3
+        data(await client.put(path, json=dict(base, revision=4, plan_video=positions)))
+        parts = [dict(main["shots"][0], id=str(uuid4()), duration=n) for n in (3, 9)]
+        split = dict(shot_id=key, kind="time", note="切点调整", parts=parts)
+        saved = data(await client.put(path, json=dict(base, revision=5, split_shot=split)))
+        assert saved == data(await client.get(path))
+        assert not saved.get("position_prompts")
+        assert saved["production_history"]["position_prompts"] == written["position_prompts"]
+
+
+@pytest.mark.asyncio
+async def test_incompatible_handoff_retained_for_review(tmp_path):
+    """旧镜各自合法，合镜后两个动作接点不一致，不能变成可执行的连续片段。"""
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        path, base, key, main = await setup_plan(client, sessions)
+        parts = [dict(main["shots"][0], id=str(uuid4()), duration=n) for n in (4, 8)]
+        split = dict(shot_id=key, kind="time", note="第四秒", parts=parts)
+        saved = data(await client.put(path, json=dict(base, revision=3, split_shot=split)))
+        first = saved["video_positions"][0]
+        first["position"]["end"] = "已经离开"
+        data(await client.put(path, json=dict(base, revision=4, plan_video=[first])))
+        merge = dict(first=parts[0]["id"], second=parts[1]["id"], id=str(uuid4()), technique="按阶段保留")
+        joined = data(await client.put(path, json=dict(base, revision=5, merge_shots=merge)))
+        assert joined == data(await client.get(path))
+        assert not joined["video_positions"]
+        assert first in joined["production_history"]["video_positions"]

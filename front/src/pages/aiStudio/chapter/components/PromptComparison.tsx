@@ -10,6 +10,14 @@ const Batch = createContext<{
   set: React.Dispatch<React.SetStateAction<Choice[]>>
 } | null>(null)
 
+export function promptKey(prompt: PositionPrompt) {
+  return JSON.stringify([prompt.shot_id, prompt.approach_id, prompt.position_id, prompt.purpose])
+}
+
+export function useSelectedPrompts() {
+  return new Set(useContext(Batch)?.choices.map(choice => choice.key))
+}
+
 /** 每个制作位置只能选一份全文。逐份保存，任一回执失败即停止。 */
 export function PromptBatch({ children, disabled, save }: {
   children: ReactNode; disabled: boolean
@@ -44,7 +52,7 @@ export function PromptComparison({ plan, prompt, before, reason, disabled, done 
   const id = useId()
   const batch = useContext(Batch)
   const set = batch?.set
-  const key = JSON.stringify([prompt.shot_id, prompt.approach_id, prompt.position_id, prompt.purpose])
+  const key = promptKey(prompt)
   const snapshot = JSON.stringify([plan.revision, prompt, disabled])
   const selected = batch?.choices.some(choice => choice.id === id)
   // 改稿、切换修订或离开位置后，旧选择不再有效。

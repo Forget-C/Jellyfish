@@ -538,7 +538,16 @@ class ShotIssue(BaseModel):
     review: bool = False
 
 
+class ProductionHistory(BaseModel):
+    """拆合原镜的只读安排，不作为当前制作输入。"""
+    still_positions: list[StillPosition]
+    video_positions: list[VideoPosition]
+    alternatives: list[VideoAlternativeRead]
+    position_prompts: list[PositionPromptRead]
+
+
 class PlanRead(PlanIdentity):
+    production_history: ProductionHistory | None = Field(None, exclude_if=lambda value: value is None)
     position_prompts: list[PositionPromptRead] = Field(default_factory=list, exclude_if=lambda value: not value)
     shot_issues: list[ShotIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
     shot_timing: dict[str, ShotTiming] = Field(default_factory=dict, exclude_if=lambda value: not value)

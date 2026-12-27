@@ -61,6 +61,47 @@ try {
   assert.deepEqual(actual.shooting_order, initial.shooting_order)
   assert.deepEqual(actual.shots.map(row => row.item_ids), [['mill-1', 'whistle-1'], ['mill-1', 'door-1']])
   assert.equal(actual.shots[1].source_ranges['mill-1'].handoff, '穿过门框')
+  if (process.argv.includes('--impact')) {
+    await click('返回画布列表')
+    const target = path + '/shooting-plans/' + crypto.randomUUID()
+    const base = { name: '两场共用', edit_token: crypto.randomUUID(), basis_version: initial.basis_version }
+    let plan = await send(target, { ...base, revision: 0, direction: { statement: '保留晨雾' } }, 'PUT')
+    async function save(change) {
+      plan = await send(target, { ...base, revision: plan.revision, ...change }, 'PUT')
+    }
+    const source = '["statement",""]'
+    for (const scene of scenes) {
+      const shot_id = crypto.randomUUID()
+      await save({ add_shot: { id: shot_id, item_ids: [scene.id + '-1'], intent: '厂房', picture: '空景',
+        technique: '平视', duration: 4 } })
+      const place = { shot_id, approach_id: shot_id }
+      const position = { position_id: crypto.randomUUID(), purpose: 'image' }
+      await save({ plan_still: { ...place, position: { ...position, intent: '空景' } } })
+      await save({ write_prompt: { ...place, ...position, text: scene.id + ' {{设计:' + source + '}}' } })
+    }
+    const original = plan.position_prompts
+    await save({ direction: { statement: '去掉晨雾' } })
+    await save({ apply_design: { shot_id: plan.shots[2].id, source, status: 'exception', note: '昨日仍有雾' } })
+    assert.deepEqual(plan.position_prompts, original)
+    await send(target + '/editor', { edit_token: base.edit_token, action: 'release' })
+    await page.reload()
+    await click(base.name)
+    await region.getByLabel('按剧本位置查镜头').selectOption('door-1')
+    const impact = region.getByRole('region', { name: '提示词更新范围' })
+    assert.match(await impact.innerText(), /第 1 场.*mill 保留晨雾.*mill 去掉晨雾.*第 2 场.*door 保留晨雾.*door 去掉晨雾.*第 3 场.*已确认例外.*昨日仍有雾/s)
+    await region.getByLabel('图片提示词正文').fill('第二场仅保留薄雾')
+    await region.getByLabel('选择整份采用').check()
+    assert.match(await impact.innerText(), /第 1 场.*未选.*第 2 场.*已选/s)
+    await click('确认采用所选 1 份')
+    await page.getByText('已采用 1 份', { exact: true }).waitFor({ timeout: 5000 })
+    const updated = await send(target)
+    assert.equal(updated.revision, plan.revision + 1)
+    assert.deepEqual(updated.position_prompts, [original[0], original[2], { ...original[1],
+      basis: { ...original[1].basis, designs: updated.shot_designs[plan.shots[1].id] }, text: '第二场仅保留薄雾' }])
+    assert.deepEqual(updated.still_positions, plan.still_positions)
+    assert.doesNotMatch(await impact.innerText(), /第 2 场/)
+    console.log(updated.id, updated.revision, '跨场影响')
+  }
   const after = await send(controls)
   for (const key of ['analysis_calls', 'direction_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
   console.log(id, initial.id, actual.revision)
