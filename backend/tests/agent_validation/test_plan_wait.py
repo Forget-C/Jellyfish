@@ -1,5 +1,9 @@
 """通过公开任务、方案保存和受控外发验证单前场授权。"""
 import json
+import os
+from threading import Event
+
+from tests.isolated_mysql import TARGET_ENV
 from uuid import uuid4
 
 from tests.simplification_baseline import BACKEND, workload
@@ -12,7 +16,7 @@ from .test_shooting_factory import TEXT, Replies, observe, lookup, data
 def test_wait_for_adopted_scene():
     assert not (BACKEND / '.env').exists()
     replies = Replies()
-    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+    with workload(replies, provider_handler=observe, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)
         scenes = [dict(id='s'+key, items=[dict(id=key, text=text, kind='action')])
@@ -55,10 +59,24 @@ def test_wait_for_adopted_scene():
         assert '第 1 场' in cycle.text and '第 2 场' in cycle.text and '循环' in cycle.text
         assert data(client.get(tasks + child + '/status'))['stage'] == 'waiting_plan_storyboard'
         shot = dict(item_ids=['door'], picture='插入钥匙', intent='开门', technique='近景', sound='', duration=4)
-        replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop'),
+        received, release = Event(), Event()
+
+        def hold(request):
+            received.set()
+            assert release.wait(12)
+            return lookup(request)
+
+        replies.queue.extend([(hold, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop'),
                               (json.dumps(dict(findings=[])), 'stop')])
         source = dict(shot, id=str(uuid4()), item_ids=['key'], picture='左手攥紧铜钥匙')
         saved = data(client.put(path, json=dict(save, revision=2, add_shot=source)))
+        try:
+            assert received.wait(20)
+            late = client.post(tasks + child + '/cancel', json=dict(queued_only=True))
+            assert late.status_code == 409, late.text
+            assert not data(client.get(tasks + child + '/status'))['cancel_requested']
+        finally:
+            release.set()
         task = execute(client, worker, waiting)
         assert task['status'] == 'succeeded', task.get('error')
         assert '左手攥紧铜钥匙' in receipts[-2]['request']['messages'][-1]['content']

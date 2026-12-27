@@ -105,7 +105,7 @@ async def cancel_task(
     task_id: str, body: TaskCancelRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskCancelRead]:
     """原发起人具备当前任务取消资格时，排队任务立即取消，运行任务登记取消意图。"""
-    task = await TaskService(db).request_cancel(task_id, reason=body.reason)
+    task = await TaskService(db).request_cancel(task_id, reason=body.reason, queued_only=body.queued_only)
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     return success_response(TaskCancelRead(
