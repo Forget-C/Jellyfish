@@ -174,7 +174,7 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
       </span>}
       {!model && <strong>{t('仅保留设计，视频安排暂不使用')}</strong>}
     </p>)}
-    {!active && saved.map(row => <VideoPrompt key={row.position.position_id} row={row} model={model}
+    {!active && saved.map((row, index) => <VideoPrompt previous={saved[index - 1]} key={row.position.position_id} row={row} model={model}
       plan={plan} shot={shot} busy={busy || blocked} save={save} />)}
     {model && !blocked && <Button disabled={busy} onClick={() => void open(model)}>{t('直配视频')}</Button>}
     {!active && saved.length > 0 && <ShotAlternatives plan={plan} shot={shot} main={saved} save={save}

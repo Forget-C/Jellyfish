@@ -246,6 +246,10 @@ try {
       if (bridge) await page.getByLabel('承接画面来源').selectOption('last_frame', { timeout: 3000 })
       await page.getByLabel('声音起止').first().fill('第七秒结束第三声')
       await page.getByLabel('声音起止').last().fill('不重放第三声')
+      if (follow) {
+        await page.getByLabel('本镜结束状态').fill('背对门')
+        await page.getByLabel('动作与运镜').last().fill('转身，带出走廊')
+      }
       if (videoPrompt) {
         await page.getByLabel('本镜起始状态').fill('门前举手', { timeout: 4000 })
         await page.getByLabel('本镜结束状态').fill('背对门')
@@ -288,6 +292,7 @@ try {
       const [first] = result.video_positions
       assert.deepEqual(first.segment.bridge, { kind: 'last_frame', position_id: first.position.position_id })
       assert.deepEqual(await send(detail), result)
+      if (follow) await page.locator('p').filter({ hasText: /7–12 秒.*可编写.*等待前段输出的文件末帧/ }).waitFor({ timeout: 3000 })
       for (const value of ['manual', 'image:' + result.still_positions[2].file_id]) {
         await click('直配视频')
         assert.ok(await page.getByRole('button', { name: '拆分本段' }).first().isDisabled())
@@ -298,6 +303,21 @@ try {
         result = (await (await updated).json()).data
         assert.deepEqual(result.video_positions[0].segment.bridge, value === 'manual' ? { kind: 'manual' } :
           { kind: 'alternative', file_id: result.still_positions[2].file_id })
+        if (follow && value === 'manual') {
+          const body = page.getByLabel('视频提示词正文').last()
+          const draft = await body.inputValue({ timeout: 4000 })
+          assert.match(draft, /第三声已落，尚未转身.*转身，带出走廊.*不重放第三声/s)
+          assert.doesNotMatch(draft, /图\d|第七秒结束第三声/)
+          await body.fill(draft + '，停稳')
+          const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+          await page.getByRole('button', { name: '保存视频正文' }).last().click()
+          result = (await (await receipt).json()).data
+          assert.deepEqual(result.position_prompts[0].references ?? [], [])
+          await click('返回画布列表')
+          await click(plan.name)
+          assert.equal(await body.inputValue(), draft + '，停稳')
+          await page.locator('p').filter({ hasText: /7–12 秒.*可编写.*保持姿态，不多敲或提前转身.*等待人工选帧.*暂不可提交/ }).waitFor({ timeout: 3000 })
+        }
         assert.deepEqual(result.video_positions[1].references, [])
         assert.deepEqual(await send(detail), result)
       }
@@ -334,6 +354,13 @@ try {
       assert.deepEqual(result.video_positions[0].segment.bridge, { kind: 'follow_still', still_id: stillId })
       assert.deepEqual(await locations(), [])
       await page.getByText(/动态跟随替代画面.*等待图片/).first().waitFor({ timeout: 4000 })
+      const pending = page.locator('p').filter({ hasText: /7–12 秒.*动态承接等待图片/ })
+      await pending.waitFor({ timeout: 3000 })
+      await changeStill(true)
+      await page.locator('p').filter({ hasText: /7–12 秒.*动态承接图片已绑定/ }).waitFor({ timeout: 3000 })
+      await changeStill(false)
+      await pending.waitFor({ timeout: 3000 })
+      assert.deepEqual(await locations(), [])
       await changeStill(true)
       assert.deepEqual((await locations()).map(row => row.purpose), ['图片安排', '动态承接'])
       assert.deepEqual(result.video_positions[1].references, [])
