@@ -1,3 +1,4 @@
+import { CanvasDesign } from './CanvasDesign'
 import { useCurrentUser } from '../../../store/useCurrentUser'
 import type { AssistantLayoutEditor, AssistantLayoutOutcome } from './assistantLayoutEditor'
 import { useUiText } from '../../../uiText'
@@ -317,6 +318,7 @@ function OwnedCanvasWorkspace({
         <CanvasToolbarMenu label={uiText("更多操作")} icon={<MoreOutlined />} compact={!!renderCanvasManagement}>
           {(focusMenu, menuTrigger) => {
             const records = document && <>
+              <CanvasDesign key={document.id} doc={document} disabled={frameDisabled} onChange={change} />
               <RunHistory menuTrigger={menuTrigger} onClose={() => { setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
               key={'history:' + document.id} canvas={document} catalog={catalog.current} runs={runtime.snapshot.runs}
               currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
