@@ -32,9 +32,11 @@ def _unresolved(calls):
 
 
 async def operation_owner(db, task):
-    """载体已锁定。全新操作由自己承载，重试须锁定并复核原归属。"""
+    """载体已锁定。全新操作由自己承载，关联任务须锁定并复核原归属。"""
     owner = task.input_snapshot["operation_root"]
-    if not task.retry_of_task_id:
+    variants = (task.kind == "text_chat" and task.target_type == "canvas_node"
+                and task.operation_source == "assistant" and task.input_snapshot.get("canvas_variants"))
+    if not task.retry_of_task_id and (not variants or owner == task.id):
         if owner != task.id:
             raise ProviderDataError("invalid_operation_owner")
         return task
@@ -42,6 +44,11 @@ async def operation_owner(db, task):
     fields = ("kind", "project_id", "tenant_id", "initiator_user_id", "target_type", "target_id")
     if not root or root.retry_of_task_id or root.input_snapshot.get("operation_root") != owner:
         raise ProviderDataError("invalid_operation_owner")
+    if variants:
+        if root.input_snapshot.get("canvas_variants") != variants or task.retry_of_task_id:
+            raise ProviderDataError("invalid_operation_owner")
+        # 每一版有独立的画布节点，归属由同一画布、卡片和首版审批绑定。
+        fields = ("kind", "project_id", "tenant_id", "initiator_user_id", "target_type", "operation_source")
     if (any(getattr(root, key) != getattr(task, key) for key in fields)
             or root.input_snapshot.get("agent_input") != task.input_snapshot.get("agent_input")
             or (root.execution_progress or {}).get("format_version") != 1):

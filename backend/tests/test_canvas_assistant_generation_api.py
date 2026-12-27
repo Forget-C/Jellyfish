@@ -277,8 +277,12 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
     assert (await runtime.client.get(runs)).json()['data']['runs'] == published
     assert (await runtime.client.delete(runtime.url, params=delete_params)).is_success
     async with scoped.session() as db:
-        for run in published:
-            assert await db.get(Task, run['nodes'][0]['task_id']) is not None
+        first, second, third = [await db.get(Task, run['nodes'][0]['task_id']) for run in published]
+        assert first.execution_progress['layers']['operation']['settled']['requests'] == 3
+        for task in (first, second, third):
+            assert task.input_snapshot['operation_root'] == first.id
+            assert task.execution_progress['layers']['task']['settled']['requests'] == 1
+            assert ('operation' in task.execution_progress['layers']) == (task is first)
 
 
 @pytest.mark.asyncio

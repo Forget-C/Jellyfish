@@ -9,16 +9,17 @@ from app.services.generation_canvas.store import CanvasStore
 from app.services.llm.execution_ledger import reserve_model
 
 
-def freeze_text_task(task):
+def freeze_text_task(task, *, root_id=None):
     """单次检查或正文任务没有授权工具、修复或重试。把范围与输入摘要绑定到本次受理。"""
-    task.input_snapshot.update(operation_root=task.id, execution_policy=dict(requests=1, tools=0, corrections=0))
+    task.input_snapshot.update(operation_root=root_id or task.id, execution_policy=dict(requests=1, tools=0, corrections=0))
     task.execution_progress = dict(format_version=1, basis=CanvasStore.command_digest(task.input_snapshot))
 
 
 def reserve_text(task, root, principal, body):
     """在共享派发锁内核对受理依据，按实际请求和当前领取人预占。"""
     state = task.execution_progress
-    if (task is not root or not state or state.get('basis') != CanvasStore.command_digest(task.input_snapshot)
+    if ((task is not root and not task.input_snapshot.get('canvas_variants'))
+            or not state or state.get('basis') != CanvasStore.command_digest(task.input_snapshot)
             or body.get('tools') or body.get('functions')):
         raise ProviderDataError('invalid_canvas_text_request')
     scope = frozenset({task.target_id})
