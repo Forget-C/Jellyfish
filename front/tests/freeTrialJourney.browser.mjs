@@ -4,7 +4,9 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 const matrix = process.env.CANVAS_LAYOUT_MATRIX === '1'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's10a-free-trial-', port: matrix ? 29395 : 29393, apiPort: matrix ? 28395 : 28393, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
+  prefix: 's10a-free-trial-', port: matrix ? 29395 : 29393, apiPort: matrix ? 28395 : 28393, env: {
+    CANVAS_FREE_TRIAL_IMAGES: matrix ? '0' : '1',
+    CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
 })
 try {
   const page = await device({ hasTouch: matrix, viewport: { width: 1440, height: 900 } })
@@ -150,19 +152,37 @@ try {
   })))
   const totals = await send(controls)
   assert.deepEqual([totals.calls, totals.check_calls], [[], []])
-  for (const run of [first, second]) {
-    for (const output of run.nodes[0].outputs) {
+  for (const [batch, run] of [first, second].entries()) {
+    const checked = [preview, redo][batch]
+    const { body } = totals.media_calls[batch]
+    assert.deepEqual(checked.model.params, { target_ratio: '1:1', resolution_profile: 'standard', count: body.n })
+    assert.equal(run.nodes[0].outputs.length, body.n)
+    for (const [position, output] of run.nodes[0].outputs.entries()) {
+      assert.equal(output.source.position, position)
       const file = await page.request.get(studio + '/files/' + output.file_id + '/download')
       assert.ok(file.ok())
       const bytes = await file.body()
       assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
-      const decoded = await page.evaluate(async data => {
+      const decoded = await page.evaluate(async ({ data, layout }) => {
         const image = new Image()
         image.src = 'data:image/png;base64,' + data
         await image.decode()
-        return image.naturalWidth > 0 && image.naturalHeight > 0
-      }, bytes.toString('base64'))
-      assert.ok(decoded)
+        if (layout) return image.naturalWidth > 0 && image.naturalHeight > 0
+        const size = image.naturalWidth + 'x' + image.naturalHeight
+        const ctx = document.createElement('canvas').getContext('2d')
+        const markers = [192, 512, 832].map(x => {
+          ctx.drawImage(image, x, 512, 1, 1, 0, 0, 1, 1)
+          return Array.from(ctx.getImageData(0, 0, 1, 1).data)
+        })
+        return { size, markers }
+      }, { data: bytes.toString('base64'), layout: matrix })
+      if (matrix) assert.ok(decoded)
+      else {
+        assert.equal(decoded.size, body.size)
+        const background = batch ? [0, 128, 128, 255] : [0, 0, 128, 255]
+        assert.deepEqual(decoded.markers, [0, 1, 2].map(index =>
+          index === position ? [255, 255, 255, 255] : background))
+      }
     }
   }
   console.log(id, first.id, second.id)
