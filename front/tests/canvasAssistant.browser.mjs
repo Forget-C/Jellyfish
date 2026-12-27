@@ -49,6 +49,7 @@ const intentOnly = process.env.CANVAS_ASSISTANT_INTENT_ONLY
 const namedEdit = '把窗边特写的推近放慢，先给我看改动'
 const readCoverageOnly = process.env.CANVAS_ASSISTANT_READ_ONLY
 const singleCard = process.env.CANVAS_ASSISTANT_SINGLE_ONLY
+const durationRequest = '把这张卡改为 3.0 秒，另建一个 2.5 秒的镜头，先核对参数'
 const proposalOnly = singleCard || readCoverageOnly || intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
 const proposalRequests = []
 function slowPush(read) {
@@ -386,7 +387,7 @@ const provider = createHttpServer(async (request, response) => {
     const draft = result && JSON.parse(result.content)
     const draftText = Array.isArray(turns.at(-1)) ? turns.at(-1)[0]?.text : turns.at(-1)
     const requestDraftCard = draftText?.startsWith('新增潮水文本卡')
-    const requestEdit = draftText === namedEdit || turns.at(-1) === '把这张卡的推近放慢' || draftText === '把所有视频卡的推近放慢'
+    const requestEdit = draftText === durationRequest || draftText === namedEdit || turns.at(-1) === '把这张卡的推近放慢' || draftText === '把所有视频卡的推近放慢'
     const reference = Array.isArray(turns.at(-1)) && turns.at(-1).find(block => block.text?.startsWith('参考素材 1 '))
     const layoutRequest = typeof turns.at(-1) === 'string' && turns.at(-1).startsWith('把布局卡')
     const useSkill = ['只从摄影角度看', '/shot-staging 只从摄影角度看'].includes(turns.at(-1))
@@ -675,7 +676,12 @@ const provider = createHttpServer(async (request, response) => {
       const card = draft.cards.find(item => item.id === (proposalOnly ? 'target' : draft.target_card_ids[0]))
       const target = { kind: 'video_prompt_segment', segment_id: 'text' }
       const edit = { card_id: card.id, target, text: '缓慢推近' }
-      const operation = singleCard ? preview(slowPush(draft)) : readCoverageOnly ? preview(['target', 'other'].map(card_id => ({
+      const operation = draftText === durationRequest ? preview([
+        { title: '缺少时长', changes: [editChange({ card_id: card.id, target: { kind: 'video_duration' } })] },
+        { title: '整秒镜头', changes: [editChange({ card_id: card.id, target: { kind: 'video_duration' }, text: '3.0' })] },
+        { title: '半拍镜头', changes: [{ kind: 'add_card', reference: 'half',
+          card: { kind: 'add_model_card', modality: 'video', seconds: 2.5 } }] },
+      ]) : singleCard ? preview(slowPush(draft)) : readCoverageOnly ? preview(['target', 'other'].map(card_id => ({
         title: card_id + '推近速度', changes: [editChange({ ...edit, card_id,
           target: { ...target, segment_id: draft.cards.find(item => item.id === card_id).prompt.segments[0].id },
         })],
@@ -2644,6 +2650,11 @@ try {
     })
     const document = { ...saved.document, cards: [...(saved.document.cards || []),
       card('target', singleCard ? '快速推近' : '已保存正文', true), card('other', '另一个同名模型卡')] }
+    if (singleCard === 'duration') {
+      const target = document.cards.find(item => item.id === 'target')
+      delete target.model_id
+      target.config.seconds = 8
+    }
     if (intentOnly) {
       document.cards.push(card('race-a', '巷口追逐'), card('race-b', '街尾追逐'))
       document.display_titles = { ...document.display_titles,
@@ -2664,7 +2675,7 @@ try {
     if (singleCard) {
       const before = (await (await fetch(url)).json()).data
       await open()
-      if (singleCard === 'native') {
+      if (singleCard === 'native' || singleCard === 'duration') {
         await panel.getByRole('combobox', { name: '助手模型' }).click()
         await page.locator('.ant-select-item-option').getByText('browser-tool-model · 可读画布与提出修改', { exact: true }).click()
         await panel.getByText('browser-tool-model', { exact: true }).waitFor()
@@ -2672,11 +2683,11 @@ try {
       proposalRequests.length = 0
       const admission = page.waitForResponse(response =>
         response.request().method() === 'POST' && response.url().includes('/' + canvas.id + '/turns'))
-      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('把这张卡的推近放慢')
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(singleCard === 'duration' ? durationRequest : '把这张卡的推近放慢')
       await panel.getByRole('button', { name: '发送消息' }).click()
       const { verifyPendingProposal } = await import('./canvasAssistantProposal.mjs')
       await verifyPendingProposal({ page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat,
-        requests: proposalRequests, decision: activeDecision(approvalTitle), entry: decisionEntry(approvalTitle), singleCard })
+        requests: proposalRequests, decision: activeDecision(approvalTitle), entry: decisionEntry(approvalTitle), singleCard, durationRequest })
       const after = (await (await fetch(url)).json()).data
       assert.equal(after.revision, before.revision)
       assert.deepEqual(after.document, before.document)

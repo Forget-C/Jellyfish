@@ -17,6 +17,22 @@ from tests.test_canvas_assistant_media_api import recorded_media_storage  # pyli
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
 
 
+def test_new_video_duration_contract_preserves_integer_semantics():
+    from pydantic import ValidationError
+
+    from app.schemas.canvas_assistant_edit import ProposedBatchModelCard
+
+    def video(seconds):
+        return ProposedBatchModelCard.model_validate({'kind': 'add_model_card', 'modality': 'video', 'seconds': seconds})
+
+    normalized = video(3.0)
+    assert type(normalized.seconds) is int and normalized.seconds == 3
+    assert video(normalized.seconds) == normalized == video(3.0)
+    for invalid in (2.5, 3.0000000000000004, 0.0, -2.0, True, '2.5'):
+        with pytest.raises(ValidationError):
+            video(invalid)
+
+
 def mock_structure_reply(monkeypatch, change):
     """Respond to the assistant against the public supplier tool interface."""
     original_send = httpx.AsyncClient.send
@@ -672,6 +688,8 @@ async def test_preview_reports_duration_and_structure_errors_without_losing_inde
             'card': {'kind': 'add_model_card', 'modality': 'video', 'seconds': 2.5}}]},
         {'title': '图片不接受时长', 'changes': [{'kind': 'add_card', 'reference': 'image-creation',
             'card': {'kind': 'add_model_card', 'modality': 'image', 'seconds': 5}}]},
+        {'title': '新视频整数等值', 'changes': [{'kind': 'add_card', 'reference': 'integral-creation',
+            'card': {'kind': 'add_model_card', 'modality': 'video', 'seconds': 3.0, 'prompt': '逆光'}}]},
     ]
     tool_receipts = []
     original_send = httpx.AsyncClient.send
@@ -702,20 +720,28 @@ async def test_preview_reports_duration_and_structure_errors_without_losing_inde
     assert '2.5 秒' in turn['reply']
     edit, = turn['proposal']['groups'][0]['edits']
     assert (edit['card_id'], edit['after']) == ('integral', '3')
+    assert [group['id'] for group in turn['proposal']['groups']] == ['1', '7']
     receipt, = tool_receipts
+    assert [(r['group'], r['remaining']) for r in receipt['preview_attempts']] == [(n, 2) for n in range(2, 7)]
     indexed = {(item['group'], item['operation'], item['field']): item['message'] for item in receipt['issues']}
     assert '2.5' in indexed[2, 1, 'change.text']
-    assert '正整数秒' in indexed[2, 1, 'change.text']
+    for diagnosis in (indexed[2, 1, 'change.text'], indexed[5, 1, 'add_card.card.add_model_card.seconds']):
+        assert '正整数秒' in diagnosis and '暂缓' in diagnosis
     assert any(group == 3 and operation == 1 and field.endswith('change.text') for group, operation, field in indexed)
     assert '3.0' in indexed[4, 1, 'change.text']
     assert '至少 4 秒、至多 4 秒' in indexed[4, 1, 'change.text']
     assert '2.5' in indexed[5, 1, 'add_card.card.add_model_card.seconds']
     assert '视频' in indexed[6, 1, 'add_card.card.add_model_card.seconds']
     assert turn['proposal_issues'] == receipt['issues']
-    approval = await approve_structure(canvas_client, url, canvas, turn['proposal'])
+    approval = await canvas_client.post(canvas_chat_action_url(url, '/proposals/structure'), json={
+        'action': 'approve', 'expected_revision': canvas['revision'], 'group_ids': ['1', '7'],
+    })
     assert approval.status_code == 200, approval.text
     written = approval.json()['data']['canvas']['document']
-    assert {card['id']: card['config']['seconds'] for card in written['cards'] if card['type'] == 'model.video'} == {
+    new_card, = [card for card in written['cards'] if card['id'] not in {c['id'] for c in document['cards']}]
+    assert new_card['config']['seconds'] == 3
+    assert {card['id']: card['config']['seconds'] for card in written['cards']
+            if card['type'] == 'model.video' and card != new_card} == {
         'integral': 3, 'fractional': 8, 'restricted': 4,
     }
 

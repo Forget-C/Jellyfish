@@ -40,6 +40,7 @@ from app.services.generation_canvas.errors import CanvasDomainError
 from app.services.generation_canvas.graph import validate_graph
 
 
+_DURATION_CHOICE = '视频时长须为正整数秒。请确认可执行的整秒时长，或保留设计值并暂缓这一项。'
 SHOT_GROUP_CODE = re.compile(r'(?<![\w-])S\d{2,}(?![\w-])', re.ASCII | re.IGNORECASE)
 
 
@@ -189,7 +190,7 @@ class CanvasAssistantEditDraft:
         except CanvasDomainError as error:
             message = error.detail['message']
             if isinstance(target, VideoDurationEdit):
-                message = self._duration_feedback(card, text, message)
+                message = self._duration_feedback(card, text, _DURATION_CHOICE)
             raise _PreviewFieldIssue('change.text', message) from error
         if isinstance(target, ModelPromptSegmentEdit):
             if target.requirement_id:
@@ -271,6 +272,8 @@ class CanvasAssistantEditDraft:
                     operation = path[1] + 1 if len(path) > 1 and path[0] == 'changes' and isinstance(path[1], int) else None
                     field = '.'.join(str(part) for part in (path[2:] if operation else path))
                     message = issue['msg'][:480]
+                    if field == 'add_card.card.add_model_card.seconds' and issue['type'] in ('int_type', 'greater_than'):
+                        message = _DURATION_CHOICE
                     value = issue.get('input')
                     if issue['type'] != 'missing' and isinstance(value, (int, float, str)):
                         value = value[:48] + '…' if isinstance(value, str) and len(value) > 48 else value
