@@ -14,6 +14,7 @@ from app.services.chapters.explanations import explanation_basis, source_version
 from app.services.directing.scene_canvas import SceneCanvasService
 from app.services.directing.shooting_explanations import scene_shooting_notes
 from app.services.directing.storyboard_confirmation_feedback import interpret_storyboard_feedback
+from app.services.directing.storyboard_pending_execution import remaining_output
 from app.services.directing.storyboard_replan import approved_draft_revision, shared_scope_for_replan, storyboard_run_args
 from app.services.directing.storyboard_structure import diagnose_retained_structure, user_structure_issues
 from app.services.directing.store import RevisionConflict
@@ -64,7 +65,9 @@ async def _answer_card_feedback(db, task, command):
 
     async def authorize():
         # 解释请求独立于后续决定，发送前重读同一张卡，不跨网络持有事务。
-        current = await db.get(Task, task_id, with_for_update=failed, populate_existing=True)
+        if not failed:
+            scene, chapter = await SceneCanvasService(db, project_id)._scene(*scope, lock=True)  # pylint: disable=protected-access
+        current = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
         if not is_storyboard_session(current) or current.project_id != project_id or (
                 current.input_snapshot['chapter_id'], current.target_id) != scope:
             raise HTTPException(404, 'Chat session not found')
@@ -73,13 +76,15 @@ async def _answer_card_feedback(db, task, command):
         if await _feedback_card(db, current, scope, command, failed=failed) != card:
             raise HTTPException(409, '问题或草案版本已更新，请刷新后重试')
 
+        if not failed:
+            await _verify_pending_scene(db, current, scene, chapter)
         return current
 
     result = None
     if command.opinion:
         result = await interpret_storyboard_feedback(
             db, task.input_snapshot['model_execution_basis'], card, command.opinion, authorize,
-            failed_submission=submitted if failed else None)
+            submitted, output=None if failed else remaining_output(task))
     scene, chapter = await SceneCanvasService(db, project_id)._scene(*scope, lock=True)  # pylint: disable=protected-access
     task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
     await require_task_access(db, task.project_id, task_id=task.id)
@@ -90,11 +95,15 @@ async def _answer_card_feedback(db, task, command):
         raise HTTPException(409, '问题或草案版本已更新，请刷新后重试')
     if failed:
         return await _handle_failed_feedback(db, task, scope, command, card, result)
+    await _verify_pending_scene(db, task, scene, chapter)
+    return await _handle_pending_feedback(db, task, command, result)
+
+
+async def _verify_pending_scene(db, task, scene, chapter):
     canvas = await db.get(GenerationCanvas, task.input_snapshot['canvas_id'], with_for_update=True, populate_existing=True)
     if (not await storyboard_source_matches(db, task, scene, chapter)
             or not canvas or canvas.revision != task.input_snapshot['interactive_initial_revision']):
         raise HTTPException(409, '问题或草案版本已更新，请刷新后重试')
-    return await _handle_pending_feedback(db, task, command, result)
 
 
 def _feedback_receipt(task, submitted):
