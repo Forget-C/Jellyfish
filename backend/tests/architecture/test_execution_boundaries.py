@@ -53,6 +53,8 @@ def violations(path, source, approved=None):
     if approved is None:
         approved = REVIEWED.copy()
     for node, scope, name, symbol in guarded_sites(tree):
+        if path.startswith("services/generation_canvas/") and not has_canvas_control(node, symbol):
+            errors.append(f"{path}:{node.lineno} missing control")
         if symbol in {"reserve_request", "execute_turn_tool", "reserve_work"}:
             if path.startswith("services/chat/") and not has_lab_control(node, symbol):
                 errors.append(f"{path}:{node.lineno} missing control")
@@ -202,6 +204,27 @@ def test_chapter_cannot_expand_running_budget(source):
     assert violations("services/chapters/run.py", source) == ["services/chapters/run.py:1 budget mutation"]
 
 
+def has_canvas_control(node, symbol):
+    """Reviewed model and tool sites must retain the canvas execution safeguards."""
+    args = {kw.arg: kw.value for kw in node.keywords}
+    if symbol in {'reserve_work', 'execute_turn_tool'}:
+        return False
+    if symbol == 'reserve_request':
+        reserve = args.get('reserve')
+        return isinstance(reserve, ast.Call) and ast.unparse(reserve.func) == '_reservation'
+    tools = args.get('tools')
+    no_tools = isinstance(tools, (ast.List, ast.Tuple)) and not tools.elts
+    if symbol == 'create_deep_agent':
+        middleware = args.get('middleware')
+        return no_tools and isinstance(middleware, (ast.List, ast.Tuple)) and any(
+            ast.unparse(item) == 'review_without_tools' for item in middleware.elts
+        )
+    if symbol == 'build_chat_agent':
+        required = {'budget'} if no_tools else {'budget', 'on_tool', 'tool_result_middleware'}
+        return all(key in args and not isinstance(args[key], ast.Constant) for key in required)
+    return True
+
+
 def has_lab_control(node, symbol):
     if symbol == 'reserve_work':
         return False
@@ -217,3 +240,16 @@ def has_lab_control(node, symbol):
 def test_lab_actions_require_restricted_reservation(source):
     path = 'services/chat/entry.py'
     assert violations(path, source) == [f'{path}:{len(source.splitlines())} missing control']
+
+
+@pytest.mark.parametrize('module,scope,source', [
+    ('assistant_delegation', '_consult', 'create_deep_agent(model=client, tools=[write])'),
+    ('assistant_auto_review', '_review_with_agent', 'create_deep_agent(model=client, tools=[], middleware=[])'),
+    ('assistant', '_reply', 'build_chat_agent(client, middleware=[summary], tools=[], budget=None)'),
+    ('assistant', '_reply', 'build_chat_agent(client, middleware=[summary], tools=tools, budget=budget)'),
+    ('assistant_execution', 'reserve_reply', 'reserve_request(state, decision, body, caps, owner, claim)'),
+    ('assistant_execution', 'reserve_reply', 'reserve_work(decision, ledger, facts, work)'),
+])
+def test_reviewed_canvas_sites_still_require_control(module, scope, source):
+    path = f'services/generation_canvas/{module}.py'
+    assert violations(path, f'def {scope}():\n    {source}') == [f'{path}:2 missing control']
