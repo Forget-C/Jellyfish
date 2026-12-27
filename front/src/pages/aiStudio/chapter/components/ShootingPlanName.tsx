@@ -82,7 +82,8 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     setError('')
     const scope = { chapterId, planId }
     const requestBody = { edit_token: editToken, name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
-      requirements: review?.value ?? requirements, expected_project_requirements: review?.latest, add_shot: shot, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, arrangement }
+      // 旧方案可能没有要求。单独保存镜头不能顺带采用项目预填值。
+      requirements: shot ? plan?.requirements : review?.value ?? requirements, expected_project_requirements: review?.latest, add_shot: shot, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, arrangement }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
         if (check) throw cause
@@ -92,7 +93,8 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
           receipt.data.revision !== requestBody.revision + 1) throw cause
         return receipt
       })
-      if (!data?.requirements || !matches(data.requirements, requestBody.requirements)) throw new Error(t('保存失败'))
+      if (!data || (shot ? decisionText(data.requirements) !== decisionText(plan?.requirements)
+        : !data.requirements || !matches(data.requirements, review?.value ?? requirements))) throw new Error(t('保存失败'))
       if (shot && !data.shots?.some(row => decisionText(row) === decisionText(shot))) {
         throw new Error(t('保存失败'))
       }

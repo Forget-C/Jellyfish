@@ -31,7 +31,9 @@ try {
   await click('编辑摄影方向')
   await page.getByLabel('摄影场次').selectOption('mill')
   await page.getByLabel('本场摄影方向').fill('固定全景')
+  const camera = page.waitForResponse(r => r.url().includes('/shooting-plans/') && r.request().method() === 'PUT')
   await click('采用摄影方向')
+  assert.equal((await (await camera).json()).data.direction.camera.mill.text, '固定全景')
   await page.getByText('固定全景', { exact: false }).first().waitFor()
   const [plan] = await send(path + '/shooting-plans')
   const detail = path + '/shooting-plans/' + plan.id
@@ -63,6 +65,29 @@ try {
     assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
   }
   assert.deepEqual(await storyboardRequests(other, controls).send(detail), result)
+  // 公开接口也允许只建文字方案，不能把本机预填的项目要求写回空要求。
+  await click('返回画布列表')
+  const empty = path + '/shooting-plans/' + crypto.randomUUID()
+  const edit_token = crypto.randomUUID()
+  const created = await send(empty, { edit_token, name: '无要求', revision: 0, basis_version: result.basis_version }, 'PUT')
+  assert.equal(created.requirements, null)
+  await send(empty + '/editor', { edit_token, action: 'release' })
+  await page.reload()
+  await click('无要求')
+  await click('手写一镜')
+  await page.getByLabel('镜头剧本位置').selectOption('dawn')
+  for (const [label, value] of Object.entries(fields)) {
+    if (label !== '画面') await page.getByLabel(label, { exact: true }).fill(value)
+  }
+  const audio = page.waitForResponse(r => r.url().endsWith(created.id) && r.request().method() === 'PUT')
+  await click('保存镜头')
+  const response = await audio
+  assert.ok(response.ok(), await response.text())
+  const reread = await send(empty)
+  assert.equal(reread.shots[0].picture, '')
+  assert.equal(reread.shots[0].sound, fields.声音)
+  assert.equal(reread.requirements, null)
+  await page.getByRole('button', { name: '手写一镜' }).waitFor()
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
   assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   const after = await send(controls)
