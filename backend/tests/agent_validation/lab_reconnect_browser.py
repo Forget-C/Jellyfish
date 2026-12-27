@@ -30,7 +30,7 @@ def run(mode):
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/event-stream')
                 self.end_headers()
-                for index, text in enumerate('阵转晴'):
+                for index, text in enumerate(['阵', '转', '小雨' * 11000 + '晴']):
                     wait(index)
                     reason = 'stop' if index == 2 else None
                     chunk = {'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': reason}]}

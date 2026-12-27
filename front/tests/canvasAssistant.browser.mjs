@@ -442,7 +442,7 @@ const provider = createHttpServer(async (request, response) => {
       }
       chunk({ tool_calls: [{ index: 0, function: { arguments: JSON.stringify(groups).slice(1) + '}' } }] }, 'tool_calls')
     } else {
-      chunk({ content: refreshOnly ? '\n\n' + layoutMarkdown : layoutMarkdown }, 'stop')
+      chunk({ content: refreshOnly ? '\n\n' + '小雨'.repeat(11000) + '\n\n' + layoutMarkdown : layoutMarkdown }, 'stop')
     }
     response.end('data: [DONE]\n\n')
     return
