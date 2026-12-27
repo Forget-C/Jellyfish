@@ -87,3 +87,40 @@ async def test_failed_change_preserves_original(tmp_path, failure, reason):
         assert (await client.get(path)).json()["data"] == prior
         update = dict(save, revision=1, video_selection=dict(scene_id="gate", model_id=None))
         assert (await client.put(path, json=update)).json()["data"]["video_models"] == {"mill": "first", "gate": None}
+
+
+@pytest.mark.asyncio
+async def test_design_survives_late_selection_and_direction_edit(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        path, save = await prepare(sessions, client)
+        async with sessions.begin() as db:
+            (await db.get(ModelSettings, 1)).default_video_model_id = None
+        created = (await client.put(path, json=save)).raise_for_status().json()["data"]
+        assert created["video_models"] == {"mill": None, "gate": None}
+        shot = dict(id=str(uuid4()), item_ids=["gate-item"], intent="留白", picture="天色由暗转亮",
+                    sound="雨声延续", technique="固定全景", duration=7)
+        saved = (await client.put(path, json=dict(save, revision=1, add_shot=shot))).raise_for_status().json()["data"]
+        assert saved["shots"] == [shot]
+        update = dict(save, revision=2, video_selection=dict(scene_id="gate", model_id="first"))
+        assert (await client.put(path, json=update)).raise_for_status().json()["data"]["shots"] == [shot]
+        change = dict(save, revision=3, direction=dict(statement="延续雨声"))
+        (await client.put(path, json=change)).raise_for_status()
+        result = (await client.get(path)).json()["data"]
+        assert result["shots"] == [shot]
+        assert result["video_models"] == {"mill": None, "gate": "first"}
+
+
+@pytest.mark.asyncio
+async def test_invalid_scope_or_stale_choice_cannot_update_a_plan(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        path, save = await prepare(sessions, client)
+        change = dict(scene_id="gate", model_id=None)
+        assert (await client.put(path, json=dict(save, video_selection=change))).status_code == 422
+        (await client.put(path, json=save)).raise_for_status()
+        assert (await client.put(path, json=dict(save, revision=1, video_selection=dict(model_id=None)))).status_code == 422
+        update = dict(save, revision=1, video_selection=change)
+        read = (await client.put(path, json=update)).raise_for_status().json()["data"]
+        assert read["requirements"] is None
+        stale = dict(update, video_selection=dict(scene_id="gate", model_id="other"))
+        assert (await client.put(path, json=stale)).status_code == 409
+        assert (await client.get(path)).json()["data"] == read
