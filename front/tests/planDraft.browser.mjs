@@ -73,6 +73,7 @@ try {
   await click('查看设计进度')
   await verify()
   await click('返回画布列表')
+  await click('返回')
   await click('任务中心')
   await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
   await page.getByRole('dialog', { name: '任务历史' }).getByRole('row').filter({ hasText: '生成分镜草案' }).first().getByText('查看', { exact: true }).click()

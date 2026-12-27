@@ -1,5 +1,7 @@
 """单场分镜只提交待审稿，不能通过专业决定写入正式方案。"""
+import asyncio
 from pathlib import Path
+from uuid import uuid4
 
 from langchain.agents.middleware import ModelResponse, wrap_model_call
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
@@ -7,6 +9,11 @@ from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, Field, ValidationError
 
+from app.agent_execution import (
+    BasisCheck, BudgetLayer, CallLedger, CallRef, Eligibility, ExecutionBudget, ExecutionContext,
+    ExecutionFeedback, ExecutionPolicy, ExecutionRules, ModelCheck, WorkRequest, admit,
+)
+from app.models.task import Task
 from app.schemas.studio.shot_content import ShotContent
 from app.services.chat.harness import build_chat_agent
 from app.services.directing.errors import DirectingOutputError
@@ -22,13 +29,57 @@ class Draft(BaseModel, extra='forbid'):
     shots: list[DraftShot] = Field(min_length=1)
 
 
+def _control(llm, scope, kind, covered=frozenset()):
+    """每次申请都重核原 Worker、版本与工具资格。用方案已有累计判定，仅由宿主持久化扣费。"""
+    budget = llm.budget
+
+    async def check(db):
+        task = await db.get(Task, budget.task_id)
+        snapshot = task.input_snapshot
+        meta = snapshot['task_public_metadata']
+        original = snapshot['agent_input']
+        authorized = frozenset(row['id'] for row in original['scenes'][0]['items'])
+        items = frozenset(row['id'] for row in scope.scenes[0]['items'])
+        principal = db.access.principal
+        context = ExecutionContext(
+            principal=principal, carrier='task', carrier_id=task.id, operation_id=task.id,
+            goal='storyboard_draft', scope=items, authorized_scope=authorized, claim_id=budget.worker_id,
+            basis=f"{task.target_id}:{meta['revision']}:{scope.target}",
+            supports_tools=meta.get('storyboard_model') == snapshot['model_execution_basis']['model_id'])
+        policy = ExecutionPolicy(requests=budget.requests, tools=1, corrections=0, requires_tools=True)
+        admission = admit(context, policy)
+        limits = dict(requests=budget.requests, tools=budget.task_limits['tools'], corrections=budget.task_limits['corrections'])
+        layer = BudgetLayer(limits, {key: budget.usage[key] for key in limits})
+        operation = BudgetLayer({key: budget.operation_limits[key] for key in limits}, layer.settled)
+        rules = ExecutionRules(admission, CallLedger(ExecutionBudget({'task': layer, 'operation': operation})))
+        facts = Eligibility(principal=principal, operation_id=task.id, scope=items, current_claim=task.worker_instance_id,
+                            access=task.status == 'running' and not task.cancel_requested_at,
+                            approved=meta['target'] == scope.target and bool(snapshot['agent_request'].get('storyboard')))
+        basis = BasisCheck(version_current=True, references_current=original == scope.model_dump(mode='json'),
+                           model=ModelCheck(snapshot['model_execution_basis']['model_name'], budget.model, True))
+        work = None
+        if kind:
+            ref = CallRef(uuid4().hex, budget.worker_id, kind, items)
+            work = WorkRequest(ref, tool_value='inference' if kind == 'tool' else None)
+        feedback = ExecutionFeedback(covered, deliverable=covered, agent_ended=not kind)
+        return rules.decide(facts, basis, feedback, work=work).decision
+
+    decision = asyncio.run_coroutine_threadsafe(budget.verify(check), llm.loop).result()
+    if kind and decision.action == 'continue':
+        return None
+    if not kind and decision.action == 'finish' and decision.outcome and decision.outcome.goal_met:
+        return sorted(decision.outcome.completed)
+    raise DirectingOutputError(f'分镜依据或额度不足，需核对未覆盖的条目 {decision.reason}')
+
+
 def generate_draft(llm, scope):
     """Deep Agent 限定一次只读查阅和一次提交，共用方案 Worker 的外发及恢复控制。"""
     @tool
     def read_direction_scope() -> str:
         """读取本场正式剧本和已采用的专业设计。"""
         if not llm.budget.recovering:
-            llm.tool(value='evidence')
+            _control(llm, scope, 'tool')
+            llm.tool()
         return scope.model_dump_json()
 
     skill = skill_catalog(Path(__file__).with_name('skills'))['plan-storyboard']
@@ -41,6 +92,8 @@ def generate_draft(llm, scope):
         if not reading and (len(request.messages) != 3 or not isinstance(request.messages[-1], ToolMessage)
                             or request.messages[-1].content != scope.model_dump_json()):
             raise DirectingOutputError('未读到本场分镜依据')
+        if not llm.budget.recovering:
+            _control(llm, scope, 'model')
         reply = llm.invoke([prompt, *request.messages], tools=tools)
         expected = 'tool_calls' if reading else 'stop'
         if reply.invalid_tool_calls or reply.response_metadata.get('finish_reason', expected) != expected:
@@ -65,4 +118,10 @@ def generate_draft(llm, scope):
     for shot in draft.shots:
         if len(set(shot.item_ids)) != len(shot.item_ids) or not allowed.issuperset(shot.item_ids):
             raise DirectingOutputError('请只引用本场有效条目')
-    return draft.shots
+        if shot.staging:
+            participants = {p['id'] for item in scope.scenes[0]['items'] if item['id'] in shot.item_ids
+                            for p in item['participants'] if set(p.get('modes', [])) != {'mentioned'}}
+            if any(player.participant_id not in participants for player in shot.staging.players):
+                raise DirectingOutputError('请只安排本镜实际参与者')
+    covered = frozenset(key for shot in draft.shots for key in shot.item_ids)
+    return draft.shots, _control(llm, scope, None, covered)

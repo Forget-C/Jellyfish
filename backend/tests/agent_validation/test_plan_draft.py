@@ -33,8 +33,9 @@ def test_plan_draft():
         accepted = client.post(url, json=body)
         data(accepted)
         task = execute(client, worker, accepted)
-        assert task['status'] == 'succeeded', task
+        assert task['status'] == 'succeeded', (task['error_code'], task['error'])
         assert task['result']['shots'] == [shot]
+        assert task["result"]["draft_coverage"] == ["dawn"]
         assert task['metadata']['design_targets'] == {'storyboard': 'mill'}
         assert task['metadata']['applicable_parts'] == ['single']
         assert data(client.post(url, json=body))['task_id'] == task['task_id']
