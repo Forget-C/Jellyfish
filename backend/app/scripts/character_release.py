@@ -9,10 +9,10 @@ from sqlalchemy import select
 
 from app.models import Chapter, CharacterImage
 from app.models.generation_canvas import GenerationCanvas
-from app.scripts.character_recovery import digest
+from app.scripts.character_recovery import digest, scope
 
 
-def _check_access(plan, operator):
+def _check_access(plan, operator, restoring=False):
     """核对主体，另从文件服务核对项目删除权限及全量使用，受限视图不能放行。"""
     scope = plan["scope"]
     project = scope["project_id"]
@@ -32,10 +32,10 @@ def _check_access(plan, operator):
         return
     if sorted(detail["task_locations"], key=lambda task: task["task_id"]) != keep["task_locations"]:
         raise ValueError
-    _check_locations(plan, detail)
+    _check_locations(plan, detail, restoring)
 
 
-def _check_locations(plan, detail):
+def _check_locations(plan, detail, restoring):
     """逐一匹配并消耗位置，隐藏、未知或重复的位置都不能靠总数一致放行。"""
     keep = plan["keep"]
     project = plan["scope"]["project_id"]
@@ -44,6 +44,8 @@ def _check_locations(plan, detail):
         raise ValueError
     expected = [{"kind": "character", "asset_id": plan["remove"]["character_id"],
                  "image_id": plan["remove"]["member_id"]}, *keep["shared_locations"]]
+    if restoring:
+        expected.pop(0)
     for ref in keep["fixed_references"]:
         if not ref["look_id"]:
             raise ValueError
@@ -90,10 +92,7 @@ async def release(connection, plan, row, request):
             or request["rehearsal"] != {"restored_member": row["id"], "rolled_back": True, "digest": plan["digest"]}
             or os.environ["JELLYFISH_RELEASE_APPROVAL"] != f"release:{operator}:{plan['digest']}"):
         raise ValueError
-    project = plan["scope"]["project_id"]
-    for model in (Chapter, GenerationCanvas):
-        if await connection.scalar(select(model.id).where(model.project_id == project).limit(1)) is not None:
-            raise ValueError
+    await _check_project(connection, plan)
     _check_access(plan, operator)
     saved = _backup(plan, row)
     table = CharacterImage.__table__
@@ -110,3 +109,45 @@ async def release(connection, plan, row, request):
     _check_access(plan, operator)
     await connection.commit()
     return {"removed_member": row["id"], "digest": plan["digest"]}
+
+
+async def _check_project(connection, plan):
+    project = plan["scope"]["project_id"]
+    for model in (Chapter, GenerationCanvas):
+        if await connection.scalar(select(model.id).where(model.project_id == project).limit(1)) is not None:
+            raise ValueError
+
+
+async def prepare_restore(connection, args, request):
+    """仅试插已核准的备份行。重建完整清单并通过在线核权之前禁止提交。"""
+    plan = request["plan"]
+    operator = request["operator"]
+    approval = os.environ.get("JELLYFISH_RESTORE_APPROVAL")
+    if (not operator or approval != f"restore:{operator}:{plan['digest']}"
+            or digest({key: value for key, value in plan.items() if key != "digest"}) != plan["digest"]):
+        raise ValueError
+    if (plan["scope"] != await scope(connection, args)
+            or plan["remove"]["member_id"] != args.member_id
+            or request["rehearsal"] != {"restored_member": args.member_id, "rolled_back": True,
+                                        "digest": plan["digest"]}):
+        raise ValueError
+    path = Path(os.environ["JELLYFISH_RELEASE_BACKUP"])
+    if not path.is_absolute() or not path.is_file() or path.stat().st_mode & 0o077:
+        raise ValueError
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    if saved["plan"] != plan or digest(saved["row"]) != plan["recovery"]["row_sha256"]:
+        raise ValueError
+    row = saved["row"]
+    for key in ("created_at", "updated_at"):
+        row[key] = datetime.fromisoformat(row[key])
+    await connection.execute(CharacterImage.__table__.insert().values(**row))
+
+
+async def restore(connection, plan, request):
+    """试插后必须复原事前清单、文件与保留内容。在线服务此时应仍看不到解除的成员。"""
+    if plan != request["plan"]:
+        raise ValueError
+    await _check_project(connection, plan)
+    _check_access(plan, request["operator"], restoring=True)
+    await connection.commit()
+    return {"restored_member": plan["remove"]["member_id"], "digest": plan["digest"]}

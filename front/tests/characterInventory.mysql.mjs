@@ -25,6 +25,7 @@ async function start(phase) {
     ...(sharedLooks ? { port: 25934, apiPort: 25935 } : {}),
     ...(lastUse ? { port: 25933, apiPort: 25934 } : {}),
     ...(reuse ? { port: 25942, apiPort: 25943 } : {}),
+    ...(process.env.CHECK_INTERRUPT ? { port: 25972, apiPort: 25973 } : {}),
     ...(process.env.CHECK_RELEASE ? { port: 25434, apiPort: 25435 } : {}),
   })
   const page = await runtime.device(process.env.CHECK_RELEASE ? { viewport: { width: 1440, height: 900 } } : {})
