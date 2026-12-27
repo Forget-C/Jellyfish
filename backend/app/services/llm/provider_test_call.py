@@ -1,5 +1,6 @@
 """供应商管理页的一次性提交，只读取首次响应。"""
 
+import asyncio
 from base64 import b64decode
 from binascii import Error as Base64Error
 from contextlib import nullcontext
@@ -105,7 +106,7 @@ async def submit_test_call(cfg: ResolvedProviderConfig, call: ProviderTestCall) 
     """发送一个固定文本，不重定向、不重试、不轮询或回显供应商内容。"""
     try:
         prompt = PROMPTS[call.category]
-        async with httpx.AsyncClient(timeout=45, follow_redirects=False) as client:
+        async with asyncio.timeout(45), httpx.AsyncClient(timeout=45, follow_redirects=False) as client:
             if call.category == "text":
                 adapter = OpenAICompatibleChat(ModelProviderConfig(cfg.provider_key, cfg.api_key, cfg.base_url),
                                                 call.model, {}, lambda: nullcontext(client))
@@ -115,7 +116,7 @@ async def submit_test_call(cfg: ResolvedProviderConfig, call: ProviderTestCall) 
                 inp = (ProviderImageInput(model=call.model, prompt=prompt) if call.category == "image" else
                        ProviderVideoInput(model=call.model, prompt=prompt, ratio="16:9"))
                 response = await media.submit_once(inp, connection_test=True)
-    except (httpx.RequestError, httpx.InvalidURL):
+    except (httpx.RequestError, httpx.InvalidURL, TimeoutError):
         return ProviderTestResult(outcome="unknown")
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
