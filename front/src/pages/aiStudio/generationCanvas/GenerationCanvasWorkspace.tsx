@@ -1,3 +1,4 @@
+import { arrangedPositions, positionText } from './ShotPositions'
 import { CanvasDesign } from './CanvasDesign'
 import { useCurrentUser } from '../../../store/useCurrentUser'
 import type { AssistantLayoutEditor, AssistantLayoutOutcome } from './assistantLayoutEditor'
@@ -52,6 +53,12 @@ function RecoveryVersion({ label, value, other }: { label: string; value?: Canva
         if (JSON.stringify(card) === JSON.stringify(reference.get(card.id))) return null
         return <div key={card.id}>
           {value.display_titles?.[`card:${card.id}`] || ('name' in card && card.name) || card.id}
+          {card.type === 'direction.shot' && ('production_positions' in card || 'alternatives' in card) && arrangedPositions(card).map(item =>
+            <div key={item.alternative + ':' + item.position_id}>
+              {positionText(uiText, item)} · {item.selection
+                ? item.selection.card_id + ' · ' + item.selection.file_id.slice(0, 8)
+                : uiText('未选片')}
+            </div>)}
           {card.type === 'content.text' && 'text' in card && card.text && <CanvasTextPreview text={card.text} label={uiText("正文")} />}
         </div>
       })}

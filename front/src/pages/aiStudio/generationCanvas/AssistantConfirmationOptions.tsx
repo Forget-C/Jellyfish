@@ -13,7 +13,8 @@ export type ConfirmationFeedbackState = {
   outcome: (requestId: string, text: string) => FeedbackIntent | 'retry' | undefined
 }
 
-export function AssistantConfirmationOptions({ count, last, disabled, feedbackState, feedbackKey, note, submission, onNote, onChoose, onFeedback }: {
+export function AssistantConfirmationOptions({ count, last, disabled, approveDisabled, feedbackState, feedbackKey, note, submission, onNote, onChoose, onFeedback }: {
+  approveDisabled?: boolean
   count: number
   last: boolean
   disabled: boolean
@@ -64,7 +65,7 @@ export function AssistantConfirmationOptions({ count, last, disabled, feedbackSt
     {last && <p className="canvas-assistant-confirmation-notice">
       {uiText('作出决定后将提交本轮 {{count}} 张卡。', { count })}
     </p>}
-    <WorkbenchConfirmationActions note={note} disabled={disabled} feedbackDisabled={cannotSubmitFeedback}
+    <WorkbenchConfirmationActions approveDisabled={approveDisabled} note={note} disabled={disabled} feedbackDisabled={cannotSubmitFeedback}
       submitDisabled={!!outcome} busy={processing} onNote={onNote} onChoose={onChoose} onFeedback={() => void submitFeedback()} />
   </>
 }

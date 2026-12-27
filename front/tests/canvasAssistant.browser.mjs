@@ -90,6 +90,7 @@ const provider = createHttpServer(async (request, response) => {
     return
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
+  if (process.env.CANVAS_ASSISTANT_PREPARE_ONLY) assert.doesNotMatch(JSON.stringify(messages), /无关背景配色/)
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
   if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && !tools && stream) {
     const delta = { role: 'assistant', content: feedbackText }
@@ -126,6 +127,7 @@ const provider = createHttpServer(async (request, response) => {
       '构图要不要调整一下？': { intent: 'clarify', reply: '你希望了解冲突值，还是希望调整构图？' },
       [linkRevisionNote]: { intent: 'revise', reply: '' },
       '改为弧线，保留缓慢推近，不修改起点': { intent: 'revise', reply: '' },
+      '改为右手始终握伞': { intent: 'revise', reply: '' },
       '侧面角色参考验收': { intent: 'revise', reply: '' },
     }
     assert.ok(results[feedbackText], feedbackText)
@@ -339,13 +341,16 @@ const provider = createHttpServer(async (request, response) => {
     const preview = groups => ({ name: 'preview_canvas_changes', arguments: JSON.stringify({ groups }) })
     let answer = { role: 'assistant', content: requestEdit ? '已给出修改建议' : useSkill ? '建议保持景别，再选择机位。' : '找到原先的草稿' }
     if (result && process.env.CANVAS_ASSISTANT_PREPARE_ONLY) {
+      observed.push(draft)
       const review = draft.cards.find(card => card.id === 'check')
       const requirement = (requirement_id, text, sources) => editChange({ card_id: review.id, text,
         target: { kind: 'acceptance_requirement', requirement_id, sources } })
+      const revising = draftText === '改为右手始终握伞'
+      const hand = requirement('hand', revising ? '右手始终握伞' : '右手握伞', [review.check_candidates[0].source])
+      const groups = [{ title: '动作', changes: [hand] }]
+      if (!revising) groups.unshift({ title: '构图', changes: [requirement('general', '保持构图')] })
       answer = proposed ? { role: 'assistant', content: '请核对验收要求' }
-        : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview([{
-          title: '准备验收', changes: [requirement('general', '保持构图'), requirement('hand', '右手握伞', [review.check_candidates[0].source])],
-        }]) }] }
+        : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
     } else if (result && process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
       answer = messages.some(item => item.tool_call_id === 'once') ? { role: 'assistant', content: '收到' }
         : { role: 'assistant', tool_calls: [{ id: 'once', type: 'function', function: {
@@ -1026,7 +1031,9 @@ try {
     const headers = { 'Content-Type': 'application/json' }
     const saved = await fetch(url, { method: 'PUT', headers, body: JSON.stringify({
       request_id: 'prepare', expected_revision: free.revision, document: { ...free.document,
-        cards: [{ id: 'brief', type: 'content.text', text: '人物右手持伞' }, { id: 'check', type: 'review.check' }],
+        cards: [{ id: 'brief', type: 'content.text', text: '人物右手持伞' },
+          { id: 'check', type: 'review.check', acceptance_requirements: [{ id: 'keep', content: '保持光线' }] },
+          { id: 'outside', type: 'content.text', text: '无关背景配色' }],
         display_titles: { 'card:brief': '雨夜' },
         edges: [{ id: 'observe', source_card: 'brief', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
         input_order: { check: { check_basis: ['observe'] } },
@@ -1037,26 +1044,76 @@ try {
       body: JSON.stringify({ model_id: 'browser-tool-model' }) })
     assert.ok(model.ok, await model.clone().text())
     await page.reload()
+    await page.locator('[data-card-id="check"]').click()
+    await page.keyboard.press('Escape')
     await open()
-    await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('只准备验收要求，不执行')
-    await panel.getByRole('button', { name: '发送消息' }).click()
+    await panel.getByText('browser-tool-model', { exact: true }).waitFor()
     const proposal = activeDecision(approvalTitle)
-    await proposal.getByText(/适用于全部关联目标.*雨夜.*brief/).waitFor({ timeout: 10000 })
-    await proposal.getByText(/已指定材料.*雨夜.*brief.*输出 1/).waitFor()
+    const prepare = async () => {
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('仅根据当前选中验收卡及关联雨夜文字，整理构图和持伞动作的验收要求，不执行')
+      await panel.getByRole('button', { name: '发送消息' }).click()
+      await proposal.getByText(/适用于全部关联目标.*雨夜.*brief/).waitFor({ timeout: 10000 })
+      await proposal.getByText(/已指定材料.*雨夜.*brief.*输出 1/).waitFor()
+    }
+    const receipt = panel.getByRole('status', { name: '画布执行结果' }).last()
+    await prepare()
+    await proposal.getByRole('button', { name: '拒绝', exact: true }).click()
+    await receipt.getByText('已拒绝 1 张', { exact: true }).waitFor()
+    const read = async () => (await (await fetch(url)).json()).data
+    assert.equal((await read()).revision, (await saved.json()).data.revision)
+    await prepare()
+    await proposal.getByRole('checkbox', { name: '采用构图' }).uncheck()
+    const hand = proposal.getByRole('checkbox', { name: '采用动作' })
+    await hand.uncheck()
+    assert.equal(await proposal.getByRole('button', { name: '同意', exact: true }).isEnabled(), false)
+    await hand.check()
+    await proposal.getByRole('button', { name: '输入其他意见' }).click()
+    await proposal.getByRole('textbox', { name: '其他意见' }).fill('改为右手始终握伞')
+    await proposal.getByRole('button', { name: '确认', exact: true }).click()
+    await proposal.getByText(/右手始终握伞.*已指定材料/).waitFor()
+    assert.ok(observed.length)
+    for (const draft of observed) {
+      assert.deepEqual(draft.cards.map(card => card.id).sort(), ['brief', 'check'])
+    }
     const applied = page.waitForResponse(response => response.request().method() === 'POST' && response.url().includes('/proposals/'))
     await proposal.getByRole('button', { name: '同意', exact: true }).click()
     const response = await applied
     assert.ok(response.ok(), await response.text())
+    await receipt.getByText(/^已写入 1 张/).waitFor()
+    const adopted = (await read()).document.cards.find(card => card.id === 'check').acceptance_requirements
+    assert.deepEqual(adopted.map(item => item.id), ['keep', 'hand'])
+    await prepare()
+    const late = (await readCanvasChat(free.id)).turns.findLast(turn => turn.proposal)
+    const general = late.proposal.groups.find(group => group.title === '构图')
+    const latest = await read()
+    const changed = await fetch(url, { method: 'PUT', headers, body: JSON.stringify({
+      request_id: 'later-edit', expected_revision: latest.revision,
+      document: { ...latest.document, cards: latest.document.cards.map(card =>
+        card.id === 'brief' ? { ...card, text: '人物已经收伞' } : card.id === 'check'
+          ? { ...card, acceptance_requirements: [...card.acceptance_requirements, { id: 'general', content: '人工保留远景' }] }
+          : card) },
+    }) })
+    assert.ok(changed.ok, await changed.clone().text())
+    const stale = await fetch(canvasChatApi + '/' + free.id + '/proposals/' + late.request_id, {
+      method: 'POST', headers, body: JSON.stringify({ action: 'approve', decision_id: 'late-general',
+        group_ids: [general.id], expected_revision: latest.revision }),
+    })
+    assert.ok(stale.ok, await stale.clone().text())
+    assert.ok((await stale.json()).data.conflicts.some(conflict => conflict.group_id === general.id))
     await page.reload()
-    const document = (await (await fetch(url)).json()).data.document
+    const document = (await read()).document
     assert.deepEqual(document.edges.map(edge => [edge.source_card, edge.target_card]), [['brief', 'check']])
-    assert.equal(document.cards.find(card => card.id === 'check').acceptance_requirements[1].document.segments[0].source.card_id, 'brief')
+    const items = document.cards.find(card => card.id === 'check').acceptance_requirements
+    assert.deepEqual(items.map(item => item.id), ['keep', 'hand', 'general'])
+    assert.equal(items[2].content, '人工保留远景')
+    assert.equal(items[0].content, '保持光线')
+    assert.equal(items[1].document.segments[0].source.card_id, 'brief')
     assert.deepEqual((await (await fetch(url + '/runtime')).json()).data.runs, [])
     assert.deepEqual((await (await fetch(url + '/checks/check/reports')).json()).data, [])
     await openCanvasCard(page, 'check')
     await page.getByRole('tab', { name: '验收要求' }).click()
     const explicit = page.getByRole('textbox', { name: '要求内容 2' })
-    assert.match(await explicit.textContent(), /右手握伞/)
+    assert.match(await explicit.textContent(), /右手始终握伞/)
     assert.equal(await explicit.isEditable(), true)
   } else if (process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
     const url = canvasApi + '/' + free.id
