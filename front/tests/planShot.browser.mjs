@@ -6,7 +6,8 @@ const still = process.argv.includes('--still')
 const local = process.argv.includes('--local-handoff')
 const handoff = local || process.argv.includes('--handoff')
 const bridge = process.argv.includes('--bridge')
-const margin = bridge || handoff || process.argv.includes('--margin')
+const videoPrompt = process.argv.includes('--video-prompt')
+const margin = bridge || videoPrompt || handoff || process.argv.includes('--margin')
 const alternative = process.argv.includes('--alternative')
 const mixed = process.argv.includes('--mixed')
 const segments = mixed || alternative || process.argv.includes('--segments')
@@ -17,14 +18,14 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: bridge ? 37144 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: bridge ? 38144 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
 try {
   console.log(output)
   const page = await device()
-  if (bridge || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
+  if (bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -45,6 +46,15 @@ try {
     scenes[0].participants = ['桌左', '桌右'].map((position, i) =>
       ({ id: 'player' + i, object_id: 'lin', name: '林渡', position }))
     scenes[0].items[0] = { id: 'dawn', kind: 'action', text: '林渡递表，另一位林渡接住。', participant_ids: ['player0', 'player1'] }
+  }
+  if (images) {
+    script.objects.push({ id: 'jiang', name: '江涛', origin: 'manual' })
+    scenes[0].participants.push({ id: 'mentioned', name: '江涛', object_id: 'jiang' })
+    scenes[0].items[0] = {
+      id: 'dawn', kind: 'dialogue', text: '把表交给江涛。',
+      participant_ids: ['player0', 'player1', 'mentioned'],
+      participation: { player0: { roles: ['speaker'] }, player1: { roles: ['listener'] }, mentioned: { modes: ['mentioned'] } },
+    }
   }
   await send(path, { structured_script: script }, 'PATCH')
   const list = url + '&canvases=' + id
@@ -81,6 +91,7 @@ try {
   const fields = { 创作意图: '以远声衬出寂静', 画面: '清晨空厂', 声音: '远处一声汽笛', 拍法: '固定机位留白', 预计秒数: '4.5' }
   if (margin) Object.assign(fields, { 创作意图: '完整呈现敲门与转身', 画面: '门前背影', 声音: '第七秒第三声落下', 拍法: '连续跟拍', 预计秒数: '12' })
   if (staging) Object.assign(fields, { 画面: '递接特写', 创作意图: '交代流向', 动作阶段: '接表', 承接要求: '保持桌边站位' })
+  if (images) Object.assign(fields, { 画面: '递接特写，青年不露脸', 声音: '把表交给江涛。' })
   for (const [label, value] of Object.entries(fields)) await page.getByLabel(label, { exact: true }).fill(value)
   if (staging) {
     await click('安排林渡 · 桌左')
@@ -105,7 +116,7 @@ try {
     image = uploaded.id
     await page.getByRole('button', { name: '指定本镜图片' }).first().click({ timeout: 5000 })
     await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
-    await page.getByLabel('图片用途').fill('只参考右手')
+    await page.getByLabel('图片用途').fill('正面体态参考')
     await page.getByLabel('图片输入顺序').fill('2', { timeout: 4000 })
     if (spans) {
       await page.getByRole('button', { name: '新增动作片段' }).first().click({ timeout: 5000 })
@@ -136,6 +147,8 @@ try {
       assert.equal(a.spans[0].reference.input_order, 1)
       assert.equal((await send(studio + '/files/' + image)).plan_locations[1].span_id, a.spans[0].id)
     }
+    assert.deepEqual(result.shots[0].staging.players.map(p => p.participant_id), ['player0', 'player1'])
+    assert.ok(!result.shots[0].staging.players[1].reference)
     assert.equal(result.shots[0].staging.players[0].reference.file_id, image)
     assert.equal(result.shots[0].staging.players[0].reference.input_order, 2)
     assert.equal((await send(studio + '/files/' + image)).plan_locations[0].participant_id, 'player0')
@@ -212,6 +225,12 @@ try {
       if (bridge) await page.getByLabel('承接画面来源').selectOption('last_frame', { timeout: 3000 })
       await page.getByLabel('声音起止').first().fill('第七秒结束第三声')
       await page.getByLabel('声音起止').last().fill('不重放第三声')
+      if (videoPrompt) {
+        await page.getByLabel('本镜起始状态').fill('门前举手', { timeout: 4000 })
+        await page.getByLabel('本镜结束状态').fill('背对门')
+        await page.getByLabel('动作与运镜').first().fill('缓推，敲门三声')
+        await page.getByLabel('停顿').first().fill('每声之间停一秒')
+      }
       await page.getByLabel('承担次数').first().fill('3')
       await page.getByLabel('承担次数').last().fill('0')
       assert.match(await page.getByRole('group', { name: /主拍法/ }).innerText(), /5 \/ 8\s+秒/)
@@ -239,6 +258,41 @@ try {
         assert.deepEqual(result.video_positions[1].references, [])
         assert.deepEqual(await send(detail), result)
       }
+    }
+    if (videoPrompt) {
+      const texts = page.getByLabel('视频提示词正文')
+      await texts.first().waitFor({ timeout: 4000 })
+      assert.match(await texts.first().inputValue(), /门前举手.*连续跟拍.*缓推，敲门三声.*每声之间停一秒.*第七秒结束第三声.*尚未转身.*余量 1 秒.*保持/s)
+      assert.doesNotMatch(await texts.first().inputValue(), /完整呈现敲门与转身/)
+      assert.equal(await texts.count(), 1)
+      await page.locator('p').filter({ hasText: /7–12 秒.*请补充本段动作与运镜/ }).waitFor({ timeout: 4000 })
+      const commitVideo = async button => {
+        const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await button.click()
+        const response = await receipt
+        assert.ok(response.ok(), await response.text())
+        result = (await response.json()).data
+        assert.deepEqual(await send(detail), result)
+      }
+      const savePrompt = page.getByRole('button', { name: '保存视频正文' })
+      await commitVideo(savePrompt.first())
+      const first = result.position_prompts[0]
+      assert.equal(first.basis.position.segment.count, 3)
+      await click('直配视频')
+      await page.getByLabel('动作与运镜').last().fill('第三声后转身，带出走廊')
+      await page.getByLabel('对白', { exact: true }).last().fill('谁在那儿')
+      await commitVideo(page.getByRole('button', { name: '保存视频安排' }))
+      await texts.nth(1).waitFor()
+      const tail = await texts.nth(1).inputValue()
+      assert.match(tail, /第三声已落，尚未转身.*第三声后转身，带出走廊.*谁在那儿.*不重放第三声.*背对门/s)
+      assert.doesNotMatch(tail, /敲门三声|第七秒结束第三声|每声之间/)
+      await texts.nth(1).fill(tail.replace('不重放第三声', ''))
+      await page.getByText(/请核对覆盖和先后顺序.*不重放第三声/).waitFor()
+      await texts.nth(1).fill(tail + '，停稳')
+      await commitVideo(savePrompt.nth(1))
+      assert.deepEqual(result.position_prompts[0], first)
+      assert.equal(result.position_prompts[1].basis.position.segment.count, 0)
+      assert.equal(result.position_prompts[1].text, tail + '，停稳')
     }
     if (handoff) {
       await click('直配视频')
@@ -422,7 +476,13 @@ try {
   for (const session of [page, other]) {
     const region = session.getByRole('region', { name: '文字分镜' })
     const text = await region.innerText()
-    for (const word of [...Object.values(fields), ...(spans ? ['替身甲', '翻窗背影', '图1.1', '输入顺序 1'] : []), ...(images ? ['只参考右手', '输入顺序 2', image] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
+    for (const word of [...Object.values(fields), ...(spans ? ['替身甲', '翻窗背影', '图1.1', '输入顺序 1'] : []), ...(images ? ['正面体态参考', '输入顺序 2', image] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
+    if (videoPrompt) {
+      for (const [index, prompt] of result.position_prompts.entries()) {
+        assert.equal(await region.getByLabel('视频提示词正文').nth(index).inputValue(), prompt.text)
+        assert.equal(prompt.position_id, result.video_positions[index].position.position_id)
+      }
+    }
     if (margin) {
       for (const word of ['计划使用 12 秒', local ? '计划生成 15 秒' : '计划生成 13 秒', local ? '制作余量 3 秒' : '制作余量 1 秒', '重叠 0 秒', '费用未知',
         '素材实际时长未知', '后期', '保持姿态，不多敲或提前转身', '不重放第三声']) assert.ok(text.includes(word), word)
