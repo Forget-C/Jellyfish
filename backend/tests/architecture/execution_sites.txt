@@ -60,8 +60,10 @@ services/chat/laboratory.py send agent.ainvoke
 services/chat/laboratory.py send agent.astream
 services/chat/laboratory.py send build_chat_agent
 services/directing/ai.py generate_directing_result llm.invoke
-services/directing/storyboard_confirmation_feedback.py interpret_storyboard_feedback build_langchain_chat
-services/directing/storyboard_confirmation_feedback.py interpret_storyboard_feedback model.ainvoke
+services/directing/ai.py generate_directing_result llm.invoke
+services/directing/storyboard_confirmation_feedback.py interpret_storyboard_feedback request
+services/directing/storyboard_confirmation_feedback.py request build_langchain_chat
+services/directing/storyboard_confirmation_feedback.py request model.ainvoke
 services/directing/storyboard_harness.py _invoke agent.ainvoke
 services/directing/storyboard_harness.py _invoke build_chat_agent
 services/directing/storyboard_harness.py run agent.ainvoke
