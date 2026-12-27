@@ -12,10 +12,13 @@ const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-run
 assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
 const received = []
 let png
+const inputs = []
 const provider = createServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
-  received.push([request.method, request.url, JSON.parse(Buffer.concat(chunks)).prompt])
+  const body = JSON.parse(Buffer.concat(chunks))
+  inputs.push(body.images.map(image => Buffer.from(image.image_url.split(',')[1], 'base64')))
+  received.push([request.method, request.url, body.prompt])
   response.end(JSON.stringify({ data: [{ b64_json: png }] }))
 }).listen(0, '127.0.0.1')
 await once(provider, 'listening')
@@ -47,7 +50,7 @@ async function snapshot(read) {
     actor: (await read(role)).default_actor_id,
     gallery: await read(role + '/images'),
     portraits: await read(studio + '/entities/actor/' + actor + '/images'),
-    looks: await read(role + '/looks'),
+    replacement: await read(studio + '/entities/actor/' + replacement + '/images'),
   }
 }
 async function waitFor(read, task, expected) {
@@ -59,7 +62,8 @@ async function waitFor(read, task, expected) {
   }
   assert.fail(task + ' 未到达 ' + expected)
 }
-let before, reference
+const replacement = crypto.randomUUID()
+let before, reference, look, lookTask, delivered
 try {
   await send(studio + '/projects', { id: project_id, name: '切换前', style: '真人都市' })
   await send(studio + '/entities/character', { id, project_id, name: '许蓝' })
@@ -100,8 +104,19 @@ try {
       if (status === 'cancelled') await send(tasks + task + '/cancel', {})
     }
   }
+  // 同一队列中的有效造型按提交时的演员续办，换角不改变任务归属。
+  png = await image('orange')
+  look = await send(role + '/looks/prepare', { name: '风衣', request_id: crypto.randomUUID() })
+  const receipt = await send(role + '/looks/' + look.id + '/tasks', {
+    request_id: crypto.randomUUID(), model_id: 'story-image-model', view_angle: 'LEFT',
+    actual_actor_id: actor, references: [{ file_id: reference, role: 'design' }], additional_instruction: '银色纽扣',
+  })
+  lookTask = receipt.task_id
+  await send(studio + '/entities/actor', { id: replacement, project_id, name: '齐海' })
+  await assignActor(send, role, replacement)
   before = await snapshot(send)
-  assert.equal(before.actor, actor)
+  assert.equal(before.actor, replacement)
+  assert.equal((await send(tasks + lookTask + '/status')).status, 'queued')
   assert.equal((await send(tasks + samples[1].task + '/status')).status, 'queued')
   assert.equal((await send(tasks + samples[2].task + '/status')).status, 'cancelled')
   process.stdout.write(JSON.stringify({ received, tasks: samples.map(s => s.task) }) + '\n')
@@ -116,9 +131,28 @@ for (const restart of [false, true]) {
     const { page: tab, send: read } = current
     await current.control({ pause_worker: false })
     await waitFor(read, samples[1].task, 'failed')
+    const result = await waitFor(read, lookTask, 'succeeded')
+    assert.equal(result.outputs.length, 1)
+    const [output] = result.outputs
+    assert.equal(output.delivery_status, 'published')
+    const looks = await read(role + '/looks?include_pending=true')
+    assert.equal(looks.length, 1)
+    const [row] = looks
+    assert.equal(row.id, look.id)
+    assert.equal(row.images.length, 1)
+    assert.equal(row.images[0].file_id, output.file_id)
+    assert.equal(row.images[0].actual_actor.id, actor)
+    const job = row.tasks.find(item => item.task_id === lookTask)
+    assert.equal(job.generation.file_id, output.file_id)
+    const lookPrompt = job.generation.execution_prompt
+    assert.match(lookPrompt, /银色纽扣/)
+    delivered ??= looks
+    assert.deepEqual(looks, delivered)
+    files.set(output.file_id, Buffer.from(png, 'base64'))
+    process.stdout.write(JSON.stringify({ actor, replacement, lookTask, look: look.id, output }) + '\n')
     await tab.goto(origin + '/projects/' + project_id + '?tab=roles')
     await tab.getByRole('button', { name: '许蓝', exact: true }).click({ timeout: 45000 })
-    await tab.getByRole('button', { name: '默认演员 · 吴凡' }).waitFor()
+    await tab.getByRole('button', { name: '默认演员 · 齐海' }).waitFor()
     await tab.goto(origin)
     await tab.getByRole('button', { name: '任务中心', exact: true }).click()
     await tab.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
@@ -151,18 +185,18 @@ for (const restart of [false, true]) {
       await detail.waitFor({ state: 'hidden' })
     }
     const records = (await read(tasks + '?project_id=' + project_id)).items
-    assert.deepEqual(records.map(row => row.task_id).sort(), samples.map(s => s.task).sort())
+    assert.deepEqual(records.map(row => row.task_id).sort(), [...samples.map(s => s.task), lookTask].sort())
     assert.deepEqual(await snapshot(read), before)
     for (const [file, bytes] of files) {
       const response = await tab.request.get(studio + '/files/' + file + '/download')
       assert.ok(response.ok())
       assert.deepEqual(await response.body(), bytes)
     }
-    assert.equal(received.length, 1)
+    assert.deepEqual(inputs[1], [files.get(reference)])
+    assert.deepEqual(received, [['POST', '/v1/images/edits', '蓝衣'], ['POST', '/v1/images/edits', lookPrompt]])
     process.stdout.write(JSON.stringify({ restart, received, files: [...files.keys()] }) + '\n')
   } finally {
     await current.cleanup()
   }
 }
 provider.close()
-assert.deepEqual(received, [['POST', '/v1/images/edits', '蓝衣']])
