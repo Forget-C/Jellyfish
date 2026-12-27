@@ -621,7 +621,7 @@ export function StoryboardObjectDetail({ refreshing, shared, readingPositions, u
           bind(id, resource)
           if (adding && !name.trim() && resource) setName(resource.name)
         }} reloadAssets={reloadAssets} />
-      {!groupHeading && assetId && <Button disabled={busy} onClick={() => bind(null)}>{uiText("移除关联")}</Button>}
+      {!groupHeading && item.kind !== 'character' && assetId && <Button disabled={busy} onClick={() => bind(null)}>{uiText("移除关联")}</Button>}
     </div>}
     {!!references.length && <div className="storyboard-reference-reuse">
       {(showAll ? references : references.slice(0, 1)).map(({ resource, scenes }) =>
