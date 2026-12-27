@@ -25,3 +25,4 @@
 - 23.3　镜内起点 1 秒和未填分别指定前镜、后镜，经原有 apply_design 保存回读，只有目标镜 here，闪光缺口退出。backend 运行 `uv run --frozen pytest -q tests/agent_validation/test_plan_{constraints,split,shots}.py` 的等价虚拟环境命令，12 过，3 项受控提供方本地监听被沙箱拒绝。允许本地监听后单跑 test_plan_shots.py 全部 5 过。
 - 23.4　根目录 Node 24.22.1 运行 `CANVAS_TEST_PYTHON="$PWD/backend/.venv/bin/python" node front/tests/planConstraints.browser.mjs --flash`，端口 37123、38123。首败为拆镜预览缺少待定提示。补后章 09580e88、方案 0cbe6c4d 修订 5，关闭重开看到两镜与原说明，取消本镜调整 GET 不变，指定后镜后无多余闪光。身份准备后 analysis、direction、media 请求计数无增量。未验证自由文字语义、真实费用、主动建议及视频正向对照。
 - 合入后 `uv run pylint app` 10.00。ShotSplit 的 ESLint 初报两处宽松空值比较，改用数值类型判断后单文件 ESLint 和 `pnpm --dir front run typecheck` 通过。浏览器实测在等价类型判断修订前。
+- 51e864338 合入 bfb43099b，唯一冲突 front/openapi.json 按本树重新生成。与 bfb43099b 的规范仅替换为本票两项 schema 后逐值相同。重跑 constraints、split 两文件 10 过，类型检查通过，最终类型判断下 --flash 浏览器通过，章 3bbd4834、方案 307bbf8a 修订 5。
