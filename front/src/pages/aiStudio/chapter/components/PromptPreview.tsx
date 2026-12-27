@@ -3,21 +3,7 @@ import { useRef, type ComponentRef } from 'react'
 import type { ShotDesign, StillPosition, VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
-/** 只读本镜当前正式文字。采用依据仅供核对，不能用来补回失效来源。 */
-export function expandPrompt(text: string, designs: ShotDesign[]) {
-  const sources = new Map<string, string>()
-  for (const item of designs) {
-    if (item.status === 'elsewhere' || item.status === 'production' || item.status === 'conflict') continue
-    const value = item.status === 'exception' ? !item.changed && item.note : item.content.text
-    if (typeof value === 'string' && value.trim()) sources.set(item.source, value)
-  }
-  const uses: string[] = []
-  const expanded = text.replace(/\{\{设计:([^{}\n]*)\}\}/gu, (marker, source: string) => {
-    uses.push(source)
-    return sources.get(source) ?? marker
-  })
-  return { expanded, uses, sources }
-}
+import { expandPrompt } from './expandPrompt'
 
 export function PromptPreview({ row, designs, text, setEdit, busy, label }: {
   row: StillPosition | VideoPosition; designs: ShotDesign[]; text: string; setEdit: (text: string) => void
@@ -25,7 +11,7 @@ export function PromptPreview({ row, designs, text, setEdit, busy, label }: {
 }) {
   const t = useUiText()
   const input = useRef<ComponentRef<typeof Input.TextArea>>(null)
-  const { expanded, uses, sources } = expandPrompt(text, designs)
+  const { expanded, uses, sources, duplicate, lines } = expandPrompt(text, designs)
   function insert(source: string) {
     const field = input.current?.resizableTextArea?.textArea
     if (!field) return
@@ -48,6 +34,12 @@ export function PromptPreview({ row, designs, text, setEdit, busy, label }: {
         </Button> {source}
       </div>)}
       {uses.map((source, i) => <div key={i}>{t('动态引用')} {i + 1} · {source} · {sources.get(source) ?? t('待解析')}</div>)}
+      {duplicate >= 0 && <div>
+        {t('固定文字与动态引用重复，若为强调可保留')} · {duplicate + 1} · {lines[duplicate]}
+        <Button disabled={busy} onClick={() => setEdit(lines.filter((_, i) => i !== duplicate).join('\n'))}>
+          {t('移除这行固定文字')}
+        </Button>
+      </div>}
       <strong>{t('当前展开全文')} · {[...expanded].length} {t('字符')}</strong>
       <div aria-label={t('当前展开全文')} style={{ whiteSpace: 'pre-wrap' }}>{expanded}</div>
       <div>{'model_id' in row ? [row.model_id, row.mode, row.ratio, row.resolution, row.seconds + t('秒'),

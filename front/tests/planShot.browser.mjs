@@ -650,6 +650,26 @@ try {
     assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
   }
   assert.deepEqual(await storyboardRequests(other, controls).send(detail), result)
+  if (dynamic) {
+    const field = page.getByLabel('视频提示词正文').first()
+    const marker = '{{设计:["camera","mill"]}}'
+    assert.equal(await field.inputValue(), '开头' + marker + '，结尾')
+    await field.fill([direction, marker, '强调', marker, '对白：别动！'].join('\n'))
+    await page.getByText(/固定文字与动态引用重复/).first().waitFor({ timeout: 3000 })
+    const full = page.getByLabel('当前展开全文').first()
+    assert.equal(await full.textContent(), '摄影机全程跟拍\n摄影机全程跟拍\n强调\n摄影机全程跟拍\n对白：别动！')
+    const limit = page.getByLabel('手填字符上限').first()
+    await limit.fill('10', { timeout: 3000 })
+    await click('移除这行固定文字')
+    await page.getByText(/仍超限.*手动/).waitFor({ timeout: 3000 })
+    assert.equal(await full.textContent(), '摄影机全程跟拍\n强调\n摄影机全程跟拍\n对白：别动！')
+    await field.fill('{{设计:["camera","旧场"]}}')
+    await page.getByText(/技术问题.*待解析/).waitFor({ timeout: 3000 })
+    assert.doesNotMatch(await full.textContent(), /摄影机全程跟拍/)
+    await page.getByRole('button', { name: '取消编辑', exact: true }).click()
+    assert.equal(await full.textContent(), '开头摄影机全程跟拍，结尾')
+    assert.deepEqual(await send(detail), result)
+  }
   if (references) {
     for (const kind of ['图片', '视频']) {
       const field = page.getByLabel(kind + '提示词正文').first()
