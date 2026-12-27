@@ -41,6 +41,11 @@ export function positionTitle(shot: ShotDesignCard, id?: string | null) {
   return position && { label: positionLabels[position.purpose], number: index + 1 }
 }
 
+function RetainedInputs() {
+  const t = useUiText()
+  return <small>{t('转移或解除只改变制作归属。保留提示词、实际参考、模型、运行历史、下游使用和验收关联。')}</small>
+}
+
 export function ModelProduction({ document, target, disabled, onSelect }: {
   document: CanvasDocument; target: string; disabled: boolean; onSelect: (source: string) => void
 }) {
@@ -101,8 +106,11 @@ export function ProductionDialog({ shot, model, modelName, shotName, previous, d
       {previous ? <>
         <strong>{previous.name} → {shotName}</strong>
         <span>{modelName} · {t(productionLabels[previous.role])}</span>
-        <span>{t('保留验收关联 {{count}} 项', { count: checks.length })}{checks.length > 0 && ' · ' + checks.join('、')}</span>
       </> : <strong>{shotName} → {modelName}</strong>}
+      {(previous || existing) && <>
+        <RetainedInputs />
+        <span>{t('保留验收关联 {{count}} 项', { count: checks.length })}{checks.length > 0 && ' · ' + checks.join('、')}</span>
+      </>}
       {positions.length ? <Select virtual={false} aria-label={t('选择制作位置')} placeholder={t('选择制作位置')}
         value={selected} onChange={select} options={positions.map(item => ({
           value: item.position_id, label: t(positionLabels[item.purpose]) + ' ' + (item.index + 1) + (item.intent ? ' · ' + item.intent : ''),
@@ -178,6 +186,7 @@ export function ShotProductions({ shot, document, disabled, onTransfer, onChange
         {draft && <WorkbenchButton variant="primary" disabled={disabled || !draft.role || !options.some(option => option.value === draft.model_card_id)}
           onClick={confirm}>{t('确认关联')}</WorkbenchButton>}
       </Flex>}
+    {!disabled && items.length > 0 && <RetainedInputs />}
     {items.map(({ model_card_id: id }, index) => {
       const name = names.get(id) || id
       const position = segments.indexOf(index)
