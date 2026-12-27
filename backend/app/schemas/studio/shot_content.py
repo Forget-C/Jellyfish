@@ -1,4 +1,5 @@
 """方案与独立画布共用的镜头表达，不含各自的来源与归属。"""
+from uuid import UUID
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -12,10 +13,21 @@ class PlayerImage(BaseModel, extra="forbid", str_strip_whitespace=True):
     source: Literal["shot", "scene"]
 
 
-class ShotPlayer(BaseModel, extra="forbid", str_strip_whitespace=True):
+class ActionSpan(BaseModel, extra="forbid", str_strip_whitespace=True, allow_inf_nan=False):
+    """参与者在镜内承担的动作。替身为文字说明，未绑定真实选角。"""
+    id: UUID
+    action: str = Field(min_length=1)
+    start_seconds: float = Field(ge=0, strict=True)
+    end_seconds: float = Field(gt=0, strict=True)
+    performer: str = Field("", exclude_if=lambda v: not v)
+    reference: PlayerImage | Literal["none", "review"] | None = Field(None, exclude_if=lambda v: v is None)
+
+
+class ShotPlayer(BaseModel, extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation"):
     """按参与者编号记录本镜调度，同一故事身份可同时出现多次。"""
     participant_id: str = Field(min_length=1)
     reference: PlayerImage | Literal["none", "review"] | None = Field(None, exclude_if=lambda v: v is None)
+    spans: list[ActionSpan] = Field(default_factory=list, exclude_if=lambda v: not v)
     alias: str = ""
     interval: str = ""
     position: str = ""
@@ -67,6 +79,16 @@ class ShotContent(BaseModel):
 
     @model_validator(mode="after")
     def validate_expression(self):
+        for player in self.staging.players if self.staging else []:
+            ids = set()
+            previous_end = 0
+            for span in sorted(player.spans, key=lambda row: row.start_seconds):
+                if span.id in ids or not previous_end <= span.start_seconds < span.end_seconds <= self.duration:
+                    raise ValueError("请检查本人的动作片段编号和镜内时段，不能重复、重叠或越界")
+                if span.performer and isinstance(span.reference, PlayerImage) and span.reference.source == "scene":
+                    raise ValueError("替身请单独指定片段图片")
+                ids.add(span.id)
+                previous_end = span.end_seconds
         if not self.picture and not self.sound:
             raise ValueError("请填写画面或声音")
         return self
