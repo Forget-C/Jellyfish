@@ -102,6 +102,13 @@ try {
   await send(controls, { pause_worker: false })
   await page.getByText('已归档，待采用', { exact: true }).waitFor({timeout: 15000})
   const url = api + '/api/v1/film/tasks/' + task_id + '/result'
+  const key = response.request().headers()['idempotency-key']
+  assert.ok(key)
+  const reordered = await page.request.post(endpoint, {
+    headers: { 'Idempotency-Key': key },
+    data: { ...response.request().postDataJSON(), references: [...expected].reverse() },
+  })
+  assert.equal(reordered.status(), 409, await reordered.text())
   const result = await send(url)
   assert.equal(result.metadata.appearance_candidate.execution_prompt, prompt)
   assert.deepEqual(result.metadata.appearance_candidate.references, expected)

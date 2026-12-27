@@ -1,3 +1,4 @@
+import { retryReceipt } from './personReceipt.mjs'
 // 样本 E/G：按指定目标补入候选，核对成员与原任务。
 import { recordEvidence } from './appearance-evidence.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
@@ -11,6 +12,7 @@ const { api, studio, origin, device, cleanup } = await storyRuntime({
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
+  const peer = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send, track } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', { id: crypto.randomUUID(), name: '江边', style: '真人都市' })
@@ -107,14 +109,22 @@ try {
   assert.equal(await page.getByText('补为主图').count(), 0)
   assert.equal(await status(alternate.task).getByText('补为视角默认图').count(), 0)
   await send(controls, { unavailable_media_key: 'generated/' + alternate.task + '/0' })
+  await page.route('**/candidate-photos', async route => {
+    const [response, other] = await Promise.all([route.fetch(),
+      peer.request.post(append, { data: route.request().postDataJSON() })])
+    assert.equal(other.status(), 409, await other.text())
+    await route.fulfill({ response })
+  }, { times: 1 })
   const failed = await confirm(409)
   assert.deepEqual(await images(), [member])
   assert.equal((await send(file(side))).usage_status, 'history')
   await send(controls, { unavailable_media_key: null })
+  await retryReceipt(page, peer, api, '**/candidate-photos', data => data.map(row => row.id))
   const both = await confirm(201)
   assert.deepEqual(both, failed)
   const replay = await send(append, both)
   assert.equal(replay.length, 2)
+  assert.equal(await post({ ...both, images: [...both.images].reverse() }), 409)
   assert.equal(await post({ ...both, images: both.images.slice(1) }), 409)
   await page.context().close()
   const fresh = await device({ viewport: { width: 1440, height: 900 } })

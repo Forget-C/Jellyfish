@@ -1,3 +1,4 @@
+import { raceReceipt } from './personReceipt.mjs'
 // 样本 L：服务端已返回成功后只丢弃浏览器响应，独立公开读取核实每一步。
 import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
@@ -39,10 +40,10 @@ try {
     await button(action).click()
     for (let i = 0; i < 100 && !route; i++) await page.waitForTimeout(50)
     assert.ok(route, JSON.stringify(writes))
-    const response = await route.fetch()
-    assert.equal(response.status(), expected, await response.text())
+    await raceReceipt(route, client, api, expected, data =>
+      expected === 200 ? data === null : Array.isArray(data) ? data.map(row => row.id) : data.id)
     const body = route.request().postDataJSON()
-    recordEvidence({ dropping: url, status: response.status(), request: body.request_id ?? body.id })
+    recordEvidence({ dropping: url, status: expected, request: body.request_id ?? body.id })
     await route.abort('failed')
     if (expected === 201) await page.getByText(/未收到采用回执/).waitFor({ timeout: 4000 })
     return body
@@ -130,6 +131,14 @@ try {
   assert.equal(await post(append, { ...added, images: [{ ...added.images[0], task_id: spare.task, file_id: spare.file }] }), 409)
   const locations = async () => (await send(studio + '/files/' + front.file)).asset_locations.map(row => row.asset_id).sort()
   assert.deepEqual(await locations(), [original.id, created.id].sort())
+  for (const denial of [{ subject: ['default', 'artist'] }, { subject: ['another', 'admin'] },
+    { subject: ['default', 'admin'], denied_projects: [project.id] }]) {
+    await send(controls, denial)
+    const statuses = [await post(source, created), await changed(cast, assigned), await post(append, added)]
+    recordEvidence({ denial, statuses })
+    assert.ok(statuses.every(code => [403, 404, 409, 422].includes(code)))
+  }
+  await send(controls, { subject: ['default', 'admin'] })
   const actorUrl = actors + '/' + created.id
   const removal = await send(actorUrl + '/removal')
   const removed = await client.request.delete(actorUrl + '?review=' + removal.review)
@@ -140,6 +149,16 @@ try {
   assert.deepEqual(await list(), [original.id])
   assert.deepEqual(await locations(), [original.id])
   assert.deepEqual(await photos(original.id), [member])
+  const memberUrl = actors + '/' + original.id + '/images/' + member.id
+  const review = await send(memberUrl + '/removal')
+  const deleted = await client.request.delete(memberUrl + '?review=' + review.review)
+  assert.equal(deleted.status(), 200, await deleted.text())
+  const afterRemoval = await post(append, added)
+  recordEvidence({ afterRemoval })
+  assert.ok([404, 409].includes(afterRemoval))
+  assert.deepEqual(await photos(original.id), [])
+  assert.deepEqual(await locations(), [])
+  assert.deepEqual(await artifacts(), beforeReplay)
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(media_calls.map(row => row.body.n), [1, 1])
   assert.deepEqual(calls, [])

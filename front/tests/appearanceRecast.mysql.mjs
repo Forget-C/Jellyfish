@@ -28,7 +28,14 @@ try {
   const red = await upload('red'), blue = await upload('blue'), green = await upload('green')
 
   const actors = studio + '/entities/actor'
-  const actor = await send(actors, { id: crypto.randomUUID(), project_id: project.id, name: '江涛', hair: '黑发', facial_features: '鼻梁有痣' })
+  const templates = studio + '/prompts'
+  const template = await send(templates, {
+    category: 'actor_image', name: '江涛档案',
+    content: '第一版 {{purpose}} {{description}} {{visual_style}} {{style}} {{view_angle}} {{reference_instruction}} {{additional_instruction}}',
+  })
+  const templatePath = templates + '/' + template.id
+  const saved = await send(templatePath, { is_default: true }, 'PATCH')
+  const actor = await send(actors, { prompt_template_id: template.id, id: crypto.randomUUID(), project_id: project.id, name: '江涛', hair: '黑发', facial_features: '鼻梁有痣' })
   const profile = actors + '/' + actor.id
   const images = profile + '/images'
   const add = (file, view_angle) => send(images, { request_id: crypto.randomUUID(), file_id: file.id, view_angle })
@@ -62,6 +69,16 @@ try {
   assert.ok((await cover()).url.includes(red.id))
   await send(controls, { media_hold: true })
   await button('取用演员特征').click()
+  await button('取用原模板').click()
+  const [render] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/assets/draft/render')),
+    button('用正面预览文字替换外貌模板').click(),
+  ])
+  const snapshot = (await render.json()).data
+  assert.equal(snapshot.template_id, template.id)
+  assert.equal(snapshot.template_version, saved.version)
+  await page.waitForFunction(() => document.querySelector('textarea[aria-label="外貌模板"]')?.value.includes('第一版'))
+  assert.equal(await field('外貌模板').inputValue(), snapshot.execution_prompt)
   await field('角色表现要求').fill('十八岁')
   await page.getByRole('combobox', { name: '视角 1' }).click()
   await page.locator('.ant-select-item-option:visible').getByText('侧面', { exact: true }).click()
@@ -80,6 +97,8 @@ try {
   assert.equal(request.body.prompt, prompt)
   assert.deepEqual(request.body.images, [{ image_url: 'data:image/png;base64,' + red.buffer.toString('base64') }])
   assert.equal((await read()).status, 'running')
+  const revised = await change(templatePath, { content: template.content.replace('第一版', '第二版') }, 'PATCH')
+  assert.ok(revised.version > saved.version)
   await change(profile, { hair: '银发', expected_settings: { hair: '黑发' } }, 'PATCH')
   await change(roles, { description: '二十岁', expected_settings: { description: '十八岁' } }, 'PATCH')
   await change(images + '/' + alternative.id, {
@@ -106,6 +125,7 @@ try {
   assert.ok(!JSON.stringify(basis).includes('portrait_basis'))
   assert.equal(basis.portrait_actor_id, actor.id)
   assert.equal(basis.execution_prompt, prompt)
+  assert.equal(basis.direction.portrait_template, snapshot.execution_prompt.trim())
   assert.deepEqual(basis.references, [{ file_id: red.id, purpose: 'appearance' }])
   const [output] = result.outputs
   assert.equal(output.delivery_status, 'published')
@@ -218,6 +238,17 @@ try {
   assert.equal(requests.length, 3)
   assert.deepEqual(requests[1].body, request.body)
   assert.deepEqual(requests[2].body, {...request.body, prompt:latestPrompt, images:[{image_url:'data:image/png;base64,' + blue.buffer.toString('base64')}]})
+  // 任务只保存当时取用的文字。重新读取三张结果，核实未静默改用新模板。
+  for (const task of [result, original, latest]) {
+    const reopened = await send(api + '/api/v1/film/tasks/' + task.task_id + '/result')
+    assert.deepEqual(reopened.outputs, task.outputs)
+    const facts = reopened.metadata.appearance_candidate
+    assert.equal(facts.direction.portrait_template, basis.direction.portrait_template)
+    assert.equal(facts.execution_prompt, task.metadata.appearance_candidate.execution_prompt)
+  }
+  assert.deepEqual(await send(templatePath), revised)
+  assert.equal((await send(controls)).media_calls.length, 3)
+  record({ template: template.id, versions: [saved.version, revised.version], red: red.id, blue: blue.id, latestPrompt })
   const restored = await read()
   assert.deepEqual(restored.outputs, result.outputs)
   assert.deepEqual(restored.metadata, result.metadata)
