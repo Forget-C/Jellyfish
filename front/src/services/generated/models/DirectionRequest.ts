@@ -8,6 +8,10 @@ import type { PromptDraft } from './PromptDraft';
 import type { ShotReview } from './ShotReview';
 import type { StructureRequest } from './StructureRequest';
 export type DirectionRequest = {
+    /**
+     * 本人同一方案内同批分镜任务的共用操作编号。重试沿用原编号，省略表示单独授权。
+     */
+    storyboard_operation_id?: (string | null);
     prompt_correction?: (PromptCorrection | null);
     /**
      * 只读核对单份正文或同镜同拍法按时序连续的片段正文

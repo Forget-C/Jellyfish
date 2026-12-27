@@ -55,6 +55,8 @@ class PromptCorrection(BaseModel, extra='forbid'):
 
 
 class DirectionRequest(BaseModel):
+    storyboard_operation_id: UUID | None = Field(
+        None, description='本人同一方案内同批分镜任务的共用操作编号。重试沿用原编号，省略表示单独授权。')
     prompt_correction: PromptCorrection | None = None
     prompt_review: list[PositionPrompt] | None = Field(None, min_length=1, description="只读核对单份正文或同镜同拍法按时序连续的片段正文")
     writing: PromptDraft | None = Field(None, description='单独授权对该位置的现稿和已选引用智能编写')
@@ -565,6 +567,8 @@ async def submit_direction(db, chapter, plan_id, body):
     if body.revision != plan.revision:
         raise HTTPException(409, '方案已更新，请重新打开核对')
     profession = body.single_profession()
+    if body.storyboard_operation_id and not body.storyboard:
+        raise HTTPException(422, '只有分镜任务可以共用分镜操作额度')
     if body.structure and (not body.storyboard or body.redo or body.wait_for_scene or body.shot_review):
         raise HTTPException(422, "结构建议须单独授权")
     if body.shot_review and (not body.storyboard or body.wait_for_scene):
