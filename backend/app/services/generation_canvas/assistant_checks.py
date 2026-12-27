@@ -83,7 +83,8 @@ def assistant_check_tool(planning, turn_id, checkpoint):
             checks = CanvasChecks(db, planning.project_id)
             canvas = await checks.store.get(canvas_id, lock=True)
             session = await db.get(CanvasAssistantSession, canvas_id, with_for_update=True)
-            if not session or (session.pending_request or {}).get('command', {}).get('request_id') != turn_id or not session.pending_token:
+            if (not session or (session.pending_request or {}).get('command', {}).get('request_id') != turn_id
+                    or not session.pending_token or session.pending_token != checkpoint.access.token):
                 return '本轮已结束，未提交验收。'
             report_id = digest([canvas_id, session.conversation_generation, turn_id, runtime.tool_call_id])[:32]
             kind = '衔接检查' if joint else '单次验收'
@@ -97,19 +98,27 @@ def assistant_check_tool(planning, turn_id, checkpoint):
                     or changed or session.pending_request.get('instructions')):
                 return '请先核对并保存最新输入，按本轮范围重新发起验收。'
             try:
+                change_model = False
                 if check_model_id:
                     card = next(item for item in saved.cards if item.id == card_id)
                     effective = card.model_copy()
                     await checks.check_model(effective)
-                    if check_model_id != effective.check_model_id:
-                        return await _confirm_model(checks, canvas, saved, card, check_model_id, report_id)
-                if joint:
+                    change_model = check_model_id != effective.check_model_id
+                if change_model:
+                    result = await _confirm_model(checks, canvas, saved, card, check_model_id, report_id)
+                elif joint:
                     result = await _joint_review(checks, canvas_id, card_id, report_id, receipt, check_model_id, materials)
                 elif focus:
                     result = await _review(checks, canvas, card_id, report_id, receipt, focus,
                                            run_id, node_id, position, check_model_id, target_card_id)
                 else:
                     result = await _batch(checks, canvas, card_id, report_id, stage, keys, check_model_id, user, session, checkpoint, material_tokens, quality, materials)
+                # Commit the native tool reply with the reports, before graph persistence.
+                pending = session.pending_request
+                bindings = pending['tool_bindings']
+                key = runtime.tool_call_id
+                binding = {**bindings[key], 'reply': result, 'status': 'success'}
+                session.pending_request = {**pending, 'tool_bindings': {**bindings, key: binding}}
                 await db.commit()
                 return result
             except CanvasDomainError as error:
@@ -131,7 +140,6 @@ async def _confirm_model(checks, canvas, saved, card, model_id, request_id):
         return '未更改验收模型，未提交验收。'
     await checks.store.save(canvas.id, CanvasSave(request_id=request_id, expected_revision=canvas.revision,
                                                   document=saved.model_dump(mode='json')))
-    await checks.db.commit()
     return '已保存验收模型，请刷新画布后重新核对验收计划。本次未提交验收。'
 
 

@@ -147,3 +147,42 @@ export async function verifyIntent(input) {
   await verifyPendingProposal({ ...input, admission })
   assert.deepEqual((await get()).document, before.document)
 }
+
+export async function verifyBatch({ page, panel, open, admission, canvas, requests, readCanvasChat, singleCard, designDelivery }) {
+  const accepted = await admission
+  assert.equal(accepted.status(), 202)
+  const { turn_id: id } = (await accepted.json()).data
+  const mixed = singleCard === 'mixed'
+  const verify = async () => {
+    await panel.getByText(/请核对镜头设计。/).last().waitFor()
+    const turn = (await readCanvasChat(canvas.id)).turns.find(item => item.request_id === id)
+    assert.equal(requests.length, 3)
+    const tools = requests.at(-1).filter(item => item.role === 'tool')
+    assert.deepEqual(tools.map(item => item.name), ['read_canvas', 'preview_canvas_changes'])
+    const read = JSON.parse(tools[0].content)
+    assert.equal(read.revision, turn.context.revision)
+    assert.equal(read.cards[0].prompt.segments[0].text, '快速推近')
+    const preview = JSON.parse(tools[1].content)
+    assert.deepEqual(preview.issues, turn.proposal_issues)
+    assert.deepEqual(preview.issues.map(i => [i.group, i.operation, i.source_card, i.target_card]),
+      [[mixed ? 3 : 1, 3, 'script', 'shot']])
+    assert.deepEqual(preview.proposal ?? null, turn.proposal ?? null)
+    assert.equal(turn.reply.split(designDelivery).length, 2)
+    const visible = await panel.innerText()
+    assert.ok(visible.includes(designDelivery), visible)
+    assert.ok(visible.includes(preview.issues[0].message), visible)
+    if (mixed) {
+      await panel.locator('.canvas-assistant-decision-slot').getByText('模型建议', { exact: true }).first().waitFor()
+      assert.deepEqual(turn.proposal.groups.map(group => [group.title, group.state, group.edits.length]),
+        [['推近速度', 'pending', 1], ['节奏备注', 'pending', 1]])
+    } else {
+      assert.ok(!turn.proposal)
+      assert.match(turn.reply, /尚未生成可审批的修改/)
+    }
+  }
+  await verify()
+  await page.reload()
+  await open()
+  await verify()
+  console.log(singleCard, canvas.id, id)
+}
