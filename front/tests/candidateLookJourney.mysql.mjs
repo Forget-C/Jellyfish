@@ -1,4 +1,5 @@
 // 52 从未保存角色的归档候选连续制作工装、补图、换角重制及局改。
+import { editLook, selectImage } from './lookConfirmations.mjs'
 import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -314,7 +315,10 @@ try {
   await button('默认演员 · 江涛').click()
   await page.getByRole('radio', { name: '张晨', exact: true }).check()
   await page.getByText('从「江涛」换为「张晨」。保留演员档案、角色设定、长期参考和已有定妆照。', { exact: true }).waitFor()
+  const previous = page.waitForRequest(r => r.url().endsWith('/default-actor') && r.method() === 'PUT')
   await button('保存选角').click()
+  const previousChoice = (await previous).postDataJSON()
+  assert.ok(previousChoice.request_id)
   await button('默认演员 · 张晨').waitFor()
   assert.deepEqual(await send(looks), [savedLook])
   assert.equal((await send(role)).references[0].file_id, unused.file_id)
@@ -407,6 +411,57 @@ try {
   assert.equal((await send(role)).default_actor_id, replacement.id)
   recordEvidence({ work, updated })
 
+  // 逐图核对历史文件、当前资料与原任务。打开详情再返回不能改变选套或生成新图。
+  const history = await send(looks + '?include_pending=true')
+  assert.equal(history.flatMap(look => look.images).length, 5)
+  for (const look of history) {
+    await enter(look.name)
+    for (const image of look.images) {
+      const job = look.tasks.find(row => row.generation?.file_id === image.file_id)
+      assert.ok(job, image.file_id)
+      const basis = (await send(tasks + '/' + job.task_id + '/result')).look_basis
+      const card = page.getByRole('group').filter({ has: page.locator('img[src*="' + image.file_id + '"]') })
+      await card.getByText('本图生成记录', { exact: true }).click()
+      const record = page.getByRole('dialog', { name: '生成记录' })
+      await record.getByText(job.task_id, { exact: true }).waitFor()
+      await record.getByText(basis.execution_prompt, { exact: true }).waitFor()
+      assert.equal(await record.locator('img[alt]:not([alt=""])').count(), basis.references.length)
+      for (const ref of basis.references) {
+        const thumbnail = record.locator('img[alt]:not([alt=""])[src*="' + ref.file_id + '"]')
+        await thumbnail.evaluate(node => node.decode())
+        await thumbnail.click({ force: true })
+        await page.locator('.ant-image-preview-img[src*="' + ref.file_id + '"]').waitFor()
+        await page.locator('.ant-image-preview-close').click()
+        await page.locator('.ant-image-preview-img').waitFor({ state: 'hidden' })
+        if (!ref.source_id) continue
+        const current = await send(entities + ref.source_kind + '/' + ref.source_id)
+        const resource = record.getByRole('button', { name: '查看资料 · ' + current.name, exact: true })
+        if (current.thumbnail) await resource.locator('img').evaluate(node => node.decode())
+        await resource.click()
+        const detail = page.getByRole('dialog', { name: current.name, exact: true })
+        assert.ok((await detail.getByRole('link', { name: '查看完整详情' }).getAttribute('href')).includes(ref.source_id))
+        await detail.locator('img[src*="' + ref.file_id + '"]').first().evaluate(node => node.decode())
+        await detail.getByRole('button', { name: '返回编辑' }).click()
+        await detail.waitFor({ state: 'hidden' })
+      }
+      await record.getByRole('button', { name: '查看原任务' }).click()
+      const task = page.getByRole('dialog', { name: '任务结果' })
+      await task.getByText(basis.execution_prompt, { exact: true }).first().waitFor()
+      await task.getByText(/图片模型 · gpt-image-1/).first().waitFor()
+      for (const text of Object.values(basis.instructions)) {
+        assert.ok(text)
+        await task.getByText(text, { exact: true }).first().waitFor()
+      }
+      await task.locator('.ant-modal-close').click()
+      await task.waitFor({ state: 'hidden' })
+      await card.getByText('本图生成记录', { exact: true }).waitFor()
+      console.log('verified record', basis.action, image.file_id, job.task_id)
+    }
+  }
+  assert.deepEqual(await send(looks), before)
+  assert.deepEqual(await send(looks + '?include_pending=true'), history)
+  assert.equal((await send(controls)).media_calls.length, 8)
+
   // 对照两个缺少唯一人选的套，先核对阻断，再分别选明确来源、明确留空。
   const stage = async (color, person) => {
     const file = await picture(color, color)
@@ -434,8 +489,79 @@ try {
     assert.ok(await submitButton.isEnabled())
     recordEvidence({ name, images, decision: other ? actor.id : null })
   }
+  // 同一候选原套先已收到侧面。第二次补图等另一窗口改完以后才返回。
+  await enter(work.name)
+  const peer = await device({ viewport: { width: 1440, height: 900 } })
+  const { send: change } = storyboardRequests(peer, controls)
+  const target = looks + '/' + work.id
+  const lateRef = { source_kind: 'actor', source_id: actor.id, source_image_id: main.id,
+    role: 'identity', file_id: main.file_id, view_angle: 'FRONT' }
+  await send(controls, { media_hold: true })
+  const { task_id } = await send(target + '/tasks', {
+    request_id: crypto.randomUUID(), view_angle: 'LEFT', actual_actor_id: actor.id,
+    model_id: 'story-image-model', references: [lateRef], additional_instruction: '加长袖口',
+  })
+  const waitFor = async read => {
+    for (let i = 0; i < 120; i++) {
+      const value = await read()
+      if (value) return value
+      await page.waitForTimeout(250)
+    }
+    assert.fail('未收到补图回执 ' + task_id)
+  }
+  const { body } = await waitFor(async () => (await send(controls)).media_calls[8])
+  assert.ok(body.prompt.includes('加长袖口'))
+  assert.equal(body.images.length, 1)
+  assert.deepEqual(Buffer.from(body.images[0].image_url.split(',')[1], 'base64'), await download(main.file_id))
+  const casting = role + '/default-actor'
+  const description = '巡夜人，仍保留原工装'
+  await change(role, { description, expected_settings: { description: (await change(role)).description } }, 'PATCH')
+  await change(casting, { actor_id: null, expected_actor_id: replacement.id }, 'PUT')
+  await change(looks + '/preferred', { look_id: updated.id, expected_look_id: null }, 'PUT')
+  await editLook(change, target, { description: '金色纽扣' })
+  await selectImage(change, target, source.id, 'primary')
+  const stale = await page.request.put(casting, { data: { actor_id: actor.id, expected_actor_id: replacement.id } })
+  assert.equal(stale.status(), 409)
+  await send(casting, previousChoice, 'PUT')
+  assert.equal((await change(role)).default_actor_id, null)
+  const choice = page.locator('button[aria-pressed]').getByText(remake, { exact: true })
+  await choice.click()
+  await send(controls, { media_hold: false })
+  const task = tasks + '/' + task_id
+  await waitFor(async () => (await send(task + '/status')).status === 'succeeded')
+  const { outputs, look_basis } = await send(task + '/result')
+  assert.equal(outputs.length, 1)
+  assert.equal(outputs[0].delivery_status, 'published')
+  assert.equal(look_basis.execution_prompt, body.prompt)
+  assert.equal(look_basis.model_name, body.model)
+  assert.equal(body.n, 1)
+  assert.equal(look_basis.count, body.n)
+  assert.deepEqual(look_basis.references, [lateRef])
+  assert.equal(look_basis.actual_actor.id, actor.id)
+  assert.equal(look_basis.look_id, work.id)
+  await page.locator('button[aria-pressed=true]').getByText(remake, { exact: true }).waitFor()
+  const file = outputs[0].file_id
+  assert.equal((await download(file)).readUInt32BE(16), 89)
+  await change(target + '/tasks/' + task_id + '/delivery?file_id=' + file, {})
+  const final = await send(looks + '?include_pending=true')
+  const old = final.find(row => row.id === work.id)
+  const current = final.find(row => row.id === updated.id)
+  assert.ok(current.preferred)
+  assert.deepEqual(current.images, updated.images)
+  assert.equal(old.description, '金色纽扣')
+  assert.deepEqual(old.images.filter(row => row.is_primary).map(row => row.id), [source.id])
+  assert.equal(old.images.length, work.images.length + 1)
+  assert.deepEqual(old.images.filter(row => row.is_view_default).map(row => row.id).sort(),
+    work.images.filter(row => row.is_view_default).map(row => row.id).sort())
+  assert.deepEqual(old.images.map(row => row.file_id).sort(), [...work.images.map(row => row.file_id), file].sort())
+  const late = old.images.find(row => row.file_id === file)
+  assert.equal(late.actual_actor.id, actor.id)
+  assert.equal(old.tasks.find(row => row.task_id === task_id).archived_file_id, file)
+  assert.equal((await send(role)).default_actor_id, null)
+  assert.equal((await send(role)).description, description)
+  recordEvidence({ task_id, file, old: old.id, preferred: current.id, stale: stale.status(), body: body.prompt })
   const runtime = await send(controls)
-  assert.equal(runtime.media_calls.length, 8)
+  assert.equal(runtime.media_calls.length, 9)
   assert.deepEqual(runtime.calls, [])
   recordEvidence({ media: runtime.media_calls.length, calls: runtime.calls })
 } finally {

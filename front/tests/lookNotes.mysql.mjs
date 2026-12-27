@@ -5,7 +5,7 @@ import { storyboardRequests } from './browser-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  env: { PORTRAIT_BROWSER_FIXTURE: '1' },
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
   prefix: 'jellyfish-s05a4-t26-', port: 25262, apiPort: 25263,
 })
 try {
@@ -152,6 +152,18 @@ try {
   await click('正面 #' + temporary.source_image_id)
   await click('应用参考')
   const umbrella = page.getByRole('button', { name: '查看资料 · 暂借雨伞' })
+  await umbrella.waitFor()
+  // 已打开编辑时收回项目权限。旧按钮必须重新核权，不能展开详情。
+  const subject = ['default', 'admin']
+  await send(controls, { subject, denied_projects: [id] })
+  const denied = page.waitForResponse(response => response.url().endsWith('/entities/prop/' + temporary.source_id))
+  await umbrella.click()
+  assert.ok([403, 404].includes((await denied).status()))
+  await page.getByText(/来源已不可用，请重新选择|无权查看资料，请联系管理员/).first().waitFor()
+  assert.equal(await umbrella.count(), 0)
+  assert.equal(await page.getByRole('dialog', { name: '暂借雨伞' }).count(), 0)
+  await send(controls, { subject })
+  await page.getByRole('button', { name: '重试', exact: true }).click()
   await umbrella.waitFor()
   const deleted = await page.request.delete(entities + 'prop/' + temporary.source_id)
   assert.ok(deleted.ok(), await deleted.text())
