@@ -27,7 +27,11 @@ def test_independent_review(verdict):
         result = task['result']
         stage, = result['stages']
         print(task['task_id'], stage, result['budget']['task']['used'])
-        assert result['budget']['task']['used']['corrections'] == 0
+        for layer in ('task', 'operation'):
+            used = result['budget'][layer]['used']
+            assert (used['requests'], used['tools'], used['corrections']) == (2, 0, 0)
+        for row in receipts[2:]:
+            assert '自主修正 0/' in row['request']['messages'][0]['content']
         assert len(receipts) == 4
         initial = json.loads(receipts[2]['request']['messages'][-1]['content'])
         system, user = receipts[3]['request']['messages']
