@@ -210,3 +210,13 @@ def test_inference_only_tool_requires_remaining_tokens(resource):
     assert (result.decision.action, result.decision.reason) == ("stop", "no_followup")
     assert result.ledger == ledger
     assert ae.reserve_work(accepted, ledger, CURRENT, replace(tool, tool_value="evidence")).decision.action == "continue"
+
+
+def test_last_response_with_model_output_limit_and_no_token_budget():
+    """V1-06 单次输出能力不代表已声明累计 Token 额度。"""
+    accepted, ledger = received()
+    ledger = replace(ledger, budget=replace(ledger.budget, model={"output": 100}))
+    tool = ae.WorkRequest(ae.CallRef("query", "turn1", "tool", SCOPE), tool_value="inference")
+    result = ae.reserve_work(accepted, ledger, CURRENT, tool)
+    assert (result.decision.action, result.decision.reason) == ("stop", "no_followup")
+    assert result.ledger == ledger

@@ -46,12 +46,15 @@ def call_restriction(decision: ExecutionDecision, ref: CallRef) -> str | None:
 
 def _followup(budget):
     # 仅排除连最小一次推理也无法容纳的情况，实际外发仍按完整内容申请。
+    request = check_budget(budget, {"requests": 1})
+    if request.reason == "exhausted":
+        return request
     resources = {"input", "output"}
     limits = (budget.model, *(layer.limits for layer in budget.layers.values()))
     minimum = {"requests": 1}
     for layer in limits:
         minimum.update(dict.fromkeys(resources.intersection(layer), 1))
-    return check_budget(budget, minimum)
+    return check_budget(budget, minimum) if len(minimum) > 1 else request
 
 
 def reserve_work(
