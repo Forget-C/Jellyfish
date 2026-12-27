@@ -2,6 +2,7 @@
 import json
 import os
 from io import BytesIO
+from time import monotonic
 from uuid import uuid4
 
 from PIL import Image
@@ -320,10 +321,44 @@ def test_plan_staging():
             assert report['status'] == 'blocked' and not report.get('writing')
             assert diagnostic in report['text'] and '解决 0 · 仍存 1' in report['text'], report
             assert not replies.queue and data(client.get(path)) == updated
+        # J-02。两个候选只改变图2身份。以实际生成回执发起独立审查，仅修正错位项。
+        assert len(receipts) == 62
+        assert data(client.post(path + '/editor', json=dict(action='renew', edit_token=base['edit_token'])))['writable']
+
+        def measure(payload, *responses):
+            offset = len(receipts)
+            started = monotonic()
+            replies.queue.extend([(lookup, 'tool_calls'), *((response, 'stop') for response in responses)])
+            record = execute(client, worker, client.post(url, json=dict(payload, request_id=str(uuid4()))))
+            assert record['status'] == 'succeeded', record
+            usage = record['usage']
+            print('J-02', record['task_id'], round((monotonic() - started)*1000), usage['stages'])
+            assert sum(s['requests'] for s in usage['stages'].values()) == len(receipts) - offset == len(responses)+1
+            assert data(client.get(path)) == updated
+            return record
+
+        good = '桌边双人合照，图1为桌右老年，图2为桌左青年'
+        for text, issues in [(good, []), (good.replace('桌左青年', '桌右老年'), [finding])]:
+            def compose(request):
+                return json.dumps(dict(json.loads(propose(request)), text=text))
+
+            candidate = measure(body, compose)['result']['writing']
+            assert candidate == dict(rewritten, text=text)
+            checked = measure(dict(review, prompt_review=[candidate]), json.dumps(dict(findings=issues)))
+            assert text in receipts[-1]['request']['messages'][-1]['content']
+            assert checked['result']['prompt_review'] == [dict(item, source=refs[1]) for item in issues]
+
+        def repair(request):
+            return json.dumps(dict(json.loads(fix(request)), text=good))
+
+        repaired = measure(dict(correction, prompt_correction=dict(review_id=checked['task_id'], index=0)),
+                           repair, '{"resolved":true,"findings":[]}')
+        assert repaired['result']['writing'] == dict(rewritten, text=good)
+        assert '发现 1 · 解决 1 · 仍存 0 · 新增 0' in repaired['result']['text']
         client.patch(MODEL, json=dict(capability_profile=dict(tool_results=False))).raise_for_status()
         unavailable = client.post(url, json=dict(body, request_id=str(uuid4())))
         assert unavailable.status_code == 400 and '工具结果' in unavailable.text
-        assert len(receipts) == 62 and data(client.get(path)) == updated
+        assert len(receipts) == 73 and data(client.get(path)) == updated
         locations = data(client.get(files + file_id))['plan_locations']
         assert [(r['participant_id'], r['purpose']) for r in locations if r.get('position_id') == 'portrait'] == [
             ('right', '正文：体态'), ('left', '正文：主体')]
