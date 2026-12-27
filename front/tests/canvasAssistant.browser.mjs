@@ -29,7 +29,7 @@ const parameterRequest = '确认 2.5 秒设计时长并更新构图说明'
 const parameterDesign = '用 2.5 秒留出半拍，再切到近景。'
 let parameterRequests = 0
 const parameterQuestion = '镜头时长组只支持整秒。延长半拍到 3 秒，还是保留 2.5 秒设计、暂缓修改？'
-const parameterChoices = ['将镜头时长参数改为 3 秒，并在视频卡的设计正文中保留原先 2.5 秒的节奏说明，方便后续剪辑时对照', '暂缓这一项']
+const parameterChoices = ['将镜头时长参数改为 3 秒，并在视频卡的设计正文中保留原先 2.5 秒的节奏说明，方便后续剪辑时对照', '暂缓这一项', '保留并结束']
 const consecutiveQuestions = '/plan 依次确认情绪和视角'
 const replayedQuestion = '这一段要用哪种视角？'
 const replayedReply = '已确认情绪和视角'
@@ -2144,7 +2144,15 @@ try {
     }
     console.log('Verified per-card suggestions, typography, destructive scope and atomic multi-group choices on both canvases.')
   } else if (process.env.CANVAS_ASSISTANT_PARAMETER_ONLY) {
-    for (const [canvas, choice] of [[free, parameterChoices[0]], [scene, parameterChoices[1]]]) {
+    const cases = [[free, parameterChoices[0]], [scene, '先暂缓时长，仅保留构图说明']]
+    for (const answer of ['保留并结束', '无法确认', '拒答', '否', '放弃可选项']) {
+      const created = await fetch(canvasApi, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: answer }),
+      })
+      assert.ok(created.ok)
+      cases.push([(await created.json()).data, answer])
+    }
+    for (const [canvas, choice] of cases) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)
       const canvasUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id) : canvasApi + '/' + canvas.id
       const modelUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id, '/assistant/model', canvas.project_id)
@@ -2214,9 +2222,9 @@ try {
       assert.ok(await submit.isDisabled())
       await question.evaluate(el => el.scrollIntoView({ block: 'center' }))
       await question.screenshot({ path: join(output, storyboard ? 'question-narrow-dark.png' : 'question-desktop-light.png') })
-      if (storyboard) {
+      if (!parameterChoices.includes(choice)) {
         const custom = question.getByRole('textbox', { name: '自定义回答' })
-        await custom.fill('先暂缓时长，仅保留构图说明')
+        await custom.fill(choice)
         assert.ok(await submit.isEnabled())
         await custom.press('Enter')
       } else {
@@ -2227,13 +2235,34 @@ try {
       await question.waitFor({ state: 'hidden' })
       const proposal = activeDecision(approvalTitle)
       const written = choice === parameterChoices[0] ? 2 : 1
-      await proposal.getByText(`第 1 / ${written} 张`, { exact: true }).waitFor()
+      const ending = choice === '保留并结束'
+      if (ending) {
+        await panel.getByRole('button', { name: '送审', exact: true }).waitFor()
+        await page.reload()
+        await open()
+        await independentPreview.waitFor()
+        assert.equal(parameterRequests, sent)
+        assert.equal(await question.count(), 0)
+      } else {
+        await proposal.getByText(`第 1 / ${written} 张`, { exact: true }).waitFor()
+      }
+      const history = await readCanvasChat(canvas.id)
+      const turn = history.turns.at(-1)
+      assert.equal(turn.question_answers.at(-1).answer, choice)
+      assert.equal(turn.question_answers.at(-1).question_id, waiting.pending_question.id)
+      assert.equal((await (await fetch(canvasUrl)).json()).data.revision, revision)
       const stream = await fetch(api + session + '/events?follow=false&after=0')
       const asked = (await stream.text()).split('\n').filter(line => line.startsWith('data: '))
         .map(line => JSON.parse(line.slice(6))).filter(event => event.type === 'question.asked')
       assert.deepEqual(asked.map(event => event.detail.question.id), [waiting.pending_question.id])
-      console.log(canvas.id, waiting.pending_question.id, sent, parameterRequests)
+      console.log(choice, canvas.id, waiting.pending_question.id, sent, parameterRequests)
       await design.waitFor()
+      if (ending) {
+        assert.deepEqual(turn.preview, waiting.pending_question.preview)
+        assert.ok(turn.proposal_issues.length)
+        assert.ok(!history.pending_request && !turn.proposal)
+        continue
+      }
       await proposal.getByText('当前问题', { exact: true }).waitFor()
       assert.ok(await proposal.evaluate(el => el.scrollWidth <= el.clientWidth))
       const write = proposal.getByRole('button', { name: '同意', exact: true })
