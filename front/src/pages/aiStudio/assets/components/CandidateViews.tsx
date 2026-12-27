@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Alert, Button, Input, Select, Space, Spin } from 'antd'
+import { useEffect, useRef, useState } from 'react'
+import { Alert, Button, type GetRef, Input, Select, Space, Spin } from 'antd'
 import { LlmService, type AppearanceCandidateRequest, type ImageGenerationOptionsRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
@@ -30,14 +30,14 @@ export function useCandidateViews(referenceCount: number) {
   const mode = referenceCount ? model?.provider === 'openai' ? 'edit' : 'reference_image' : 'text_to_image'
   const rule = model?.effective_image_modes?.[mode]
   const max = rule?.max_outputs ?? 1
-  const obsolete = views.some(angle => !supportedViews.includes(angle))
-  const warning = obsolete ? t('旧视角已不可用，请重新选择。') : failed ? t('无法读取默认图片模型，请检查配置后重新打开。')
+  const obsoleteIndex = views.findIndex(angle => !supportedViews.includes(angle))
+  const warning = obsoleteIndex >= 0 ? t('旧视角已不可用，请重新选择。') : failed ? t('无法读取默认图片模型，请检查配置后重新打开。')
     : !model ? '' : !rule?.supported || rule.ratios && !rule.ratios.includes('1:1')
       ? t('当前模型不支持此生成方式或 1:1 比例，请调整参考图或图片模型。')
       : typeof rule.max_reference_images === 'number' && referenceCount > rule.max_reference_images
         ? t('当前模型最多允许 {{max}} 张参考图，请移除多余参考。', { max: rule.max_reference_images })
         : views.length > max ? t('请将候选数量减至 {{max}} 张以内。', { max }) : ''
-  return { model, views, setViews, max, warning, valid: !!model && !warning }
+  return { model, obsoleteIndex, views, setViews, max, warning, valid: !!model && !warning }
 }
 
 export function CandidateViews({ plan, prompt, disabled }: {
@@ -46,14 +46,22 @@ export function CandidateViews({ plan, prompt, disabled }: {
   disabled: boolean
 }) {
   const t = useUiText()
-  const { model, max, warning, views, setViews } = plan
+  const { model, max, warning, views, setViews, obsoleteIndex } = plan
+  const obsoleteView = useRef<GetRef<typeof Select>>(null)
+  const warningArea = useRef<HTMLDivElement>(null)
+  // 恢复入口会消失，让键盘从首个需重选的视角继续，并让低高度窗口也能看到原因。
+  useEffect(() => {
+    if (obsoleteIndex < 0 || disabled) return
+    obsoleteView.current?.focus()
+    warningArea.current?.scrollIntoView({ block: 'center' })
+  }, [obsoleteIndex, disabled])
   return <>
     {model && <p>{model.model_name} · {t('目标比例')} 1:1 · {t('{{count}} 次请求，每次一张，最多 {{max}} 张', { count: views.length, max })}</p>}
-    {warning ? <Alert type="warning" message={warning} /> : !model && <Spin size="small" />}
+    {warning ? <div ref={warningArea}><Alert type="warning" message={warning} /></div> : !model && <Spin size="small" />}
     {views.map((angle, index) => <div key={index} className="space-y-2">
       <Space wrap>
         <span>{t('视角')} {index + 1}</span>
-        <Select aria-label={t('视角') + ' ' + (index + 1)} value={supportedViews.includes(angle) ? angle : undefined} disabled={disabled}
+        <Select ref={index === obsoleteIndex ? obsoleteView : undefined} aria-label={t('视角') + ' ' + (index + 1)} value={supportedViews.includes(angle) ? angle : undefined} disabled={disabled}
           className="min-w-36" options={Object.entries(viewNames).map(([value, name]) => ({ value, label: t(name) }))}
           onChange={value => setViews(views.map((old, i) => i === index ? value : old))} />
         {views.length > 1 && <Button disabled={disabled} onClick={() => setViews(views.filter((_, i) => i !== index))}>
