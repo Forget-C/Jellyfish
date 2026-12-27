@@ -76,11 +76,23 @@ export function StructureReview({ plan, task, disabled, adopt }: {
   const label = (key: string) => t('第 {{count}} 镜', { count: (plan.shots ?? []).findIndex(shot => shot.id === key) + 1 })
   const shot = plan.shots?.find(item => item.id === row?.shot_id)
   const cue = plan.shot_designs?.[row?.shot_id]?.find(item => item.source === row?.source)
+  const range: string[] = task.metadata?.structure.ids ?? []
+  const next = [...range]
+  if (row && current && shot) {
+    const index = next.indexOf(shot.id)
+    if (action === 'move') next.splice(next.indexOf(row.destination), 0, ...next.splice(index, 1))
+    if (action === 'merge') next.splice(index, 2, label(shot.id) + ' + ' + label(row.second))
+    if (action === 'split') next.splice(index, 1, label(shot.id) + ' A', label(shot.id) + ' B')
+    if (action === 'add') next.splice(index + 1, 0, t('补镜'))
+    if (action === 'delete') next.splice(index, 1)
+  }
   if (hidden) return <Button onClick={() => setHidden(false)}>{t('重新查看建议')}</Button>
   return <article>
     <b>{t(actions[action])}</b> · {task.task_id.slice(0, 8)}
     {task.error && <p role="alert">{task.error}</p>}
     {row && current && shot ? <>
+      {action !== 'cue' && <p>{t('原顺序')} · {range.map(label).join(' / ')}<br />
+        {t('采用后')} · {next.map(key => range.includes(key) ? label(key) : key).join(' / ') || t('移除所选补镜')}</p>}
       <p>{[label(row.shot_id), shot.picture || shot.sound, shot.technique, cue?.content.position,
         row.destination && t('移动到') + label(row.destination), row.second && label(row.second), row.picture,
         typeof row.seconds === 'number' && t('{{count}} 秒', { count: row.seconds }), row.reason].filter(Boolean).join(' · ')}</p>

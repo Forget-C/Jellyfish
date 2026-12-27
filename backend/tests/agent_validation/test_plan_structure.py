@@ -40,17 +40,22 @@ def test_structure():
         request = dict(edit_token=token, request_id=str(uuid4()), revision=5, storyboard=True, target="mill",
                        structure=dict(action="cue", ids=ids[:2]))
         url = path + "/direction-tasks"
+        for patch in (dict(storyboard=False), dict(wait_for_scene="mill"), dict(redo=True),
+                      dict(structure=dict(action="cue", ids=ids[::2]))):
+            assert client.post(url, json=dict(request, **patch)).status_code == 422
         task = execute(client, worker, client.post(url, json=request))
         assert task["status"] == "succeeded", task.get("error")
         assert task["result"]["structure"] == proposal
         assert data(client.get(path)) == initial
         assert len(receipts) == 3 and "范围外人工稿" not in json.dumps(receipts[1:], ensure_ascii=False)
         assert "人工全景" in receipts[-1]["request"]["messages"][-1]["content"]
+        assert client.put(path, json=dict(save, revision=5, adopt_draft=task["task_id"])).status_code == 409
         adopted = data(client.put(path, json=dict(save, revision=5, adopt_structure=task["task_id"])))
         rows = [adopted["shot_designs"][key][0] for key in ids]
         assert [row["status"] for row in rows] == [None, "here", None]
         assert rows[1]["cue_start"] == 0.5
         assert len(receipts) == 3
+        assert client.put(path, json=dict(save, revision=6, adopt_structure=task["task_id"])).status_code == 409
         assert rows[1]["note"] == "只闪一次"
         assert client.post(url, json=dict(request, request_id=str(uuid4()), revision=6)).status_code == 409
 
