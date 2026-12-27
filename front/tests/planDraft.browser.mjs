@@ -148,9 +148,9 @@ try {
     await click('返回画布列表')
     await page.goto('about:blank')
     const edit_token = crypto.randomUUID()
-    const editor = { action: 'open', edit_token }
-    const current = await send(detail + '/editor', editor)
-    if (!current.writable) assert.ok((await send(detail + '/editor', { ...editor, action: 'takeover', expected: current.version })).writable)
+    const previous_token = response.request().postDataJSON().edit_token
+    const current = await send(detail + '/editor', { action: 'open', edit_token, previous_token })
+    assert.ok(current.writable, JSON.stringify(current))
     initial = await send(detail, { edit_token, name: initial.name, basis_version: initial.basis_version,
       revision: initial.revision, add_shot: { id: crypto.randomUUID(), item_ids: ['opening'], duration: 4,
         intent: '交代起点', picture: '铁门合拢', technique: '全景' } }, 'PUT')

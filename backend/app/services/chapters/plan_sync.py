@@ -296,4 +296,6 @@ async def sync(db, chapter, plan_id: str, body: PlanSync) -> PlanSyncResult:
             setattr(plan, field, value)
         plan.revision += 1
         await db.flush()
+        from app.services.chapters.plan_wait import refresh_waits
+        await refresh_waits(db, chapter.project_id, plan)
     return report

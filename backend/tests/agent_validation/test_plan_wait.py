@@ -63,3 +63,16 @@ def test_wait_for_adopted_scene():
         assert data(client.get(tasks + cancelled + '/status'))['status'] == 'cancelled'
         assert data(client.get(path)) == saved and len(receipts) == 6
         print(child, task['usage']['plan'])
+        sync_wait = data(client.post(endpoint, json=dict(body, target='shall', wait_for_scene='sdoor',
+                                                         request_id=str(uuid4()), revision=saved['revision'])))
+        scenes[2]['items'][0]['text'] = '大厅无人。'
+        changed = data(client.patch(CHAPTER, json=dict(expected_basis_version=chapter['basis_version'],
+                                                       structured_script=dict(scenes=scenes))))
+        sync = dict(edit_token=save['edit_token'], basis_version=chapter['basis_version'], revision=saved['revision'],
+                    chapter_version=changed['basis_version'])
+        status = tasks + sync_wait['task_id'] + '/status'
+        data(client.post(path + '/sync', json=dict(sync, confirm=False)))
+        assert data(client.get(status))['stage'] == 'waiting_plan_storyboard'
+        data(client.post(path + '/sync', json=dict(sync, confirm=True)))
+        assert data(client.get(status))['status'] == 'failed'
+        assert len(receipts) == 6
