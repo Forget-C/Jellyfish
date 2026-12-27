@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 // 只核对送审前的事实。保留默认旅程中历史入口的原始断言。
 export async function verifyPendingProposal({
-  page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, requests, decision, entry,
+  page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, requests, decision, entry, namedEdit,
 }) {
   const accepted = await admission
   assert.equal(accepted.status(), 202)
@@ -18,12 +18,20 @@ export async function verifyPendingProposal({
   await checkDecision()
   const readTurn = async () => (await readCanvasChat(canvas.id)).turns.find(turn => turn.request_id === id)
   const turn = await readTurn()
-  assert.equal(turn.text, '把这张卡的推近放慢')
+  assert.equal(turn.text, namedEdit || '把这张卡的推近放慢')
   assert.equal(requests.length, 3)
   const tools = messages => messages.filter(message => message.role === 'tool')
   assert.deepEqual(requests.map(messages => tools(messages).map(tool => tool.name)),
     [[], ['read_canvas'], ['read_canvas', 'preview_canvas_changes']])
   const read = JSON.parse(tools(requests[1])[0].content)
+  if (namedEdit) {
+    assert.deepEqual(read.target_card_ids, ['target'])
+    assert.deepEqual(read.cards.map(card => card.id), ['target'])
+    assert.deepEqual(turn.context.target_card_ids, ['target'])
+    assert.equal(turn.automatic_approval, false)
+    assert.ok(!turn.generation)
+    assert.match(turn.reply, /只预演窗边特写/)
+  }
   assert.equal(read.revision, turn.context.revision)
   assert.equal(read.cards.find(card => card.id === 'target').prompt.segments[0].text, '已保存正文')
   const preview = JSON.parse(tools(requests[2])[1].content)
@@ -47,10 +55,11 @@ export async function verifyPendingProposal({
   assert.deepEqual(events.slice(-2).map(event => event.type), ['turn.completed', 'proposal.created'])
   assert.deepEqual(events.at(-1).detail.proposal, turn.proposal)
   const marked = page.locator('[data-card-id="target"]')
-  assert.equal(await marked.getAttribute('data-selected'), 'true')
+  const selected = namedEdit ? page.locator('[data-card-id="other"]') : marked
+  assert.equal(await selected.getAttribute('data-selected'), 'true')
   await panel.getByRole('button', { name: '查看影响范围', exact: true }).last().click()
   assert.equal(await marked.getAttribute('data-assistant-highlight'), 'true')
-  assert.equal(await marked.getAttribute('data-selected'), 'true')
+  assert.equal(await selected.getAttribute('data-selected'), 'true')
   assert.notEqual(await page.locator('[data-card-id="other"]').getAttribute('data-assistant-highlight'), 'true')
   const readCard = async () => (await (await fetch(url)).json()).data.document.cards.find(card => card.id === 'target')
   const card = await readCard()
@@ -62,4 +71,46 @@ export async function verifyPendingProposal({
   assert.deepEqual(await readCard(), card)
   assert.equal(requests.length, 3)
   console.log(canvas.id, id, turn.proposal.groups.map(group => group.id))
+}
+
+export async function verifyIntent(input) {
+  const { page, panel, canvas, url, requests, readCanvasChat, namedEdit } = input
+  const get = async () => (await (await fetch(url)).json()).data
+  const send = async text => {
+    await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
+    await panel.getByRole('button', { name: '发送消息' }).click()
+  }
+  requests.length = 0
+  await send('分析窗边特写，修改追逐的标题')
+  const chooser = panel.getByRole('form', { name: '创作问题' })
+  await chooser.getByRole('button', { name: /街尾追逐/ }).waitFor()
+  assert.equal(requests.length, 2)
+  const read = JSON.parse(requests[1].find(item => item.tool_call_id === 'context').content)
+  assert.deepEqual(read.cards.map(item => item.id), ['target', 'race-a', 'race-b'])
+  assert.deepEqual(read.target_card_ids, ['target'])
+  assert.equal(read.cards[0].prompt.segments[0].text, '已保存正文')
+  const saved = await get()
+  const document = saved.document
+  document.cards = document.cards.filter(item => item.id !== 'race-a')
+  delete document.display_titles['card:race-a']
+  const removed = await fetch(url, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'remove-race', expected_revision: saved.revision, document }),
+  })
+  assert.ok(removed.ok, await removed.clone().text())
+  await chooser.getByRole('button', { name: /巷口追逐/ }).click()
+  await panel.getByText('原追逐卡已移除，未处理。').waitFor()
+  assert.match(JSON.stringify(requests.at(-1)), /race-a 已不存在或不在允许范围/)
+  const latest = (await readCanvasChat(canvas.id)).turns.at(-1)
+  assert.ok(!latest.proposal && !latest.generation)
+  assert.deepEqual(latest.context.target_card_ids, ['target'])
+  assert.equal(requests.length, 3)
+  console.log('removed', canvas.id, latest.request_id, requests.length)
+  const before = await get()
+  requests.length = 0
+  const admission = page.waitForResponse(response =>
+    response.request().method() === 'POST' && response.url().includes('/' + canvas.id + '/turns'))
+  await send(namedEdit)
+  await verifyPendingProposal({ ...input, admission })
+  assert.deepEqual((await get()).document, before.document)
 }

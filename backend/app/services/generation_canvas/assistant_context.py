@@ -22,11 +22,13 @@ _CANVAS_DISCOVERY = re.compile(
     r'整张画布|整个画布|整场|全场|全画布|(?:其他|其余|剩余|同类|所有|全部|每张)[^。？！\n]{0,16}(?:卡|镜头)|'
     r'\b(?:whole canvas|all cards|other cards|remaining cards|all video cards)\b', re.I,
 )
+_SINGLE_CARD = re.compile(r'(?:这|那)张(?:模型|视频|图片|文本)?卡|\b(?:this|that) card\b', re.I)
 _CURRENT_SELECTION = re.compile(r'当前(?:选区|选择|选中)|只(?:改|修改|处理)选中的?卡|\bcurrent selection\b', re.I)
 
 
 def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistantDraftContext,
-                              intent: str = '', supplements: tuple[str, ...] = ()) -> CanvasAssistantReadContext:
+                              intent: str = '', supplements: tuple[str, ...] = (), *,
+                              chosen: str | None = None) -> CanvasAssistantReadContext:
     """Read the local snapshot without modifying or resolving any other canvas."""
     try:
         draft = CanvasDocument.model_validate(request.draft)
@@ -41,6 +43,7 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
         raise HTTPException(422, 'Canvas assistant context contains an invalid target')
     targets = list(cards) if request.scope == 'canvas' else selection
     priority = set()
+    ambiguous = set()
     scope = 'canvas' if request.scope == 'auto' else request.scope
     if request.scope == 'auto':
         intent, shots, priority, whole_canvas = automatic_targets(draft, intent, supplements)
@@ -50,7 +53,16 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
             cards[key].type == 'direction.shot' for key in shots if key in cards
         )):
             raise HTTPException(422, 'CANVAS_TARGET_UNRESOLVED')
-        if _CURRENT_SELECTION.search(intent):
+        if priority and not whole_canvas:
+            labels = {key: visible_card_name(cards[key].model_dump(), draft.display_titles.get(f'card:{key}')).casefold()
+                      for key in priority}
+            counts = Counter(labels.values())
+            ambiguous = {key for key, label in labels.items() if counts[label] > 1 and label in intent.casefold()}
+        elif not whole_canvas and _SINGLE_CARD.search(intent):
+            priority = set(selection or cards)
+            if len(selection) != 1:
+                ambiguous = priority.copy()
+        if _CURRENT_SELECTION.search(intent) and not priority:
             targets, priority, scope = selection, set(), 'selection'
         elif generation and not whole_canvas:
             if shots is None:
@@ -63,12 +75,19 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
             # 自动范围下也先定位镜头，再按当前制作展开，避免把整张画布都授权给初稿。
             targets = [key for key in cards if key in priority and cards[key].type == 'direction.shot'] if priority else selection
             scope = 'selection'
+        elif priority and not whole_canvas:
+            # 点名范围只展开实际采用的依据，不能将临时选区作为额外授权。
+            targets = [key for key in cards if key in priority]
+            scope = 'selection'
         else:
             priority.update(selection)
             targets = sorted(cards, key=lambda card_id: card_id not in priority)
 
+    # 同名项可以读来区分，但只有用户明确选定后才允许变更。保留其他独立目标。
+    targets = [key for key in targets if key not in ambiguous or key == chosen]
     production = production_scope(draft, targets, intent)
     adopted = dict.fromkeys(sorted(targets, key=lambda card_id: card_id not in priority))
+    adopted.update(dict.fromkeys(key for key in cards if key in ambiguous))
     adopted.update(dict.fromkeys(production))
     adopted.update(dict.fromkeys(edge.source_card for edge in draft.edges
                                   if edge.target_card in targets and edge.target_port == 'check_basis' and edge.source_card in cards))
@@ -166,6 +185,11 @@ def automatic_targets(draft, intent, supplements):
 def names_card(intent, card, display_title=None) -> bool:
     """Match existing card labels or an ID delimited from nearby identifier characters."""
     folded = intent.casefold()
+    if display_title and '｜' in display_title:
+        label = display_title.partition('｜')[0].strip()
+        if re.fullmatch(r'[a-zA-Z]+[0-9]+', label) and re.search(
+                r'(?<![a-z0-9_-])' + label.casefold() + r'(?![a-z0-9_-])', folded):
+            return True
     names = [display_title, getattr(card, 'name', None), getattr(card, 'title', None)]
     return (any(isinstance(name, str) and len(name) >= 2 and name.casefold() in folded for name in names)
             or len(card.id) >= 2 and bool(re.search(r'(?<![a-z0-9_-])' + re.escape(card.id.casefold())
