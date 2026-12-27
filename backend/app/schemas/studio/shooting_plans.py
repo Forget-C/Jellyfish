@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
                                                   ParticipantArrangement, ProductionObject, SharedLook)
 from app.schemas.studio.projects import ProjectRequirements
+from app.schemas.studio.shot_content import ShotContent
 from app.schemas.structured_script import AdoptedScript, ScriptContinuity
 
 
@@ -212,7 +213,14 @@ class ReviewedProposal(ObjectProposal):
     selected: bool
 
 
+class PlanShot(ShotContent):
+    """方案内稳定镜头编号与正式剧本条目，列表位置仅表示呈现顺序。"""
+    id: UUID
+    item_ids: list[str] = Field(min_length=1)
+
+
 class PlanSave(BaseModel):
+    add_shot: PlanShot | None = None
     edit_token: UUID
     exclude_story_change: bool = Field(False, strict=True, description="创作者明确排除候选中的剧情变化建议")
     direction_task_id: str | None = Field(None, min_length=1, max_length=64, description="采用专业候选时传入原任务编号")
@@ -247,6 +255,7 @@ class PlanSummary(PlanIdentity):
 
 
 class PlanRead(PlanIdentity):
+    shots: list[PlanShot] = Field(default_factory=list)
     requirements: PlanRequirements | None
     chapter_id: str
     basis_version: str

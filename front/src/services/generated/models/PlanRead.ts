@@ -6,6 +6,7 @@ import type { AdoptedScript } from './AdoptedScript';
 import type { ObjectDesignRead } from './ObjectDesignRead';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
+import type { PlanShot } from './PlanShot';
 import type { ProductionObject } from './ProductionObject';
 import type { ReviewedProposal } from './ReviewedProposal';
 import type { SharedLook } from './SharedLook';
@@ -13,6 +14,7 @@ export type PlanRead = {
     id: string;
     name: string;
     revision: number;
+    shots?: Array<PlanShot>;
     requirements: (PlanRequirements | null);
     chapter_id: string;
     basis_version: string;

@@ -741,6 +741,7 @@ export type { PlanLoss } from './models/PlanLoss';
 export type { PlanRead } from './models/PlanRead';
 export type { PlanRequirements } from './models/PlanRequirements';
 export type { PlanSave } from './models/PlanSave';
+export type { PlanShot } from './models/PlanShot';
 export type { PlanSummary } from './models/PlanSummary';
 export type { PlanSync } from './models/PlanSync';
 export type { PlanSyncResult } from './models/PlanSyncResult';

@@ -9,8 +9,10 @@ import type { ObjectReview } from './ObjectReview';
 import type { ParticipantArrangement } from './ParticipantArrangement';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
+import type { PlanShot } from './PlanShot';
 import type { SharedLook } from './SharedLook';
 export type PlanSave = {
+    add_shot?: (PlanShot | null);
     edit_token: string;
     /**
      * 创作者明确排除候选中的剧情变化建议
