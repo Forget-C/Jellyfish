@@ -11,20 +11,24 @@ const correct = stalled || once || reference || process.argv.includes('--correct
 const adjacent = correct || process.argv.includes('--adjacent')
 const review = adjacent || process.argv.includes('--review')
 const defer = process.argv.includes('--defer')
-const pause = review && (defer || process.argv.includes('--pause'))
+const rollover = process.argv.includes('--rollover')
+const pause = review && (rollover || defer || process.argv.includes('--pause'))
 const report = '第1段声音断裂，敲门声遗漏，建议补写'
 const requests = []
+const corrections = []
 const late = process.argv.includes('--late')
 const started = Promise.withResolvers()
 const release = Promise.withResolvers()
 const assistant = await startAssistant(async (messages, turn) => {
   requests.push(JSON.stringify(messages))
   const tools = turn.filter(m => m.role === 'tool')
+  if (rollover && requests.length === 1) await new Promise(resolve => setTimeout(resolve, 2500))
   if (correct) {
     const json = value => ({ role: 'assistant', content: JSON.stringify(value) })
     const task = turn[0].content
     if (task.startsWith('修正候选')) {
       const { card_id, attempt } = JSON.parse(task.split('\n').at(-1))
+      corrections.push([card_id, attempt])
       return json({ text: card_id === 'draft' ? '雨夜敲门声' : '门铃骤响，追到街边' + attempt })
     }
     if (task.startsWith('独立复核')) {
@@ -40,7 +44,7 @@ const assistant = await startAssistant(async (messages, turn) => {
   }
   if (pause && tools.length === 1) return { role: 'assistant', tool_calls: [{
     id: 'consent', type: 'function', index: 0, function: { name: 'ask_canvas_question',
-      arguments: JSON.stringify({ question: '继续核对敲门声吗？', continue_for: 1 }) },
+      arguments: JSON.stringify({ question: requests.length > 2 ? '还需核对吗？' : '继续核对敲门声吗？', continue_for: rollover ? 300 : 1 }) },
   }] }
   if (review && tools.length) return { role: 'assistant', content: report }
   if (late && tools.length >= 2) {
@@ -68,13 +72,16 @@ const assistant = await startAssistant(async (messages, turn) => {
   }
   return { role: 'assistant', tool_calls: [{ id: name, type: 'function', index: 0, function: { name, arguments: JSON.stringify(args) } }] }
 })
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, browser, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10a-draft-prompt-', port: 19328, apiPort: 18328, env: { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url, CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
 }).catch(error => { assistant.close(); throw error })
 async function exercise() {
-  const page = await device({ viewport: { width: 1440, height: 900 } })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  context.setDefaultTimeout(15000)
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  let page = await context.newPage()
   const controls = api + '/test/runtime-controls'
-  const { send } = storyboardRequests(page, controls)
+  const { send, track } = storyboardRequests(page, controls)
   const project = 'canvas-project'
   const query = '?project_id=' + project
   const chapter = studio + '/chapters/retained'
@@ -155,17 +162,30 @@ async function exercise() {
       const restored = (await send(path)).document.cards.find(card => card.id === 'draft')
       assert.deepEqual(restored.prompt.segments, draft.prompt.segments)
       assert.equal(requests.length, stalled || once ? 6 : 8)
-      console.log('Prompt correction passed', id)
+      const expected = [['draft', 1], ['next', 1]]
+      if (!once && !stalled) expected.push(['next', 2])
+      assert.deepEqual(corrections, expected)
+      console.log('Prompt correction passed', id, corrections)
       return
     }
     if (pause) {
-      const form = page.getByRole('form', { name: '创作问题' })
+      let form = page.getByRole('form', { name: '创作问题' })
       await form.getByText('继续核对敲门声吗？').waitFor({ timeout: 8000 })
       const history = async () => (await send(studio + '/chat/sessions/canvas/' + id + '/snapshot')).history
       const before = await history()
       const revision = (await send(path)).revision
       assert.equal(before.pending_progress.execution_budget.running, false)
-      await page.reload()
+      if (rollover) {
+        const original = page
+        page = await context.newPage()
+        track(page)
+        await page.goto(original.url())
+        await page.getByRole('button', { name: '取得编辑权' }).click()
+        await original.getByText('此画布当前只读', { exact: true }).waitFor()
+        form = page.getByRole('form', { name: '创作问题' })
+        assert.equal(before.pending_question.continuation, 'new_turn')
+        assert.ok(before.pending_progress.execution_budget.remaining_seconds < 300)
+      } else await page.reload()
       await button('打开画布助手').click()
       await form.getByText('继续核对敲门声吗？').waitFor()
       await form.getByText(/本轮剩余 \d+ 秒.*已完成 1 项工具调用/).waitFor({ timeout: 3000 })
@@ -173,7 +193,7 @@ async function exercise() {
       const reopened = await history()
       assert.equal(reopened.pending_request.request_id, before.pending_request.request_id)
       assert.deepEqual(reopened.pending_progress.execution_budget, before.pending_progress.execution_budget)
-      await form.getByRole('button', { name: defer ? '暂缓' : '继续本轮' }).click()
+      await form.getByRole('button', { name: defer ? '暂缓' : rollover ? '开启新轮次继续' : '继续本轮' }).click()
       if (defer) {
         await form.waitFor({ state: 'hidden' })
         await page.reload()
@@ -183,7 +203,33 @@ async function exercise() {
         assert.equal(finished.turns.at(-1).request_id, before.pending_request.request_id)
         assert.equal((await send(path)).revision, revision)
         assert.equal(requests.length, 2)
-        console.log('Prompt review deferred', id)
+        console.log('Prompt review deferred', id, before.pending_progress.execution_budget)
+        return
+      }
+      if (rollover) {
+        await form.getByText('还需核对吗？').waitFor()
+        const next = await history()
+        assert.notEqual(next.pending_request.request_id, before.pending_request.request_id)
+        assert.equal(next.turns.at(-1).request_id, before.pending_request.request_id)
+        await page.reload()
+        await button('打开画布助手').click()
+        await form.getByText('还需核对吗？').waitFor()
+        const restored = await history()
+        assert.deepEqual(restored.pending_progress.execution_budget, next.pending_progress.execution_budget)
+        assert.equal(restored.pending_request.request_id, next.pending_request.request_id)
+        const source = before.pending_request.request_id
+        const decision = { question_id: before.pending_question.id, continuation: 'continue', answer: '继续' }
+        const replay = await send(studio + '/chat/sessions/canvas/' + id + '/turns/' + source + '/answer', decision)
+        assert.equal(replay.turn_id, next.pending_request.request_id)
+        assert.equal(next.turns.at(-1).continued_turn_id, replay.turn_id)
+        assert.equal(requests.length, 4)
+        assert.equal((await send(path)).revision, revision)
+        console.log('Review rollover', id, before.pending_progress.execution_budget, next.pending_progress.execution_budget)
+        // execution_budget 按轮展示。新轮额度无法证明原操作的累计或追加上限。
+        const budget = restored.pending_progress.execution_budget
+        assert.equal(budget.running, false)
+        assert.equal(budget.limit_seconds, 300)
+        assert.equal(budget.remaining_seconds + budget.used_seconds, budget.limit_seconds)
         return
       }
     }
