@@ -1123,7 +1123,7 @@ async def finish_analysis(db: AsyncSession, task: Task, result: dict) -> None:
                 or current.target_id != f'{draft.id}:{draft.analysis_revision}'
                 or basis != (inputs['script_text'], inputs['understanding'], inputs['source_explanations'])):
             raise DispatchDenied('task_basis_changed', '划分依据已变化，请重新核对')
-        analysis = (current.storyboard_interaction or {}).get('analysis') or {}
+        analysis = (current.execution_state or {}).get('analysis') or {}
         if 'completed' in analysis:
             draft.adopted_understanding = analysis['completed']
 
