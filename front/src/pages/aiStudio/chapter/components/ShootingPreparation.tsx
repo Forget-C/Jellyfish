@@ -199,7 +199,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
     {plan && <p>{t('正在编辑拍摄方案，保存不会改动当前画布设计。试拍和画布修改也不会自动写回方案。')}</p>}
     {plan && !!plan.shots?.length && <details>
       <summary>{t('查看未交付成果')}</summary>
-      <UndeliveredProgress plan={plan} />
+      <UndeliveredProgress plan={plan} locate={setFocus} />
     </details>}
     {ownership.status}
     {ownership.paused && <>
@@ -240,6 +240,11 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
             })}
           </div>
         }))}
+      {plan && !!delivery.length && !!plan.shots?.length && <section aria-label={t('交付准备预览')}>
+        <strong>{t('交付准备预览')}</strong>
+        <UndeliveredProgress plan={plan} locate={setFocus} delivery={delivery} />
+        <Button onClick={() => setDelivery([])}>{t('取消拟交付')}</Button>
+      </section>}
       {plan && !!delivery.length && <ShootingHandoff plan={plan} delivery={delivery} positions={positions} waits={waits}>
         {proof && <ShootingContinuity handoff script={script} proof={proof} order={delivery} waits={waits}
           positions={positions} plan={plan} busy adopt={adopt} />}

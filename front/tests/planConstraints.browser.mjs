@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const long = process.argv.includes('--long')
 const structure = process.argv.includes('--structure')
 const flash = structure || process.argv.includes('--flash')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
@@ -33,12 +34,27 @@ try {
   const placements = flash ? [{ ordinal: 1, position: '窗边', start: 1, duration: 0.2, replay: false }] : [0, 1, 2].map(start => ({ ordinal: start + 1, position: '门外', start, duration: 1, replay: false }))
   await send(detail, { ...base, revision: 0, direction: { cues: { knock: { count: placements.length, after: '', placements } } } }, 'PUT')
   const shot = { id: crypto.randomUUID(), item_ids: ['knock'], duration: 3, intent: '等待', technique: '固定', sound: flash ? '风声' : '敲击' }
-  const plan = await send(detail, { ...base, revision: 1, add_shot: shot }, 'PUT')
+  let plan = await send(detail, { ...base, revision: 1, add_shot: shot }, 'PUT')
+  if (long) {
+    for (let i = 2; i <= 20; i++) {
+      plan = await send(detail, { ...base, revision: plan.revision,
+        add_shot: { ...shot, id: crypto.randomUUID(), intent: '门边等待' + i } }, 'PUT')
+    }
+    plan = await send(detail, { ...base, revision: plan.revision, move_shot: plan.shots[1].id, shot_position: 20 }, 'PUT')
+  }
   await send(detail + '/editor', { edit_token, action: 'release' })
   const before = await send(controls)
   await page.goto(url + '&canvases=' + id)
   await click('敲门')
   const region = page.getByRole('region', { name: '文字分镜' })
+  if (long) {
+    await page.getByText('查看未交付成果', { exact: true }).click()
+    const last = page.getByRole('region', { name: '未交付成果' }).getByRole('button', { name: '定位第 20 镜' })
+    await last.click({ timeout: 3000 })
+    await region.locator('article:focus').filter({ hasText: /门边等待2\D/ }).waitFor({ timeout: 3000 })
+    await click('返回定位处')
+    assert.ok(await last.evaluate(button => button === document.activeElement))
+  }
   const check = async () => {
     const results = region.getByRole('region', { name: '分镜规则核对' })
     const toggle = results.locator('summary')
@@ -48,6 +64,14 @@ try {
   }
   assert.match(await check(), /缺少承担镜头.*转身/)
   assert.match(await check(), /缺少第 1 次/)
+  const gap = region.locator('p').filter({ hasText: '缺少承担镜头' }).getByRole('button', { name: '定位剧本条目' })
+  await gap.click({ timeout: 3000 })
+  const context = region.getByRole('region', { name: '剧本位置' })
+  assert.ok((await context.innerText({ timeout: 3000 })).includes(items[0].text))
+  assert.equal(await context.locator('mark').innerText(), '转身')
+  await context.getByRole('button', { name: '返回定位处' }).click()
+  assert.ok(await gap.evaluate(button => button === document.activeElement))
+  assert.deepEqual(await send(detail), plan)
   await region.getByRole('button', { name: '调整本镜落实' }).first().click()
   await region.getByLabel('镜内起点').fill(flash ? '1' : '0')
   await region.getByLabel('本镜说明').fill(flash ? '闪光仅一次' : '第一声敲门')

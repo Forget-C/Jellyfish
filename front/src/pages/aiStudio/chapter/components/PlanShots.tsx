@@ -1,3 +1,4 @@
+import { ScriptLink, ShotLink } from './PlanLocation'
 import { usePlanDraft } from './planDraft'
 import { ProductionImpact } from './ProductionImpact'
 import { PromptImpact } from './PromptImpact'
@@ -49,14 +50,43 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
   const [deleting, setDeleting] = useState<string>()
   const [filter, setFilter] = useState('')
   const [destination, setDestination] = useState<string>()
-  useDesignFocus('shot', id => { setFilter(''); setDestination(id) }, busy || !!draft || !!operation || !!deleting || !!applying, '')
+  const [excerpt, setExcerpt] = useState<{ id: string; origin: HTMLElement }>()
+  const excerptRef = useRef<HTMLElement>(null)
+  useDesignFocus('script-item', id => {
+    setVisit(undefined)
+    if (document.activeElement instanceof HTMLElement) setExcerpt({ id, origin: document.activeElement })
+  }, false, '')
+  useLayoutEffect(() => {
+    if (excerpt) {
+      excerptRef.current?.focus()
+      excerptRef.current?.scrollIntoView({ block: 'center' })
+    }
+  }, [excerpt])
+  const [visit, setVisit] = useState<{ id: string; origin: HTMLElement; filter: string }>()
+  const [promptId, setPromptId] = useState<string>()
+  useDesignFocus('shot', (id, prompt) => {
+    setExcerpt(undefined)
+    setPromptId(prompt)
+    const origin = document.activeElement
+    if (origin instanceof HTMLElement) setVisit({ id, origin, filter })
+    setFilter('')
+    setDestination(id)
+  }, false, '')
   useLayoutEffect(() => {
     if (!destination) return
     const article = document.getElementById('plan-shot-' + destination)
-    article?.focus()
-    article?.scrollIntoView({ block: 'center' })
+    const prompt = promptId && document.getElementById(promptId)
+    const target = prompt && article?.contains(prompt) ? prompt : article
+    target?.focus()
+    target?.scrollIntoView({ block: 'center' })
     setDestination(undefined)
-  }, [destination])
+  }, [destination, promptId])
+  const neighbor = (id: string) => {
+    if (!visit) return
+    setPromptId(undefined)
+    setVisit({ ...visit, id })
+    setDestination(id)
+  }
   const shots = plan.shots ?? []
   const total = Number(shots.reduce((sum, shot) => sum + shot.duration, 0).toFixed(9))
   const exact = plan.requirements?.timings?.['']?.exact
@@ -84,8 +114,9 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
     {shot.duration > shot.limit_seconds && <strong role="alert">{t('超出时限')}</strong>}
   </>
   const positions = plan.structured_script.scenes.flatMap((scene, n) => scene.items.map((item, i) => ({
-    id: item.id, story: scene.story_time, order: plan.shooting_order.indexOf(scene.id) + 1, scene: scene.id, text: t('第 {{count}} 场', { count: n + 1 }) + ' · ' + (i + 1) + ' · ' + item.text,
+    id: item.id, content: item.text, story: scene.story_time, order: plan.shooting_order.indexOf(scene.id) + 1, scene: scene.id, text: t('第 {{count}} 场', { count: n + 1 }) + ' · ' + (i + 1) + ' · ' + item.text,
   })))
+  const anchor = positions.findIndex(row => row.id === excerpt?.id)
   const options = positions.filter(row => plan.shooting_order.includes(row.scene))
   const source = (id: string, shot: PlanShot) => {
     const position = positions.find(row => row.id === id)
@@ -164,7 +195,8 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
         {plan.shot_issues.map((item, i) => <p key={i} style={{ overflowWrap: 'anywhere' }}>
           <strong>{item.review ? t('待核对') : t('存在冲突')} · {t(item.reason)}</strong>
           {' · '}{positions.find(row => row.id === item.target)?.text ?? (item.target || t('明确总时长'))}
-          {item.shot_ids.map(id => <span key={id}> · {t('第 {{count}} 镜', { count: shots.findIndex(s => s.id === id) + 1 })}</span>)}
+          <ScriptLink id={item.target} plan={plan} locate={locate} />
+          {item.shot_ids.map(id => <ShotLink key={id} id={id} plan={plan} locate={locate} />)}
           <br />{item.impact} · {t(item.next_step)}
         </p>)}
       </details>
@@ -174,6 +206,16 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
       {typeof exact === 'number' && <> · {t('明确总时长')} · {exact} {t('秒')}
         {total !== exact && <strong role="alert">{t('待核对')}</strong>}</>}
     </p>}
+    {excerpt && <section ref={excerptRef} tabIndex={-1} aria-label={t('剧本位置')}>
+      {anchor < 0 ? t('原设计位置已变化，请在当前方案中重新选择。') :
+        positions.slice(Math.max(0, anchor - 1), anchor + 2).map(row =>
+          <p key={row.id}>{row.id === excerpt.id ? <mark>{row.content}</mark> : row.text}</p>)}
+      <Button size="small" onClick={() => {
+        setExcerpt(undefined)
+        excerpt.origin.focus()
+        excerpt.origin.scrollIntoView({ block: 'center' })
+      }}>{t('返回定位处')}</Button>
+    </section>}
     {!!shots.length && <label>{t('按剧本位置查镜头')}
       <select disabled={!!draft || !!operation || !!deleting || !!applying || busy} style={{ width: '100%', minHeight: 36 }} value={filter}
         onChange={e => setFilter(e.target.value)}>
@@ -183,6 +225,18 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
     </label>}
     {plan.shots?.map((shot, index) => (!filter || shot.item_ids.includes(filter)) && <article key={shot.id} id={'plan-shot-' + shot.id} tabIndex={-1}>
       <strong>{t('第 {{count}} 镜', { count: index + 1 })} · {shot.duration} {t('秒')}</strong>
+      {visit?.id === shot.id && <Space wrap>
+        {index > 0 && <Button size="small" onClick={() => neighbor(shots[index - 1].id)}>{t('查看上一镜')}</Button>}
+        {index + 1 < shots.length && <Button size="small" onClick={() => neighbor(shots[index + 1].id)}>{t('查看下一镜')}</Button>}
+        <Button size="small" onClick={() => {
+          setFilter(visit.filter)
+          setVisit(undefined)
+          if (visit.origin.isConnected) {
+            visit.origin.focus()
+            visit.origin.scrollIntoView({ block: 'center' })
+          }
+        }}>{t('返回定位处')}</Button>
+      </Space>}
       {shot.original_number && <> · {t('原稿镜号')} {shot.original_number}</>}
       {timing(shot)}
       {plan.shot_merges?.find(row => row.child === shot.id)?.originals.map(stage =>
