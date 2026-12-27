@@ -16,7 +16,7 @@ import type { GenerationCanvasLayoutPolicy } from './generationLayout'
 import { useGenerationCanvasRuntime } from './useGenerationCanvasRuntime'
 import { RunPreview, RunPreviewActions } from './RunPreview'
 import { isEditCapabilityIssue } from './videoCardOptions'
-import { RunHistory } from './RunHistory'
+import { RunHistory, RunUpdates } from './RunHistory'
 import { CanvasFiles } from './CanvasFiles'
 import { readAssistantHighlight, storeAssistantHighlight, type AssistantHighlight } from './assistantHighlight'
 import { CanvasAssistant } from './CanvasAssistant'
@@ -165,7 +165,7 @@ function OwnedCanvasWorkspace({
   const assistantLayout = useRef<AssistantLayoutEditor>()
   const assistantGroupingBefore = useRef<{ sourceId: string, document: CanvasDocument }>()
   const [assistantMarks, setAssistantMarks] = useState<{ scope: string, value?: AssistantHighlight }>()
-  const [cardLocation, setCardLocation] = useState<{ scope: string, cardId: string, serial: number, reveal?: boolean }>()
+  const [cardLocation, setCardLocation] = useState<{ scope: string, cardId: string, serial: number, reveal?: boolean, remember?: (restore: () => void) => void }>()
   const askRepair = useRef<AskCheckRepair>(null)
   const writePrompt = useRef<WritePrompt>(null)
   const basisAnalysis = useRef<(cardId: string, sourceId: string) => void>(null)
@@ -332,7 +332,7 @@ function OwnedCanvasWorkspace({
           chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
           onRun={runId => setAssistantHistoryTarget({ canvasId: document.id, runId })}
           onInspect={cardId => setInspectTarget({ cardId, serial: Date.now() })}
-          onLocate={(cardId, reveal) => setCardLocation({ scope, cardId, serial: Date.now(), reveal })} />}
+          onLocate={(cardId, reveal, remember) => setCardLocation({ scope, cardId, serial: Date.now(), reveal, remember })} />}
         <CanvasAppearancePicker compact />
         <TaskCenter workbench onCanvasHistory={document && !uncreated ? () => setHistoryPage({ canvasId: document.id }) : undefined} />
         <CanvasToolbarMenu label={uiText("更多操作")} icon={<MoreOutlined />} compact={!!renderCanvasManagement}>
@@ -344,13 +344,15 @@ function OwnedCanvasWorkspace({
             </>
           }}
         </CanvasToolbarMenu>
-        {document && <RunHistory request={historyPage?.canvasId === document.id ? historyPage : undefined} onClose={() => { setHistoryPage(undefined); setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
+        {document && <RunHistory onLocate={(cardId, reveal, remember) => setCardLocation({ scope, cardId, serial: Date.now(), reveal, remember })} request={historyPage?.canvasId === document.id ? historyPage : undefined} onClose={() => { setHistoryPage(undefined); setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
           key={'history:' + document.id} canvas={document} catalog={catalog.current} runs={runtime.snapshot.runs}
           currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
           disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />}
       </div>
     </header>
     <div className="generation-feedback">
+    {document && !uncreated && <RunUpdates key={scope} canvasId={document.id} runs={runtime.snapshot.runs}
+      show={() => setHistoryPage({ canvasId: document.id })} />}
     {(hostError || (!editor.recovery && (!editor.conflict || recoveryHidden) && editor.error)) && <Alert type="error" showIcon message={hostError || editor.error} action={hostErrorAction} />}
     {renderFeedback?.(current)}
     {editor.storageError && <Alert type="warning" message={editor.storageError} />}

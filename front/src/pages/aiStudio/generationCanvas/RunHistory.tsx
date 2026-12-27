@@ -1,3 +1,4 @@
+import { useDrawerLocation, type LocateFromDrawer } from './useDrawerLocation'
 import { useUiText } from '../../../uiText'
 import { currentLanguage } from '../../../i18n'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -25,8 +26,42 @@ function cardHistory(runs: CanvasRunRead[]) {
   return cards
 }
 
+/**
+ * 只合并当前画布已观察到的终态变化，首次加载历史或收到进度心跳时不提醒。
+ * 单次变化已有卡面反馈，连续变化共用一处入口，不自动打开详情。
+ */
+export function RunUpdates({ canvasId, runs, show }: {
+  canvasId: string; runs: CanvasRunRead[]; show: () => void
+}) {
+  const t = useUiText()
+  const previous = useRef(new Map<string, string>())
+  const [updates, setUpdates] = useState<string[]>([])
+  useEffect(() => {
+    const current = new Map<string, string>()
+    const changed: string[] = []
+    for (const run of runs) {
+      if (run.canvas_id !== canvasId) continue
+      const status = run.nodes.map(node => node.status + ':' + node.stage).join('|')
+      const before = previous.current.get(run.id)
+      if (before && status !== before && run.nodes.every(node => !activeNode(node) || node.stage === 'submission_unknown')) {
+        changed.push(run.id)
+      }
+      current.set(run.id, status)
+    }
+    previous.current = current
+    if (changed.length) setUpdates(ids => [...new Set([...ids, ...changed])])
+  }, [canvasId, runs])
+  if (updates.length < 2) return null
+  return <div role="status">
+    {t('{{count}} 条运行有更新', { count: updates.length })}
+    <Button size="small" onClick={() => { setUpdates([]); show() }}>{t('查看更新')}</Button>
+    <Button size="small" variant="quiet" onClick={() => setUpdates([])}>{t('知道了')}</Button>
+  </div>
+}
+
 /** 历史按原卡片身份分组，筛选与预览只改变阅读位置。 */
-export function RunHistory({ request, runs, canvas, catalog, currentOutputs, targetRun, targetNode, disabled, onSave, onCancel, cancelling, onClose }: {
+export function RunHistory({ onLocate, request, runs, canvas, catalog, currentOutputs, targetRun, targetNode, disabled, onSave, onCancel, cancelling, onClose }: {
+  onLocate: LocateFromDrawer
   request?: HistoryPage
   runs: CanvasRunRead[]; canvas: CanvasDocument; catalog?: CanvasCatalog; currentOutputs?: Record<string, CanvasResolvedOutput[]>
   targetRun?: string | null; targetNode?: string | null; disabled: boolean
@@ -137,7 +172,10 @@ export function RunHistory({ request, runs, canvas, catalog, currentOutputs, tar
   const targetFocus = record?.runId === targetRun && linkedNode
     ? { fieldId: `run-history-node-${linkedNode.id}`, serial: 0 } : undefined
   const feedback = <>{message && <p role="status" className="generation-history-feedback">{message}</p>}{error && <Alert type="error" message={error} />}</>
-  return <WorkbenchDetails drawer ariaLabel={uiText("运行历史")} title={title} open={open} onClose={close}
+  const location = useDrawerLocation(onLocate, close)
+  return <>
+    {location.suspended && <Button size="small" onClick={location.resume}>{uiText('返回运行记录')}</Button>}
+    <WorkbenchDetails drawer ariaLabel={uiText("运行历史")} title={title} open={open && !location.suspended} onClose={close}
       focusTarget={targetFocus}
       headerLeading={page.cardId && <WorkbenchIconButton variant="quiet" icon={<ArrowLeftOutlined />} onClick={back}
         label={page.runId ? uiText("返回运行列表") : uiText("返回卡片汇总")} />}>
@@ -180,6 +218,9 @@ export function RunHistory({ request, runs, canvas, catalog, currentOutputs, tar
             </div>
           </> : <div data-history-run={record.runId}>
             {targetNode && targetRun === record.runId && !target?.nodes.some(node => node.id === targetNode) && <p role="status">{uiText("目标节点不可用，已打开运行记录")}</p>}
+            {actualCards.has(page.cardId)
+              ? <Button size="small" onClick={() => location.locate(page.cardId!)}>{uiText('定位原卡')}</Button>
+              : <p role="status">{uiText('源卡已删除，可返回运行列表')}</p>}
             {record.nodes.map((node, index) => <RunHistoryNode onWait={close} key={node.id} node={node} disabled={disabled} saving={saving} cancelling={cancelling.has(node.id)}
               feedback={index === 0 ? feedback : undefined}
               currentResult={!!node.result_set_id && !!currentOutputs?.[node.card_id]?.some(output => output.result_set_id === node.result_set_id)}
@@ -189,4 +230,5 @@ export function RunHistory({ request, runs, canvas, catalog, currentOutputs, tar
         </>}
       </section>}
     </WorkbenchDetails>
+  </>
 }

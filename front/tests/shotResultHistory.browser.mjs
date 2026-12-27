@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's10a-result-history-', port: 29356, apiPort: 28356, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
+  prefix: 's10a-result-history-', port: 29390, apiPort: 28390, env: { CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -73,6 +73,16 @@ try {
   }
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
   await check()
+  const thirdRow = results.locator('li.generation-drawer-row').filter({ hasText: /结果 3/ })
+  await thirdRow.locator('summary').click()
+  const usage = thirdRow.getByRole('button', { name: /^定位使用卡片/ })
+  await usage.click()
+  await results.waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => document.activeElement?.closest('[data-card-id]')?.dataset.cardId === 'sun', null, { timeout: 5000 })
+  await page.getByRole('button', { name: '返回画布成果', exact: true }).click()
+  await usage.waitFor()
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.startsWith('定位使用卡片'), null, { timeout: 5000 })
+  assert.equal((await send(endpoint('/runtime'))).runs.length, 3)
   const sun = (await send(endpoint('/runtime'))).runs.find(run => run.nodes[0].card_id === 'sun')
   const first = sun.nodes[0].outputs[0].file_id
   const compare = async () => {

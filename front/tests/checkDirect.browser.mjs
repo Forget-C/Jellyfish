@@ -141,6 +141,11 @@ try {
   const editor = page.getByRole('textbox', { name: '模型正文', exact: true })
   await editor.waitFor()
   assert.equal(await editor.textContent(), '雨夜')
+  await page.getByRole('button', { name: '返回检查报告', exact: true }).click({ timeout: 4000 })
+  await historyPanel.getByText('保留原件', { exact: true }).waitFor({ timeout: 4000 })
+  const currentSource = historyPanel.getByRole('button', { name: '定位当前卡片 · 日光' })
+  await page.waitForFunction(() => document.activeElement?.textContent.includes('定位当前卡片'), null, { timeout: 4000 })
+  await currentSource.click()
   await editor.fill('雨夜撑伞')
   await page.keyboard.press('Escape')
   const prompt = async () => (await send(path)).document.cards.find(row => row.id === 'sun').prompt.segments[0].text
