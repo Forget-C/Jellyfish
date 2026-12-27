@@ -1,3 +1,4 @@
+import { ChapterDestination } from './ChapterDestination'
 import type { AskCheckRepair } from './PromptEditingContext'
 import { assistantSkillDetails, AssistantSkillDetails } from './AssistantSkillDetails'
 import { type Ref, useImperativeHandle, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -278,6 +279,8 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
       entry.outcome === 'conflict' && entry.decision_id && entry.group_ids?.includes(String(issue.group)))) ?? []
   const runningId = pendingQuestion ? undefined : lifecycle.stoppableTurn
   const activeRequestId = lifecycle.commandPending ? lifecycle.stoppableTurn : undefined
+  const [choosingDestination, setChoosingDestination] = useState(false)
+  const independentChapter = !document.fixed_source?.delivery && document.fixed_source?.chapter_id
   const draftText = draft.trim()
   const canSend = !!draftText && !!turns && !draftPromoting &&
     !stopping && !savingModel && !savingApproval && !uploadingReference && !referenceIsMissing &&
@@ -672,6 +675,15 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
       return
     }
     if (!resume && (pendingQuestion || referenceIsMissing)) return
+    if (!resume && independentChapter && !text.startsWith(uiText('当前画布') + ' · ')) {
+      const plan = /(?:另建|新建|创建|另做|正式|拍摄).{0,8}方案|(?:new|separate|formal) shooting plan/i.test(text)
+      const supplement = /(?:补|加|添|增).{0,12}(?:镜头|空镜)|补(?:一|几|两)?镜|add (?:a |another )?shot/i.test(text)
+      const here = /(?:当前|这张|本|此)画布|(?:追加|扩大).{0,10}场次|(?:this|current) canvas/i.test(text)
+      if (plan || (supplement && !here)) {
+        setChoosingDestination(true)
+        return
+      }
+    }
     const useCurrentSelection = /当前(?:选区|选择|选中)|只(?:改|修改|处理)选中的?卡|\bcurrent selection\b/i.test(text)
     const explicitReferences = useCurrentSelection ? [] : referenceIds
     const crossCanvas = useCurrentSelection ? [] : Object.entries(externalReferences).filter(([, ids]) => ids.length)
@@ -970,6 +982,12 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
   </div>
 
   return <div className="canvas-assistant-dock" data-open={open}>
+    {independentChapter && <ChapterDestination open={choosingDestination} projectId={projectId} chapterId={independentChapter}
+      close={() => setChoosingDestination(false)}
+      onCurrent={() => {
+        setChoosingDestination(false)
+        fillSuggestion(uiText('当前画布') + ' · ' + draft)
+      }} />}
     <WorkbenchIconButton ref={trigger} label={uiText(open ? "收起画布助手" : "打开画布助手")} icon={<CommentOutlined />}
       aria-expanded={open} aria-controls={open ? panelId : undefined}
       onClick={open ? close : () => openDrawer()} />
