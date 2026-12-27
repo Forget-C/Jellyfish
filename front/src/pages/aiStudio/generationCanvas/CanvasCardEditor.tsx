@@ -77,8 +77,13 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
     if (modal) cancelReveal.current?.()
     // The available rectangle excludes persistent canvas chrome, not just the viewport edge.
     const chrome = [...(anchor.closest('.generation-workbench') || document).querySelectorAll<HTMLElement>('.generation-card-categories, .generation-workbench-header, .generation-browse, .generation-view-tools, .generation-bottom-right')]
+    // 助手展开会缩小画布，但不会触发窗口 resize。浮动编辑器通过 portal 渲染，需同步可用边界。
+    const graph = anchor.closest('.generation-graph')
     const available = () => {
       const bounds = { left: 16, top: 80, right: window.innerWidth - 16, bottom: window.innerHeight - 16 }
+      if (graph && graph.parentElement?.querySelector(':scope > .canvas-assistant-dock[data-open="true"]')) {
+        bounds.right = Math.min(bounds.right, graph.getBoundingClientRect().right)
+      }
       for (const element of chrome) {
         if (!element.getClientRects().length) continue
         const rect = element.getBoundingClientRect()
@@ -114,11 +119,13 @@ export function CanvasCardEditor({ title, editableTitle = false, typeLabel = tit
       previousOpen.current = true
       lastModal.current = modal || nextModal
       lastViewport.current = { width: window.innerWidth, height: window.innerHeight }
-      setPlacement({ left, top, width, maxHeight })
+      const visibleLeft = bounds.right < window.innerWidth - 16 ? Math.min(left, bounds.right - width) : left
+      setPlacement({ left: visibleLeft, top, width, maxHeight })
     }
 
     position()
     const observer = new ResizeObserver(position)
+    if (graph) observer.observe(graph)
     observer.observe(anchor)
     observer.observe(node)
     const imageContent = cardType === 'content.image' ? node.querySelector('.wb-details-body')?.firstElementChild : undefined
