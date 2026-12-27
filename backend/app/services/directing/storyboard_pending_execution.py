@@ -38,11 +38,8 @@ def _save(task, budget, key, state, delta):
     for resource, amount in delta.items():
         budget.usage[resource] += amount
         operation[resource] += amount
-    seconds = dict(task.execution_state.get('operation_seconds', {}))
-    if not task.worker_instance_id:
-        seconds[task.id] = budget.used_seconds - budget.previous_task_seconds
-    task.execution_state = {**task.execution_state, 'operation_usage': operation, 'operation_seconds': seconds,
-                            'used_seconds': budget.used_seconds}
+    # 待答保留 Worker 已预留的执行时限，解释耗时只计入任务累计。
+    task.execution_state = {**task.execution_state, 'operation_usage': operation, 'used_seconds': budget.used_seconds}
     budget.provider = progress['receipt']['provider']
     budget.model = progress['receipt']['model']
     save_usage(task, budget)

@@ -80,6 +80,9 @@ async def interpret_storyboard_feedback(db, model_basis, evidence, text, authori
         parsed = StoryboardFeedback.model_validate_json(raw)
         if parsed.intent in ('answer', 'clarify') and not parsed.reply:
             return default
+        # 卡内修改不能夹带扩围提案或终态重试指令。
+        if output is not None and parsed.intent == 'revise' and (parsed.change or parsed.retry):
+            return default
         # 解释只给候选。含问句的意见不允许模型直接转成修改或换卡。
         if output is not None and parsed.intent in ('revise', 'expand') and any(
                 mark in text for mark in ('？', '?', '为什么', '为何', '怎么', '是否', '吗', '能否')):
