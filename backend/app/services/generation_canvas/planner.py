@@ -1,11 +1,27 @@
 """单模型规划与受理：固定当前模型及实际引用的输入。"""
 from fastapi import HTTPException
 
-from app.core.contracts.storage import StorageFailure, StoredFileMissing
+from app.core.contracts.storage import StoredFileMissing
 from app.schemas.generation_canvas import CanvasDiagnostic, CanvasDocument
 from app.services.studio.files import require_available_file
 from app.services.generation_canvas.output_resolution import CanvasOutputContext, prompt_references
 from app.services.generation_canvas.reference_rules import storyboard_reference_warnings
+
+
+async def _media_problem(db, item):
+    """先核权再读原件元数据。存储未配置或请求失败时不签发运行凭证。"""
+    missing = ('OUTPUT_MISSING', '引用文件不可用，请恢复原文件或重新选择素材')
+    try:
+        file = await require_available_file(db, file_id=item.file_id, expected_type=item.modality, lock=False)
+    except HTTPException:
+        return missing
+    try:
+        info = await db.access.storage.get_file_info(key=file.storage_key)
+    except StoredFileMissing:
+        return missing
+    except (RuntimeError, OSError):
+        return ('REFERENCE_STORAGE_UNAVAILABLE', '暂时无法核对引用文件，请稍后重新预检')
+    return None if info.size else ('OUTPUT_MISSING', '引用文件为空，请恢复原文件或重新选择素材')
 
 
 async def _media_diagnostics(db, card, media):
@@ -14,17 +30,7 @@ async def _media_diagnostics(db, card, media):
     checked = {}
     for item in media:
         if item.file_id not in checked:
-            problem = None
-            try:
-                file = await require_available_file(db, file_id=item.file_id, expected_type=item.modality, lock=False)
-                info = await db.access.storage.get_file_info(key=file.storage_key)
-                if not info.size:
-                    problem = ('OUTPUT_MISSING', '引用文件为空，请恢复原文件或重新选择素材')
-            except (HTTPException, StoredFileMissing):
-                problem = ('OUTPUT_MISSING', '引用文件不可用，请恢复原文件或重新选择素材')
-            except (StorageFailure, OSError):
-                problem = ('REFERENCE_STORAGE_UNAVAILABLE', '暂时无法核对引用文件，请稍后重新预检')
-            checked[item.file_id] = problem
+            checked[item.file_id] = await _media_problem(db, item)
         if problem := checked[item.file_id]:
             target = {'card_id': card.id, 'source_card_id': item.source.card_id, 'path': ['input_bindings']}
             for ref, path in prompt_references(card):
