@@ -119,6 +119,7 @@ export type { ApiResponse_list_CandidateRound__ } from './models/ApiResponse_lis
 export type { ApiResponse_list_CanvasBatchEntry__ } from './models/ApiResponse_list_CanvasBatchEntry__';
 export type { ApiResponse_list_CanvasCheckProduct__ } from './models/ApiResponse_list_CanvasCheckProduct__';
 export type { ApiResponse_list_CanvasCheckReportRead__ } from './models/ApiResponse_list_CanvasCheckReportRead__';
+export type { ApiResponse_list_CanvasSelectionResult__ } from './models/ApiResponse_list_CanvasSelectionResult__';
 export type { ApiResponse_list_CastingDifference__ } from './models/ApiResponse_list_CastingDifference__';
 export type { ApiResponse_list_ChapterImpact__ } from './models/ApiResponse_list_ChapterImpact__';
 export type { ApiResponse_list_ChapterRecord__ } from './models/ApiResponse_list_ChapterRecord__';
@@ -423,6 +424,8 @@ export type { CanvasRuntimeEvent } from './models/CanvasRuntimeEvent';
 export type { CanvasSave } from './models/CanvasSave';
 export type { CanvasSaved } from './models/CanvasSaved';
 export type { CanvasSceneAssociation } from './models/CanvasSceneAssociation';
+export type { CanvasSelectionItem } from './models/CanvasSelectionItem';
+export type { CanvasSelectionResult } from './models/CanvasSelectionResult';
 export type { CanvasSnapshot } from './models/CanvasSnapshot';
 export type { CanvasSourceIndex } from './models/CanvasSourceIndex';
 export type { CanvasSourceMapping } from './models/CanvasSourceMapping';

@@ -1268,3 +1268,31 @@ async def test_mysql_free_canvas_can_execute_in_its_creation_second(runtime):
     assert node['task_id'] == accepted['task_ids'][0]
     assert node['status'] == 'succeeded' and node['text'] == 'First'
     assert len(received) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent'], indirect=True)
+async def test_run_selection_preserves_accepted_items_and_rechecks_material_changes(runtime):
+    import copy
+    client, url, document = runtime.client, runtime.url, runtime.document
+    other = copy.deepcopy(document['cards'][0])
+    other['id'] = 'other'
+    document['cards'].append(other)
+    assert (await client.put(url, json={'request_id': 'add', 'expected_revision': 1, 'document': document})).status_code == 200
+    items = []
+    for card in document['cards']:
+        preview = (await client.post(url + '/precheck', json={'card_id': card['id']})).json()['data']
+        items.append(dict(card_id=card['id'], request_id='r-' + card['id'], preview_token=preview['preview_token']))
+    endpoint = url + '/run-selection'
+    for key in ('card_id', 'request_id'):
+        invalid = [items[0], {**items[1], key: items[0][key]}]
+        assert (await client.post(endpoint, json=invalid)).status_code == 422
+    other['prompt']['segments'][0]['text'] = 'Changed'
+    assert (await client.put(url, json={'request_id': 'edit', 'expected_revision': 2, 'document': document})).status_code == 200
+    result = (await client.post(endpoint, json=items)).json()['data']
+    assert [item['status'] for item in result] == ['accepted', 'stale']
+    assert (await client.post(endpoint, json=items)).json()['data'] == result
+    busy = (await client.post(endpoint, json=[{**items[0], 'request_id': 'again'}])).json()['data']
+    assert busy[0]['status'] == 'busy'
+    runs = (await client.get(url + '/runtime')).json()['data']['runs']
+    assert [run['id'] for run in runs] == [result[0]['receipt']['run_id']]
