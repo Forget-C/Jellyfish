@@ -527,6 +527,32 @@ async def matching_inputs(db, project_id, plan, scope, result):
     return matched
 
 
+def _eligible_shots(scope, result):
+    """仅回执内按序定位。遗漏条目没有候选，场级冲突则阻止全场采用。"""
+    review = result.get('draft_review') or {}
+    if not review.get('complete') or result.get('status') != 'candidate':
+        return []
+    blockers = [row for row in review['findings'] if row['severity'] not in ('risk', 'suggestion')]
+    if any(row['target'] == scope.target for row in blockers):
+        return []
+    blocked = {row['position'] for row in blockers}
+    return [i for i, shot in enumerate(result['shots'], 1)
+            if i not in blocked and (len(shot['item_ids']) == 1 or shot.get('source_ranges'))]
+
+
+async def checked_draft(db, chapter, plan, task_id):
+    """仅采用原任务的内容，写入前重核本场专业依据。"""
+    task = await owned_direction_task(db, chapter, plan, task_id)
+    scope = DirectionScope.model_validate(task.input_snapshot['agent_input'])
+    result = task.result or {}
+    if not scope.storyboard or not await matching_inputs(db, chapter.project_id, plan, scope, result):
+        raise HTTPException(409, '分镜依据已变化，请重新核对')
+    eligible = _eligible_shots(scope, result)
+    if not eligible:
+        raise HTTPException(409, '没有通过核对的分镜')
+    return [shot if i in eligible else None for i, shot in enumerate(result['shots'], 1)]
+
+
 async def review_direction(db, task_id, metadata):
     """仅在本人可读的回执上标明实际专业范围与仍可核对的部分。写入时再次重算。"""
     from app.services.studio.project_access import require_chapter
@@ -542,6 +568,8 @@ async def review_direction(db, task_id, metadata):
     if not _reviewable(task):
         return
     matched = await matching_inputs(db, chapter.project_id, plan, scope, task.result or {})
+    if scope.storyboard and matched:
+        metadata['eligible_shots'] = _eligible_shots(scope, task.result or {})
     metadata.update(review_revision=plan.revision, applicable_parts=matched)
 
 

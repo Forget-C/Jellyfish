@@ -60,6 +60,8 @@ def test_plan_draft(route):
         assert task['result']['shots'] == [shot]
         assert task["result"]["draft_coverage"] == ["dawn"]
         assert task['result']['draft_review'] == dict(findings=[finding], complete=False)
+        rejected = client.put(path, json=dict(save, revision=initial['revision'], adopt_draft=task['task_id']))
+        assert rejected.status_code == 409 and '通过核对' in rejected.text
         review = receipts[-1]['request']['messages']
         assert [m['role'] for m in review] == ['system', 'user']
         evidence = json.loads(review[1]['content'])
@@ -153,6 +155,26 @@ def test_mixed_action_batches():
             assert submit(single_group, (json.dumps(dict(shots=changed)), 'stop'))['status'] == 'failed'
         assert data(client.get(path)) == initial
 
+        finding = dict(target='a', position=1, basis=TEXT, reason='未明确无人', impact='可能出现人物', next_step='注明空镜')
+        findings = [dict(finding, severity='risk'), dict(finding, severity='suggestion'),
+                    dict(finding, target='b', position=2, severity='error')]
+        shots[0]['staging'] = dict(phase='汽笛响起', continuity='灯仍暗')
+        candidate = submit(single_group, (json.dumps(dict(shots=shots)), 'stop'),
+                           (json.dumps(dict(findings=findings)), 'stop'))
+        save = dict(edit_token=token, name='清晨', revision=1, basis_version=chapter['basis_version'],
+                    adopt_draft=candidate['task_id'])
+        count = len(receipts)
+        saved = data(client.put(path, json=save))
+        assert data(client.get(path)) == data(client.put(path, json=save)) == saved
+        first, last = saved['shots']
+        assert first['staging'] == shots[0]['staging']
+        assert first['original_number'] == '07' and last['original_number'] == '08'
+        assert first['item_ids'] == ['a'] and last['item_ids'] == ['c']
+        assert saved['adopted_drafts'][candidate['task_id']] == [first['id'], None, last['id']]
+        assert saved['video_models'] == {'mill': None} and saved['direction'] == initial['direction']
+        assert client.put(path, json=dict(save, revision=2)).status_code == 409
+        assert data(client.get(path)) == saved and len(receipts) == count
+
 
 def test_required_passage():
     """走位明确依赖通道时，只有本场已核实的通行安排可以解除等待。"""
@@ -212,3 +234,44 @@ def test_missing_action_review():
         assert gap['basis'] == '灯亮。'
         assert json.loads(receipts[-1]['request']['messages'][-1]['content'])['checks']['coverage']['lamp'] == []
         assert data(client.get(path)) == initial
+
+
+def test_adopt_combined_draft():
+    """一镜跨两条时独立重读原始分工，不能猜出交接位置。"""
+    assert not (BACKEND / '.env').exists()
+    replies = Replies()
+    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+        worker = launch()
+        read, _ = setup_script(client, worker, TEXT)
+        items = [dict(id='dawn', kind='action', text=TEXT), dict(id='lamp', kind='action', text='灯亮。')]
+        scenes = [dict(id='mill', items=items)]
+        chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
+                                                       structured_script=dict(scenes=scenes))))
+        path = CHAPTER + '/shooting-plans/' + str(uuid4())
+        token = str(uuid4())
+        save = dict(edit_token=token, name='清晨', basis_version=chapter['basis_version'])
+        data(client.put(path, json=dict(save, revision=0, video_selection=dict(model_id=None))))
+        ranges = dict(dawn=dict(scope='晨光下空厂', handoff='汽笛尾音'), lamp=dict(scope='灯亮', handoff='定格'))
+        shot = dict(item_ids=['dawn', 'lamp'], picture='晨光下空厂，灯亮', sound='远处一声汽笛', intent='以声衬静',
+                    technique='固定全景留白', duration=4, source_ranges=ranges)
+        replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop'),
+                              ('{"findings":[]}', 'stop')])
+        body = dict(edit_token=token, request_id=str(uuid4()), revision=1, storyboard=True, target='mill')
+        task = execute(client, worker, client.post(path + '/direction-tasks', json=body))
+        assert task['status'] == 'succeeded', task.get('error')
+        saved = data(client.put(path, json=dict(save, revision=1, adopt_draft=task['task_id'])))
+        assert data(client.get(path)) == saved
+        assert saved['shots'][0]['source_ranges'] == ranges and len(receipts) == 4
+        for invalid in ({'dawn': ranges['dawn']}, {}):
+            amended = dict(shot, source_ranges=invalid)
+            replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[amended])), 'stop')])
+            if not invalid:
+                replies.queue.append(('{"findings":[]}', 'stop'))
+            retry = dict(body, revision=2, request_id=str(uuid4()))
+            task = execute(client, worker, client.post(path + '/direction-tasks', json=retry))
+            if invalid:
+                assert task['status'] == 'failed' and '声画范围' in task['error']
+            else:
+                assert task['result']['draft_review']['findings'][0]['reason'] == '未分配各条声画范围'
+                assert client.put(path, json=dict(save, revision=2, adopt_draft=task['task_id'])).status_code == 409
+            assert data(client.get(path)) == saved

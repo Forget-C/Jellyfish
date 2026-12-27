@@ -241,7 +241,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       restored={direction.restored} recoverable={!!plan && !direction.failed}
       remember={input => { setDirectionInput(input); direction.persist(input) }}
       busy={busy || reviewing} editing={editingDirection} edit={setEditingDirection} adopt={adopt} />}
-    {ready && script && <ShootingTeam editing={risk || editingDirection || !!directionInput} projectId={chapter.project_id} latestTask={latestTask} locate={setFocus} directionTask={draftTask ?? directionTask} waits={waits} scenes={script.scenes} work={work} draftKey={key && key + 'team-request'} plan={plan} order={shootingOrder} start={startDirection}
+    {ready && script && <ShootingTeam adoptDraft={id => changeShot({ adopt_draft: id })} editing={risk || editingDirection || !!directionInput} projectId={chapter.project_id} latestTask={latestTask} locate={setFocus} directionTask={draftTask ?? directionTask} waits={waits} scenes={script.scenes} work={work} draftKey={key && key + 'team-request'} plan={plan} order={shootingOrder} start={startDirection}
       busy={busy || reviewing || changed || !ownership.writable} adopt={adopt} />}
     {ready && script && <ShootingArt draftKey={key && key + 'art-suggestions'} projectId={chapter.project_id} scenes={script.scenes} order={shootingOrder}
       plan={plan} changed={changed} start={startDirection} busy={busy || reviewing || !ownership.writable} adopt={adopt} reportRisk={setArtRisk} />}
