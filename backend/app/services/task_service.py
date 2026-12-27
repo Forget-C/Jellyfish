@@ -414,6 +414,8 @@ class TaskService:
             # 原入口以耗尽任务重试表示追加，须在创建关联任务、判断是否继承用量之前确定。
             snapshot['budget_extension'] = source.error_code == 'chapter_budget_exhausted'
         if source.target_type == 'storyboard_organization':
+            if (source.result or {}).get('repair_stop') == 'no_progress':
+                raise HTTPException(409, '整理未取得新依据，请核对后再处理')
             if source.error_code == 'chapter_request_unknown' or (source.result or {}).get('pending_request'):
                 raise HTTPException(409, '整理请求结果尚未核实')
             if not snapshot.get('organization_limits'):
