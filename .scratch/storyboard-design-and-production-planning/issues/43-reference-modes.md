@@ -31,3 +31,7 @@
 首败为公开 API 422 extra image_inputs。加入契约后 viduq2 不支持普通参考，改用实际适配器声明支持各用途的合成 viduq3-turbo。互斥请求曾成功写入，67a43f901 校验后拒绝。测试过程另有并行生成触发 Vite 重载超时、合并标记语法错误、42 的第二人原先未选图断言及用途文字变化、模型实际上限 7 高于试配 2，逐项纠正。浏览器首次缺输入用途控件、取消按钮空格匹配失败，拆段不同处理仍可合并，前端 eqeqeq 首检失败。0d8b08fd4 复验通过。
 
 无项目 .env，Python 3.12.7、Node 24.22.1、pnpm 10.34.10。同会话依赖副本，重建可用 backend 内 uv sync --offline --frozen 和根目录 pnpm --dir front install --offline --frozen-lockfile。根目录空闲 37143、38143 运行 CANVAS_TEST_PYTHON="$PWD/backend/.venv/bin/python" node front/tests/planShot.browser.mjs --uses。隔离 SQLite、测试存储、分析后手写递接镜、上传同图并指定双方、直配后核对共用与反例、取消和按模式改用、拆段取消、桌面与窄屏重读。章 aa5105e1、方案 80817c09、镜 21114f86 修订 6，任务、画布、分析、导演和媒体请求无增量。既有 Vite 警告，测试端口已释放，12 个浏览器临时目录已清理。backend 内 .venv/bin/python -m pytest --noconftest -q tests/agent_validation/test_plan_model_changes.py tests/directing/test_plan_video.py 12 过，.venv/bin/python -m pylint --persistent=no app/services/chapters/plan_video.py app/schemas/studio/shooting_plans.py 10 分。front 内 pnpm run typecheck 与 pnpm exec eslint src/pages/aiStudio/chapter/components/{ShotVideo,VideoImages,SegmentEditor}.tsx 通过。未跑全量、MySQL、视频正对照或真实模型，真实语义和费用未验，未观测用量未知。
+
+### 同步 44 后复验
+
+a68f06da2 合入集成 63369e842，保留承接和图片两项合并禁用条件，复用 VideoPosition 的 validation 模式。重新从隔离 API 取契约并生成，去除空行后与已合并客户端一致，对比集成仍仅三项 schema。上述后端命令追加 tests/agent_validation/test_plan_margin.py 共 14 过，两模块 pylint 10，前端三文件 ESLint 和 typecheck 过。--uses 重跑章 f1594979、方案 c204607e、镜 dac6759f 修订 6 通过，临时目录已清理。未单跑 --bridge。
