@@ -1,3 +1,4 @@
+import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -7,8 +8,20 @@ import { browserOutput, chapterDeliveryRuntime, storyboardRequests } from './bro
 const fixture = join(await browserOutput('s10a-ready-clip-'), 'clip.mp4')
 execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=1280x720:d=8',
   '-c:v', 'libx264', '-y', fixture])
+const repair = process.argv.includes('--repair')
+const requests = []
+const assistant = repair && await startAssistant(async (messages, turn) => {
+  requests.push(JSON.stringify(messages))
+  const tools = turn.filter(m => m.role === 'tool')
+  if (tools.length >= 3) return { role: 'assistant', content: '已准备雨夜初稿' }
+  const name = ['read_canvas', 'load_canvas_skill', 'preview_canvas_changes'][tools.length]
+  const args = tools.length === 1 ? { skill_id: 'image-generation' } : tools.length === 2 ? { groups: [{ title: '雨夜改稿', changes: [{
+    kind: 'edit_field', change: { card_id: 'sun', target: { kind: 'model_prompt_segment', segment_id: 'day', basis_ids: [] }, text: '雨夜的街道' },
+  }] }] } : {}
+  return { role: 'assistant', tool_calls: [{ id: name, type: 'function', index: 0, function: { name, arguments: JSON.stringify(args) } }] }
+})
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's10a-check-direct-', port: 19378, apiPort: 18378, env: { CANVAS_DIRECT_CHECK: '1', CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
+  prefix: 's10a-check-direct-', port: repair ? 19383 : 19378, apiPort: repair ? 18383 : 18378, env: { ...(repair && { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url }), CANVAS_DIRECT_CHECK: '1', CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
 })
 const page = await device()
 const controls = api + '/test/runtime-controls'
@@ -33,6 +46,7 @@ try {
     { id: 'note', type: 'content.text', text: '左手持伞' },
     { id: 'other', type: 'content.text', text: '严禁发送' },
     { id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'], acceptance_requirements: [{ id: 'light', content: '确认光线' },
+      ...(repair ? [{ id: 'detail', content: '核对伞面花纹', stage: 'post' }] : []),
       { id: 'sound', content: '听到雨声', stage: 'post' }] }],
     display_titles: { 'card:sun': '日光', 'card:note': '手写' } } }, 'PUT')
   const endpoint = suffix => studio + '/generation-canvases/' + id + suffix + query
@@ -112,7 +126,7 @@ try {
   assert.equal(image.basis.input.text, '晴空')
   assert.equal(image.basis.parameters.count, 3)
   assert.equal(image.product.position, 1)
-  assert.equal(image.results.length, 1)
+  assert.equal(image.results.length, repair ? 2 : 1)
   assert.equal(image.results[0].outcome, 'nonconforming')
   assert.match(image.results[0].boundary, /所有权.*内心/)
   assert.equal(image.results[0].observed_media[0].description, '背景颜色可见')
@@ -132,50 +146,92 @@ try {
   const prompt = async () => (await send(path)).document.cards.find(row => row.id === 'sun').prompt.segments[0].text
   for (let i = 0; i < 50 && (await prompt()) !== '雨夜撑伞'; i++) await page.waitForTimeout(100)
   assert.equal(await prompt(), '雨夜撑伞')
-  await page.getByRole('button', { name: '画布成果', exact: true }).click()
-  const results = page.getByRole('complementary', { name: '画布成果' })
-  await results.getByRole('button', { name: '镜头选片' }).click()
-  await results.getByRole('button', { name: /选用 .* · 结果 3/ }).click({ timeout: 4000 })
-  const selected = async () => (await send(path)).document.cards.find(card => card.id === 'door').production_positions[0].selection
-  for (let i = 0; i < 50 && !(await selected()); i++) await page.waitForTimeout(100)
-  assert.equal((await selected())?.position, 2)
-  assert.equal((await send(endpoint('/runtime'))).runs.length, 1)
-  assert.deepEqual((await send(endpoint('/checks/check/reports'))).find(row => row.id === image.id).results, image.results)
-  await page.reload()
-  await openCanvasCard(page, 'check')
-  await page.getByRole('tab', { name: '生成前检查' }).click()
-  await choose('日光')
-  const input = await run('检查')
-  assert.equal(input.results[0].submitted_excerpt, '雨夜撑伞')
-  const received = (await send(controls)).check_calls
-  assert.equal(received.length, 4)
-  assert.equal(received[0].output_text, '左手持伞')
-  assert.deepEqual(received[2].pixels, [[0, 128, 128]])
-  assert.equal(received[3].text, '雨夜撑伞')
-  assert.ok(!JSON.stringify(received[2]).includes('雨夜'))
-  assert.equal(received[1].requirements[0].quality_review, true)
-  assert.ok(!JSON.stringify(received).includes('严禁发送'))
-  await page.goto('about:blank')
-  const subject = ['default', 'admin']
-  const resubmit = () => page.request.post(admissions[0].url, { data: { ...admissions[0].body, request_id: crypto.randomUUID() } })
-  await send(controls, { subject, read_only: true })
-  assert.equal((await resubmit()).status(), 403)
-  await send(controls, { subject })
-  const current = await send(path)
-  current.document.cards.find(row => row.id === 'note').text = '右手持伞'
-  await send(path, { request_id: crypto.randomUUID(), expected_revision: current.revision, document: current.document }, 'PUT')
-  const stale = await resubmit()
-  assert.equal(stale.status(), 409)
-  assert.equal((await send(controls)).check_calls.length, 4)
-  const history = await send(endpoint('/checks/check/reports'))
-  assert.deepEqual(history.find(row => row.id === image.id).basis, image.basis)
-  assert.deepEqual(history.map(row => row.id).sort(), [report.id, quality.id, image.id, input.id].sort())
-  assert.equal(history.find(row => row.id === report.id).content.text, '左手持伞')
-  console.log('PASS direct content, quality reset, published image 2, current input, revoked and stale rejection', id)
+  if (repair) {
+    const before = await send(controls)
+    assert.equal(before.media_calls.length, 1)
+    assert.equal(before.check_calls.length, 3)
+    await page.reload()
+    await openCanvasCard(page, 'check')
+    await page.getByRole('tab', { name: '检查记录' }).click()
+    await historyPanel.getByText('未选花纹建议').waitFor({ timeout: 4000 })
+    await historyPanel.getByRole('article').filter({ hasText: '确认光线' }).getByRole('button', { name: '请助手修改 · sun' }).click({ timeout: 4000 })
+    const panel = page.getByRole('complementary', { name: '画布助手' })
+    const comparison = panel.getByRole('region', { name: '正文差异' })
+    await comparison.waitFor({ timeout: 10000 })
+    const received = requests.join('')
+    for (const value of ['用一个时刻组织提示词', '确认光线', '核对材料', '背景颜色可见', '保留原件', '雨夜撑伞']) assert.ok(received.includes(value), value)
+    assert.doesNotMatch(received, /严禁发送|伞面花纹|未选花纹|听到雨声|左手持伞|晴空|月下雨停/)
+    assert.match(await comparison.textContent(), /雨夜撑伞/)
+    assert.match(await comparison.textContent(), /雨夜的街道/)
+    assert.equal(await prompt(), '雨夜撑伞')
+    await panel.getByRole('button', { name: '同意', exact: true }).click()
+    await panel.getByRole('status', { name: '画布执行结果' }).last().waitFor()
+    assert.equal(await prompt(), '雨夜的街道')
+    await panel.getByRole('button', { name: '关闭画布助手' }).click()
+    for (const [action, expected] of [['撤销操作', '雨夜撑伞'], ['重做操作', '雨夜的街道']]) {
+      await page.getByRole('button', { name: action, exact: true }).click()
+      await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+      assert.equal(await prompt(), expected)
+    }
+    await page.reload()
+    await openCanvasCard(page, 'sun')
+    await editor.filter({ hasText: '雨夜的街道' }).waitFor()
+    const original = (await send(endpoint('/checks/check/reports'))).find(row => row.id === image.id)
+    assert.deepEqual(original.results, image.results)
+    assert.deepEqual(original.repairs.map(row => [row.item_id, row.state]), [[image.results[0].item_id, 'applied']])
+    assert.equal(requests.length, 4)
+    const after = await send(controls)
+    assert.deepEqual(after.check_calls, before.check_calls)
+    assert.deepEqual(after.media_calls, before.media_calls)
+    assert.equal((await send(endpoint('/runtime'))).runs.length, 1)
+    console.log('PASS selected issue repair', id)
+  } else {
+    await page.getByRole('button', { name: '画布成果', exact: true }).click()
+    const results = page.getByRole('complementary', { name: '画布成果' })
+    await results.getByRole('button', { name: '镜头选片' }).click()
+    await results.getByRole('button', { name: /选用 .* · 结果 3/ }).click({ timeout: 4000 })
+    const selected = async () => (await send(path)).document.cards.find(card => card.id === 'door').production_positions[0].selection
+    for (let i = 0; i < 50 && !(await selected()); i++) await page.waitForTimeout(100)
+    assert.equal((await selected())?.position, 2)
+    assert.equal((await send(endpoint('/runtime'))).runs.length, 1)
+    assert.deepEqual((await send(endpoint('/checks/check/reports'))).find(row => row.id === image.id).results, image.results)
+    await page.reload()
+    await openCanvasCard(page, 'check')
+    await page.getByRole('tab', { name: '生成前检查' }).click()
+    await choose('日光')
+    const input = await run('检查')
+    assert.equal(input.results[0].submitted_excerpt, '雨夜撑伞')
+    const received = (await send(controls)).check_calls
+    assert.equal(received.length, 4)
+    assert.equal(received[0].output_text, '左手持伞')
+    assert.deepEqual(received[2].pixels, [[0, 128, 128]])
+    assert.equal(received[3].text, '雨夜撑伞')
+    assert.ok(!JSON.stringify(received[2]).includes('雨夜'))
+    assert.equal(received[1].requirements[0].quality_review, true)
+    assert.ok(!JSON.stringify(received).includes('严禁发送'))
+    await page.goto('about:blank')
+    const subject = ['default', 'admin']
+    const resubmit = () => page.request.post(admissions[0].url, { data: { ...admissions[0].body, request_id: crypto.randomUUID() } })
+    await send(controls, { subject, read_only: true })
+    assert.equal((await resubmit()).status(), 403)
+    await send(controls, { subject })
+    const current = await send(path)
+    current.document.cards.find(row => row.id === 'note').text = '右手持伞'
+    await send(path, { request_id: crypto.randomUUID(), expected_revision: current.revision, document: current.document }, 'PUT')
+    const stale = await resubmit()
+    assert.equal(stale.status(), 409)
+    assert.equal((await send(controls)).check_calls.length, 4)
+    const history = await send(endpoint('/checks/check/reports'))
+    assert.deepEqual(history.find(row => row.id === image.id).basis, image.basis)
+    assert.deepEqual(history.map(row => row.id).sort(), [report.id, quality.id, image.id, input.id].sort())
+    assert.equal(history.find(row => row.id === report.id).content.text, '左手持伞')
+    console.log('PASS direct content, quality reset, published image 2, current input, revoked and stale rejection', id)
+  }
 } catch (error) {
   console.log(JSON.stringify((await send(controls)).check_calls).slice(-800))
   console.log((await page.locator('body').innerText()).slice(-900))
   throw error
 } finally {
+  if (repair) assistant.close()
   await cleanup()
 }

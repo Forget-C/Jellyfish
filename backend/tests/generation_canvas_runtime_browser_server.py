@@ -1785,6 +1785,8 @@ async def lifespan(_app):
                 outcome = 'nonconforming' if payload.get('pixels') == [(0, 128, 128)] and not os.getenv('CANVAS_HISTORY_CHECK') else 'risk'
                 results = [{'item_id': item['item_id'], 'outcome': outcome, 'message': '核对材料',
                             'suggestion': '保留原件', **evidence} for item in payload['requirements']]
+                if payload.get('pixels') and len(results) == 2 and os.getenv('CANVAS_BROWSER_ASSISTANT_PROVIDER'):
+                    results[1].update(message='未选花纹问题', suggestion='未选花纹建议', visible_evidence='未选花纹证据')
                 return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
                     'role': 'assistant', 'content': json.dumps({'results': results})}}]})
             if portrait_fixture:
@@ -2149,8 +2151,14 @@ async def prepare():
                     db.add(Provider(tenant_id='default', id='local-image', provider_key='vidu' if cutover == 'vidu' else 'kling', name='Local',
                                     api_key='fixture', base_url='https://fixture.test/v1'))
                     await db.flush()
+                image_provider = 'local-image' if cutover else provider_id
+                if assistant and os.getenv('CANVAS_DIRECT_CHECK') and not cutover:
+                    image_provider = 'direct-image'
+                    db.add(Provider(tenant_id='default', id=image_provider, provider_key='openai', name='Direct image',
+                                    api_key='fixture', base_url='https://fixture.test/v1'))
+                    await db.flush()
                 db.add(Model(id=image_model, name='viduq2' if cutover == 'vidu' else 'kling-v3' if cutover else 'gpt-image-1',
-                             provider_id='local-image' if cutover else provider_id, category='image',
+                             provider_id=image_provider, category='image',
                              capability_profile={'image_modes': {'text_to_image': {'max_outputs': 3 if os.getenv('CANDIDATE_PARTIAL') else 2},
                                                                   'edit': {'max_outputs': 1}}}
                              if os.getenv('CANDIDATE_VIEWS') == '1' else None))
