@@ -83,3 +83,40 @@ def test_asset_candidate_scope(kind, other):
     result = contract(suggestions=[dict(candidate, field=kind + '_type')])
     with pytest.raises(ValueError, match='建议证据不在输入原文中'):
         result.verify_evidence('同名')
+
+
+@pytest.mark.parametrize('project_id', ['project', None])
+def test_stale_analysis_keeps_receipt(project_id):
+    """档案在外发期间更改，原建议和用量可查，不能再按当前依据采用。"""
+    assert not (BACKEND / '.env').exists()
+    entities = '/api/v1/studio/entities/'
+    fields = dict(actor='hair', scene='scene_type', prop='prop_type', costume='costume_type')
+
+    def reply(request):
+        kind, = [k for k in fields if '样本-' + k in request['messages'][-1]['content']]
+        patch = dict(name='新名称')
+        if kind == 'actor':
+            patch['expected_settings'] = dict(name='原名')
+        client.patch(entities + kind + '/' + kind, json=patch).raise_for_status()
+        suggestion = dict(field=fields[kind], value='短发', source='explicit', evidence='短发')
+        return json.dumps(dict(suggestions=[suggestion], issues=[]))
+
+    with workload(repeat((reply, 'stop')), provider_handler=partial(provider, usage=USAGE)) as (
+        client, _, receipts, launch,
+    ):
+        worker = launch()
+        for kind in fields:
+            base = entities + kind
+            client.post(base, json=dict(id=kind, project_id=project_id, name='原名')).raise_for_status()
+            path = base + '/' + kind
+            url = path + '/analysis/tasks'
+            body = dict(request_id='analysis', description='短发', context='样本-' + kind)
+            result = execute(client, worker, client.post(url, json=body))
+            assert result['status'] == 'succeeded', result['error']
+            assert result['metadata']['asset_changed'] is True
+            assert result['result']['suggestions'][0]['value'] == '短发'
+            stage, = result['usage']['stages'].values()
+            assert stage['requests'] == 1
+            assert client.post(url, json=body).raise_for_status().json()['data']['reused']
+            assert client.get(path).raise_for_status().json()['data']['name'] == '新名称'
+        assert len(receipts) == 4
