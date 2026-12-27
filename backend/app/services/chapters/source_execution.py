@@ -411,7 +411,7 @@ def reserve_source(root, row, principal, budget, body, output):
     delta = record.reserved["input"] - budget.estimate
     for usage in (budget.usage, operation):
         usage["input"] += delta
-        if budget.source_basis or budget.division_input:
+        if budget.supports_late_usage:
             usage["pending_input"] += delta
     budget.operation_used.update(operation)
     budget.estimate = record.reserved["input"]
@@ -515,8 +515,9 @@ def settle_late_source(root, row, budget, worker_id):
         if item not in reviews:
             row.execution_progress = {**state, "usage_review": [*reviews, item]}
 
-    ownership = (worker_id, root.id, budget.source_basis)
-    expected = (budget.worker_id, row.input_snapshot.get("operation_root"), state.get("source_basis"))
+    ownership = (worker_id, root.id, budget.source_basis, budget.objects_basis)
+    expected = (budget.worker_id, row.input_snapshot.get("operation_root"),
+                state.get("source_basis"), state.get("objects_basis"))
     if not call or ownership != expected or call["operation"] != root.id:
         return verify("unmatched")
     ref = CallRef(key, call["owner"], "model", frozenset(call["scope"]))
