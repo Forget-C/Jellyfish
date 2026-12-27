@@ -16,9 +16,21 @@ export async function verifyLayoutRecovery({ page, panel, open, admission, canva
   const decision = { action: 'approve', group_ids: [initial.proposal.groups[0].id], decision_id: 'mixed',
     expected_revision: response.request().postDataJSON().context.revision, approve_layout: true }
   // Leave before the server commits. The next load must recover the edit and perform the waiting move once.
-  await page.goto('about:blank')
-  const approve = () => page.request.post(canvasChatApi + '/' + canvas.id + '/proposals/' + id + query, { data: decision })
-  const receipt = await approve()
+  const endpoint = canvasChatApi + '/' + canvas.id + '/proposals/' + id + query
+  const approve = () => page.request.post(endpoint, { data: decision })
+  // Send from a blank same-origin document so no editor can claim the layout yet.
+  const blank = new URL('/empty', path).href
+  await page.route(blank, route => route.fulfill({ contentType: 'text/html', body: '<title>Offline</title>' }), { times: 1 })
+  await page.goto(blank)
+  const proposal = new URL(endpoint).pathname + query
+  let receipt
+  await page.route(new URL(proposal, path).href, async route => {
+    receipt = await route.fetch()
+    await route.abort()
+  }, { times: 1 })
+  await assert.rejects(page.evaluate(({ proposal, decision }) => fetch(proposal, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(decision),
+  }), { proposal, decision }), /Failed to fetch/)
   assert.equal(receipt.status(), 200, await receipt.text())
   assert.equal((await inspect()).layout.state, 'waiting')
   const doc = async () => (await (await fetch(url)).json()).data
@@ -51,6 +63,11 @@ export async function verifyLayoutRecovery({ page, panel, open, admission, canva
     await other.getByText('布局已批准，执行结果待核实', { exact: true }).first().waitFor()
     await other.getByRole('status', { name: '画布执行结果' }).last().getByText(/已写入 [1-9]/).waitFor()
     assert.equal(await left(other), original)
+    assert.equal((await inspect()).layout.state, 'executing')
+    const retry = await approve()
+    assert.equal(retry.status(), 200)
+    assert.deepEqual((await retry.json()).data.receipt, (await receipt.json()).data.receipt)
+    assert.equal((await doc()).revision, saved.revision)
     assert.equal((await inspect()).layout.state, 'executing')
     assert.ok(!actions.includes('other'))
   } finally {

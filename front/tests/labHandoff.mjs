@@ -36,9 +36,6 @@ try {
     const get = async url => (await (await page.request.get(url)).json()).data
     const cards = async () => (await get(base + 'snapshot')).history.messages.filter(m => m.role === 'task')
     assert.deepEqual(await cards(), [])
-    const submitted = await send('提交后台精简。')
-    assert.equal(submitted.url(), first.url())
-    const { turn_id } = (await submitted.json()).data
     const until = async check => {
       for (let i = 0; i < 150; i++) {
         if (await check()) return
@@ -46,7 +43,29 @@ try {
       }
       throw Error(String(check))
     }
-    await until(() => existsSync(root + '/accepted'))
+    let submitted, request
+    if (process.env.LAB_DROP_ACCEPTANCE) {
+      // Hold the turn response until the provider has received the task receipt.
+      await page.route(first.url(), async route => {
+        request = route.request()
+        submitted = await route.fetch()
+        await until(() => existsSync(root + '/accepted'))
+        await route.abort()
+      }, { times: 1 })
+      const failed = page.waitForEvent('requestfailed', r => r.url() === first.url())
+      const input = page.getByRole('textbox', { name: '聊天消息' })
+      await input.fill('提交后台精简。' + text)
+      await input.press('Enter')
+      assert.equal(await failed, request)
+      assert.equal(submitted.status(), 202)
+      await page.reload()
+    } else {
+      submitted = await send('提交后台精简。')
+      request = submitted.request()
+      await until(() => existsSync(root + '/accepted'))
+    }
+    assert.equal(submitted.url(), first.url())
+    const { turn_id } = (await submitted.json()).data
     const task = readFileSync(root + '/accepted', 'utf8')
     const [queued] = await cards()
     assert.equal(queued.task_id, task)
@@ -62,7 +81,7 @@ try {
     await until(async () => (await get(endpoint + '/status')).status === outcome)
     await page.goto(url)
     await page.getByRole('status').filter({ hasText: outcome === 'failed' ? '失败' : '已完成' }).waitFor()
-    const replay = await page.request.post(submitted.url(), { data: submitted.request().postDataJSON() })
+    const replay = await page.request.post(submitted.url(), { data: request.postDataJSON() })
     assert.equal(replay.status(), 202)
     assert.equal((await replay.json()).data.turn_id, turn_id)
     const final = await cards()
