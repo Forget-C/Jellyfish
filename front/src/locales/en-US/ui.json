@@ -4220,6 +4220,7 @@
   "定位失效": "Target unavailable",
   "定位尾帧并用作首帧": "Locate the last frame and use it as the first frame",
   "定位当前来源": "Locate current source",
+  "定位当前卡片 · {{name}}": "Locate current card · {{name}}",
   "定位所选": "Locate selection",
   "定位来源": "Locate source",
   "定位源卡": "Locate source card",
