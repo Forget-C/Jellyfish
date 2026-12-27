@@ -16,6 +16,7 @@ import { ImageCardPreview } from './ImageContentCardSummary'
 import { PlaybackContent } from './MediaContentEditor'
 import { arrangedPositions, positionLabels, positionText } from './ShotPositions'
 import { ShotSelections } from './ShotSelections'
+import { ResultExtraction } from './ResultExtraction'
 import { GenerationControl, type ProductionContext } from './GenerationControl'
 
 type UsageStatus = 'in_use' | 'unused'
@@ -25,7 +26,7 @@ const mediaIcons = { image: FileImageOutlined, video: PlayCircleOutlined, audio:
 
 export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapterId, savedRevision, publication, onLocate, onInspect, onRun, ...context }: ProductionContext & {
   selectedCards: string[]
-  onChange?: (doc: ProductionContext['canvas']) => void
+  onChange?: (doc: ProductionContext['canvas'] | ((current: ProductionContext['canvas']) => ProductionContext['canvas'])) => void
   projectId: string
   chapterId?: string
   savedRevision: number | undefined
@@ -201,6 +202,7 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
             : <PlaybackContent key={preview.file_id} fileId={preview.file_id} type={preview.media_type}
               label={preview.name} poster={resolveAssetUrl(preview.thumbnail)} />}
           <div className="generation-file-detail">
+            <ResultExtraction key={preview.file_id} file={preview} canvas={canvas} runs={context.runs} outputs={context.outputs} onChange={onChange} />
             {(history.get(preview.file_id) ?? []).map(({ runId, label }, index) => <div key={index}>
               <small>{label}</small>
               <Button size="small" onClick={() => { close(); onRun(runId) }}>{uiText('查看运行')}</Button>
