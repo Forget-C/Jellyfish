@@ -1,9 +1,5 @@
-import type { ShotProductionPosition } from '../../services/generated'
+import type { ShotParticipant, ShotProductionPosition } from '../../services/generated'
 
-type ShotParticipant = {
-  binding_id?: string | null; references?: unknown[]; identity?: string; look?: string; costume?: string
-  position?: string; prop?: string; visible?: string; action?: string; audible?: string
-}
 type PositionDesign = { camera?: string; action?: string; dialogue?: string; pause?: string; sound?: string; participants?: ShotParticipant[] }
 
 /** 方案和画布共用。调用方只传当前制作位置已确定适用的设计，禁止从整镜猜测分段或备选范围。 */

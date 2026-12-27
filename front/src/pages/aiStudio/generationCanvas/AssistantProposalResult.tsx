@@ -1,3 +1,4 @@
+import { TextComparison } from '../../../components/TextComparison'
 import { reviewKey } from './assistantConfirmationDraft'
 import type { ReactNode } from 'react'
 import type { WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
@@ -42,6 +43,19 @@ export function AssistantProposalResult({ turn, undone, document, cardTitles, co
   if (!proposal) return null
 
   const groups = proposal.groups?.length ? proposal.groups : [{ id: '', title: proposal.card_name, state: proposal.state, edits: [proposal], review_cards: [proposal.card_id] }]
+  const change = groups.length === 1 && groups[0].edits.length === 1 ? groups[0].edits[0] : undefined
+  if (proposal.state === 'superseded' && change?.target.kind === 'model_prompt_segment' &&
+    !change.prompt_preview && turn.proposal_issues?.length && !audit?.length) {
+    const card = document.cards?.find(item => item.id === change.card_id)
+    const parts = card && 'prompt' in card && card.prompt?.segments
+    const text = parts && parts.length === 1 && parts[0].kind === 'text' ? parts[0].text : undefined
+    return <section>
+      <strong>{uiText('候选已过期，请重新核对')}</strong>
+      <dl><dt>{uiText('发起时正文')}</dt><dd>{change.before || '—'}</dd></dl>
+      <TextComparison navigate title={uiText('正文差异')} beforeLabel={uiText('当前正文')}
+        afterLabel={uiText('候选正文')} state={{ before: text ?? '—', after: change.after }} />
+    </section>
+  }
   const outcomes = new Map<string, Set<string>>()
   const audits = [...(audit ?? [])].reverse()
   const legacyDecision = !proposal.groups?.length && audits.find(entry => entry.outcome !== 'manual_required')

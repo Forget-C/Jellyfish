@@ -1,3 +1,8 @@
+import { useCanvasPreference } from './useCanvasPreference'
+import { ShotDeletionReview } from './ShotArrangement'
+import { CheckPreparation } from './CheckPreparation'
+import { rememberDetached } from './productionRebuild'
+import { CardDesign } from './CanvasDesign'
 import { canvasDraftKey } from './canvasDraft'
 import type { AssistantHighlight } from './assistantHighlight'
 import type { MutableRefObject } from 'react'
@@ -32,7 +37,7 @@ import type { CSSProperties, PointerEvent, ReactNode, SetStateAction } from 'rea
 import { AimOutlined, MinusOutlined, PlusOutlined, CloseOutlined, ScissorOutlined, GroupOutlined, MoreOutlined } from '@ant-design/icons'
 import { WorkbenchModal, WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
-import { ProductionDialog, productionLabels, productionRoles } from './ShotProductions'
+import { ModelProduction, positionTitle, ProductionDialog, productionLabels, productionRoles } from './ShotProductions'
 import { CanvasToolbarMenu } from './CanvasToolbarMenu'
 import { ConfigProvider, Dropdown, Modal, Input, Select, Space, Tooltip, Image } from 'antd'
 import { StudioGenerationCanvasesService as Canvases, StudioFilesService, LlmService } from '../../../services/generated'
@@ -42,7 +47,7 @@ import type { CanvasPoint } from '../../../components/canvas/geometry'
 import { createSurfaceGesture } from './surfaceGesture'
 import { createConnectionSession, type ConnectionState } from './connectionSession'
 import { createMoveTransaction } from './moveTransaction'
-import { arrangeGenerationCards, generationVisibleFrames, placeStoryboardCards, type GenerationCanvasLayoutPolicy } from './generationLayout'
+import { arrangeGenerationCards, generationVisibleFrames, placeProductions, placeStoryboardCards, type GenerationCanvasLayoutPolicy } from './generationLayout'
 import { useCanvasEditorReveal } from './useCanvasEditorReveal'
 import { readStoredGraphView, useGraphLayout } from './useGraphLayout'
 import type { GraphArrange, GraphSize } from './graphLayout'
@@ -115,7 +120,7 @@ export interface CanvasModelCardActionContext {
 }
 
 /** 独立画布编辑适配：候选关系与文档持久化，几何沿用公共布局缓存。 */
-function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history, document, onChange, readonly = false, runtime, inspectTarget, diagnostics, editingStatus, savedRevision, savedDocument, layoutPolicy, renderModelCardAction, renderModelCardMenu, modelCardSources, assistantLayout, onAssistantSelection, assistantHighlight, cardLocation }: { refreshForLink?: () => Promise<boolean>; assistantHighlight?: AssistantHighlight; cardLocation?: { cardId: string; serial: number }; assistantLayout?: MutableRefObject<AssistantLayoutEditor | undefined>; onAssistantSelection?: (ids: string[]) => void; renderModelCardMenu?: (context: CanvasModelCardMenuContext) => ReactNode; modelCardSources?: (card: GenerationCard, document: CanvasDocument) => CanvasSourceItem[]; layoutPolicy?: GenerationCanvasLayoutPolicy; history?: { canUndo?: boolean; canUndoArrangement?: boolean; record: (undo: () => void, redo: () => void) => void; undo: () => void; redo: () => void }; onCatalogReady?: (catalog: CanvasCatalog) => void; primaryHost?: HTMLElement | null; contentHistory?: ReactNode; savedDocument?: CanvasDocument; savedRevision?: number; document: CanvasDocument; onChange: (next: CanvasDocument, arrangement?: CanvasArrangementChange) => void; readonly?: boolean; inspectTarget?: CanvasInspectTarget; diagnostics?: CanvasDiagnostic[]; editingStatus?: ReactNode; renderModelCardAction?: (context: CanvasModelCardActionContext) => ReactNode; runtime?: { outputs: Record<string, CanvasResolvedOutput[]>; outputsVerified?: boolean; runs: CanvasRunRead[]; nodes: Record<string, CanvasNodeRead>; busyCards: Set<string>; checking?: string; disabled: boolean; precheck: (id: string) => void } }) {
+function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history, document, onChange, readonly = false, runtime, inspectTarget, diagnostics, editingStatus, savedRevision, savedDocument, layoutPolicy, renderModelCardAction, renderModelCardMenu, modelCardSources, assistantLayout, onAssistantSelection, assistantHighlight, cardLocation }: { refreshForLink?: () => Promise<boolean>; assistantHighlight?: AssistantHighlight; cardLocation?: { cardId: string; serial: number; reveal?: boolean; remember?: (restore: () => void) => void }; assistantLayout?: MutableRefObject<AssistantLayoutEditor | undefined>; onAssistantSelection?: (ids: string[]) => void; renderModelCardMenu?: (context: CanvasModelCardMenuContext) => ReactNode; modelCardSources?: (card: GenerationCard, document: CanvasDocument) => CanvasSourceItem[]; layoutPolicy?: GenerationCanvasLayoutPolicy; history?: { canUndo?: boolean; canUndoArrangement?: boolean; record: (undo: () => void, redo: () => void) => void; undo: () => void; redo: () => void }; onCatalogReady?: (catalog: CanvasCatalog) => void; primaryHost?: HTMLElement | null; contentHistory?: ReactNode; savedDocument?: CanvasDocument; savedRevision?: number; document: CanvasDocument; onChange: (next: CanvasDocument, arrangement?: CanvasArrangementChange) => void; readonly?: boolean; inspectTarget?: CanvasInspectTarget; diagnostics?: CanvasDiagnostic[]; editingStatus?: ReactNode; renderModelCardAction?: (context: CanvasModelCardActionContext) => ReactNode; runtime?: { outputs: Record<string, CanvasResolvedOutput[]>; outputsVerified?: boolean; runs: CanvasRunRead[]; nodes: Record<string, CanvasNodeRead>; busyCards: Set<string>; checking?: string; disabled: boolean; precheck: (id: string) => void } }) {
   const uiText = useUiText()
   const promptEditing = useContext(PromptEditingActiveContext)
   const [outputAction,setOutputAction] = useState<{mode:'cover'|'download';outputs:DownloadOutput[]}>()
@@ -214,7 +219,10 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     return items
   }, [uiText, document, cardDefinitions, cardTitles])
   const inputLabel = (card: GenerationCard, port: string) => uiText(cardDefinitions[card.type || '']?.inputs.find(item => item.id === port)?.label || portLabels[port] || port)
-  const [displayFilter, setDisplayFilter] = useState<CanvasDisplayFilter>({ group: '', modality: '', problems: false })
+  const [displayFilter, setDisplayFilter] = useCanvasPreference<CanvasDisplayFilter>(document, 'display',
+    { group: '', modality: '', problems: false }, value =>
+      ['', '基础内容', '模型生成', '导演工具箱'].includes(value?.group)
+      && ['', 'text', 'image', 'video', 'audio'].includes(value.modality) && typeof value.problems === 'boolean')
   const [multiSelectMode, setMultiSelectMode] = useState(false)
   const stackMoved = useRef(false)
   const groupDrag = useRef<{ pointer: number; x: number; y: number; transform: { x: number; y: number }; positions: Record<string, { x: number; y: number }> }>()
@@ -261,7 +269,8 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   const productionShot = production && cards.find(card => card.id === production.source && card.type === 'direction.shot') as ShotDesignCard | undefined
   const productionModel = production && cards.find(card => card.id === production.target && productionRoles[card.type || ''])
   const previousShot = production && cards.find((card): card is ShotDesignCard => 'productions' in card && card.id !== production.source && !!card.productions?.some(item => item.model_card_id === production.target))
-  const previousRole = previousShot?.productions?.find(item => item.model_card_id === production?.target)?.role
+  const previousItem = previousShot?.productions?.find(item => item.model_card_id === production?.target)
+  const previousPosition = previousShot && positionTitle(uiText, previousShot, previousItem?.position_id)
   const [showAllProductions, setShowAllProductions] = useState(false)
   const [minimapOpen, setMinimapOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -567,8 +576,20 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   })
   const locateCardFromPanel = useRef<(id: string) => void>()
   locateCardFromPanel.current = cardId => {
+    if (cardLocation?.remember) {
+      const previous = layout.view.transform
+      cardLocation.remember(() => {
+        layout.setView(view => ({ ...view, transform: previous }))
+        setSourceGroupId(sourceGroupId)
+      })
+    }
     const stack = stackFor(cardId)
     const group = groups.find(item => item.collapsed && item.card_ids?.includes(cardId))
+    if (cardLocation?.reveal && !stack) {
+      setSourceGroupId(group?.id)
+      centerInspectionElement(`[data-card-id="${CSS.escape(cardId)}"]`)
+      return
+    }
     const selector = stack ? `[data-stack-id="${CSS.escape(stack.id)}"]` :
       group ? `[data-group-id="${CSS.escape(group.id)}"]` : `[data-card-id="${CSS.escape(cardId)}"]`
     centerInspectionElement(selector, false)
@@ -685,6 +706,10 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     connectionLayout.setSides(previous => ({ ...previous, ...Object.fromEntries(missing.map(edge => [edge.id, defaultSides(layout.view.positions[edge.source_card] || { x: 0, y: 0 }, layout.view.positions[edge.target_card] || { x: 0, y: 0 })])) }))
   }, [edges, layout, connectionLayout])
   const transform = layout.view.transform
+  const [reportReturn, setReportReturn] = useState<{ check: string; target: string; trigger: HTMLElement; view: typeof transform }>()
+  useEffect(() => {
+    if (reportReturn && detailId !== reportReturn.target) setReportReturn(undefined)
+  }, [detailId, reportReturn])
   const currentTransform = useRef(transform); currentTransform.current = transform
   const viewport = useCanvasViewport(document.id, transform, update => layout.setView(previous => ({ ...previous,
     transform: typeof update === 'function' ? update(previous.transform) : update })), { x: 2000, y: 1800 })
@@ -771,7 +796,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     const requests = pendingModelAssignments.current
     return () => requests.clear()
   }, [document.id])
-  const edit = (next: CanvasDocument) => { if (!readonly) onChange(next) }
+  const edit = (next: CanvasDocument) => { if (!readonly) onChange(rememberDetached(latest.current, next)) }
   const renameCard = (id: string, value: string) => {
     const current = latest.current
     const titles = { ...current.display_titles }
@@ -1405,6 +1430,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   const point = (id: string) => layout.view.positions[id] || { x: 0, y: 0 }
   const { cardFrames, groupFrames } = generationVisibleFrames([...visibleCardIds, ...linkedResults.map(({ id }) => id)], viewGroups, point, cardSizes)
   const visibleFrames = [...cardFrames, ...groupFrames.values()]
+  const pendingProductions = useRef<{ shot: string; ids: string[] }>()
   const placementFrames = () => generationVisibleFrames([...visibleCardIds, ...linkedResults.map(({ id }) => id)],
     viewGroups, point, { ...cardSizes, ...pendingMediaSizes })
   const placementGeometry = useRef({ ratios, frames: visibleFrames })
@@ -1415,6 +1441,14 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   // 新卡和副本先挂载摘要测量，完成后在首次绘制前提交落点与可见性修正。
   useLayoutEffect(() => {
     if (!sizesReady || !layout.ready) return
+    const batch = pendingProductions.current
+    if (batch && cardSizes[batch.shot] && batch.ids.every(id => layout.view.positions[id] && cardSizes[id])) {
+      pendingProductions.current = undefined
+      const { cardFrames, groupFrames } = placementFrames()
+      const occupied = [...cardFrames.filter(frame => !batch.ids.includes(frame.id)), ...groupFrames.values()]
+      const added = placeProductions({ ...point(batch.shot), ...cardSizes[batch.shot] }, batch.ids, cardSizes, occupied)
+      layout.setView(previous => ({ ...previous, positions: { ...previous.positions, ...added } }))
+    }
     const creation = creationView.current
     if (creation && layout.view.positions[creation.cardId]) {
       creationView.current = undefined
@@ -1492,7 +1526,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     if (!('productions' in shot) || !shot.productions?.length) return []
     const source = shot.id
     let segment = 0
-    return shot.productions.map(({ model_card_id: target, role }) => {
+    return shot.productions.map(({ model_card_id: target, role, position_id }) => {
       if (role === 'segment') segment++
       if (!showAllProductions && !selected.includes(source) && !selected.includes(target)) return null
       const sourceStack = stackFor(source), targetStack = stackFor(target)
@@ -1503,7 +1537,8 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
       // 与同端点的素材线分道，标签跟随三次曲线中点。
       const lane = -48
       const horizontal = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y)
-      const text = uiText(productionLabels[role]) + (role === 'segment' ? ' ' + segment : '')
+      const position = positionTitle(uiText, shot, position_id)
+      const text = position || uiText(productionLabels[role]) + (role === 'segment' ? ' ' + segment : '')
       return <CanvasEdge key={JSON.stringify([source, target])} className="generation-production-edge"
         onInspect={readonly ? undefined : () => setProduction({ source, target })}
         d={connectionPath(from, to, sides.source, sides.target, lane)}
@@ -1589,17 +1624,75 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
       // 新卡先完成测量和创建视口恢复，避免覆盖首次让位（尤其是减少动态效果模式）。
       const isCheck = detailCard.type === 'review.check'
       const defaultModelId = detailCard.type === 'model.text' ? modelDefaults?.default_text_model_id
-        : detailCard.type === 'model.image' ? modelDefaults?.default_image_model_id : detailCard.type === 'model.video' ? modelDefaults?.default_video_model_id : undefined
+        : detailCard.type === 'model.image' ? modelDefaults?.default_image_model_id : detailCard.type === 'model.video' || detailCard.type === 'direction.shot' ? modelDefaults?.default_video_model_id : undefined
       const selectedModelId = 'model_id' in detailCard ? detailCard.model_id : undefined
       const longForm = isCheck
       return <AssociationInspectionContext.Provider key={detailCard.id} value={{
         request: associationRequest,
       }}><EditorContainer sourceFocus={source} diagnosticFocus={control?.selector && diagnosticTarget ? { selector: control.selector, serial: diagnosticTarget.serial } : undefined} editableTitle={isReferenceDesign(detailCard) && 'name' in detailCard} typeLabel={cardTitles[detailCard.type || 'content.text']} onReveal={revealEditor} suppressed={detailsSuppressed || creationView.current?.cardId === detailCard.id} cardType={detailCard.type} focusLayout={isDescriptionCard(detailCard) || detailCard.type?.startsWith('reference.') || detailCard.type?.startsWith('model.') || focusCardTypes.includes(detailCard.type || '')} modality={cardDefinitions[detailCard.type || '']?.modality} material={isDescriptionCard(detailCard) || detailCard.type?.startsWith('model.') || detailCard.type?.startsWith('reference.')} forceModal={sourceStack || isCheck || detailCard.type?.startsWith('direction.')} longForm={longForm} key={detailCard.id} anchor={window.document.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(detailCard.id)}"]`)} layoutKey={`${transform.x}:${transform.y}:${transform.scale}:${JSON.stringify(point(detailCard.id))}`} expandRequest={expandRequest?.id === detailCard.id ? expandRequest.serial : undefined} title={('name' in detailCard && detailCard.name) || cardTitles[detailCard.type || 'content.text'] || uiText("卡片详情")} status={detailReadonly ? uiText('只读') : editingStatus} open={detailCard.id === detailId && (sourceStack || !stackFor(detailCard.id))} onClose={() => { if (promptEditing) return; setSourceFocus(current => current?.cardId === detailCard.id ? undefined : current); setDesignFieldTarget(undefined); setDetailId(current => current === detailCard.id ? undefined : current) }} trigger={detailTrigger}>
+        {reportReturn?.target === detailCard.id && <Button size="small" disabled={promptEditing} onClick={() => {
+          if (!cards.some(row => row.id === reportReturn.check)) {
+            setReason(uiText('验收卡已不可用'))
+            setReportReturn(undefined)
+            return
+          }
+          layout.setView(view => ({ ...view, transform: reportReturn.view }))
+          setDesignFieldTarget(undefined)
+          navigateInspection.current(reportReturn.check)
+          requestAnimationFrame(() => reportReturn.trigger.focus({ preventScroll: true }))
+        }}>{uiText('返回检查报告')}</Button>}
         {!sourceStack && !desktop && !isReferenceDesign(detailCard) && !isDescriptionCard(detailCard) && !detailCard.type?.startsWith('model.') && !detailCard.type?.startsWith('reference.') && !focusCardTypes.includes(detailCard.type || '') && detailCard.type !== 'review.check' && <Space wrap><Button onClick={() => setActiveCategory('基础卡')}>{uiText("卡片")}</Button><Button disabled={readonly} onClick={event => startAccessibleConnection(detailCard.id, 'right', event.currentTarget)}>{uiText("连接到…")}</Button></Space>}
         {control?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的正文片段已不可用。")}</div>}
         {designDestination?.action === '查看卡片' && <div role="status">{uiText("无法定位原位置。问题所指的设计字段或引用已不可用。")}</div>}
+        {!sourceStack && !detailReadonly && detailId === detailCard.id && (detailCard.type === 'direction.shot' || detailCard.type?.startsWith('model.')) &&
+          <CheckPreparation canvas={document} source={detailCard.id} label={stackMemberTitle} locate={id => navigateInspection.current(id)}
+            create={(card, targets) => {
+              if (currentReadonly.current || latest.current !== document) return
+              const edges = targets.map(source_card => ({ id: crypto.randomUUID(), source_card, source_port: 'check_basis',
+                target_card: card.id, target_port: 'check_basis' }))
+              creationView.current = { cardId: card.id, autoPlace: true, transform }
+              edit({ ...document, cards: [...cards, card], edges: [...(document.edges || []), ...edges],
+                input_order: { ...document.input_order, [card.id]: { check_basis: edges.map(edge => edge.id) } } })
+              setSelected([card.id])
+              setDetailId(card.id)
+            }} />}
+        {detailId === detailCard.id && <CardDesign doc={document} id={detailCard.id} />}
         {/* 只读文本仍可聚焦选取；写入由正文readOnly和导入禁用保护。 */}
-        {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}><DetailRenderer onTransferProduction={target => setProduction({ source: detailCard.id, target })} suppressAutomaticDefaults={!!diagnostic || !!source || detailCard.id !== detailId} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
+        {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}>
+          <DetailRenderer productionAssociation={!sourceStack && productionRoles[detailCard.type || ''] && <ModelProduction key={detailCard.id} document={document}
+            target={detailCard.id} disabled={!!detailReadonly} onSelect={id => setProduction({ source: id, target: detailCard.id })} />}
+            defaultImageModelId={modelDefaults?.default_image_model_id}
+            smartRequest={diagnosticTarget?.writePrompt === 'smart'}
+            promptRequest={diagnosticTarget?.writePrompt && diagnosticTarget.cardId === detailCard.id ? diagnosticTarget.serial : undefined}
+            onLocateProduction={(id, write) => {
+              if (write) {
+                navigateInspection.current(id, { cardId: id, serial: Date.now(), writePrompt: write })
+                return
+              }
+              clearSelection()
+              setSelected([id])
+              locateCardFromPanel.current?.(id)
+            }}
+            onCreateProductions={(shot, cards, updateExisting) => {
+              if (currentReadonly.current || latest.current !== document) return
+              if (updateExisting) {
+                let next = document
+                for (const card of [...cards, shot]) {
+                  if (runtime?.busyCards.has(card.id)) { setReason('制作中，请稍后更新'); return }
+                  const result = operations.update(next, card)
+                  if (!result.document) { setReason(result.reason); return }
+                  next = result.document
+                }
+                edit(next)
+                return
+              }
+              const next = { ...document, cards: [...(document.cards || []), ...cards] }
+              const result = operations.update(next, shot)
+              if (!result.document) { setReason(result.reason); return }
+              pendingProductions.current = { shot: shot.id, ids: cards.map(card => card.id) }
+              edit(result.document)
+            }}
+            onTransferProduction={target => setProduction({ source: detailCard.id, target })} suppressAutomaticDefaults={diagnosticTarget?.cardId === detailCard.id || !!source || detailCard.id !== detailId} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} onUndoDesign={history?.canUndo && !detailReadonly ? history.undo : undefined} editorOpen={detailId === detailCard.id} savedCard={savedDocument?.cards?.find(card => card.id === detailCard.id)} savedRevision={savedRevision} documentPending={!!editingStatus} key={detailCard.id} card={detailCard} document={document} projectId={(document.project_id || '')} onChange={updateCard}
           onModelSelect={(id, source) => void selectModel(detailCard.id, id, source)} defaultModelId={defaultModelId}
           models={checkModels} onPendingVideoDuration={setPendingVideoDurationCard}
           defaultModelReason={defaultModelId ? modelIssue(detailCard, defaultModelId) : undefined}
@@ -1654,7 +1747,10 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
       setContextMenu(undefined)
     }} />}
     {!readonly && productionShot && productionModel && <ProductionDialog
-      document={document} previous={previousShot && previousRole ? { name: stackMemberTitle(previousShot.id), role: previousRole } : undefined}
+      document={document} previous={previousShot && previousItem ? {
+        name: stackMemberTitle(previousShot.id) + (previousPosition ? ' · ' + previousPosition : ''),
+        role: previousItem.role,
+      } : undefined}
       shot={productionShot} model={productionModel} shotName={stackMemberTitle(productionShot.id)} modelName={stackMemberTitle(productionModel.id)}
       onCancel={() => setProduction(undefined)} onChange={productions => {
         if (previousShot) {
@@ -1675,6 +1771,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     </WorkbenchModal>
     <WorkbenchModal title={uiText("删除 {{value1}} 张卡片？", { value1: pendingDeletion?.length || 0 })} open={!!pendingDeletion} width={480} onCancel={() => setPendingDeletion(undefined)} footer={<WorkbenchDialogActions secondary={<Button onClick={() => setPendingDeletion(undefined)}>{uiText("取消")}</Button>}><Button variant="danger" onClick={() => { const ids = pendingDeletion; setPendingDeletion(undefined); if (ids) removeCards(ids, true) }}>{uiText("确认删除")}</Button></WorkbenchDialogActions>}>
       {uiText("相关连线将一并移除，可撤销恢复；已生成的媒体文件保留。")}
+      {pendingDeletion && <ShotDeletionReview canvas={document} ids={pendingDeletion} />}
       {cards.some(card => card.type?.startsWith('model.') && pendingDeletion?.includes(card.id)) && <p>{uiText("关联结果卡会随生成卡一并移除，已独立的内容卡按本次选择处理。")}</p>}
     </WorkbenchModal>
     <Modal title={uiText("堆叠内容（只读）")} open={!!stacks.find(group => group.id === viewStackId)} onCancel={() => setViewStackId(undefined)} footer={null} width={1100} maskClosable destroyOnHidden>
@@ -2068,7 +2165,14 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
             onUndoDesign={history?.canUndo && !readonly ? history.undo : undefined} onChange={updateCard} savedCard={savedDocument?.cards?.find(row => row.id === card.id)} savedRevision={savedRevision}
             documentPending={!!editingStatus} disabled={readonly} editorOpen={detailId === card.id} models={checkModels} modelOutputs={runtime?.outputs}
             reportTarget={diagnosticTarget?.cardId === card.id ? diagnosticTarget : undefined}
-            onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }}>
+            onLocateDesign={(cardId, fieldId) => {
+              const trigger = window.document.activeElement
+              if (trigger instanceof HTMLElement && trigger.closest('.generation-check-report')) {
+                setReportReturn({ check: card.id, target: cardId, trigger, view: transform })
+              }
+              setDesignFieldTarget({ cardId, fieldId, serial: Date.now() })
+              navigateInspection.current(cardId)
+            }}>
             {cardNode}{renderEditor(card)}
           </CheckCardSession>
         })}

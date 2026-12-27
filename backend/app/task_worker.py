@@ -22,6 +22,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langchain_core.language_models.chat_models import BaseChatModel
 from openai import APIStatusError, APITimeoutError
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import OperationalError
 
 from app.core.identity import IdentityProvider, SingleUserIdentityProvider
 from app.core.permissions import PermissionPolicy, SingleUserPermissionPolicy
@@ -78,12 +79,10 @@ from app.schemas.generation_canvas import CanvasDocument
 from app.schemas.interaction import ChatToolCall
 from app.services.directing.store import DirectingStore, ContinuityNotReady, RevisionConflict
 from app.services.generation.media_execution import (
-    MediaPreparationFailed, MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, prepare_portrait_delivery, restore_media_config, retained_appearance, store_media_output,
+    MediaPreparationFailed, MediaSourceRequired, MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, prepare_portrait_delivery, restore_media_config, retained_appearance, store_media_output,
 )
 from app.services.generation_canvas.approved_edits import advance_approved_canvas_edits
-from app.services.generation_canvas.approved_generation import (
-    advance_approved_canvas_generations, begin_approved_provider_submission, preserve_approved_provider_submission,
-)
+from app.services.generation_canvas.approved_generation import advance_approved_canvas_generations
 from app.services.generation_canvas.assistant_generation import publish_generation_changes
 from app.services.generation_canvas.assistant_review import advance_assistant_reviews
 from app.services.generation_canvas.model_options import get_canvas_model_option, list_canvas_model_options
@@ -156,13 +155,6 @@ def _kling_omni(task: Task) -> bool:
     layout = snapshot.get("media_layout") or {}
     return uses_omni(snapshot.get("provider_key"), snapshot.get("model_name"), layout.get("subjects"),
                      has_reference_images=bool(layout.get("has_reference_images")))
-
-
-def _tracks_kling_submission(task: Task) -> bool:
-    """两处新版可灵入口留下待核对的受理状态。"""
-    return _kling_omni(task) or (
-        task.kind == "image_generation" and (task.input_snapshot or {}).get("provider_key") == "kling"
-    )
 
 
 class TaskWorker:
@@ -467,11 +459,7 @@ class TaskWorker:
                 if await self._load(task_id) is None:
                     return
                 tracks_external_id = _tracks_kling_external_id(task)
-                if task.target_type == 'canvas_node' and not (_tracks_kling_submission(task) or tracks_external_id):
-                    async with self.sessions.begin() as db:
-                        if not await begin_approved_provider_submission(db, task_id, worker_id=self.worker_id):
-                            return
-                elif task.execution_mode == "remote":
+                if task.target_type == 'canvas_node' or task.execution_mode == "remote":
                     async with self.sessions.begin() as db:
                         if not await TaskService(db).begin_provider_submission(
                             task_id, worker_id=self.worker_id, lookup_supported=tracks_external_id):
@@ -507,7 +495,9 @@ class TaskWorker:
                     service = TaskService(db)
                     if recoverable_editor(current):
                         await service.requeue_simplification(task_id, worker_id=self.worker_id)
-                    elif (not await service.requeue_storyboard(task_id, worker_id=self.worker_id)
+                    elif (not (current.target_type == 'canvas_node' and
+                               await service.requeue_unsent_canvas_media(task_id, self.worker_id))
+                          and not await service.requeue_storyboard(task_id, worker_id=self.worker_id)
                           and not await service.mark_provider_submission_unknown(task_id)):
                         await service.finish(task_id, error_code="execution_interrupted", error="执行进程已停止，请重新提交")
                     await db.commit()
@@ -651,12 +641,11 @@ class TaskWorker:
 
     async def _preserve_unknown_submission(self, task_id: str) -> bool:
         async with self.sessions.begin() as db:
-            if await preserve_approved_provider_submission(db, task_id):
-                return True
             task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
             if task and (task.execution_state or {}).get('request_state') == 'pending':
                 return await TaskService(db).requeue_storyboard(task_id, worker_id=self.worker_id)
-            if task is None or (task.execution_mode != "remote" and task.target_type not in TRACKED_IMAGE_TARGETS):
+            if task is None or (task.execution_mode != "remote" and task.target_type != 'canvas_node'
+                                and task.target_type not in TRACKED_IMAGE_TARGETS):
                 return False
             return bool(task.provider_task_id) or await TaskService(db).mark_provider_submission_unknown(task_id)
 
@@ -690,6 +679,14 @@ class TaskWorker:
                 if task.provider_task_id is None:
                     await self._lookup_submission(task)
                     return
+                if (task.target_type == "canvas_node" and task.stage == "saving"
+                        and task.remote_status == "succeeded" and not task.cancel_requested_at):
+                    # 先按任务和位置复用已保存的原件。仅缺字节时查询原任务刷新下载地址。
+                    try:
+                        await self._save(task, None)
+                        return
+                    except MediaSourceRequired:
+                        pass
                 keep_tracking = _tracks_kling_external_id(task)
                 cfg = await restore_media_config(self.sessions, task, tracking=True)
                 provider = bind_media_provider(cfg, client=self.client)
@@ -736,7 +733,11 @@ class TaskWorker:
             # 已有远端 ID 的任务不因本地退出而失败，下次启动继续查询同一 ID。
             raise
         except TimeoutError as error:
-            await self._handle_poll_timeout(task_id, error)
+            if not await self._resume_canvas_output(task_id, error):
+                await self._handle_poll_timeout(task_id, error)
+        except (httpx.HTTPError, StorageFailure, OperationalError) as error:
+            if not await self._resume_canvas_output(task_id, error):
+                await self._fail(task_id, "result_failed", self._error_message(error))
         except DispatchDenied as error:
             await self._fail(task_id, error.code, str(error))
         except MediaTrackingInterrupted as error:
@@ -744,6 +745,13 @@ class TaskWorker:
         except Exception as error:
             await self._fail(task_id, "result_failed", self._error_message(error))
         # pylint: enable=try-except-raise
+
+    async def _resume_canvas_output(self, task_id, error):
+        """仅对远端已成功的画布任务有限次续收，保留原任务号和已登记文件。"""
+        async with self.sessions.begin() as db:
+            step = ("下载" if isinstance(error, httpx.HTTPError) else
+                    "保存" if isinstance(error, StorageFailure) else "收取或发布")
+            return await TaskService(db).resume_canvas_output(task_id, self.worker_id, step)
 
     async def _handle_poll_timeout(self, task_id: str, error: TimeoutError) -> None:
         async with self.sessions.begin() as db:
@@ -758,6 +766,8 @@ class TaskWorker:
     async def _save(self, task: Task, outputs) -> None:
         """独立限制下载并发，逐个保存部分结果，全部完成后原子交付终态。"""
         expected = int((task.input_snapshot.get("operation_input") or {}).get("count", 1))
+        if outputs is None:
+            outputs = [None] * expected
         if len(outputs) != expected:
             raise ProviderDataError("provider_output_count_mismatch")
         async def current_inputs(db):
@@ -780,7 +790,9 @@ class TaskWorker:
                     return
                 access = await verify_execution(self, task)
                 await store_media_output(access.sessions(), self.client, task_id=task.id, ordinal=ordinal,
-                                         kind=task.kind, output=output, authorize=authorize)
+                                         kind=task.kind, output=output, authorize=authorize,
+                                         verify_image=task.target_type == 'canvas_node' and
+                                         task.kind == 'image_generation')
             deliver = deliver_media
             if task.target_type in {"character_look_image_slot", "actor_portrait"}:
                 access = await verify_execution(self, task, current_inputs)

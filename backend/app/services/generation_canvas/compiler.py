@@ -60,7 +60,7 @@ def compile_card(document: CanvasDocument, card_id: str, *,
     from app.services.generation_canvas.subject_images import resolve_subject_images
     card, warnings, automatic = resolve_subject_images(context, card, capability, candidates)
     prepared = prepare_inputs(context, card, candidates, model_outputs, capability=capability)
-    result = compile_inputs(document.id, prepared, capability, label_sources=include_dependencies)
+    result = compile_inputs(document.id, prepared, capability, requirements=document.design_requirements, label_sources=include_dependencies)
     if card.type == 'model.video':
         edit_ports = {'text', 'base_video', 'reference_image'}
         for binding in card.input_bindings:
@@ -100,7 +100,7 @@ def compile_card(document: CanvasDocument, card_id: str, *,
 
 
 def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability | None = None,
-                   *, label_sources=False) -> CanvasCompiledInput:
+                   *, requirements=None, label_sources=False) -> CanvasCompiledInput:
     """消费单次准备结果，不读取画布或重新选择素材与用途。"""
     card = prepared.card
     card_id = card.id
@@ -176,7 +176,8 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                             input_port=binding.input_port if binding else None,
                             subject_name=group, purpose_position=ordinal))
     command_counts = {}
-    for segment in card.prompt.segments:
+    expanded_roles = set()
+    for index, segment in enumerate(card.prompt.segments, 1):
         if segment.kind == 'text':
             result.text += re.sub(r'\\(?=[@/])', '', segment.text)
             if re.search(r'(?<!\\)@(?:文本|图片|视频|音频)\d*', segment.text):
@@ -208,6 +209,18 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
                     position = result.media.index(item) + 1
                     result.text += f'image {position}' if capability and capability.modality == 'image' else f'[media:{position}]'
         elif isinstance(segment, PromptInstruction):
+            if segment.command == '画布共同要求':
+                # 同名专业只在原画布内有效，展开的文字不再解释为指令或素材引用。
+                role = segment.parameters.get('role')
+                text = (requirements or {}).get(role) if isinstance(role, str) else None
+                if not text or segment.references or segment.parameters.get('canvas_id') != canvas_id:
+                    issue('DYNAMIC_REQUIREMENT_MISSING', f'第 {index} 段动态要求已失效，请重新插入或删除', segment.id)
+                else:
+                    if role in expanded_roles:
+                        issue('DYNAMIC_REQUIREMENT_REPEATED', f'第 {index} 段重复引用共同要求，可删除重复或保留强调', segment.id, warning=True)
+                    expanded_roles.add(role)
+                    result.text += text
+                continue
             port = COMMAND_PORTS.get(segment.command)
             command_counts[segment.command] = command_counts.get(segment.command, 0) + 1
             if card.type != 'model.video' or not port:

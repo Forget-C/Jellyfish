@@ -20,6 +20,7 @@ import type { NamedImageReferenceCard } from './NamedImageReferenceCard';
 import type { PickFrameCard } from './PickFrameCard';
 import type { PlaceDescriptionCard } from './PlaceDescriptionCard';
 import type { PropDescriptionCard } from './PropDescriptionCard';
+import type { ShotContinuityNote } from './ShotContinuityNote';
 import type { ShotDesignCard } from './ShotDesignCard';
 import type { TextContentCard } from './TextContentCard';
 import type { TextModelCard } from './TextModelCard';
@@ -34,6 +35,8 @@ export type CanvasDocument = {
     name: string;
     schema_version?: number;
     cover_file_id?: (string | null);
+    continuity_notes?: Record<string, Record<string, ShotContinuityNote>>;
+    material_notes?: Record<string, string>;
     display_titles?: Record<string, string>;
     cards?: Array<(ShotDesignCard | NamedImageReferenceCard | TextContentCard | CreativeBasisCard | CharacterDescriptionCard | PropDescriptionCard | CostumeDescriptionCard | PlaceDescriptionCard | PickFrameCard | AudioTrackCard | FirstFrameCard | LastFrameCard | ImageContentCard | VideoContentCard | AudioContentCard | TextModelCard | ImageModelCard | VideoModelCard | CheckCard)>;
     edges?: Array<GenerationCanvasEdge>;
@@ -41,5 +44,6 @@ export type CanvasDocument = {
     groups?: Array<GenerationCanvasGroup>;
     fixed_source?: (CanvasFixedSource | null);
     storyboard?: (CanvasStoryboard | null);
+    design_requirements?: Record<string, string>;
     archived_sources?: Array<CanvasFixedSource>;
 };

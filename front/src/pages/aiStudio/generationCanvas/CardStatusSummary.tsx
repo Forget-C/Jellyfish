@@ -4,7 +4,7 @@ import { Popover } from 'antd'
 import { InfoCircleOutlined, LinkOutlined } from '@ant-design/icons'
 import type { CanvasNodeRead, CanvasResolvedOutput } from '../../../services/generated'
 import type { GenerationCard } from './graphRules'
-import { canvasNodeStatusLabels, resultOnlyInHistory } from './useGenerationCanvasRuntime'
+import { canvasNodeLabel, resultOnlyInHistory } from './useGenerationCanvasRuntime'
 import { WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
 import './cardStatusSummary.css'
 
@@ -28,11 +28,12 @@ export function CardStatusSummary({ card, node, outputs, readonly, missingImage,
   const config = 'config' in card ? card.config : undefined
   const specification = [config && 'target_ratio' in config && config.target_ratio, config && 'resolution_profile' in config && config.resolution_profile].filter(value => typeof value === 'string' && value).join(' · ')
   return <section className="generation-card-status" aria-label={model ? uiText("模型状态摘要") : uiText("卡片状态摘要")}>
-    {model && <span data-problem={node?.status === 'failed' || stale || changed || undefined}>{uiText(canvasNodeStatusLabels[node?.status || ''] || "尚未运行")}</span>}
+    {model && <span data-problem={node?.status === 'failed' || stale || changed || undefined}>{uiText(canvasNodeLabel(node) || "尚未运行")}</span>}
     {card.type === 'content.image' && <><span>{uiText("图片")}</span>{imageDimensions && <span>{imageDimensions}</span>}</>}
     {readonly && <span>{uiText("只读")}</span>}
     {model && <span className="generation-card-adopted"><LinkOutlined aria-hidden /> {uiText("已采用")} {card.input_bindings?.length || 0}</span>}
-    {retained && <span>{uiText("保留上次成果")}</span>}
+    {retained && <span>{uiText(card.type === 'model.image' && node.status === 'failed' && node.outputs.length
+      ? "未完整完成，沿用上次完整输出" : "保留上次成果")}</span>}
     {stale && <span data-problem>{uiText("依据已变")}</span>}
     {changed && <span data-problem>{uiText("本次结果仅入历史")}</span>}
     {missingImage && <span data-problem>{uiText("缺少主图")}</span>}

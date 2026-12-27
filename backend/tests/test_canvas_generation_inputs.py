@@ -9,12 +9,13 @@ from app.services.generation_canvas.generation_inputs import canvas_generation_i
 from app.services.task_service import utcnow
 from tests.canvas_urls import seed_scene_canvas
 from tests.generation_canvas_reference_fixtures import reference_image_sources
+from tests.test_generation_canvas_images import image_storage, result_png  # noqa: F401
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('scene', [False, True])
-async def test_compile_video_with_inline_or_adopted_text_and_selected_subject(canvas_client, scene):
+async def test_compile_video_with_inline_or_adopted_text_and_selected_subject(canvas_client, image_storage, scene):
     async with canvas_client.canvas_sessions.begin() as db:
         db.add(Provider(id='vidu', provider_key='vidu', name='Vidu', base_url='https://video.test', api_key='fixture'))
         await db.flush()
@@ -37,7 +38,7 @@ async def test_compile_video_with_inline_or_adopted_text_and_selected_subject(ca
     for face in ('selected', 'alternative'):
         uploaded = await canvas_client.post('/files/upload',
             data={'usage_kind': 'canvas_upload', 'source_ref': canvas_id, **params},
-            files={'file': (f'{face}.png', b'image', 'image/png')})
+            files={'file': (f'{face}.png', result_png(face.encode()), 'image/png')})
         assert uploaded.status_code == 201, uploaded.text
         file_ids[face] = uploaded.json()['data']['id']
         document['cards'].append({'type': 'reference.character', 'id': face, 'name': face,

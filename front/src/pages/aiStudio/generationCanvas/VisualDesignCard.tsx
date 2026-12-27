@@ -6,9 +6,9 @@ import type { DesignCardSizing } from './cardGeometry'
 import './visualDesignCard.css'
 export type DesignSummaryRow = { label: string; text: string; lines?: number; parts?: string[] }
 
-type SummaryProps = { kind: string; title: string; rows: DesignSummaryRow[]; summaryOnly?: boolean; emptyHint?: string }
+type SummaryProps = { metadata?: DesignSummaryRow[]; kind: string; title: string; rows: DesignSummaryRow[]; summaryOnly?: boolean; emptyHint?: string }
 
-function DesignSummary({ title, rows, emptyHint, measuring, summaryRef, empty }: SummaryProps & {
+function DesignSummary({ metadata, title, rows, emptyHint, measuring, summaryRef, empty }: SummaryProps & {
   measuring?: boolean; summaryRef?: Ref<HTMLElement>; empty?: boolean
 }) {
   useUiText()
@@ -16,6 +16,8 @@ function DesignSummary({ title, rows, emptyHint, measuring, summaryRef, empty }:
   const visibleRows = hasLineBudget ? rows : rows.slice(0, 2)
   return <section ref={summaryRef} className="visual-design-card" data-measuring={measuring || undefined} data-multiline={hasLineBudget}
     aria-hidden={measuring || undefined} aria-label={measuring ? undefined : uiText("{{title}}摘要", { title })}>
+    {metadata && <small className="shot-overview">{metadata.map(({ label, text }) =>
+      <span key={label} title={text} aria-label={measuring ? undefined : `${label}：${text}`}>{label} {text}</span>)}</small>}
     {visibleRows.length ? <dl>{visibleRows.map((row, index) => {
       const definition = <dd tabIndex={measuring ? undefined : 0} aria-label={measuring ? undefined : `${row.label}：${row.text}`}
         data-summary-parts={row.parts ? true : undefined} style={row.lines ? { '--design-summary-lines': row.lines } as CSSProperties : undefined}>
@@ -25,7 +27,7 @@ function DesignSummary({ title, rows, emptyHint, measuring, summaryRef, empty }:
         <dt title={row.label}>{row.label}</dt>
         {measuring ? definition : <Tooltip title={row.text} trigger={['hover', 'focus']} overlayStyle={{ pointerEvents: 'none' }}>{definition}</Tooltip>}
       </div>
-    })}</dl> : empty && <div className="visual-design-empty"><strong>{uiText("尚未填写")}{title}</strong>{emptyHint && <p>{emptyHint}</p>}</div>}
+    })}</dl> : empty && <div className="visual-design-empty"><strong>{uiText("尚未填写{{title}}", { title: uiText(title) })}</strong>{emptyHint && <p>{emptyHint}</p>}</div>}
   </section>
 }
 

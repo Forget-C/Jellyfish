@@ -22,15 +22,17 @@ const provider = createHttpServer(async (request, response) => {
   if (!hasSkill) observed.push(messages.filter(message => message.role === 'user').at(-1).content)
   if (stream) {
     const hasContext = messages.some(message => message.role === 'tool' && message.tool_call_id === 'read-context')
-    const delta = hasSkill
+    const delta = model === 'browser-assistant-model'
+      ? { role: 'assistant', content: '已比较参考素材 1 和 2' }
+      : hasSkill
       ? { role: 'assistant', content: '看过连续画面和音轨。建议保留现有节奏。' }
       : { role: 'assistant', tool_calls: [{ index: 0, id: hasContext ? 'review' : 'read-context', type: 'function',
         function: hasContext ? { name: 'load_canvas_skill', arguments: '{"skill_id":"footage-review"}' }
-          : { name: 'read_canvas_context', arguments: '{}' } }] }
+          : { name: 'read_canvas', arguments: '{}' } }] }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     response.end('data: ' + JSON.stringify({
       id: 'review-reply', object: 'chat.completion.chunk', created: 1, model,
-      choices: [{ index: 0, finish_reason: hasSkill ? 'stop' : 'tool_calls', delta }],
+      choices: [{ index: 0, finish_reason: delta.tool_calls ? 'tool_calls' : 'stop', delta }],
     }) + '\n\ndata: [DONE]\n\n')
     return
   }
@@ -83,11 +85,18 @@ try {
   await page.goto(browserBase + '/canvases/' + canvas.id)
   const panel = page.getByRole('complementary', { name: '画布助手' })
   const open = () => page.getByRole('button', { name: '打开画布助手', exact: true }).click()
+  const add = panel.getByRole('button', { name: '添加素材或引用', exact: true })
+  const upload = async file => {
+    await add.click()
+    const chooser = page.waitForEvent('filechooser')
+    await page.getByRole('menuitem', { name: '上传素材' }).click()
+    await (await chooser).setFiles(file)
+  }
   await open()
-  await panel.getByLabel('上传对话参考素材').setInputFiles({ name: '本地参考.png', mimeType: 'image/png', buffer: png })
+  await upload({ name: '本地参考.png', mimeType: 'image/png', buffer: png })
   await panel.getByRole('button', { name: '移除 本地参考', exact: true }).waitFor()
   await panel.locator('.ant-attachment-list').getByText('本地参考', { exact: true }).waitFor()
-  await panel.getByRole('button', { name: '添加参考素材' }).click()
+  await add.click()
   await page.getByRole('menuitem', { name: '选择参考素材' }).click()
   const picker = page.getByRole('dialog', { name: '选择对话参考素材' })
   await picker.getByRole('button', { name: '文件库参考', exact: true }).click()
@@ -113,16 +122,18 @@ try {
     '-f', 'lavfi', '-i', 'sine=frequency=600:sample_rate=16000:duration=3',
     '-c:v', 'libx264', '-bf', '0', '-threads', '1', '-c:a', 'aac',
     '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'])
-  await panel.getByLabel('上传对话参考素材').setInputFiles({ name: '声画样片.mp4', mimeType: 'video/mp4', buffer: clip })
+  await upload({ name: '声画样片.mp4', mimeType: 'video/mp4', buffer: clip })
   await panel.getByRole('button', { name: '移除 声画样片', exact: true }).waitFor()
   await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('请审看声画是否同步')
   await panel.getByRole('button', { name: '发送消息' }).click()
   await history.getByText('看过连续画面和音轨。建议保留现有节奏。', { exact: true }).waitFor()
   await history.getByText(/已读取连续画面和音轨.*声画重合时段/).waitFor()
-  await history.getByText('本轮使用的技能', { exact: true }).last().click()
+  const review = history.getByRole('article').filter({ hasText: '请审看声画是否同步' })
+  await review.getByRole('button', { name: '调用详情', exact: true }).click()
+  await review.getByText('本轮使用的技能', { exact: true }).waitFor()
   await history.getByText(/成片审看/).waitFor()
   assert.ok(observed.at(-1).some(item => item.type === 'video_url'))
-  await panel.getByRole('button', { name: '添加参考素材' }).waitFor()
+  await add.waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
   await page.screenshot({ path: join(output, 'reference-history-narrow.png') })
   console.log('Assistant retains image references and displays the observed video and synchronized audio interval.')

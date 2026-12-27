@@ -28,6 +28,7 @@ export function CanvasAssistantAttachments({ projectId, files, onChange, disable
   const uiText = useUiText()
   const input = useRef<HTMLInputElement>(null)
   const [error, setError] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [fileType, setFileType] = useState<'image' | 'video'>('image')
   const [query, setQuery] = useState('')
@@ -83,7 +84,7 @@ export function CanvasAssistantAttachments({ projectId, files, onChange, disable
         if (file) void upload(file)
       }} />
     {children(
-      <Dropdown trigger={['click']} disabled={disabled} menu={{
+      <Dropdown trigger={['click']} onOpenChange={setMenuOpen} disabled={disabled} menu={{
         items: [
           { key: 'reference', label: uiText('引用卡片') },
           { key: 'upload', disabled: unavailable, icon: <PaperClipOutlined />, label: uiText("上传素材") },
@@ -96,7 +97,7 @@ export function CanvasAssistantAttachments({ projectId, files, onChange, disable
         },
       }}>
         <WorkbenchIconButton label={uiText("添加素材或引用")} icon={<PlusOutlined />} variant="quiet"
-          disabled={disabled} />
+          tooltipOpen={menuOpen ? false : undefined} disabled={disabled} />
       </Dropdown>,
       <>
         {!!files.length && <Attachments className="canvas-assistant-x-attachments" disabled items={files.map(file => ({

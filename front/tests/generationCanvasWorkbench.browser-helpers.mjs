@@ -378,7 +378,13 @@ export async function openRunHistoryRecord(history, { cardId, runId } = {}) {
 }
 
 export async function toggleRunHistory(page) {
-  const more = page.getByRole('button', { name: '更多操作', exact: true })
-  if (await more.getAttribute('aria-expanded') !== 'true') await more.click()
-  await page.getByRole('group', { name: '更多操作选项', exact: true }).getByRole('button', { name: '运行历史', exact: true }).click()
+  const panel = runHistoryPanel(page)
+  if (await panel.isVisible()) {
+    await panel.getByRole('button', { name: '关闭详情', exact: true }).click()
+    await panel.waitFor({ state: 'hidden' })
+    return
+  }
+  await page.getByRole('button', { name: '任务中心', exact: true }).click()
+  await page.getByRole('button', { name: '本画布运行记录', exact: true }).click()
+  await panel.waitFor()
 }

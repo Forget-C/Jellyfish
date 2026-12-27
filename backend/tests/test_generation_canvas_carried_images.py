@@ -2,6 +2,8 @@
 from tests.canvas_prompt_fixtures import bind_document_prompts
 from tests.canvas_urls import canvas_url, seed_scene_canvas
 import pytest
+from tests.test_generation_canvas_images import result_png
+import base64
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 
 
@@ -94,7 +96,7 @@ async def test_worker_freezes_carried_image_and_text_model_field_reference(runti
     calls = []
     def provider(request):
         calls.append(json.loads(request.content))
-        return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'x')).decode()}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await worker.tick()
@@ -211,7 +213,7 @@ async def test_model_image_result_is_frozen_and_staleness_ignores_unused_candida
     calls = []
     def provider(request):
         calls.append(json.loads(request.content))
-        image = b'upstream-output' if len(calls) == 1 else b'consumer-output'
+        image = result_png(b'upstream-output') if len(calls) == 1 else result_png(b'consumer-output')
         return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(image).decode()}]})
     async def tick():
         async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
@@ -242,7 +244,7 @@ async def test_model_image_result_is_frozen_and_staleness_ignores_unused_candida
     assert accepted.status_code == 200, accepted.text
     await tick()
     assert len(calls) == 2
-    assert base64.b64decode(calls[1]['images'][0]['image_url'].split(',')[1]) == b'upstream-output'
+    assert base64.b64decode(calls[1]['images'][0]['image_url'].split(',')[1]) == result_png(b'upstream-output')
     assert calls[1]['prompt'] == preview['input']['text']
     doc['cards'][1]['text'] = '修改未引用候选'
     await save(3)
@@ -254,3 +256,24 @@ async def test_model_image_result_is_frozen_and_staleness_ignores_unused_candida
     assert not stale['current_outputs']['consumer'][0]['basis_current']
     invalid = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'consumer'})).json()['data']
     assert 'INPUT_STALE' in {item['code'] for item in invalid['diagnostics']}
+
+
+@pytest.mark.asyncio
+async def test_waiting_design_image_keeps_reference_without_reserving_provider_position(canvas_client):
+    url, doc, file_id = await carried_document(canvas_client)
+    waiting = {'canvas_id': doc['id'], 'card_id': 'waiting', 'port_id': 'image', 'position': 0}
+    doc['cards'].append({'id': 'waiting', 'type': 'content.image'})
+    segments = doc['cards'][1]['visible_result']['document']['segments']
+    segments.insert(0, {'kind': 'reference', 'id': 'pending', 'source': waiting})
+    doc['edges'].append({'id': 'future', 'source_card': 'waiting', 'source_port': 'image',
+                         'target_card': 'style', 'target_port': 'image'})
+    doc['input_order']['style']['image'].append('future')
+    saved = await canvas_client.put(url, json={'request_id': 'wait', 'expected_revision': 0, 'document': doc})
+    assert saved.status_code == 200, saved.text
+    compiled = (await canvas_client.get(url + '/cards/model/compile')).json()['data']
+    assert any(issue['target'].get('segment_id') == 'pending' and 'run' in issue['blocks']
+               for issue in compiled['diagnostics'])
+    assert [item['file_id'] for item in compiled['media']] == [file_id]
+    assert '[引用不可用]人物参考：image 1' in compiled['text']
+    reopened = (await canvas_client.get(url)).json()['data']['document']
+    assert reopened['cards'][1]['visible_result']['document']['segments'][0]['source'] == waiting

@@ -6,7 +6,7 @@ import base64
 import httpx
 import pytest
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
-from tests.test_generation_canvas_images import image_storage, image_card, accept  # noqa: F401
+from tests.test_generation_canvas_images import result_png, image_storage, image_card, accept  # noqa: F401
 
 
 @pytest.mark.asyncio
@@ -20,9 +20,9 @@ async def test_deleted_cards_keep_history_and_canvas_deletion_retains_project_ou
     from app.task_worker import TaskWorker
     def provider(request):
         if request.method == 'GET':
-            return httpx.Response(503) if request.url.path == '/2' else httpx.Response(200, content=b'first' if request.url.path == '/0' else b'second', headers={'Content-Type': 'image/png'})
+            return httpx.Response(503) if request.url.path == '/2' else httpx.Response(200, content=result_png(b'first' if request.url.path == '/0' else b'second'), headers={'Content-Type': 'image/png'})
         data = [{'url': 'https://media.test/' + str(index)} for index in range(3)] if incomplete else [
-            {'b64_json': base64.b64encode(value).decode()} for value in (b'first', b'second')]
+            {'b64_json': base64.b64encode(result_png(value)).decode()} for value in (b'first', b'second')]
         return httpx.Response(200, json={'data': data})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
@@ -43,7 +43,7 @@ async def test_deleted_cards_keep_history_and_canvas_deletion_retains_project_ou
     assert saved.status_code == 200, saved.text
     history = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs']
     assert next(run for run in history if run['id'] == accepted['run_id'])['nodes'][0]['outputs'] == node['outputs']
-    assert (await runtime.client.get('/files/' + second + '/download')).content == b'second'
+    assert (await runtime.client.get('/files/' + second + '/download')).content == result_png(b'second')
     assert (await runtime.client.delete('/files/' + second)).status_code == 409
     assert (await runtime.client.delete(runtime.url, params={**canvas_params(runtime.url), **({'expected_revision': 3})})).status_code == 200
     assert (await runtime.client.get(runtime.url + '/runtime')).status_code == 404
@@ -51,7 +51,7 @@ async def test_deleted_cards_keep_history_and_canvas_deletion_retains_project_ou
     assert [(usage['project_id'], usage['usage_kind']) for usage in detail['usages']] == [(runtime.project_id, 'generated')]
     assert (await runtime.client.delete('/files/' + second)).status_code == 409
     assert (await runtime.client.delete('/files/' + first)).status_code == 409
-    assert (await runtime.client.get('/files/' + first + '/download')).content == b'first'
+    assert (await runtime.client.get('/files/' + first + '/download')).content == result_png(b'first')
     assert (await runtime.client.get(other_url)).json()['data']['document']['cards'][0]['file_id'] == first
     assert (await runtime.client.delete(other_url, params={**canvas_params(other_url), **({'expected_revision': 1})})).status_code == 200
     detail = (await runtime.client.get('/files/' + first)).json()['data']
@@ -68,7 +68,7 @@ async def test_project_deletion_cleans_canvas_history_but_keeps_other_project_co
     accepted, _ = await accept(runtime)
     from app.task_worker import TaskWorker
     def provider(_request):
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(b'project-image').decode()}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'project-image')).decode()}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await worker.tick()
@@ -85,12 +85,12 @@ async def test_project_deletion_cleans_canvas_history_but_keeps_other_project_co
     assert (await runtime.client.delete('/projects/' + runtime.project_id)).status_code == 200
     assert (await runtime.client.get(runtime.url)).status_code == 404
     assert (await runtime.client.delete('/files/' + file_id)).status_code == 409
-    assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'project-image'
+    assert (await runtime.client.get('/files/' + file_id + '/download')).content == result_png(b'project-image')
     assert (await runtime.client.delete('/projects/' + other_project)).status_code == 200
     # 两个来源项目均已删除，残留生成任务的依赖范围不再可核清。
     assert (await runtime.client.get('/files/' + file_id)).json()['data']['usage_status'] == 'unknown'
     assert (await runtime.client.delete('/files/' + file_id)).status_code == 409
-    assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'project-image'
+    assert (await runtime.client.get('/files/' + file_id + '/download')).content == result_png(b'project-image')
 
 
 @pytest.mark.asyncio
@@ -107,7 +107,7 @@ async def test_single_consumer_retains_uploaded_input_until_canvas_history_remov
     file_id = uploaded.json()['data']['id']
     await image_card(runtime, count=1)
     def provider(_request):
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(b'image').decode()}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'image')).decode()}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await accept(runtime)

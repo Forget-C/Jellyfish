@@ -11,17 +11,22 @@ import { DesignNameField } from './DesignNameField'
 import { DesignReferenceContext, ReferencedDesignFieldEditor } from './DesignReferenceEditor'
 import { DesignMetadataLine } from './DesignMetadataLine'
 import { ShotProductions } from './ShotProductions'
+import { ShotParticipants } from './ShotParticipants'
+import { ShotPlanning } from './ShotPlanning'
+import { ShotArrangements } from './ShotPositions'
 import { designFieldEntries } from './designFieldReferences'
 import type { CardRendererProps } from './rendererRegistry'
 import './designPresetEditor.css'
 
-const shotFields = ['visible_result', 'narrative_role', 'estimated_duration']
+const shotFields = ['visible_result', 'narrative_role', 'estimated_duration', 'sound']
 
-export function DesignCardEditor({ card: raw, document, onChange, disabled, editorOpen, onUndoDesign, onTransferProduction }: CardRendererProps) {
+export function DesignCardEditor({ card: raw, documentPending, savedRevision, defaultModelId, defaultImageModelId, onCreateProductions, onLocateProduction, modelOutputs, document, onChange, disabled, editorOpen, onUndoDesign, onTransferProduction }: CardRendererProps) {
   const uiText = useUiText()
   const { cardDefinitions } = useGraphRules()
   const card = raw as ShotDesignCard
   const fields = Object.fromEntries(designFieldEntries(card))
+  const sources = document.storyboard?.origins[card.id]?.sources || []
+  const excerpts = [...new Set(sources.map(source => source.excerpt?.trim()).filter(Boolean))]
   const definitions = cardDefinitions['direction.shot'].fields
   const { token } = theme.useToken()
   const references = useContext(DesignReferenceContext)
@@ -58,12 +63,17 @@ export function DesignCardEditor({ card: raw, document, onChange, disabled, edit
       value={card.name} disabled={disabled}
       onChange={name => onChange({ ...card, name })} />
     {card.source_locator?.trim() && <DesignMetadataLine items={[{ label: uiText('卡片原始来源'), text: card.source_locator }]} />}
+    {excerpts.length > 0 && <DesignMetadataLine items={[{ label: uiText('来源'), text: excerpts.join(' … ') }]} />}
     <section className="design-preset-advanced">
         <div className="design-preset-fields design-preset-fields-compact">
           {shotFields.flatMap(id => definitions.filter(field => field.id === id)).map(({ id, label }) => <ReferencedDesignFieldEditor compact key={id} label={uiText(label)}
             purpose="design" value={fields[id]} onChange={value => onChange({ ...card, [id]: value })} />)}
         </div>
-        <ShotProductions onTransfer={onTransferProduction} key={String(editorOpen)} shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />
+        <ShotParticipants key={card.id} shot={card} document={document} disabled={disabled} onChange={participants => onChange({ ...card, participants })} />
+        <ShotArrangements document={document} shot={card} disabled={disabled} onChange={onChange} onCreate={onCreateProductions}
+          planning={(shot, edit, alternative) => <ShotPlanning alternative={alternative} onLocateProduction={onLocateProduction} shot={shot} defaultImageModelId={defaultImageModelId} savedRevision={savedRevision} documentPending={documentPending}
+            document={document} defaultModelId={defaultModelId} modelOutputs={modelOutputs} onChange={edit} />} />
+        <ShotProductions onLocate={onLocateProduction} onTransfer={onTransferProduction} key={String(editorOpen)} shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />
     </section>
     {references && <div className="design-preset-candidates">{references.renderCandidates()}</div>}
     {footer ? editorOpen && createPortal(actions, footer) : actions}

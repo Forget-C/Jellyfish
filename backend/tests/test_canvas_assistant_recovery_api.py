@@ -17,6 +17,7 @@ from app.task_worker import TaskWorker, WorkerLimits
 from tests.canvas_urls import seed_scene_canvas
 from tests.chat_events import canvas_chat_url, observe_canvas_turn, read_canvas_chat_snapshot, read_canvas_events
 from tests.generation_canvas_reference_fixtures import reference_image_sources
+from tests.test_generation_canvas_images import image_storage, result_png  # noqa: F401
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 
 _DIRECT = '晨光下缓慢推近'
@@ -46,7 +47,7 @@ async def _canvas(client, *, scene, native):
     params = {'project_id': 'p'} if scene else {}
     assert (await client.patch(path + '/assistant/model', params=params, json={'model_id': 'canvas-text'})).status_code == 200
     upload = await client.post('/files/upload', data={'usage_kind': 'canvas_upload', 'source_ref': canvas['id'], **params},
-                               files={'file': ('face.png', b'controlled-image', 'image/png')})
+                               files={'file': ('face.png', result_png(b'controlled-image'), 'image/png')})
     assert upload.status_code == 201, upload.text
     file_id = upload.json()['data']['id']
     doc = canvas['document']
@@ -162,7 +163,7 @@ async def _generation_recovery(client, canvas_id, path, params, state, *, respon
         ('mysql', False, 'before'), ('mysql', True, 'after'),
     )
 ], indirect=['canvas_client'])
-async def test_approval_and_receipt_recover_after_disconnect(canvas_client, monkeypatch, scene, loss):
+async def test_approval_and_receipt_recover_after_disconnect(canvas_client, image_storage, monkeypatch, scene, loss):
     client = canvas_client
     canvas_id, path, params, file_id = await _canvas(client, scene=scene, native=not scene)
     _control_model(monkeypatch, not scene)

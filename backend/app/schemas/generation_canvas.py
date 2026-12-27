@@ -1,4 +1,5 @@
 """首个画布消费者使用的轻量类型契约，不包含布局或运行状态。"""
+from app.core.contracts.directing.common import Role, Text
 from app.core.contracts.directing.scene_objects import ProductionMapping
 from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState, ReferenceDesignField, move_shot_scope
 from datetime import datetime
@@ -7,6 +8,7 @@ from pydantic import AfterValidator, PrivateAttr, BaseModel, ConfigDict, Field, 
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity
 from app.schemas.common import ApiResponse
+from app.schemas.studio.production_position import ShotProductionPosition
 from app.schemas.source_explanations import SourceIdentity, SourceClassification
 from app.core.contracts.media import VideoMediaInput
 from app.core.contracts.model_capabilities import (
@@ -522,20 +524,158 @@ class DesignCard(CardDefinition):
     source_locator: str = ''
 
 
+class ShotExternalSource(BaseModel):
+    """外部成果固定到独立内容卡上的具体文件，不随内容替换漂移。"""
+    model_config = ConfigDict(extra='forbid')
+    card_id: str = Field(min_length=1, max_length=64)
+    file_id: str = Field(min_length=1, max_length=36)
+
+
+class AppliedVideoConfig(BaseModel, extra='forbid'):
+    """上次自动应用的值，仅供编辑比较，不能作为执行授权。"""
+    model_id: Text
+    config: VideoModelConfig
+    first_frame: ShotExternalSource | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class ShotProduction(BaseModel):
     """制作归属不构成素材输入，只有 segment 的相对顺序表示连续制作。"""
     model_config = ConfigDict(extra='forbid')
     model_card_id: str = Field(min_length=1, max_length=64)
+    kept_video: str | None = Field(default=None, min_length=1, max_length=8192,
+                                   exclude_if=lambda value: value is None)
+    applied_video: AppliedVideoConfig | None = Field(default=None, exclude_if=lambda value: value is None)
     role: Literal['image', 'start_frame', 'end_frame', 'segment', 'alternative', 'text']
+    position_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class ShotVideoPlan(BaseModel, extra='forbid'):
+    """规划时选用的参数与能力快照，仅用于展示和复核，执行仍以当前预检为准。"""
+    model_id: Text
+    mode: VideoOperationMode
+    config: VideoModelConfig
+    capability: CanvasModelCapability
+    first_frame: ShotExternalSource | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def matching_video(self):
+        if self.capability.modality != 'video' or self.model_id != self.capability.model_id:
+            raise ValueError('规划模型与视频能力依据不一致')
+        return self
+
+
+class ShotSelection(ShotExternalSource):
+    """选片固定完整文件，生成成果还必须指定原运行和零基结果位置。"""
+    modality: Literal['image', 'video']
+    run_id: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
+    position: int | None = Field(default=None, strict=True, ge=0, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def complete_source(self):
+        if (self.run_id is None) != (self.position is None):
+            raise ValueError('生成选片须同时提供运行和结果位置')
+        return self
+
+
+class CanvasProductionPosition(ShotProductionPosition):
+    """画布在共同的制作位置上记录实际用片、来源和重建决定。"""
+    use_seconds: float | None = Field(
+        default=None, strict=True, gt=0, allow_inf_nan=False, exclude_if=lambda value: value is None,
+        description='预计使用秒数，不含生成余量，不作为成片实长或裁剪指令。',
+    )
+    selection: ShotSelection | None = Field(default=None, exclude_if=lambda value: value is None)
+    external_sources: list[ShotExternalSource] = Field(default_factory=list, exclude_if=lambda value: not value)
+    manual_rebuild: bool = Field(
+        default=False, strict=True, exclude_if=lambda value: not value,
+        description="主动解除最后来源后，仅在用户明确选择重建时补卡。",
+    )
+    video_plan: ShotVideoPlan | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def video_position(self):
+        if (self.video_plan or self.use_seconds is not None) and self.purpose not in ('video', 'segment'):
+            raise ValueError('只有视频制作位置可记录视频规划')
+        return self
+
+
+class ShotAlternative(BaseModel, extra='forbid'):
+    """整镜必须显式指定，避免失效片段意外扩大替代范围。"""
+    alternative_id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
+    is_official: bool = Field(default=False, strict=True, exclude_if=lambda value: not value)
+    replaces: Literal['whole'] | Annotated[list[str], Field(min_length=1)]
+    production_positions: list[CanvasProductionPosition] = Field(default_factory=list)
+
+
+def validate_alternatives(positions: list[CanvasProductionPosition], alternatives: list[ShotAlternative]):
+    """仅允许连续原片段。相同范围可有多种拍法，不同范围须互斥。"""
+    segments = [p.position_id for p in positions if p.purpose == 'segment']
+    if len({a.alternative_id for a in alternatives}) != len(alternatives):
+        raise ValueError('同一镜头的备选拍法身份不能重复')
+    official = set()
+    occupied = {}
+    for alternative in alternatives:
+        scope = alternative.replaces
+        if alternative.is_official:
+            key = scope if scope == 'whole' else tuple(scope)
+            if key in official or not alternative.production_positions:
+                raise ValueError('同一范围只能指定一种有制作位置的正式拍法')
+            official.add(key)
+        if scope == 'whole':
+            if any(a.replaces != 'whole' for a in alternatives):
+                raise ValueError('整镜与局部替代范围重叠，请先整理拍法')
+            continue
+        if scope[0] not in segments:
+            raise ValueError('替代片段不存在')
+        start = segments.index(scope[0])
+        if segments[start:start + len(scope)] != scope:
+            raise ValueError('请选择顺序连续的原片段')
+        for key in scope:
+            if occupied.setdefault(key, scope) != scope:
+                raise ValueError('替代范围重叠，请先整理拍法')
+
+
+class ShotParticipantReference(BaseModel, extra='forbid'):
+    """固定本画布图片的使用意图，不能借此为画布增加未授权文件。"""
+    card_id: Text
+    file_id: Text
+    purpose: Text
+
+
+class ShotParticipant(BaseModel, extra='forbid'):
+    """同一对象可有多位具体参与者，未指定的本镜安排保留为空。"""
+    participant_id: Text
+    binding_id: Text | None = Field(default=None, exclude_if=lambda value: value is None)
+    identity: str = ''
+    look: str = ''
+    position: str = ''
+    costume: str = ''
+    prop: str = ''
+    action: str = ''
+    visible: str = ''
+    audible: str = ''
+    references: list[ShotParticipantReference] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+
+class ShotContinuityNote(BaseModel):
+    """本镜按原件确认的手记和处理意向，不授权助手观察或触发实际重做。"""
+    model_config = ConfigDict(extra='forbid')
+    observation: Annotated[Text, Field(max_length=2000)]
+    decision: Literal['暂缓', '接受差异', '本镜例外', '核对共同要求', '另行重做']
 
 
 class ShotDesignCard(DesignCard):
     """shot 的专用字段及可选直接关系。"""
     type: Literal['direction.shot'] = Field(default='direction.shot', json_schema_extra={'enum': ['direction.shot']})
     shot_id: str | None = Field(default=None, min_length=1, max_length=64)
+    design_requirements: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    design_exceptions: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    participants: list[ShotParticipant] = Field(default_factory=list, exclude_if=lambda value: not value)
+    production_positions: list[CanvasProductionPosition] = Field(default_factory=list, exclude_if=lambda value: not value)
+    alternatives: list[ShotAlternative] = Field(default_factory=list, exclude_if=lambda value: not value)
     productions: list[ShotProduction] = Field(default_factory=list, exclude_if=lambda value: not value)
     narrative_role: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     visible_result: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
+    sound: ReferenceDesignField = Field(default_factory=ReferenceDesignField, exclude_if=lambda value: value == ReferenceDesignField())
     estimated_duration: ReferenceDesignField = Field(default_factory=ReferenceDesignField)
     input_bindings: list[InputBinding] = Field(default_factory=list)
     input_ports: ClassVar[tuple[str, ...]] = ('participant', 'text', 'image', 'video')
@@ -550,6 +690,21 @@ class ShotDesignCard(DesignCard):
     @model_validator(mode='after')
     def ensure_shot_identity(self):
         """独立建镜头时复用稳定卡片身份，预演、保存与重试结果一致。"""
+        bindings = {item.id for item in self.input_bindings if item.input_port == 'participant'}
+        if len({item.participant_id for item in self.participants}) != len(self.participants):
+            raise ValueError('同一镜头的参与者身份不能重复')
+        if any(item.binding_id and item.binding_id not in bindings for item in self.participants):
+            raise ValueError('参与对象关联已变化，请核对参与者')
+        validate_alternatives(self.production_positions, self.alternatives)
+        arranged = [*self.production_positions, *(p for alt in self.alternatives for p in alt.production_positions)]
+        positions = {item.position_id: item.purpose for item in arranged}
+        if len(positions) != len(arranged):
+            raise ValueError('同一镜头的制作位置身份不能重复')
+        roles = {'key_frame': 'image', 'image': 'image', 'start_frame': 'start_frame', 'end_frame': 'end_frame',
+                 'video': 'segment', 'segment': 'segment'}
+        for item in self.productions:
+            if item.position_id is not None and roles.get(positions.get(item.position_id, '')) != item.role:
+                raise ValueError('制作位置不存在或与生成卡用途不符')
         if self.shot_id is None:
             self.shot_id = self.id
         return self
@@ -707,6 +862,7 @@ class CanvasStoryboardScene(BaseModel):
     end: int = Field(gt=0)
     task_id: str | None
     shot_ids: list[str]
+    design_requirements: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     source_explanations: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     grouping_sources: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -804,6 +960,13 @@ class CanvasDocument(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     schema_version: Literal[2] = 2
     cover_file_id: str | None = Field(default=None, min_length=1, max_length=36)
+    # 仅随画布记录文字，不参与文件授权、引用保护或选片判定。
+    continuity_notes: dict[
+        Annotated[str, Field(min_length=1, max_length=64)],
+        dict[Annotated[str, Field(min_length=1, max_length=36)], ShotContinuityNote],
+    ] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    material_notes: dict[Annotated[str, Field(min_length=1, max_length=36)], Annotated[str, Field(max_length=2000)]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value)
     display_titles: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     cards: list[CanvasCard] = Field(default_factory=list)
     edges: list[GenerationCanvasEdge] = Field(default_factory=list)
@@ -811,9 +974,26 @@ class CanvasDocument(BaseModel):
     groups: list[GenerationCanvasGroup] = Field(default_factory=list)
     fixed_source: CanvasFixedSource | None = Field(default=None, exclude_if=lambda value: value is None)
     storyboard: CanvasStoryboard | None = Field(default=None, exclude_if=lambda value: value is None)
+    design_requirements: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
     archived_sources: list[CanvasFixedSource] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
+
+    @model_validator(mode='after')
+    def validate_participant_images(self):
+        """引用从属于文档内已固定的图片，换图和删除均需先核对使用关系。"""
+        images = {}
+        for card in self.cards:
+            if isinstance(card, ImageContentCard) and not card.uploading:
+                images[card.id] = card.file_id
+            elif isinstance(card, NamedImageReferenceCard) and card.image_binding:
+                images[card.id] = card.image_binding.file_id
+        for shot in self.cards:
+            if isinstance(shot, ShotDesignCard):
+                for person in shot.participants:
+                    if any(images.get(ref.card_id) != ref.file_id for ref in person.references):
+                        raise ValueError('参与者参考图片已变化，请先核对镜头中的参考用途')
+        return self
 
     @model_validator(mode='after')
     def retain_positioned_text(self):
@@ -1007,13 +1187,30 @@ class CanvasPrecheck(BaseModel):
     diagnostics: list[CanvasDiagnostic] = Field(default_factory=list)
     can_run: bool
     preview_token: str | None = None
+    duplicate_charge_task_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
-class CanvasRunSubmit(BaseModel):
+class _CanvasRunRequest(BaseModel):
     """重放必须保留原始请求身份及预检凭据。"""
     model_config = ConfigDict(extra='forbid')
     request_id: str = Field(min_length=1, max_length=64)
     preview_token: str = Field(min_length=1, max_length=64)
+
+
+class CanvasRunSubmit(_CanvasRunRequest):
+    """重放必须保留原始请求身份及预检凭据。"""
+    acknowledge_duplicate_charge_for_task_id: str | None = Field(
+        default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
+
+
+class CanvasRunProduction(BaseModel):
+    """受理时的制作归属。旧关系没有稳定位置时不推断位置。"""
+    shot_card_id: str
+    shot_id: str | None = None
+    role: str
+    position_id: str | None = None
+    purpose: str | None = None
+    alternative_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasRunAccepted(BaseModel):
@@ -1022,6 +1219,8 @@ class CanvasRunAccepted(BaseModel):
     canvas_id: str
     run_id: str
     task_ids: list[str]
+    card_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    production: CanvasRunProduction | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasNodeRead(BaseModel):
@@ -1051,6 +1250,7 @@ class CanvasRunRead(BaseModel):
     lifecycle: Literal['active', 'finished']
     accepted_at: datetime | None = None
     nodes: list[CanvasNodeRead]
+    production: CanvasRunProduction | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasSnapshot(BaseModel):
@@ -1096,3 +1296,16 @@ class CanvasRename(CanvasCreate):
     """以已确认修订重命名，避免覆盖编辑器保存。"""
     name: str = Field(min_length=1, max_length=255)
     expected_revision: int = Field(ge=0)
+
+
+class CanvasSelectionItem(_CanvasRunRequest):
+    """逐项绑定用户已核对的卡与单卡预检。"""
+    card_id: str = Field(min_length=1)
+
+
+class CanvasSelectionResult(BaseModel):
+    """只有已持久化的受理带运行回执。"""
+    card_id: str
+    status: Literal['accepted', 'busy', 'stale', 'blocked', 'unknown']
+    receipt: CanvasRunAccepted | None = None
+    message: str | None = None

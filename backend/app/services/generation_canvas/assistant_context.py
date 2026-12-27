@@ -12,7 +12,7 @@ from app.models.generation_canvas import GenerationCanvas
 from app.schemas.canvas_assistant import CanvasAssistantDraftContext, CanvasAssistantReadContext
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout, CardId
 from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask
-from app.schemas.generation_canvas import CanvasDocument
+from app.schemas.generation_canvas import CanvasDocument, ModelCard
 from app.services.generation_canvas.allowed_cards import validate_canvas_cards
 from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.prompt_basis import production_scope, requests_prompt, scoped_original
@@ -57,6 +57,10 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
                 raise HTTPException(422, 'CANVAS_TARGET_UNRESOLVED')
             targets = [card_id for card_id in cards if card_id in priority] if priority else selection
             scope = 'selection'
+        elif (not whole_canvas and len(selection) == 1
+              and isinstance(cards[selection[0]], ModelCard) and priority.issubset(selection)):
+            # 单卡编写只展开实际采用的依据，不能因没有镜头而回退到整张画布。
+            targets, scope = selection, 'selection'
         elif not whole_canvas and requests_prompt(intent) and any(
             cards[key].type == 'direction.shot' for key in (priority or selection) if key in cards
         ):
@@ -86,6 +90,10 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
     for item in visible:
         item.pop('legacy_criterion', None)
         info = production.get(item['id'], {})
+        if (info.get('kind') == 'shot_intent' and scope == 'selection'
+                and (len(targets) == 1 or intent.startswith('/plan /prompt-review '))
+                and item['id'] not in targets and requests_prompt(intent)):
+            _scope_shot_positions(item, targets)
         if info.get('ranges') and item['id'] not in targets and 'text' in item:
             item['text'] = scoped_original(item['text'], info)
     return CanvasAssistantReadContext(
@@ -98,6 +106,22 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
         layout_positions={card_id: request.layout_positions[card_id] for card_id in targets
                           if card_id in request.layout_positions} if request.layout_positions is not None else None,
     )
+
+
+def _scope_shot_positions(shot, targets):
+    """提示词编写与相邻段审查只开放实际位置。保留备选身份和替代范围，不把原版动作混入备选。"""
+    links = [link for link in shot['productions'] if link['model_card_id'] in targets]
+    positions = {link.get('position_id') for link in links}
+    shot['productions'] = links
+    for group in [shot, *shot.get('alternatives', [])]:
+        group['production_positions'] = [position for position in group.get('production_positions', [])
+                                         if position['position_id'] in positions]
+        for position in group['production_positions']:
+            if position['purpose'] in ('start_frame', 'key_frame'):
+                position.pop('end', None)
+            if position['purpose'] in ('end_frame', 'key_frame'):
+                position.pop('start', None)
+    shot['alternatives'] = [group for group in shot.get('alternatives', []) if group['production_positions']]
 
 
 def _appearance_scope(draft, cards, adopted, selection, intent):

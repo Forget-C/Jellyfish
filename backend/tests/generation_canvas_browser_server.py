@@ -10,7 +10,14 @@ from app.main import app
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Project
 
-engine = create_async_engine('sqlite+aiosqlite:///' + os.environ['CANVAS_BROWSER_DATABASE'])
+from tests.isolated_mysql import isolated_mysql_url, require_separate_mysql_database
+
+if mysql_target := os.environ.get('CANVAS_ASSISTANT_MYSQL_URL'):
+    target = isolated_mysql_url(mysql_target)
+    require_separate_mysql_database(target)
+    engine = create_async_engine(target, isolation_level='READ COMMITTED')
+else:
+    engine = create_async_engine('sqlite+aiosqlite:///' + os.environ['CANVAS_BROWSER_DATABASE'])
 sessions = async_sessionmaker(engine, expire_on_commit=False)
 
 
@@ -26,7 +33,7 @@ async def database():
 
 
 async def prepare():
-    """仅在临时文件库准备两个空项目。"""
+    """仅在隔离测试库准备两个空项目。"""
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     async with sessions.begin() as db:
@@ -56,6 +63,7 @@ async def prepare():
                              }))
             await db.flush()
             db.add(ModelSettings(id=1, tenant_id='default', default_text_model_id='browser-assistant-model'))
+    await engine.dispose()
 
 
 def configure_media_storage():

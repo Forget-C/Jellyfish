@@ -15,6 +15,7 @@ export type DeliveredScene = {
     end: number;
     task_id: (string | null);
     shot_ids: Array<string>;
+    design_requirements?: Record<string, string>;
     shooting_notes?: Array<Record<string, any>>;
     source_explanations?: Array<Record<string, any>>;
     grouping_sources?: Array<Record<string, any>>;

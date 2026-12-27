@@ -113,6 +113,10 @@ async def test_free_canvas_reference_keeps_structure_but_does_not_grant_access(a
     url = ROOT + "/" + canvas["id"]
     doc = canvas["document"]
     doc.update(cover_file_id=key, cards=[{"id": "source", "type": "content.image", "file_id": key}])
+    source = {"card_id": "source", "file_id": key}
+    slots = [{"position_id": name, "purpose": "key_frame", "external_sources": [source],
+              "selection": {**source, "modality": "image"}} for name in ("a", "b")]
+    doc["cards"].append({"id": "shot", "type": "direction.shot", "production_positions": slots})
     saved = await api.put(url, json=dict(document=doc, expected_revision=0, request_id="select"))
     assert saved.status_code == 200, saved.text
     members.operate.clear()
@@ -122,6 +126,19 @@ async def test_free_canvas_reference_keeps_structure_but_does_not_grant_access(a
     assert (await api.get(url)).json()["data"]["document"]["cards"][0]["file_id"] == key
     assert (await api.get(ROOT)).json()["data"]["items"][0].get("cover_file_id") is None
     assert (await api.get("home/recent-canvases")).json()["data"][0]["cover_file_id"] is None
+    doc["cards"].append({"id": "other", "type": "direction.shot", "name": "另一镜"})
+    edited = await api.put(url, json=dict(document=doc, expected_revision=1, request_id="edit"))
+    assert edited.status_code == 200, edited.text
+    removed = slots[0].pop("selection")
+    assert (await api.put(url, json=dict(document=doc, expected_revision=2, request_id="release"))).status_code == 200
+    slots[0]["selection"] = removed
+    assert (await api.put(url, json=dict(document=doc, expected_revision=3, request_id="reuse"))).status_code == 422
+    slots[0].pop("selection")
+    slots.append({**slots[0], "position_id": "c"})
+    assert (await api.put(url, json=dict(document=doc, expected_revision=3, request_id="extend"))).status_code == 422
+    assert (await api.get(f"files/{key}/download")).status_code == 404
+    reopened = (await api.get(url)).json()["data"]["document"]["cards"][1]["production_positions"]
+    assert not reopened[0].get("selection") and reopened[1]["selection"]["file_id"] == key
     members.read.add("project")
     assert (await api.get(ROOT)).json()["data"]["items"][0]["cover_file_id"] == key
     assert (await api.get("home/recent-canvases")).json()["data"][0]["cover_file_id"] == key

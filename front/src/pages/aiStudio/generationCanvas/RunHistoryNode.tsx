@@ -9,14 +9,15 @@ import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPrevi
 import { useUiText } from '../../../uiText'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { MediaPreview, PlaybackContent } from './MediaContentEditor'
+import { CancellationStatus } from './CancellationStatus'
 import { RunInputReferences } from './RunPreview'
-import { activeNode, canvasNodeStatusLabels } from './useGenerationCanvasRuntime'
+import { activeNode, canvasNodeLabel } from './useGenerationCanvasRuntime'
 
 const contentTypes = { text: '文本', image: '图片', video: '视频' } as const
 
-export function RunHistoryNode({ node, currentResult, disabled, saving, cancelling, feedback, onSave, onCancel, onCopy }: {
+export function RunHistoryNode({ node, currentResult, disabled, saving, cancelling, feedback, onSave, onCancel, onWait, onCopy }: {
   node: CanvasNodeRead; currentResult: boolean; disabled: boolean; saving: string; cancelling: boolean; feedback?: ReactNode
-  onSave: (node: CanvasNodeRead, position: number) => void; onCancel: () => void; onCopy: (text: string) => void
+  onSave: (node: CanvasNodeRead, position: number) => void; onCancel: () => void; onWait: () => void; onCopy: (text: string) => void
 }) {
   const uiText = useUiText()
   const [position, setPosition] = useState<number>()
@@ -35,10 +36,12 @@ export function RunHistoryNode({ node, currentResult, disabled, saving, cancelli
   const type = output && output.modality !== 'audio' ? contentTypes[output.modality] : undefined
   const hasResult = !!(text || image || playableFile)
   const pendingCancel = node.stage === 'cancelling' || cancelling
+  const unknown = node.stage === 'submission_unknown'
+  const originalTask = node.basis?.acknowledge_duplicate_charge_for_task_id
   const canCancel = active && !pendingCancel && !disabled
   const canSave = !!(selected && type && !disabled)
   const status = pendingCancel ? uiText("取消中") : active && node.stage === 'archiving'
-    ? uiText("归档中") : uiText(canvasNodeStatusLabels[node.status] || node.status)
+    ? uiText("归档中") : uiText(canvasNodeLabel(node) || node.status)
   const error = node.status === 'cancelled' && node.error_message === '画布运行取消' ? undefined : node.error_message
   const params = node.basis?.model?.params
   const input = node.basis?.input
@@ -86,12 +89,17 @@ export function RunHistoryNode({ node, currentResult, disabled, saving, cancelli
     </>}>
       {canSave && selected && type && <WorkbenchButton variant="primary" disabled={!!saving} loading={saving === `${node.id}:${selected.index}`}
         onClick={() => onSave(node, selected.index)}>{uiText("另存为{{type}}内容卡", { type: uiText(type) })}</WorkbenchButton>}
-      {canCancel && <WorkbenchButton variant="quiet" onClick={onCancel}>{uiText("取消运行")}</WorkbenchButton>}
+      {canCancel && unknown && <WorkbenchButton variant="quiet" onClick={onWait}>{uiText("继续等待")}</WorkbenchButton>}
+      {canCancel && <WorkbenchButton variant="quiet" onClick={onCancel}>{uiText(unknown ? "停止跟踪" : "取消运行")}</WorkbenchButton>}
     </WorkbenchDialogActions>}
+    {node.task_id && (node.status === 'cancelled' || node.stage === 'cancelling') &&
+      <CancellationStatus key={node.id} node={node} />}
     {feedback}
     {image && <WorkbenchModal title={uiText("图片预览")} open={fullImage} onCancel={() => setFullImage(false)} footer={null} destroyOnHidden>
       <img className="generation-history-full-image" src={buildFileDownloadUrl(image)} alt={uiText("完整图片")} />
     </WorkbenchModal>}
+    {originalTask && <p>{uiText("已承担重复计费风险并另行授权")} · {originalTask}</p>}
+    {unknown && <p>{uiText("停止跟踪无法保证远端取消。若要另做一次，请停止跟踪后重新单卡预检。")}</p>}
     {error && <Alert showIcon type={node.status === 'blocked' ? 'warning' : 'error'} message={<CanvasTextPreview text={uiText(error)} label={uiText("失败原因")} lines={2} />} />}
     <div className="generation-history-disclosures">
       {hasInput && <details onToggle={event => setInputOpen(event.currentTarget.open)}>

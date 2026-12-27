@@ -107,7 +107,7 @@ def _unavailable(file_id: str, name: str) -> HTTPException:
 async def _scoped_originals(db: TenantAsyncSession, project_id: str, canvas_id: str,
                             file_ids: list[str]) -> list[ExportOriginal]:
     canvas = await CanvasStore(db, project_id).get(canvas_id)
-    origins = await canvas_file_origins(db, canvas)
+    origins = await canvas_file_origins(db, canvas, include_external=True)
     if any(file_id not in origins for file_id in file_ids):
         raise diagnostic('CANVAS_EXPORT_SCOPE', '所选文件中有文件不属于当前画布', {}, status=404, blocks=[])
 

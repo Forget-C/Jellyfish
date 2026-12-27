@@ -11,6 +11,17 @@ from app.models.llm import Model
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 
+def result_png(label: bytes) -> bytes:
+    """为每个结果位置生成像素可区分且可解码的原件。"""
+    from hashlib import sha256
+    from io import BytesIO
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new('RGB', (8, 8), tuple(sha256(label).digest()[:3])).save(buffer, 'PNG')
+    return buffer.getvalue()
+
+
 @pytest.fixture
 def image_storage(monkeypatch):
     objects = {}
@@ -108,7 +119,7 @@ async def test_image_worker_publishes_all_ordered_results_and_history_content(ru
     calls = []
     def provider(request):
         calls.append(request)
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(value).decode()} for value in (b'first', b'second', b'third')]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(value)).decode()} for value in (b'first', b'second', b'third')]})
     from app.task_worker import TaskWorker
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
@@ -122,7 +133,7 @@ async def test_image_worker_publishes_all_ordered_results_and_history_content(ru
     assert node['status'] == 'succeeded', node
     assert node['result_set_id'] and node['current_output_updated']
     assert [item['source']['position'] for item in state['current_outputs']['image']] == [0, 1, 2]
-    assert [image_storage['generated/' + accepted['task_ids'][0] + '/' + str(i)][0] for i in range(3)] == [b'first', b'second', b'third']
+    assert [image_storage['generated/' + accepted['task_ids'][0] + '/' + str(i)][0] for i in range(3)] == [result_png(label) for label in (b'first', b'second', b'third')]
     card = (await runtime.client.get(runtime.url + f"/runs/{accepted['run_id']}/nodes/{node['id']}/outputs/1/content")).json()['data']
     assert card['type'] == 'content.image' and card['file_id'] == node['outputs'][1]['file_id']
     assert card['origin']['position'] == 1 and not card['origin']['incomplete']
@@ -170,7 +181,7 @@ async def test_actual_image_subset_uses_identity_order_and_never_replaces_litera
     calls = []
     def provider(request):
         calls.append(request)
-        return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'x')).decode()}]})
     from app.task_worker import TaskWorker
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
@@ -274,7 +285,7 @@ async def test_image_edit_checks_new_adoption_and_sends_mode_size(runtime, image
     requests = []
     def provider(request):
         requests.append(request)
-        return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'x')).decode()}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         try:
@@ -295,7 +306,7 @@ async def test_image_edit_checks_new_adoption_and_sends_mode_size(runtime, image
 
 
 @pytest.mark.asyncio
-async def test_image_precheck_reports_actual_reference_capacity_without_truncation(runtime, image_storage):
+async def test_image_precheck_reports_actual_reference_capacity_without_truncation(runtime, image_storage, monkeypatch):
     from app.core.integrations.image_capabilities import ImageModelCapability, register_image_model_capability, clear_image_model_capability_overrides
     from app.models.studio_prompts_files_timeline import FileItem
     from app.services.studio.file_usages import upsert_file_usage
@@ -318,8 +329,29 @@ async def test_image_precheck_reports_actual_reference_capacity_without_truncati
         runtime.document['cards'][0]['prompt']['segments'].pop()
         runtime.document['cards'][0]['input_bindings'].pop()
         assert (await runtime.client.put(runtime.url, json={'request_id': 'subset-capacity', 'expected_revision': 3, 'document': bind_document_prompts(runtime.document)})).status_code == 200
+        missing = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
+        assert not missing['can_run']
+        assert any(d['code'] == 'OUTPUT_MISSING' and d['target']['segment_id'] == 'a' for d in missing['diagnostics'])
+
+        for error in (ClientError({'Error': {'Code': 'ServiceUnavailable'}}, 'HeadObject'),
+                      RuntimeError('S3 未配置')):
+            async def unavailable(*, key, failure=error):
+                assert key == 'files/shared.png'
+                raise failure
+
+            with monkeypatch.context() as patch:
+                patch.setattr(storage, 'get_file_info', unavailable)
+                retry = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
+                assert not retry['can_run'] and retry['preview_token'] is None
+                assert [d['code'] for d in retry['diagnostics'] if 'run' in d['blocks']] == ['REFERENCE_STORAGE_UNAVAILABLE']
+        image_storage['files/shared.png'] = (b'restored', 'image/png', {})
         valid = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
         assert valid['can_run'] and len(valid['input']['media']) == 1
+        image_storage.pop('files/shared.png')
+        stale = await runtime.client.post(runtime.url + '/runs', json={
+            'request_id': 'missing-after-precheck', 'preview_token': valid['preview_token'],
+        })
+        assert stale.status_code == 409 and 'PREVIEW_STALE' in stale.text
     finally:
         clear_image_model_capability_overrides(provider='openai')
 
@@ -337,7 +369,7 @@ async def test_third_download_failure_retains_two_unfinished_images_and_previous
             return httpx.Response(200, json={'data': [{'url': 'https://images.test/' + str(i)} for i in range(3)]})
         if failing and request.url.path == '/2':
             return httpx.Response(503)
-        return httpx.Response(200, content=request.url.path.encode(), headers={'content-type': 'image/png'})
+        return httpx.Response(200, content=result_png(request.url.path.encode()), headers={'content-type': 'image/png'})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await accept(runtime)
@@ -416,7 +448,7 @@ async def test_kling_image_worker_uses_new_submit_and_task_query(runtime, image_
         if request.method == 'POST':
             return httpx.Response(200, json={'code': 0, 'data': {} if outcome == 'unknown' else {'id': 'image-3'}})
         if request.url.host == 'results.test':
-            return httpx.Response(200, content=b'image-result', headers={'content-type': 'image/png'})
+            return httpx.Response(200, content=result_png(b'image-result'), headers={'content-type': 'image/png'})
         task = {'id': 'image-3', 'status': 'processing'}
         if len(calls) > 2 and outcome == 'success':
             task.update(status='succeeded', outputs=[
@@ -457,7 +489,7 @@ async def test_kling_image_worker_uses_new_submit_and_task_query(runtime, image_
         if outcome == 'success':
             assert node['status'] == 'succeeded', node['error_message']
             assert sorted(call.url.path for call in calls[3:]) == ['/main.png', '/second.png']
-            assert image_storage['generated/' + accepted['task_ids'][0] + '/0'][0] == b'image-result'
+            assert image_storage['generated/' + accepted['task_ids'][0] + '/0'][0] == result_png(b'image-result')
         else:
             assert node['status'] == 'failed', node
             assert '图像生成失败' in node['error_message']
@@ -490,7 +522,7 @@ async def test_remote_image_submission_and_every_poll_use_current_credentials(ru
             return httpx.Response(200, json={'task_id': 'remote-image'})
         if len(calls) == 2:
             return httpx.Response(200, json={'state': 'processing'})
-        return httpx.Response(200, json={'state': 'success', 'creations': [{'b64_json': 'eA=='}]})
+        return httpx.Response(200, json={'state': 'success', 'creations': [{'b64_json': base64.b64encode(result_png(b'x')).decode()}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await worker.tick()
@@ -522,7 +554,7 @@ async def test_new_complete_images_replace_whole_set_and_prior_order_remains_in_
     def provider(request):
         body = json.loads(request.content)
         calls.append(body)
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(f"run{len(calls)}-{i}".encode()).decode()} for i in range(body['n'])]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(f"run{len(calls)}-{i}".encode())).decode()} for i in range(body['n'])]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         first, _ = await accept(runtime)
@@ -569,20 +601,31 @@ async def test_malformed_image_results_fail_without_partial_formal_publication(r
 
 
 @pytest.mark.asyncio
-async def test_downstream_image_three_request_contains_only_the_third_model_result(runtime, image_storage):
+@pytest.mark.parametrize('partial', [False, True])
+async def test_downstream_image_three_request_contains_only_the_third_model_result(runtime, image_storage, partial):
     from app.task_worker import TaskWorker
     await image_card(runtime)
     calls = []
     def provider(request):
         body = json.loads(request.content)
         calls.append(body)
+        if partial and len(calls) == 2:
+            return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(data).decode()}
+                for data in (result_png(b'new'), result_png(b'broken')[:40], result_png(b'unwritten'))]})
         values = [b'first', b'second', b'third'] if len(calls) == 1 else [b'consumer']
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(value).decode()} for value in values]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(value)).decode()} for value in values]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await accept(runtime)
         await worker.tick()
         await asyncio.gather(*worker.jobs.values())
+        if partial:
+            failed, _ = await accept(runtime, 'incomplete')
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+            node = next(run['nodes'][0] for run in state['runs'] if run['id'] == failed['run_id'])
+            assert node['status'] == 'failed' and len(node['outputs']) == 1
         reference = {'canvas_id': runtime.canvas_id, 'card_id': 'image', 'port_id': 'image', 'position': 2}
         runtime.document['cards'].append({'id': 'consumer', 'type': 'model.image', 'model_id': runtime.model_id, 'config': {'count': 1},
             'prompt': {'segments': [{'kind': 'text', 'id': 'literal', 'text': '图片3 [media:1] '}, {'kind': 'reference', 'id': 'third', 'source': reference}, {'kind': 'reference', 'id': 'third-again', 'source': reference}]}})
@@ -597,9 +640,9 @@ async def test_downstream_image_three_request_contains_only_the_third_model_resu
         await worker.tick()
         await asyncio.gather(*worker.jobs.values())
         worker.text_pool.shutdown(wait=False)
-    assert len(calls) == 2
-    assert calls[1]['prompt'] == preview['input']['text'] == '图片3 [media:1] image 1image 1'
-    assert [base64.b64decode(item['image_url'].split(',')[1]) for item in calls[1]['images']] == [b'third']
+    assert len(calls) == (3 if partial else 2)
+    assert calls[-1]['prompt'] == preview['input']['text'] == '图片3 [media:1] image 1image 1'
+    assert [base64.b64decode(item['image_url'].split(',')[1]) for item in calls[-1]['images']] == [result_png(b'third')]
 
 
 @pytest.mark.asyncio
@@ -638,7 +681,7 @@ async def test_image_v2_independent_adoption_freezes_text_and_selected_image_ord
     calls = []
     def provider(request):
         calls.append(json.loads(request.content))
-        return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'x')).decode()}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await worker.tick()
@@ -663,7 +706,7 @@ async def test_image_cancel_reopen_keeps_prior_outputs_and_never_adopts_late_res
         if len(calls) == 2:
             started.set()
             await release.wait()
-        return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'x')).decode()}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await accept(runtime)
@@ -699,7 +742,7 @@ async def test_image_current_position_missing_does_not_fallback_and_saved_produc
     await image_card(runtime)
     def provider(request):
         count = json.loads(request.content)['n']
-        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(str(i).encode()).decode()} for i in range(count)]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(str(i).encode())).decode()} for i in range(count)]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         first, _ = await accept(runtime)
@@ -737,7 +780,7 @@ async def test_withdrawn_published_file_keeps_output_identity_and_result_pointer
     from app.models.studio import FileItem
     from app.services.task_service import utcnow
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200,
-            json={'data': [{'b64_json': base64.b64encode(b'image').decode()}]}))) as client:
+            json={'data': [{'b64_json': base64.b64encode(result_png(b'image')).decode()}]}))) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         await worker.tick()
         await asyncio.gather(*worker.jobs.values())
@@ -778,9 +821,12 @@ async def test_image_revoke_while_downloading_preserves_only_registered_history(
     member = Membership()
     grant = Grant()
     downloads = []
+    submissions = 0
 
     def provider(request):
+        nonlocal submissions
         if request.method == 'POST':
+            submissions += 1
             return httpx.Response(200, json={'data': [{'url': f'https://images.test/{i}'} for i in range(3)]})
         downloads.append(request.url.path)
         if request.url.path == '/1':
@@ -788,7 +834,7 @@ async def test_image_revoke_while_downloading_preserves_only_registered_history(
                 member.active = False
             else:
                 grant.level = ProjectAccess.NONE
-        return httpx.Response(200, content=request.url.path.encode(), headers={'content-type': 'image/png'})
+        return httpx.Response(200, content=result_png(request.url.path.encode()), headers={'content-type': 'image/png'})
 
     await image_card(runtime)
     await accept(runtime)
@@ -804,12 +850,13 @@ async def test_image_revoke_while_downloading_preserves_only_registered_history(
         finally:
             worker.text_pool.shutdown(wait=False)
     assert downloads == ['/0', '/1']
+    assert submissions == 1
     state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
     node = state['runs'][0]['nodes'][0]
     assert node['status'] == 'failed' and not node['current_output_updated']
     assert len(node['outputs']) == 1
     file_url = '/api/v1/studio/files/' + node['outputs'][0]['file_id']
-    assert (await runtime.client.get(file_url + '/download')).content == b'/0'
+    assert (await runtime.client.get(file_url + '/download')).content == result_png(b'/0')
     assert (await runtime.client.delete(file_url)).status_code == 409
 
 
@@ -863,7 +910,7 @@ async def test_independent_author_can_read_own_generated_image(runtime, image_st
         calls.append(request)
         if withdraw == 'during':
             policy.level = ProjectAccess.NONE
-        return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'x')).decode()}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client, identity_provider=member, policy=policy)
@@ -883,4 +930,119 @@ async def test_independent_author_can_read_own_generated_image(runtime, image_st
         return
     assert node['status'] == 'succeeded', node
     file_id = node['outputs'][0]['file_id']
-    assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'x'
+    assert (await runtime.client.get('/files/' + file_id + '/download')).content == result_png(b'x')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['mysql-first-run'], indirect=True)
+async def test_mysql_two_requests_compete_for_one_image_generation(runtime, image_storage):
+    from app.task_worker import TaskWorker
+
+    await image_card(runtime)
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
+    commands = [{'request_id': key, 'preview_token': preview['preview_token']} for key in ('first', 'second')]
+    responses = await asyncio.gather(*(runtime.client.post(runtime.url + '/runs', json=body) for body in commands))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    busy = next(response.json()['detail'] for response in responses if response.status_code == 409)
+    accepted = next(response.json()['data'] for response in responses if response.status_code == 200)
+    assert busy['code'] == 'RUN_SCOPE_BUSY' and busy['target']['run_id'] == accepted['run_id']
+    calls = []
+
+    def provider(request):
+        calls.append((request.method, json.loads(request.content)))
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(value)).decode()}
+                                                   for value in (b'first', b'second', b'third')]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    assert calls == [('POST', {'prompt': 'Frozen prompt', 'model': 'image-model', 'size': '1024x1024',
+                               'n': 3, 'response_format': 'url'})]
+    history = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs']
+    assert len(history) == 1 and history[0]['lifecycle'] == 'finished'
+    node, = history[0]['nodes']
+    assert node['status'] == 'succeeded'
+    assert [item['source']['position'] for item in node['outputs']] == [0, 1, 2]
+    next_run, _ = await accept(runtime, 'after-terminal')
+    assert next_run['run_id'] != accepted['run_id']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['independent', 'mysql-first-run'], indirect=True)
+async def test_image_history_keeps_prior_order_until_effective_prompt_restored(runtime, image_storage):
+    """三轮生成分别验证首发、改稿仅入历史、改回原值并改名后再发布。"""
+    from app.task_worker import TaskWorker
+    await image_card(runtime, 2)
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content)['prompt'])
+        return httpx.Response(200, json={'data': [
+            {'b64_json': base64.b64encode(result_png(f'{len(calls)}-{index}'.encode())).decode()} for index in range(2)]})
+
+    async def edit(text, revision):
+        card = runtime.document['cards'][0]
+        runtime.document['display_titles'] = {'card:image': f'改名{revision}'}
+        card['prompt']['segments'][0]['text'] = text
+        saved = await runtime.client.put(runtime.url, json={
+            'request_id': f'edit-{revision}', 'expected_revision': revision, 'document': runtime.document})
+        assert saved.status_code == 200, saved.text
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            for index in range(3):
+                receipt, preview = await accept(runtime, f'round-{index}')
+                if index == 1:
+                    await edit('第二稿', 2)
+                if index == 2:
+                    await edit('第三稿', 3)
+                    await edit('第二稿', 4)
+                await worker.tick()
+                await asyncio.gather(*worker.jobs.values())
+                state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+                run = next(item for item in state['runs'] if item['id'] == receipt['run_id'])
+                node, = run['nodes']
+                assert node['status'] == 'succeeded', node
+                assert node['basis']['input']['text'] == preview['input']['text'] == calls[index]
+                assert node['current_output_updated'] is (index != 1)
+                assert [item['source']['position'] for item in node['outputs']] == [0, 1]
+                ids = [item['file_id'] for item in node['outputs']]
+                if index == 0:
+                    original = ids
+                else:
+                    assert set(ids).isdisjoint(original)
+                assert [item['file_id'] for item in state['current_outputs']['image']] == (original if index == 1 else ids)
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    assert calls == ['Frozen prompt', 'Frozen prompt', '第二稿']
+
+
+@pytest.mark.asyncio
+async def test_truncated_single_image_keeps_previous_output(runtime, image_storage):
+    from app.task_worker import TaskWorker
+    await image_card(runtime, 1)
+    png = result_png(b'valid')
+    outputs = iter((png, png[:40]))
+
+    def provider(request):
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(next(outputs)).decode()}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        for name in ('valid', 'broken'):
+            run, _ = await accept(runtime, name)
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+            state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+            if name == 'valid':
+                original = state['current_outputs']
+                assert original['image']
+        worker.text_pool.shutdown(wait=False)
+    failed = next(item['nodes'][0] for item in state['runs'] if item['id'] == run['run_id'])
+    assert failed['status'] == 'failed' and failed['outputs'] == []
+    assert state['current_outputs'] == original

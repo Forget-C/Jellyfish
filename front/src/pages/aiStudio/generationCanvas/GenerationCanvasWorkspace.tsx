@@ -1,7 +1,9 @@
+import { arrangedPositions, positionText } from './ShotPositions'
+import { CanvasDesign } from './CanvasDesign'
 import { useCurrentUser } from '../../../store/useCurrentUser'
 import type { AssistantLayoutEditor, AssistantLayoutOutcome } from './assistantLayoutEditor'
 import { useUiText } from '../../../uiText'
-import { type AskCheckRepair, CheckRepairContext, PromptBasisAnalysisContext, PromptDraftContext, PromptEditingContext, PromptEditingActiveContext } from './PromptEditingContext'
+import { type WritePrompt, WritePromptContext, type AskCheckRepair, CheckRepairContext, PromptBasisAnalysisContext, PromptDraftContext, PromptEditingContext, PromptEditingActiveContext } from './PromptEditingContext'
 import { useMemo, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Alert, Empty, Space } from 'antd'
@@ -14,10 +16,11 @@ import type { GenerationCanvasLayoutPolicy } from './generationLayout'
 import { useGenerationCanvasRuntime } from './useGenerationCanvasRuntime'
 import { RunPreview, RunPreviewActions } from './RunPreview'
 import { isEditCapabilityIssue } from './videoCardOptions'
-import { RunHistory } from './RunHistory'
+import { RunHistory, RunUpdates } from './RunHistory'
 import { CanvasFiles } from './CanvasFiles'
 import { readAssistantHighlight, storeAssistantHighlight, type AssistantHighlight } from './assistantHighlight'
 import { CanvasAssistant } from './CanvasAssistant'
+import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPreview'
 import { CanvasAppearancePicker } from '../../../components/workbench/CanvasAppearancePicker'
 import { WorkbenchTheme } from '../../../components/workbench/WorkbenchTheme'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
@@ -31,8 +34,37 @@ import '../directing/canvasWorkbench.css'
 import { TaskCenter } from '../components/TaskCenter'
 import './generationCanvas.css'
 import type { CanvasSourceItem } from './CanvasSourcePopover'
+import { withEditorPrompt } from './inputBindings'
 import type { GenerationCard } from './graphRules'
 import type { CanvasInspectTarget } from './canvasDiagnosticNavigation'
+
+/** 优先展示不同卡片的正文，完整快照保留配置、连线和其他非文本差异。 */
+function RecoveryVersion({ label, value, other }: { label: string; value?: CanvasDocument; other?: CanvasDocument }) {
+  const uiText = useUiText()
+  const [snapshot, setSnapshot] = useState(false)
+  const reference = new Map(other?.cards?.map(card => [card.id, card]))
+  return <section aria-label={label}>
+    <strong>{label} · {value?.name}</strong>
+    {value ? <div className="canvas-recovery-document">
+      <Button variant="quiet" size="small" onClick={() => setSnapshot(current => !current)}>
+        {snapshot ? uiText("返回正文对比") : uiText("查看完整画布数据")}
+      </Button>
+      {snapshot ? <pre>{JSON.stringify(value, null, 2)}</pre> : value.cards?.map(card => {
+        if (JSON.stringify(card) === JSON.stringify(reference.get(card.id))) return null
+        return <div key={card.id}>
+          {value.display_titles?.[`card:${card.id}`] || ('name' in card && card.name) || card.id}
+          {card.type === 'direction.shot' && ('production_positions' in card || 'alternatives' in card) && arrangedPositions(card).map(item =>
+            <div key={item.alternative + ':' + item.position_id}>
+              {positionText(uiText, item)} · {item.selection
+                ? item.selection.card_id + ' · ' + item.selection.file_id.slice(0, 8)
+                : uiText('未选片')}
+            </div>)}
+          {card.type === 'content.text' && 'text' in card && card.text && <CanvasTextPreview text={card.text} label={uiText("正文")} />}
+        </div>
+      })}
+    </div> : <p>{uiText("未能读取最新内容，保留本地前会再次核对。")}</p>}
+  </section>
+}
 
 /** 浏览仅限同一画布的真实位置，不使用业务内容撤销记录。 */
 function CanvasHistoryControls({ storageKey, requestLeave }: { storageKey: string; requestLeave: () => Promise<boolean> }) {
@@ -112,6 +144,7 @@ function OwnedCanvasWorkspace({
   targetCard, targetRun, targetNode, targetCheck: checkCardId, targetReport: checkReportId, onCloseRunHistory, layoutPolicy,
 }: GenerationCanvasWorkspaceProps) {
   const uiText = useUiText()
+  const [historyPage, setHistoryPage] = useState<{ canvasId: string; cardId?: string }>()
   const [assistantHistoryTarget, setAssistantHistoryTarget] = useState<{ canvasId: string, runId: string }>()
   const assistantRun = assistantHistoryTarget?.canvasId === canvasId ? assistantHistoryTarget?.runId : undefined
   const toolbar = useRef<HTMLElement>(null)
@@ -132,8 +165,9 @@ function OwnedCanvasWorkspace({
   const assistantLayout = useRef<AssistantLayoutEditor>()
   const assistantGroupingBefore = useRef<{ sourceId: string, document: CanvasDocument }>()
   const [assistantMarks, setAssistantMarks] = useState<{ scope: string, value?: AssistantHighlight }>()
-  const [cardLocation, setCardLocation] = useState<{ scope: string, cardId: string, serial: number }>()
+  const [cardLocation, setCardLocation] = useState<{ scope: string, cardId: string, serial: number, reveal?: boolean, remember?: (restore: () => void) => void }>()
   const askRepair = useRef<AskCheckRepair>(null)
+  const writePrompt = useRef<WritePrompt>(null)
   const basisAnalysis = useRef<(cardId: string, sourceId: string) => void>(null)
   const [selectedCards, setSelectedCards] = useState<string[]>([])
   const activePromptDrafts = useRef(new Map<string, () => GenerationCard>())
@@ -182,7 +216,7 @@ function OwnedCanvasWorkspace({
     }
   }, [canvasId, current?.id, checkCardId, checkReportId, liveCheck])
   const uncreated = current?.revision === -1
-  const runtime = useGenerationCanvasRuntime(projectId, (!current || uncreated) ? null : canvasId, save, ownership.canEdit, current?.revision, editor.takeover)
+  const runtime = useGenerationCanvasRuntime(projectId, (!current || uncreated) ? null : canvasId, editor.prepareCommittedEdit, ownership.canEdit, current?.revision, editor.takeover)
   const publication = useMemo(() => JSON.stringify([
     Object.entries(runtime.snapshot.current_outputs).flatMap(([cardId, outputs]) =>
       outputs.filter(output => output.file_id).map(output => [cardId, output.file_id, output.available])),
@@ -204,6 +238,8 @@ function OwnedCanvasWorkspace({
   const assistantHighlight = assistantMarks?.scope === scope ? assistantMarks.value : persistedHighlight
 
   const frameDisabled = !ownership.editable || !!editor.recovery || editor.conflict || editor.initialApplying
+  const localVersion = editor.recovery?.document ?? document
+  const serverVersion = (editor.conflict ? editor.conflictServer : current)?.document
   const pendingRecovery = editor.recovery?.pending
   const [recoveryHidden, setRecoveryHidden] = useState(false)
   useEffect(() => setRecoveryHidden(false), [editor.recovery, editor.conflict, ownership.editable])
@@ -287,29 +323,37 @@ function OwnedCanvasWorkspace({
         {renderSceneActions?.({ ...management, document, prepareReview: editor.prepareReview,
           applyReview: editor.applyReviewedCandidate, reloadReview: editor.reload,
           editable: management.editable && !editor.recovery && !editor.conflict && !editor.initialApplying })}
+        {document && !uncreated && <CanvasFiles selectedCards={selectedCards} onChange={frameDisabled ? undefined : change} key={'files:' + document.id} canvas={document} catalog={catalog.current} nodes={runtime.latestNodes} runs={runtime.snapshot.runs}
+          checkCards={ownership.editable && !editor.recovery && !editor.conflict && !runtime.storageBlocked && !runtime.pending && !runtime.submitting && !promptEditors.size ? runtime.checkCards : undefined}
+          cancelNode={ownership.editable && !editor.recovery && !editor.conflict ? runtime.cancel : undefined} cancelling={runtime.cancelling}
+          selection={runtime.selection} submitSelection={runtime.submitSelection}
+          checking={!!runtime.checking || runtime.submitting}
+          outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} projectId={projectId}
+          chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
+          onRun={runId => setAssistantHistoryTarget({ canvasId: document.id, runId })}
+          onInspect={cardId => setInspectTarget({ cardId, serial: Date.now() })}
+          onLocate={(cardId, reveal, remember) => setCardLocation({ scope, cardId, serial: Date.now(), reveal, remember })} />}
         <CanvasAppearancePicker compact />
-        <TaskCenter workbench />
+        <TaskCenter workbench onCanvasHistory={document && !uncreated ? () => setHistoryPage({ canvasId: document.id }) : undefined} />
         <CanvasToolbarMenu label={uiText("更多操作")} icon={<MoreOutlined />} compact={!!renderCanvasManagement}>
-          {(focusMenu, menuTrigger) => {
-            const records = document && <>
-              <RunHistory menuTrigger={menuTrigger} onClose={() => { setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
-              key={'history:' + document.id} canvas={document} catalog={catalog.current} runs={runtime.snapshot.runs}
-              currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
-              disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />
-              {!uncreated && <CanvasFiles key={'files:' + document.id} canvasId={document.id} projectId={projectId} menuTrigger={menuTrigger}
-                chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
-                onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })} />}
-            </>
+          {focusMenu => {
+            const records = document && <CanvasDesign outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} key={document.id} doc={document} disabled={frameDisabled} onChange={change} />
             return <>
               {renderCanvasManagement ? renderCanvasManagement(management, focusMenu, records) : records}
               {!uncreated && <span role="status" aria-label={uiText("运行连接")}>{runtime.connection === 'denied' ? uiText("无法继续读取运行事件，请重新打开画布") : runtime.connection === 'connected' ? uiText("运行事件已连接") : runtime.connection === 'connecting' ? uiText("正在连接运行事件") : uiText("运行连接恢复中，保留已接收内容")}</span>}
             </>
           }}
         </CanvasToolbarMenu>
+        {document && <RunHistory onLocate={(cardId, reveal, remember) => setCardLocation({ scope, cardId, serial: Date.now(), reveal, remember })} request={historyPage?.canvasId === document.id ? historyPage : undefined} onClose={() => { setHistoryPage(undefined); setAssistantHistoryTarget(undefined); onCloseRunHistory?.() }}
+          key={'history:' + document.id} canvas={document} catalog={catalog.current} runs={runtime.snapshot.runs}
+          currentOutputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} targetRun={assistantRun ?? targetRun} targetNode={assistantRun ? undefined : targetNode}
+          disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />}
       </div>
     </header>
     <div className="generation-feedback">
-    {(hostError || (!editor.recovery && editor.error)) && <Alert type="error" showIcon message={hostError || editor.error} action={hostErrorAction} />}
+    {document && !uncreated && <RunUpdates key={scope} canvasId={document.id} runs={runtime.snapshot.runs}
+      show={() => setHistoryPage({ canvasId: document.id })} />}
+    {(hostError || (!editor.recovery && (!editor.conflict || recoveryHidden) && editor.error)) && <Alert type="error" showIcon message={hostError || editor.error} action={hostErrorAction} />}
     {renderFeedback?.(current)}
     {editor.storageError && <Alert type="warning" message={editor.storageError} />}
     {canvasId && !ownership.editable && <Alert type="warning" message={ownership.message || (ownership.state === 'unsupported' ? uiText("浏览器不支持编辑所有权保护，当前只读") : uiText("此画布当前只读"))} action={!ownership.readOnly && <Space><Button onClick={ownership.takeEditing}>{uiText("取得编辑权")}</Button>{ownership.state === 'choice' && <><Button onClick={() => ownership.chooseHandoff('save')}>{uiText("保存后交接")}</Button><Button onClick={() => ownership.chooseHandoff('discard')}>{uiText("放弃后交接")}</Button></>}</Space>} />}
@@ -341,7 +385,12 @@ function OwnedCanvasWorkspace({
       action={!pendingRecovery?.assistantAutomatic &&
         <Button disabled={!ownership.editable || saving} onClick={() => void editor.restore(true)}>{pendingRecovery?.assistantProposalId || pendingRecovery?.draftAssistantApproval
           ? uiText("确认提交原审批选择") : uiText("确认提交原保存请求")}</Button>} />}
-    {editor.conflict && <Alert type="warning" message={uiText("修订冲突，本地内容已保留。核对后选择处理方式")} action={<Space><Button disabled={!ownership.editable || saving} onClick={() => editor.reload(true)}>{uiText("保留本地并以最新修订保存")}</Button><Button disabled={!ownership.editable || saving} onClick={() => editor.reload()}>{uiText("使用服务器内容")}</Button></Space>} />}
+    {editor.conflict && editor.error && <Alert type="error" message={editor.error} />}
+    {editor.conflict && <Alert type="warning" message={uiText("修订冲突，本地内容已保留。核对后选择处理方式")} description={uiText("保留本地会覆盖整张服务器画布，使用服务器内容会放弃本地修改。")} action={<Space wrap><Button disabled={!ownership.editable || saving} onClick={() => editor.reload(true)}>{uiText("保留本地并以最新修订保存")}</Button><Button disabled={!ownership.editable || saving} onClick={() => editor.reload()}>{uiText("使用服务器内容")}</Button></Space>} />}
+    {!recoveryHidden && (editor.conflict || editor.recovery) && <>
+      <RecoveryVersion label={uiText("本地内容")} value={localVersion} other={serverVersion} />
+      <RecoveryVersion label={uiText("服务器内容")} value={serverVersion} other={localVersion} />
+    </>}
       </WorkbenchModal>
       <WorkbenchModal title={uiText("运行预检")} afterClose={() => {
         // 预检操作容器解除底层 inert 后，再由详情定位真实编辑片段。
@@ -350,7 +399,7 @@ function OwnedCanvasWorkspace({
         rootClassName="generation-run-preview-modal" destroyOnHidden footer={runtime.preview && <RunPreviewActions preview={runtime.preview} canvas={document || undefined}
           catalog={catalog.current} onLocate={locatePreviewIssue} submitting={runtime.submitting} pending={!!runtime.pending} disabledReason={!ownership.editable ? "此画布当前只读" : runtime.storageBlocked ? "浏览器存储不可用，请恢复后重试"
             : !runtime.pending && runtime.busyCards.has(runtime.preview.card_id) ? "该卡片仍在运行" : undefined}
-          onSubmit={() => void runtime.submit()} onBack={() => setPreviewOpen(false)} onCorrect={() => {
+          onSubmit={() => void runtime.submit(false, runtime.preview?.duplicate_charge_task_id ?? undefined)} onBack={() => setPreviewOpen(false)} onCorrect={() => {
             pendingInspect.current = { cardId: runtime.preview!.card_id, serial: Date.now() }
             setPreviewOpen(false)
           }} />}>
@@ -359,7 +408,7 @@ function OwnedCanvasWorkspace({
     {!!promptEditors.size && <Alert type="info" message={uiText("提示词正在编辑，请保存修改或取消编辑后再离开、预检或生成。")} />}
     {!document || !current ? <Empty className="generation-empty" description={uiText("创建或选择一张画布")} /> : <div className="generation-stage">
       <CheckRepairContext.Provider value={(cardId, issue) => askRepair.current?.(cardId, issue)}>
-      <PromptBasisAnalysisContext.Provider value={(id, source) => basisAnalysis.current?.(id, source)}><PromptEditingContext.Provider value={reportPromptEditing}><PromptDraftContext.Provider value={reportPromptDraft}><PromptEditingActiveContext.Provider value={!!promptEditors.size}><GenerationCanvasGraph assistantLayout={assistantLayout}
+      <WritePromptContext.Provider value={(...args) => writePrompt.current?.(...args) ?? false}><PromptBasisAnalysisContext.Provider value={(id, source) => basisAnalysis.current?.(id, source)}><PromptEditingContext.Provider value={reportPromptEditing}><PromptDraftContext.Provider value={reportPromptDraft}><PromptEditingActiveContext.Provider value={!!promptEditors.size}><GenerationCanvasGraph assistantLayout={assistantLayout}
         assistantHighlight={assistantHighlight?.hidden ? undefined : assistantHighlight}
         cardLocation={cardLocation?.scope === scope ? cardLocation : undefined} onAssistantSelection={setSelectedCards} layoutPolicy={layoutPolicy?.(document, beforeApplication)} onCatalogReady={configureCatalog} history={{ canUndo: editor.canUndo, canUndoArrangement: editor.canUndoArrangement, record: editor.recordAction, undo: () => { if (!promptEditors.size && editor.undo() === 'document') runtime.invalidate() }, redo: () => { if (!promptEditors.size && editor.redo() === 'document') runtime.invalidate() } }} contentHistory={<div className="canvas-history-controls" aria-label={uiText("画布操作历史")}>
         <WorkbenchIconButton label={uiText("撤销操作")} variant="quiet" icon={<UndoOutlined />} disabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || !editor.canUndo} onClick={() => { if (!promptEditors.size && editor.undo() === 'document') runtime.invalidate() }} />
@@ -368,21 +417,28 @@ function OwnedCanvasWorkspace({
         ? <>{editor.error} <Button variant="quiet" size="small" onClick={() => void save(true)}>{uiText('重试保存')}</Button></>
         : dirty ? uiText('待保存') : undefined} readonly={!ownership.editable || !!editor.recovery || editor.initialApplying}
         renderModelCardAction={renderModelCardAction} modelCardSources={modelCardSources}
-        renderModelCardMenu={renderModelCardMenu && (context => renderModelCardMenu({ ...context, disabled: context.disabled || frameDisabled,
-          prepare: editor.prepareCommittedEdit,
-          commit: async (revision, requestId, transform) => {
-            const policy = catalog.current
-            if (!policy) return false
-            const saved = await editor.commitVisualContinuity(revision, requestId, before => transform(before, policy))
-            if (saved) runtime.invalidate()
-            return saved
-          },
-        }))}
+        renderModelCardMenu={context => <>
+          {context.runs.some(run => run.nodes.some(node => node.card_id === context.card.id)) &&
+            <Button onClick={() => {
+              context.closeMenu()
+              setHistoryPage({ canvasId: context.document.id, cardId: context.card.id })
+            }}>{uiText("卡片历史")}</Button>}
+          {renderModelCardMenu?.({ ...context, disabled: context.disabled || frameDisabled,
+            prepare: editor.prepareCommittedEdit,
+            commit: async (revision, requestId, transform) => {
+              const policy = catalog.current
+              if (!policy) return false
+              const saved = await editor.commitVisualContinuity(revision, requestId, before => transform(before, policy))
+              if (saved) runtime.invalidate()
+              return saved
+            },
+          })}
+        </>}
         runtime={{ outputs: runtime.snapshot.current_outputs, outputsVerified: runtime.outputsVerified, runs: runtime.snapshot.runs, nodes: runtime.latestNodes, busyCards: runtime.busyCards, checking: runtime.checking,
-          disabled: uncreated || runtime.storageBlocked || !!runtime.pending || !!runtime.checking || runtime.submitting || editor.conflict, precheck: cardId => { if (!promptEditors.size) void runtime.precheck(cardId) } }} /></PromptEditingActiveContext.Provider></PromptDraftContext.Provider></PromptEditingContext.Provider></PromptBasisAnalysisContext.Provider>
+          disabled: uncreated || runtime.storageBlocked || !!runtime.pending || !!runtime.checking || runtime.submitting || editor.conflict, precheck: cardId => { if (!promptEditors.size) void runtime.precheck(cardId) } }} /></PromptEditingActiveContext.Provider></PromptDraftContext.Provider></PromptEditingContext.Provider></PromptBasisAnalysisContext.Provider></WritePromptContext.Provider>
       </CheckRepairContext.Provider>
       {canvasId && current.id === canvasId &&
-        <CanvasAssistant key={scope} askRepair={askRepair} basisAnalysis={basisAnalysis} assistantUndone={editor.assistantUndone} document={document} highlight={assistantHighlight}
+        <CanvasAssistant key={scope} writePrompt={writePrompt} askRepair={askRepair} basisAnalysis={basisAnalysis} assistantUndone={editor.assistantUndone} document={document} highlight={assistantHighlight}
           onHighlight={value => { storeAssistantHighlight(scope, value); setAssistantMarks({ scope, value }) }}
           onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })}
           canvasId={canvasId} projectId={projectId} storyboard={Boolean(projectId)} cards={document.cards ?? []} localDraft={uncreated} saveForAssistant={editor.saveForAssistant} draftPromoting={uncreated && saving}
@@ -412,6 +468,24 @@ function OwnedCanvasWorkspace({
             return saved
           }}
           selectedCards={selectedCards.filter(id => document.cards?.some(card => card.id === id))}
+          applyManual={async (cardId, text) => {
+            // Refuse late writes after an intervening edit, including an open prompt editor.
+            let applied = false
+            const saved = await editor.commitManualPrompt(current.revision, previous => {
+              if (previous !== document || activePromptDrafts.current.size) return previous
+              return { ...previous, cards: previous.cards?.map(card => {
+                if (card.id !== cardId || !('prompt' in card)) return card
+                const part = card.prompt?.segments?.[0]
+                if (part?.kind !== 'text' || card.prompt?.segments?.length !== 1) return card
+                applied = true
+                const next = withEditorPrompt(card, { segments: [{ ...part, text }] })
+                return card.type === 'model.video' && 'generated_prompt' in card && card.generated_prompt
+                  ? { ...next, generated_prompt: { ...card.generated_prompt, edit_confirmed: true } } : next
+              }) }
+            })
+            if (saved && applied) runtime.invalidate(previewOpen)
+            return saved && applied
+          }}
           readDraft={() => {
             const active = new Map([...activePromptDrafts.current.values()].map(read => {
               const card = read()

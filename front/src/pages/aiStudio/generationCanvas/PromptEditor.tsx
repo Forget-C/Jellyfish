@@ -11,6 +11,7 @@ import type { GenerationCard } from './graphRules'
 import type { EditorPromptDocument as PromptDocument, EditorPromptReference as PromptReference, EditorPromptInstruction as PromptInstruction } from './inputBindings'
 import { referenceIssue, sourceKey, referencesIn } from './promptRules'
 import type { Candidate } from './promptRules'
+import { departments } from './CanvasDesign'
 import { promptPresets } from './promptPresets'
 
 const MIME = 'application/x-jellyfish-prompt+json'
@@ -36,6 +37,7 @@ function contentKey(document: PromptDocument) {
 
 /** 关联区与正文候选共用引用插入入口；模型通过绑定保存来源，设计宿主通过字段文档保存来源。 */
 export type PromptEditorHandle = {
+  insertRequirement: (role: string) => void
   insertReference: (source: OutputIdentity) => void
   readVisible: () => PromptDocument
 }
@@ -103,6 +105,10 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
     return candidate?.displayLabel || candidate?.token || uiText("@缺失({{card_id}}:{{value2}})", { card_id: reference.source.card_id, value2: reference.source.position + 1 })
   }
   const tokenLabel = (segment: MissingPromptRequirement | PromptReference | PromptInstruction) => {
+    if (segment.kind === 'instruction' && segment.command === '画布共同要求') {
+      const role = segment.parameters?.role as keyof typeof departments
+      return uiText(segment.command) + ' · ' + uiText(departments[role] || '来源缺失')
+    }
     if (segment.kind === 'missing_requirement') return uiText("缺失验收要求")
     return segment.kind === 'reference' ? label(segment) : `/${segment.command}`
   }
@@ -261,7 +267,7 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
     rememberSelection()
     return changed
   }
-  const insert = (reference: PromptReference | PromptText) => {
+  const insert = (reference: PromptReference | PromptText | PromptInstruction) => {
     if (disabled || composing.current) return
     const selection = window.getSelection()
     const current = selection?.rangeCount ? selection.getRangeAt(0) : undefined
@@ -287,6 +293,8 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
     publish(read()); rememberSelection()
   }
   useImperativeHandle(referenceActionsRef, () => ({ readVisible: read,
+    insertRequirement: role => insert({ kind: 'instruction', id: crypto.randomUUID(), command: '画布共同要求',
+      parameters: { canvas_id: document.id, role }, references: [] }),
     insertReference: source => {
       const candidate = candidates.find(item => sourceKey(item.source) === sourceKey(source))
       if (candidate?.available && !candidate.disabledReason) insert({ id: crypto.randomUUID(), kind: 'reference', source: candidate.source })
@@ -313,7 +321,7 @@ export function PromptEditor({ compact = false, onSubmit, submitDisabled, toolsH
   return <>
     {presets}
     {compact ? toolsHost && createPortal(<details className="generation-material-reference-tools"><summary>{uiText("＠ 引用与指令")}</summary>{tools}</details>, toolsHost) : tools}
-    {(value.segments || []).filter((segment): segment is PromptInstruction => segment.kind === 'instruction').map(instruction => <section key={instruction.id} aria-label={uiText("指令 {{command}}", { command: instruction.command })} data-instruction-id={instruction.id} data-segment-id={instruction.id}>
+    {(value.segments || []).filter((segment): segment is PromptInstruction => segment.kind === 'instruction' && segment.command !== '画布共同要求').map(instruction => <section key={instruction.id} aria-label={uiText("指令 {{command}}", { command: instruction.command })} data-instruction-id={instruction.id} data-segment-id={instruction.id}>
       <strong>/{instruction.command}</strong>
       {instruction.command === '主体参考' && <Input disabled={disabled} aria-label={uiText("主体名称")} value={instruction.parameters?.name || ''} onChange={event => publish({ segments: (value.segments || []).map(segment => segment.id === instruction.id ? { ...instruction, parameters: { ...instruction.parameters, name: event.target.value } } : segment) }, true)} />}
       <Select<string[]> disabled={disabled} aria-label={uiText("指令引用 {{command}}", { command: instruction.command })} mode="multiple" value={(instruction.references || []).map(reference => sourceKey(reference.source))}

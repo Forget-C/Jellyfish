@@ -66,10 +66,21 @@ async def _processing_sources(db: AsyncSession, canvas: GenerationCanvas, origin
             card_ids.add(prepared[file_id])
 
 
-async def canvas_file_origins(db: AsyncSession, canvas: GenerationCanvas) -> dict[str, set[str]]:
+async def canvas_file_origins(db: AsyncSession, canvas: GenerationCanvas, *, include_external: bool = False) -> dict[str, set[str]]:
     """Identify canvas-produced media independently of current file availability."""
     origins = await _generation_sources(db, canvas.id)
     await _processing_sources(db, canvas, origins)
+    # 浏览和导出可包含指定的外部成果，跨画布选材仍只认画布自产文件。
+    if include_external:
+        for shot in canvas.document.get('cards', []):
+            if shot.get('type') != 'direction.shot':
+                continue
+            for plan in (shot, *shot.get('alternatives', [])):
+                for position in plan.get('production_positions', []):
+                    if pick := position.get('selection'):
+                        origins[pick['file_id']].add(pick['card_id'])
+                    for source in position.get('external_sources', []):
+                        origins[source['file_id']].add(source['card_id'])
     if db.info.get(FREE_CANVAS_MCP):
         file_ids = list(origins)
         for offset in range(0, len(file_ids), 1000):
@@ -86,7 +97,7 @@ def _source_view(canvas: GenerationCanvas, card_id: str, cards: dict) -> CanvasF
 
 async def _matching_files(db: AsyncSession, canvas: GenerationCanvas, *, media_type: FileType | None,
                           source_card_id: str | None, usage_status: CanvasFileUsageFilter | None):
-    origins = await canvas_file_origins(db, canvas)
+    origins = await canvas_file_origins(db, canvas, include_external=True)
     file_ids = list(origins)
     # Query metadata in chunks so long-running canvases stay within bound-parameter limits.
     files = []

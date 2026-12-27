@@ -1,7 +1,7 @@
 """画布保存的固定媒体清单、文件校验及内容保护；不解析来源当前输出。"""
 from dataclasses import dataclass
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from app.models.studio import FileUsage
 from app.schemas.generation_canvas import CanvasDocument, MediaContentCard, NamedImageReferenceCard
 from app.services.generation_canvas.errors import diagnostic
@@ -42,6 +42,14 @@ def collect_media_references(document: CanvasDocument) -> dict[str, list[SavedMe
             refs.append(SavedMediaReference(card.file_id, card.type.split('.')[1], source_ref,
                 {'card_id': card.id, 'path': ['file_id']}, '文件不属于当前项目'))
         result[card.id] = refs
+    # source_ref 限长 128，位置身份包含镜头、拍法和位置，不能用展示序号。
+    from app.services.generation_canvas.shot_selections import selected_positions
+    from app.services.generation_canvas.execution_basis import digest
+    for key, item in selected_positions(document):
+        result[key[0]].append(SavedMediaReference(
+            item.selection.file_id, item.selection.modality, f'{document.id}:pick:{digest(key)}',
+            {'card_id': key[0], 'path': ['production_positions', item.position_id, 'selection']},
+            '选片文件不属于当前项目'))
     if document.cover_file_id:
         result[''] = [SavedMediaReference(document.cover_file_id, 'image', f'{document.id}:cover',
             {'path': ['cover_file_id']}, '封面文件不属于当前项目')]
@@ -73,13 +81,20 @@ async def validate_media_file(db, project_id: str | None, reference: SavedMediaR
 async def replace_canvas_content_usages(db, project_id: str | None, canvas_id: str,
                                        references: dict[str, list[SavedMediaReference]]) -> None:
     """全部校验成功后，在调用方事务内替换本画布保护，不提交事务或修改其他保护。"""
-    await db.execute(delete(FileUsage).where(
+    pending = {(ref.file_id, ref.source_ref) for refs in references.values() for ref in refs}
+    # 仅替换发生变化的保护。保留失权文件原有行，不重新登记或授予任何访问权限。
+    existing = await db.scalars(select(FileUsage).where(
         FileUsage.project_id == project_id, FileUsage.usage_kind == 'canvas_content',
-        FileUsage.source_ref.like(f'{canvas_id}:%')))
-    for refs in references.values():
-        for reference in refs:
-            await upsert_file_usage(db, file_id=reference.file_id, project_id=project_id,
-                                    chapter_id=None, usage_kind='canvas_content', source_ref=reference.source_ref)
+        FileUsage.source_ref.startswith(f'{canvas_id}:', autoescape=True)))
+    for row in existing:
+        key = (row.file_id, row.source_ref)
+        if key in pending:
+            pending.remove(key)
+        else:
+            await db.delete(row)
+    for file_id, source_ref in sorted(pending):
+        await upsert_file_usage(db, file_id=file_id, project_id=project_id,
+                                chapter_id=None, usage_kind='canvas_content', source_ref=source_ref)
 
 
 async def release_processed_media(db, canvas):

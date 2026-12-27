@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from tests.test_generation_canvas_images import result_png
 from app.models.llm import Model, Provider
 from app.task_worker import TaskWorker
 from tests.canvas_prompt_fixtures import bind_document_prompts
@@ -33,7 +34,7 @@ async def test_text_then_image_then_video_uses_completed_outputs_and_preview(run
     def external(request):
         calls.append(request)
         if request.url.host == 'frozen.test':
-            return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(b'generated-boat-image').decode()}]})
+            return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'generated-boat-image')).decode()}]})
         if request.method == 'POST':
             return httpx.Response(200, json={'id': 'boat-video'})
         if request.url.host == 'video.test':
@@ -90,7 +91,7 @@ async def test_text_then_image_then_video_uses_completed_outputs_and_preview(run
             video_preview, video = await run('video')
             assert video_preview['input']['video_media']['frames']['first']['file_id'] == image['file_id']
             body = json.loads(next(call for call in calls if call.url.host == 'video.test' and call.method == 'POST').content)
-            assert body['content'] == [{'type': 'image_url', 'role': 'first_frame', 'image_url': {'url': 'data:image/png;base64,' + base64.b64encode(b'generated-boat-image').decode()}}]
+            assert body['content'] == [{'type': 'image_url', 'role': 'first_frame', 'image_url': {'url': 'data:image/png;base64,' + base64.b64encode(result_png(b'generated-boat-image')).decode()}}]
             assert video['file_id'] and len([call for call in calls if call.method == 'POST']) == 2
         finally:
             worker.text_pool.shutdown(wait=False)

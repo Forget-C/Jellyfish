@@ -13,7 +13,7 @@ import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPrevi
 import { isEditCapabilityIssue } from './videoCardOptions'
 
 const impactCodes = new Set(['SUBJECT_IMAGE_UNSUPPORTED', 'SUBJECT_IMAGE_AMBIGUOUS', 'SUBJECT_IMAGE_SKIPPED',
-  'VIDEO_REFERENCE_UNAVAILABLE', 'SUBJECT_IMAGE_COUNT_WARNING', 'CREATIVE_REFERENCE_IMAGE_MISSING', 'NATIVE_AUDIO_OUTPUT_UNAVAILABLE'])
+  'VIDEO_REFERENCE_COMBINATION_OMITTED', 'VIDEO_REFERENCE_UNAVAILABLE', 'SUBJECT_IMAGE_COUNT_WARNING', 'CREATIVE_REFERENCE_IMAGE_MISSING', 'NATIVE_AUDIO_OUTPUT_UNAVAILABLE'])
 
 function impactsSubmission(issue: CanvasDiagnostic) {
   return !issue.blocks.includes('run') && impactCodes.has(issue.code)
@@ -53,7 +53,8 @@ export function RunPreviewActions({ preview, canvas, submitting, pending, disabl
     return () => observer.disconnect()
   }, [preview, pending, submitting])
   const editIssue = !allowed && preview.diagnostics?.find(isEditCapabilityIssue)
-  const action = pending && !submitting ? '核实运行请求' : allowed ? generate : editIssue ? '更换模型' : '返回修改'
+  const risk = !pending && allowed && preview.duplicate_charge_task_id
+  const action = risk ? '承担重复计费风险并另行生成' : pending && !submitting ? '核实运行请求' : allowed ? generate : editIssue ? '更换模型' : '返回修改'
   return <div className="generation-run-preview-footer">
     {pending && !submitting ? <p role="status">{uiText("运行请求结果待核实；将使用原请求身份取得回执")}</p>
       : impacts.length > 0 && <div className="generation-run-preview-impact" ref={impactArea} onScroll={event => {
@@ -61,6 +62,7 @@ export function RunPreviewActions({ preview, canvas, submitting, pending, disabl
       }} tabIndex={impactsReviewed ? undefined : 0} aria-label={uiText("提交影响")}>
         <PreviewIssues issues={impacts} preview={preview} canvas={canvas} catalog={catalog} onLocate={onLocate} />
       </div>}
+    {risk && <p role="alert">{uiText("原请求可能已收费，另行生成可能重复计费")} · {risk}</p>}
     {(allowed || pending) && disabledReason && <p role="status">{uiText(disabledReason)}</p>}
     {!pending && impacts.length > 0 && !impactsReviewed && <p role="status">{uiText("请查看全部提交影响")}</p>}
     <WorkbenchDialogActions secondary={<Button variant="quiet" onClick={onBack}>{uiText("返回画布")}</Button>}>
@@ -162,7 +164,8 @@ function PreviewIssues({ issues, preview, canvas, catalog, onLocate }: {
     </section> : null
 }
 
-export function RunPreview({ preview, canvas, catalog, onLocate }: {
+export function RunPreview({ preview, canvas, catalog, onLocate, includeImpacts }: {
+  includeImpacts?: boolean
   preview: CanvasPrecheck; canvas?: CanvasDocument; catalog?: CanvasCatalog; onLocate: (target: Record<string, unknown>) => void
 }) {
   const uiText = useUiText()
@@ -196,7 +199,7 @@ export function RunPreview({ preview, canvas, catalog, onLocate }: {
     </header>
     {preview.input.prompt_basis_status?.filter(item => item.changed).map(item =>
       <p key={item.card_id}>{uiText(item.missing ? '创作依据缺失' : '创作依据已变化')} · {cardName(item.card_id) || item.card_id}</p>)}
-    <PreviewIssues issues={allowed ? issues.filter(issue => !impactsSubmission(issue)) : issues} preview={preview} canvas={canvas} catalog={catalog} onLocate={onLocate} />
+    <PreviewIssues issues={allowed && !includeImpacts ? issues.filter(issue => !impactsSubmission(issue)) : issues} preview={preview} canvas={canvas} catalog={catalog} onLocate={onLocate} />
     <RunInputReferences input={preview.input} labels={labels} />
     {(preview.input.text || preview.input.mapping?.length) ? <section aria-label={uiText("提交明细")} className="generation-run-preview-input">
       <h3>{uiText("提交明细")}</h3>

@@ -25,6 +25,9 @@ export function JointCheckPanel({ onBack }: { onBack: () => void }) {
   const [preview, setPlan] = useState<{ basis: string; data: CanvasJointPreview }>()
   const basis = JSON.stringify([state.savedRevision, checkModelId, selected.map(identity)])
   const active = state.tab === 'post'
+  // 衔接检查有自己的顺序、材料与预览，无需另选单份验收目标。
+  const blocked = state.disabled || state.running || state.cancelling || state.documentPending
+    || state.savedRevision === undefined || state.savedCard?.id !== cardId
   const available = choices?.products ?? []
   const availableIds = new Set(available.map(identity))
   const missing = !!choices && selected.some(row => !availableIds.has(identity(row)))
@@ -126,8 +129,8 @@ export function JointCheckPanel({ onBack }: { onBack: () => void }) {
       <p>{plan.check_model_name || uiText("未选择验收模型")} · {uiText("预计调用 {{count}} 次", { count: plan.estimated_calls })}</p>}>
       {plan && <Button disabled={busy} onClick={() => setPlan(undefined)}>{uiText("取消确认")}</Button>}
       {plan
-        ? <Button variant="primary" loading={busy} disabled={state.blocked || !choices || !plan.estimated_calls} onClick={() => void review()}>{uiText("确认衔接检查")}</Button>
-        : <Button variant="primary" loading={busy} disabled={state.blocked || !choices || missing || selected.length < 2}
+        ? <Button variant="primary" loading={busy} disabled={blocked || !choices || !plan.estimated_calls} onClick={() => void review()}>{uiText("确认衔接检查")}</Button>
+        : <Button variant="primary" loading={busy} disabled={blocked || !choices || missing || selected.length < 2}
           onClick={() => void review()}>{uiText("核对衔接检查")}</Button>}
     </WorkbenchDialogActions>, footer)}
   </section>

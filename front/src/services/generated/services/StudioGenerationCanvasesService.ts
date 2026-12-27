@@ -32,6 +32,7 @@ import type { ApiResponse_ImageContentCard_ } from '../models/ApiResponse_ImageC
 import type { ApiResponse_list_CanvasBatchEntry__ } from '../models/ApiResponse_list_CanvasBatchEntry__';
 import type { ApiResponse_list_CanvasCheckProduct__ } from '../models/ApiResponse_list_CanvasCheckProduct__';
 import type { ApiResponse_list_CanvasCheckReportRead__ } from '../models/ApiResponse_list_CanvasCheckReportRead__';
+import type { ApiResponse_list_CanvasSelectionResult__ } from '../models/ApiResponse_list_CanvasSelectionResult__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_CanvasSummary__ } from '../models/ApiResponse_PaginatedData_CanvasSummary__';
 import type { ApiResponse_Union_CanvasDraftSaved__NoneType__ } from '../models/ApiResponse_Union_CanvasDraftSaved__NoneType__';
@@ -51,10 +52,10 @@ import type { CanvasPostCheckRequest } from '../models/CanvasPostCheckRequest';
 import type { CanvasPrecheckRequest } from '../models/CanvasPrecheckRequest';
 import type { CanvasProcessingRetry } from '../models/CanvasProcessingRetry';
 import type { CanvasRename } from '../models/CanvasRename';
-import type { CanvasRepairReview } from '../models/CanvasRepairReview';
 import type { CanvasRunSubmit } from '../models/CanvasRunSubmit';
 import type { CanvasRuntimeEvent } from '../models/CanvasRuntimeEvent';
 import type { CanvasSave } from '../models/CanvasSave';
+import type { CanvasSelectionItem } from '../models/CanvasSelectionItem';
 import type { CanvasVideoFrameRequest } from '../models/CanvasVideoFrameRequest';
 import type { FileType } from '../models/FileType';
 import type { ModelCategoryKey } from '../models/ModelCategoryKey';
@@ -1650,34 +1651,25 @@ export class StudioGenerationCanvasesService {
         });
     }
     /**
-     * Canvas Repair Review
-     * 将新产物独立复验关联到原问题和已写入的建议。
-     * @returns ApiResponse_CanvasCheckReportRead_ Successful Response
+     * Run Selection
+     * 一次确认显式就绪范围，不等待任务完成。
+     * @returns ApiResponse_list_CanvasSelectionResult__ Successful Response
      * @throws ApiError
      */
-    public static canvasRepairReview({
+    public static canvasRunSelection({
         canvasId,
-        cardId,
-        reportId,
-        repairId,
         requestBody,
         projectId = '',
     }: {
         canvasId: string,
-        cardId: string,
-        reportId: string,
-        repairId: string,
-        requestBody: CanvasRepairReview,
+        requestBody: Array<CanvasSelectionItem>,
         projectId?: string,
-    }): CancelablePromise<ApiResponse_CanvasCheckReportRead_> {
+    }): CancelablePromise<ApiResponse_list_CanvasSelectionResult__> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/api/v1/studio/generation-canvases/{canvas_id}/checks/{card_id}/reports/{report_id}/repairs/{repair_id}/review',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/run-selection',
             path: {
                 'canvas_id': canvasId,
-                'card_id': cardId,
-                'report_id': reportId,
-                'repair_id': repairId,
             },
             query: {
                 'project_id': projectId,

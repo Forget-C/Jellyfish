@@ -38,8 +38,12 @@ from app.services.generation.task_snapshot import restore_snapshot
 from app.services.generation.publishers import AssetImagePublisher
 from app.services.llm.task_execution import frozen_model_basis, resolve_task_model_execution
 from app.services.studio.file_access import file_condition
-from app.services.studio.files import build_file_service, read_appearance_output
+from app.services.studio.files import build_file_service, read_generated_image
 from app.services.studio.file_scope import project_private_file_ids, requires_private_file_filter
+
+
+class MediaSourceRequired(Exception):
+    """本地尚无完整原件，需要重新查询已受理任务的下载位置。"""
 
 
 class MediaPreparationFailed(ProviderDataError):
@@ -262,7 +266,7 @@ async def retained_appearance(storage_backend: StorageBackend, task_id: str) -> 
     key = f"generated/{task_id}/0"
     try:
         info = await storage_backend.get_file_info(key=key)
-        data = await read_appearance_output(storage_backend, key, info.size, info.sha256)
+        data = await read_generated_image(storage_backend, key, info.size, info.sha256)
     except (StoredFileMissing, InvalidGeneratedOutput):
         # 仅跳过已确认缺失或损坏的留存，权限和存储故障仍向上传递。
         return None
@@ -288,13 +292,15 @@ async def _authorized_download(client, output, authorize):
 
 @asynccontextmanager
 async def _open_media_output(
-    client: httpx.AsyncClient, kind: str, output: MediaResult, authorize: Callable[[], Awaitable[None]],
+    client: httpx.AsyncClient, kind: str, output: MediaResult | None, authorize: Callable[[], Awaitable[None]],
 ) -> AsyncIterator[GeneratedOutputSource]:
     """按需读取供应商内容并同时计算 SHA-256，保留可重读的二进制流。"""
     content_type = "image/png" if kind == "image_generation" else "video/mp4"
     with SpooledTemporaryFile(max_size=8 * 1024 * 1024) as target:
         digest = hashlib.sha256()
         size = 0
+        if output is None:
+            raise MediaSourceRequired
         if output.b64_json:
             content = base64.b64decode(output.b64_json, validate=True)
             target.write(content)
@@ -316,13 +322,15 @@ async def _open_media_output(
 
 async def store_media_output(
     sessions: async_sessionmaker[AsyncSession], client: httpx.AsyncClient, *,
-    task_id: str, ordinal: int, kind: str, output: MediaResult, authorize: Callable[[], Awaitable[None]],
+    task_id: str, ordinal: int, kind: str, output: MediaResult | None, authorize: Callable[[], Awaitable[None]],
+    verify_image: bool = False,
 ) -> None:
     """将供应商内容来源交给文件服务，保持现有任务错误语义。"""
     try:
         async with sessions() as db:
             await build_file_service(db).store_generated_output(
                 task_id, ordinal, kind, lambda: _open_media_output(client, kind, output, authorize), authorize=authorize,
+                verify_image=verify_image,
             )
     except InvalidGeneratedOutput as error:
         raise ProviderDataError(str(error)) from error

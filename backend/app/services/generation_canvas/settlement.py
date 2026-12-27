@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.generation_canvas import CanvasRun, CanvasRunNode, CanvasCurrentOutput, CanvasResultSet, GenerationCanvas
 from app.schemas.generation_canvas import CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, OutputIdentity
-from app.services.generation_canvas.events import TERMINAL, event_head, append_event
+from app.services.generation_canvas.events import TERMINAL, event_head, append_event, lock_event_canvas
 from app.services.generation_canvas.node_completion import finish_node
 from app.services.generation_canvas.output_resolution import CanvasOutputContext
 from app.services.generation_canvas.current_state import CanvasCurrentState
@@ -30,27 +30,41 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
     """Task 已锁定并写事实后调用；覆盖所有真实终态，不能自行提交或发网络请求。"""
     if task.target_type != 'canvas_node':
         return
+    denied = task.status == 'failed' and task.error_code == 'task_access_denied'
+    # 撤权时只允许更新原任务对应的节点。
     node = await db.get(CanvasRunNode, task.target_id, populate_existing=True)
-    if node is None:
+    if node is None or (denied and node.task_id != task.id):
         return
-    if task.kind == 'video_generation' and task.status == 'succeeded':
-        # 与文档保存串行，防止同时发布和新建处理卡漏掉后台任务。
+    if task.kind in ('image_generation', 'video_generation') and task.status == 'succeeded':
+        # 与文档保存串行，保证复核依据与发布之间不会插入编辑。
         from app.services.generation_canvas.store import CanvasStore
         await CanvasStore(db, task.project_id).get(node.canvas_id, lock=True)
+    else:
+        await lock_event_canvas(db, node.canvas_id)
     head = await event_head(db, node.canvas_id)
     if node.status in TERMINAL:
         return
+    previous_stage = node.stage
     node.status, node.stage, node.progress = task.status, task.stage, task.progress
     if task.cancel_requested_at is not None and node.status not in TERMINAL:
         node.stage = 'cancelling'
     node.error_code, node.error_message = task.error_code, task.error_message
+    if node.stage == 'saving' and (step := (task.execution_progress or {}).get('canvas_output_step')):
+        node.error_message = f'远端生成已完成，原成果{step}中断，将继续收取，不会重新生成。'
+    elif node.stage == 'submission_unknown':
+        node.error_message = f'原请求 {task.id} 受理待核实，可能已收费。继续等待不会重发。'
+    elif (node.status == 'cancelled' and not task.provider_task_id
+          and previous_stage in ('submission_unknown', 'submission_in_flight')):
+        node.stage = 'tracking_stopped'
+        node.error_message = f'原请求 {task.id} 已停止本地跟踪，远端取消未确认，可能已收费。'
     if delta:
         node.text += delta
     terminal = node.status in TERMINAL
     if terminal:
-        if task.result and isinstance(task.result.get('text'), str):
+        # 撤权后不读取任务结果。此前已登记的媒体仍属历史，原件读取另行鉴权。
+        if not denied and task.result and isinstance(task.result.get('text'), str):
             node.text = task.result['text']
-        if node.text:
+        if not denied and node.text:
             node.outputs = [CanvasResolvedOutput(source=OutputIdentity(canvas_id=node.canvas_id, card_id=node.card_id,
                 port_id='text', position=0), modality='text', text=node.text).model_dump()]
         if task.kind in ('image_generation', 'video_generation'):
@@ -70,16 +84,14 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
             canvas = await db.get(GenerationCanvas, node.canvas_id, populate_existing=True)
             current_state = CanvasCurrentState(db, canvas.project_id)
             context = CanvasOutputContext(CanvasDocument.model_validate(canvas.document))
-            if task.kind == 'video_generation':
-                card = context.cards.get(node.card_id)
-                can_publish = card is not None and card.type == 'model.video' and await available_video_result(db, result)
-            else:
-                try:
-                    basis = await current_state.current_basis(canvas, node.card_id,
-                        await current_state.current_outputs(canvas, context=context), context=context)
-                    can_publish = basis.compiled.can_run and basis.basis_hash == node.basis_hash
-                except HTTPException:
-                    can_publish = False
+            try:
+                basis = await current_state.current_basis(canvas, node.card_id,
+                    await current_state.current_outputs(canvas, context=context), context=context)
+                can_publish = basis.compiled.can_run and basis.basis_hash == node.basis_hash
+            except HTTPException:
+                can_publish = False
+            if can_publish and task.kind == 'video_generation':
+                can_publish = await available_video_result(db, result)
             if can_publish:
                 pointer = await db.get(CanvasCurrentOutput, (node.canvas_id, node.card_id))
                 if pointer:

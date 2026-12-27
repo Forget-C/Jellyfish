@@ -1,5 +1,7 @@
 """媒体处理的候选身份通过公开画布接口保存和编译。"""
 import pytest
+from tests.test_generation_canvas_images import result_png
+import base64
 
 from tests.test_generation_canvas_runs import runtime  # noqa: F401
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
@@ -91,7 +93,7 @@ async def test_saved_source_supplies_real_boundary_frame_to_provider(runtime, im
     def provider(request):
         requests.append(json.loads(request.content))
         if request.url.host == 'images.test':
-            return httpx.Response(200, json={'data': [{'b64_json': 'eA=='}]})
+            return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(result_png(b'x')).decode()}]})
         return httpx.Response(200, json={'id': 'remote-video'})
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
@@ -239,13 +241,25 @@ async def test_published_video_updates_frame_without_changing_accepted_next_shot
             assert (await precheck('b'))['input']['video_media']['frames']['first']['file_id'] == red
             accepted = await accept('b', 'frozen')
             color = 'blue'
-            await accept('a', 'blue-video')
+            unpublished = await accept('a', 'blue-video')
             next(card for card in doc['cards'] if card['id'] == 'a')['config']['seconds'] = None
             edited = await runtime.client.put(runtime.url, json={'request_id': 'edit-during-video',
                 'expected_revision': 3, 'document': doc})
             assert edited.status_code == 200, edited.text
             await tick()
             assert (await precheck('b'))['input']['video_media']['frames']['first']['file_id'] == red
+            await tick()
+            # 修改时长后的结果仅入历史，固定和自动取帧都保留原来源。
+            state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+            history = next(run for run in state['runs'] if run['id'] == unpublished['run_id'])['nodes'][0]
+            assert history['status'] == 'succeeded' and not history['current_output_updated']
+            assert (await precheck('b'))['input']['video_media']['frames']['first']['file_id'] == red
+            next(card for card in doc['cards'] if card['id'] == 'a')['config']['seconds'] = 5
+            restored = await runtime.client.put(runtime.url, json={'request_id': 'restore-duration',
+                'expected_revision': 4, 'document': doc})
+            assert restored.status_code == 200, restored.text
+            await accept('a', 'publish-blue')
+            await tick()
             await tick()
             if manual:
                 view = await picked()
@@ -270,7 +284,7 @@ async def test_published_video_updates_frame_without_changing_accepted_next_shot
             if manual:
                 frozen_again = next(run for run in state['runs'] if run['id'] == retained['run_id'])
                 assert frozen_again['nodes'][0]['basis']['input']['video_media']['frames']['first']['file_id'] == red
-            assert len(state['runs']) == (5 if manual else 4)
+            assert len(state['runs']) == (6 if manual else 5)
             if manual:
                 await tick()
                 latest = await accept('b', 'confirmed-blue')

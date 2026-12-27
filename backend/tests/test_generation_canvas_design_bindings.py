@@ -3,6 +3,7 @@ from tests.canvas_urls import canvas_url, seed_scene_canvas
 from copy import deepcopy
 import pytest
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
+from tests.test_generation_canvas_images import image_storage, result_png  # noqa: F401
 
 
 @pytest.mark.asyncio
@@ -77,14 +78,14 @@ async def test_binding_order_keeps_category_error_before_later_declaration_error
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('draft,code', [('empty', 'REFERENCE_NAME_REQUIRED'), ('duplicate', 'DUPLICATE_REFERENCE_NAME')])
-async def test_adopted_reference_draft_saves_but_cannot_publish_or_run(canvas_client, canvas_file_store, draft, code):
+async def test_adopted_reference_draft_saves_but_cannot_publish_or_run(canvas_client, canvas_file_store, image_storage, draft, code):
     from app.models.llm import Provider
     async with canvas_file_store['sessions'].begin() as db:
         provider = await db.get(Provider, 'canvas-provider')
         provider.api_key = 'test-key'
 
     file = (await canvas_client.post('/files/upload', data={'project_id': 'p', 'usage_kind': 'generation_upload'},
-        files={'file': ('reference.png', b'image', 'image/png')})).json()['data']
+        files={'file': ('reference.png', result_png(b'reference'), 'image/png')})).json()['data']
     canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '草稿'})).json()['data']
     url, doc = canvas_url(f"/canvases/p/{canvas['id']}"), canvas['document']
     source = {'canvas_id': canvas['id'], 'card_id': 'image', 'port_id': 'image', 'position': 0}

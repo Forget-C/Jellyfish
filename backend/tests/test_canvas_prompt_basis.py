@@ -3,6 +3,7 @@ from copy import deepcopy
 
 import httpx
 import pytest
+from tests.test_generation_canvas_images import result_png
 
 from tests.test_generation_canvas_checks import save_canvas
 from tests.test_generation_canvas_images import image_storage  # noqa: F401
@@ -146,7 +147,7 @@ async def test_new_output_at_adopted_position_requires_prompt_review(runtime, im
         data = (await client.get(url + '/cards/video/compile')).raise_for_status().json()['data']
         return data['prompt_basis_status'][0], data['media'][0]['file_id']
 
-    images = iter([b'one', b'two'])
+    images = iter([result_png(b'one'), result_png(b'two')])
     def provider(_request):
         return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(next(images)).decode()}]})
 

@@ -6,6 +6,7 @@ import { diagnosticAssociation, diagnosticEdgeId, isWholeCardDiagnostic } from '
 export type CanvasInspectTarget = {
   cardId: string
   serial: number
+  writePrompt?: boolean | 'smart'
   reportId?: string
   diagnostic?: CanvasDiagnostic['target']
 }

@@ -115,3 +115,13 @@
 .generation-design-carried { padding: 10px 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 .generation-design-carried > small { color: var(--wb-muted); }
 .generation-design-carried > div { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+.generation-material-prompt:has(.generation-prompt-actions) {
+  background: var(--wb-surface);
+  padding: 6px 8px;
+  border-radius: var(--wb-radius);
+  min-height: 92px;
+  gap: 4px;
+}
+.generation-material-prompt:has(.generation-prompt-actions) .generation-prompt-editor { min-height: 48px; }
+.generation-prompt-actions { align-self: flex-start; flex: none; }

@@ -2,13 +2,16 @@ import { canvasDraftKey, readCanvasItem, storeCanvasItem } from './canvasDraft'
 import { useUiText } from '../../../uiText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasDiagnostic, CanvasNodeRead, CanvasPrecheck, CanvasRunSubmit, CanvasRuntimeEvent, CanvasResolvedOutput, CanvasSnapshot } from '../../../services/generated'
+import type { CanvasSelectionItem, CanvasSelectionResult, CanvasDiagnostic, CanvasNodeRead, CanvasPrecheck, CanvasRunSubmit, CanvasRuntimeEvent, CanvasResolvedOutput, CanvasSnapshot } from '../../../services/generated'
 import { connectEventStream } from '../../../services/eventStream'
 import type { StreamConnection } from '../../../services/eventStream'
 
 /** 画布各阅读入口使用同一可读运行状态，不向用户暴露传输枚举。 */
 export const canvasNodeStatusLabels: Record<string, string> = { waiting: '等待上游', queued: '排队中', running: '运行中', succeeded: '已完成', failed: '失败 · 未完成', cancelled: '已取消 · 未完成', blocked: '已阻止 · 未完成' }
-export const canvasNodeStageLabels: Record<string, string> = { queued: '排队中', generating: '生成中', archiving: '归档中', cancelling: '取消中，等待任务终态', finished: '已结束' }
+export const canvasNodeStageLabels: Record<string, string> = { submission_unknown: '待核实', tracking_stopped: '已停止跟踪', queued: '排队中', generating: '生成中', archiving: '归档中', cancelling: '取消中，等待任务终态', finished: '已结束' }
+
+export const canvasNodeLabel = (node?: CanvasNodeRead) => node &&
+  (node.stage === 'submission_unknown' || node.stage === 'tracking_stopped' ? canvasNodeStageLabels[node.stage] : canvasNodeStatusLabels[node.status])
 
 export const activeNode = (node?: CanvasNodeRead) => !!node && ['waiting', 'queued', 'running'].includes(node.status)
 /** 历史视频可在升级后恢复为当前输出，节点仍记录原结算事实。 */
@@ -20,11 +23,13 @@ type RuntimeSnapshot = CanvasSnapshot & { outputScope?: string }
 const empty = (): RuntimeSnapshot => ({ cursor: 0, runs: [], current_outputs: {} })
 const describe = (reason: unknown) => reason instanceof ApiError && reason.body?.data?.code
   ? `${reason.body.data.code}: ${reason.body.data.message}` : '请求结果未知，请核实原请求；不会自动重复生成'
+export type SelectionResult = CanvasSelectionResult | { card_id: string, status: 'skipped', message: string }
+type Selection = { commands: CanvasSelectionItem[], results: SelectionResult[] }
 type Pending = { cardId: string; command: CanvasRunSubmit }
 
 /** Runtime is an observation projection, never an editable CanvasDocument. Unknown
  * submission outcomes keep the exact durable command until its receipt is known. */
-export function useGenerationCanvasRuntime(projectId: string, canvasId: string | null, save: () => Promise<boolean>, canEdit: () => boolean, savedRevision?: number, takeover = 0) {
+export function useGenerationCanvasRuntime(projectId: string, canvasId: string | null, prepareCommittedEdit: () => Promise<{ revision: number } | undefined>, canEdit: () => boolean, savedRevision?: number, takeover = 0) {
   const uiText = useUiText()
   const scope = `${projectId}:${canvasId}`, key = canvasDraftKey(projectId, canvasId ?? '', 'run')
   const [snapshot, setSnapshot] = useState<RuntimeSnapshot>(empty)
@@ -34,6 +39,9 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
   const [submitting, setSubmitting] = useState(false)
   const [checkedReceipt, setCheckedReceipt] = useState<boolean>()
   const [unconfirmed, setUnconfirmed] = useState(false)
+  const selectionKey = key + ':selection'
+  const [selection, setSelection] = useState<Selection>()
+  const unresolved = selection?.results.some(item => item.status === 'unknown')
   const [pending, setPending] = useState<Pending>()
   const [error, setError] = useState('')
   const [staleIssue, setStaleIssue] = useState<CanvasDiagnostic>()
@@ -63,6 +71,8 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
     setSnapshot(empty()); setPreview(undefined); setChecking(undefined); setSubmitting(false); setPending(undefined); setCheckedReceipt(undefined); setUnconfirmed(false); setError(''); setStaleIssue(undefined); setStaleRunCardId(undefined); setStorageBlocked(false); setConnection('connecting')
     if (!canvasId) return
     try {
+      setSelection(readCanvasItem<Selection>(selectionKey, selectionKey, item =>
+        Array.isArray(item?.commands) && Array.isArray(item.results)))
       const saved = readCanvasItem<Pending>(key, `jellyfish:generation-run:${scope}`, item =>
         typeof item?.cardId === 'string' && typeof item.command?.request_id === 'string' && typeof item.command?.preview_token === 'string')
       if (saved) { s.pending = saved; setPending(saved) }
@@ -77,6 +87,8 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
       onEvent: event => {
         if (s !== state.current || event.canvas_id !== canvasId || event.version !== 1) return
         if (event.type === 'snapshot' || event.type === 'processor.updated') { refreshSnapshot(); return }
+        // 其他窗口受理的运行在节点事件中没有制作位置，发布后用正式快照补齐归属。
+        if (event.type === 'run.finished') refreshSnapshot()
         const node = event.type === 'run.finished' ? undefined : event.payload.node as CanvasNodeRead | undefined
         if (event.type !== 'run.finished' && !node) throw new Error('missing runtime node')
         setSnapshot(previous => {
@@ -102,7 +114,7 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
       },
     })
     return () => { stream.close(); if (s === state.current) state.current = { ...s, scope: '' } }
-  }, [uiText, scope, canvasId, key, projectId, refreshSnapshot, takeover])
+  }, [uiText, scope, canvasId, key, selectionKey, projectId, refreshSnapshot, takeover])
   // Ordinary saves can invalidate outputs without producing task events.
   useEffect(() => { if (savedRevision !== undefined) refreshSnapshot() }, [savedRevision, refreshSnapshot])
   const invalidate = (previewWasOpen = false) => {
@@ -113,25 +125,93 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
       code: 'PREVIEW_STALE', message: uiText("画布内容已变化，请重新预检"), target: { card_id: preview.card_id }, blocks: ['run'],
     } : undefined)
   }
-  const precheck = async (cardId: string) => {
+  const checkCards = async (ids: string[], single = false) => {
     const s = state.current, generation = s.generation
     if (!canvasId || s.scope !== scope || s.checking || s.submitting || s.pending || storageBlocked || !canEdit()) return
-    s.checking = true; setChecking(cardId); setPreview(undefined); setError(''); setStaleIssue(undefined); setStaleRunCardId(undefined)
+    s.checking = true; setChecking(ids[0]); setPreview(undefined); setError(''); setStaleIssue(undefined); setStaleRunCardId(undefined)
     try {
-      if (!await save() || s !== state.current || generation !== s.generation) return
-      const response = await Canvases.canvasPrecheck({ projectId, canvasId, requestBody: { card_id: cardId, kind: 'single' } })
-      if (s === state.current && generation === s.generation) { s.previewGeneration = generation; setPreview(response.data || undefined) }
+      const saved = await prepareCommittedEdit()
+      if (!saved || s !== state.current || generation !== s.generation || !canEdit()) return
+      const previews: CanvasPrecheck[] = []
+      // 同一次核对只接受同一保存回执下的单卡输入，不展开上游或发起生成。
+      for (const cardId of ids) {
+        const response = await Canvases.canvasPrecheck({ projectId, canvasId, requestBody: { card_id: cardId, kind: 'single' } })
+        if (s !== state.current || generation !== s.generation || !canEdit()) return
+        if (response.data?.revision !== saved.revision || response.data.card_id !== cardId) {
+          setError(uiText("画布已在其他窗口更新，请重新打开后预检"))
+          return
+        }
+        previews.push(response.data)
+      }
+      if (single) {
+        s.previewGeneration = generation
+        setPreview(previews[0])
+      }
+      return previews
     } catch (reason) { if (s === state.current && generation === s.generation) setError(describe(reason)) }
     finally { if (s === state.current) { s.checking = false; setChecking(undefined) } }
   }
-  const submit = async (resubmit = false) => {
+  // 先持久化原请求。断线后只用单卡回执接口查询，绝不补交。
+  const submitSelection = async (items?: CanvasPrecheck[], skipped: SelectionResult[] = []) => {
+    const s = state.current
+    if (!canvasId || s.scope !== scope || s.submitting || s.checking || s.pending || storageBlocked) return
+    if (items && (!items.length || unresolved || !canEdit() || items.some(item => !item.can_run || !item.preview_token))) return
+    const commands = items?.map(item => ({ card_id: item.card_id, request_id: crypto.randomUUID(),
+      preview_token: item.preview_token! })) ?? selection?.commands
+    if (!commands) return
+    s.submitting = true
+    setSubmitting(true)
+    setError('')
+    const remember = (results: SelectionResult[]) => {
+      if (s !== state.current) return
+      const record = { commands, results: [...results, ...skipped] }
+      storeCanvasItem(selectionKey, record)
+      setSelection(record)
+    }
+    try {
+      if (items) {
+        remember(commands.map(({ card_id }) => ({ card_id, status: 'unknown' })))
+        const { data } = await Canvases.canvasRunSelection({ projectId, canvasId, requestBody: commands })
+        if (data) remember(data)
+      } else if (selection) {
+        const results = [...selection.results]
+        for (const [index, item] of results.entries()) {
+          if (item.status !== 'unknown' || s !== state.current) continue
+          const { request_id, preview_token } = commands[index]
+          try {
+            const { data } = await Canvases.canvasRunReceipt({ projectId, canvasId, requestBody: { request_id, preview_token } })
+            if (!data || data.card_id !== item.card_id) continue
+            results[index] = { ...item, status: 'accepted', receipt: data }
+          } catch (reason) {
+            const issue = reason instanceof ApiError && reason.status === 409 ? reason.body?.data : undefined
+            if (!issue || issue.target?.rejected_card !== item.card_id) {
+              if (s === state.current) setError(describe(reason))
+              continue
+            }
+            const status = issue.code === 'PREVIEW_STALE' ? 'stale' : issue.code === 'RUN_SCOPE_BUSY' ? 'busy' : 'blocked'
+            results[index] = { ...item, status, message: issue.message }
+          }
+          remember(results)
+        }
+      }
+    } catch (reason) {
+      if (items && reason instanceof ApiError && [403, 404, 422].includes(reason.status)) {
+        remember(commands.map(({ card_id }) => ({ card_id, status: 'blocked' })))
+      }
+      if (s === state.current) setError(describe(reason))
+    } finally {
+      if (s === state.current) { s.submitting = false; setSubmitting(false); refreshSnapshot() }
+    }
+  }
+  const submit = async (resubmit = false, acknowledgedTaskId?: string) => {
     const s = state.current
     const checkingReceipt = !!s.pending && !(resubmit && unconfirmed)
     const checkingOnly = !canEdit()
     if (!canvasId || s.scope !== scope || s.submitting || storageBlocked || (!checkingReceipt && checkingOnly)) return
     setCheckedReceipt(undefined)
     if (!s.pending && (s.previewGeneration !== s.generation || !preview?.can_run || !preview.preview_token)) return
-    const command = s.pending || { cardId: preview!.card_id, command: { request_id: crypto.randomUUID(), preview_token: preview!.preview_token! } }
+    const command = s.pending || { cardId: preview!.card_id, command: { request_id: crypto.randomUUID(), preview_token: preview!.preview_token!,
+      acknowledge_duplicate_charge_for_task_id: acknowledgedTaskId } }
     s.submitting = true; setSubmitting(true); setError(''); setStaleIssue(undefined)
     try {
       const params = { projectId, canvasId, requestBody: command.command }
@@ -187,5 +267,5 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
   const nodes = snapshot.runs.flatMap(run => run.nodes)
   const latestNodes = Object.fromEntries(nodes.map(node => [node.card_id, node])) as Record<string, CanvasNodeRead>
   const busyCards = new Set(nodes.filter(activeNode).map(node => node.card_id))
-  return { snapshot, outputsVerified: snapshot.outputScope === scope, latestNodes, busyCards, connection, preview, checking, submitting, pending, checkedReceipt, unconfirmed, error, staleIssue, staleRunCardId, storageBlocked, invalidate, precheck, submit, cancelling, cancel }
+  return { selection: selection?.results, submitSelection, snapshot, outputsVerified: snapshot.outputScope === scope, latestNodes, busyCards, connection, preview, checking, submitting, pending, checkedReceipt, unconfirmed, error, staleIssue, staleRunCardId, storageBlocked, invalidate, checkCards, precheck: (id: string) => checkCards([id], true), submit, cancelling, cancel }
 }

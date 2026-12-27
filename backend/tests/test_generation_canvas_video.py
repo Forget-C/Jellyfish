@@ -152,8 +152,8 @@ async def setup_video(runtime, provider='volcengine', segments=None, can_run=Tru
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['sqlite', 'mysql'], indirect=True)
-@pytest.mark.parametrize('named', [False, True])
-async def test_actual_worker_video_frame_fields_and_every_poll_keep_original_target(runtime, image_storage, monkeypatch, named):
+@pytest.mark.parametrize(('named', 'restore'), [(False, False), (True, False), (False, True)])
+async def test_actual_worker_video_frame_fields_and_every_poll_keep_original_target(runtime, image_storage, monkeypatch, named, restore):
     accepted, preview = await setup_video(runtime, named=named)
     rejected = await runtime.client.delete(runtime.url, params={**canvas_params(runtime.url), **({'expected_revision': 2})})
     assert rejected.status_code == 409 and rejected.json()['detail']['code'] == 'RUN_SCOPE_BUSY'
@@ -190,8 +190,16 @@ async def test_actual_worker_video_frame_fields_and_every_poll_keep_original_tar
         async with runtime.sessions.begin() as db:
             selected = await db.get(Provider, runtime.provider_id)
             selected.api_key = 'changed'
-            model = await db.get(Model, runtime.model_id)
-            model.name = 'changed'
+            if named:
+                model = await db.get(Model, runtime.model_id)
+                model.name = 'changed'
+        if restore:
+            video_card = next(card for card in changed['cards'] if card['id'] == 'v')
+            video_card['config']['seconds'] = 5
+            changed['display_titles'] = {'card:v': '改名后恢复原时长'}
+            restored = await runtime.client.put(runtime.url, json={
+                'request_id': 'restore-video', 'expected_revision': 3, 'document': changed})
+            assert restored.status_code == 200, restored.text
         clock[0] += timedelta(seconds=1)
         await worker.tick()
         await asyncio.gather(*worker.jobs.values())
@@ -211,12 +219,18 @@ async def test_actual_worker_video_frame_fields_and_every_poll_keep_original_tar
     assert image_storage['generated/' + accepted['task_ids'][0] + '/0'][0] == video_bytes
     state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
     node = state['runs'][0]['nodes'][0]
-    assert node['status'] == 'succeeded' and node['result_set_id'] and node['current_output_updated']
-    video = state['current_outputs']['v'][0]
-    assert video['result_set_id'] == node['result_set_id'] and video['basis_current'] and video['available']
+    assert node['status'] == 'succeeded' and node['result_set_id']
+    assert node['current_output_updated'] is restore
+    if restore:
+        published, = state['current_outputs']['v']
+        assert published['result_set_id'] == node['result_set_id'] and published['basis_current']
+    else:
+        assert 'v' not in state['current_outputs']
+    video, = node['outputs']
+    assert video['result_set_id'] == node['result_set_id'] and video['available']
     assert node['basis']['card']['config']['seconds'] == 5
     reopened = (await runtime.client.get(runtime.url)).json()['data']['document']
-    assert next(card for card in reopened['cards'] if card['id'] == 'v')['config']['seconds'] is None
+    assert next(card for card in reopened['cards'] if card['id'] == 'v')['config']['seconds'] == (5 if restore else None)
     saved = await runtime.client.get(runtime.url + f"/runs/{accepted['run_id']}/nodes/{node['id']}/outputs/0/content")
     assert saved.status_code == 200, saved.text
     assert saved.json()['data']['type'] == 'content.video'
@@ -1053,7 +1067,7 @@ async def test_kling_omni_worker_sends_bound_character_image(runtime, image_stor
     assert [(q.method, q.url.path, q.url.params['task_ids']) for q in queries if q.url.host != 'media.test'] == [('GET', '/tasks', 'mock-omni-id')]
     node = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs'][-1]['nodes'][0]
     if outcome == 'success':
-        assert node['status'] == 'succeeded' and node['current_output_updated'] and len(node['outputs']) == 1
+        assert node['status'] == 'succeeded' and not node['current_output_updated'] and len(node['outputs']) == 1
     else:
         assert node['status'] == 'failed' and '参考素材数量超出限制' in node['error_message']
 
@@ -1676,3 +1690,80 @@ async def test_kling_3_ordinary_references_precheck_submit_and_poll(runtime, ima
                                            [(r.method, str(r.url)) for r in requests])
     assert [r['file_id'] for r in node['provider_receipt']['images']] == file_ids
     assert image_storage['generated/' + accepted.json()['data']['task_ids'][0] + '/0'][0] == b'generated video'
+
+
+def test_shot_scope_prefers_selected_front_view_and_never_adds_dialogue_names():
+    draft = document([{'kind': 'text', 'id': 'body', 'text': '林渡背影问：“江涛在哪里？”'}]).model_dump(mode='json')
+    draft['cards'][2] = {'type': 'reference.character', 'id': 'unused', 'name': '江涛', 'object_id': 'other',
+                         'image_binding': {'file_id': 'other'}}
+    draft['cards'].append({'type': 'direction.shot', 'id': 'shot',
+        'productions': [{'model_card_id': 'v', 'role': 'segment'}],
+        'participants': [{'participant_id': 'young', 'identity': '林渡', 'look': '青年', 'visible': '背影',
+                          'references': [{'card_id': 'a', 'file_id': 'a', 'purpose': '正面照'}]}]})
+    cap = CanvasModelCapability(model_id='m', modality='video', input_ports=['subject_image'], ratios=['16:9'])
+    compiled = compile_card(CanvasDocument.model_validate(draft), 'v', capability=cap)
+    assert compiled.automatic_subject_images == {'a': '林渡-青年'}
+    shot = draft['cards'][-1]
+    shot['participants'][0]['references'].append({'card_id': 'b', 'file_id': 'b', 'purpose': '服饰'})
+    ambiguous = compile_card(CanvasDocument.model_validate(draft), 'v', capability=cap)
+    assert not ambiguous.can_run and not ambiguous.automatic_subject_images
+    assert any(issue.code == 'SUBJECT_IMAGE_AMBIGUOUS' and 'run' in issue.blocks for issue in ambiguous.diagnostics)
+    video = next(item for item in draft['cards'] if item['id'] == 'v')
+    video['input_bindings'] = [{'id': 'chosen', 'input_port': 'subject_image', 'subject_name': '林渡-青年',
+                                 'source': ref('b')['source']}]
+    chosen = compile_card(CanvasDocument.model_validate(draft), 'v', capability=cap)
+    assert not chosen.automatic_subject_images and chosen.video_media.subjects[0].media[0].file_id == 'b'
+    video['input_bindings'][0]['source'] = ref('unused')['source']
+    draft['cards'][2].pop('image_binding')
+    stale = compile_card(CanvasDocument.model_validate(draft), 'v', capability=cap)
+    assert not stale.can_run and not stale.automatic_subject_images
+    assert any(issue.code == 'SUBJECT_IMAGE_UNAVAILABLE' and 'run' in issue.blocks for issue in stale.diagnostics)
+
+
+def test_shot_scope_requires_a_choice_between_indistinguishable_participants():
+    draft = document([{'kind': 'text', 'id': 'body', 'text': '林渡回头'}]).model_dump(mode='json')
+    draft['cards'].append({'type': 'direction.shot', 'id': 'shot',
+        'productions': [{'model_card_id': 'v', 'role': 'segment'}],
+        'participants': [{'participant_id': key, 'identity': '林渡',
+                          'references': [{'card_id': key, 'file_id': key, 'purpose': '造型'}]} for key in ('a', 'b')]})
+    cap = CanvasModelCapability(model_id='m', modality='video', input_ports=['subject_image'], ratios=['16:9'])
+    compiled = compile_card(CanvasDocument.model_validate(draft), 'v', capability=cap)
+    assert not compiled.can_run
+    assert any(issue.code == 'SUBJECT_IMAGE_AMBIGUOUS' and 'run' in issue.blocks for issue in compiled.diagnostics)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['sqlite', 'mysql'], indirect=True)
+@pytest.mark.parametrize(('field', 'value'), [('ratio', '17:13'), ('resolution', '9999p')])
+async def test_frame_conflict_preserves_source_until_explicit_correction(runtime, image_storage, field, value):
+    await save_video_inputs(runtime, 'vidu', [
+        {'id': 'prompt', 'kind': 'text', 'text': '镜头缓慢推进'}, instruction('首帧参考', ['a']),
+    ])
+    client, url = runtime.client, runtime.url
+    saved = (await client.get(url)).json()['data']
+    card = saved['document']['cards'][-1]
+    card['config']['resolution'] = '720p'
+    original = card['config'].copy()
+    saved['document']['cards'].insert(0, {'id': 'shot', 'type': 'direction.shot',
+        'productions': [{'model_card_id': 'v', 'role': 'segment'}]})
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.capability_profile = {'video_modes': {'first_frame': {
+            'supported': True, 'ratios': ['16:9'],
+            'duration_by_resolution': {'720p': {'min_seconds': 1, 'max_seconds': 15},
+                                       '1080p': {'min_seconds': 1, 'max_seconds': 15}},
+        }}}
+    card['config'][field] = value
+    for revision, expected in [(2, False), (3, True)]:
+        response = await client.put(url, json={'request_id': f'frame-{revision}',
+            'expected_revision': revision, 'document': saved['document']})
+        assert response.status_code == 200, response.text
+        preview = (await client.post(url + '/precheck', json={'card_id': 'v'})).json()['data']
+        assert preview['can_run'] is expected, preview['diagnostics']
+        reopened = (await client.get(url)).json()['data']['document']['cards'][-1]
+        assert reopened['config'] == card['config']
+        assert reopened['input_bindings'] == card['input_bindings']
+        if not expected:
+            assert any(d['target']['path'] == ['config', field] and 'run' in d['blocks']
+                       for d in preview['diagnostics'])
+            card['config'] = original

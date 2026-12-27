@@ -4,7 +4,7 @@ import { useUiText } from '../../../uiText'
 import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import { createPortal } from 'react-dom'
 import { CanvasEditorFooter } from './CanvasCardEditor'
-import { CheckReportDetails, StandardScope, VideoAudioBasis } from './CheckReportDetails'
+import { BasisDetails, CheckReportDetails, StandardScope, VideoAudioBasis } from './CheckReportDetails'
 import { productApplicability, reportPending, useCheckCard } from './CheckCardSession'
 import { useContext, useEffect, useState } from 'react'
 import { Alert, Switch, Select } from 'antd'
@@ -68,7 +68,7 @@ type Props = {
 /** Preview the chosen product before any provider work, with the call count visible. */
 export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, cardId, savedRevision, active, disabled, reports, onReport, card, updateCard, configDisabled, onRefreshReports, targetReportId, targetSerial, onOpenReport, onCancel, cancelling }: Props) {
   const uiText = useUiText()
-  const { document, targetId, modelOutputs, postSelection,
+  const { document, basis, comparable, targetId, modelOutputs, postSelection,
     updateSelection, setJoint, setPostTarget } = useCheckCard()
   const { product: selection, quality } = postSelection
   const footer = useContext(CanvasEditorFooter)
@@ -169,7 +169,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       onChange={checked => updateCard({ ...card, post_check_categories: checked ? [...new Set([...selectedCategories, category.id])] : selectedCategories.filter(id => id !== category.id) })} /></label>)}</fieldset>}
     {product && currentOutput(product)?.basis_current === false &&
       <Alert type="warning" showIcon message={uiText('生成输入已变化，仍按产出该结果时的输入验收。')} />}
-    <p>{uiText("仅验收当前输出。新生成未完成、失败或取消时，仍使用上次正式结果。")}</p>
+    <p>{uiText("仅验收当前输出。新生成未完成、失败或取消时，仍使用上次正式结果。要验收历史成果，请在运行历史中另存为内容卡，再连接到这张验收卡。")}</p>
     {error && <Alert type="warning" showIcon message={error} />}
     <label>{uiText("当前输出")}
       <Select aria-label={uiText("当前输出")} placeholder={uiText("请选择要检查的具体产物")} value={unavailable ? historicalProductOptionLabel(selection) : selected} allowClear
@@ -196,6 +196,11 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
       {(fixed.observation_method === 'video_sequence' || fixed.observation_method === 'video_mixed')
         && <p>{uiText("视频序列按采样画面核对可见过程，证据时间为模型估计。音轨和声画同步未核验。")}</p>}
       <VideoAudioBasis basis={fixed.basis} />
+      <section aria-label={uiText("产出依据与现稿")}>
+        <BasisDetails basis={fixed.basis} label={uiText("产出时输入")} />
+        {comparable && basis && currentOutput(fixed.product)?.basis_current === false &&
+          <BasisDetails basis={basis} label={uiText("现稿输入")} />}
+      </section>
       {fixed.reason && <p>{fixed.reason}</p>}
       {quality ? fixed.items.map(item => <p key={item.id}>{item.requirement} {item.reason !== fixed.reason && item.reason}</p>)
         : fixed.items.map(item => <div className="generation-check-item" key={item.id}>
@@ -204,7 +209,7 @@ export function PostCheckPanel({ checkModelId, modelName, projectId, canvasId, c
         <details><summary>{item.requirement}</summary><StandardScope item={item} /><p>{uiText("原要求：")}{item.requirement}</p><details><summary>{uiText("历史来源身份")}</summary><p>{item.source.card_id} / {item.field_id}</p></details>
         {(() => {
           const latest = reports.find(row => !row.joint_products?.length && row.product && productKey(row.product) === selected && (row.results.some(result => result.item_id === item.id) || row.executions?.some(execution => execution.item_id === item.id)))
-          return latest && <><CheckReportDetails report={latest} itemId={item.id} applicability={previous => productApplicability(latest, previous, document)} repairContext={{ projectId, canvasId, cardId, disabled: disabled || configDisabled || cancelling, onReport, reports, openReview: onOpenReport, repairModelId: fixed.check_model_id }} /><Button variant="quiet" size="small" onClick={() => onOpenReport(latest.id)}>{uiText("查看对应报告")}</Button></>
+          return latest && <><CheckReportDetails report={latest} itemId={item.id} applicability={previous => productApplicability(latest, previous, document)} repairContext={{ disabled: disabled || configDisabled || cancelling, openReview: onOpenReport }} /><Button variant="quiet" size="small" onClick={() => onOpenReport(latest.id)}>{uiText("查看对应报告")}</Button></>
         })()}</details>
         {!item.enabled && <p>{uiText("未纳入整份产物检查，可单项执行")}</p>}
         {item.availability === 'ready' ? <small>{uiText("单项预计调用 1 次")}</small> : <p>{uiText("无法判断 ·")} {item.reason}</p>}

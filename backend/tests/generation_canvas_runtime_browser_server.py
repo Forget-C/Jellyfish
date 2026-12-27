@@ -58,6 +58,48 @@ storyboard_video_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTU
 storyboard_design_stacks = os.environ.get('CANVAS_BROWSER_STORYBOARD_DESIGN_STACKS') == '1'
 storyboard_planning_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_PLANNING') == '1'
 worker_tick = asyncio.Lock()
+
+
+def group_check_reply(payload, blocks):
+    """读取实收画面以核对出站顺序，不用预期卡名代替实收。"""
+    import httpx
+    import subprocess
+    from base64 import b64decode
+    from io import BytesIO
+    from PIL import Image
+
+    pixels, audio, glasses = [], [], []
+    for part in blocks:
+        data = b64decode(part[part['type']]['url'].split(',')[1])
+        if part['type'] == 'video_url':
+            audio.append(bool(subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'a',
+                '-show_entries', 'stream=index', '-of', 'csv=p=0', 'pipe:0'], input=data)))
+            data = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', 'pipe:0', '-frames:v', '1',
+                                            '-f', 'image2pipe', '-vcodec', 'png', '-'], input=data)
+        frame = Image.open(BytesIO(data)).convert('RGB')
+        pixels.append(frame.getpixel((0, 0)))
+        if part['type'] == 'video_url':
+            for x, side in ((24, '左'), (104, '右')):
+                if all(min(frame.getpixel((x + offset, 41))) > 180 for offset in (4, 24)):
+                    glasses.append(side + '侧人物前有眼镜')
+    control['check_calls'].append({**payload, 'pixels': pixels, 'audio': audio})
+    if 'left' in payload:
+        reply = {'outcome': 'risk', 'message': '接缝待核对', 'suggestion': '人工复核音轨',
+                 'left': {'description': '红色片尾', 'start_ms': 2000, 'end_ms': 3000},
+                 'right': {'description': '蓝色片头', 'start_ms': 0, 'end_ms': 1000}}
+    else:
+        evidence = [{'token': row['token'], 'description': row.get('text') or '画面可见',
+                     **({'start_ms': 0, 'end_ms': 1000} if row['modality'] == 'video' else {})}
+                    for row in payload['materials']]
+        if len(glasses) == len(evidence):
+            for entry, description in zip(evidence, glasses, strict=True):
+                entry['description'] = description
+        reply = {'results': [{'item_id': row['item_id'], 'message': '组合已核对', 'outcome': 'risk',
+                              'evidence': evidence} for row in payload['requirements']]}
+    return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
+        'role': 'assistant', 'content': json.dumps(reply)}}]})
+
+
 control = {'release': 0, 'release_for': {}, 'fail_next': False, 'calls': [], 'stream_connections': 0, 'disconnect_epoch': 0, 'duplicate_next': False, 'check_release': False, 'check_calls': []}
 if os.getenv('CANVAS_TEST_SCALE'):
     from sqlalchemy import event
@@ -1536,6 +1578,20 @@ async def database():
             raise
 
 
+@app.post('/test/history/retained/{canvas_id}')
+async def retained_history(canvas_id: str):
+    """为已独立保存的章节画布附上退出流程的历史失败任务。"""
+    from app.models.generation_canvas import GenerationCanvas
+    from app.models.task import Task
+    from app.services.generation_canvas.retirement_upgrade import RETIRED_STAGE, EXPIRED_REASON
+    async with sessions.begin() as db:
+        row = await db.get(GenerationCanvas, canvas_id)
+        assert row.project_id == project_id and row.document['fixed_source']['chapter_id']
+        db.add(Task(id='retired-image', project_id=project_id, tenant_id='default', initiator_user_id='admin',
+                    kind='image_generation', status='failed', stage=RETIRED_STAGE, error_message=EXPIRED_REASON,
+                    input_snapshot={'canvas_id': canvas_id, 'card_id': 'retired-model'}))
+
+
 @app.post('/test/history/criterion/{canvas_id}')
 async def import_criterion_fixture(canvas_id: str):
     """在隔离空画布中升级一张带历史限制的要求卡。"""
@@ -1652,7 +1708,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
+        for key in ('truncate_second_image', 'media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -1802,7 +1858,7 @@ def controlled_model(**params):
 
 @asynccontextmanager
 async def lifespan(_app):
-    if not (portrait_fixture and os.getenv("PORTRAIT_TEXT_HTTP")):
+    if not (portrait_fixture and os.getenv("PORTRAIT_TEXT_HTTP")) and not os.getenv("CANVAS_DIRECT_CHECK"):
         worker_module.build_langchain_chat = controlled_model
     from app.services.directing import storyboard_confirmation_feedback
     storyboard_confirmation_feedback.build_langchain_chat = lambda **_: ConfirmationFeedbackProvider()
@@ -1836,6 +1892,29 @@ async def lifespan(_app):
         async def media_provider(request):
             if request.method == "POST" and request.url.host == "video.test":
                 control["video_posts"].append(request.url.path)
+            if os.getenv('CANVAS_DIRECT_CHECK') and request.url.path.endswith('/chat/completions'):
+                from base64 import b64decode
+                from io import BytesIO
+                from PIL import Image
+                parts = json.loads(request.content)['messages'][1]['content']
+                if isinstance(parts, str):
+                    payload = json.loads(parts)
+                    evidence = {'submitted_excerpt': payload.get('text') or payload['output_text']}
+                else:
+                    payload = json.loads(parts[0]['text'])
+                    if 'left' in payload or 'materials' in payload:
+                        return group_check_reply(payload, parts[1:])
+                    payload['pixels'] = [Image.open(BytesIO(b64decode(part['image_url']['url'].split(',')[1]))).getpixel((0, 0))
+                                         for part in parts[1:]]
+                    evidence = {'visible_evidence': '背景颜色可见'}
+                control['check_calls'].append(payload)
+                outcome = 'nonconforming' if payload.get('pixels') == [(0, 128, 128)] and not os.getenv('CANVAS_HISTORY_CHECK') else 'risk'
+                results = [{'item_id': item['item_id'], 'outcome': outcome, 'message': '核对材料',
+                            'suggestion': '保留原件', **evidence} for item in payload['requirements']]
+                if payload.get('pixels') and len(results) == 2 and os.getenv('CANVAS_BROWSER_ASSISTANT_PROVIDER'):
+                    results[1].update(message='未选花纹问题', suggestion='未选花纹建议', visible_evidence='未选花纹证据')
+                return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
+                    'role': 'assistant', 'content': json.dumps({'results': results})}}]})
             if portrait_fixture:
                 from base64 import b64encode
                 from io import BytesIO
@@ -1978,6 +2057,11 @@ async def lifespan(_app):
                     from hashlib import sha256
                     call['digest'] = sha256(result.getvalue()).hexdigest()
                 return httpx.Response(200, json={'data': [{'b64_json': b64encode(result.getvalue()).decode()}]})
+            if storyboard_video_fixture and request.url.host == 'video.test' and request.url.path.endswith('/cancel'):
+                remote = request.url.path.split('/')[-2]
+                assert request.method == 'POST' and json.loads(request.content) == {'id': remote}
+                control.setdefault('video_cancellations', []).append(remote)
+                return httpx.Response(202 if control.get('media_cancel_reply') == 'accepted' else 204)
             if storyboard_video_fixture and request.method == 'POST':
                 control['media_calls'].append({'path': request.url.path, 'body': json.loads(request.content)})
                 if control['media_fail_next']:
@@ -1985,15 +2069,70 @@ async def lifespan(_app):
                     return httpx.Response(400, json={'message': 'controlled media failure'})
             if storyboard_video_fixture and request.url.host == 'video.test':
                 if request.method == 'POST':
+                    if control.pop('media_submit_reply', None) == 'lost':
+                        raise httpx.ReadError('controlled submission response loss', request=request)
+                    remote = 'storyboard-video'
+                    if control.get('media_cancel_reply'):
+                        remote += '-' + str(len(control['media_calls']))
+                    if json.loads(request.content).get('prompt') in control.get('media_hold_prompts', []):
+                        remote = 'held-video-' + str(len(control['media_calls']))
                     while control['media_hold']:
                         await asyncio.sleep(.02)
-                    return httpx.Response(200, json={'task_id': 'storyboard-video'})
+                    return httpx.Response(200, json={'task_id': remote})
+                control.setdefault('video_queries', []).append(request.url.path)
+                remote = request.url.path.split('/')[-2]
+                if remote.startswith('held-video-'):
+                    prompt = control['media_calls'][int(remote.split('-')[-1]) - 1]['body']['prompt']
+                    if prompt in control.get('media_hold_prompts', []):
+                        return httpx.Response(200, json={'state': 'processing'})
+                while (control.get('media_poll_reply') == 'hold_cancelled'
+                       and any(remote in request.url.path for remote in control.get('video_cancellations', []))):
+                    await asyncio.sleep(.02)
                 return httpx.Response(200, json={'status': 'succeeded', 'creations': [{'url': 'https://media.test/storyboard.mp4'}]})
             if storyboard_video_fixture and request.url.host == 'media.test':
+                control.setdefault('video_downloads', []).append(request.url.path)
                 return httpx.Response(200, content=Path(storyboard_video_fixture).read_bytes(),
                                       headers={'Content-Type': 'video/mp4'})
             assert request.method == 'POST' and request.url.host == 'fixture.test'
-            return httpx.Response(200, json={'data': [{'b64_json': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7WQAAAAASUVORK5CYII='}]})
+            if os.getenv('CANVAS_FREE_TRIAL_IMAGES') == '1':
+                from base64 import b64encode
+                from io import BytesIO
+                from PIL import Image, ImageDraw
+
+                payload = json.loads(request.content)
+                assert payload['size'] == '1024x1024' and payload['n'] in (1, 3)
+                images = []
+                for index in range(payload['n']):
+                    # 试做和重做使用不同底色，白条从左到右表示结果位置。
+                    image = Image.new('RGB', (1024, 1024), 'navy' if payload['n'] == 1 else 'teal')
+                    x = 128 + index * 320
+                    ImageDraw.Draw(image).rectangle((x, 256, x + 127, 767), fill='white')
+                    buffer = BytesIO()
+                    image.save(buffer, 'PNG')
+                    images.append({'b64_json': b64encode(buffer.getvalue()).decode()})
+                return httpx.Response(200, json={'data': images})
+            if os.getenv('CANVAS_SINGLE_FRAME') == '1' or (storyboard_video_fixture and json.loads(request.content).get('n') == 3):
+                from base64 import b64encode
+                from io import BytesIO
+                from PIL import Image
+
+                # Different pixels make an accidental first-result substitution observable.
+                count = json.loads(request.content)['n']
+                assert count == (2 if os.getenv('CANVAS_SINGLE_FRAME') == '1' else 3)
+                images = []
+                colors = ('navy', 'teal', 'gold')
+                if os.getenv('CANVAS_HISTORY_CHECK'):
+                    control['image_batch'] = control.get('image_batch', 0) + 1
+                    colors = [(control['image_batch'], index, 128) for index in range(count)]
+                for color in colors[:count]:
+                    buffer = BytesIO()
+                    Image.new('RGB', (640, 360), color).save(buffer, 'PNG')
+                    data = buffer.getvalue()
+                    if control.get('truncate_second_image') and len(images) == 1:
+                        data = data[:40]
+                    images.append({'b64_json': b64encode(data).decode()})
+                return httpx.Response(200, json={'data': images})
+            return httpx.Response(200, json={'data': [{'b64_json': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII='}]})
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(media_provider))
     # A held provider request occupies the one real submit slot, leaving another task queued.
@@ -2144,6 +2283,11 @@ async def prepare():
                 context.update(video)
             db.add(StoryboardDraft(chapter_id='planning', stage='configure', name='测试1 · 画布 01',
                                    initial_video_model=video, **data))
+        if os.getenv('CANVAS_DIRECT_CHECK'):
+            db.add(Provider(tenant_id='default', id='vision', provider_key='aliyun_bailian', name='aliyun_bailian',
+                            api_key='test', base_url='https://vision.test/compatible-mode/v1'))
+            await db.flush()
+            db.add(Model(id='view', name='qwen3-vl-plus', provider_id='vision', category='text'))
         db.add(Model(id=model_id, name=model_id if database_url else 'controlled-text', provider_id=provider_id, category='text',
                      params={'temperature': 0.2}, capability_profile={'tool_calling': {'declaration': 'supported'}} if assistant else
                      {'max_input_tokens': int(os.environ['CANVAS_TEST_INPUT_TOKENS'])} if os.getenv('CANVAS_TEST_INPUT_TOKENS') else None))
@@ -2159,7 +2303,7 @@ async def prepare():
                             base_url='https://video.test'))
             await db.flush()
             db.add_all([Model(id='planning-default', name='viduq2', category='video', provider_id='planning-video-provider',
-                              capability_profile={'video_modes': {mode: {'duration_by_resolution': {'720p': [5]}}
+                              capability_profile={'video_modes': {mode: {'duration_by_resolution': {'720p': [5, 8]}}
                                   for mode in ('text_to_video', 'first_frame')}}),
                         Model(id='planning-alternate', name='viduq2-pro', category='video', provider_id='planning-video-provider')])
         if os.getenv('CANVAS_TEST_EMPTY_PROJECT') == '1':
@@ -2182,8 +2326,14 @@ async def prepare():
                     db.add(Provider(tenant_id='default', id='local-image', provider_key='vidu' if cutover == 'vidu' else 'kling', name='Local',
                                     api_key='fixture', base_url='https://fixture.test/v1'))
                     await db.flush()
+                image_provider = 'local-image' if cutover else provider_id
+                if assistant and os.getenv('CANVAS_DIRECT_CHECK') and not cutover:
+                    image_provider = 'direct-image'
+                    db.add(Provider(tenant_id='default', id=image_provider, provider_key='openai', name='Direct image',
+                                    api_key='fixture', base_url='https://fixture.test/v1'))
+                    await db.flush()
                 db.add(Model(id=image_model, name='viduq2' if cutover == 'vidu' else 'kling-v3' if cutover else 'gpt-image-1',
-                             provider_id='local-image' if cutover else provider_id, category='image',
+                             provider_id=image_provider, category='image',
                              capability_profile={'image_modes': {'text_to_image': {'max_outputs': 3 if os.getenv('CANDIDATE_PARTIAL') else 2},
                                                                   'edit': {'max_outputs': 1}}}
                              if os.getenv('CANDIDATE_VIEWS') == '1' else None))
@@ -2235,6 +2385,8 @@ if __name__ == '__main__':
         def object_path(key):
             return media_dir / (key if key.startswith('generated/') else Path(key).name)
 
+        media_types = {}
+
         async def upload_file(*, key, data, **kwargs):
             """只替换外部对象存储 I/O，保留真实文件路由及服务。"""
             if control.get('fail_media_upload'):
@@ -2242,6 +2394,8 @@ if __name__ == '__main__':
             path = object_path(key)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data if isinstance(data, bytes) else data.read())
+            if os.getenv("CANVAS_DIRECT_CHECK") and kwargs.get("content_type"):
+                media_types[key] = kwargs["content_type"]
             if key.startswith('generated/') and control.pop('media_upload_loss', False):
                 raise TimeoutError("controlled loss of storage acknowledgement")
 
@@ -2273,7 +2427,7 @@ if __name__ == '__main__':
         async def get_file_info(*, key):
             path = readable_path(key, 'HeadObject')
             return storage.StoredFileInfo(key=key, url='', size=path.stat().st_size,
-                content_type='video/mp4' if path.suffix == '.mp4' else 'image/png')
+                content_type=media_types.get(key, 'video/mp4' if path.suffix == '.mp4' else 'image/png'))
 
         storage.get_file_info = get_file_info
     # 同版本数据库的旧动态卡由旧版公开 API 制样，新进程只接管隔离库。

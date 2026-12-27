@@ -34,7 +34,7 @@ def _clean_card(card, removed, designs):
     expired = {item['id'] for item in prompt.get('segments', []) if not _references(item, removed, bindings)}
     _filter(prompt, 'segments', lambda item: item['id'] not in expired)
     _filter(card, 'prompt_basis', lambda record: record['card_id'] not in removed)
-    for key in ('visible_result', 'narrative_role', 'estimated_duration', 'standard'):
+    for key in ('visible_result', 'narrative_role', 'sound', 'estimated_duration', 'standard'):
         field = card.get(key)
         if isinstance(field, dict):
             _filter(field.get('document') or {}, 'segments', lambda item: _references(item, removed, bindings))

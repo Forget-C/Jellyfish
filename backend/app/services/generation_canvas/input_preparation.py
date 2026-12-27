@@ -28,7 +28,8 @@ def _design_inputs(context, card, candidates, model_outputs, used_keys, selected
             continue
         for ref in design.payload.material_references:
             key = identity_key(ref.source)
-            if key in paused:
+            # 缺失引用仍由设计字段定位并阻断运行，不占实际媒体和供应商编号。
+            if key in paused or not ref.available:
                 continue
             if key not in media:
                 if key not in known:

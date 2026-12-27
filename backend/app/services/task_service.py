@@ -531,7 +531,11 @@ class TaskService:
             task.status, task.stage, task.finished_at = TaskStatus.failed, "finished", utcnow()
             task.error_code, task.error_message = "task_access_denied", "任务执行资格已失效"
             task.next_poll_at = None
-            self._publish_status(task)
+            if task.target_type == 'canvas_node':
+                # 拒绝领取也要结束对应运行并释放卡片，不能读取任务快照和成果。
+                await self._sync_target(task)
+            else:
+                self._publish_status(task)
 
     async def claim_poll(self, task_id: str, worker_id: str, previous: str | None) -> bool:
         """只允许接管刚才核实的同一远端执行。"""
@@ -561,6 +565,9 @@ class TaskService:
         )
         if result.rowcount:
             row = await self.db.get(Task, task_id, populate_existing=True)
+            # 旧画布任务可能已在 submitting 阶段外发，只有新领取并持久化外发边界的任务可恢复。
+            if row.target_type == 'canvas_node' and row.kind in ('image_generation', 'video_generation'):
+                row.execution_progress = {**(row.execution_progress or {}), 'canvas_unsent_owner': worker_id}
             start_analysis(row)
             if ChapterBudget.applies(row):
                 state = row.execution_state or {}
@@ -615,6 +622,8 @@ class TaskService:
         if row.cancel_requested_at:
             await self.finish(task_id, cancelled=True)
             return False
+        if 'canvas_unsent_owner' in (row.execution_progress or {}):
+            row.execution_progress = {k: v for k, v in row.execution_progress.items() if k != 'canvas_unsent_owner'} or None
         row.stage = SUBMISSION_IN_FLIGHT
         if lookup_supported:
             row.next_poll_at = utcnow()
@@ -679,6 +688,24 @@ class TaskService:
             self._publish_status(row)
         await self.db.flush()
         return row
+
+    async def resume_canvas_output(self, task_id: str, worker_id: str, step: str) -> bool:
+        """收取故障只恢复同一画布成果，不改写实际查询时间或远端状态。"""
+        row = await self._lock(task_id)
+        if not row or row.target_type != "canvas_node" or row.stage != "saving" or row.remote_status != "succeeded":
+            return False
+        if row.worker_instance_id != worker_id or row.status != TaskStatus.running:
+            return True
+        state = row.execution_progress or {}
+        attempts = state.get("canvas_output_retries", 0)
+        if row.cancel_requested_at or attempts >= 3:
+            await self.finish(task_id, error_code="result_failed",
+                              error=f"远端生成已完成，原成果{step}失败，请核实后决定是否重做")
+        else:
+            row.execution_progress = {**state, "canvas_output_retries": attempts + 1, "canvas_output_step": step}
+            row.next_poll_at = utcnow() + timedelta(seconds=5)
+            await self._sync_target(row)
+        return True
 
     async def begin_remote_cancel(self, task_id: str) -> bool:
         """保存取消请求发送边界，恢复时查询原任务，避免重复发送。"""
@@ -1594,6 +1621,25 @@ class TaskService:
         row.execution_state['unvalidated_responses'] = list(budget.responses)
         return True
 
+    async def requeue_unsent_canvas_media(self, task_id: str, worker_id: str | None) -> bool:
+        """与外发共用行锁。仅退回仍由旧进程持有的未发送任务，重新领取时复核资格。"""
+        row = await self._lock(task_id)
+        if not worker_id or not row or row.worker_instance_id != worker_id:
+            return False
+        if (row.status != TaskStatus.running or row.stage != 'submitting'
+                or row.target_type != 'canvas_node' or row.kind not in ('image_generation', 'video_generation')):
+            return False
+        if row.provider_task_id or (row.execution_progress or {}).get('canvas_unsent_owner') != worker_id:
+            return False
+        if row.cancel_requested_at:
+            await self.finish(task_id, cancelled=True)
+        else:
+            row.status, row.stage = TaskStatus.queued, 'queued'
+            row.worker_instance_id = row.started_at = None
+            await self.db.flush()
+            await self._sync_target(row)
+        return True
+
     async def interrupt_previous_workers(self, *, worker_id: str) -> int:
         """单 Worker 启动时中断旧本地请求；有远端 ID 的媒体继续查询。"""
         await self.db.execute(update(Task).where(
@@ -1606,6 +1652,9 @@ class TaskService:
             or_(Task.execution_mode == TaskExecutionMode.direct, Task.provider_task_id.is_(None)),
         )))
         for row in rows:
+            if row.target_type == 'canvas_node' and row.stage == 'submitting':
+                if await self.requeue_unsent_canvas_media(row.id, row.worker_instance_id):
+                    continue
             if recoverable_editor(row):
                 await self.requeue_simplification(row.id, worker_id=row.worker_instance_id)
                 continue
@@ -1794,10 +1843,11 @@ class TaskService:
             from app.services.generation_canvas.settlement import sync_task_fact
             await sync_task_fact(self.db, row, delta=delta)
         elif row.kind == CANVAS_MEDIA_PROCESSING and row.status in TERMINAL_TASK_STATUSES:
-            from app.services.generation_canvas.events import append_event, event_head
+            from app.services.generation_canvas.events import append_event, event_head, lock_event_canvas
             from app.models.generation_canvas import CanvasEventHead
             canvas_id = row.input_snapshot['canvas_id']
             if await self.db.get(CanvasEventHead, canvas_id):
+                await lock_event_canvas(self.db, canvas_id)
                 await append_event(self.db, await event_head(self.db, canvas_id), 'processor.updated',
                                    payload={'card_id': row.input_snapshot['card_id']})
         elif row.target_type == "experiment_session" and row.kind in MEDIA_KINDS:

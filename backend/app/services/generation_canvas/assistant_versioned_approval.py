@@ -27,7 +27,7 @@ from app.services.generation_canvas.approval_tools import (
 )
 from app.services.generation_canvas.approval_upgrade import expired_approval, require_unexpired_approval
 from app.services.generation_canvas.approved_edits import CanvasEditApprovals, execute_assistant_edit_request
-from app.services.generation_canvas.check_repairs import record_repair
+from app.services.generation_canvas.assistant_edits import whole_prompt_key
 from app.services.generation_canvas.assistant_approval import automatic_approval_allowed, explicit_canvas_effects
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, reusable_history
 from app.services.studio.project_access import require_project
@@ -499,10 +499,13 @@ async def _resume_confirmation_revisions(db, project_id, canvas_id, source_id, b
             command = CanvasAssistantMessage.model_validate(prior)
         else:
             current = await CanvasStore(db, project_id).read(canvas_id)
+            # 修订验收要求只读取当前验收卡与直连依据，不能扩大到整张画布。
+            check = any(card.id == choice.card_id and card.type == 'review.check' for card in current.document.cards)
+            scope = {'scope': 'selection', 'card_ids': [choice.card_id]} if check else {'scope': 'canvas'}
             command = CanvasAssistantMessage(
                 request_id=request_id, text=choice.feedback, revises=source_id,
                 revises_card_id=choice.card_id, revises_group_id=choice.group_id,
-                context={'scope': 'canvas', 'revision': current.revision,
+                context={**scope, 'revision': current.revision,
                          'draft': current.document.model_dump(mode='json')},
             )
         await db.rollback()
@@ -542,6 +545,21 @@ def _record_confirmation_issues(db, session, message, groups, failures):
         publish_events(db, session, CanvasAssistantExchange.model_validate(message), 'turn.completed')
 
 
+def _require_prompt_choice(groups, actions):
+    """A full draft may only win with an explicit disposition of every sibling."""
+    candidates = {}
+    for group in groups:
+        if len(group.edits) == 1 and (key := whole_prompt_key(group.edits[0])):
+            # New empty prompts may be proposed with different initial segment IDs.
+            identity = key if group.edits[0].before else (key[0], None)
+            candidates.setdefault(identity, set()).add(group.id)
+    for siblings in candidates.values():
+        if len(siblings) < 2 or not siblings.intersection(actions):
+            continue
+        if not siblings.issubset(actions) or sum(actions[item] != 'reject' for item in siblings) > 1:
+            raise HTTPException(422, '同一卡正文候选只能选择一份，请同时核对其余候选')
+
+
 async def decide_confirmation_choices(db, project_id, canvas_id, source_id, body):
     """Record the user's choices once and apply exactly the chosen groups."""
     from app.services.generation_canvas.assistant_generation import advance_waiting_assistant_generation, read_generation
@@ -563,6 +581,7 @@ async def decide_confirmation_choices(db, project_id, canvas_id, source_id, body
     service = ApprovalService(db)
     request = await service.read(access, turn.approval_requests['edit'])
     proposal_groups = {group.id: group for group in CanvasAssistantProposal.model_validate(turn.proposal).groups or ()}
+    _require_prompt_choice(proposal_groups.values(), {key: choice.action for key, choice in actions.items()})
     if set(actions) - (set(request.group_ids) & set(proposal_groups)):
         raise HTTPException(422, '请选择此审批卡上明确的改动组')
     revisions = [choice for choice in actions.values() if choice.action == 'revise']
@@ -670,6 +689,8 @@ async def decide_proposal_version(
     if not groups or len(set(groups)) != len(groups) or set(groups) - set(request.group_ids):
         raise HTTPException(422, '请选择此审批卡上明确的改动组')
     groups = tuple(group_id for group_id in request.group_ids if group_id in groups)
+    _require_prompt_choice(CanvasAssistantProposal.model_validate(turn.proposal).groups or (),
+                           dict.fromkeys(groups, body.action))
     if body.approve_layout and (body.action != 'approve' or not body.decision_id):
         raise HTTPException(422, '布局必须通过具有重试标识的人工批准')
     automatic = body.approval_mode == 'automatic'
@@ -710,7 +731,6 @@ async def decide_proposal_version(
     for decision, evidence in choices:
         record_assistant_edit_decision(db, session, turn, decision, evidence)
         if decision.action == 'reject':
-            await record_repair(db, turn, groups=decision.group_ids, state='rejected')
             await _close_rejected_retry_conflict(db, session, turn, decision.group_ids)
             await advance_waiting_assistant_generation(db, project_id, canvas_id, source_id,
                 assistant_edit_result(turn, decision, ()), list(decision.group_ids))

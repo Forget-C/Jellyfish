@@ -9,5 +9,6 @@ import type { ReferenceDesignField } from './ReferenceDesignField';
 export type ShotDesignFields = {
     narrative_role: ReferenceDesignField;
     visible_result: ReferenceDesignField;
+    sound?: ReferenceDesignField;
     estimated_duration: ReferenceDesignField;
 };

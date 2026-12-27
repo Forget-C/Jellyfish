@@ -50,7 +50,7 @@ function taskTone(task: TaskUiItem): { color: string; label: string } {
 }
 
 /** 展示近期活动任务，并提供独立的完整历史查询入口。 */
-export function TaskCenter({ workbench = false }: { workbench?: boolean }) {
+export function TaskCenter({ workbench = false, onCanvasHistory }: { workbench?: boolean; onCanvasHistory?: () => void }) {
   useUiText()
   const drawerTitleId = useId()
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -200,6 +200,7 @@ export function TaskCenter({ workbench = false }: { workbench?: boolean }) {
       </TaskCenterButton>
       <Drawer title={<span id={drawerTitleId} ref={element => element?.closest('[role="dialog"]')?.setAttribute('aria-labelledby', drawerTitleId)}>{uiText("任务中心")}</span>} rootClassName={workbench ? 'canvas-task-center' : undefined} className={workbench ? 'app-task-drawer' : 'app-task-drawer app-detail-drawer'} width={416} open={open} onClose={() => setOpen(false)} extra={<TaskCenterButton workbench={workbench} onClick={() => { setHistoryOpen(true); setOpen(false) }}>{uiText("历史")}</TaskCenterButton>}>
         {/\/chapters\/[^/]+\/sequences\/[^/]+$/.test(location.pathname) && <TaskCenterButton workbench={workbench} block style={{ marginBottom: 12 }} onClick={() => { setOpen(false); window.dispatchEvent(new Event('sequence-open-task-results')) }}>{uiText("查看本场任务与业务结果")}</TaskCenterButton>}
+        {onCanvasHistory && <TaskCenterButton workbench={workbench} block className="mb-3" onClick={() => { setOpen(false); onCanvasHistory() }}>{uiText("本画布运行记录")}</TaskCenterButton>}
             <div className="app-task-filters mb-3 flex flex-col gap-2">
               <Segmented
                 size="small"

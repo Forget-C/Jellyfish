@@ -1,7 +1,8 @@
 """按制作归属整理只读创作上下文。记录采纳来源时不创建生成输入。"""
 
+from app.core.contracts.generation_canvas import ReferenceDesignField
 from app.schemas.generation_canvas import ModelCard, PromptBasis, PromptBasisStatus, ShotDesignCard
-from app.services.generation_canvas.design_references import design_field_references
+from app.services.generation_canvas.design_references import design_field_references, design_fields
 from app.services.generation_canvas.execution_basis import digest
 
 
@@ -113,8 +114,9 @@ def capture_basis(document, target: ModelCard, source_ids: list[str], *, outputs
         if 'text' in content:
             content['text'] = scoped_original(content['text'], scope.get(key, {}))
         if isinstance(source, ShotDesignCard):
-            for field in ('narrative_role', 'visible_result', 'estimated_duration'):
-                value = getattr(source, field)
+            for field, value, _ in design_fields(source):
+                if field == 'sound' and value == ReferenceDesignField():
+                    continue
                 content[field] = value.model_dump(mode='json', include={'state', 'purpose', 'text'})
                 if value.document:
                     content[field]['segments'] = [part.model_dump(mode='json', exclude={'id'}) for part in value.document.segments]

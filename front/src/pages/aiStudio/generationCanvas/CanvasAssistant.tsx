@@ -1,4 +1,5 @@
-import type { AskCheckRepair } from './PromptEditingContext'
+import { ChapterDestination } from './ChapterDestination'
+import type { AskCheckRepair, WritePrompt } from './PromptEditingContext'
 import { assistantSkillDetails, AssistantSkillDetails } from './AssistantSkillDetails'
 import { type Ref, useImperativeHandle, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpOutlined, CommentOutlined, CloseOutlined, MessageOutlined, StopOutlined } from '@ant-design/icons'
@@ -80,8 +81,10 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   canvasId: string
+  applyManual: (cardId: string, text: string) => Promise<boolean>
+  writePrompt?: Ref<WritePrompt>
   askRepair?: Ref<AskCheckRepair>
   basisAnalysis?: Ref<(cardId: string, sourceId: string) => void>
   assistantUndone: string[]
@@ -200,6 +203,7 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
   const pendingServerRequest = snapshot?.pending_request
   const liveRequest = pendingServerRequest
   const progress = snapshot?.pending_progress
+  const completedCalls = progress?.tool_calls?.filter(call => call.state === 'completed') ?? []
   const toolActivity = useWorkbenchChatToolActivity(progress?.tool_calls)
   const toolDisclosure = useWorkbenchChatToolDisclosure(canvasId)
   const pendingQuestion = snapshot?.pending_question
@@ -278,6 +282,8 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
       entry.outcome === 'conflict' && entry.decision_id && entry.group_ids?.includes(String(issue.group)))) ?? []
   const runningId = pendingQuestion ? undefined : lifecycle.stoppableTurn
   const activeRequestId = lifecycle.commandPending ? lifecycle.stoppableTurn : undefined
+  const [choosingDestination, setChoosingDestination] = useState(false)
+  const independentChapter = !document.fixed_source?.delivery && document.fixed_source?.chapter_id
   const draftText = draft.trim()
   const canSend = !!draftText && !!turns && !draftPromoting &&
     !stopping && !savingModel && !savingApproval && !uploadingReference && !referenceIsMissing &&
@@ -672,6 +678,15 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
       return
     }
     if (!resume && (pendingQuestion || referenceIsMissing)) return
+    if (!resume && independentChapter && !text.startsWith(uiText('当前画布') + ' · ')) {
+      const plan = /(?:另建|新建|创建|另做|正式|拍摄).{0,8}方案|(?:new|separate|formal) shooting plan/i.test(text)
+      const supplement = /(?:补|加|添|增).{0,12}(?:镜头|空镜)|补(?:一|几|两)?镜|add (?:a |another )?shot/i.test(text)
+      const here = /(?:当前|这张|本|此)画布|(?:追加|扩大).{0,10}场次|(?:this|current) canvas/i.test(text)
+      if (plan || (supplement && !here)) {
+        setChoosingDestination(true)
+        return
+      }
+    }
     const useCurrentSelection = /当前(?:选区|选择|选中)|只(?:改|修改|处理)选中的?卡|\bcurrent selection\b/i.test(text)
     const explicitReferences = useCurrentSelection ? [] : referenceIds
     const crossCanvas = useCurrentSelection ? [] : Object.entries(externalReferences).filter(([, ids]) => ids.length)
@@ -901,6 +916,18 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
     setRepairRequest(undefined)
     void sendRef.current(repairRequest)
   }, [repairRequest, open, historyError, turns, snapshot, lifecycle.busy, pendingQuestion, sending, savingModel, savingApproval, uploadingReference])
+  useImperativeHandle(writePrompt, () => (cardId, suggestion, basis, review) => {
+    if (repairRequest || sendingNow.current || lifecycle.busy || pendingQuestion || savingModel || savingApproval || uploadingReference || draftPromoting) return false
+    openDrawer(false)
+    setRepairRequest({ request_id: crypto.randomUUID(), stream_reply: true,
+      text: (review ? `/plan /prompt-review ${review.corrections ? '/correct-' + review.corrections + ' ' : ''}/${review.kind}-generation ` + uiText('仅审查当前选区的提示词，按段落定位遗漏、重复、状态跳变、时序、声音断裂和对象错配。区分语义疑点、可接受的设计差异和已证实的技术阻塞。每个问题只给一条表达或引用建议，上游疑点只说明，保留有效内容，不写入。')
+        : uiText('仅为选中的生成卡编写提示词，提交正文修改建议，不生成媒体，不修改设计。')) +
+        (review?.next ? '\n' + uiText('按选区顺序审查两段衔接，以下设计依据仅适用于第一段。') : '') +
+        (basis ? '\n' + uiText('按设计编写') + ' · ' + basis : '') +
+        (suggestion ? '\n' + uiText('本次生成建议') + ' · ' + suggestion : ''),
+      context: { ...readDraft(), scope: 'selection', card_ids: review?.next ? [cardId, review.next] : [cardId] } })
+    return true
+  })
   useImperativeHandle(askRepair, () => (cardId, check_issue) => {
     openDrawer(false)
     setRepairRequest({ request_id: crypto.randomUUID(), stream_reply: true,
@@ -970,6 +997,12 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
   </div>
 
   return <div className="canvas-assistant-dock" data-open={open}>
+    {independentChapter && <ChapterDestination open={choosingDestination} projectId={projectId} chapterId={independentChapter}
+      close={() => setChoosingDestination(false)}
+      onCurrent={() => {
+        setChoosingDestination(false)
+        fillSuggestion(uiText('当前画布') + ' · ' + draft)
+      }} />}
     <WorkbenchIconButton ref={trigger} label={uiText(open ? "收起画布助手" : "打开画布助手")} icon={<CommentOutlined />}
       aria-expanded={open} aria-controls={open ? panelId : undefined}
       onClick={open ? close : () => openDrawer()} />
@@ -1158,6 +1191,16 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
               groups: groupIds.map(group_id => ({ source_id: turn.request_id, group_id })) }, text, requestId)}
             undone={turn.proposal.groups.filter(group => assistantUndone.includes(turn.request_id + ':' + group.id)).map(group => group.id)}
             current={() => readDraft().draft}
+            onManual={localDraft || turn.generation ? undefined : async (groupIds, cardId, text) => {
+              try {
+                if (!await rejectProposal(turn.request_id, groupIds)) throw new Error()
+                if (!isCurrentConversation()) return
+                if (!await applyManual(cardId, text) && isCurrentConversation()) setConfirmationHint(uiText('已拒绝原建议，画布状态变化，未写入编辑稿。'))
+                await refreshDecision()
+              } catch {
+                setConfirmationHint(uiText('请重新读取审批结果并核对画布。'))
+              }
+            }}
             onBatchReady={selection => readyConfirmation({ ...selection, sourceId: turn.request_id })}
             editDisabled={approvalDisabled || sending && !activeRequestId} /> : turn.proposal && <AssistantProposal proposal={turn.proposal} undone={assistantUndone.includes(turn.request_id + ':')} current={() => readDraft().draft} editDisabled={approvalDisabled || sending && !activeRequestId}
             placement={turn.approval_audit?.some(entry => entry.outcome !== 'manual_required')
@@ -1244,6 +1287,12 @@ export function CanvasAssistant({ askRepair, basisAnalysis, canvasId, projectId,
                     {uiText('提交回答')}
                   </WorkbenchButton>
                 </>}>
+                {progress?.execution_budget && <div>
+                  {uiText('本轮剩余 {{seconds}} 秒，已完成 {{count}} 项工具调用', {
+                    seconds: progress.execution_budget.remaining_seconds, count: completedCalls.length,
+                  })}
+                  {!!completedCalls.length && <WorkbenchChatToolCalls calls={completedCalls} />}
+                </div>}
                 <div className="wb-chat-decision-choices">
                   {pendingQuestion.continuation ? <>
                     <WorkbenchChatChoice disabled={sending} onChoose={() => void answerQuestion('继续', 'continue')}>

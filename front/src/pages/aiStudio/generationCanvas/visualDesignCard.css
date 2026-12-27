@@ -20,3 +20,7 @@
 .visual-design-card dd[data-summary-parts] > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .design-summary-fit { position: relative; flex: none; }
 .design-summary-probe { position: absolute; inset: 0 0 auto; height: 0; overflow: clip; visibility: hidden; pointer-events: none; }
+
+.shot-overview { display: flex; gap: 12px; color: var(--wb-muted); }
+.shot-overview span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.shot-overview span:first-child { flex-shrink: 0; }

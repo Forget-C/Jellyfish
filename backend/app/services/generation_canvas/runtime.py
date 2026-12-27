@@ -17,10 +17,10 @@ from app.models.generation_canvas import (
 )
 from app.schemas.generation_canvas import (
     CanvasNodeRead, CanvasPrecheck, CanvasPrecheckRequest,
-    CanvasRunRead, CanvasRunAccepted, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
+    CanvasRunProduction, CanvasRunRead, CanvasRunAccepted, CanvasRunSubmit, CanvasRuntimeEvent, CanvasSnapshot,
 )
 from app.services.generation_canvas.execution_basis import CanvasBasis, digest
-from app.services.generation_canvas.errors import diagnostic
+from app.services.generation_canvas.errors import CanvasDomainError, diagnostic
 from app.services.generation_canvas.store import CanvasStore
 from app.services.generation_canvas.current_state import CanvasCurrentState
 from app.services.task_service import TaskService, utcnow
@@ -33,8 +33,29 @@ def _accepted_at(run: CanvasRun) -> datetime:
     return created_at.replace(tzinfo=UTC) if created_at.tzinfo is None else created_at.astimezone(UTC)
 
 
+def accepted_production(node: CanvasRunNode) -> CanvasRunProduction | None:
+    """只投影受理快照中的直接制作关系，不从当前画布或上下游连线推导。"""
+    document = (node.execution_snapshot or {}).get('document', {})
+    for shot in document.get('cards', []):
+        if shot.get('type') != 'direction.shot':
+            continue
+        for item in shot.get('productions', []):
+            if item['model_card_id'] != node.card_id:
+                continue
+            position_id = item.get('position_id')
+            arrangement = next((alt for alt in shot.get('alternatives', [])
+                                if any(p['position_id'] == position_id for p in alt['production_positions'])), shot)
+            purpose = next((position['purpose'] for position in arrangement.get('production_positions', [])
+                            if position['position_id'] == position_id), None)
+            return CanvasRunProduction(shot_card_id=shot['id'], shot_id=shot.get('shot_id'),
+                                       role=item['role'], position_id=position_id, purpose=purpose,
+                                       alternative_id=arrangement.get('alternative_id'))
+    return None
+
+
 def _run_read(run: CanvasRun, nodes: Sequence[CanvasRunNode]) -> CanvasRunRead:
     return CanvasRunRead(id=run.id, canvas_id=run.canvas_id, lifecycle=run.lifecycle,
+                         production=accepted_production(nodes[0]) if len(nodes) == 1 else None,
                          accepted_at=_accepted_at(run),
                          nodes=[CanvasNodeRead.model_validate(node) for node in nodes])
 
@@ -76,35 +97,50 @@ class CanvasRuntime:
     def __init__(self, db: AsyncSession, project_id: str | None):
         self.db, self.project_id = db, project_id or None
 
+    async def _charge_risk(self, canvas_id: str, card_id: str) -> str | None:
+        """仅最近一次受理可触发新授权，按事件顺序区分同秒任务。"""
+        from sqlalchemy import Integer, cast
+        node = CanvasRunNode
+        cursor = cast(node.execution_snapshot['admitted_cursor'].as_string(), Integer)
+        latest = (await self.db.execute(select(node.stage, node.task_id).where(
+            node.canvas_id == canvas_id, node.card_id == card_id).order_by(cursor.desc()).limit(1))).first()
+        return latest.task_id if latest and latest.stage == 'tracking_stopped' else None
+
     async def precheck(self, canvas_id: str, command: CanvasPrecheckRequest) -> CanvasPrecheck:
         """预检不占用节点，令牌绑定当前修订和实际使用依据。"""
         canvas = await CanvasStore(self.db, self.project_id).get(canvas_id)
         from app.services.generation_canvas.planner import plan
         prepared = await plan(CanvasCurrentState(self.db, self.project_id), canvas, command)
         card_id = command.card_id
+        risk = await self._charge_risk(canvas_id, card_id)
         token = uuid4().hex if prepared['can_run'] else None
         if token:
             basis = prepared['basis']
             self.db.add(CanvasPreview(token=token, canvas_id=canvas_id, card_id=card_id,
                 revision=canvas.revision, basis_hash=basis.submission_inputs_hash(),
-                capability_hashes=basis.submission_capability_hashes(), expires_at=utcnow() + timedelta(minutes=10)))
+                capability_hashes={**basis.submission_capability_hashes(), 'production': basis.production_hash(), 'duplicate_charge': risk},
+                expires_at=utcnow() + timedelta(minutes=10)))
             await self.db.flush()
         target = prepared['nodes'][card_id]
-        return CanvasPrecheck(revision=canvas.revision, card_id=card_id, execution_nodes=list(prepared['nodes']),
+        return CanvasPrecheck(duplicate_charge_task_id=risk, revision=canvas.revision, card_id=card_id, execution_nodes=list(prepared['nodes']),
             reused_results=prepared['reused'], input=target['compiled'], model=target['basis']['model'],
             diagnostics=prepared['diagnostics'], can_run=prepared['can_run'], preview_token=token)
 
     async def submit(self, canvas_id: str, command: CanvasRunSubmit, *,
-                     operation_source: OperationSource = OperationSource.user) -> dict:
+                     operation_source: OperationSource = OperationSource.user, selection_card: str | None = None) -> dict:
         """同一事务固定单卡输入、创建任务并记录回执。"""
         from app.services.generation_canvas.planner import plan, start_node
         canvas = await CanvasStore(self.db, self.project_id).get(canvas_id, lock=True)
         request_hash = digest(command.model_dump(exclude={'request_id'}))
         receipt = await self._receipt(canvas_id, command.request_id, request_hash)
         if receipt:
+            if selection_card and receipt.get('card_id') != selection_card:
+                raise diagnostic('IDEMPOTENCY_CONFLICT', '请求与生成卡不符', {'card_id': selection_card}, status=409)
             return receipt
         preview = await self.db.get(CanvasPreview, command.preview_token)
-        if preview is None or preview.canvas_id != canvas_id or preview.revision != canvas.revision or preview.expires_at <= utcnow():
+        if (preview is None or preview.canvas_id != canvas_id or preview.expires_at <= utcnow()
+                or (selection_card and preview.card_id != selection_card)
+                or (preview.revision != canvas.revision and (not selection_card or preview.capability_hashes is None))):
             raise diagnostic('PREVIEW_STALE', '执行预检已过期，请重新预检', {'canvas_id': canvas_id}, status=409, blocks=['run'])
         prepared = await plan(CanvasCurrentState(self.db, self.project_id), canvas, CanvasPrecheckRequest(card_id=preview.card_id), lock_config=True)
         basis = prepared['basis']
@@ -114,6 +150,8 @@ class CanvasRuntime:
             raise diagnostic('PREVIEW_STALE', '所选模型或供应商不可用，请重新预检',
                              {**unavailable.target, 'capability': 'model_availability'}, status=409, blocks=['run'])
         same_inputs = basis_hash == preview.basis_hash
+        if selection_card and preview.revision != canvas.revision:
+            same_inputs = same_inputs and preview.capability_hashes.get('production') == basis.production_hash()
         if same_inputs and preview.capability_hashes is not None:
             _require_current_capability(basis, preview.capability_hashes)
         if not same_inputs or not prepared['can_run']:
@@ -125,6 +163,12 @@ class CanvasRuntime:
             occupied = await self.db.get(CanvasRunNode, occupancy.node_id)
             raise diagnostic('RUN_SCOPE_BUSY', f'卡片 {card_id} 仍由运行 {occupied.run_id} 占用，请等待真实终态后重新发起',
                 {'card_id': card_id, 'run_id': occupied.run_id, 'node_id': occupied.id}, status=409, blocks=['run'])
+        risk = await self._charge_risk(canvas_id, card_id)
+        if (command.acknowledge_duplicate_charge_for_task_id != risk
+                or (preview.capability_hashes or {}).get('duplicate_charge') != risk
+                or (risk and operation_source != OperationSource.user)):
+            raise diagnostic('DUPLICATE_CHARGE_RISK', '原请求可能已收费，请重新单卡预检并明确承担重复计费风险',
+                             {'card_id': card_id, 'task_id': risk}, status=409, blocks=['run'])
         run = CanvasRun(id=uuid4().hex, canvas_id=canvas_id, revision=canvas.revision)
         self.db.add(run)
         await self.db.flush()
@@ -142,6 +186,8 @@ class CanvasRuntime:
         node = CanvasRunNode(id=uuid4().hex, run_id=run.id, canvas_id=canvas_id, card_id=card_id,
             status='queued', stage='queued', basis=basis.public_basis, basis_hash=basis.basis_hash,
             execution_snapshot=private)
+        if risk:
+            node.basis = {**node.basis, 'acknowledge_duplicate_charge_for_task_id': risk}
         self.db.add(node)
         await self.db.flush()
         self.db.add(CanvasScopeOccupancy(canvas_id=canvas_id, card_id=card_id, node_id=node.id))
@@ -154,7 +200,10 @@ class CanvasRuntime:
             'accepted_at': _accepted_at(run).isoformat().replace('+00:00', 'Z'),
         })
         response = {'request_id': command.request_id, 'canvas_id': canvas_id, 'run_id': run.id,
-                    'task_ids': [node.task_id]}
+                    'card_id': card_id, 'task_ids': [node.task_id]}
+        production = accepted_production(node)
+        if production:
+            response['production'] = production.model_dump()
         self.db.add(CanvasRunReceipt(canvas_id=canvas_id, request_id=command.request_id, request_hash=request_hash, response=response))
         await self.db.flush()
         return response
@@ -166,6 +215,12 @@ class CanvasRuntime:
         receipt = await self.db.get(CanvasRunReceipt, (canvas_id, request_id))
         if not receipt:
             return None
+        if 'rejection' in receipt.response:
+            if (receipt.request_id == request_id and receipt.request_hash == request_hash
+                    and receipt.response['initiator'] == request_initiator(self.db)):
+                raise CanvasDomainError(409, detail=receipt.response['rejection'])
+            raise diagnostic('IDEMPOTENCY_CONFLICT', '请求身份已用于其他执行',
+                             {'canvas_id': canvas_id}, status=409, blocks=['run'])
         task_ids = receipt.response['task_ids']
         tasks = (await self.db.scalars(select(Task).where(Task.id.in_(task_ids)))).all()
         if (receipt.request_id != request_id or not tasks or {task.id for task in tasks} != set(task_ids)

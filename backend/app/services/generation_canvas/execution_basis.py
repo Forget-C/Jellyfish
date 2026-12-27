@@ -75,6 +75,22 @@ class CanvasBasis:
         '''本次编译目标所属画布。'''
         return self._document.id
 
+    def production_hash(self) -> str:
+        """跨修订确认时绑定制作归属，忽略画布坐标和显示名称。"""
+        for shot in self._document.cards:
+            if shot.type != 'direction.shot':
+                continue
+            for link in shot.productions:
+                if link.model_card_id != self.card.id:
+                    continue
+                owner = (shot.id, shot.shot_id, link.role, link.position_id)
+                for choice in [shot, *shot.alternatives]:
+                    for position in choice.production_positions:
+                        if position.position_id == link.position_id:
+                            return digest((owner, getattr(choice, 'alternative_id', None), position.purpose))
+                return digest(owner)
+        return digest(None)
+
     def submission_inputs_hash(self) -> str:
         """Bind the input and private route independently of the effective capability hashes."""
         execution = self._model_context.execution_config
@@ -242,6 +258,25 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
                              'audio': '当前模式本次不发送音轨设置，已保留卡片偏好'}[name],
                     target={'card_id': card.id, 'path': path},
                 ))
+        # 镜头制作承接只核对实际外发的参考与参数，保留普通独立卡的试发行为。
+        if compiled.media and any(link.model_card_id == card_id for shot in document.cards
+                                  if shot.type == 'direction.shot' for link in shot.productions):
+            conflicts = {
+                'VIDEO_REFERENCE_COMBINATION_OMITTED': '参考用途不能混用，请取消冲突用途或更换模型后再提交',
+                'VIDEO_MODE_DECLARATION_MISMATCH': '模型未声明支持当前模式，请更换模型或调整参考用途',
+                'VIDEO_REFERENCE_DECLARATION_MISMATCH': '参考数量超过模型声明上限，请调整参考或更换模型',
+            }
+            for diagnostic in compiled.diagnostics:
+                message = conflicts.get(diagnostic.code)
+                if diagnostic.code == 'VIDEO_PARAMETER_DECLARATION_MISMATCH':
+                    field = diagnostic.target['path'][-1]
+                    label = {'ratio': '画幅', 'resolution': '分辨率', 'seconds': '时长'}[field]
+                    message = f'当前模式未声明支持{label} {parameters.get(field)}，请调整{label}或更换模型'
+                if message:
+                    diagnostic.severity = 'error'
+                    diagnostic.blocks = ['run']
+                    diagnostic.message = message
+                    compiled.can_run = False
         if config and compiled.video_media is not None and preferences.get('audio') is not None and parameters.get('audio') is not None:
             profile = config.get('capability_profile') or {}
             mode = canvas_video_mode(compiled.video_media)
