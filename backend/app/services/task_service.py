@@ -111,15 +111,27 @@ async def plan_usage(db, task_id):
     plan_id = func.coalesce(Task.execution_progress['usage_plan'].as_string(),
                             Task.storyboard_interaction['usage_plan'].as_string()).label('plan')
     scope = select(Task.project_id, plan_id).where(Task.id == task_id).subquery()
-    receipts = await db.scalars(select(usage_projection()).where(
+    # 原任务的阶段回执冻结。对象任务迟到的可信分项只参与方案累计，每个调用号最多一份。
+    calls = case((Task.execution_progress['objects_basis'].as_string().is_not(None),
+                  Task.execution_progress['calls']))
+    receipts = await db.execute(select(usage_projection(), calls).where(
         Task.project_id == scope.c.project_id, plan_id == scope.c.plan))
     totals = {}
-    for receipt in receipts:
+    for receipt, records in receipts:
         totals['elapsed_ms'] = totals.get('elapsed_ms', 0) + receipt['elapsed_ms']
         for stage in receipt['stages'].values():
             for key, value in stage.items():
                 if key != 'elapsed_ms' and value is not None:
                     totals[key] = totals.get(key, 0) + value
+        for record in (records or {}).values():
+            if record['status'] != 'late':
+                continue
+            settled = record['settled']
+            for side in ('input', 'output'):
+                key = side + '_tokens'
+                totals[key] = totals.get(key, 0) + settled.get(side, 0)
+            if 'input' in settled and 'output' in settled:
+                totals['unavailable'] -= 1
     return totals
 
 

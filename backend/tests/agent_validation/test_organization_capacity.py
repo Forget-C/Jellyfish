@@ -38,31 +38,7 @@ def test_organization_capacity(capacity, count, case):
         answers[2] = ('', 400)
     answers = iter(answers)
     with workload(answers, provider_handler=provider) as (client, database, receipts, launch):
-        client.patch(MODEL, json=dict(capability_profile=dict(max_input_tokens=capacity))).raise_for_status()
-        path = CHAPTER + '/storyboard-drafts/' + str(uuid4())
-        query = dict(project_id='project')
-        names = ['红伞', '蓝帽', '白鞋']
-        raw = ''.join(name + '落地。' + '风' * 495 for name in names)
-        data(client.patch(CHAPTER, json=dict(raw_text=raw,
-                                            expected_basis_version=data(client.get(CHAPTER))['basis_version'])))
-        scenes = [dict(id=key, title=key, span=dict(start=i * 500, end=i * 500 + 500)) for i, key in enumerate('abc')]
-        draft = data(client.put(path, params=query, json=dict(revision=0, source_version=sha256(raw.encode()).hexdigest(),
-                                                            stage='configure', scenes=scenes)))
-        client.headers['X-Storyboard-Window'] = str(uuid4())
-        data(client.post(path + '/editor', params=query, json=dict(action='open')))
-        for key, name in zip('abc', names, strict=True):
-            body = dict(revision=draft['revision'], scene_id=key, scope='object', object_id='new',
-                        choices={'new': None}, object_kind='prop', object_action='add', object_name=name,
-                        object_span=dict(start=0, end=5))
-            draft = data(client.put(path + '/context', params=query, json=body))
-
-        def overview():
-            return data(client.get(path + '/cross-scene-objects', params=query))
-
-        before = overview()['items']
-        members = {row['candidate']['id']: row['task_id'] for row in before}
-        body = dict(request_id=str(uuid4()), revision=draft['revision'], scope='all', members=members, visible=members)
-        task, = data(client.post(path + '/object-organization', params=query, json=body))['organization_tasks']
+        task, path, query, before, members, overview = organize(client, capacity)
         if resume:
             stop, sent = {'resume-first': ('call-3', 2), 'resume-middle': ('call-4', 3)}.get(
                 case, ('organization-merge', 4))
@@ -202,3 +178,32 @@ def test_cross_batch_evidence_survives_only_with_compatible_endpoints(guard):
         assert result['links'][1]['missing'] == ['c']
     else:
         assert all(not link['effective'] for link in result['links'])
+
+
+def organize(client, capacity):
+    client.patch(MODEL, json=dict(capability_profile=dict(max_input_tokens=capacity))).raise_for_status()
+    path = CHAPTER + '/storyboard-drafts/' + str(uuid4())
+    query = dict(project_id='project')
+    names = ['红伞', '蓝帽', '白鞋']
+    raw = ''.join(name + '落地。' + '风' * 495 for name in names)
+    data(client.patch(CHAPTER, json=dict(raw_text=raw,
+                                        expected_basis_version=data(client.get(CHAPTER))['basis_version'])))
+    scenes = [dict(id=key, title=key, span=dict(start=i * 500, end=i * 500 + 500)) for i, key in enumerate('abc')]
+    draft = data(client.put(path, params=query, json=dict(revision=0, source_version=sha256(raw.encode()).hexdigest(),
+                                                        stage='configure', scenes=scenes)))
+    client.headers['X-Storyboard-Window'] = str(uuid4())
+    data(client.post(path + '/editor', params=query, json=dict(action='open')))
+    for key, name in zip('abc', names, strict=True):
+        body = dict(revision=draft['revision'], scene_id=key, scope='object', object_id='new',
+                    choices={'new': None}, object_kind='prop', object_action='add', object_name=name,
+                    object_span=dict(start=0, end=5))
+        draft = data(client.put(path + '/context', params=query, json=body))
+
+    def overview():
+        return data(client.get(path + '/cross-scene-objects', params=query))
+
+    before = overview()['items']
+    members = {row['candidate']['id']: row['task_id'] for row in before}
+    body = dict(request_id=str(uuid4()), revision=draft['revision'], scope='all', members=members, visible=members)
+    task, = data(client.post(path + '/object-organization', params=query, json=body))['organization_tasks']
+    return task, path, query, before, members, overview
