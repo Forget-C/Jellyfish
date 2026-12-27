@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApplyDesign } from './ApplyDesign';
+import type { CorrectionChoice } from './CorrectionChoice';
 import type { ManualObject } from './ManualObject';
 import type { MergeShots } from './MergeShots';
 import type { ObjectDecision } from './ObjectDecision';
@@ -17,6 +18,7 @@ import type { SharedLook } from './SharedLook';
 import type { SplitShot } from './SplitShot';
 import type { VideoPosition } from './VideoPosition';
 export type PlanSave = {
+    corrections?: (CorrectionChoice | null);
     /**
      * 同镜主拍法的完整视频安排
      */

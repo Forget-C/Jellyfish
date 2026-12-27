@@ -352,7 +352,23 @@ class VideoPosition(BaseModel, extra="forbid", allow_inf_nan=False, str_strip_wh
     references: list[Literal["image", "video", "audio"]] = Field(default_factory=list)
 
 
+class CorrectionChoice(BaseModel, extra="forbid"):
+    """按任务回执共同处理已展示的局部修正。"""
+    task_ids: list[str] = Field(min_length=1)
+    action: Literal["adopt", "reject", "defer"]
+    reason: Annotated[str, Field(max_length=500)] = ""
+
+    @model_validator(mode="after")
+    def check_choice(self):
+        if len(set(self.task_ids)) != len(self.task_ids) or any(not key.strip() for key in self.task_ids):
+            raise ValueError("请选择不同的任务")
+        if self.action != "adopt" and not self.reason.strip():
+            raise ValueError("请填写拒绝或暂缓原因")
+        return self
+
+
 class PlanSave(BaseModel):
+    corrections: CorrectionChoice | None = None
     plan_video: list[VideoPosition] | None = Field(None, min_length=1, description="同镜主拍法的完整视频安排")
     adopt_structure: str | None = Field(None, min_length=1, max_length=64, description="采用本修订明确授权的结构建议")
     adopt_draft: str | None = Field(None, min_length=1, max_length=64, description="采用已审分镜任务中的合格镜头")
