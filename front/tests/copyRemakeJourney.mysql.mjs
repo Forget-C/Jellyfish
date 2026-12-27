@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
+const updateLayouts = process.env.S05A3_LAYOUTS === "actorUpdate"
 const { api, studio, origin, device, cleanup } = await storyRuntime({
-  prefix: 's05a4_t51-', port: 25512, apiPort: 25513, env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
+  prefix: 's05a4_t51-', port: updateLayouts ? 25639 : 25512, apiPort: updateLayouts ? 26639 : 25513, env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -149,6 +150,10 @@ try {
   const edited = await snapshot()
   assert.equal(edited[2].actor.facial_features, '眉尾浅疤')
   for (const i of [0, 1, 3]) assert.deepEqual(edited[i], initial[i])
+  if (updateLayouts) {
+    const { actorUpdateLayouts } = await import('./actorUpdateLayouts.mjs')
+    await actorUpdateLayouts({ device, origin, send, snapshot, libraryUrl: path(library), edited })
+  }
   for (const push of [true, false]) {
     if (!push) await edit(library, '左眉有痣', '眉尾浅疤')
     const saved = await snapshot()

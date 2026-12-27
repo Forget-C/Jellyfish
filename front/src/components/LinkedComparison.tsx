@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type Ref, useState } from 'react'
 import { Button, Input, Space } from 'antd'
 import { ListComparison } from './ListComparison'
 
@@ -17,6 +17,7 @@ type Group = {
 type Decision = { id: string; choice: Choice; values: { id: string; value: string }[] }
 type Props = {
   navigate?: boolean
+  submitRef?: Ref<HTMLButtonElement>
   bulk?: {
     scope: string; excluded: string; keep: string; accept: string; reverse: string; compact: string; reset: string
     filtered: string
@@ -37,7 +38,7 @@ type Props = {
 }
 
 /** 每轮核对使用新 key。目标为已决定的完整组，业务控制提交锁与反馈，失败后保留输入。 */
-export function LinkedComparison({ navigate, groups, labels, batch, bulk, deferLabel, processing, feedback, onSubmit }: Props) {
+export function LinkedComparison({ submitRef, navigate, groups, labels, batch, bulk, deferLabel, processing, feedback, onSubmit }: Props) {
   const [filter, setFilter] = useState('')
   const [choices, setChoices] = useState(new Map<string, Choice>())
   const [drafts, setDrafts] = useState(() => bulk?.saved ?? new Map<string, Map<string, string>>())
@@ -134,7 +135,7 @@ export function LinkedComparison({ navigate, groups, labels, batch, bulk, deferL
     </>}
     {sections}
     <p role="status">{feedback}</p>
-    <Button disabled={processing || !decisions.length} onClick={() => onSubmit({
+    <Button ref={submitRef} disabled={processing || !decisions.length} onClick={() => onSubmit({
       intent: trial ? 'batch' : 'submit', targets: decisions.map(item => item.id), decisions,
     })}>{trial && batch ? batch.submit : labels.submit}</Button>
   </div>
