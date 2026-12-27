@@ -48,6 +48,7 @@ class PromptDraft(PositionPrompt):
 
 
 class DirectionRequest(BaseModel):
+    prompt_review: list[PositionPrompt] | None = Field(None, min_length=1, description="只读核对单份正文或同镜同拍法按时序连续的片段正文")
     writing: PromptDraft | None = Field(None, description='单独授权对该位置的现稿和已选引用智能编写')
     shot_review: ShotReview | None = None
     model_config = ConfigDict(extra='forbid')

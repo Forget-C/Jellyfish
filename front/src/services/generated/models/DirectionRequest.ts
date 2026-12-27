@@ -2,10 +2,15 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { PositionPrompt } from './PositionPrompt';
 import type { PromptDraft } from './PromptDraft';
 import type { ShotReview } from './ShotReview';
 import type { StructureRequest } from './StructureRequest';
 export type DirectionRequest = {
+    /**
+     * 只读核对单份正文或同镜同拍法按时序连续的片段正文
+     */
+    prompt_review?: (Array<PositionPrompt> | null);
     /**
      * 单独授权对该位置的现稿和已选引用智能编写
      */
