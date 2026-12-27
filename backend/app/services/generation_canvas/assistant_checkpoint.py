@@ -20,6 +20,7 @@ from app.schemas.interaction import ChatToolCall
 from app.services.chat.tool_calls import TOOL_EVENTS, advance_tool_call
 from app.services.generation_canvas.assistant_events import CARDS_READ, append_custom_event, publish_events, publish_skill_event, publish_tool_event, tool_call_read
 
+CHECKPOINT_FULL = 'Canvas assistant checkpoint exceeds the turn limit'
 CHECKPOINT_LIMIT = 8 * 1024 * 1024
 CHECKPOINT_DATA_LIMIT = 32 * 1024 * 1024
 MEDIA_KEY = '__jellyfish_canvas_checkpoint_media__'
@@ -135,10 +136,10 @@ class CanvasGraphSnapshot(InMemorySaver):
         payload = (self.storage, [(key, list(inner.items())) for key, inner in self.writes.items()], list(self.blobs.items()))
         codec, data = self._serialize.dumps_typed(payload)
         if len(data) > CHECKPOINT_DATA_LIMIT:
-            raise HTTPException(422, 'Canvas assistant checkpoint exceeds the turn limit')
+            raise HTTPException(422, CHECKPOINT_FULL)
         snapshot = codec.encode() + b'\0' + compress(data, 1)
         if len(snapshot) > CHECKPOINT_LIMIT:
-            raise HTTPException(422, 'Canvas assistant checkpoint exceeds the turn limit')
+            raise HTTPException(422, CHECKPOINT_FULL)
         return snapshot
 
 

@@ -50,7 +50,7 @@ from app.services.generation_canvas.assistant_execution import (
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
 from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
 from app.services.generation_canvas.assistant_checkpoint import (
-    CanvasCheckpointer, CheckpointMediaUnavailable, assistant_lease_heartbeat, assistant_lease_now,
+    CHECKPOINT_FULL, CanvasCheckpointer, CheckpointMediaUnavailable, assistant_lease_heartbeat, assistant_lease_now,
 )
 from app.services.generation_canvas.assistant_context import (
     CANVAS_PAGE_SIZE, CANVAS_READ_DESCRIPTION, CanvasReadOptions, CanvasReadReference, canvas_read_page,
@@ -1629,6 +1629,12 @@ class CanvasAssistant:
             partial_reply = error.partial_reply if isinstance(error, CanvasContextLimit) else ''
             prose = max((progress.get('reply') or '', partial_reply), key=len)
             notices = [prose, _failure_notice(error, error_code)]
+            if error.detail == CHECKPOINT_FULL:
+                saved = '保留上一个执行图检查点' if failed_session.pending_checkpoint else '尚无可恢复的执行图检查点'
+                notices[-1] = (
+                    f'已达检查点容量上限。会话已保存至事件 {failed_session.event_cursor}，{saved}。'
+                    '本次图更新未保存。已记录的决定、回执和正文仍可查看，请核对后缩小范围再提问。'
+                )
             read_cards = []
             if error_code == CONTEXT_LIMIT_ERROR:
                 notices.append(CONTEXT_LIMIT_NOTICE)
