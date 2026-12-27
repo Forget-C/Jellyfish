@@ -2570,19 +2570,25 @@ async def test_late_division_does_not_adopt_analysis(chapter_task_client, monkey
     original = (await client.get(draft)).json()['data']['adopted_understanding']
     started, release = Event(), Event()
 
-    class Model(_MockChatModel):
-        def _generate(self, prompts, **kwargs):
-            args = json.loads(prompts[-1].content)
-            if 'raw_text' in args:
-                self._response = json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')]))
-            else:
-                started.set()
-                assert release.wait(15)
-                self._response = json.dumps(dict(scenes=[dict(title='雨后', excerpt=raw, purpose='天气变化')]))
-            return super()._generate(prompts, **kwargs)
+    def model_factory(*, authorize, **_):
+        class Model(_MockChatModel):
+            def _generate(self, prompts, **kwargs):
+                # 模拟提供方接收前必须通过真实发送核准，否则接管会正确识别为未发。
+                asyncio.run(authorize(dict(model='gpt-4o', max_tokens=kwargs['max_tokens'],
+                                           messages=[dict(role='user', content=prompts[-1].content)])))
+                args = json.loads(prompts[-1].content)
+                if 'raw_text' in args:
+                    self._response = json.dumps(dict(classifications=[dict(excerpt=raw, category='剧情正文')]))
+                else:
+                    started.set()
+                    assert release.wait(15)
+                    self._response = json.dumps(dict(scenes=[dict(title='雨后', excerpt=raw, purpose='天气变化')]))
+                return super()._generate(prompts, **kwargs)
+
+        return Model('')
 
     work = asyncio.create_task(execute_chapter_tasks(
-        sessions, monkeypatch, None, model_factory=lambda **_: Model(''), policy=policy))
+        sessions, monkeypatch, None, model_factory=model_factory, policy=policy))
     try:
         assert await asyncio.to_thread(started.wait, 10)
         if interruption == 'cancel':
