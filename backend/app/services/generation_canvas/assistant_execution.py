@@ -1,0 +1,147 @@
+"""画布主轮次沿用会话租约。外发预占与回包分别在短事务内更新原轮进展。"""
+
+from contextvars import ContextVar
+from uuid import uuid4
+
+from fastapi import HTTPException
+from langchain_core.messages import convert_to_messages
+
+from app.agent_execution import (
+    BasisCheck, CallDecision, ExecutionContext, ExecutionControl, ExecutionFeedback, ExecutionPolicy,
+    ExecutionRules, ModelCheck, admit,
+)
+from app.core.integrations.media_provider import ProviderDataError
+from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
+from app.services.chat.tool_results import model_input_tokens
+from app.services.execution_limits import OPERATION_LIMITS
+from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
+from app.services.generation_canvas.store import CanvasStore
+from app.services.llm.execution_ledger import OUTPUT_KEYS, reserve_request, settle_request
+from app.services.llm.task_dispatch import on_dispatch_loop
+
+
+specialist_id = ContextVar('canvas_specialist', default=None)
+
+
+def configure_output(params, caps):
+    """保持已声明的提供方参数。缺省上限沿用聊天默认值并受模型窗口约束。"""
+    options = {**params, **(params.get('model_kwargs') or {}), **(params.get('extra_body') or {})}
+    if not any(key in options for key in OUTPUT_KEYS):
+        params['max_tokens'] = caps.max_output_tokens or min(65_536, (caps.context_window or 131_072) // 2)
+
+
+def _admit(principal, state, owner, caps):
+    limits = state.get('limits')
+    if not isinstance(limits, dict) or any(
+            type(limits.get(key)) is not int or not 0 <= limits[key] <= maximum
+            for key, maximum in OPERATION_LIMITS.items()):
+        raise HTTPException(409, 'Canvas assistant execution limits unavailable')
+    scope = frozenset({state['scope']})
+    decision = admit(ExecutionContext(
+        principal=principal, carrier='turn', carrier_id=state['scope'], operation_id=state['operation_id'],
+        goal=state['goal'], scope=scope, authorized_scope=scope, basis=state['basis'],
+        supports_tools=caps.tool_results, claim_id=owner,
+    ), ExecutionPolicy(requests=limits['requests'], tools=limits['tools'], corrections=limits['corrections']))
+    if decision.action != 'request':
+        raise HTTPException(409, 'Canvas assistant execution not admitted')
+    return decision
+
+
+def accept_turn(access, session, request, model_id, caps, deadline, previous):
+    """接续可更新本次目标与模型，但不得重置原操作累计或更换受理主体。"""
+    principal = access.access.principal
+    identity = dict(initiator=principal.user.user_id, tenant_id=principal.membership.tenant_id,
+                    project_id=access.project_id,
+                    scope=f"canvas:{access.canvas_id}:{session.conversation_generation}:{request['request_id']}")
+    if previous is None:
+        state = {**identity, 'operation_id': uuid4().hex, 'limits': {**OPERATION_LIMITS, 'seconds': deadline}}
+    else:
+        state = previous.get('execution_progress')
+        if not state:
+            raise HTTPException(409, 'Canvas assistant execution limits unavailable')
+        if any(state.get(key) != value for key, value in identity.items()):
+            raise HTTPException(409, 'Canvas assistant execution changed')
+    state = {**state, 'model_id': model_id, 'basis': CanvasStore.command_digest(request),
+             'goal': 'canvas_reply', 'native_tools': caps.tool_results,
+             'stream': bool(request.get('stream_reply') and caps.native_streaming)}
+    _admit(principal, state, access.token, caps)
+    return state
+
+
+def _reservation(state):
+    """仅允许在原操作内核实过的模型回执支持下一步。"""
+    def reserve(admission, ledger, facts, work):
+        rules = ExecutionRules(admission, ledger)
+        model = state['model_id']
+        basis = BasisCheck(version_current=True, references_current=True, model=ModelCheck(model, model, enabled=True))
+        result = None
+
+        def receipt(ref):
+            record = ledger.calls[ref.call_id]
+            request = state['requests'][ref.call_id]
+            if (record.ref == ref and ref.scope == admission.context.scope
+                    and request['operation'] == admission.context.operation_id
+                    and request.get('finish_reason') in ('stop', 'tool_calls')):
+                return CallDecision(record.status, ledger)
+            return CallDecision('unmatched', ledger)
+
+        def decide(request):
+            nonlocal result
+            reviewed = frozenset(call.ref for call in ledger.calls.values() if control.receipt(call.ref) == 'success')
+            result = rules.decide(facts, basis, ExecutionFeedback(frozenset(), local=True),
+                                  work=request, reviewed=reviewed)
+            return result
+
+        control = ExecutionControl(rules.check, decide, receipt)
+        control.decide(work)
+        return result
+
+    return reserve
+
+
+async def reserve_reply(access, db, body, caps, model_id):
+    """传输层仅在实际发送前调用。预占提交后才返回原调用专属结算函数。"""
+    session = await db.get(CanvasAssistantSession, access.canvas_id, with_for_update=True, populate_existing=True)
+    pending = session.pending_request if session else None
+    state = (pending or {}).get('execution_progress')
+    if (not state or session.pending_token != access.token or not session.pending_until
+            or session.pending_until <= assistant_lease_now() or state['model_id'] != model_id):
+        raise HTTPException(409, 'Canvas assistant execution unavailable')
+    decision = _admit(access.access.principal, state, access.token, caps)
+    estimate = None
+    if 'messages' in body:
+        size = model_input_tokens(convert_to_messages(body['messages']), None, body.get('tools', []))
+        estimate = ('chat_messages', size)
+    # 只读同批专项并发时，其他专项的未回包调用仍在共享预算中占用额度。
+    # 当前专项只检查自身重发风险，主答必须等所有调用核实后才能继续。
+    specialist = specialist_id.get()
+    siblings = {key: call for key, call in state.get('calls', {}).items()
+                if specialist and call['status'] == 'reserved' and call['ref']['owner'] == access.token
+                and state['requests'][key].get('specialist') not in (None, specialist)}
+    if siblings:
+        state = {**state, 'calls': {k: v for k, v in state['calls'].items() if k not in siblings}}
+    try:
+        state, ref = reserve_request(state, decision, body, caps, access.token, session.pending_token,
+                                     input_estimate=estimate, reserve=_reservation(state))
+    except ProviderDataError as error:
+        raise HTTPException(409, 'Canvas assistant request not allowed') from error
+    state['calls'].update(siblings)
+    state['requests'][ref.call_id].update(model_id=model_id, specialist=specialist)
+    session.pending_request = {**pending, 'execution_progress': state}
+    turn_id = pending['command']['request_id']
+    await db.commit()
+
+    async def settle(response):
+        async with access.progress_lock, access.access.session() as writer, writer.begin():
+            current = await writer.get(CanvasAssistantSession, access.canvas_id, with_for_update=True)
+            latest = (current.pending_request or {}) if current else {}
+            progress = latest.get('execution_progress') or {}
+            if ref.call_id in progress.get('calls', {}):
+                updated, _ = settle_request(progress, ref, response, current.pending_token == ref.owner)
+                current.pending_request = {**latest, 'execution_progress': updated}
+                return
+            turn = await writer.get(CanvasAssistantTurn, (access.canvas_id, turn_id), with_for_update=True)
+            if turn and ref.call_id in (turn.execution_progress or {}).get('calls', {}):
+                turn.execution_progress, _ = settle_request(turn.execution_progress, ref, response, False)
+
+    return on_dispatch_loop(settle)

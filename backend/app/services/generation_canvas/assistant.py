@@ -40,6 +40,7 @@ from app.schemas.canvas_assistant_edit import CanvasAssistantProposal, CanvasAss
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
 from app.schemas.generation_canvas import CanvasDocument, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
+from app.services.generation_canvas.assistant_execution import accept_turn, configure_output
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, reusable_history
 from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
 from app.services.generation_canvas.assistant_checkpoint import (
@@ -471,6 +472,7 @@ class CanvasAssistant:
             canvas_id=session.canvas_id, request_id=source_id, sequence=session.sequence, text=command['text'],
             model_id=pending['model_id'], reply=pending.get('failure_reply') or (pending.get('progress') or {}).get('reply') or '',
             stopped=True, context=pending['context'], tool_results=pending.get('tool_results'),
+            execution_progress=pending.get('execution_progress'),
             subtasks=pending_canvas_subtasks(pending),
             revises=command['revises'], repairs=command.get('repairs'),
             instructions=pending.get('instructions'), revises_field=command.get('revises_field'),
@@ -524,11 +526,13 @@ class CanvasAssistant:
             raise HTTPException(422, 'ASSISTANT_TEXT_CAPABILITY_REQUIRED')
         return model, provider, capability
 
-    async def _model_client(self, model, provider, capability, *, stream_reply=False, authorize=None):
+    async def _model_client(self, model, provider, capability, *, stream_reply=False, authorize=None, turn=False):
         """Resolve the provider transport needed to deliver the model's actual media inputs."""
         streaming_disabled = not capability.native_streaming
 
         def configure(params):
+            if turn:
+                configure_output(params, capability)
             if streaming_disabled:
                 params.update(streaming=False, disable_streaming=True)
             elif stream_reply:
@@ -633,6 +637,7 @@ class CanvasAssistant:
             canvas_id=canvas_id, request_id=command.request_id, sequence=session.sequence,
             text=command.text, model_id=pending['model_id'], reply=progress.get('reply') or '',
             context=pending.get('context'), tool_results=pending.get('tool_results'),
+            execution_progress=pending.get('execution_progress'),
             subtasks=pending_canvas_subtasks(pending),
             question_answers=[*pending.get('answers', []), answer.model_dump(mode='json')],
             instructions=pending.get('instructions'), canvas_references=command.model_dump(mode='json')['canvas_references'],
@@ -947,9 +952,12 @@ class CanvasAssistant:
             self.db.access, self.store.project_id, canvas_id, token,
             tuple(dependencies), tuple((history_media | sources).values()),
         )
+        execution = accept_turn(access, session, request, model_id, capability, MODEL_DEADLINE_SECONDS,
+                                pending if resuming else None)
         client = await self._model_client(model, provider, capability, stream_reply=command.stream_reply,
-                                          authorize=access.dispatch(model, provider, budget))
-        session.pending_request = {'initiator_user_id': self.db.access.principal.user.user_id, 'history_ids': history_ids,
+                                          authorize=access.dispatch(model, provider, budget, capability), turn=True)
+        session.pending_request = {'execution_progress': execution,
+                                   'initiator_user_id': self.db.access.principal.user.user_id, 'history_ids': history_ids,
                                    'command': request, 'model_id': model_id, 'context': context, 'referenced': referenced,
                                    'referenced_cards': referenced_cards,
                                    'reference_evidence': reference_evidence,
@@ -1116,6 +1124,7 @@ class CanvasAssistant:
                     if stopped is not None:
                         return stopped
                     raise HTTPException(409, 'Canvas assistant reply lease expired')
+                execution_progress = session.pending_request.get('execution_progress')
                 tool_results = session.pending_request.get('tool_results')
                 session.pending_token = session.pending_until = None
                 session.pending_request = session.pending_checkpoint = None
@@ -1217,6 +1226,7 @@ class CanvasAssistant:
                 turn = CanvasAssistantTurn(
                     canvas_id=canvas_id, sequence=session.sequence, request_id=command.request_id,
                     model_id=model_id, text=command.text, reply=reply, context=context, tool_results=tool_results,
+                    execution_progress=execution_progress,
                     attachments=attachments,
                     skills=[skill.model_dump() for skill in skills], question_answers=answers or None,
                     subtasks=[item.model_dump(mode='json') for item in delegation.results.values()] if delegation else None,
@@ -1353,6 +1363,7 @@ class CanvasAssistant:
             canvas_id=session.canvas_id, request_id=command.request_id, sequence=session.sequence,
             text=command.text, model_id=pending['model_id'], reply=pending['failure_reply'],
             context=pending.get('context'), tool_results=pending.get('tool_results'),
+            execution_progress=pending.get('execution_progress'),
             subtasks=pending_canvas_subtasks(pending),
             revises=command.revises, repairs=command.repairs,
             revises_field=command.revises_field.model_dump() if command.revises_field else None,

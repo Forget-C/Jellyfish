@@ -150,7 +150,7 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
         self.access = access
         self._sessions = db.access.sessions()
         self._canvas_id, self._token = canvas_id, token
-        self._lock = asyncio.Lock()
+        self._lock = access.progress_lock
         self._execution_budget = execution_budget
 
     @staticmethod
