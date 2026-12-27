@@ -232,6 +232,24 @@ const provider = createHttpServer(async (request, response) => {
       choices: [{ index: 0, finish_reason: message.tool_calls ? 'tool_calls' : 'stop', message }] })
     return
   }
+  if (refreshOnly && reading?.startsWith('中断回归')) {
+    const reason = reading.slice(4)
+    assert.ok(stream)
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    const chunk = (delta, finish_reason = null) => response.write('data: ' + JSON.stringify({
+      id: 'partial', model, choices: [{ index: 0, delta, finish_reason }],
+    }) + '\n\n')
+    chunk({ role: 'assistant', content: '尚未写完第' + refreshRequests.length + '段。' })
+    if (reason === 'tool') {
+      chunk({ tool_calls: [{ index: 0, id: 'unfinished', type: 'function',
+        function: { name: 'preview_canvas_changes', arguments: '{"groups":[' } }] })
+    }
+    await new Promise(resolve => replyGates.set(reading, resolve))
+    if (reason === 'disconnect' || reason === 'tool') return response.destroy()
+    chunk({}, reason)
+    response.end('data: [DONE]\n\n')
+    return
+  }
   const streamedRegression = reading?.startsWith('流式回归')
   const lostReplyReceipt = /^(?:草稿)?完成回执丢失(?:自由|分镜)?$/.test(reading ?? '')
   if (streamedRegression || lostReplyReceipt) {

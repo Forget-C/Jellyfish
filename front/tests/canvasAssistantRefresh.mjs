@@ -73,4 +73,43 @@ export async function verifyCanvasRefresh({ page, panel, open, free, canvasApi, 
   assert.equal(refreshRequests.length, 2)
   assert.ok(refreshRequests[1].messages.some(message => message.tool_call_id === 'stream-context'))
   console.log('Refresh verified', receipt.cursor, partial.cursor, saved.cursor, refreshRequests.length)
+
+  for (const [reason, notice] of [['length', '截断'], ['content_filter', '拒绝'], ['disconnect', '连接中断'], ['tool', '连接中断']]) {
+    const input = '中断回归' + reason
+    const count = refreshRequests.length
+    const fragment = '尚未写完第' + (count + 1) + '段。'
+    const acceptance = page.waitForResponse(response => response.url().includes('/turns') && response.status() === 202)
+    await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(input)
+    await panel.getByRole('button', { name: '发送消息' }).click()
+    const current = (await (await acceptance).json()).data
+    for (let i = 0; i < 80 && !replyGates.has(input); i++) await delay(50)
+    assert.ok(replyGates.has(input))
+    await reload()
+    await panel.getByText(fragment, { exact: true }).waitFor()
+    const active = (await snapshot()).pending_progress
+    assert.equal(active.reply, fragment)
+    if (reason === 'tool') assert.equal(active.phase, 'generating_proposal')
+    replyGates.get(input)()
+    let state
+    for (let i = 0; i < 80; i++) {
+      state = await snapshot()
+      if (!state.pending_progress?.streaming) break
+      await delay(50)
+    }
+    console.log(reason, state.pending_progress?.reply, current.cursor, state.cursor)
+    assert.ok(state.pending_progress?.reply.includes(notice))
+    await reload()
+    await panel.getByText(fragment, { exact: true }).waitFor()
+    const reopened = await snapshot()
+    assert.equal(reopened.pending_request.request_id, current.turn_id)
+    assert.equal(reopened.pending_progress.reply, state.pending_progress.reply)
+    assert.equal(reopened.pending_progress.tool_calls?.length ?? 0, 0)
+    assert.ok(!reopened.turns.some(item => item.request_id === current.turn_id))
+    const events = await read(current.cursor)
+    assert.equal(events.at(-1).cursor, reopened.cursor)
+    assert.equal(events.at(-1).type, 'turn.interrupted')
+    assert.equal(events.at(-1).detail.reply, reopened.pending_progress.reply)
+    assert.ok(!events.some(event => event.detail?.proposal))
+    assert.equal(refreshRequests.length, count + 1)
+  }
 }

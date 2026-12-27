@@ -8,9 +8,12 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from langchain_core.messages import convert_to_messages
+from pydantic import TypeAdapter
 
 from app.agent_execution import (
-    BasisCheck, CallDecision, Correction, ExecutionContext, ExecutionControl, ExecutionFeedback, ExecutionPolicy,
+    BasisCheck, BudgetLayer, CallDecision, CallLedger, CallRecord, CallRef, Correction, Eligibility,
+    ExecutionBudget, ExecutionContext, ExecutionControl, ExecutionFeedback, ExecutionPolicy,
+    WorkRequest, record_call,
     ExecutionRules, ModelCheck, Problem, admit,
 )
 from app.core.contracts.model_provider import DispatchStopped
@@ -21,7 +24,7 @@ from app.services.execution_limits import OPERATION_LIMITS
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit
 from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
 from app.services.generation_canvas.store import CanvasStore
-from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch, reserve_request, settle_request
+from app.services.llm.execution_ledger import OUTPUT_KEYS, has_pending_dispatch, reserve_request, save_ledger, settle_request
 from app.services.llm.task_dispatch import on_dispatch_loop
 
 
@@ -46,7 +49,7 @@ def configure_output(params, caps):
         params['max_tokens'] = caps.max_output_tokens or min(65_536, (caps.context_window or 131_072) // 2)
 
 
-def _admit(principal, state, owner, caps):
+def _admit(principal, state, owner, native_tools):
     limits = state.get('limits')
     if not isinstance(limits, dict) or any(
             type(limits.get(key)) is not int or not 0 <= limits[key] <= maximum
@@ -56,7 +59,7 @@ def _admit(principal, state, owner, caps):
     decision = admit(ExecutionContext(
         principal=principal, carrier='turn', carrier_id=state['scope'], operation_id=state['operation_id'],
         goal=state['goal'], scope=scope, authorized_scope=scope, basis=state['basis'],
-        supports_tools=caps.tool_results, claim_id=owner,
+        supports_tools=native_tools, claim_id=owner,
     ), ExecutionPolicy(requests=limits['requests'], tools=limits['tools'], corrections=limits['corrections']))
     if decision.action != 'request':
         raise HTTPException(409, 'Canvas assistant execution not admitted')
@@ -98,7 +101,7 @@ def accept_turn(access, session, request, model_id, caps, deadline, previous):
     state = {**state, 'model_id': model_id, 'basis': CanvasStore.command_digest(request),
              'goal': 'canvas_reply', 'native_tools': caps.tool_results,
              'stream': bool(request.get('stream_reply') and caps.native_streaming)}
-    _admit(principal, state, access.token, caps)
+    _admit(principal, state, access.token, caps.tool_results)
     return state
 
 
@@ -112,6 +115,11 @@ def _reservation(state):
 
         def receipt(ref):
             record = ledger.calls[ref.call_id]
+            if ref.kind == 'tool':
+                tool = state.get('tools', {}).get(ref.call_id)
+                if tool and tool['operation'] == admission.context.operation_id and ref.scope == admission.context.scope:
+                    return CallDecision(record.status, ledger)
+                return CallDecision('unmatched', ledger)
             request = state['requests'][ref.call_id]
             if (record.ref == ref and ref.scope == admission.context.scope
                     and request['operation'] == admission.context.operation_id
@@ -121,7 +129,7 @@ def _reservation(state):
 
         def decide(request):
             nonlocal result
-            reviewed = frozenset(call.ref for call in ledger.calls.values() if control.receipt(call.ref) == 'success')
+            reviewed = frozenset(call.ref for call in ledger.calls.values() if control.receipt(call.ref) in ('success', 'executed'))
             result = rules.decide(facts, basis, ExecutionFeedback(frozenset(), local=True),
                                   work=request, reviewed=reviewed)
             return result
@@ -145,6 +153,45 @@ def _reservation(state):
     return reserve
 
 
+class IncompleteCanvasReply(DispatchStopped):
+    """中止未完成的模型调用，避免执行图使用残片或再次请求。"""
+
+
+_LAYERS = TypeAdapter(dict[str, BudgetLayer])
+_CALLS = TypeAdapter(dict[str, CallRecord])
+
+
+async def start_canvas_read(access, options, *, source, call_id=None, reference=None):
+    """在进入实际查证时累计一次。拦截和回执复用均在此前完成，查证结果另由检查点保存。"""
+    await access.verify()
+    async with access.progress_lock, access.access.session() as db, db.begin():
+        session = await db.get(CanvasAssistantSession, access.canvas_id, with_for_update=True)
+        pending = session.pending_request if session else None
+        state = (pending or {}).get('execution_progress')
+        if (not state or session.pending_token != access.token or not session.pending_until
+                or session.pending_until <= assistant_lease_now()):
+            raise HTTPException(409, 'Canvas assistant execution unavailable')
+        principal = access.access.principal
+        admission = _admit(principal, state, access.token, state['native_tools'])
+        layers = _LAYERS.validate_python(state['layers']) if 'layers' in state else {
+            key: BudgetLayer(state['limits'].copy()) for key in ('task', 'operation')
+        }
+        ledger = CallLedger(admission.policy.bound(ExecutionBudget(layers)), _CALLS.validate_python(state.get('calls', {})))
+        context = admission.context
+        ref = CallRef(uuid4().hex, access.token, 'tool', scope=context.scope)
+        facts = Eligibility(principal=principal, operation_id=context.operation_id, scope=context.scope,
+                            current_claim=session.pending_token, access=True, approved=True)
+        result = _reservation(state)(admission, ledger, facts, WorkRequest(ref, tool_value='evidence'))
+        if result.decision.action != 'continue':
+            raise HTTPException(409, 'Canvas assistant read not allowed')
+        state = save_ledger(state, record_call(result.ledger, ref, 'executed').ledger)
+        arguments = {'options': options.model_dump(mode='json'), 'reference': reference}
+        receipt = dict(operation=context.operation_id, basis=context.basis, name='read_canvas', source=source,
+                       tool_call_id=call_id, digest=CanvasStore.command_digest(arguments))
+        state['tools'] = {**state.get('tools', {}), ref.call_id: receipt}
+        session.pending_request = {**pending, 'execution_progress': state}
+
+
 async def reserve_reply(access, db, body, caps, model_id):
     """传输层仅在实际发送前调用。预占提交后才返回原调用专属结算函数。"""
     session = await db.get(CanvasAssistantSession, access.canvas_id, with_for_update=True, populate_existing=True)
@@ -153,7 +200,7 @@ async def reserve_reply(access, db, body, caps, model_id):
     if (not state or session.pending_token != access.token or not session.pending_until
             or session.pending_until <= assistant_lease_now() or state['model_id'] != model_id):
         raise HTTPException(409, 'Canvas assistant execution unavailable')
-    decision = _admit(access.access.principal, state, access.token, caps)
+    decision = _admit(access.access.principal, state, access.token, caps.tool_results)
     estimate = None
     if 'messages' in body:
         size = model_input_tokens(convert_to_messages(body['messages']), None, body.get('tools', []))
@@ -196,6 +243,10 @@ async def reserve_reply(access, db, body, caps, model_id):
                 return
         # 先提交实发回执，再阻止拒绝响应夹带的正文或工具进入执行图。
         if reason in ('refusal', 'content_filter'):
-            raise DispatchStopped(reason)
+            raise IncompleteCanvasReply('模型拒绝生成，回复未完成。')
+        if reason == 'length':
+            raise IncompleteCanvasReply('模型输出被截断，回复未完成。')
+        if reason in ('partial', 'sent'):
+            raise IncompleteCanvasReply('模型连接中断，回复未完成。')
 
     return on_dispatch_loop(settle)
