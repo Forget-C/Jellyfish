@@ -8,7 +8,8 @@ from uuid import uuid4
 from PIL import Image
 
 from tests.isolated_mysql import TARGET_ENV
-from tests.simplification_baseline import BACKEND, workload
+from tests.simplification_baseline import BACKEND
+from .storyboard_receipts import storyboard_workload
 from .controlled import CHAPTER
 from .test_admission import execute, MODEL
 from .test_script_batches import setup_script
@@ -18,7 +19,7 @@ from .test_shooting_factory import TEXT, Replies, data, observe, lookup
 def test_plan_staging():
     assert not (BACKEND / '.env').exists()
     replies = Replies()
-    with workload(replies, provider_handler=observe, isolated_images=True, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
+    with storyboard_workload(replies, provider_handler=observe, isolated_images=True, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, TEXT)
         people = [('left', '林渡', 'lin'), ('right', '林渡', 'lin'), ('old', '阿旧', 'jiu'), ('owner', '工程师', 'eng')]
