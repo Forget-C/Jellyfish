@@ -903,3 +903,41 @@ async def test_independent_author_can_read_own_generated_image(runtime, image_st
     assert node['status'] == 'succeeded', node
     file_id = node['outputs'][0]['file_id']
     assert (await runtime.client.get('/files/' + file_id + '/download')).content == b'x'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['mysql-first-run'], indirect=True)
+async def test_mysql_two_requests_compete_for_one_image_generation(runtime, image_storage):
+    from app.task_worker import TaskWorker
+
+    await image_card(runtime)
+    preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'image'})).json()['data']
+    commands = [{'request_id': key, 'preview_token': preview['preview_token']} for key in ('first', 'second')]
+    responses = await asyncio.gather(*(runtime.client.post(runtime.url + '/runs', json=body) for body in commands))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    busy = next(response.json()['detail'] for response in responses if response.status_code == 409)
+    accepted = next(response.json()['data'] for response in responses if response.status_code == 200)
+    assert busy['code'] == 'RUN_SCOPE_BUSY' and busy['target']['run_id'] == accepted['run_id']
+    calls = []
+
+    def provider(request):
+        calls.append((request.method, json.loads(request.content)))
+        return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(value).decode()}
+                                                   for value in (b'first', b'second', b'third')]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        worker = TaskWorker(runtime.sessions, client=client)
+        try:
+            await worker.tick()
+            await asyncio.gather(*worker.jobs.values())
+        finally:
+            worker.text_pool.shutdown(wait=False)
+    assert calls == [('POST', {'prompt': 'Frozen prompt', 'model': 'image-model', 'size': '1024x1024',
+                               'n': 3, 'response_format': 'url'})]
+    history = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs']
+    assert len(history) == 1 and history[0]['lifecycle'] == 'finished'
+    node, = history[0]['nodes']
+    assert node['status'] == 'succeeded'
+    assert [item['source']['position'] for item in node['outputs']] == [0, 1, 2]
+    next_run, _ = await accept(runtime, 'after-terminal')
+    assert next_run['run_id'] != accepted['run_id']
