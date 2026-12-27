@@ -17,3 +17,5 @@
 ## Comments
 
 [59 两种文本入口对照](../evidence/59.md)记录原会话、独立任务、请求重放和单次授权边界。
+
+[双线审查修复](../evidence/review-fixes.md) · 同指令的三版正文在各任务创建时冻结，共用首版操作根，SQLite 与正式迁移 MySQL 均已核对。

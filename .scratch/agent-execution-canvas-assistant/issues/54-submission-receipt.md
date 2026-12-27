@@ -17,3 +17,5 @@
 ## Comments
 
 [54 后台受理与查回](../evidence/54.md)记录双画布原回执、失败、断连待核对、重放和 Worker 接管复验。
+
+[双线审查修复](../evidence/review-fixes.md) · 同指令的三版正文在各任务创建时冻结，共用首版操作根，SQLite 与正式迁移 MySQL 均已核对。
