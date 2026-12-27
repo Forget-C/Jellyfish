@@ -18,7 +18,8 @@ const references = writing || editPrompt || process.argv.includes('--references'
 const still = process.argv.includes('--still')
 const local = process.argv.includes('--local-handoff')
 const handoff = local || process.argv.includes('--handoff')
-const follow = process.argv.includes('--follow')
+const exiting = process.argv.includes('--exit-plan')
+const follow = exiting || process.argv.includes('--follow')
 const bridge = follow || process.argv.includes('--bridge')
 const videoPrompt = dynamic || references || process.argv.includes('--video-prompt')
 const margin = bridge || videoPrompt || handoff || process.argv.includes('--margin')
@@ -36,6 +37,7 @@ const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(copying ? { port: 37164, apiPort: 38164 } : {}),
+  ...(exiting ? { port: 37169, apiPort: 38169 } : {}),
   ...(resume ? { port: 37165, apiPort: 38165 } : {}),
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -113,6 +115,11 @@ journey: try {
   const initial = await send(detail)
   assert.equal(plan.storyboard_scene_count, 0)
   const before = await send(controls)
+  // S08 试拍入口只用于准备独立对照。方案操作开始前固定归属和整个文档。
+  const query = '?project_id=canvas-project'
+  const trial = exiting && await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
+  const trialUrl = trial && studio + '/generation-canvases/' + trial.id + query
+  const originalTrial = trialUrl && await send(trialUrl)
   const canvases = await send(studio + '/generation-canvases')
   const tasks = await send(api + '/api/v1/film/tasks')
   await click('手写一镜')
@@ -691,6 +698,45 @@ journey: try {
     for (const key of ['direction_calls', 'analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
     console.log('copy', plan.id, copy.id, copy.revision)
     break journey
+  }
+  if (exiting) {
+    const remove = page.getByRole('dialog', { name: '移出第 1 场' })
+    const selected = page.getByRole('checkbox', { name: '纳入第 1 场', exact: true })
+    await click(plan.name)
+    await selected.click()
+    const impact = remove.getByRole('region', { name: '受影响的未交付成果' })
+    const affected = await impact.innerText({ timeout: 3000 })
+    assert.ok(affected.includes(result.still_positions[2].file_id))
+    assert.ok(affected.includes(result.position_prompts[0].text))
+    assert.match(affected, /0–7.*缺正文/)
+    await remove.getByRole('button', { name: /取\s*消/ }).click()
+    assert.deepEqual(await send(detail), result)
+    await selected.click()
+    await remove.getByRole('button', { name: '移出并保留成果' }).click()
+    const saveScope = async order => {
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('保存方案')
+      assert.ok((await saved).ok())
+      const read = await send(detail)
+      await page.getByText('方案已保存', { exact: true }).waitFor({ timeout: 3000 })
+      assert.deepEqual(read.shooting_order, order)
+      for (const key of ['shots', 'still_positions', 'video_positions', 'position_prompts']) assert.deepEqual(read[key], result[key])
+      result = read
+    }
+    await saveScope([])
+    await click('返回画布列表')
+    await click(plan.name)
+    await selected.click()
+    await saveScope(['mill'])
+    await click('返回画布列表')
+    await click('放弃方案 ' + plan.name)
+    const discard = page.getByRole('dialog', { name: '放弃拍摄方案' })
+    const loss = discard.getByRole('region', { name: '受影响的未交付成果' })
+    assert.match(await loss.innerText({ timeout: 3000 }), /第七秒第三声落下/)
+    assert.ok((await loss.innerText()).includes(result.still_positions[2].file_id))
+    await discard.getByRole('button', { name: /取\s*消/ }).click()
+    await discard.waitFor({ state: 'hidden' })
+    assert.deepEqual(await send(detail), result)
   }
   await click(plan.name)
   if (still) {
@@ -1394,6 +1440,15 @@ journey: try {
     const file = result.still_positions[2].file_id
     assert.ok((await preview.getAttribute('src')).includes(file))
     await click('删除镜头')
+    if (exiting) {
+      const loss = page.getByRole('region', { name: '受影响的未交付成果' })
+      assert.match(await loss.innerText({ timeout: 3000 }), /第七秒第三声落下/)
+      assert.ok((await loss.innerText()).includes(file))
+      await page.getByRole('button', { name: '取消', exact: true }).click()
+      assert.deepEqual(await send(detail), result)
+      await click('删除镜头')
+      await loss.waitFor()
+    }
     const removed = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
     await click('确认删除镜头')
     assert.ok((await removed).ok())
@@ -1533,6 +1588,16 @@ journey: try {
   await write(() => click('保存镜头'))
   await region.getByText('超出时限').waitFor({ state: 'hidden' })
   assert.deepEqual((await send(empty)).shots, [{ ...inserted, duration: 6, intent: '留白', limit_seconds: 7 }])
+  if (exiting) {
+    const independent = await send(empty)
+    await click('返回画布列表')
+    await click('放弃方案 ' + plan.name)
+    await click('确认放弃方案')
+    await page.getByRole('button', { name: '放弃方案 ' + plan.name }).waitFor({ state: 'hidden' })
+    assert.equal((await page.request.get(detail)).status(), 404)
+    assert.deepEqual(await send(empty), independent)
+    assert.deepEqual(await send(trialUrl), originalTrial)
+  }
   console.log(created.id, inserted.id, 'renumber, edit, delete, reread, adjust limit')
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
   if (!handoff && !writing) assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)

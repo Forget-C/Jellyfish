@@ -1,4 +1,4 @@
-import { boardReady } from './planBoards'
+import { boardReady, hasSavedPrompt } from './planBoards'
 import { pendingScriptTargets } from './scriptItems'
 import { expandPrompt } from './expandPrompt'
 import { promptKey } from './PromptComparison'
@@ -14,11 +14,7 @@ export function UndeliveredProgress({ plan, delivery, locate }: {
   plan: PlanRead; delivery?: string[]; locate: (focus: DesignFocus) => void
 }) {
   const t = useUiText()
-  const body = ({ shot_id, approach_id, position }: VideoPosition | StillPosition) => {
-    const saved = plan.position_prompts?.find(row => row.shot_id === shot_id && row.approach_id === approach_id &&
-      row.position_id === position.position_id && row.purpose === position.purpose)
-    return saved?.text.trim() ? t('已有正文') : t('缺正文，请编写')
-  }
+  const body = (row: VideoPosition | StillPosition) => t(hasSavedPrompt(plan, row) ? '已有正文' : '缺正文，请编写')
   if (!plan.shots?.length) return null
   const selected = new Set(plan.structured_script.scenes.filter(scene => delivery?.includes(scene.id))
     .flatMap(scene => scene.items.map(item => item.id)))

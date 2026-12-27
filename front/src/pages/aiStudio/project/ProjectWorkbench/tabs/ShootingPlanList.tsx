@@ -1,3 +1,4 @@
+import { ProductionImpact } from '../../../chapter/components/ProductionImpact'
 import { Alert, Button, Checkbox, Input, Modal, Radio, Space } from 'antd'
 import { useEffect, useState, type ReactNode } from 'react'
 import { StudioChaptersService, type ChapterRead, type PlanDiscardPreview, type PlanRead, type PlanSummary } from '../../../../../services/generated'
@@ -29,8 +30,8 @@ export function ShootingPlanList({ chapterId, refresh, open, onDeleted, q, draft
       {error && <Alert type="error" message={error} />}
       {matches.map(plan => <ChapterCanvasRow key={plan.id} id={'plan-' + plan.id} name={plan.name}
         label={plan.name} onClick={() => open(plan.id)}
-        actions={<Space direction="vertical" size={0} key={plan.revision}>
-          <CopyPlan chapterId={chapterId} plan={plan} open={open} />
+        actions={<Space direction="vertical" size={0}>
+          <CopyPlan key={plan.revision} chapterId={chapterId} plan={plan} open={open} />
           <DiscardPlan chapterId={chapterId} plan={plan} onDeleted={onDeleted} />
         </Space>}
         detail={<><time dateTime={plan.updated_at}>{new Date(plan.updated_at).toLocaleString()}</time>
@@ -187,7 +188,7 @@ function DiscardPlan({ chapterId, plan, onDeleted }: {
   chapterId: string; plan: PlanSummary; onDeleted: () => void
 }) {
   const t = useUiText()
-  const [preview, setPreview] = useState<PlanDiscardPreview>()
+  const [preview, setPreview] = useState<(PlanDiscardPreview & { detail: PlanRead })>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const scope = { chapterId, planId: plan.id }
@@ -196,8 +197,11 @@ function DiscardPlan({ chapterId, plan, onDeleted }: {
     setBusy(true)
     setError('')
     try {
-      const { data } = await StudioChaptersService.previewPlanDiscard(scope)
-      if (data) setPreview(data)
+      const [{ data }, { data: detail }] = await Promise.all([
+        StudioChaptersService.previewPlanDiscard(scope), StudioChaptersService.getShootingPlan(scope),
+      ])
+      if (!data || !detail || detail.revision !== data.plan.revision) throw new Error(t('方案或引用已变化，请重新预览'))
+      setPreview({ ...data, detail })
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
@@ -218,12 +222,14 @@ function DiscardPlan({ chapterId, plan, onDeleted }: {
   }}>
     <Button danger type="text" loading={busy && !preview} aria-label={t('放弃方案') + ' ' + plan.name}
       onClick={start}>{t('放弃方案')}</Button>
-    <Modal title={t('放弃拍摄方案')} open={!!preview || !!error} cancelText={t('取消')}
+    <Modal styles={{ body: { maxHeight: '55dvh', overflowY: 'auto' } }} title={t('放弃拍摄方案')} open={!!preview || !!error} cancelText={t('取消')}
       okText={t('确认放弃方案')} confirmLoading={busy} onOk={submit}
       okButtonProps={{ danger: true, disabled: !!error || !preview || planBusy(preview.plan) }}
       onCancel={cancel}>
       {preview && <>
-        <p>{t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')}</p>
+        {preview.detail.shots?.length ? <ProductionImpact plan={preview.detail} stages={preview.detail.shots}
+          exit={t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')} />
+          : <p>{t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')}</p>}
         <PlanLossDetails plan={preview.plan} />
       </>}
       {error && <Alert type="error" message={error} />}
