@@ -13,7 +13,8 @@ from app.core import storage
 from app.models.llm import Model, ModelSettings, Provider
 from tests.test_agent_tool_access import local_agent  # pylint: disable=unused-import
 from tests.canvas_urls import append_canvas_path, canvas_url, seed_scene_canvas
-from tests.chat_events import observe_canvas_turn, read_canvas_chat_snapshot
+from tests.chat_events import (canvas_chat_url, observe_canvas_turn, read_canvas_chat_snapshot, read_canvas_events,
+                               wait_for_chat_event)
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # pylint: disable=unused-import
 
 
@@ -295,10 +296,7 @@ async def test_revoked_reference_cannot_return_through_summary_or_same_name(reco
         assert excluded not in actual
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('scope', ['allowed', 'omitted', 'unknown', 'duplicate', 'expanded', 'ungranted', 'frame', 'empty', 'insufficient', 'protected'])
-async def test_delegated_review_scopes_clips_before_design(recorded_media_storage, monkeypatch, scope):
-    client = recorded_media_storage
+async def _review_canvas(client, scope, members=None):
     async with client.canvas_sessions.begin() as db:
         provider = await db.get(Provider, 'canvas-provider')
         provider.api_key = 'local-test-key'
@@ -316,6 +314,8 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
         ], check=True, capture_output=True, timeout=15).stdout
         upload = await client.post('/files/upload', files={'file': (color + '.mp4', clip, 'video/mp4')})
         ids.append(upload.json()['data']['id'])
+    if members:
+        members.user, members.admin = 'admin', True
     canvas = (await client.post('/canvases', json={'name': '衔接'})).json()['data']
     url = f"/canvases/{canvas['id']}"
     draft = {**canvas['document'], 'cards': [
@@ -328,6 +328,14 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
         {'id': 'design', 'role': 'storyboard-design', 'task': '建议改镜',
          'card_ids': ['target'], 'depends_on': ['review']},
     ]
+    return ids, canvas, url, draft, tasks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('scope', ['allowed', 'omitted', 'unknown', 'duplicate', 'expanded', 'ungranted', 'frame', 'empty', 'insufficient', 'protected'])
+async def test_delegated_review_scopes_clips_before_design(recorded_media_storage, monkeypatch, scope):
+    client = recorded_media_storage
+    ids, canvas, url, draft, tasks = await _review_canvas(client, scope)
     if scope == 'protected':
         from app.services.execution_limits import OPERATION_LIMITS
         monkeypatch.setitem(OPERATION_LIMITS, 'requests', 3)
@@ -361,17 +369,7 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
                     'name': 'delegate_canvas_tasks', 'arguments': json.dumps({'tasks': tasks}),
                 },
             }]}
-        if body.get('stream'):
-            chunk = {'id': 'clips', 'object': 'chat.completion.chunk', 'created': 1, 'model': body['model'],
-                     'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop',
-                                  'delta': answer}]}
-            return httpx.Response(200, request=request, headers={'content-type': 'text/event-stream'},
-                                  content=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n')
-        return httpx.Response(200, request=request, json={
-            'id': 'clips', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
-            'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop',
-                         'message': answer}],
-        })
+        return _clip_response(body, request, answer)
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
     command = {
@@ -422,3 +420,134 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
     assert [item['file_id'] for item in reviewed['evidence']] == [ids[2], ids[0]]
     assert [skill['id'] for skill in reviewed['skills']] == ['footage-review']
     assert designed['status'] == 'completed' and designed['evidence'] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['owner', 'model', 'limited', 'revoked'])
+async def test_specialist_takeover_after_review(recorded_media_storage, monkeypatch, tmp_path, change):
+    import asyncio
+    import sqlite3
+
+    client = recorded_media_storage
+    if change == 'limited':
+        from app.services.execution_limits import OPERATION_LIMITS
+        monkeypatch.setitem(OPERATION_LIMITS, 'requests', 4)
+    members = None
+    if change == 'revoked':
+        from app.api.identity import get_identity_provider
+        from tests.test_experiment_access import Members
+        members = Members()
+        members.tenant = 'default'
+        client._transport.app.dependency_overrides[get_identity_provider] = lambda: members
+    ids, canvas, url, draft, tasks = await _review_canvas(client, 'allowed', members)
+    session = canvas_chat_url(url)
+    command = {
+        'review_attachment_file_ids': [ids[2], ids[0]], 'attachment_file_ids': ids,
+        'request_id': 'restart', 'text': '先审看再分镜',
+        'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'canvas'},
+    }
+    calls = []
+    real_send = httpx.AsyncClient.send
+
+    async def respond(http_client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await real_send(http_client, request, **kwargs)
+        body = json.loads(request.content)
+        calls.append(body)
+        number = len(calls)
+        answer = {'role': 'assistant', 'content': {2: '蓝切红反差大', 4: '增加过渡镜头'}.get(number, '综合建议')}
+        if number == 2 and change == 'model':
+            await asyncio.sleep(2)
+        if members and number > 1:
+            if '核对衔接' in str(body) and not body.get('tools'):
+                answer['content'] = '蓝切红反差大'
+            elif '独立规划' in str(body) and not body.get('tools'):
+                answer['content'] = '保留风筝'
+            elif not body.get('tools'):
+                answer['content'] = '依照反差增加过渡镜头'
+        elif number in (1, 3):
+            if members:
+                batch = [*tasks, dict(tasks[1], id='independent', task='独立规划', depends_on=[])]
+            elif number == 1:
+                batch = tasks[:1]
+            else:
+                batch = [*tasks, dict(tasks[0], id='outside', attachment_file_ids=[ids[1]])]
+                if change != 'owner':
+                    batch.append(dict(tasks[0], id='repeat'))
+            answer = {'role': 'assistant', 'tool_calls': [{
+                'index': 0, 'id': f'dispatch-{number}', 'type': 'function', 'function': {
+                    'name': 'delegate_canvas_tasks', 'arguments': json.dumps({'tasks': batch}),
+                },
+            }]}
+        return _clip_response(body, request, answer)
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    with sqlite3.connect(tmp_path / 'canvas.db') as db:
+        db.execute("""CREATE TRIGGER expire_owner AFTER INSERT ON canvas_assistant_events
+            WHEN NEW.kind = 'tool.completed' AND json_extract(NEW.payload, '$.id') = 'dispatch-1' BEGIN
+            UPDATE canvas_assistant_sessions SET pending_token='lost', pending_until=CURRENT_TIMESTAMP
+            WHERE canvas_id=NEW.canvas_id; END""")
+        accepted = await client.post(session + '/turns', json=command)
+        assert accepted.status_code == 202
+        event = await wait_for_chat_event(client, session, 'restart', 'tool.completed')
+    assert len(calls) == (4 if members else 2)
+    [review] = [call for call in calls if not call.get('tools') and 'video_url' in str(call)]
+    assert ids[1] not in str(review) and str(review).count("'type': 'video_url'") == 2
+    if change != 'owner':
+        async with client.canvas_sessions.begin() as db:
+            db.add(Model(id='frame-model', name='frame-model', category='text', provider_id='canvas-provider',
+                         capability_profile={'video_inputs': False, 'image_inputs': True, 'tool_calling': True}))
+        chosen = await client.patch(url + '/assistant/model', json={'model_id': 'frame-model'})
+        assert chosen.status_code == 200
+    if members:
+        members.admin = False
+        assert (await client.get(f'/files/{ids[2]}')).status_code == 404
+    replay = await client.post(session + '/turns', json=command)
+    assert replay.status_code == 202 and replay.json() == accepted.json()
+    done = await wait_for_chat_event(client, session, 'restart', 'turn.completed', 'turn.interrupted',
+                                     after=event['cursor'])
+    if members:
+        assert done['type'] == 'turn.completed'
+        assert len(calls) == 5 and calls[-1].get('tools')
+        assert '蓝切红反差大' in str(calls[3])
+        for item in (calls[-1], done['detail']):
+            assert '蓝切红反差大' not in str(item) and '依照反差增加过渡镜头' not in str(item)
+            assert '保留风筝' in str(item) and 'blocked' in str(item)
+        return
+    assert '蓝切红反差大' in str(calls[2]['messages'])
+    if change == 'model':
+        assert '上限 300 秒' in str(calls[2]) and '已用 0 秒' not in str(calls[2])
+    if change == 'limited':
+        assert len(calls) == 4 and calls[-1]['model'] == 'frame-model'
+        assert done['type'] == 'turn.interrupted'
+        assert '增加过渡镜头' in str(done['detail'])
+        return
+    assert len(calls) == 5
+    assert done['type'] == 'turn.completed'
+    [turn] = (await read_canvas_chat_snapshot(client, url)).json()['data']['history']['turns']
+    results = {item['id']: item for item in turn['subtasks']}
+    assert results['review']['model_id'] == 'canvas-text'
+    assert results['outside']['status'] == 'failed'
+    assert results['design']['status'] == 'completed'
+    assert '蓝切红反差大' in str(calls[3]) and '橘色雨伞' not in str(calls[3])
+    if change != 'owner':
+        assert results['design']['model_id'] == 'frame-model'
+        assert '静帧' in results['repeat']['result']
+        assert all(call['model'] == 'frame-model' and 'video_url' not in str(call) for call in calls[2:])
+    events = await read_canvas_events(client, url)
+    for kind in ('turn.accepted', 'turn.completed'):
+        assert sum(event['type'] == kind for event in events) == 1
+
+
+def _clip_response(body, request, answer):
+    if body.get('stream'):
+        chunk = {'id': 'clips', 'object': 'chat.completion.chunk', 'created': 1, 'model': body['model'],
+                 'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop',
+                              'delta': answer}]}
+        return httpx.Response(200, request=request, headers={'content-type': 'text/event-stream'},
+                              content=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n')
+    return httpx.Response(200, request=request, json={
+        'id': 'clips', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+        'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop',
+                     'message': answer}],
+    })

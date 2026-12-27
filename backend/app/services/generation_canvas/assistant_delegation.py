@@ -20,6 +20,25 @@ _ROLE_SKILLS = {
 }
 
 
+def recheck_delegations(records, sources):
+    """Keep each spent slot but withdraw conclusions that rely on an inaccessible file."""
+    unavailable = {key for key, receipt in records.items()
+                   if any(item['file_id'] not in sources for item in receipt['result']['evidence'])}
+    if not unavailable:
+        return records
+    affected = unavailable.copy()
+    while more := {key for key, receipt in records.items() if key not in affected
+                   and ('depends_on' not in receipt or affected.intersection(receipt['depends_on']))}:
+        affected.update(more)
+    checked = records.copy()
+    for key in affected:
+        record = records[key]
+        result = {**record['result'], 'evidence': [], 'status': 'failed' if key in unavailable else 'blocked',
+                  'result': '原审看素材不可用' if key in unavailable else '依赖的审看依据已失效'}
+        checked[key] = {**record, 'result': result}
+    return checked
+
+
 class CanvasDelegation:
     """Use the same role registry, bounded inputs and DAG for both model paths."""
 
@@ -131,7 +150,7 @@ class CanvasDelegation:
                 result.status, result.result = 'failed', issue
             else:
                 await self._consult(result, prerequisites, [self._media[key] for key in task.attachment_file_ids])
-        record = {'digest': digest, 'result': result.model_dump(mode='json')}
+        record = {'digest': digest, 'depends_on': task.depends_on, 'result': result.model_dump(mode='json')}
         if self._checkpoint:
             await self._checkpoint.save_delegation(task.id, record)
             await self._checkpoint.report_progress(finished_task=record['result'])

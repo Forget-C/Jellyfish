@@ -1745,6 +1745,8 @@ async def test_single_specialist_receives_only_assigned_card_and_returns_advice(
 @pytest.mark.parametrize('scenario,reason', [
     ('ordered', 'at most four'),
     ('resume', 'at most four'),
+    ('target', 'original scope'),
+    ('prerequisite', 'original scope'),
     ('duplicate', 'distinct IDs'),
     ('unknown', 'known prerequisites'),
     ('scope', 'in-scope cards'),
@@ -1764,6 +1766,8 @@ async def test_specialist_batches_validate_before_dispatch(canvas_client, monkey
         return {'id': key, 'role': 'storyboard-design', 'task': f'专项{key}', 'depends_on': list(requires)}
 
     batches = {
+        'target': [[task('a')], [dict(task('a'), task='改变目标')]],
+        'prerequisite': [[task('a'), task('b', 'a'), task('c', 'b')], [task('c', 'a')]],
         'ordered': [[task('a')], [task('b', 'a'), task('c', 'b'), task('d', 'c')], [task('renamed')]],
         'duplicate': [[task('a'), task('a')]],
         'unknown': [[task('a'), task('b', 'missing')]],
@@ -1814,7 +1818,7 @@ async def test_specialist_batches_validate_before_dispatch(canvas_client, monkey
         event = await wait_for_chat_event(canvas_client, session, 'batches', 'turn.completed',
                                           after=answer.json()['data']['cursor'])
         detail = event['detail']
-    expected = 'abcd' if scenario in ('ordered', 'resume') else ''
+    expected = {'ordered': 'abcd', 'resume': 'abcd', 'target': 'a', 'prerequisite': 'abc'}.get(scenario, '')
     assert children == [('专项a', []), ('专项b', ['建议专项a']), ('专项c', ['建议专项b']),
                         ('专项d', ['建议专项c'])][:len(expected)]
     assert len(main) == len(batches) + 1 and reason in str(main[-1][-1])
