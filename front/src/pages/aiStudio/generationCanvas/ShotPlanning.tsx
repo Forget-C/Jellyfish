@@ -6,6 +6,7 @@ import { StudioGenerationCanvasesService as Canvases, type CanvasCompiledInput, 
 import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
 import { VIDEO_MODES } from '../models/MediaCapabilityFields'
+import { ShotJoin } from './ShotJoin'
 import { CanvasModelSelect } from './CanvasModelSelect'
 import { roleByPurpose } from './ShotProductions'
 import type { GenerationCard } from './graphRules'
@@ -36,6 +37,7 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
   const [models, setModels] = useState<CanvasModelOption[]>()
   const [previews, setPreviews] = useState<Record<string, CanvasCompiledInput | null>>({})
   const [failed, setFailed] = useState(false)
+  const [adoptedJoin, setAdoptedJoin] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [whole] = useState<ShotProductionPosition>(() => ({ position_id: crypto.randomUUID(), purpose: 'video' }))
   const [positions, setPositions] = useState(() => shot.production_positions?.length ? shot.production_positions : [whole])
@@ -165,6 +167,13 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     const linked = protectedPosition(id)
     const usage = position.use_seconds
     const short = !!(usage && model && config.seconds && usage > config.seconds)
+    const totalSeconds = usage || (estimated ? Number(estimated) : 0)
+    const action = position.intent || (estimated ? shot.visible_result?.text : '')
+    const slots = Array.isArray(effective.duration) ? effective.duration.filter(value =>
+      value <= 600 && !videoOutputChoices({ ...config, resolution, seconds: value }, capability, mode).secondsIssue) : []
+    const splitNeeded = !create && !linked && !loading && !!totalSeconds && slots.length > 0 &&
+      slots.every(value => value < totalSeconds) && (!issue || issue === '请核对时长档位')
+    const pairs = splitNeeded ? slots.flatMap(a => slots.filter(b => a + b >= totalSeconds).map(b => [a, b])) : []
     const edited = draft || (position !== whole && !shot.production_positions?.includes(position))
     times.push({ use: usage, generated: model ? config.seconds : undefined,
       conflict: short || !!(model && issue && edited) })
@@ -173,6 +182,19 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     const sources = position.external_sources ?? []
     return <Flex vertical gap="small" key={id}>
       {title}
+      {splitNeeded && (!pairs.length || !action?.trim() || documentPending || !savedRevision
+        ? <small>{t('请核对两段可用时长和动作描述并保存画布，或换模、改段、外制、暂留设计。')}</small>
+        : <ShotJoin key={JSON.stringify([savedRevision, id, model, config, action, totalSeconds, pairs])}
+          document={document} revision={savedRevision} target={shot.id} positionId={id} action={action} total={totalSeconds} pairs={pairs}
+          onApply={({ before, cut, generated }) => {
+            setAdoptedJoin(true)
+            const second = crypto.randomUUID()
+            const segment = { ...position, purpose: 'segment' as const }
+            replace(index, 1, { ...segment, intent: before, end: before, handoff: before, use_seconds: cut },
+              { ...segment, position_id: second, start: before, intent: action.slice(before.length), use_seconds: totalSeconds - cut })
+            setDrafts({ ...drafts, [id]: { model, config: { ...config, seconds: generated[0] } },
+              [second]: { model, config: { ...config, seconds: generated[1] } } })
+          }} />)}
       {create && !model && <span>{t('请先选择视频模型')}</span>}
       {create && !!frames.length && <Select virtual={false} allowClear aria-label={t('采用首帧')} placeholder={t('采用首帧（可选）')}
         options={frames} value={frame?.value} onChange={frame => change({ frame })} />}
@@ -228,7 +250,8 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     </Flex>
   })
   const apply = () => {
-    if (!create) onChange(updated)
+    // 局部重排只写回明确改过的参数，避免默认模型和能力快照改动相邻位置。
+    if (!create) onChange(adoptedJoin ? updated.map((item, i) => drafts[item.position_id] ? item : positions[i]) : updated)
     else {
       // 按位置插到后续已有关联之前，保留原有尝试和其他拍法的相对顺序。
       const productions = [...(shot.productions || [])]
@@ -260,7 +283,7 @@ function PlanningDialog({ savedRevision, documentPending, shot, document, modelO
     </WorkbenchButton>
   </WorkbenchDialogActions>}>
     <Flex vertical gap="middle">
-      {create ? t('只创建已核实模型的缺项，不调用智能规划、不编写、不制作。') : t('仅核对能力，不调用智能规划、不建卡、不制作。')}
+      {create ? t('只创建已核实模型的缺项，不调用智能规划、不编写、不制作。') : t('先核对能力，主动请求后才进行智能规划，不建卡、不制作。')}
       {create && !missing && <span>{t('无需新增生成卡')}</span>}
       <small>{t('费用未知')} · {t('提示词限制未知')}</small>
       <span>{t('预计')} {seconds(estimate)} · {t('使用')} {seconds(use)} · {t('计划生成')} {seconds(generated)} · {t('余量')} {margin ?? '—'} {t('秒')}</span>
