@@ -507,6 +507,14 @@ async def deliver(db, task, original, groups, result, context):
     if not row or row.stage != 'configure':
         return
     _apply(row, task, original, groups, result, context, positions, reviewed, current)
+    # 终态结果会替换等待期间的逐场任务表，保留未进入整理的来源供重开核对。
+    sources = task.input_snapshot.get('organization_sources') or task.result
+    if sources and not task.input_snapshot.get('manual_targets'):
+        result['sources'] = sources
+        participating = {(original[key]['scene'], original[key]['task'])
+                         for key in result['participants'] if key in original}
+        result['excluded_scenes'] = sorted(scene for scene, key in sources.items()
+                                           if (scene, key) not in participating)
     result['report']['corrections'] = result.pop('corrections', [])
     result['report']['preview'] = result.pop('preview')
     result['report']['links'] = result.pop('links', [])

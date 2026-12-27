@@ -352,8 +352,13 @@ async def submit_organization(db, project_id, draft, body):
 async def queue_organization(db, project_id, draft, request_id, scenes, payload, clues):
     """单场及重试仅在其他场已有对象来源时创建增量整理任务。"""
     from app.services.chapters.storyboard_organization import draft_scene_context
-    if len(scenes) == 1 and not (draft.object_task_ids.keys() | draft.contexts.keys()) - set(scenes):
-        return None
+    if len(scenes) == 1:
+        # 尚在提取的场次可能先交付，失败记录或空配置本身不提供跨场成员。
+        sources = {key for key, context in draft.contexts.items() if context.objects}
+        sources.update(key for key, state in draft.object_review_states.items() if state == 'pending')
+        sources.update(key for key, status in draft.object_task_statuses.items() if status in ('queued', 'running'))
+        if not sources.difference(scenes):
+            return None
     return await submit_one_shot_task(
         db, operation=OBJECT_ORGANIZATION, request_id=request_id.hex, request_payload=payload,
         inputs=OrganizationInput(scenes=scenes), target_type='storyboard_organization',
