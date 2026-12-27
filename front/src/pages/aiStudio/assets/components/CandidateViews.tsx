@@ -8,6 +8,8 @@ export const viewNames: Record<View, string> = {
   UNKNOWN: '角度未定', FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面',
 }
 
+const supportedViews = Object.keys(viewNames)
+
 // 局改继承原档案照视角，不扩大普通生成的视角选项。
 export const portraitViewNames = { ...viewNames, RIGHT: '右侧', THREE_QUARTER: '3/4侧面', DETAIL: '细节' }
 
@@ -28,7 +30,8 @@ export function useCandidateViews(referenceCount: number) {
   const mode = referenceCount ? model?.provider === 'openai' ? 'edit' : 'reference_image' : 'text_to_image'
   const rule = model?.effective_image_modes?.[mode]
   const max = rule?.max_outputs ?? 1
-  const warning = failed ? t('无法读取默认图片模型，请检查配置后重新打开。')
+  const obsolete = views.some(angle => !supportedViews.includes(angle))
+  const warning = obsolete ? t('旧视角已不可用，请重新选择。') : failed ? t('无法读取默认图片模型，请检查配置后重新打开。')
     : !model ? '' : !rule?.supported || rule.ratios && !rule.ratios.includes('1:1')
       ? t('当前模型不支持此生成方式或 1:1 比例，请调整参考图或图片模型。')
       : typeof rule.max_reference_images === 'number' && referenceCount > rule.max_reference_images
@@ -50,7 +53,7 @@ export function CandidateViews({ plan, prompt, disabled }: {
     {views.map((angle, index) => <div key={index} className="space-y-2">
       <Space wrap>
         <span>{t('视角')} {index + 1}</span>
-        <Select aria-label={t('视角') + ' ' + (index + 1)} value={angle} disabled={disabled}
+        <Select aria-label={t('视角') + ' ' + (index + 1)} value={supportedViews.includes(angle) ? angle : undefined} disabled={disabled}
           className="min-w-36" options={Object.entries(viewNames).map(([value, name]) => ({ value, label: t(name) }))}
           onChange={value => setViews(views.map((old, i) => i === index ? value : old))} />
         {views.length > 1 && <Button disabled={disabled} onClick={() => setViews(views.filter((_, i) => i !== index))}>
@@ -58,7 +61,7 @@ export function CandidateViews({ plan, prompt, disabled }: {
         </Button>}
       </Space>
       <label>{t('最终提示词')}
-        <Input.TextArea aria-label={t('最终提示词')} value={angle === 'UNKNOWN' ? prompt : prompt + '\n视角：' + viewNames[angle]}
+        <Input.TextArea aria-label={t('最终提示词')} value={!supportedViews.includes(angle) || angle === 'UNKNOWN' ? prompt : prompt + '\n视角：' + viewNames[angle]}
           readOnly autoSize={{ minRows: 2, maxRows: 6 }} />
       </label>
     </div>)}
