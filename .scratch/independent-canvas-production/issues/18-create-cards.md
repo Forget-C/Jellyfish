@@ -24,3 +24,5 @@
 复跑沿用 14 的 Node 24、Chrome、ffmpeg、独立文件目录及 MySQL 8.0.39。新建空库 jellyfish_check_s10a18_ 加随机后缀，设置 CANVAS_TEST_PYTHON、CANVAS_BROWSER_DATABASE_URL 为隔离 Python 与仅本机 mysql+aiomysql 地址，CANVAS_BROWSER_MYSQL_STARTUP_MS=90000，确认 19314 与 18314 空闲后运行 node front/tests/shotPlanning.browser.mjs。合入 15 后 pnpm --dir front run typecheck 与六个变更组件 ESLint 通过。本票不改变公共契约或迁移。
 
 明确采用入口限图片内容卡作为首帧。参与者意图和外部成果不自动加入实际输入。交接与下段起始文字一致时提示等待，沿用位置记录，不新增执行依赖。未验多参考、实际生成、窄屏或其他配色。密集布局、主动解除后的重建及回执丢失由 19 单独复验。
+
+同步 15 和 25 后，Chrome 1440×900 画布 b5514aeb3ed75c689527ffe7efcc90d1 完整通过上述脚本，包含只规划、拆合、混排、重开、预检及备选首帧。默认模型的参考上限未知时确认 0 张且按钮禁用。公开创建并改选 viduq3-pro 后提示画幅待核实。最初虚拟列表的辅助选项不可点击，文本定位也匹配两处。改为核对唯一 auto 选项并在画幅输入框按 Enter，保存后重读备选 first_frame、planning-frame、auto 和 photo 图片输出位置 0，当前拍法不变。三类调用仍为空。未发送实际制作请求。临时 MySQL 容器已按脚本退出自动移除。
