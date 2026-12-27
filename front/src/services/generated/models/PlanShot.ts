@@ -15,4 +15,12 @@ export type PlanShot = {
     duration: number;
     id: string;
     item_ids: Array<string>;
+    /**
+     * 原稿指定镜号，创建后保留
+     */
+    original_number?: (string | null);
+    /**
+     * 人工时长上限，独立于预计时长
+     */
+    limit_seconds?: (number | null);
 };

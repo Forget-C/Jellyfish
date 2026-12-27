@@ -7,9 +7,23 @@ import { prefill, textFields } from './planRequirements'
 import { RequirementsComparison } from './RequirementsComparison'
 import { Alert, Button, Input, Space } from 'antd'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { ApiError, StudioChaptersService, type PlanVideoSelection, type ObjectReview, type DirectionRequest, type ChapterRead, type ProjectRead, type PlanRequirements, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanShot, type PlanRead } from '../../../../services/generated'
+import { ApiError, StudioChaptersService, type PlanVideoSelection, type ObjectReview, type DirectionRequest, type ChapterRead, type ProjectRead, type PlanRequirements, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ParticipantArrangement, type PlanDirection, type PlanShot, type PlanSave, type PlanRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
+
+export type ShotChange = Pick<PlanSave, 'add_shot' | 'edit_shot' | 'move_shot' | 'shot_position' | 'delete_shot'>
+
+/** 断网后独立重读也要核对完整列表，不能将另一编辑者的同修订写入视为成功。 */
+function expectedShots(before: PlanShot[], change: ShotChange) {
+  const rows = [...before]
+  const target = change.edit_shot?.id ?? change.move_shot ?? change.delete_shot
+  const index = target ? rows.findIndex(row => row.id === target) : rows.length
+  if (index < 0) return null
+  const previous = target ? rows.splice(index, 1)[0] : undefined
+  const incoming = change.add_shot ?? change.edit_shot ?? previous
+  if (!change.delete_shot && incoming) rows.splice(change.shot_position ? change.shot_position - 1 : index, 0, incoming)
+  return rows
+}
 
 // 保存回执与提交稿按字段比较，服务端可按契约次序返回对象属性。列表顺序仍有意义。
 function decisionText(value: unknown) {
@@ -77,7 +91,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     if (!changed) setReviewing(false)
   }, [outdated, plan, changed, name, shootingOrder, requirements, persist, ownership.paused, writable])
   const save = async ({ video, shot, check, addition, direction, taskId, excludeStoryChange, arrangement, design, look, decision, review }: {
-    video?: PlanVideoSelection; shot?: PlanShot; check?: ObjectReview; look?: SharedLook; decision?: ObjectDecision; design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; excludeStoryChange?: boolean; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
+    video?: PlanVideoSelection; shot?: ShotChange; check?: ObjectReview; look?: SharedLook; decision?: ObjectDecision; design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; excludeStoryChange?: boolean; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
   } = {}) => {
     if (!writable || busy || !name.trim() || (reviewing && (shot || check || addition || direction || arrangement || design || look || decision))) return false
     setBusy(true)
@@ -86,7 +100,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     const videoSelection = plan ? video : initialVideo
     const requestBody = { video_selection: videoSelection, edit_token: editToken, name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
       // 旧方案可能没有要求。单独选模或保存镜头不能顺带采用项目预填值。
-      requirements: shot || video ? plan?.requirements : review?.value ?? requirements, expected_project_requirements: review?.latest, add_shot: shot, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, arrangement }
+      requirements: shot || video ? plan?.requirements : review?.value ?? requirements, expected_project_requirements: review?.latest, ...shot, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, arrangement }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
         if (check) throw cause
@@ -98,7 +112,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
       })
       if (!data || (shot || video ? decisionText(data.requirements) !== decisionText(plan?.requirements)
         : !data.requirements || !matches(data.requirements, review?.value ?? requirements))) throw new Error(t('保存失败'))
-      if (shot && !data.shots?.some(row => decisionText(row) === decisionText(shot))) {
+      if (shot && decisionText(data.shots) !== decisionText(expectedShots(plan?.shots ?? [], shot))) {
         throw new Error(t('保存失败'))
       }
       if (videoSelection && data.structured_script.scenes.some(scene =>
@@ -192,7 +206,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     return () => window.clearTimeout(timer)
   })
   return {
-    addShot: (shot: PlanShot) => save({ shot }),
+    changeShot: (shot: ShotChange) => save({ shot }),
     reviewObjects: (check: ObjectReview) => save({ check }),
     decide: (decision: ObjectDecision) => save({ decision }),
     ownership,

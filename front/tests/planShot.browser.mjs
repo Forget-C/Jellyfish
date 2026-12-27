@@ -5,7 +5,7 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const staging = process.argv.includes('--staging')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: staging ? 37106 : 37102, apiPort: staging ? 38106 : 38102,
+  prefix: 's09a-shot-', port: staging ? 37106 : 37104, apiPort: staging ? 38106 : 38104,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -111,6 +111,48 @@ try {
   assert.equal(reread.shots[0].sound, fields.声音)
   assert.equal(reread.requirements, null)
   await page.getByRole('button', { name: '手写一镜' }).waitFor()
+  const region = page.getByRole('region', { name: '文字分镜' })
+  const rows = region.getByRole('article')
+  const action = (row, name) => rows.nth(row).getByRole('button', { name, exact: true }).click({ timeout: 5000 })
+  const write = async callback => {
+    const [receipt] = await Promise.all([page.waitForResponse(r => r.url().endsWith(created.id) && r.request().method() === 'PUT'), callback()])
+    assert.ok(receipt.ok(), await receipt.text())
+    assert.deepEqual((await receipt.json()).data, await send(empty))
+  }
+  await action(0, '在此前插入')
+  await page.getByLabel('镜头剧本位置').selectOption('dawn')
+  for (const [label, value] of Object.entries({ ...fields, 原稿镜号: 'A-7', 时限秒数: '4' })) {
+    await page.getByLabel(label, { exact: true }).fill(value)
+  }
+  await write(() => click('保存镜头'))
+  const inserted = (await send(empty)).shots[0]
+  assert.equal(inserted.original_number, 'A-7')
+  await write(() => action(0, '下移'))
+  await write(() => action(1, '上移'))
+  await action(0, '编辑镜头')
+  await page.getByLabel('预计秒数').fill('6')
+  await page.getByLabel('创作意图', { exact: true }).fill('留白')
+  await write(() => click('保存镜头'))
+  await rows.first().getByText('超出时限').waitFor()
+  await action(1, '删除镜头')
+  await region.getByText('此后 0 镜将重新编号').waitFor()
+  await region.getByRole('button', { name: '取消', exact: true }).click()
+  assert.equal((await send(empty)).shots.length, 2)
+  await write(() => action(0, '下移'))
+  await action(0, '删除镜头')
+  await region.getByText('此后 1 镜将重新编号').waitFor()
+  await write(() => click('确认删除镜头'))
+  await click('返回画布列表')
+  await click('无要求')
+  await rows.first().getByText('超出时限').waitFor()
+  assert.match(await rows.first().innerText(), /第 1 镜.*6.*秒/)
+  assert.deepEqual((await send(empty)).shots, [{ ...inserted, duration: 6, intent: '留白' }])
+  await action(0, '编辑镜头')
+  await page.getByLabel('时限秒数', { exact: true }).fill('7')
+  await write(() => click('保存镜头'))
+  await region.getByText('超出时限').waitFor({ state: 'hidden' })
+  assert.deepEqual((await send(empty)).shots, [{ ...inserted, duration: 6, intent: '留白', limit_seconds: 7 }])
+  console.log(created.id, inserted.id, 'renumber, edit, delete, reread, adjust limit')
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
   assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   const after = await send(controls)

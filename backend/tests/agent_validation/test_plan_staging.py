@@ -31,7 +31,7 @@ def test_plan_staging():
                      holding='空手', action='伸手')
 
         def save(phase, players, item='watch', **extra):
-            shot = dict(id=str(uuid4()), item_ids=[item], intent='交代流向', picture=phase, sound='', duration=4, technique='近景',
+            shot = dict(id=str(uuid4()), item_ids=[item], intent='交代流向', original_number=None, limit_seconds=None, picture=phase, sound='', duration=4, technique='近景',
                         staging=dict(phase=phase, continuity='保持桌边站位', players=players, **extra))
             saved = data(client.put(path, json=dict(base, revision=len(shots)+1, add_shot=shot)))
             shots.append(shot)
@@ -57,6 +57,11 @@ def test_plan_staging():
                 candidate['item_ids'] = ['glasses']
             response = client.put(path, json=dict(base, revision=5, add_shot=candidate))
             assert response.status_code == 422, response.text
+        assert data(client.get(path))['shots'] == shots
+        edit = dict(shots[1], technique='推近')
+        del edit['staging']
+        data(client.put(path, json=dict(base, revision=5, edit_shot=edit)))
+        shots[1]['technique'] = '推近'
         assert data(client.get(path))['shots'] == shots
         assert read() == chapter
         assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']

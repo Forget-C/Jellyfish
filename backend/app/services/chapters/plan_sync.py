@@ -242,6 +242,7 @@ def map_script(plan, current: ChapterRead, report: PlanSyncResult):
     order = [key for key in plan.shooting_order if mapping.keep(key, "拍摄范围", "", key in mapping.scenes)]
     objects = _objects(plan, before, after, mapping)
     data = _direction(plan, mapping, {look["id"] for look in objects["shared_looks"]})
+    retired = list((plan.design_data or {}).get("_retired_shots", []))
     if models := (plan.design_data or {}).get("_video_models"):
         data["_video_models"] = {key: value for key, value in models.items()
                                  if mapping.keep(key, "目标模型", value or "仅做设计", key in mapping.scenes)}
@@ -251,6 +252,10 @@ def map_script(plan, current: ChapterRead, report: PlanSyncResult):
         missing = next((key for key in keys if key not in mapping.safe), None)
         if mapping.keep(missing or keys[0], "文字分镜", shot, missing is None):
             data.setdefault("_shots", []).append(shot)
+        else:
+            retired.append(shot["id"])
+    if retired:
+        data["_retired_shots"] = retired
     if plan.object_reviews:
         data["_object_reviews"] = [row for row in plan.object_reviews if row["item_id"] in mapping.safe]
     requirements = dict(plan.requirements or {})

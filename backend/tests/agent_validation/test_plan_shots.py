@@ -1,6 +1,8 @@
 """空镜以已确认的正式条目为依据，手写不调用模型。"""
 from uuid import uuid4
 
+import pytest
+
 from tests.simplification_baseline import BACKEND, workload
 from .controlled import CHAPTER
 from .test_script_batches import setup_script
@@ -21,7 +23,7 @@ def test_manual_factory_shot():
         data(client.put(path, json=dict(base, revision=0, direction=direction)))
         original = data(client.get(path))
         shot = dict(id=str(uuid4()), item_ids=['dawn'], intent='以远声衬出寂静', picture='清晨空厂',
-                    sound='远处一声汽笛', technique='固定机位留白', duration=4.5)
+                    sound='远处一声汽笛', technique='固定机位留白', duration=4.5, original_number=None, limit_seconds=None)
         request = dict(base, revision=1, add_shot=shot)
         saved = data(client.put(path, json=request))
         assert saved == data(client.get(path)) == dict(original, revision=2, shots=[shot])
@@ -51,3 +53,59 @@ def test_manual_factory_shot():
         after = data(client.get(path))
         assert not after['shots']
         assert any(shot['id'] in row and shot['intent'] in row for row in after['sync_reviews'])
+
+
+def test_insert_move_edit_and_delete_by_identity():
+    assert not (BACKEND / '.env').exists()
+    replies = Replies()
+    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+        read, _ = setup_script(client, launch(), TEXT)
+        scenes = [dict(id=k, location='工厂', items=[dict(id=k+'1', kind='action', text=t)])
+                  for k, t in [('a', '清晨，工厂空无一人'), ('b', '远处一声汽笛')]]
+        chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
+                                                       structured_script=dict(scenes=scenes))))
+        path = CHAPTER + '/shooting-plans/' + str(uuid4())
+        base = dict(edit_token=str(uuid4()), name='倒拍', basis_version=chapter['basis_version'])
+        data(client.put(path, json=dict(base, revision=0, shooting_order=['b', 'a'])))
+        a = dict(id=str(uuid4()), item_ids=['a1'], intent='建立', picture='空厂', sound='', technique='固定',
+                 duration=4, original_number='A-7', limit_seconds=3)
+        b = dict(a, id=str(uuid4()), item_ids=['b1'], original_number='B-3', sound='汽笛')
+        data(client.put(path, json=dict(base, revision=1, add_shot=a)))
+        data(client.put(path, json=dict(base, revision=2, add_shot=b, shot_position=1)))
+        assert data(client.get(path))['shots'] == [b, a]
+        for rev, pos in [(3, 2), (4, 1)]:
+            data(client.put(path, json=dict(base, revision=rev, move_shot=b['id'], shot_position=pos)))
+            assert data(client.get(path))['shots'][pos-1] == b
+        edited = dict(a, intent='留白', duration=5)
+        estimate = {key: value for key, value in edited.items() if key != 'limit_seconds'}
+        data(client.put(path, json=dict(base, revision=5, edit_shot=estimate)))
+        actual = data(client.get(path))
+        assert actual['shots'] == [b, edited] and actual['shooting_order'] == ['b', 'a']
+        for invalid in [dict(edit_shot=dict(a, original_number='2')), dict(edit_shot=dict(a, limit_seconds=0)),
+                        dict(move_shot=b['id'], shot_position=3), dict(shot_position=1),
+                        dict(delete_shot=b['id'], edit_shot=a), dict(move_shot=b['id'])]:
+            assert client.put(path, json=dict(base, revision=6, **invalid)).status_code == 422
+        data(client.put(path, json=dict(base, revision=6, delete_shot=b['id'])))
+        assert client.put(path, json=dict(base, revision=7, add_shot=b)).status_code == 409
+        assert data(client.get(path))['shots'] == [edited]
+        assert replies.paths == ['/v1/chat/completions'] and len(receipts) == 1
+
+
+@pytest.mark.asyncio
+async def test_manual_limit_without_model(tmp_path):
+    """人工限定与模型档位独立。预置已确认剧本，不运行分析。"""
+    from tests.directing.test_api import client_for
+    from tests.directing.test_plan_video import prepare
+    from tests.directing.test_store import database
+
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        path, base = await prepare(sessions, client)
+        data(await client.put(path, json=base))
+        shot = dict(id=str(uuid4()), item_ids=['gate-item'], intent='留白', picture='雨', sound='', technique='固定',
+                    duration=7, original_number=None, limit_seconds=5)
+        data(await client.put(path, json=dict(base, revision=1, add_shot=shot)))
+        for revision, limit in [(2, 8), (3, None)]:
+            request = dict(base, revision=revision, edit_shot=dict(shot, limit_seconds=limit))
+            data(await client.put(path, json=request))
+            assert (await client.put(path, json=dict(request, edit_shot=shot))).status_code == 409
+            assert data(await client.get(path))['shots'] == [dict(shot, limit_seconds=limit)]

@@ -101,6 +101,7 @@ async def test_design_survives_late_selection_and_direction_edit(tmp_path):
                     sound="雨声延续", technique="固定全景", duration=7,
                     staging=dict(phase="由暗转亮", continuity="雨声延续至下一镜"))
         saved = (await client.put(path, json=dict(save, revision=1, add_shot=shot))).raise_for_status().json()["data"]
+        shot.update(original_number=None, limit_seconds=None)
         assert saved["shots"] == [shot]
         update = dict(save, revision=2, video_selection=dict(scene_id="gate", model_id="first"))
         assert (await client.put(path, json=update)).raise_for_status().json()["data"]["shots"] == [shot]

@@ -14,3 +14,14 @@
 - [ ] 分别修改预计时长和明确时限，显示调整结果及冲突，不因重新估时覆盖人工限定。
 - [ ] 删除前列明实际关联和影响，取消保留原内容。确定删除后重开，其他镜头及其来源没有被删镜的新编号误接。
 - [ ] 用相同方案连续调序再改文字，核对独立重读的现序、拍摄顺序和人工内容，手动操作无自动模型调用。
+
+## Comments
+
+### S09a 独立验收
+
+沿用 02 已确认的方案 PUT、GET 和浏览器入口。以 4464a9bba 为起点，5ea3698c0 扩展方案镜头和保存命令，fbe89275e 合入分场选模 103da9ed9。原稿镜号为可选只读来源，时限为人工秒数上限。仅按 UUID 定位，shot_position 从 1 起，仅用于插入或移动。删除和失去依据的编号保留在方案内，避免重用。无迁移。通过本树隔离 FastAPI TestClient 请求 /openapi.json，执行 `pnpm --dir front run openapi:gen`，合入 03 后重取契约，核对增量仅 PlanShot、PlanSave。
+
+- 04.1、04.4　在 backend 运行 `uv run --frozen pytest tests/agent_validation/test_plan_shots.py tests/directing/test_plan_video.py -q`。初次沙箱禁止监听回环，经批准重跑。业务首败为原稿镜号和时限字段 422。修后双场 a、b 倒拍，插入 B-3，两次移动后改 A-7 文字和预计时长，独立重读呈现 b、a，拍摄顺序始终 b、a，原稿号、UUID、条目逐镜一致。无效位置、改写原稿号、非正时限、混合操作 422，删除后重用 UUID 409。合入 03 后旧断言少两个可空字段而失败，已补默认值。修后原两项加 03 的十项共 12 项通过。上游身份由真实 Worker 发一次受控文本请求，手动过程无新增调用。
+- 04.2、04.3　在根目录运行 `CANVAS_TEST_PYTHON="$PWD/backend/.venv/bin/python" node front/tests/planShot.browser.mjs`，Node 24.22.1、Chrome、独立 SQLite 和媒体目录，端口 37104、38104。首轮客户端生成触发热重载，稳定复跑仍未能从列表重开。修正新增字段的回执比对后，先后遇移动按钮和已有文字的标签定位失败，补明确无障碍名称。最终章 7cb5f8af，方案 94f94376，镜头 14b80141。插入、上下移、估时 4.5 改 6 秒仍显示超过 4 秒时限。删除前展示关联条目、保留内容及受影响的镜数，取消仍两镜，确认删除前镜后重开原 A-7 成为第 1 镜，全文与来源逐项一致。另改单项时限至 7 秒冲突消失。分析、专业设计、媒体调用、任务及画布列表均无增量。此样本仅覆盖现有剧本关联，后续专业设计和制作引用需随各票补验。未验证真实语义、费用或全阶段视频正向对照。
+- 04.2 补充反例　接口仅重估且省略 limit_seconds 时，初次重读原 3 秒变 null。修后省略保留，显式 null 清除。另在 backend 运行 `uv run --frozen pytest --noconftest tests/agent_validation/test_plan_shots.py -k without_model -q`，预置剧本，公开保存和读回，模型档位 5、8 秒，预计 7 秒，人工上限 5 改 8 再清除，旧修订均 409，无模型 V1 单例通过。原有 12 项与此单例分开运行。前端 `pnpm --dir front run typecheck` 通过。
+- 合入 03 并修复省略时限后，在 backend 运行 `uv run --frozen pylint app`，10.00/10。
