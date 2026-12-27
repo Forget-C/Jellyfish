@@ -1836,6 +1836,8 @@
   "任务执行时间已达上限": "Time limit reached.",
   "分镜修正达到工具调用轮次上限": "Storyboard tool call limit reached.",
   "任务工具次数已达上限": "Tool limit reached.",
+  "整理未取得新依据，请核对后再处理": "No new evidence was found. Review the grouping before continuing.",
+  "本次整理的请求上限从 {{before}} 次增至 {{after}} 次，其他限额不变，可能产生费用。": "Raise the request limit for this grouping task from {{before}} to {{after}}. Other limits stay the same. Charges may apply.",
   "整理达到限额": "Grouping limit reached",
   "结束本次处理": "End this run",
   "追加额度并继续": "Extend budget and continue",

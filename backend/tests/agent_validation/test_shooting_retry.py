@@ -71,7 +71,14 @@ def test_partial_retry():
         assert data(submit(retry))['object_task_ids'] == new
         assert options(success)['candidates'] == [dict(candidate, description='手写保留')]
         assert outcome['usage']['stages']['retry']['requests'] == 1
-        assert outcome['usage']['plan']['requests'] >= 5
+        def organizations():
+            page = data(client.get('/api/v1/film/tasks', params=query))
+            return [row for row in page['items'] if row['target_type'] == 'storyboard_organization']
+
+        wait_for(worker, lambda: all(row['status'] in ('succeeded', 'failed', 'cancelled') for row in organizations()))
+        failed_group, = [row['task_id'] for row in organizations() if row['status'] == 'failed']
+        assert result(failed_group)['error_code'] == 'submission_failed'
+        assert result(new[failed])['usage']['plan']['requests'] == len(receipts) == 6
         lines = [json.loads(r['request']['messages'][-1]['content']).get('script_text') for r in receipts[1:5]]
         assert len(set(lines[:3])) == 3 and lines[1] == lines[3]
 
