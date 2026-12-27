@@ -10,6 +10,7 @@ import pytest
 @pytest.mark.parametrize("path,source", [
     ("agent_execution/check.py", "from ..services import chapters"),
     ("agent_execution/check.py", "import sqlalchemy"),
+    ("agent_execution/check.py", "from app.services.chat import laboratory as lab"),
 ])
 def test_core_rejects_external_dependencies(path, source):
     assert violations(path, source) == [f"{path}:1 dependency"]
@@ -52,8 +53,13 @@ def violations(path, source, approved=None):
                 errors.append(f"{path}:{node.lineno} budget mutation")
     if approved is None:
         approved = REVIEWED.copy()
-    for node, scope, name, symbol in guarded_sites(tree):
-        if path.startswith("services/generation_canvas/") and not has_canvas_control(node, symbol):
+    sites = list(guarded_sites(tree))
+    admitted = {owner for _, owner, _, symbol, _ in sites if symbol == "admit"}
+    for node, owner, name, symbol, resolved in sites:
+        scope = getattr(owner, "name", "<module>")
+        if symbol == "ExecutionContext" and owner not in admitted:
+            errors.append(f"{path}:{node.lineno} missing admission")
+        if not has_control(path, scope, node, symbol, resolved):
             errors.append(f"{path}:{node.lineno} missing control")
         if symbol in {"reserve_request", "execute_turn_tool", "reserve_work"}:
             if path.startswith("services/chat/") and not has_lab_control(node, symbol):
@@ -96,16 +102,45 @@ def test_new_inference_sites_must_be_reviewed(source):
 
 
 def guarded_sites(tree):
-    aliases = {item.asname: item.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
-               for item in node.names if item.asname}
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
+    aliases = {}
+
+    def enclosing(node):
+        while node in parents and not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            node = parents[node]
+        return node
+
+    def resolve(expr, scope):
+        name = ast.unparse(expr)
+        root, dot, tail = name.partition(".")
+        while scope is not None:
+            if (scope, root) in aliases:
+                return aliases[scope, root] + dot + tail
+            scope = enclosing(parents[scope]) if scope in parents else None
+        return name
+
+    # Retain the spelling at the call site for review, but classify the bound callable.
+    bindings = (ast.ImportFrom, ast.Assign, ast.AnnAssign, ast.Call)
+    for node in sorted((n for n in ast.walk(tree) if isinstance(n, bindings)), key=lambda n: n.lineno):
+        current = enclosing(node)
+        if isinstance(node, ast.ImportFrom):
+            for item in node.names:
+                if node.module in {"httpx", "requests"}:
+                    aliases[current, item.asname or item.name] = f"{node.module}.{item.name}"
+                elif item.asname:
+                    aliases[current, item.asname] = item.name
+            continue
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name) and isinstance(node.value, (ast.Name, ast.Attribute)):
+                    aliases[current, target.id] = resolve(node.value, current)
             continue
         if node in getattr(parents.get(node), "decorator_list", []):
             continue
         name = ast.unparse(node.func)
-        symbol = aliases.get(name, name.split(".")[-1])
+        resolved = resolve(node.func, current)
+        symbol = resolved.split(".")[-1]
         if symbol not in {
             "send", "post", "request", "aconnect_sse",
             "reserve_request", "execute_turn_tool", "reserve_work",
@@ -113,12 +148,9 @@ def guarded_sites(tree):
             "create_agent", "create_deep_agent", "build_chat_agent", "ChatOpenAI", "OpenAI", "AsyncOpenAI",
             "init_chat_model", "OpenAICompatibleChat", "LangChainChatModelAdapter", "bind_text_provider",
             "build_langchain_chat", "build_text_chat_model", "build_provider_agent_model",
-        } and not name.endswith((".completions.create", ".responses.create")):
+        } and not resolved.endswith((".completions.create", ".responses.create")):
             continue
-        current = node
-        while current in parents and not isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            current = parents[current]
-        yield node, getattr(current, "name", "<module>"), name, symbol
+        yield node, current, name, symbol, resolved
 
 
 @pytest.mark.parametrize("source", [
@@ -163,7 +195,12 @@ def test_experiment_switch_cannot_select_new_execution_paths(source):
 
 
 def experiment_sites(tree):
+    docs = {owner.body[0].value for owner in ast.walk(tree)
+            if isinstance(owner, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and ast.get_docstring(owner, clean=False) is not None}
     for node in ast.walk(tree):
+        if node in docs:
+            continue
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             key = node.value
         elif isinstance(node, ast.keyword):
@@ -202,6 +239,33 @@ def test_removed_site_cannot_leave_permission_for_future_use(tmp_path):
 ])
 def test_chapter_cannot_expand_running_budget(source):
     assert violations("services/chapters/run.py", source) == ["services/chapters/run.py:1 budget mutation"]
+
+
+def has_control(path, scope, node, symbol, resolved):
+    """Site review cannot turn a business tool into a transport or Agent factory."""
+    canvas = path.startswith("services/generation_canvas/")
+    if canvas and not has_canvas_control(node, symbol):
+        return False
+    if symbol == "create_deep_agent" and not canvas:
+        return (path == "services/chat/harness.py" and scope == "build_chat_agent"
+                and any(k.arg == "middleware" and ast.unparse(k.value) == "layers" for k in node.keywords))
+    if symbol == "create_agent":
+        return path == "chains/agents/base.py" and (
+            resolved == "self.create_agent" or (scope == "create_agent" and any(
+                k.arg is None and ast.unparse(k.value) == "kwargs" for k in node.keywords
+            ))
+        )
+    if symbol == "stream" and resolved.endswith(("client.stream", "httpx.stream", "requests.stream")):
+        return path.startswith("core/integrations/") or path == "scripts/character_originals.py"
+    if symbol in {"send", "request", "post", "aconnect_sse", "create", "OpenAI", "AsyncOpenAI", "ChatOpenAI"}:
+        # Domain commands also use send/request. They do not implement a provider transport.
+        if resolved in {"commands.send", "laboratory.send", "assistant.send", "self.send", "send",
+                        "text_trials.send", "CanvasAssistant(db, project_id).send", "request",
+                        "self.request", "self.budget.request"}:
+            return True
+        return (path.startswith("core/integrations/") or path == "dependencies.py"
+                or (path == "services/generation/media_execution.py" and scope == "_authorized_download"))
+    return True
 
 
 def has_canvas_control(node, symbol):
@@ -258,3 +322,62 @@ def test_shooting_loops_cannot_increase_authorized_requests(path):
 def test_reviewed_canvas_sites_still_require_control(module, scope, source):
     path = f'services/generation_canvas/{module}.py'
     assert violations(path, f'def {scope}():\n    {source}') == [f'{path}:2 missing control']
+
+
+def test_tool_cannot_hide_an_async_stream_behind_local_aliases():
+    source = """async def lookup():
+    stream_model = model.astream
+    run = stream_model
+    async for chunk in run(prompt):
+        yield chunk
+"""
+    assert violations("services/tools.py", source) == ["services/tools.py:4 unreviewed call"]
+
+
+@pytest.mark.parametrize("setup,call", [
+    ("from deepagents import create_deep_agent as make", "make(model=model, tools=[write])"),
+    ("from langchain.agents import create_agent as make", "make(model=model)"),
+    ("dispatch = client.responses.create", "dispatch(input=text)"),
+    ("dispatch = client.post", "dispatch(url, json=body)"),
+    ("dispatch = client.send", "dispatch(request)"),
+    ("dispatch = client.request", "dispatch('POST', url)"),
+])
+def test_listing_a_tool_does_not_authorize_raw_clients_or_agents(setup, call):
+    source = f"async def lookup():\n    {setup}\n    return await {call}"
+    key = f"services/tools.py lookup {call.split('(')[0]}"
+    assert violations("services/tools.py", source, Counter([key])) == ["services/tools.py:3 missing control"]
+
+
+def test_text_trial_requires_admission_even_without_observations():
+    path = "services/chat/text_trial_control.py"
+    source = (Path(__file__).parents[2] / "app" / path).read_text()
+    assert violations(path, source) == []
+    tree = ast.parse(source)
+    admission, = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) == "admit"]
+    admission.args[1] = ast.Constant(value=None)
+    changed = ast.unparse(tree)
+    line = next(i for i, text in enumerate(changed.splitlines(), 1) if "admit(" in text)
+    assert violations(path, changed) == [f"{path}:{line} missing declaration"]
+
+    admission.func = ast.Name(id="bypass")
+    changed = ast.unparse(tree)
+    line = next(i for i, text in enumerate(changed.splitlines(), 1) if "ExecutionContext(" in text)
+    assert violations(path, changed) == [f"{path}:{line} missing admission"]
+
+
+def test_retired_names_in_documentation_and_negative_examples_are_not_calls(tmp_path):
+    (tmp_path / "notes.py").write_text('"""JELLYFISH_SOURCE_LIMITS"""\n# client.post(url)')
+    (tmp_path / "examples.py").write_text('negative = "create_deep_agent(model)"')
+    assert inspect_application(tmp_path, Counter()) == []
+
+
+@pytest.mark.parametrize("setup,call", [
+    ("from httpx import request as api", "api('POST', url)"),
+    ("from httpx import stream as api", "api('POST', url)"),
+    ("api = client.stream", "api('POST', url)"),
+])
+def test_reviewed_tool_cannot_dispatch_http_by_alias(setup, call):
+    source = f"{setup}\nasync def lookup():\n    return {call}"
+    assert violations("services/tools.py", source, Counter(["services/tools.py lookup api"])) == [
+        "services/tools.py:3 missing control"
+    ]
