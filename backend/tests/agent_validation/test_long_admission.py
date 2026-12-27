@@ -211,3 +211,36 @@ def test_review_before_admission(draft):
         assert frozen == dict(plan, estimated_input=frozen['estimated_input']) and not calls
         replay = client.post(endpoint, json=dict(body, review_segments=True)).raise_for_status().json()
         assert replay['data']['task_id'] == accepted['data']['task_id']
+
+
+def test_unreviewed_update_keeps_verified_selection():
+    from tests.simplification_baseline import workload
+    from .controlled import CHAPTER, provider, task_cap
+    from .test_admission import execute
+
+    prefix = '序章。'
+    parts = [letter * 6000 + '。' for letter in '甲乙']
+    raw = prefix + ''.join(parts)
+    replies = iter([(respond_segment, 'stop')] * 3)
+    with workload(replies, worker_env=task_cap(2), provider_handler=provider) as (client, _, calls, launch):
+        def read():
+            return client.get(CHAPTER).raise_for_status().json()['data']
+
+        client.patch(CHAPTER, json=dict(raw_text=raw, expected_basis_version=read()['basis_version'])).raise_for_status()
+        endpoint = CHAPTER + '/analysis/tasks'
+        worker = launch()
+        seed = dict(request_id='prefix', scope='selection', basis_version=read()['basis_version'],
+                    spans=[dict(start=0, end=len(prefix))])
+        prior = execute(client, worker, client.post(endpoint, json=seed))
+        assert prior['status'] == 'succeeded', prior.get('error')
+        before = read()
+        assert [row['excerpt'] for row in before['source_classifications']] == [prefix]
+        body = dict(request_id='rest', scope='update', basis_version=before['basis_version'],
+                    spans=[dict(start=0, end=len(raw))],
+                    followup=dict(task_id=prior['task_id'], intent='reanalyze_with_new_budget'))
+        task = execute(client, worker, client.post(endpoint, json=body))
+        print(prior['task_id'], task['task_id'], task.get('error'))
+        assert [json.loads(c['request']['messages'][-1]['content'])['raw_text'] for c in calls] == [prefix, *parts]
+        assert task['status'] == 'failed' and task['result']['review_pending']
+        assert task['result']['unprocessed'] == []
+        assert read() == before
