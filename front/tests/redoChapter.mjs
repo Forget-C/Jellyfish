@@ -27,7 +27,8 @@ await chapterBrowser(async ({ origin, context }) => {
     }
     const first = await submit()
     const id = (await first.json()).data.task_id
-    if (process.argv[4] === 'full') {
+    const pending = process.argv[4] === 'pending'
+    if (pending || process.argv[4] === 'full') {
       assert.equal((await result(id)).status, 'succeeded')
       await page.reload()
       await page.getByRole('textbox', {name:'章节原文', exact:true}).waitFor()
@@ -38,7 +39,23 @@ await chapterBrowser(async ({ origin, context }) => {
       assert.deepEqual(body.followup, {intent:'reanalyze_with_new_budget', task_id:id})
       const redo = await result((await response.json()).data.task_id)
       assert.equal(redo.result.budget.operation.used.requests, 1)
-      assert.equal(redo.result.goal.complete, true)
+      assert.equal(redo.result.goal.complete, !pending)
+      if (pending) {
+        assert.deepEqual(redo.result.goal.adopted_events, [[4, 8]])
+        assert.deepEqual(redo.result.goal.remaining, [[0, 4]])
+        await page.reload()
+        await button('故事理解').click()
+        await button('更新分析').click()
+        const gaps = page.getByRole('dialog', { name: '选择分析范围' }).getByRole('checkbox')
+        await gaps.first().waitFor()
+        assert.equal(await gaps.count(), 1)
+        assert.ok(await page.getByRole('checkbox', { name: /1–4 · 雨停了。/ }).isChecked())
+        await button('暂不分析').click()
+        const chapter = await read('/api/v1/studio/chapters/chapter')
+        assert.deepEqual(chapter.understanding.events, redo.result.events)
+        assert.equal(chapter.source_classifications[0].question, '是否为实景？')
+        assert.deepEqual(await result(redo.task_id), redo)
+      }
       console.log(id, redo.task_id, redo.result.goal)
     } else {
       const failed = await result(id)
