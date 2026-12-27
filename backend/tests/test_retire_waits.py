@@ -6,6 +6,7 @@ import subprocess
 import sys
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -14,10 +15,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.api.identity import get_identity_provider
 from app.api.permissions import get_permission_policy
 from app.bootstrap import bootstrap_all_registries
-from app.models import Chapter, Project, Task
+from app.models import Chapter, FileItem, Project, Task
 from app.models.approval import ApprovalDecision
 from app.models.canvas_assistant import CanvasAssistantQueuedMessage, CanvasAssistantSession
 from app.models.directing import StoryboardDraft
+from app.models.llm import Provider
 from app.schemas.canvas_assistant import CanvasAssistantMessage, CanvasAssistantQuestionAnswer
 from app.schemas.generation_canvas import CanvasPrecheckRequest, CanvasRunSubmit
 from app.services.generation_canvas.generation_inputs import canvas_generation_inputs
@@ -34,9 +36,11 @@ from app.services.generation_canvas.assistant_queue import enqueue_message, pend
 from app.services.generation_canvas.runs import canvas_runs
 from app.services.generation_canvas.store import CanvasStore
 from app.services.task_service import TaskService
+from tests.agent_validation.test_retired_batch import ACTIVE, populate
 from tests.support.tenant import business_sessions
 from tests.test_approved_canvas_generation import decide, submit_video_approval
 from tests.test_execution_preflight import SOURCE, inventory, loopback, rehearsal
+from tests.test_retire_media import videos  # noqa: F401
 
 
 def approved_run(tmp_path, args, env, dump):
@@ -55,7 +59,8 @@ def reenter(args, env, dump, url):
     closed = dump(SOURCE)
     report = inventory(url)
     assert not report['blocked']
-    assert all(not entry['release'] for group in report['counts'] for entry in report[group].values())
+    assert all(not entry['release'] for group in ('tasks', 'drafts', 'canvases', 'approvals', 'labs')
+               for entry in report[group].values())
     subprocess.run(args, env=env, check=True)
     assert closed == dump(SOURCE) and inventory(url) == report
 
@@ -210,10 +215,11 @@ def question_provider():
 
 
 async def ask(sessions, canvas, queued):
-    from app.models.llm import Model, ModelSettings, Provider
+    from app.models.llm import Model, ModelSettings
     command = CanvasAssistantMessage(request_id='question', text='选择情绪')
     async with sessions.begin() as db:
-        db.add(Model(id='text', name='gpt-4o', provider_id=await db.scalar(select(Provider.id)),
+        provider = await db.scalar(select(Provider.id).where(Provider.id != 'video-local'))
+        db.add(Model(id='text', name='gpt-4o', provider_id=provider,
                      category='text', capability_profile={'tool_calling': {'declaration': 'supported'}}))
         await db.flush()
         db.add(ModelSettings(default_text_model_id='text'))
@@ -230,7 +236,7 @@ async def ask(sessions, canvas, queued):
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(os.getenv('RUN_U06') != '1', reason='requires disposable Docker MySQL')
-async def test_mixed_waits(question_provider, tmp_path):
+async def test_mixed_waits(question_provider, tmp_path, videos):
     bootstrap_all_registries()
     draft = uuid4()
     command = CanvasAssistantMessage(request_id='old', text='原排队')
@@ -242,10 +248,24 @@ async def test_mixed_waits(question_provider, tmp_path):
         try:
             sessions = await business_sessions(engine)
             canvas, access, request, decision, token = await setup_old(sessions, endpoint, draft, None)
-            active = ['legacy', 'running', 'expired']
+            async with engine.begin() as connection:
+                await connection.run_sync(populate)
+            video_endpoint, deliveries, _ = videos
+            with httpx.Client(base_url=video_endpoint, trust_env=False) as client:
+                remote = client.post('/videos', json={'prompt': '保留视频'}).json()
+            assert remote == {'id': 'remote1', 'status': 'queued'}
+            chapters = ['legacy', 'running', 'expired']
+            active = [*chapters, *ACTIVE]
             done = ['finished', 'cancelled', 'failed']
             async with sessions.begin() as db:
-                for key in active + done:
+                db.add(FileItem(id='photo', name='保留原图', type='image', storage_key='unchanged'))
+                db.add(Provider(id='video-local', provider_key='openai', name='视频',
+                                base_url=video_endpoint, api_key='isolated-test'))
+                await db.flush()
+                db.add(Task(id='video', initiator_user_id='admin', project_id='p',
+                            kind='video_generation', target_type='directing_video', target_id='c',
+                            provider_id='video-local', provider_task_id=remote['id'], status='running', stage='running'))
+                for key in chapters + done:
                     state = {'legacy': 'queued', 'expired': 'running', 'finished': 'succeeded'}.get(key, key)
                     db.add(Task(id=key, initiator_user_id='admin', project_id='p', target_id='c',
                                 target_type='chapter_analysis', kind='chapter_analysis', status=state, stage=state,
@@ -262,6 +282,17 @@ async def test_mixed_waits(question_provider, tmp_path):
             args = [sys.executable, '-m', 'app.scripts.retire_waits', draft.hex, '3', canvas, 'old', request]
             report = inventory(url)['canvases'][canvas]
             assert 'verify_pending_turn' in report['block'] and report['pending'] == 'question'
+            full = [*args, '--pending', question.request_id, '--tasks', *active]
+            sql("UPDATE storyboard_drafts SET waiting_authorizations=JSON_ARRAY('extra') WHERE id='draft'", SOURCE)
+            before = dump(SOURCE)
+            extra = subprocess.run([*full, '--plan'], env=maintenance, capture_output=True, text=True)
+            assert extra.returncode and 'scope changed' in extra.stderr and dump(SOURCE) == before
+            sql("UPDATE storyboard_drafts SET waiting_authorizations=NULL WHERE id='draft'", SOURCE)
+            sql("UPDATE tasks SET provider_task_id=NULL WHERE id='video'", SOURCE)
+            before = dump(SOURCE)
+            unknown = subprocess.run([*full, '--plan'], env=maintenance, capture_output=True, text=True)
+            assert unknown.returncode and '未核实旧队列' in unknown.stderr and dump(SOURCE) == before
+            sql("UPDATE tasks SET provider_task_id='remote1' WHERE id='video'", SOURCE)
             # 未核清的调用不能因本轮已有问题就视为完成。
             async with sessions.begin() as db:
                 session = await db.get(CanvasAssistantSession, canvas)
@@ -270,8 +301,7 @@ async def test_mixed_waits(question_provider, tmp_path):
                 session.pending_request = {**original, 'execution_progress': {**progress, 'pending_tasks': ['unknown']}}
             await engine.dispose()
             before = dump(SOURCE)
-            unresolved = subprocess.run([*args, '--pending', question.request_id, '--tasks', *active, '--plan'],
-                                        env=maintenance, capture_output=True, text=True)
+            unresolved = subprocess.run([*full, '--plan'], env=maintenance, capture_output=True, text=True)
             assert unresolved.returncode and '未决外发' in unresolved.stderr and dump(SOURCE) == before
             async with sessions.begin() as db:
                 (await db.get(CanvasAssistantSession, canvas)).pending_request = original
@@ -280,8 +310,7 @@ async def test_mixed_waits(question_provider, tmp_path):
             for missing in (['--tasks', *active], ['--pending', question.request_id, '--tasks', 'legacy']):
                 partial = subprocess.run([*args, *missing, '--plan'], env=maintenance, capture_output=True, text=True)
                 assert partial.returncode and dump(SOURCE) == before
-            approved = approved_run(tmp_path, [*args, '--pending', question.request_id, '--tasks', *active],
-                                    maintenance, dump)
+            approved = approved_run(tmp_path, full, maintenance, dump)
             plan_text = (tmp_path / 'approved.json').read_text()
             assert token not in plan_text and command.text not in plan_text
             plan = json.loads(plan_text)
@@ -294,8 +323,7 @@ async def test_mixed_waits(question_provider, tmp_path):
             async with sessions.begin() as db:
                 (await db.get(Task, 'finished')).result = {'text': '保留'}
             await engine.dispose()
-            approved = approved_run(tmp_path, [*args, '--pending', question.request_id, '--tasks', *active],
-                                    maintenance, dump)
+            approved = approved_run(tmp_path, full, maintenance, dump)
             path = tmp_path / 'approved.json'
             reviewed = path.read_text()
             broken = json.loads(reviewed)
@@ -316,6 +344,15 @@ async def test_mixed_waits(question_provider, tmp_path):
                 await start_waiting(db, 'p', row)
                 assert read_draft(row).contexts['answered'].decisions['answered'].blank
                 assert not row.waiting_authorizations
+                assert (await db.get(FileItem, 'photo')).storage_key == 'unchanged'
+                assert (await db.get(StoryboardDraft, 'draft')).stage == 'editing'
+                assert (await db.get(Task, 'one')).result == {'receipt': '局部成果'}
+                assert (await db.get(Task, 'other')).result == {'receipt': '独立成果'}
+                video = await db.get(Task, 'video')
+                assert (video.status, video.provider_task_id) == ('running', 'remote1')
+                with httpx.Client(base_url=video_endpoint, trust_env=False) as client:
+                    assert client.get('/videos/' + video.provider_task_id).json()['status'] == 'in_progress'
+                assert deliveries == [('POST', '/videos'), ('GET', '/videos/remote1')]
                 for key in active:
                     assert not await TaskService(db).claim(key, worker_id='next')
                     interrupted = await db.get(Task, key)
@@ -344,7 +381,7 @@ async def test_mixed_waits(question_provider, tmp_path):
                 with pytest.raises(HTTPException) as expired:
                     await canvas_runs(db, None).submit(canvas, CanvasRunSubmit(request_id='old', preview_token=token))
                 assert expired.value.detail['code'] == 'PREVIEW_STALE'
-                assert not await db.scalar(select(Task.id).where(Task.id.not_in(active + done)))
+                assert not await db.scalar(select(Task.id).where(Task.id.not_in(active + done + ['other', 'video'])))
             assert len(calls) == 1
         finally:
             await engine.dispose()
