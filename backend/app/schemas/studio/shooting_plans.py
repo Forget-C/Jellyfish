@@ -221,6 +221,25 @@ class PlanShot(ShotContent):
     limit_seconds: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False, description="人工时长上限，独立于预计时长")
 
 
+DesignStatus = Literal["here", "elsewhere", "production", "exception", "conflict"]
+
+
+class ApplyDesign(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """单镜落实一条共同要求。由他镜承担时须指定已落实的镜头。"""
+    shot_id: UUID
+    source: str = Field(min_length=1)
+    status: DesignStatus
+    note: str = Field(min_length=1)
+    other_id: UUID | None = None
+    technique: str | None = Field(None, min_length=1)
+
+    @model_validator(mode="after")
+    def validate_other(self):
+        if (self.status == "elsewhere") != bool(self.other_id) or self.other_id == self.shot_id:
+            raise ValueError("请核对实际承担要求的另一镜")
+        return self
+
+
 class PlanVideoSelection(BaseModel, extra="forbid", str_strip_whitespace=True):
     """创建时选择全方案起点，已有方案只改指定场次。"""
     scene_id: str | None = Field(None, min_length=1)
@@ -229,6 +248,7 @@ class PlanVideoSelection(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 class PlanSave(BaseModel):
     video_selection: PlanVideoSelection | None = Field(None, description="省略时新方案使用可规划默认模型，已有方案保持原值")
+    apply_design: ApplyDesign | None = None
     add_shot: PlanShot | None = None
     edit_shot: PlanShot | None = None
     move_shot: UUID | None = None
@@ -267,7 +287,20 @@ class PlanSummary(PlanIdentity):
     current_script: bool
 
 
+class ShotDesign(BaseModel):
+    """正式决定在一镜内的定位，来源键独立于镜头顺序。"""
+    source: str
+    part: str
+    target: str
+    content: dict
+    changed: bool = False
+    status: DesignStatus | None = None
+    note: str = ""
+    other_id: UUID | None = None
+
+
 class PlanRead(PlanIdentity):
+    shot_designs: dict[str, list[ShotDesign]] = Field(default_factory=dict)
     shots: list[PlanShot] = Field(default_factory=list)
     video_models: dict[str, str | None] = Field(default_factory=dict, description="按正式场次保存的目标模型编号，null 仅做设计")
     requirements: PlanRequirements | None

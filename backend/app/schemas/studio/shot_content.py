@@ -1,4 +1,6 @@
 """方案与独立画布共用的镜头表达，不含各自的来源与归属。"""
+from typing import Annotated
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -29,10 +31,9 @@ class ShotStaging(BaseModel, extra="forbid", str_strip_whitespace=True):
     players: list[ShotPlayer] = Field(default_factory=list, exclude_if=lambda v: not v)
     phase: str = ""
     continuity: str = ""
-    transfer: ShotTransfer | None = Field(None, exclude_if=lambda v: v is None)
+    transfer: Annotated[ShotTransfer | None, Field(exclude_if=lambda v: v is None)] = None
     ownership: str = Field("", exclude_if=lambda v: not v)
     audience: str = Field("", exclude_if=lambda v: not v)
-
 
     @model_validator(mode="after")
     def check_players(self):

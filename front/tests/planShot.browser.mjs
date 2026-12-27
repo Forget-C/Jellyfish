@@ -3,9 +3,10 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const staging = process.argv.includes('--staging')
+const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: staging ? 37106 : 37104, apiPort: staging ? 38106 : 38104,
+  prefix: 's09a-shot-', port: staging ? 37106 : design ? 37105 : 37104, apiPort: staging ? 38106 : design ? 38105 : 38104,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -78,6 +79,25 @@ try {
   assert.deepEqual(result.shots[0].item_ids, ['dawn'])
   await click('返回画布列表')
   await click(plan.name)
+  if (design) {
+    await click('核对共同设计')
+    assert.equal(await page.getByLabel('摄影场次').inputValue(), 'mill')
+    assert.equal(await page.getByLabel('本场摄影方向').inputValue(), '固定全景')
+    await click('调整本镜落实')
+    await page.getByLabel('落实方式').selectOption('exception')
+    await page.getByLabel('本镜说明').fill('门框遮挡')
+    await page.getByLabel('本镜实际拍法').fill('平视跟拍')
+    const change = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('保存本镜决定')
+    const updated = (await (await change).json()).data
+    assert.deepEqual(updated, await send(detail))
+    assert.deepEqual(updated.direction, result.direction)
+    assert.equal(updated.shots[0].technique, '平视跟拍')
+    Object.assign(result, updated)
+    fields.拍法 = '平视跟拍'
+    await click('返回画布列表')
+    await click(plan.name)
+  }
   const other = await device({ viewport: { width: 375, height: 768 } })
   await other.goto(list)
   await other.getByRole('button', { name: plan.name, exact: true }).click()
@@ -85,6 +105,7 @@ try {
     const region = session.getByRole('region', { name: '文字分镜' })
     const text = await region.innerText()
     for (const word of [...Object.values(fields), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [raw]), '固定全景']) assert.ok(text.includes(word), word)
+    if (design) assert.ok(text.includes('已确认例外') && text.includes('门框遮挡'))
     assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
   }
   assert.deepEqual(await storyboardRequests(other, controls).send(detail), result)

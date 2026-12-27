@@ -1,3 +1,4 @@
+import { useDesignFocus } from './designFocus'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { Alert, Button, Checkbox, Input, InputNumber, Space } from 'antd'
 import { useState } from 'react'
@@ -123,7 +124,8 @@ export function ShootingCues({ scenes, order, plan, busy, adopt, reportRisk }: {
     const cues = { ...saved, [key]: { ...draft, placements: draft.placements.map(row => ({ ...row, position: row.position.trim() })).sort((a, b) => a.start - b.start) } }
     if (await adopt({ statement: '', decisions: {}, ...plan?.direction, cues })) choose('')
   }
-  return <section aria-label={t('共用声画时机')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
+  const focus = useDesignFocus('cues', id => { if (!dirty) choose(id) }, busy, '')
+  return <section ref={focus} tabIndex={-1} aria-label={t('共用声画时机')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap><strong>{t('共用声画时机')}</strong>
       {!key && <Button disabled={busy || !items.length} onClick={() => choose(items[0].id)}>{t('编辑声画时机')}</Button>}
     </Space>

@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ApplyDesign } from './ApplyDesign';
 import type { ManualObject } from './ManualObject';
 import type { ObjectDecision } from './ObjectDecision';
 import type { ObjectDesign } from './ObjectDesign';
@@ -17,6 +18,7 @@ export type PlanSave = {
      * 省略时新方案使用可规划默认模型，已有方案保持原值
      */
     video_selection?: (PlanVideoSelection | null);
+    apply_design?: (ApplyDesign | null);
     add_shot?: (PlanShot | null);
     edit_shot?: (PlanShot | null);
     move_shot?: (string | null);
