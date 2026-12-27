@@ -36,14 +36,16 @@ async def look_file_locations(db, ids, projects):
         sources[image] = key, location
 
     borrowed = owners.join(BorrowedLookImage, BorrowedLookImage.character_id == Character.id).add_columns(
-        BorrowedLookImage.image_id, BorrowedLookImage.file_id,
+        BorrowedLookImage.image_id, BorrowedLookImage.file_id, BorrowedLookImage.purpose,
     ).where(BorrowedLookImage.file_id.in_(ids)).order_by(Character.id, BorrowedLookImage.image_id)
-    for role, name, pid, _, image, key in await db.execute(borrowed):
+    for role, name, pid, _, image, key, purpose in await db.execute(borrowed):
         original, source = sources.get(image, (None, None))
         if not source or original != key or source.project_id != pid or source.asset_id == role:
             blocked.add(key)
             continue
-        result[key].append(source.model_copy(update={"asset_id": role, "asset_name": name, "borrowed": True}))
+        result[key].append(source.model_copy(update={
+            "asset_id": role, "asset_name": name, "borrowed": True, "borrowed_purpose": purpose,
+        }))
 
     references = looks.add_columns(CharacterLook.references).where(CharacterLook.references.is_not(None))
     if len(ids) == 1:

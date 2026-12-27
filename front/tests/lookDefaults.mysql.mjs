@@ -1,3 +1,4 @@
+import { selectImage } from './lookConfirmations.mjs'
 import { rename } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -51,7 +52,10 @@ try {
   const saved = await send(confirm, batch)
   const target = url + '/' + saved.id
   const select = async (id, choice, status = 200, base = target) => {
-    const response = await page.request.put(base + '/images/' + id + '/selection/' + choice)
+    if (status === 200) return selectImage(send, base, id, choice)
+    const response = await page.request.put(base + '/images/' + id + '/selection/' + choice, {
+      data: { expected_angle: 'FRONT', expected_image_id: third },
+    })
     assert.equal(response.status(), status, await response.text())
   }
   const read = async () => (await send(url)).find(item => item.id === saved.id)

@@ -4,8 +4,9 @@
 /* eslint-disable */
 import type { AssetPromptReference } from './AssetPromptReference';
 import type { DeriveImage } from './DeriveImage';
+import type { LookRemoval } from './LookRemoval';
 /**
- * 按确认顺序衍生独立成员。
+ * 按确认顺序衍生独立成员。提供原套快照时允许编辑新套说明。
  */
 export type DeriveLook = {
     request_id: string;
@@ -18,4 +19,6 @@ export type DeriveLook = {
     requirements?: (string | null);
     target_character_id?: (string | null);
     images: Array<DeriveImage>;
+    expected_source?: (LookRemoval | null);
+    remake_actor_id?: (string | null);
 };

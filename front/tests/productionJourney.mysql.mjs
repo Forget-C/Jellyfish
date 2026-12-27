@@ -92,7 +92,7 @@ try {
   await button(character.name).click()
   await button('定妆照').click()
   await button('重试此角度').click()
-  await button('生成').last().click()
+  await button('确认生成新任务').click()
   await success.nth(1).waitFor({ timeout: 20000 })
   const calls = await checkCalls('重试', 3)
   const after = await history()

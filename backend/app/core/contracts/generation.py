@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.core.contracts.asset_prompts import AssetPromptAudit, AssetPromptReference
+from app.core.contracts.asset_prompts import AssetPromptAudit, AssetPromptReference, SupplementSource
 from app.core.contracts.media import ImageMediaInput, VideoMediaInput
 from app.core.contracts.text_generation import TextChatInput
 
@@ -233,6 +233,8 @@ class ResolvedGenerationSnapshot(BaseModel):
     canonical_target: GenerationTarget
     execution_config: FrozenGenerationConfig | None = Field(default=None, repr=False)
     expected_version_id: int | None = Field(default=None, ge=1)
+    # 仅从定妆照任务回执恢复，避免在任务输入中重复存储。
+    supplement_sources: list[SupplementSource] = Field(default_factory=list, exclude=True)
     prompt_revision_id: str | None = None
     media: ImageMediaInput | VideoMediaInput | None = None
     operation_input: TypedOperationInput

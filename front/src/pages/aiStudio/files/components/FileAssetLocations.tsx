@@ -41,7 +41,7 @@ export function FileAssetLocations({ detail }: { detail: FileDetailRead }) {
       const member = row.look_image_id ?? row.image_id ?? row.source_image_id
       const usage = row.look_id ? [
         uiText(row.borrowed ? '借用定妆照' : '定妆照'), row.look_name,
-        row.view_angle && uiText(angleLabels[row.view_angle] ?? row.view_angle), role && label,
+        row.view_angle && uiText(angleLabels[row.view_angle] ?? row.view_angle), row.borrowed_purpose, role && label,
       ].filter(Boolean).join(' · ') : label
       return <div key={JSON.stringify([row.kind, row.asset_id, row.look_id, member, role])}>
         <a target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', paddingBlock: 6 }}

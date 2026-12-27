@@ -1,3 +1,4 @@
+import { useLookSettings } from './useLookSettings'
 import { ActorLibraryReview, type ActorReviewEntry } from './ActorLibraryReview'
 import { ActorCopyPhotos, ActorCopyReview, useActorCopyReview } from './ActorCopyReview'
 import { ActorRelation } from './ActorRelation'
@@ -11,7 +12,7 @@ import { PlusOutlined, ReloadOutlined, CloseOutlined } from '@ant-design/icons'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { InputRef } from 'antd'
 import { Alert, Button, Collapse, Input, Image, Checkbox, Tag, Space, Tabs, Modal, Select, Dropdown, Tooltip, message } from 'antd'
-import { ApiError, StudioCharacterLooksService, LlmService, FilmService, StudioProjectsService, StudioEntitiesService, StudioGenerationPromptsService, type AssetViewAngle, type CharacterLookRead, type LookTaskRead, type DraftAssetPromptRenderBody, type RenderedPromptSnapshot, type AssetPromptReference, type AssetImagePromptRenderBody, type TaskOutputHistoryRead } from '../../../../services/generated'
+import { ApiError, StudioCharacterLooksService, LlmService, FilmService, StudioProjectsService, StudioEntitiesService, StudioGenerationPromptsService, type AssetViewAngle, type BorrowedLookRead, type CharacterLookRead, type DraftAssetPromptRenderBody, type RenderedPromptSnapshot, type AssetPromptReference, type AssetImagePromptRenderBody, type TaskOutputHistoryRead } from '../../../../services/generated'
 import { StudioEntitiesApi } from '../../../../services/studioEntities'
 import { ProjectVisualStyleAndStyleFields } from '../../project/ProjectVisualStyleAndStyleFields'
 import { useProjectStyleOptions } from '../../project/useProjectStyleOptions'
@@ -19,6 +20,7 @@ import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { ASSET_FIELDS, OVERVIEW_FIELDS, AssetFactsFields, pickAssetFacts, type AssetFacts } from './AssetFactsFields'
 import { ResourceReferencePage } from './ResourceReferencePage'
 import { buildFileDownloadUrl } from '../utils'
+import { resolveReferencePictures } from '../referenceSelection'
 import { profileSnapshot, readResourceImages, type ResourcePicture as Picture } from '../resourceImages'
 import { assetAdapters } from '../assetAdapters'
 import { useWorkspaceDraft, useWorkspaceDraftStatus } from '../../directing/WorkspaceDrafts'
@@ -73,7 +75,7 @@ export function ResourceEditorDrawer(props: Props) {
   return <ResourceEditor {...props} />
 }
 
-/** 新建和详情共用对象草稿，生成设置只保留在本次打开的编辑器内。 */
+/** 新建和详情共用对象草稿，定妆照生成设置与角色设定分别暂存。 */
 function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onClose, onSaved, onMainImageSaved, objectKind, onKindChange, initialPage = 'editor', drawer, inline, fullDetails = false, renderToolbar }: Props) {
   const uiText = useUiText()
   const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 767px)').matches)
@@ -112,12 +114,13 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [section, setSection] = useState('settings')
   const [page, setPage] = useState<'editor' | 'generation' | 'references' | 'adopt' | 'publish'>(initialPage)
   const isDrawer = drawer || !assetId || initialPage === 'publish' && page === 'publish'
+  const showingEditor = open && !managedActor && !castUnavailable
   const drawerId = useId()
   const fullDetail = (!assetId || !inline || fullDetails) && initialPage === 'editor'
   const [drawerBody, setDrawerBody] = useState<HTMLElement | null>(null)
   const [detailCompact, setDetailCompact] = useState(() => window.matchMedia('(max-width:1199px), (max-height:739px)').matches)
   useEffect(() => {
-    if (!fullDetail || !open || page === 'publish') return
+    if (!fullDetail || !showingEditor || page === 'publish') return
     const body = isDrawer ? drawerBody : document.getElementById(drawerId)?.querySelector<HTMLElement>('.resource-editor-body')
     if (!body) return
     const container = isDrawer ? null : body.closest<HTMLElement>('.project-workbench-content, .management-panel')
@@ -134,7 +137,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     if (toolbar) observer.observe(toolbar)
     window.addEventListener('resize', update); update()
     return () => { observer.disconnect(); window.removeEventListener('resize', update); body.style.height = '' }
-  }, [fullDetail, open, drawerId, assetId, kind, page, isDrawer, drawerBody])
+  }, [fullDetail, showingEditor, drawerId, assetId, kind, page, isDrawer, drawerBody])
   const [imageModels, setImageModels] = useState<{id:string;name:string}[]>([])
   const lookReceipts = useRef(new Map<string, string>())
   const [batchActor, setBatchActor] = useState<string | null>(null)
@@ -158,6 +161,81 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [selectedAngles, setSelectedAngles] = useState<Angle[]>(['FRONT'])
   const [modelName, setModelName] = useState<{ name: string } | '读取中' | '尚未配置' | '读取失败' | '模型名称不可用'>('读取中')
   const [modelRetry, setModelRetry] = useState(0)
+  const [newLook, setNewLook] = useState(false)
+  const [remakeImages, setRemakeImages] = useState<CharacterLookRead['images']>([])
+  const [loans, setLoans] = useState<BorrowedLookRead[]>([])
+  const loanCharacter = generationLook?.character_id
+  useEffect(() => {
+    setLoans([])
+    if (!open || !loanCharacter) return
+    const request = StudioCharacterLooksService.listBorrowedLookImages({ characterId: loanCharacter })
+    request.then(({ data }) => setLoans(data ?? [])).catch(reason => {
+      if (!request.isCancelled) setError(apiErrorMessage(reason))
+    })
+    return () => request.cancel()
+  }, [open, loanCharacter])
+  const [borrowedPurposes, setBorrowedPurposes] = useState(new Map<AssetPromptReference, string>())
+  const [roleNote, setRoleNote] = useState('')
+  const [lookNote, setLookNote] = useState('')
+  const [appearance, setAppearance] = useState('')
+  const [supplementSources, setSupplementSources] = useState<CharacterLookRead['images']>()
+  const [actorDecided, setActorDecided] = useState(false)
+  const [trialActorId, setTrialActorId] = useState<string>()
+  const remakeActor = trialActorId || (generationLook && !generationLook.images.length && generationLook.derived_from?.remake_actor_id)
+  const identities = editingGeneration.references?.filter(ref => ref.role === 'identity')
+  const missingProfile = !!remakeActor && (batchActor !== remakeActor || !identities?.length ||
+    identities.some(ref => ref.source_kind !== 'actor' || ref.source_id !== remakeActor || !ref.source_image_id))
+  const needsDecision = !!supplementSources && !actorDecided
+  const lookDecision = useMemo(() => ({
+    actual_actor_id: batchActor,
+    in_place_trial: trialActorId ? true : undefined,
+    supplement_sources: supplementSources?.map(image => ({ image_id: image.id, actor_id: image.actual_actor?.id ?? null })),
+  }), [batchActor, trialActorId, supplementSources])
+  const generationInputs = useMemo(() => {
+    const ordered = [
+      ...(supplementSources ?? []).map(image => ({ file_id: image.file_id, role: 'design' as const })),
+      ...(editingGeneration.references ?? []),
+    ]
+    const files = [...new Set(ordered.map(item => item.file_id))]
+    const purposes = ordered.flatMap(ref => borrowedPurposes.has(ref)
+      ? ['图 ' + (files.indexOf(ref.file_id) + 1) + ' 造型参考：' + borrowedPurposes.get(ref)] : [])
+    return {
+      ...editingGeneration,
+      ...(supplementSources?.length && { references: ordered }),
+      ...((appearance || roleNote || lookNote || purposes.length) && {
+        additional_instruction: [
+          ...purposes,
+          appearance && '演员外貌：' + appearance,
+          roleNote && '本次角色要求：' + roleNote,
+          lookNote && '本次造型说明：' + lookNote,
+          editingGeneration.additional_instruction,
+        ].filter(Boolean).join('\n'),
+      }),
+    }
+  }, [borrowedPurposes, appearance, roleNote, lookNote, editingGeneration, supplementSources])
+  const [profileBusy, setProfileBusy] = useState(false)
+  const [originalActor, setOriginalActor] = useState<string>()
+  const recommendProfile = newLook || !!originalActor || (!!trialActorId && page !== 'editor')
+  const pendingLookId = recommendProfile ? generationLook?.id : undefined
+  // 为首图和明确原演员的补图推荐一次档案照，手动移除或改图后不随重渲染补回。
+  useEffect(() => {
+    if (!open || !pendingLookId || !batchActor) {
+      setProfileBusy(false)
+      return
+    }
+    let active = true
+    setProfileBusy(true)
+    readResourceImages('actor', batchActor).then(rows => {
+      if (!active) return
+      const [photo] = resolveReferencePictures(rows, ['FRONT'])
+      if (!photo?.file_id) return
+      const ref: AssetPromptReference = { file_id: photo.file_id, role: 'identity', source_kind: 'actor',
+        source_id: batchActor, source_image_id: photo.id, view_angle: photo.view_angle === 'UNKNOWN' ? undefined : photo.view_angle }
+      setEditingGeneration(value => ({ ...value, references: [ref, ...(value.references ?? []).filter(item => item.file_id !== ref.file_id)] }))
+    }).catch(reason => { if (active) setError(apiErrorMessage(reason)) })
+      .finally(() => { if (active) setProfileBusy(false) })
+    return () => { active = false }
+  }, [batchActor, pendingLookId, open])
   const [showPreview, setShowPreview] = useState(false)
   const [previews, setPreviews] = useState<Partial<Record<Angle, RenderedPromptSnapshot>>>({})
   const [previewBusy, setPreviewBusy] = useState(false)
@@ -172,8 +250,9 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [generating, setGenerating] = useState(false)
   const generationLock = useRef(false)
   const [savedActions, setSavedActions] = useState<string[]>([])
+  const rememberSave = (action: string) => setSavedActions(current => current.includes(action) ? current : [...current, action])
   const recordSave = (action: string) => {
-    setSavedActions(current => current.includes(action) ? current : [...current, action])
+    rememberSave(action)
     void message.success(uiText("{{action}}已保存", { action }))
   }
   const savedResource = useRef<Resource>()
@@ -204,15 +283,20 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setPreviewBusy(true); setPreviewError('')
     const timer = window.setTimeout(() => {
       const requested = editingGeneration.mode === 'edit' && editingImage ? [editingImage.view_angle as Angle] : editingAngles.length ? editingAngles : ['FRONT'] as Angle[]
-      const draftStyles = 'style' in payload
-        ? { visual_style: payload.visual_style ?? undefined, style: payload.style ?? undefined }
+      // 套内任务始终以正式角色为底稿。本次明确带入的文字通过角色要求传递。
+      const preview = generationLook && resource ? {
+        name: resource.name, description: resource.description ?? undefined,
+        style: resource.style, visual_style: resource.visual_style,
+      } : payload
+      const draftStyles = 'style' in preview
+        ? { visual_style: preview.visual_style ?? undefined, style: preview.style ?? undefined }
         : {}
       void Promise.all(requested.map(async angle => {
         const response = await StudioGenerationPromptsService.renderDraftAssetImagePromptApiV1StudioGenerationPromptsAssetsDraftRenderPost({ requestBody: {
-          ...editingGeneration, asset_type: kind, view_angle: angle,
-          ...(kind === 'character' && fullDetail ? { look_id: generationLook?.id, model_id: selectedModel } : {}),
+          ...generationInputs, asset_type: kind, view_angle: angle,
+          ...(kind === 'character' && fullDetail ? { look_id: generationLook?.id, model_id: selectedModel, ...lookDecision } : {}),
           ...(editingGeneration.mode === 'edit' && editingImage ? typeof editingImage.id === 'string' ? { look_image_id: editingImage.id } : { image_id: editingImage.id } : {}),
-          resource: { id: resource?.id ?? draftId.current, ...payload, ...draftStyles, ...((resource ? resource.project_id : projectId) ? { project_id: resource ? resource.project_id : projectId } : {}) } as DraftAssetPromptRenderBody['resource'],
+          resource: { id: resource?.id ?? draftId.current, ...preview, ...draftStyles, ...((resource ? resource.project_id : projectId) ? { project_id: resource ? resource.project_id : projectId } : {}) } as DraftAssetPromptRenderBody['resource'],
         } })
         if (!response.data) throw new Error(uiText("预览结果缺失"))
         return [angle, response.data] as const
@@ -221,7 +305,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         .finally(() => { if (active) setPreviewBusy(false) })
     }, 300)
     return () => { active = false; window.clearTimeout(timer) }
-  }, [uiText, open, page, showPreview, payload, editingGeneration, editingAngles, editingImage, previewRetry, kind, projectId, resource, fullDetail, selectedModel, generationLook])
+  }, [uiText, open, page, showPreview, payload, generationInputs, editingGeneration, editingAngles, editingImage, previewRetry, kind, projectId, resource, fullDetail, selectedModel, generationLook, lookDecision])
   useEffect(() => {
     if (!open || page !== 'generation') return
     let active = true
@@ -260,6 +344,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   }
   const dirty = creatingWithActor || openingDetails && !resource?.details_editable || !!baseline && serialized !== baseline
 
+  const [lookId, setLookId] = useState('')
   const [draftScope, setDraftScope] = useState('')
   const [recoverable, setRecoverable] = useState<PersonDraft[]>([])
   const [conflicts, setConflicts] = useState<Fields>({})
@@ -324,9 +409,9 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     if (!Object.keys(diff.changes).length && !creatingWithActor && !openingUnsaved && !diff.reselect) { clearDraft(); return }
     activeDraft.current ||= draftScope + draftId.current
     try {
-      writeWorkDraft(activeDraft.current, { ...diff, actorId: creatingWithActor ? draftActor : null, opening: openingUnsaved, updated: Date.now() })
+      writeWorkDraft(activeDraft.current, { ...diff, lookId, actorId: creatingWithActor ? draftActor : null, opening: openingUnsaved, updated: Date.now() })
     } catch { void message.warning(uiText('无法暂存到本机，请及时保存')) }
-  }, [open, baseline, comparison, conflicts, clearDraft, serialized, draftScope, loadFailed, dirty, creatingWithActor, draftActor, openingUnsaved, uiText])
+  }, [open, baseline, comparison, conflicts, clearDraft, serialized, lookId, draftScope, loadFailed, dirty, creatingWithActor, draftActor, openingUnsaved, uiText])
 
   const recover = async (entry: PersonDraft) => {
     if (busy || lock.current || dirty) return
@@ -362,6 +447,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         draftId.current = draft.draftKey.slice(scope.length) as ReturnType<typeof crypto.randomUUID>
         setDraftActor(actorId)
       }
+      if (kind === 'character' && latest && draft.lookId) setProfileLook({ id: draft.lookId, character_id: latest.id })
       setOpeningDetails(draft.opening)
       reconcile(latest, draft)
       if (latest && kind === 'actor') void reloadImages(latest.id)
@@ -383,6 +469,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     const epoch = ++loadEpoch.current
     const { seed, defaultVisualStyle, getDefaultStyle } = initialOptions.current
     setBusy(true); lock.current = true; setLoadFailed(false); setFollowupPending(false)
+    setProfileLook(undefined)
+    setLookId('')
     draftId.current = crypto.randomUUID()
     activeDraft.current = ''
     setDraftScope('')
@@ -398,6 +486,14 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     setDraftActor(kind === 'character' && !assetId ? seed?.actorId ?? null : null)
     normalGenerationConfig.current = {}
     setGenerationLook(undefined)
+    setTrialActorId(undefined)
+    setNewLook(false)
+    setRoleNote('')
+    setLookNote('')
+    setBorrowedPurposes(new Map())
+    setOriginalActor(undefined)
+    setSupplementSources(undefined)
+    setAppearance('')
     setBatchActor(null)
     acceptedAngles.current.clear()
     setOpeningDetails(false)
@@ -538,6 +634,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   // 定妆照独立保存，离开页面时与角色档案共用一个路由拦截器。
   const [locationParams] = useSearchParams()
   const requestedLook = kind === 'character' && fullDetail && locationParams.has('file') ? locationParams.get('look') : null
+  const [lookPanel, setLookPanel] = useState<HTMLDivElement | null>(null)
+  const [profileLook, setProfileLook] = useState<Pick<CharacterLookRead, 'id' | 'character_id'>>()
   const [looksOpen, setLooksOpen] = useState(false)
   useEffect(() => {
     if (open && requestedLook && resource?.id === assetId) setLooksOpen(true)
@@ -647,11 +745,16 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     const timer = window.setInterval(() => void poll(), 2000)
     return () => { active = false; window.clearInterval(timer) }
   }, [open, activeTaskKey, reloadImages, loadCandidates])
+  const editSource = generationLook && editingGeneration.mode === 'edit' && editingImage && 'look_id' in editingImage
+    ? editingImage : undefined
+  const lookSettings = useLookSettings(draftScope, resource?.project_id ?? undefined,
+    open && (page === 'generation' || page === 'references') ? generationLook : undefined, batchActor, editSource,
+    { config: editingGeneration, appearance, roleNote, lookNote, angles: editingAngles, model: selectedModel }, setError)
   const generate = async (requested?: Angle[], config = generation) => {
-    if (generationLock.current || analysisBusy || kind === 'actor' || (kind === 'character' && !generationLook)) return
+    if (needsDecision || missingProfile || generationLock.current || analysisBusy || kind === 'actor' || (kind === 'character' && !generationLook)) return
     generationLock.current = true; setGenerating(true); setError('')
     try {
-      if ((!resource || dirty || followupPending) && !await save()) return
+      if (!generationLook && (!resource || dirty || followupPending) && !await save()) return
       const target = savedResource.current
       if (!target) return
       const editing = config.mode === 'edit'
@@ -664,7 +767,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         const errors: string[] = []
         // 每个角度独立受理。回执不明时保留原请求编号，避免重复生成。
         for (const view_angle of selected) {
-          const input = { ...config, model_id: selectedModel, view_angle, actual_actor_id: batchActor,
+          const input = { ...config, expected_render_id: previews[view_angle]?.render_id, model_id: selectedModel, view_angle, ...lookDecision,
             look_image_id: editing && typeof editingImage?.id === 'string' ? editingImage.id : undefined }
           const key = JSON.stringify([target.id, generationLook.id, input])
           const request_id = lookReceipts.current.get(key) ?? crypto.randomUUID()
@@ -674,6 +777,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
               characterId: target.id, lookId: generationLook.id, requestBody: { ...input, request_id },
             })
             if (!data) throw new Error(uiText('任务未受理'))
+            rememberSave(uiText('定妆照生成任务'))
             acceptedAngles.current.add(view_angle)
             lookReceipts.current.delete(key)
           } catch (cause) {
@@ -683,8 +787,10 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         }
         if (failed.length) {
           setEditingAngles(failed)
-          setError(uiText('设定已保存，生成提交失败，可重试') + ' · ' + errors.join(' / '))
+          setError(uiText(dirty ? '生成提交失败，请核对详情后重试' : '设定已保存，生成提交失败，可重试') + ' · ' + errors.join(' / '))
         } else {
+          lookSettings.clear()
+          setGenerationLook(undefined)
           setPage('editor')
           setLooksOpen(true)
         }
@@ -785,17 +891,21 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const previousScroll = useRef<number[]>()
   const editorPanels = useCallback(() => document.getElementById(drawerId)?.querySelectorAll<HTMLElement>(
     '.resource-editor-body, .ant-drawer-body, .actor-detail-layout > section, .actor-detail-tabs .ant-tabs-tabpane-active'), [drawerId])
-  const rememberScroll = () => {
+  const rememberScroll = useCallback(() => {
     previousScroll.current = Array.from(editorPanels() ?? [], panel => panel.scrollTop)
-  }
+  }, [editorPanels])
+  const manageActor = useCallback((id: string) => {
+    rememberScroll()
+    setManagedActor(id)
+  }, [rememberScroll])
   useEffect(() => {
-    if (!previousScroll.current || updatingCopy || page !== 'editor') return
+    if (!showingEditor || !previousScroll.current || updatingCopy || page !== 'editor') return
     const frame = requestAnimationFrame(() => {
       editorPanels()?.forEach((panel, i) => { panel.scrollTop = previousScroll.current?.[i] ?? 0 })
       previousScroll.current = undefined
     })
     return () => cancelAnimationFrame(frame)
-  }, [page, updatingCopy, editorPanels])
+  }, [page, updatingCopy, editorPanels, showingEditor])
   const publishReceipts = useRef(new Map<string, string>())
   const enterLibrary = () => {
     if (!resource) return
@@ -812,7 +922,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   })
   const importedActor = actorCopy && resource?.origin === 'library' && resource.source_kind === 'actor' && !!resource.source_id
   const updateActions = (libraryId: string | null | undefined, imported: boolean) => {
-    if (!actorCopy || !resource?.project_id || forCasting || !libraryId) return []
+    if (!actorCopy || !resource?.project_id || !libraryId) return []
     return [
       ...(resource.can_publish_actor ? [{
         key: 'push-' + libraryId, label: imported ? uiText('更新导入来源') : uiText('更新入库副本'),
@@ -930,17 +1040,20 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     }
     return kind === 'character' ? [] : references
   }
+  const differentCast = originalActor && batchActor === originalActor && originalActor !== resource?.default_actor_id
+    ? resource?.default_actor_id : undefined
   const currentReferences = page === 'generation' ? editingGeneration.references ?? references : references
   useEffect(() => {
     let active = true
-    const sources = new Map(currentReferences.filter(reference => reference.source_kind && reference.source_id).map(reference => [`${reference.source_kind}:${reference.source_id}`, reference]))
+    const sources = new Map<string, Pick<AssetPromptReference, 'source_kind' | 'source_id'>>(currentReferences.filter(reference => reference.source_kind && reference.source_id).map(reference => [`${reference.source_kind}:${reference.source_id}`, reference]))
+    if (differentCast) sources.set('actor:' + differentCast, { source_kind: 'actor', source_id: differentCast })
     for (const [key, reference] of sources) {
       void StudioEntitiesApi.get(reference.source_kind!, reference.source_id!).then(response => {
         if (active && response.data) setReferenceNames(current => ({ ...current, [key]: response.data!.name }))
       }).catch(() => { /* Missing sources retain the unnamed reference label. */ })
     }
     return () => { active = false }
-  }, [currentReferences])
+  }, [currentReferences, differentCast])
   // 保存确切参考时只提交图片，不连带保存角色设定草稿或本次生成参数。
   const saveReferences = async (items: AssetPromptReference[]) => {
     if (!resource || lock.current) return
@@ -970,7 +1083,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     const purposeLabel = (value: 'subject' | 'costume' | 'prop') =>
       uiText("选择参考{{value1}}", { value1: value === 'subject' ? uiText("主体") : value === 'costume' ? uiText("服装") : uiText("道具") })
     if (temporary) {
-      const disabled = busy || generating || analysisBusy || loadFailed
+      const disabled = profileBusy || busy || generating || analysisBusy || loadFailed
       const defaults = generationLook?.references ?? defaultReferences()
       const resetDisabled = JSON.stringify(current) === JSON.stringify(defaults)
       return <>
@@ -980,13 +1093,44 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
             <Tooltip title={uiText("恢复默认参考")}><Button type="text" aria-label={uiText("重置")} icon={<ReloadOutlined />} disabled={disabled || resetDisabled} onClick={() => setEditingGeneration(value => ({ ...value, references: defaults }))}>{uiText("重置")}</Button></Tooltip>
           </Space>
         </div>
+        {generationLook && (remakeImages.length > 0 || loans.length > 0 || references.length > 0) && <Space wrap>
+          <strong>{uiText(remakeImages.length ? "可选参考" : "长期参考")}</strong>
+          {[...references.map(ref => ({ ref, purpose: '', label: '', name: referenceNames[ref.source_kind + ':' + ref.source_id] ?? uiText("长期参考") })),
+            ...remakeImages.map(image => ({
+              ref: { file_id: image.file_id, role: 'design' as const, view_angle: image.view_angle === 'UNKNOWN' ? undefined : image.view_angle },
+              name: image.actual_actor?.name ?? '', label: uiText('仅作造型参考'), purpose: '仅参考造型，不沿用原演员外貌',
+            })),
+            ...loans.map(item => ({
+              ref: { file_id: item.file_id, role: 'design' as const, view_angle: item.view_angle === 'UNKNOWN' ? undefined : item.view_angle },
+              name: item.source_name + ' · ' + item.look_name, label: item.purpose, purpose: item.purpose,
+            }))].map(({ ref, name, purpose, label }, index) => {
+            const selected = current.find(item => item.file_id === ref.file_id && item.role === ref.role)
+            return <Space key={index}>
+              <Image width={48} src={buildFileDownloadUrl(ref.file_id)} alt={name} />
+              <Checkbox disabled={disabled} checked={!!selected} onChange={() => {
+                if (!selected && purpose) {
+                  setBorrowedPurposes(value => new Map(value).set(ref, purpose))
+                  setReferenceNames(value => ({ ...value, [ref.file_id]: name }))
+                }
+                setEditingGeneration(value => ({ ...value, references: selected
+                  ? current.filter(item => item !== selected) : [...current, ref] }))
+              }}>{name} {label}</Checkbox>
+            </Space>
+          })}
+        </Space>}
         <div className="asset-reference-row">
           <Dropdown trigger={['click']} menu={{ items: (['subject', ...(kind === 'character' ? ['costume', 'prop'] : [])] as ('subject' | 'costume' | 'prop')[]).map(value => ({ key: value, label: purposeLabel(value) })), onClick: ({ key }) => { setPurpose(key as 'subject' | 'costume' | 'prop'); setPickerReturn('generation'); setPage('references') } }}><Button className="asset-reference-add" aria-label={uiText("添加参考图片")} icon={<PlusOutlined />} disabled={disabled} /></Dropdown>
           <div className="asset-reference-strip">{!current.length && <span className="asset-reference-empty">{uiText("添加参考图片")}</span>}{current.map((reference, index) => {
             const referenceName = referenceNames[`${reference.source_kind}:${reference.source_id}`] ?? referenceNames[reference.file_id] ?? (images.some(image => image.file_id === reference.file_id) ? name : uiText("未命名参考"))
             return <div className="asset-reference-item" key={`${reference.file_id}:${reference.role}:${index}`}>
+              {generationLook && current.length > 1 && <Button size="small" type="text" disabled={disabled || index === 0}
+                aria-label={uiText("前移 {{value1}}", { value1: index + 1 })} onClick={() => {
+                  const next = [...current]
+                  next.splice(index - 1, 2, current[index], current[index - 1])
+                  setEditingGeneration(value => ({ ...value, references: next }))
+                }}>{uiText("前移")}</Button>}
               <Image width={88} height={88} src={buildFileDownloadUrl(reference.file_id)} alt={referenceName} />
-              <span className="asset-reference-type">{reference.role === 'costume' ? uiText("服装") : reference.role === 'prop' ? uiText("道具") : uiText("主体")}{reference.view_angle ? ` · ${angleLabel(reference.view_angle)}` : ''}</span>
+              <span className="asset-reference-type">{reference.role === 'costume' ? uiText("服装") : reference.role === 'prop' ? uiText("道具") : reference.role === 'design' ? uiText("造型参考") : uiText("主体")}{reference.view_angle ? ` · ${angleLabel(reference.view_angle)}` : ''}</span>
               <div className="asset-reference-name"><Tooltip title={referenceName}><span>{referenceName}</span></Tooltip><Button type="text" size="small" icon={<CloseOutlined />} aria-label={uiText("移除参考：{{referenceName}}", { referenceName })} disabled={disabled} onClick={() => setEditingGeneration(value => ({ ...value, references: current.filter((_, i) => i !== index) }))} /></div>
             </div>
           })}</div>
@@ -1061,7 +1205,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   const [referencePreview, setReferencePreview] = useState(false)
   const [referenceUploading, setReferenceUploading] = useState(false)
   const savingReference = lasting && pickerReturn === 'editor'
-  const referencePicker = <ResourceReferencePage key={purpose} explicitPictures={savingReference} lasting={savingReference} saving={busy} generationAngles={pickerReturn === 'generation' ? editingAngles : selectedAngles} referenceNames={referenceNames} returnLabel={uiText(pickerReturn === 'generation' ? '返回生成' : '返回表单')} onPreview={setReferencePreview} onUploading={setReferenceUploading} toolbarTarget={fullDetail ? null : referenceToolbar} kind={kind} projectId={resource ? resource.project_id : projectId} purpose={purpose}
+  const referencePicker = <ResourceReferencePage key={purpose} explicitPictures={savingReference} newLookSubject={newLook && pickerReturn === 'generation' && purpose === 'subject'} lasting={savingReference} saving={busy} generationAngles={pickerReturn === 'generation' ? editingAngles : selectedAngles} referenceNames={referenceNames} returnLabel={uiText(pickerReturn === 'generation' ? '返回生成' : '返回表单')} onPreview={setReferencePreview} onUploading={setReferenceUploading} toolbarTarget={fullDetail ? null : referenceToolbar} kind={kind} projectId={resource ? resource.project_id : projectId} purpose={purpose}
         onNames={names => setReferenceNames(current => ({ ...current, ...names }))}
         value={pickerReturn === 'generation' ? editingGeneration.references ?? references : references}
         onCancel={() => setPage(pickerReturn)} onApply={next => {
@@ -1070,19 +1214,92 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           setPage(pickerReturn)
         }} />
   const generationPanel = <div className="resource-editor-fields asset-generation-fields">
-        {fullDetail && kind === 'character' && <strong className="break-all">{name} · {generationLook ? uiText("定妆照") + ' · ' + generationLook.name : uiText("档案照")}</strong>}
-        {generationLook && editingImage && editingGeneration.mode === 'edit' &&
-          <div><Image width={90} src={buildFileDownloadUrl(editingImage.file_id!)} /> {editingImage.view_angle && angleLabel(editingImage.view_angle)}</div>}
-        {generationLook && resource?.project_id && <DefaultActor projectId={resource.project_id} batch
-          actorId={batchActor} disabled={busy || generating} onSaved={setBatchActor} />}
+        {fullDetail && kind === 'character' && <strong className="break-all">{generationLook ? resource?.name : name} · {generationLook ? uiText("定妆照") + ' · ' + generationLook.name : uiText("档案照")}</strong>}
+        {generationLook && dirty && <Alert type="info" message={uiText('按已保存角色制作。本次生成不会保存角色修改。')}
+          action={!editSource && description.trim() && description !== resource?.description && <Button
+            disabled={generating || roleNote.includes(description)} onClick={() => setRoleNote(current =>
+              [current, description].filter(Boolean).join('\n'))}>{uiText('带入未存角色设定')}</Button>} />}
+        {lookSettings.entries.map(entry => <Alert key={entry.draftKey} type="info"
+          message={uiText('恢复文字、模型和角度，图片请按当前资料核对。')}
+          description={new Date(entry.updated).toLocaleString()}
+          action={<Button disabled={generating} onClick={async () => {
+            const saved = await lookSettings.restore(entry)
+            if (!saved) return
+            setEditingGeneration(current => ({ ...current, ...saved.config }))
+            setRoleNote(saved.roleNote)
+            setLookNote(saved.lookNote)
+            setAppearance(saved.appearance)
+            if (!editSource) setEditingAngles(saved.angles)
+            if (imageModels.some(item => item.id === saved.model)) setSelectedModel(saved.model)
+          }}>{uiText('恢复生成设置')}</Button>} />)}
+        {editSource &&
+          <div><Image width={90} src={buildFileDownloadUrl(editSource.file_id)} /> <span>{angleLabel(editSource.view_angle)}</span>
+            <Tag>{editSource.actual_actor ? uiText('实际演员 · {{name}}', { name: editSource.actual_actor.name }) : uiText('实际演员未记录')}</Tag>
+          </div>}
+        {supplementSources && generationLook && <section>
+          <div>{uiText('补图来源')}</div>
+          <Space wrap>
+            {generationLook.images.map((image, index) => {
+              const actor = image.actual_actor?.name ?? uiText('实际演员未记录')
+              return <Space key={image.id}>
+                <Image width={54} src={buildFileDownloadUrl(image.file_id)} />
+                <Checkbox disabled={busy || generating} checked={supplementSources.includes(image)}
+                  aria-label={uiText('补图来源 · {{name}}', { name: actor }) + ' ' + (index + 1)}
+                  onChange={event => {
+                    const chosen = event.target.checked ? [...supplementSources, image] : supplementSources.filter(item => item !== image)
+                    const first = chosen[0]?.actual_actor?.id
+                    const actorId = first && chosen.every(item => item.actual_actor?.id === first) ? first : null
+                    setSupplementSources(chosen)
+                    setBatchActor(actorId)
+                    setActorDecided(!!actorId)
+                  }}>{actor} · {angleLabel(image.view_angle)}</Checkbox>
+              </Space>
+            })}
+          </Space>
+          {needsDecision && <Alert type="warning" message={uiText('请选择补图来源或明确本次演员')}
+            action={<Button onClick={() => setActorDecided(true)}>{uiText('本次留空')}</Button>} />}
+        </section>}
+        {trialActorId && <Tag>{uiText('在原套试做')}</Tag>}
+        {missingProfile && !profileBusy && <Alert type="warning" message={uiText("请确认新人及其档案照")} />}
+        {differentCast && <div>{uiText('沿用整套演员 · 当前选角为{{name}}', {
+          name: referenceNames['actor:' + differentCast] ?? differentCast,
+        })}</div>}
+        {generationLook && editingGeneration.mode !== 'edit' && resource?.project_id && <DefaultActor projectId={resource.project_id} batch
+          onBorrow={newLook && !remakeActor ? photo => {
+            setBatchActor(null)
+            setAppearance('')
+            setEditingGeneration(value => ({ ...value, references: [photo, ...(value.references ?? []).filter(ref =>
+              ['costume', 'prop', 'style'].includes(ref.role))] }))
+          } : undefined}
+          actorId={batchActor} disabled={busy || generating || !!remakeActor}
+          appearance={appearance} onAppearance={recommendProfile ? setAppearance : undefined}
+          onSaved={next => {
+            setActorDecided(true)
+            if (batchActor === next) return
+            if (recommendProfile) {
+              setAppearance('')
+              setEditingGeneration(value => ({ ...value, references: value.references?.filter(ref =>
+                !(ref.role === 'identity' && ref.source_kind === 'actor' && ref.source_id === batchActor)) }))
+            }
+            setBatchActor(next)
+          }} />}
         <div className="asset-generation-basics">
           {fullDetail && <label>{uiText("图片模型")}<Select className="w-full" aria-label={uiText("图片模型")} value={selectedModel} options={imageModels.map(model => ({ value: model.id, label: model.name }))} onChange={setSelectedModel} />{modelsFailed && <Alert type="error" message={uiText("读取图片模型失败")} action={<Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型列表")}</Button>} />}</label>}
-          {editingGeneration.mode !== 'edit' && <div className="asset-generation-angles" role="group" aria-label={uiText("本次生成角度")}><span>{uiText("本次生成角度")}</span><Checkbox.Group options={angles.map(angle => ({ ...angle, label: uiText(angle.label), disabled: (!!generationLook && acceptedAngles.current.has(angle.value)) || (editingAngles.length === 1 && editingAngles[0] === angle.value) }))} value={editingAngles} onChange={values => { if (values.length) setEditingAngles(values as Angle[]) }} /></div>}
+          {editingGeneration.mode !== 'edit' && <div className="asset-generation-angles" role="group" aria-label={uiText("本次生成角度")}><span>{uiText("本次生成角度")}</span><Checkbox.Group options={angles.map(angle => ({ ...angle, label: uiText(angle.label), disabled: (!!generationLook && acceptedAngles.current.has(angle.value)) || (editingAngles.length === 1 && editingAngles[0] === angle.value) }))} value={editingAngles} onChange={values => {
+            if (!values.length) return
+            if (generationLook && Object.keys(previews).length) setShowPreview(true)
+            setEditingAngles(values as Angle[])
+          }} /></div>}
         </div>
         {editingGeneration.mode === 'edit' && <><p>{uiText("局部修改仅处理当前一张图片，原图保留。")}</p><label>{uiText("修改要求")}<Input.TextArea aria-label={uiText("修改要求")} value={editingGeneration.edit_instruction ?? ''}
           onChange={event => setEditingGeneration(value => ({ ...value, edit_instruction: event.target.value }))} /></label><label>{uiText("保持内容")}<Input.TextArea aria-label={uiText("保持内容")} value={editingGeneration.preserve_instruction ?? ''}
           onChange={event => setEditingGeneration(value => ({ ...value, preserve_instruction: event.target.value }))} /></label></>}
-        {(imageBased || (fullDetail && kind === 'character')) && <ProjectVisualStyleAndStyleFields layout="horizontal" disabled={generating} visual_style={editingGeneration.visual_style ?? visualStyle} style={editingGeneration.style ?? style} options={options} onChange={next => setEditingGeneration(value => ({ ...value, visual_style: next.visual_style as AssetImagePromptRenderBody['visual_style'], style: next.style as AssetImagePromptRenderBody['style'] }))} />}
+        {(imageBased || (fullDetail && kind === 'character')) && <ProjectVisualStyleAndStyleFields layout="horizontal" disabled={generating} visual_style={editingGeneration.visual_style ?? (generationLook ? resource?.visual_style ?? null : visualStyle)} style={editingGeneration.style ?? (generationLook ? resource?.style ?? null : style)} options={options} onChange={next => setEditingGeneration(value => ({ ...value, visual_style: next.visual_style as AssetImagePromptRenderBody['visual_style'], style: next.style as AssetImagePromptRenderBody['style'] }))} />}
+        {generationLook && editingGeneration.mode !== 'edit' && <>
+          <label>{uiText("本次演员外貌")}<Input.TextArea value={appearance} onChange={event => setAppearance(event.target.value)} /></label>
+          <label>{uiText("本次角色要求")}<Input.TextArea placeholder={resource?.description} value={roleNote} onChange={event => setRoleNote(event.target.value)} /></label>
+          <label>{uiText("本次造型说明")}<Input.TextArea placeholder={generationLook.description ?? generationLook.name} value={lookNote} onChange={event => setLookNote(event.target.value)} /></label>
+        </>}
         <label>{uiText("本次附加要求")}<Input.TextArea aria-label={uiText("本次附加要求")} value={editingGeneration.additional_instruction ?? ''} rows={3}
           onChange={event => setEditingGeneration(value => ({ ...value, additional_instruction: event.target.value }))} /></label>
         {editingGeneration.mode !== 'edit' && <section className="asset-generation-references">{referenceSection(true)}{imageBased && !editingGeneration.references?.some(reference => !['costume', 'prop', 'style'].includes(reference.role)) && <Alert type="warning" message={uiText("请选择有效主体参考图后生成")} />}</section>}
@@ -1096,26 +1313,61 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
           {previewError && <Alert type="error" message={previewError} action={<Button onClick={() => setPreviewRetry(value => value + 1)}>{uiText("重试预览")}</Button>} />}
           {!previewBusy && !previewError && <Tabs items={Object.entries(previews).map(([angle, snapshot]) => ({ key: angle,
             label: angleLabel(angle),
-            children: <Input.TextArea aria-label={uiText("最终提示词")} readOnly value={snapshot.execution_prompt} rows={10} />,
+            children: <>
+              <Input.TextArea aria-label={uiText("最终提示词")} readOnly value={snapshot.execution_prompt} rows={10} />
+              {generationLook && <details>
+                <summary>{uiText("生成参数")}</summary>
+                <section aria-label={uiText("生成参数")}>
+                  <div>{imageModels.find(model => model.id === selectedModel)?.name} · {angleLabel(angle)} · 1 {uiText("张")}</div>
+                  {displayFields.map(([key, label]) => snapshot.variables_snapshot[key]
+                    ? <div key={key}>{uiText(label)} · {String(snapshot.variables_snapshot[key])}</div> : null)}
+                </section>
+              </details>}
+            </>,
           }))} />}
         </>}
         {!fullDetail && <p>{uiText("默认图片模型：")}{typeof modelName === 'object' ? modelName.name : uiText(modelName)}{uiText("。生成设置在关闭对象后恢复默认。")}{modelName === '读取失败' && <Button onClick={() => setModelRetry(value => value + 1)}>{uiText("重试模型信息")}</Button>}</p>}
 
       </div>
-  const openGeneration = (look?: CharacterLookRead, retry?: LookTaskRead, source?: CharacterLookRead['images'][number]) => {
+  const openGeneration = (look?: CharacterLookRead, source?: CharacterLookRead['images'][number], originalLook?: CharacterLookRead, trial?: string) => {
+    if (source?.view_angle === 'UNKNOWN') return
+    setTrialActorId(trial)
+    const remake = trial || (!look?.images.length && look?.derived_from?.remake_actor_id)
+    setRemakeImages(remake ? originalLook?.images.filter(image =>
+      image.actual_actor && image.actual_actor.id !== remake) ?? [] : [])
     const changed = look?.id !== generationLook?.id
     setError('')
-    if (changed || retry) setBatchActor(retry?.generation?.actual_actor?.id ?? null)
+    const firstImage = !!look && !look.images.length && !source
+    // 仅普通补图沿用全套一致的人选。局改和未知成员不参与推断。
+    const actor = !trial && !source ? look?.images[0]?.actual_actor?.id : undefined
+    const original = actor && look?.images.every(image => image.actual_actor?.id === actor) ? actor : undefined
+    const reset = !!trial || !!trialActorId || changed || firstImage !== newLook || original !== originalActor
+    const mixed = !trial && !source && !!look?.images.length && !original
+    setSupplementSources(mixed ? [] : undefined)
+    setActorDecided(false)
+    setOriginalActor(original)
+    setNewLook(firstImage)
+    if (reset || mixed || source) {
+      setBorrowedPurposes(new Map())
+      setRoleNote('')
+      setLookNote('')
+    }
+    if (source) {
+      setAppearance('')
+      setBatchActor(source.actual_actor?.id ?? null)
+    } else if (reset || mixed) {
+      setAppearance('')
+      setBatchActor(trial ?? (firstImage ? look.derived_from?.remake_actor_id ?? resource?.default_actor_id ?? null : original ?? null))
+    }
     setGenerationLook(look)
-    if (changed) setShowPreview(false)
+    if (changed || trial) setShowPreview(false)
     setPreviews({})
     setPreviewError('')
-    if (changed) {
+    if (reset) {
       normalGenerationConfig.current = {}
       setEditingAngles(['FRONT'])
       setSelectedModel(defaultModel.current)
     }
-    if (retry) setEditingAngles([retry.view_angle])
     acceptedAngles.current.clear()
     setEditingImage(source)
     if (source) {
@@ -1126,7 +1378,6 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     }
     const config: AssetImagePromptRenderBody = { ...normalGenerationConfig.current, mode: undefined }
     if (!imageBased && kind !== 'character') { delete config.style; delete config.visual_style }
-    if (retry?.generation) config.references = retry.generation.references
     if (config.references === undefined) config.references = look?.references ?? defaultReferences()
     if (imageBased) {
       const defaultVisual = resource?.project_id ? visualStyle ?? defaultVisualStyle : defaultVisualStyle
@@ -1157,6 +1408,9 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       if (draftScope && await personDraftScope(kind, resource.project_id ?? undefined, resource.id) !== draftScope) throw new Error()
       if (epoch !== loadEpoch.current) return
       reconcile(data as Resource, pending())
+      if (data.default_actor_id !== resource.default_actor_id) {
+        void message.warning(uiText('默认演员已变更，请核对当前选角。'))
+      }
       setCastUnavailable(false)
     } catch {
       if (epoch === loadEpoch.current) setError(uiText('暂时无法核对资料，请重新打开'))
@@ -1170,10 +1424,12 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       disabled={busy || generating || loadFailed} onSaved={setDraftActor} onConfirmed={() => recordSave(uiText('项目演员'))} />}
     {!assetId && !resource && projectId && <>
       <Button block disabled={controlsBusy} onClick={() => setActorEditor({})}>{uiText("新建项目演员并待选")}</Button>
-      {savedActions.includes(uiText("项目演员")) && <Alert type="info" message={uiText("演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。")} />}
+      {creatingWithActor && <Alert type="info" message={uiText("演员已独立保存。选角在创建角色后生效，放弃角色会保留演员和档案照。")} />}
     </>}
     {resource?.project_id && (!assetId || resource.id === assetId) && (
-      <DefaultActor characterDescription={description} characterStyle={[visualStyle, style].filter(Boolean).join(' · ')} onManage={setManagedActor} key={resource.id + refreshVersion} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
+      <DefaultActor characterDescription={description} characterStyle={[visualStyle, style].filter(Boolean).join(' · ')} onLookCreated={look => { setProfileLook(look); rememberSave(uiText('档案照建套')) }} onManage={manageActor} key={resource.id + refreshVersion} characterName={resource.name} characterId={resource.id} projectId={resource.project_id} actorId={resource.default_actor_id ?? null}
+      renderActorEditor={(select, closeActor) => <ResourceEditorDrawer open drawer forCasting kind="actor" projectId={resource.project_id!}
+        onSaved={actor => { recordSave(uiText("项目演员")); select({ id: actor.id, name: actor.name }); closeActor() }} onClose={closeActor} />}
       disabled={controlsBusy} onConfirmed={() => recordSave(uiText("选角"))} onSaved={actorId => {
         if (savedResource.current?.id !== resource.id) return
         const next = { ...savedResource.current, default_actor_id: actorId }
@@ -1185,7 +1441,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     disabled={detailsLocked || busy || generating || analysisBusy || loadFailed} onAnalysis={resource && !detailsLocked ? () => { if (kind !== 'actor' || analysisCompleted || analysisError) setAnalysisOpen(true); else setAnalysisRequest(value => value + 1) } : undefined} analysisBusy={analysisBusy} analysisCancelling={analysisCancelling} analysisCompleted={analysisCompleted} analysisError={analysisError} onCancelAnalysis={() => void analysisCancel.current()}  styles={<>{actorTags}{detailStyles}</>} />)
   const detailPictures = <AssetPictures actorName={kind === 'actor' ? resource?.name : undefined} onPhotoRemoved={() => {
     if (resource) { onMainImageSaved?.(); void reloadImages(resource.id) }
-  }} onLooks={() => setLooksOpen(true)} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onCorrectAngle={correctAngle} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={blockImageChoice || controlsBusy}
+  }} key={`${projectId}:${kind}:${assetId}`} type={kind} savingViewDefault={savingViewDefault} onCorrectAngle={correctAngle} onViewDefault={setViewDefault} assetId={resource?.id ?? assetId ?? ''} images={images} disabled={openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length} primaryDisabled={blockImageChoice || controlsBusy}
     portraitUpload={kind === 'actor' && resource && (!assetId || resource.id === assetId) && <>
       {actorTrial.actions}
       <ActorPortraitUpload
@@ -1220,7 +1476,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       }} />
   const libraryAction = resource?.project_id && (kind === 'character' ? (
     resource.default_actor_id
-      ? <Button disabled={controlsBusy} onClick={() => setManagedActor(resource.default_actor_id!)}>{uiText('从默认演员入库')}</Button>
+      ? <Button disabled={controlsBusy} onClick={() => manageActor(resource.default_actor_id!)}>{uiText('从默认演员入库')}</Button>
       : <Button disabled={dirty || controlsBusy} href={`/projects/${encodeURIComponent(resource.project_id)}?tab=actors`}>{uiText('选择或新建项目演员入库')}</Button>
   ) : resource.library_copy_id
     ? <Button type="link" target="_blank" rel="noopener noreferrer" href={resourceAssetUrl(kind, resource.library_copy_id)}>{uiText("查看库中资产")}</Button>
@@ -1235,13 +1491,20 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       {objectKind !== kind && <Alert type="warning" message={uiText("资源类型与本场对象不同，创建后无法自动关联。改回同类即可自动关联。")} />}
     </>}
     {kind === "actor" && (detailsLocked || openingUnsaved) && <small>{uiText("外貌资料尚未生效，确认并保存后才会用于生成。")}</small>}
+    {forCasting && resource?.project_id && resource.id === assetId &&
+      <Alert type="info" message={uiText('正在修改项目演员「{{name}}」，所有选用该演员的角色都会看到已保存的变更。', { name: resource.name })} />}
     {open && kind === 'actor' && resource?.project_id && resource.id === assetId && !loadFailed && !creatingRole && !actingRole &&
       <ActingRoles key={resource.id} projectId={resource.project_id} actorId={resource.id} onOpen={setActingRole} />}
     {resource?.derived_from_name && <small>{uiText('衍生自「{{name}}」', { name: resource.derived_from_name })}</small>}
     {detailFields}
     {lasting && <section><h3>{uiText("长期参考")}</h3>{referenceSection()}</section>}
-  </>} pictures={detailPictures} />
-  if (castUnavailable) return <ResourceEditorFrame id={drawerId} drawer={isDrawer} inline={inline}
+  </>} pictures={kind === 'character' && resource && (!assetId || resource.id === assetId)
+    ? <div className="h-full overflow-y-auto">
+        <div ref={setLookPanel} />
+        {(!!images.length || imageError) && detailPictures}
+      </div>
+    : detailPictures} />
+  const castCheck = castUnavailable && <ResourceEditorFrame id={drawerId} drawer={isDrawer} inline={inline}
     open={open} title={uiText('角色设定')} backLabel={uiText('返回')} onClose={onClose}
     actions={null} renderToolbar={renderToolbar}>
     <Alert type="info" message={busy ? uiText('正在核对资料') : error}
@@ -1258,7 +1521,8 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
       busy={busy} setBusy={setBusy} />
   </ResourceEditorFrame>
   return <>
-    <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={open} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}</>}
+    {castCheck}
+    <ResourceEditorFrame onBodyReady={setDrawerBody} id={drawerId} className={fullDetail && page !== 'publish' ? 'actor-detail-page' : undefined} drawer={isDrawer} inline={inline} renderToolbar={renderToolbar} open={showingEditor} title={title} titleExtra={<>{resource?.origin && resource.origin !== 'created' && !resource.source_character_id && <Tag>{uiText(({ upload: '上传', project: '项目转化', library: '资产库导入' } as Record<string, string>)[resource!.origin!])}</Tag>}{fullDetail && (projectId || resource?.source_character_id) ? <Tag>{resource?.source_character_id ? resource.details_editable ? uiText("从角色转化") : uiText("从角色转化 · 详情只读") : kind === 'character' ? uiText("制作角色") : uiText("项目专属")}</Tag> : null}</>}
       escapeToParent={page !== 'editor' && (!fullDetail || page === 'publish')}
       backLabel={fullDetail && page !== 'publish' || page === 'editor' ? uiText("返回") : uiText("返回对象")} onClose={fullDetail && page !== 'publish' ? () => { if (busy || generating || analysisBusy || dirty || reviewDirty) setCloseRequested(true); else void closeEditor() } : close} actionsRef={setReferenceToolbar}
       actions={fullDetail && page !== 'publish' ? <Space>{(detailsLocked ? <Button disabled={busy || loadFailed} onClick={() => Modal.confirm({ title: uiText("为此{{value1}}添加详情？", { value1: uiText(labels[kind]) }), content: uiText("保存后，详情将参与后续生成，可能与现有图片不一致。现有图片不会自动更新，请根据创作需要决定是否继续。"), okText: uiText("继续编辑"), cancelText: uiText("取消"), onOk: () => setOpeningDetails(true) })}>{description || Object.values(facts).some(Boolean) ? uiText("编辑详情") : uiText("添加详情")}</Button> : <Button disabled={busy || generating || analysisBusy || loadFailed} onClick={() => void save()}>{creatingWithActor ? uiText("创建并选用") : uiText("保存设定")}</Button>)}
@@ -1359,21 +1623,29 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         if (data) await onSaved?.(data as Resource)
       }} />}
     {fullDetail && <Modal title={uiText("智能检测")} forceRender open={analysisOpen} onCancel={() => setAnalysisOpen(false)} footer={<Button aria-label={uiText("完成")} onClick={() => setAnalysisOpen(false)}>{uiText("完成")}</Button>}>{analysis}</Modal>}
-    {fullDetail && <AssetGenerationDialog label={labels[kind]} referencePurpose={purpose} referenceUploading={referenceUploading || referencePreview || (savingReference && busy)} references={page === 'references'} editing={editingGeneration.mode === 'edit'} open={page === 'generation' || page === 'references'} generating={generating} dirty={dirty}
-      disabled={(!!generationLook && !editingAngles.length) || (showPreview && (previewBusy || !!previewError)) || (imageBased && !editingGeneration.references?.some(reference => !['costume', 'prop', 'style'].includes(reference.role))) || busy || analysisBusy || loadFailed || !selectedModel || !imageModels.some(model => model.id === selectedModel) || !!activeTasks.length}
-      error={generationLook ? error : error && uiText("生成提交失败，请核对详情后重试")} onCancel={() => setPage(page === 'references' ? pickerReturn : 'editor')} onGenerate={() => { void generate(editingAngles, editingGeneration) }}>
+    {fullDetail && <AssetGenerationDialog label={labels[kind]} referencePurpose={purpose} referenceUploading={referenceUploading || referencePreview || (savingReference && busy)} references={page === 'references'} editing={editingGeneration.mode === 'edit'} open={page === 'generation' || page === 'references'} generating={generating} dirty={dirty && !generationLook}
+      disabled={needsDecision || missingProfile || profileBusy || (!!generationLook && !editingAngles.length) || (showPreview && (previewBusy || !!previewError)) || (imageBased && !editingGeneration.references?.some(reference => !['costume', 'prop', 'style'].includes(reference.role))) || busy || analysisBusy || loadFailed || !selectedModel || !imageModels.some(model => model.id === selectedModel) || !!activeTasks.length}
+      error={generationLook ? error : error && uiText("生成提交失败，请核对详情后重试")} onCancel={() => {
+        if (page === 'generation') {
+          lookSettings.clear()
+          setGenerationLook(undefined)
+        }
+        setPage(page === 'references' ? pickerReturn : 'editor')
+      }} onGenerate={() => { void generate(editingAngles, generationInputs) }}>
       {error && <Alert type="error" message={error} />}{page === 'references' ? referencePicker : generationPanel}
       {Object.entries(tasks).filter(([, task]) => task?.status === 'failed').map(([angle, task]) => <Alert key={angle} type="error" message={`${angleLabel(angle)}：${task?.error}`} />)}
     </AssetGenerationDialog>}
-    {open && kind === 'character' && assetId && <CharacterLooks onGenerate={openGeneration}
+    {open && kind === 'character' && (assetId || resource) && <CharacterLooks
+      panel={lookPanel} onCommitted={rememberSave} onSelection={setLookId} onOpen={() => setLooksOpen(true)} profileLook={profileLook} onGenerate={openGeneration}
       generationDisabled={page === 'publish' || openingUnsaved || busy || generating || analysisBusy || loadFailed || !!activeTasks.length}
-      key={assetId} characterId={assetId}
+      key={assetId ?? resource!.id} characterId={assetId ?? resource!.id}
       projectId={resource?.project_id ?? undefined} characterName={resource?.name} views={views}
       selectionDisabled={dirty || controlsBusy} open={looksOpen} onClose={() => setLooksOpen(false)} onState={setLookState} saveRef={saveLook} />}
     {open && relation && resource?.id === assetId && <ActorRelation key={relation.id} {...relation} onClose={() => setRelation(undefined)} />}
     {open && deriving && resource && resource.id === assetId && <ActorDerivation onDenied={() => setLoadRetry(value => value + 1)} pictures={images} source={resource} onClose={() => setDeriving(false)} />}
     {open && managedActor && kind === 'character' && resource?.project_id && <ResourceEditorDrawer
       key={managedActor} open drawer forCasting kind="actor" projectId={resource.project_id} assetId={managedActor}
+      onSaved={() => recordSave(uiText('项目演员'))}
       onMainImageSaved={() => recordSave(uiText('演员档案照'))}
       onClose={refreshCast} />}
     {open && actorEditor && kind === 'character' && projectId && <ResourceEditorDrawer

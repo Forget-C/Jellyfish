@@ -10,6 +10,7 @@ const { api, studio, origin, device, cleanup } = await storyRuntime({
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(8000)
+  page.setDefaultNavigationTimeout(30000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', { id: crypto.randomUUID(), name: '渡口', style: '真人都市' })
@@ -25,6 +26,10 @@ try {
     const open = async () => {
       await page.goto(origin + '/projects/' + project.id + '?tab=' + kind + 's')
       await button(name).first().click()
+      await button('生成图片').waitFor()
+      assert.equal(await page.getByRole('button', {
+        name: /默认演员|选角|定妆照|上传档案照|用此演员新建制作角色/,
+      }).count(), 0, kind)
     }
     await open()
     await button('生成图片').click()
@@ -75,6 +80,14 @@ try {
     const first = await submit()
     assert.ok(first.body.prompt.includes(name + '蓝色背景'))
     assert.ok(first.photo.is_primary && first.photo.is_view_default)
+    // 实收后切换租户核对图库和原件，恢复原身份再继续局改。
+    await send(controls, { subject: ['other', 'admin'] })
+    try {
+      assert.equal((await page.request.get(gallery)).status(), 404)
+      assert.equal((await page.request.get(studio + '/files/' + first.photo.file_id + '/download')).status(), 404)
+    } finally {
+      await send(controls, { subject: ['default', 'admin'] })
+    }
     await open()
     await button('查看全部（1）').click()
     await button('局部修改正面图片 1').click()

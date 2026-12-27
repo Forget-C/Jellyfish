@@ -6,6 +6,7 @@ import type { AssetPromptReference } from './AssetPromptReference';
 import type { AssetViewAngle } from './AssetViewAngle';
 import type { ProjectStyle } from './ProjectStyle';
 import type { ProjectVisualStyle } from './ProjectVisualStyle';
+import type { SupplementSource } from './SupplementSource';
 /**
  * 从已保存套别重新渲染并提交一个视角。
  */
@@ -51,9 +52,21 @@ export type GenerateLook = {
     additional_instruction?: string;
     request_id: string;
     /**
+     * 明确在原套试做新人，区分普通补图与换角重制
+     */
+    in_place_trial?: boolean;
+    /**
+     * 已核对的定妆照预览，输入变化后须重新预览
+     */
+    expected_render_id?: (string | null);
+    supplement_sources?: Array<SupplementSource>;
+    /**
      * 局部修改所选的定妆照成员
      */
     look_image_id?: (string | null);
+    /**
+     * 局改须与原图实际演员一致，未记录时留空
+     */
     actual_actor_id?: (string | null);
     model_id: string;
     view_angle: AssetViewAngle;

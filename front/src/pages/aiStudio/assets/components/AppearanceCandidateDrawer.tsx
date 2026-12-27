@@ -26,8 +26,9 @@ import { ResourceEditorFrame } from './ResourceEditorFrame'
 type Step = 'edit' | 'select' | 'confirm'
 
 /** 关闭抽屉只停止查看，已受理的候选由统一任务继续执行。 */
-export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, initialEdit, portrait, character, casting, onClose, onCreated, onAppended }: {
+export function AppearanceCandidateDrawer({ projectId, initialLookFile, initialTaskId, actor, initialEdit, portrait, character, casting, onClose, onCreated, onAppended }: {
   projectId?: string
+  initialLookFile?: string
   initialTaskId?: string
   initialEdit?: PortraitEditSource
   actor?: TrialActor
@@ -67,7 +68,9 @@ export function AppearanceCandidateDrawer({ projectId, initialTaskId, actor, ini
   const locked = useRef(false)
   // 在途轮询只更新已提交依据，不能覆盖用户返回后继续编辑的文字。
   const basis = result?.metadata?.appearance_candidate
-  const [suggested] = useState(() => suggestedPortrait(actor?.photos ?? []))
+  const [suggested] = useState<CandidateReference[]>(() => initialLookFile
+    ? [{ file_id: initialLookFile, purpose: 'look' }]
+    : suggestedPortrait(actor?.photos ?? []))
   const [references, setReferences] = useState<CandidateReference[]>(suggested)
   const initialAppearance = references.some(item => item.source_image_id) ? '保持参考照片中的五官辨识度' : prefill
   // 局改指令只用于原件，不能自动作为下一次普通生成的外貌。

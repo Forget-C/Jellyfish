@@ -1,0 +1,268 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { storyRuntime } from './story-runtime.mjs'
+import { storyboardRequests } from './browser-runtime.mjs'
+const { api, studio, origin, device, cleanup } = await storyRuntime({
+  prefix: 's05a4_t51-', port: 25512, apiPort: 25513, env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
+})
+try {
+  const page = await device({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultTimeout(15000)
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const project = await send(studio + '/projects', {
+    id: crypto.randomUUID(), name: '项目甲', style: '真人都市',
+  })
+  const actors = studio + '/entities/actor'
+  const local = await send(actors, {
+    id: crypto.randomUUID(), name: '江涛', project_id: project.id,
+    hair: '短发', age_appearance: '青年', supplementary_info: '左手', build: '高挑',
+  })
+  const images = actor => actors + '/' + actor.id + '/images'
+  const rows = async actor => {
+    const { items } = await send(images(actor))
+    for (const slot of items.filter(item => !item.file_id)) assert.ok(!slot.is_primary && !slot.is_view_default)
+    return items.filter(item => item.file_id)
+  }
+  const reopen = async ({ project_id, name }) => {
+    await page.goto(origin + (project_id ? '/projects/' + project_id + '?tab=actors' : '/assets?tab=actor'))
+    await page.getByRole(project_id ? 'button' : 'link', { name, exact: true }).click()
+    await page.locator('input[value="' + name + '"]').waitFor()
+  }
+  const button = name => page.getByRole('button', { name, exact: true })
+  const tasks = api + '/api/v1/film/tasks'
+  const originals = new Map()
+  const add = async (color, label, actor = local) => {
+    await reopen(actor)
+    const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=96x64', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'])
+    const chooser = page.waitForEvent('filechooser')
+    await button('上传档案照').click()
+    await (await chooser).setFiles({ name: '同名.png', mimeType: 'image/png', buffer })
+    await page.getByRole('dialog').filter({ has: button('确认加入档案') }).last().getByText(label, { exact: true }).click()
+    const confirmed = page.waitForResponse(r => r.url().endsWith('/images') && r.request().method() === 'POST')
+    await button('确认加入档案').click()
+    const response = await confirmed
+    assert.ok(response.ok(), await response.text())
+    const { data } = await response.json()
+    originals.set(color, buffer)
+    return data
+  }
+  const front = await add('red', '正面')
+  const back = await add('yellow', '背面')
+  const excluded = await add('blue', '侧面')
+  const target = await send(studio + '/projects', {
+    id: crypto.randomUUID(), name: '项目乙', style: '真人都市',
+  })
+  const submit = async (label, suffix, method = 'POST') => {
+    const pending = page.waitForResponse(r => r.url().endsWith(suffix) && r.request().method() === method)
+    await button(label).click()
+    const result = await pending
+    assert.ok(result.ok(), await result.text())
+    return (await result.json()).data
+  }
+  const menu = name => page.getByRole('menuitem', { name, exact: true })
+  await reopen(local)
+  await button('更多操作').click()
+  await menu('进入资产库').click()
+  await page.getByRole('checkbox', { name: '复制档案照 ' + excluded.id, exact: true }).uncheck()
+  const library = await submit('确认入库', '/publish-to-library')
+  await reopen(library)
+  const importCopy = async (name) => {
+    await page.goto(origin + '/projects/' + target.id + '?tab=actors')
+    await button('新建').first().click()
+    await page.getByRole('button', { name: /^从资产库导入/ }).click()
+    await button('选择江涛').click()
+    if (name === '乙二') await button('再次导入').click()
+    await page.getByText('将复制 2 张档案照').waitFor()
+    await page.getByRole('textbox', { name: '名称', exact: true }).fill(name)
+    const copy = await submit('导入', '/actor/image-source')
+    assert.equal(copy.source_id, library.id)
+    assert.equal(copy.project_id, target.id)
+    await reopen(copy)
+    return copy
+  }
+  const role = await send(studio + '/entities/character', { id: crypto.randomUUID(), project_id: target.id, name: '林渡' })
+  const entity = studio + '/entities/character/' + role.id
+  const first = await importCopy('江涛')
+  const second = await importCopy('乙二')
+  const copies = [local, library, first, second]
+  const path = actor => actors + '/' + actor.id
+  const snapshot = () => Promise.all(copies.map(async actor => ({
+    actor: await send(path(actor)), photos: await rows(actor),
+  })))
+  const initial = await snapshot()
+  const files = new Set()
+  const download = async row => (await page.request.get(studio + '/files/' + row.file_id + '/download')).body()
+  for (const [i, { actor, photos }] of initial.entries()) {
+    assert.equal(actor.hair, '短发')
+    assert.equal(photos.length, i ? 2 : 3)
+    for (const row of photos) {
+      assert.ok(!files.has(row.file_id))
+      files.add(row.file_id)
+      const color = row.view_angle === front.view_angle ? 'red' : row.view_angle === back.view_angle ? 'yellow' : 'blue'
+      assert.ok(!i || color !== 'blue')
+      assert.deepEqual(await download(row), originals.get(color))
+    }
+  }
+  const open = async () => {
+    await page.goto(origin + '/projects/' + target.id + '?tab=roles')
+    await button('林渡').click()
+  }
+  await open()
+  await button('默认演员 · 未选角').click()
+  await button('从资产库导入演员').click()
+  await button('选择江涛').click()
+  await button('再次导入').waitFor()
+  assert.equal(await page.getByRole('radio', { name: /^复用/ }).count(), 2)
+  await page.getByRole('radio', { name: '复用江涛', exact: true }).check()
+  assert.equal((await send(entity)).default_actor_id, null)
+  await submit('选用项目演员', '/default-actor', 'PUT')
+  await open()
+  assert.equal((await send(entity)).default_actor_id, first.id)
+  process.stdout.write(JSON.stringify({ initial, role: await send(entity) }) + '\n')
+  const chosen = initial[2].photos.find(row => !row.is_primary)
+  await button('用档案照 #' + chosen.id + ' 建套').click()
+  await page.getByRole('dialog', { name: '档案照建套' }).getByRole('textbox').fill('工装')
+  const work = await submit('确认建套', '/from-profile')
+  assert.equal(chosen.view_angle, 'BACK')
+  assert.equal(work.images[0].actual_actor.profile_image_id, chosen.id)
+  assert.equal(work.images[0].file_id, chosen.file_id)
+  assert.equal(work.images[0].actual_actor.id, first.id)
+  assert.deepEqual((await send(controls)).media_calls, [])
+  process.stdout.write(JSON.stringify({ work }) + '\n')
+  const replacement = await send(actors, { id: crypto.randomUUID(), project_id: target.id, name: '张晨' })
+  const portrait = await add('coral', '正面', replacement)
+  await add('green', '正面', library)
+  await add('purple', '正面', second)
+  const updated = await snapshot()
+  assert.deepEqual(updated.map(entry => entry.photos.length), [3, 3, 2, 3])
+  assert.deepEqual(updated[2].photos, initial[2].photos)
+  const looks = () => send(entity + '/looks?include_pending=true')
+  assert.deepEqual((await looks())[0].images, work.images)
+  assert.deepEqual(await download(chosen), originals.get('yellow'))
+  process.stdout.write(JSON.stringify({ updated, replacement, portrait }) + '\n')
+  const primary = initial[2].photos.find(row => row.is_primary)
+  const openWork = async () => {
+    await open()
+    await button('定妆照').click()
+    await page.locator('button[aria-pressed]').getByText('工装', { exact: true }).click()
+  }
+  const actions = ['create', 'append', 'remake', 'trial']
+  let count = 0
+  const generate = async (name, actor, angle, withDesign = false) => {
+    const identity = actor === first ? primary : portrait
+    const expected = [[identity.file_id, 'identity', originals.get(actor === first ? 'red' : 'coral')]]
+    if (withDesign) expected.push([chosen.file_id, 'design', originals.get('yellow')])
+    await button('移除参考：' + actor.name).waitFor()
+    await page.getByLabel('本次附加要求').fill('保留银扣')
+    const rendered = page.waitForResponse(r => r.url().endsWith('/assets/draft/render'))
+    await button('预览提示词').click()
+    const preview = await rendered
+    const draft = preview.request().postDataJSON()
+    const { render_id } = (await preview.json()).data
+    const prompt = await page.getByLabel('最终提示词').inputValue()
+    await page.getByText('生成参数', { exact: true }).click()
+    const params = await page.getByRole('region', { name: '生成参数' }).innerText()
+    assert.match(params, /gpt-image-1/)
+    assert.match(params, angle === 'LEFT' ? /侧面.*1 张/ : /正面.*1 张/)
+    assert.match(prompt, /保留银扣/)
+    assert.match(prompt, /图 1：身份参考/)
+    if (withDesign) assert.match(prompt, /图 2 造型参考：仅参考造型/)
+    const pending = page.waitForResponse(r => r.url().includes(role.id + '/looks/') && r.url().endsWith('/tasks'))
+    await button('生成').last().click()
+    const response = await pending
+    assert.ok(response.ok(), await response.text())
+    const input = response.request().postDataJSON()
+    const receipt = (await response.json()).data
+    process.stdout.write(JSON.stringify({ name, draft, params, render_id, input, receipt, prompt }) + '\n')
+    assert.equal(input.expected_render_id, render_id)
+    assert.deepEqual(input.references, draft.references)
+    assert.equal(input.actual_actor_id, actor.id)
+    assert.equal(input.view_angle, angle)
+    assert.equal(input.model_id, 'story-image-model')
+    assert.equal(input.references[0].source_id, actor.id)
+    assert.equal(input.references[0].source_image_id, identity.id)
+    assert.deepEqual(input.references.map(ref => [ref.file_id, ref.role]), expected.map(row => row.slice(0, 2)))
+    await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
+    await openWork()
+    const result = await send(tasks + '/' + receipt.task_id + '/result')
+    const look = (await looks()).find(row => row.name === name)
+    const job = look.tasks.find(row => row.task_id === receipt.task_id)
+    const { media_calls, calls } = await send(controls)
+    assert.deepEqual(calls, [])
+    assert.equal(media_calls.length, ++count)
+    const { body } = media_calls.at(-1)
+    process.stdout.write(JSON.stringify({ result, look, body }) + '\n')
+    const basis = result.look_basis
+    assert.equal(basis.action, actions[count - 1])
+    assert.equal(basis.actual_actor.id, actor.id)
+    assert.equal(basis.look_id, look.id)
+    assert.equal(basis.view_angle, angle)
+    assert.equal(basis.count, 1)
+    assert.equal(basis.execution_prompt, prompt)
+    assert.deepEqual(basis.reference_file_ids, expected.map(row => row[0]))
+    assert.equal(job.delivery_status, 'published')
+    const record = job.generation
+    assert.deepEqual(record.references, input.references.map(ref =>
+      ({ source_kind: null, source_id: null, source_image_id: null, ...ref })))
+    assert.deepEqual(basis.references, record.references)
+    assert.equal(record.execution_prompt, prompt)
+    const member = look.images.find(row => row.file_id === record.file_id)
+    assert.equal(member.view_angle, angle)
+    assert.deepEqual(member.actual_actor, record.actual_actor)
+    assert.equal(member.actual_actor.id, actor.id)
+    assert.equal(body.prompt, prompt)
+    assert.equal(body.model, record.model_name)
+    assert.equal(body.model, 'gpt-image-1')
+    assert.equal(body.n, 1)
+    assert.deepEqual(Object.keys(body).sort(), ['images', 'model', 'n', 'prompt'])
+    assert.equal(body.images.length, expected.length)
+    body.images.forEach((image, i) => assert.deepEqual(Buffer.from(image.image_url.split(',')[1], 'base64'), expected[i][2]))
+    return look
+  }
+  await openWork()
+  await button('生成新套').click()
+  await page.getByLabel('新套名称').fill('雨夜')
+  await button('保存并配置生成').click()
+  await button('本次演员 · 江涛').waitFor()
+  const rain = await generate('雨夜', first, 'FRONT')
+  await open()
+  await button('默认演员 · 江涛').click()
+  await page.getByRole('radio', { name: '张晨', exact: true }).check()
+  await submit('保存选角', '/default-actor', 'PUT')
+  await openWork()
+  assert.equal((await send(entity)).default_actor_id, replacement.id)
+  await button('生成定妆照').click()
+  await button('本次演员 · 江涛').waitFor()
+  await page.getByText('沿用整套演员 · 当前选角为张晨', { exact: true }).waitFor()
+  const angles = page.getByRole('group', { name: '本次生成角度' })
+  await angles.getByText('侧面', { exact: true }).click()
+  await angles.getByText('正面', { exact: true }).click()
+  const supplemented = await generate('工装', first, 'LEFT')
+  assert.equal(supplemented.images.length, 2)
+  assert.deepEqual(supplemented.images.find(row => row.id === work.images[0].id), work.images[0])
+  assert.ok(supplemented.images.every(image => image.actual_actor.id === first.id))
+  await page.getByRole('group', { name: '背面图片' }).getByRole('button', { name: '按新人重制' }).click()
+  assert.equal(await page.getByLabel('新套名称').inputValue(), '工装 · 张晨')
+  await button('保存并配置生成').click()
+  const remake = await generate('工装 · 张晨', replacement, 'FRONT')
+  assert.equal(remake.derived_from.look_id, work.id)
+  assert.equal(remake.images.length, 1)
+  await page.getByRole('group', { name: '背面图片' }).getByRole('button', { name: '按新人重制' }).click()
+  await button('在原套试做').click()
+  await page.locator('.ant-space').filter({ has: page.locator('img[src*="' + chosen.file_id + '"]') })
+    .filter({ has: page.getByRole('checkbox', { name: /江涛.*仅作造型参考/ }) }).last()
+    .getByRole('checkbox', { name: /江涛.*仅作造型参考/ }).check()
+  const mixed = await generate('工装', replacement, 'FRONT', true)
+  assert.equal(mixed.id, work.id)
+  assert.equal(mixed.images.length, 3)
+  for (const old of supplemented.images) assert.deepEqual(mixed.images.find(row => row.id === old.id), old)
+  await page.getByText('多人', { exact: true }).first().waitFor()
+  const final = await looks()
+  assert.equal(final.length, 3)
+  for (const saved of [rain, remake]) assert.deepEqual(final.find(row => row.id === saved.id).images, saved.images)
+  assert.equal((await send(entity)).default_actor_id, replacement.id)
+  process.stdout.write(JSON.stringify({ final, role: await send(entity) }) + '\n')
+} finally {
+  await cleanup()
+}

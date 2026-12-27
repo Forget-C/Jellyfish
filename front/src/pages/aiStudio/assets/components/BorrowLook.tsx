@@ -58,13 +58,16 @@ export function BorrowPicker({ characterId, projectId, draft, onChange, disabled
       return () => request.cancel()
     }
   }, [source])
+  const editingPurpose = draft.choice && draft.choice.image_id === draft.replacing?.image_id
+  const purpose = <label>{t('借用用途')}<Input disabled={disabled} maxLength={255} value={draft.purpose}
+    onChange={e => onChange({ ...draft, purpose: e.target.value })} /></label>
   return <Space direction="vertical" className="w-full">
     {error && <Alert type="error" message={error} />}
     {draft.replacing && <div className="break-all">
-      {t('替换借图')} · {draft.replacing.source_name} · {draft.replacing.look_name} · {draft.replacing.purpose}
+      {t(editingPurpose ? '修改用途' : '替换借图')} · {draft.replacing.source_name} · {draft.replacing.look_name} · {draft.replacing.purpose}
       <Image width={60} src={buildFileDownloadUrl(draft.replacing.file_id)} alt={draft.replacing.look_name} />
     </div>}
-    {!source ? <>
+    {editingPurpose ? purpose : !source ? <>
       <ProjectRolePicker projectId={projectId} characterId={characterId} placeholder={t('搜索来源角色')}
         onSelect={setSource} disabled={disabled} />
     </> : <>
@@ -86,15 +89,15 @@ export function BorrowPicker({ characterId, projectId, draft, onChange, disabled
               source_character_id: source.id, look_id: look.id, image_id: image.id, file_id: image.file_id,
             } })}>{look.name} · {t(angleLabels[image.view_angle] ?? image.view_angle)}</Button>
         </div>))}
-      <label>{t('借用用途')}<Input disabled={disabled} maxLength={255} value={draft.purpose}
-        onChange={e => onChange({ ...draft, purpose: e.target.value })} /></label>
+      {draft.choice && <div className="break-all"><span>{t('保存为长期参考')}</span> · {draft.choice.file_id}</div>}
+      {purpose}
     </>}
   </Space>
 }
 
-/** 借图只能预览、替换或解除，不进入套内编辑和生成操作。 */
-export function BorrowedImages({ characterId, disabled, setSaving, onReplace }: {
-  onReplace: (image: BorrowedLookRead) => void
+/** 借图支持预览、修改用途、替换或解除，不进入套内编辑和生成操作。 */
+export function BorrowedImages({ characterId, disabled, setSaving, onEdit }: {
+  onEdit: (draft: BorrowDraft) => void
   characterId: string; disabled: boolean; setSaving: (busy: boolean) => void
 }) {
   const t = useUiText()
@@ -128,7 +131,11 @@ export function BorrowedImages({ characterId, disabled, setSaving, onReplace }: 
         {(item.borrowed_source_name !== item.source_name || item.borrowed_look_name !== item.look_name) &&
           <div>{t('借用时')} · {item.borrowed_source_name ?? t('未记录')} · {item.borrowed_look_name ?? t('未记录')}</div>}
         <div>{item.purpose}</div></div>
-      <Button disabled={disabled} onClick={() => onReplace(item)}>{t('替换借图')}</Button>
+      <Button disabled={disabled} onClick={() => {
+        const { source_character_id, look_id, image_id, file_id, purpose } = item
+        onEdit({ replacing: item, purpose, choice: { source_character_id, look_id, image_id, file_id } })
+      }}>{t('修改用途')}</Button>
+      <Button disabled={disabled} onClick={() => onEdit({ replacing: item, purpose: item.purpose })}>{t('替换借图')}</Button>
       <Popconfirm title={t('仅解除当前角色的借用，原图保留。')} okText={t('确认解除')} cancelText={t('取消')}
         disabled={disabled} onConfirm={() => release(item.image_id)}>
         <Button disabled={disabled}>{t('解除借用')}</Button>

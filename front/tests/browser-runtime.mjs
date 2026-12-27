@@ -122,6 +122,7 @@ export async function chapterDeliveryRuntime({ prefix, port, apiPort, env }) {
     const device = async options => {
       const page = await browser.newPage(options)
       page.setDefaultTimeout(15000)
+      // 文件和造型定位会打开新窗口，整个浏览器上下文都应走本轮代理。
       await page.context().addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
       return page
     }

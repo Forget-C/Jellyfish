@@ -3,9 +3,11 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * 仅接收该角色下的上传回执，保留原列表位置。
+ * 上传使用暂存回执，项目文件使用本次选图标识并附原文件编号。
  */
 export type LookUploadChoice = {
     upload_id: string;
-    view_angle: string;
+    file_id?: (string | null);
+    actual_actor_id?: (string | null);
+    view_angle: 'FRONT' | 'LEFT' | 'RIGHT' | 'TOP' | 'BACK' | 'THREE_QUARTER' | 'DETAIL' | 'UNKNOWN';
 };

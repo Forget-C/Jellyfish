@@ -1,3 +1,4 @@
+import { selectImage } from './lookConfirmations.mjs'
 import { rename } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -60,7 +61,7 @@ try {
   })
   const portraits = studio + '/entities/actor/' + actor.id + '/images'
   const profile = await send(portraits, { file_id: saved.images.find(i => i.id === a).file_id, view_angle: 'FRONT' })
-  const select = await page.request.put(base + '/images/' + b + '/selection/view-default')
+  const select = await page.request.put(base + '/images/' + b + '/selection/view-default', { data: { expected_angle: 'FRONT', expected_image_id: a } })
   assert.ok(select.ok())
   await remove(e, 404)
   await remove(a, 404, url + '/' + other.id)
@@ -79,7 +80,7 @@ try {
   assert.equal((await send(portraits)).items.find(row => row.file_id === profile.file_id).id, profile.id)
   const usages = (await send(fileUrl(a))).usages
   assert.deepEqual(usages.map(item => item.usage_kind), ['generation_upload'])
-  await send(base + '/images/' + c + '/selection/primary', undefined, 'PUT')
+  await selectImage(send, base, c, 'primary')
   await remove(b)
   await check([c, d], c, [c, d])
   const peer = await device()

@@ -45,23 +45,27 @@ ROLE_INSTRUCTIONS = {
 }
 
 
-async def resolve_prompt_references(db, references: list[AssetPromptReference]) -> tuple[list[str], str]:
+async def resolve_prompt_references(db, references: list[AssetPromptReference], *, for_look=False) -> tuple[list[str], str]:
     """按最终输入去重、保留用途并检查文件，再按同一顺序生成引用说明。"""
     roles_by_file: dict[str, list[str]] = {}
     for ref in references:
         roles = roles_by_file.setdefault(ref.file_id, [])
         if ref.role not in roles:
             roles.append(ref.role)
-    for file_id in roles_by_file:
+    for index, file_id in enumerate(roles_by_file, 1):
+        unavailable = f"第 {index} 张参考图不可用，请重新选择" if for_look else None
         file = await db.get(FileItem, file_id)
         if file is None or file.type != FileType.image or not file.storage_key:
-            raise HTTPException(status_code=400, detail=f"参考图不可用：{file_id}")
+            raise HTTPException(status_code=400, detail=unavailable or f"参考图不可用：{file_id}")
         try:
             await db.access.storage.get_file_info(key=file.storage_key)
         except Exception as error:
-            raise HTTPException(status_code=400, detail=f"参考图文件无法访问：{file_id}") from error
+            raise HTTPException(status_code=400, detail=unavailable or f"参考图文件无法访问：{file_id}") from error
+    rules = ROLE_INSTRUCTIONS
+    if for_look:
+        rules = {**rules, "identity": "身份参考：保持人物辨识度，年龄表现和妆发按本次造型要求调整，不继承服装或背景。"}
     instructions = [
-        f"图 {index}：" + " ".join(ROLE_INSTRUCTIONS[role] for role in roles)
+        f"图 {index}：" + " ".join(rules[role] for role in roles)
         for index, roles in enumerate(roles_by_file.values(), 1)
     ]
     return list(roles_by_file), "\n".join(instructions)

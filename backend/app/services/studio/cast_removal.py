@@ -104,7 +104,7 @@ async def check_removal(db, kind, obj, review):
         raise HTTPException(409, "请先处理角色的定妆照")
     if result.blockers:
         raise HTTPException(409, result.blockers[0])
-    if review is None and (result.image_count or result.default_actor or obj.references):
+    if review is None and (result.image_count or result.performer_credits or result.default_actor or obj.references):
         raise HTTPException(409, "请先核对删除范围")
     if review is not None and result.review != review:
         raise HTTPException(409, "删除范围已变化，请重新核对")

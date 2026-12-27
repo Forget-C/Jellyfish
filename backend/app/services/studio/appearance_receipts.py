@@ -8,6 +8,7 @@ from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS
 from app.core.contracts.task import TASK_STATUS_EVENT
 from app.core.tenant_access import TenantAsyncSession, request_initiator
 from app.core.integrations.media_provider import ProviderDataError
+from app.models.character_looks import CharacterLook
 from app.models.task import Task, TaskEvent, TaskInput, TaskOutput
 from app.schemas.task import TaskCreatedRead
 from app.services.generation.media_execution import load_media_inputs
@@ -60,11 +61,12 @@ async def appearance_receipt(
     return None, rows
 
 
-async def _failed_image(db: TenantAsyncSession, task_id: str) -> Task:
+async def _failed_image(db: TenantAsyncSession, task_id: str, *, archive=False) -> Task:
     """锁定本人实际失败的单张任务，避免重试和取回并发生成多个后继。"""
     source = await db.get(Task, task_id, with_for_update=True)
+    targets = APPEARANCE_IMAGE_TARGETS | {"character_look_image_slot"} if archive else APPEARANCE_IMAGE_TARGETS
     if (not source or source.id != task_id or source.kind != "image_generation"
-            or source.target_type not in APPEARANCE_IMAGE_TARGETS
+            or source.target_type not in targets
             or await task_read(db, task_id) != TaskRead.PRIVATE):
         raise HTTPException(404, "找不到对应的外貌任务")
     await require_task_access(db, source.project_id, task_id=task_id)
@@ -102,7 +104,13 @@ async def _generated(db, original):
 
 async def recover_appearance(db: TenantAsyncSession, task_id: str) -> TaskCreatedRead:
     """保留失败终态，以同一批次和原始视角另记一次取回，不走生成重试。"""
-    source = await _failed_image(db, task_id)
+    # 与移除套别按相同顺序先锁目标，再锁任务、核对原件，避免任务与文件互等。
+    look_id = select(Task.target_id).where(
+        Task.id == task_id, Task.target_type == "character_look_image_slot",
+        Task.initiator_user_id == request_initiator(db),
+    ).scalar_subquery()
+    await db.scalar(select(CharacterLook.id).where(CharacterLook.id == look_id).with_for_update())
+    source = await _failed_image(db, task_id, archive=True)
     original = await archive_basis(db, source)
     if source.error_code in {"archive_expired", "archive_missing"} or not await _generated(db, original):
         raise HTTPException(409, "无法按原任务取回图片")

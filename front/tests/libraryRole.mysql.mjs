@@ -25,6 +25,7 @@ try {
   const open = async () => {
     await page.goto(origin + '/projects/' + id + '?tab=roles')
     await button('新建制作角色').click()
+    await page.getByText('角色档案照已停写，请前往演员详情维护档案照。', { exact: true }).waitFor()
     await page.getByRole('button', { name: /^从演员选角/ }).click({ timeout: 4000 })
   }
 
@@ -37,7 +38,7 @@ try {
   const photo = await send(entities + 'actor/' + library.id + '/images', { file_id, view_angle: 'FRONT' })
   const roles = entities + 'character'
   const old = { id: crypto.randomUUID(), project_id: id, source_id: library.id, name: '直接建角' }
-  await assert.rejects(send(roles + '/image-source', old), /409/)
+  await assert.rejects(send(roles + '/image-source', old), /409 .*演员档案照/)
   const path = roles + '/' + role.id
   await assert.rejects(send(path + '/images', { file_id, view_angle: 'FRONT' }), /409|422/)
   const reference = { role: 'identity', source_kind: 'actor', source_id: library.id,

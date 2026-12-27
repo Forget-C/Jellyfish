@@ -5,6 +5,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
+from app.core.contracts.asset_prompts import AssetReferenceRole
+from app.models.types import AssetViewAngle
+
 ImageOperationMode = Literal["text_to_image", "reference_image", "edit"]
 VideoOperationMode = Literal["text_to_video", "first_frame", "first_last_frames", "key_frames", "reference_images", "subject_reference", "reference_videos", "edit_video"]
 
@@ -20,6 +23,8 @@ class ImageModeDeclaration(BaseModel):
     resolution_profiles: list[str] | None = None
     max_outputs: int | None = Field(None, ge=1, le=10)
     max_reference_images: int | None = Field(None, ge=0)
+    look_angles: list[AssetViewAngle] | None = Field(None, description="定妆照允许的目标视角，未声明时沿用业务范围")
+    look_reference_roles: list[AssetReferenceRole] | None = Field(None, description="定妆照允许的参考用途，未声明时沿用业务范围")
     seed: bool | None = None
     watermark: bool | None = None
 

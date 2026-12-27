@@ -2056,6 +2056,9 @@ async def prepare():
             image_model = None
             if portrait_fixture or os.environ.get('CANVAS_BROWSER_SCENE_STORYBOARD') == '1':
                 image_model = 'story-image-model'
+                if os.getenv('LOOK_LIMITS') == '1':
+                    db.add(Model(id='single-image', name='gpt-image-1-mini', provider_id=provider_id, category='image',
+                                 capability_profile={'image_modes': {'edit': {'max_reference_images': 1}}}))
                 if cutover:
                     db.add(Provider(tenant_id='default', id='local-image', provider_key='vidu' if cutover == 'vidu' else 'kling', name='Local',
                                     api_key='fixture', base_url='https://fixture.test/v1'))
@@ -2091,6 +2094,15 @@ async def prepare():
                 (media / 'library.png').write_bytes((media / 'costume.png').read_bytes())
             Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE'], 'asset.png').write_bytes(b64decode(
                 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7WQAAAAASUVORK5CYII='))
+
+            if os.getenv('CANVAS_TEST_ACTOR_HISTORY') and os.getenv('CANVAS_TEST_CONTEXT') == '1':
+                # 旧场次的原件也用于新选图，须通过实际解码并能区分来源。
+                from PIL import Image
+                for file_id, width, color in [('object-browser-image', 86, 'red'), ('costume-image', 92, 'blue')]:
+                    item = await db.get(FileItem, file_id)
+                    path = media / Path(item.storage_key).name
+                    Image.new('RGB', (width, 96), color).save(path)
+                    item.size_bytes = path.stat().st_size
 
     # Bootstrap and Uvicorn run on separate loops; no pooled MySQL connection may cross them.
     await engine.dispose()

@@ -10,5 +10,6 @@ export type LookOrigin = {
     character_name: string;
     look_id: string;
     look_name: string;
+    remake_actor_id?: (string | null);
     source_images: Record<string, string>;
 };

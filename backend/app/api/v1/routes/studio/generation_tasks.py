@@ -117,7 +117,7 @@ async def recover_appearance_archive(
     task_id: Annotated[str, Path(pattern="^[a-f0-9]{32}$")],
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskCreatedRead]:
-    """只取回这一张已生成的原图。重复提交查回同一归档操作，不创建新的提供方任务。"""
+    """仅取回已生成的外貌或定妆照原图。重复提交查回同一归档操作，不创建新的提供方任务。"""
     return created_response(await recover_appearance(db, task_id))
 
 

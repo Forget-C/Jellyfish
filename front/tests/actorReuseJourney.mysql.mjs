@@ -1,3 +1,4 @@
+import { recordEvidence } from './appearance-evidence.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { storyRuntime } from './story-runtime.mjs'
@@ -10,6 +11,7 @@ const { api, studio, origin, device, cleanup } = await storyRuntime({
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(9000)
+  page.setDefaultNavigationTimeout(30000)
   const { send } = storyboardRequests(page, api + '/test/runtime-controls')
   const project = await send(studio + '/projects', {
     id: crypto.randomUUID(), name: '项目甲', style: '真人都市',
@@ -34,7 +36,7 @@ try {
   const tasks = api + '/api/v1/film/tasks'
   const before = await send(tasks)
   const originals = new Map()
-  async function add(color, label, actor = local) {
+  const add = async (color, label, actor = local) => {
     await reopen(actor)
     const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=96x64', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'])
     const chooser = page.waitForEvent('filechooser')
@@ -73,7 +75,7 @@ try {
   await page.getByRole('checkbox', { name: '复制档案照 ' + excluded.id, exact: true }).uncheck()
   const library = await submit('确认入库', '/publish-to-library')
   await reopen(library)
-  async function importCopy(name) {
+  const importCopy = async (name) => {
     await page.goto(origin + '/projects/' + target.id + '?tab=actors')
     await button('新建').first().click()
     await page.getByRole('button', { name: /^从资产库导入/ }).click()
@@ -137,7 +139,7 @@ try {
   const extra = await add('green', '正面', library)
   const saved = await snapshot()
   assert.deepEqual(saved.map(x => x.actor.hair), ['卷发', '黑发', '红发', '金发'])
-  async function review(push) {
+  const review = async (push) => {
     await reopen(push ? first : second)
     await button('更多操作').click()
     await menu(push ? '更新导入来源' : '从导入来源更新项目').click()
@@ -199,16 +201,18 @@ try {
   assert.ok(detail.asset_locations.some(loc => loc.asset_id === library.id && loc.image_id === main.id))
   assert.deepEqual(await send(rolePath), history)
   assert.deepEqual(await download(fixed), originals.get('red'))
-  await reopen(first)
-  await button('生成图片').click()
-  await button('添加参考图片').click()
-  await menu('选择参考主体').click()
-  await button('选择参考资源 江涛').click()
-  await button('查看已选').click()
-  await page.locator('.reference-picture img[src*="' + main.file_id + '"]').first().waitFor()
-  console.log('recommended', main.file_id)
+  // 外貌试验按当前演员推荐主图。库图更新不会替换未同步的项目副本。
+  const recommendation = async (actor, expected) => {
+    await reopen(actor)
+    await button('试验外貌').click()
+    const photo = page.getByRole('img', { name: '参考图 1', exact: true })
+    assert.ok((await photo.getAttribute('src')).includes(expected.file_id))
+    recordEvidence({ actor: actor.id, recommended: expected.file_id })
+  }
+  await recommendation(library, main)
+  await recommendation(first, saved[2].photos.find(row => row.is_primary))
   assert.deepEqual(await send(tasks), before)
-  console.log(copies.map(x => x.id), fixed.file_id, added.file_id)
+  recordEvidence({ copies: copies.map(x => x.id), fixed: fixed.file_id, added: added.file_id })
 } finally {
   await cleanup()
 }

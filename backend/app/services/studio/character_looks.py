@@ -13,21 +13,32 @@ from app.core.contracts.storage import StorageFailure
 from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import CharacterLook, CharacterLookImage
 from app.models.studio import Actor, Character, FileItem
-from app.models.types import AssetViewAngle
+from app.schemas.studio.character_looks import LookViewAngle, LookImageSelection
 from app.schemas.studio.character_looks import CastingDifference, CharacterLookPatch, CharacterLookRead, LookEditValues, LookImageRead
 from app.services.studio.asset_access import require_asset_scope
 from app.services.studio.files import require_available_file, upload_file
+from app.services.studio.person_receipts import claim_person_request
 from app.services.studio.resource_references import validate_resource_references
 from app.services.studio.image_upload import MAX_IMAGE_BYTES, image_format
 
 
-async def require_character(db: TenantAsyncSession, character_id: str, *, write: bool) -> Character:
-    """沿角色实际项目核权，正式写入前锁定角色。"""
-    role = await db.get(Character, character_id, with_for_update=write, populate_existing=write)
+async def require_character(db: TenantAsyncSession, character_id: str, *, write: bool, stable_read: bool = False) -> Character:
+    """沿角色核权。多次查询交付状态时持共享锁，与同一角色的写入互斥。"""
+    lock = {"read": True} if stable_read and not write else write
+    role = await db.get(Character, character_id, with_for_update=lock, populate_existing=bool(lock))
     if role is None or role.id != character_id:
         raise HTTPException(404, "角色不存在")
     await require_asset_scope(db, role.project_id, "update" if write else "read")
     return role
+
+
+def read_look(look: CharacterLook) -> CharacterLookRead:
+    """已交付套别与待制作套共用同一份设计与来源。"""
+    return CharacterLookRead(
+        id=look.id, character_id=look.character_id, name=look.name, preferred=look.preferred, images=[], derived_from=look.derived_from,
+        references=look.references or [], description=look.description, hair_makeup=look.hair_makeup,
+        costume=look.costume, props=look.props, requirements=look.requirements,
+    )
 
 
 async def list_looks(db: TenantAsyncSession, character_id: str) -> list[CharacterLookRead]:
@@ -42,11 +53,7 @@ async def list_looks(db: TenantAsyncSession, character_id: str) -> list[Characte
     result = {}
     for look, image in rows:
         if look.id not in result:
-            result[look.id] = CharacterLookRead(
-                id=look.id, character_id=character_id, name=look.name, preferred=look.preferred, images=[], derived_from=look.derived_from,
-                references=look.references or [], description=look.description, hair_makeup=look.hair_makeup,
-                costume=look.costume, props=look.props, requirements=look.requirements,
-            )
+            result[look.id] = read_look(look)
         result[look.id].images.append(LookImageRead.model_validate(image))
     return list(result.values())
 
@@ -87,17 +94,20 @@ async def validated_upload(file: UploadFile) -> tuple[UploadFile, bytes]:
 
 
 async def create_look(db: TenantAsyncSession, character_id: str, request_id: str, name: str,
-                      angle: AssetViewAngle, file: UploadFile) -> CharacterLookRead:
+                      angle: LookViewAngle, file: UploadFile) -> CharacterLookRead:
     """锁住角色后写入所属套别、首图和使用记录。"""
     name = name.strip()
     if not name:
         raise HTTPException(422, "请输入套名")
     await require_character(db, character_id, write=False)
     file, data = await validated_upload(file)
-    fingerprint = sha256(f"{name}\0{angle.value}\0".encode() + data).hexdigest()
+    fingerprint = sha256(f"{name}\0{angle}\0".encode() + data).hexdigest()
     role = await require_character(db, character_id, write=True)
+    _, replay = await claim_person_request(db, request_id, "upload_look", character_id, fingerprint)
     existing = await db.scalar(select(CharacterLook).where(
         CharacterLook.character_id == role.id, CharacterLook.request_id == request_id))
+    if replay and not existing:
+        raise HTTPException(409, "原套已不可用，请重新核对")
     if existing:
         if existing.fingerprint == fingerprint:
             for saved in await list_looks(db, role.id):
@@ -110,8 +120,8 @@ async def create_look(db: TenantAsyncSession, character_id: str, request_id: str
     image_id = str(uuid4())
     item = await upload_file(db, file=file, project_id=role.project_id,
                              usage_kind="character_look", source_ref=image_id)
-    image = CharacterLookImage(id=image_id, look_id=look.id, file_id=item.id, view_angle=angle.value,
-                               source="upload", is_primary=True, is_view_default=True)
+    image = CharacterLookImage(id=image_id, look_id=look.id, file_id=item.id, view_angle=angle,
+                               source="upload", is_primary=True, is_view_default=angle != "UNKNOWN")
     db.add(image)
     await db.flush()
     return CharacterLookRead(id=look.id, character_id=role.id, name=name, images=[LookImageRead.model_validate(image)])
@@ -172,7 +182,7 @@ async def verify_image_storage(storage, item, label="图片"):
 
 
 async def select_look_image(db: TenantAsyncSession, character_id: str, look_id: str,
-                            image_id: str, choice: str) -> CharacterLookRead:
+                            image_id: str, choice: str, expected: LookImageSelection) -> CharacterLookRead:
     """与追加共用角色写锁，按成员实际归属及视角仅修改一组选择。"""
     await require_character(db, character_id, write=True)
     images = (await db.scalars(select(CharacterLookImage)
@@ -182,6 +192,13 @@ async def select_look_image(db: TenantAsyncSession, character_id: str, look_id: 
     target = next((img for img in images if img.id == image_id and img.look_id == look_id), None)
     if not target:
         raise HTTPException(404, "定妆照图片不存在")
+    if choice == "view-default" and target.view_angle == "UNKNOWN":
+        raise HTTPException(409, "请先确定图片角度")
+    current = next((img.id for img in images if (
+        img.is_primary if choice == "primary" else img.view_angle == target.view_angle and img.is_view_default
+    )), None)
+    if target.view_angle != expected.expected_angle or current != expected.expected_image_id:
+        raise HTTPException(409, "图片视角或原选择已变化，请重新核对")
     await require_look_file(db, target.file_id)
     for image in images:
         if choice == "primary":

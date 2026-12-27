@@ -3,10 +3,16 @@ import { useUiText } from '../../../../uiText'
 import { Tag } from 'antd'
 import './project-resource-card.css'
 
+export const resourceSources = {
+  created: '设定创建', library: '资产库导入', upload: '上传', project: '项目转化', role_conversion: '从角色转化',
+}
+
 /** 资产库和项目卡片共用来源及创建日期；旧时间字段按 UTC 解析，显示本地日期。 */
 export function ResourceCardMetadata({ asset }: { asset?: { origin?: string | null; source_character_id?: string | null; created_at?: string | null } }) {
   const uiText = useUiText()
-  const sourceLabel = !asset ? uiText("来源未提供") : asset.source_character_id ? uiText("从角色转化") : ({ upload: '上传', project: '项目转化', library: '资产库导入', created: '设定创建' } as Record<string, string>)[asset.origin ?? ''] ?? uiText("来源未提供")
+  const source = asset?.source_character_id ? 'role_conversion' : asset?.origin
+  const sourceLabel = source && Object.prototype.hasOwnProperty.call(resourceSources, source)
+    ? resourceSources[source as keyof typeof resourceSources] : '来源未提供'
   const createdAt = asset?.created_at ? new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(asset.created_at) ? asset.created_at : asset.created_at + 'Z') : undefined
   const validDate = createdAt && !Number.isNaN(createdAt.getTime())
   const createdDate = validDate ? createdAt.toLocaleDateString(currentLanguage(), { year: 'numeric', month: '2-digit', day: '2-digit' }) : uiText("日期未提供")

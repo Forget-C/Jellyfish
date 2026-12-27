@@ -9,6 +9,7 @@ export type Fields = AssetFacts & {
 }
 export type PersonDraft = {
   draftKey: string; changes: Fields; original: Fields
+  lookId?: string
   reselect?: boolean
   actorId: string | null; opening: boolean; updated: number
 }
@@ -22,7 +23,7 @@ export async function personDraftScope(kind: string, projectId?: string, assetId
 }
 
 export function personDrafts(scope: string): PersonDraft[] {
-  return workDraftKeys(scope).map(key => readWorkDraft(key) as PersonDraft).filter(Boolean)
+  return workDraftKeys(scope).filter(key => !key.startsWith(scope + 'generation:')).map(key => readWorkDraft(key) as PersonDraft).filter(Boolean)
     .sort((a, b) => b.updated - a.updated)
 }
 

@@ -54,21 +54,21 @@ try {
   await button(role.name).click()
   await button('定妆照').click()
   await button('重试此角度').click()
-  await button('生成').last().click()
+  await button('确认生成新任务').click()
   await page.getByText('生成成功', { exact: true }).nth(1).waitFor({ timeout: 20000 })
   const after = await list()
   assert.equal(after.id, initial.id)
   assert.equal(after.images.length, 2)
   assert.ok(after.images.every(img => img.is_view_default))
   assert.deepEqual(after.images.find(img => img.is_primary), initial.images[0])
-  assert.equal(submissions.length, 3)
-  assert.equal(submissions[2].view_angle, failed.view_angle)
+  assert.equal(submissions.length, 2)
+  assert.equal(after.tasks[0].view_angle, failed.view_angle)
   assert.equal((await request(controls)).media_calls.length, 3)
   assert.equal(await button('重试此角度').count(), 0)
 
   // 明确另做一张同角度备选。丢弃首次回执，重开后只凭公开历史和原请求找回。
   const url = entity + '/looks/' + after.id + '/tasks'
-  const body = { ...submissions[2], request_id: crypto.randomUUID() }
+  const body = { ...submissions.find(item => item.view_angle === failed.view_angle), request_id: crypto.randomUUID() }
   await request(controls, { media_hold: true })
   await (await page.request.post(studio + url, { data: body })).dispose()
   await page.reload()

@@ -1,10 +1,32 @@
 """角色定妆照公开读取结构。"""
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptReference, LookActorRead
+from app.core.contracts.asset_prompts import AssetPromptOptions, AssetPromptReference, LookActorRead, SupplementSource
 from app.models.types import AssetViewAngle
+
+
+LookViewAngle = Literal["FRONT", "LEFT", "RIGHT", "TOP", "BACK", "THREE_QUARTER", "DETAIL", "UNKNOWN"]
+
+
+class LookImageSelection(BaseModel):
+    """核对用户看到的目标视角和对应范围内的原选择。"""
+
+    model_config = ConfigDict(extra="forbid")
+    expected_angle: LookViewAngle
+    expected_image_id: str | None = Field(min_length=1, max_length=64)
+
+
+class LookAngleCorrection(BaseModel):
+    """仅核对涉及的原视角与两侧默认图，不要求整套版本一致。"""
+
+    model_config = ConfigDict(extra="forbid")
+    expected_angle: LookViewAngle
+    view_angle: LookViewAngle
+    previous_default_id: str | None
+    destination_default_id: str | None
 
 
 class LookActorChoice(BaseModel):
@@ -22,7 +44,7 @@ class LookImageRead(BaseModel):
     look_id: str
     file_id: str
     source: str
-    view_angle: AssetViewAngle
+    view_angle: LookViewAngle
     is_primary: bool
     is_view_default: bool
     actual_actor: LookActorRead | None = None
@@ -68,12 +90,25 @@ class PrepareLook(BaseModel):
     name: str = Field(min_length=1, max_length=255)
 
 
+class ProfileLook(PrepareLook):
+    """直接采用明确核对过的项目演员档案成员和原文件。"""
+
+    actor_id: str = Field(min_length=1, max_length=64)
+    profile_image_id: int = Field(gt=0, strict=True)
+    file_id: str = Field(min_length=1, max_length=64)
+
+
 class GenerateLook(AssetPromptOptions):
     """从已保存套别重新渲染并提交一个视角。"""
 
     request_id: UUID
+    in_place_trial: bool = Field(False, strict=True, exclude_if=lambda value: not value,
+                                 description="明确在原套试做新人，区分普通补图与换角重制")
+    expected_render_id: str | None = Field(None, pattern="^[0-9a-f]{64}$", exclude_if=lambda value: value is None,
+                                           description="已核对的定妆照预览，输入变化后须重新预览")
+    supplement_sources: list[SupplementSource] = Field(default_factory=list, exclude_if=lambda items: not items)
     look_image_id: str | None = Field(None, min_length=1, max_length=64, description="局部修改所选的定妆照成员")
-    actual_actor_id: str | None = Field(None, min_length=1, max_length=64)
+    actual_actor_id: str | None = Field(None, min_length=1, max_length=64, description="局改须与原图实际演员一致，未记录时留空")
     model_id: str = Field(min_length=1)
     view_angle: AssetViewAngle
 
@@ -91,10 +126,34 @@ class LookGenerationRead(BaseModel):
     actual_actor: LookActorRead | None = None
     look_image_id: str | None = Field(None, min_length=1, max_length=64, description="局部修改所选的定妆照成员")
     references: list[AssetPromptReference]
+    supplement_sources: list[SupplementSource] = Field(default_factory=list)
     reference_names: dict[str, str] = Field(default_factory=dict)
     execution_prompt: str
     model_name: str
     file_id: str | None = None
+
+
+class LookTaskBasis(LookGenerationRead):
+    """仅从任务受理时的记录投影。历史未留存的资料不回查当前资源。"""
+
+    character_id: str
+    look_id: str
+    character_name: str | None = None
+    look_name: str | None = None
+    action: Literal["create", "append", "edit", "remake", "trial"] | None = None
+    view_angle: AssetViewAngle
+    instructions: dict[str, str]
+    count: int | None = None
+    reference_file_ids: list[str]
+
+
+class AdoptLookOutput(BaseModel):
+    """改投仅接受用户明确核对的另一套和原任务图片。"""
+
+    model_config = ConfigDict(extra="forbid")
+    file_id: str
+    target_look_id: str
+    request_id: UUID
 
 
 class LookTaskRead(BaseModel):
@@ -104,6 +163,11 @@ class LookTaskRead(BaseModel):
     view_angle: AssetViewAngle
     status: str
     delivery_status: str | None = None
+    archive_action: Literal["retrieve", "check_storage", "unavailable"] | None = None
+    archive_source: str | None = None
+    archive_successor: str | None = None
+    submission_unknown: bool = False
+    archived_file_id: str | None = None
     error: str | None = None
     generation: LookGenerationRead | None = None
 
@@ -115,6 +179,7 @@ class LookOrigin(BaseModel):
     character_name: str
     look_id: str
     look_name: str
+    remake_actor_id: str | None = None
     source_images: dict[str, str]  # 新成员到原成员
 
 
@@ -125,13 +190,6 @@ class DeriveImage(BaseModel):
     image_id: str = Field(min_length=1, max_length=36)
     file_id: str = Field(min_length=1, max_length=64)
     actor_id: str | None = Field(default=None, min_length=1, max_length=64)
-
-
-class DeriveLook(LookNotes, PrepareLook):
-    """按确认顺序衍生独立成员。"""
-
-    target_character_id: str | None = Field(default=None, min_length=1, max_length=64)
-    images: list[DeriveImage] = Field(min_length=1)
 
 
 class PreferredLookChoice(BaseModel):
@@ -152,6 +210,27 @@ class LookRemoval(LookNotes):
     images: list[LookImageRead]
 
 
+class DeriveLook(LookNotes, PrepareLook):
+    """按确认顺序衍生独立成员。提供原套快照时允许编辑新套说明。"""
+
+    target_character_id: str | None = Field(default=None, min_length=1, max_length=64)
+    images: list[DeriveImage]
+    expected_source: LookRemoval | None = None
+    remake_actor_id: str | None = Field(None, min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def check_remake(self):
+        """重制只沿用设计，不把旧人成员复制到新套。"""
+        if self.remake_actor_id:
+            if self.images or not self.expected_source or self.target_character_id:
+                raise ValueError("重制须核对原套，不能复制图片或更换角色")
+            if any(ref.role not in {"costume", "prop"} for ref in self.references):
+                raise ValueError("重制只可沿用服装和道具参考")
+        elif not self.images:
+            raise ValueError("请选择衍生图片")
+        return self
+
+
 class CharacterLookRead(LookRemoval):
     """管理视图可包含准备中的套别，此时 images 为空。"""
 
@@ -160,11 +239,13 @@ class CharacterLookRead(LookRemoval):
 
 
 class LookUploadChoice(BaseModel):
-    """仅接收该角色下的上传回执，保留原列表位置。"""
+    """上传使用暂存回执，项目文件使用本次选图标识并附原文件编号。"""
 
     model_config = ConfigDict(extra="forbid")
     upload_id: UUID
-    view_angle: str = Field(pattern="^(FRONT|LEFT|TOP|BACK)$")
+    file_id: str | None = Field(None, min_length=1, max_length=64)
+    actual_actor_id: str | None = Field(None, min_length=1, max_length=64)
+    view_angle: LookViewAngle
 
 
 class LookUploadBatch(BaseModel):
@@ -199,6 +280,12 @@ class BorrowLookImage(BaseModel):
     purpose: str = Field(min_length=1, max_length=255)
 
 
+class ReplaceBorrowedLook(BorrowLookImage):
+    """替换图片或用途时确认原借用仍与看到的一致。"""
+
+    expected_purpose: str = Field(min_length=1, max_length=255)
+
+
 class BorrowedLookRead(BorrowLookImage):
     """仅返回借用图片与来源标识，不复制原套资料。"""
 
@@ -207,7 +294,7 @@ class BorrowedLookRead(BorrowLookImage):
     look_name: str
     borrowed_source_name: str | None = None
     borrowed_look_name: str | None = None
-    view_angle: AssetViewAngle
+    view_angle: LookViewAngle
 
 
 class CastingDifference(BaseModel):
@@ -217,3 +304,34 @@ class CastingDifference(BaseModel):
     actor_id: str
     actor_name: str
     retained: bool
+
+
+class LookProfile(DeriveImage):
+    """以一张已核对的造型图建立项目演员或补入已有演员档案。"""
+
+    request_id: UUID
+    name: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"\S")
+    target_actor_id: str | None = Field(default=None, min_length=1, max_length=64)
+    view_angle: LookViewAngle
+
+    @model_validator(mode="after")
+    def one_target(self):
+        """新演员名称和已有演员必须二选一。"""
+        if bool(self.name) == bool(self.target_actor_id):
+            raise ValueError("请选择已有演员或填写新演员名称")
+        return self
+
+
+class LookRegenerationPreview(BaseModel):
+    """按任务重建的新输入，核对后独立提交。"""
+
+    basis: LookTaskBasis
+    render_id: str
+
+
+class ConfirmLookRegeneration(BaseModel):
+    """仅确认服务端解析的依据，不允许覆盖原图或提示词。"""
+
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    render_id: str = Field(pattern="^[0-9a-f]{64}$")

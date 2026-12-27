@@ -30,7 +30,9 @@ async def borrowed_images(db: TenantAsyncSession, character_id: str) -> list[Bor
 
 async def borrow_image(db: TenantAsyncSession, character_id: str, body: BorrowLookImage,
                        *, replace_id: str | None = None) -> None:
-    """目标角色锁串行化重放，成员锁与移除互斥。"""
+    """与衍生按相同顺序先锁角色，避免删除持有来源角色时反向等待套别锁。"""
+    for key in sorted({character_id, body.source_character_id}):
+        await db.scalar(select(Character.id).where(Character.id == key).with_for_update())
     target = await require_character(db, character_id, write=True)
     source = await require_character(db, body.source_character_id, write=False)
     if not target.project_id or source.project_id != target.project_id or source.id == target.id:
@@ -52,8 +54,15 @@ async def borrow_image(db: TenantAsyncSession, character_id: str, body: BorrowLo
     saved = await db.get(BorrowedLookImage, (target.id, image.id), with_for_update=True)
     if replace_id is not None:
         old = await db.get(BorrowedLookImage, (target.id, replace_id), with_for_update=True)
-        if old is None or old.image_id != replace_id:
+        if old is None or old.image_id != replace_id or old.purpose != body.expected_purpose:
             raise HTTPException(409, "原借用已变化，请重新核对")
+        if old.image_id == image.id:
+            if old.file_id != image.file_id:
+                raise HTTPException(409, "原借用已变化，请重新核对")
+            # 修改用途保留借用当时的来源名称。
+            old.purpose = body.purpose
+            await db.flush()
+            return
         if saved:
             raise HTTPException(409, "该角色已借用此图，请选择其他图片")
         # 仅在新选择全部通过后，才在同一事务解除旧引用。

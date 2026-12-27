@@ -30,13 +30,14 @@ type Props = {
   introduction?: ReactNode
   mode: 'import' | 'select' | 'same-name'; projectId: string; kind: ResourceKind; objectName?: string
   assetId?: string | null; disabled?: boolean; onClose: () => void
-  onConfirm: (choice: ResourceChoice, name: string, requestId: string, review?: { actorFields: ActorCopyFields; photos?: ReviewedProfileImage[]; reimport?: boolean }) => Promise<ResourceSelectionResult>
+  onConfirm: (choice: ResourceChoice, name: string, requestId: string, review?: { actorFields: ActorCopyFields; photos?: ReviewedProfileImage[]; reimport?: boolean; importOnly?: boolean }) => Promise<ResourceSelectionResult>
 }
 
 /** One drawer session owns querying and selection; callers own resource creation and scene binding. */
 export function ResourceSelectionDrawer({ mode, castStep, introduction, casting, projectId, projectName, kind, objectName, assetId, disabled = false, onConfirm, onClose }: Props) {
   const uiText = useUiText()
   const id = useId()
+  const isCasting = !!casting
   const importing = mode === 'import'
   const [sameName, setSameName] = useState(mode === 'same-name')
   const [source, setSource] = useState<'project' | 'library'>(importing ? 'library' : 'project')
@@ -60,7 +61,7 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
     setLoading(true); setError('')
     const sources = kind === 'character' ? ['project'] as const : sameName ? ['project', 'library'] as const : [source]
     void Promise.all(sources.map(async currentSource => {
-      if (actorImport) await StudioEntitiesService.checkPersonDraftAccess({ action: 'create', projectId })
+      if (actorImport && !isCasting) await StudioEntitiesService.checkPersonDraftAccess({ action: 'create', projectId })
       const response = await StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
         entityType: kind,
         projectId: currentSource === 'project' ? projectId : undefined,
@@ -77,7 +78,7 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
       })
       .finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [actorImport, created, projectId, kind, objectName, sameName, source, query, page, retry])
+  }, [actorImport, isCasting, created, projectId, kind, objectName, sameName, source, query, page, retry])
   useEffect(() => {
     if (!selected) return
     let current = true
@@ -88,6 +89,7 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
     return () => { current = false }
   }, [kind, selected, pictureRetry])
   const [copies, setCopies] = useState<ResourceChoice[]>()
+  const [reuse, setReuse] = useState<string>()
   const [repeat, setRepeat] = useState(false)
   const [copyError, setCopyError] = useState('')
   useEffect(() => {
@@ -96,6 +98,7 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
     setCopies(undefined)
     setCopyError('')
     setRepeat(false)
+    setReuse(undefined)
     const load = async () => {
       const items: ResourceChoice[] = []
       for (let index = 1; current; index++) {
@@ -111,22 +114,25 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
     void load().catch(cause => { if (current) setCopyError(apiErrorMessage(cause)) })
     return () => { current = false }
   }, [actorImport, selected, projectId, retry])
+  const existing = casting && !repeat ? copies?.find(item => item.id === reuse) : undefined
   const checkCopies = actorImport && (!copies || (!!copies.length && !repeat))
   const reviewActor = actorImport && selected && !picturesLoading && !pictureError
   const review = useActorCopyReview(reviewActor && (selected.origin === 'created' || selected.details_editable) ? selected : undefined, reviewActor ? pictures : [])
-  const blocked = actorImport && queryFailed || checkCopies || disabled || !selected || loading || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || (actorImport ? !review.valid || (!projectName && !casting) : !pictures.length))
+  const blocked = actorImport && queryFailed || disabled || !selected || loading || !existing && (checkCopies || selected.source === 'library' && !created && (!copyName.trim() || picturesLoading || !!pictureError || (actorImport ? !review.valid || (!projectName && !casting) : !pictures.length)))
   const content = useRef<HTMLDivElement>(null)
-  const submit = async () => {
+  const submit = async (importOnly = false) => {
     if (lock.current || blocked || !selected) return false
     lock.current = true; setPending(true); setError('')
     try {
-      const result = await onConfirm(selected, copyName.trim(), requestId.current,
+      const result = existing
+        ? await onConfirm({ ...existing, source: 'project' }, existing.name, requestId.current)
+        : await onConfirm(selected, copyName.trim(), requestId.current,
         reviewActor ? { actorFields: review.selected, photos: review.photos.length ? review.photos : undefined,
-          reimport: repeat || undefined } : undefined)
+          reimport: repeat || undefined, importOnly } : undefined)
       if (result.created) setCreated(true)
       if (result.complete) { accepted.current = true; return true }
       content.current?.scrollTo({ top: 0 })
-      if (reviewActor && !result.created && result.error) await review.refresh(selected.id, result.cause)
+      if (!existing && reviewActor && !result.created && result.error) await review.refresh(selected.id, result.cause)
       setError(result.error || uiText("操作未完成，请重试。"))
       return false
     } catch (cause) {
@@ -139,12 +145,18 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
   const title = castStep ? uiText(castStep === 'actor' ? '选择演员' : '选择制作角色') : uiText(importing ? '从资产库导入' : sameName ? '选用同名资源' : source === 'library' ? '选用资产库资源' : '选用项目资源')
   const dirty = !accepted.current && (created || selected?.source === 'library')
   const host = useWorkspaceDraftStatus()
-  useWorkspaceDraft({ name: title, dirty, busy: pending, save: submit, discard: onClose })
+  // 离开时的通用保存不代替明确选角。已有副本和仅待重试指定的结果均无需再保存。
+  const save = () => isCasting && (existing || created) ? Promise.resolve(true) : submit(isCasting)
+  useWorkspaceDraft({ name: title, dirty, busy: pending, save, discard: onClose })
   const close = () => { if (previewOpen) { setPreviewOpen(false); return } if (lock.current) return; if (dirty) setCloseRequested(true); else onClose() }
-  const action = castStep ? uiText(created ? '重试刷新' : castStep === 'role' ? '核对选角' : actorImport ? '导入项目演员' : '选用项目演员') : casting ? uiText(created ? '重试指定' : '导入并指定')
+  const action = existing ? uiText('选用项目演员') : castStep ? uiText(created ? '重试刷新' : castStep === 'role' ? '核对选角' : actorImport ? '导入项目演员' : '选用项目演员') : casting ? uiText(created ? '重试指定' : '导入并指定')
     : uiText(importing ? created ? '重试刷新' : '导入' : selected?.source === 'library' ? '导入并选用' : '确认选用')
   return <><ResourceEditorFrame id={id} open drawer drawerWidth={720} className="resource-selection-drawer" title={title} backLabel={uiText("返回")} onClose={close}
-    actions={<Button type="primary" aria-label={action} loading={pending} disabled={blocked} onClick={async () => { if (await submit() && !castStep) onClose() }}>{action}</Button>}>
+    actions={<>
+      {casting && !created && reviewActor && !checkCopies && <Button disabled={blocked || pending}
+        onClick={async () => { if (await submit(true)) onClose() }}>{uiText('仅导入')}</Button>}
+      <Button type="primary" aria-label={action} loading={pending} disabled={blocked} onClick={async () => { if (await submit() && !castStep) onClose() }}>{action}</Button>
+    </>}>
     <div className="object-resource-picker resource-import-form resource-editor-fields">
       <div className="object-resource-picker-toolbar">
       {importing && !casting && !actorImport && <p>{uiText("复制全部有效图片，后续修改与资产库独立保存。")}</p>}
@@ -158,6 +170,9 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
       <div ref={content} className="object-resource-picker-content resource-import-content">
       {introduction}
       {casting && <p className="break-all">{uiText('为「{{character}}」指定项目副本，当前默认演员为「{{current}}」。', casting)}</p>}
+      {casting && (existing || repeat || copies?.length === 0) && selected && <p className="break-all">
+        {uiText('从「{{current}}」换为「{{next}}」。保留演员档案、角色设定、长期参考和已有定妆照。', { current: casting.current, next: existing?.name ?? copyName })}
+      </p>}
       {casting && created && <p>{uiText("取消选角仍保留已导入的项目演员。")}</p>}
       {error && <Alert type="error" message={error} action={casting && created ? null : <Button disabled={pending} onClick={() => setRetry(value => value + 1)}>{importing ? uiText("重试来源") : uiText("重试资源")}</Button>} />}
       {casting && created ? null : loading ? <Skeleton active title={false} paragraph={{ rows: 3 }} /> : rows.length ? <>
@@ -173,7 +188,7 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
       </> : !error && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sameName ? uiText("未找到同名资源") : source === 'library' ? importing ? query ? uiText("未找到匹配的资产") : uiText("资产库暂无可导入资产") : uiText("未找到匹配的资产库资源") : uiText("未找到匹配的项目资源")} />}
       {selected && <section className="resource-import-selection"><strong>{uiText("已选资源：")}{selected.name}</strong><p>{selected.description || uiText("未填写描述")}</p>
         {checkCopies ? copyError ? <Alert type="error" message={copyError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试来源")}</Button>} />
-          : copies ? <ExistingImports copies={copies} onRepeat={() => setRepeat(true)} /> : <Skeleton active />
+          : copies ? <ExistingImports copies={copies} disabled={pending} reuse={reuse} onReuse={casting ? setReuse : undefined} onRepeat={() => setRepeat(true)} /> : <Skeleton active />
           : selected.source === 'library' && <>{reviewActor ? <>
           <p>{uiText("导入到「{{name}}」，外貌资料独立保存。", { name: projectName ?? uiText("当前项目") })}</p>
           <ActorCopyPhotos review={review} disabled={pending || created} previewOpen={previewOpen} onPreview={setPreviewOpen} />
@@ -185,6 +200,6 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
     </div>
   </ResourceEditorFrame>
     <AssetDetailLeaveGuard navigationManaged={host.managed} dirty={dirty} busy={pending} detecting={false} canCancelDetection={false} cancellingDetection={false} partialSave={false}
-      closeRequested={closeRequested} onContinue={() => setCloseRequested(false)} onClose={onClose} save={submit} cancelDetection={async () => true} />
+      closeRequested={closeRequested} onContinue={() => setCloseRequested(false)} onClose={onClose} save={save} saveAction={casting && !created && !existing ? uiText('仅导入并离开') : undefined} cancelDetection={async () => true} />
   </>
 }

@@ -40,6 +40,7 @@ def describe_image_modes(
         rule = declared.get(mode, ImageModeDeclaration())
         result[mode] = ImageModeDeclaration(
             supported=rule.supported is not False,
+            look_angles=rule.look_angles, look_reference_roles=rule.look_reference_roles,
             sizes=_intersect_options(rule.sizes, capability.allowed_sizes),
             ratios=_intersect_options(rule.ratios, capability.supported_ratios),
             resolution_profiles=_intersect_options(rule.resolution_profiles, {"standard", "high"}),

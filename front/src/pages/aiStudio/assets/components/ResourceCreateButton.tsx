@@ -190,7 +190,9 @@ export function LibraryImportDrawer({ kind, projectId, projectName, onClose, onC
           requestBody: { id: requestId, name, project_id: projectId, source_id: choice.id, reimport_actor: review?.reimport, expected_actor_fields: review?.actorFields, expected_profile_images: review?.photos } })
         importedId.current = requestId
       }
-      await onCreated(importedId.current)
+      if (casting && review?.importOnly) {
+        void message.success(t('已导入项目演员「{{name}}」，选角未变。', { name }))
+      } else await onCreated(importedId.current)
       return { complete: true, created: true }
     } catch (cause) {
       const created = !!importedId.current

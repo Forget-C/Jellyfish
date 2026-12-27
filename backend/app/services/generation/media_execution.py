@@ -340,7 +340,7 @@ async def _portrait_files(db, task_id, *, lock):
             for file_id in [result.file_id, *sorted(inputs)]]
 
 
-async def prepare_portrait_delivery(access: TenantAccess, task_id: str):
+async def prepare_portrait_files(access: TenantAccess, task_id: str):
     """归档完成后释放读取事务，再检查存储和解码。交付时仅复核登记与版本。"""
     from app.services.studio.character_looks import verify_image_storage
     from app.services.studio.image_upload import image_format
@@ -365,10 +365,20 @@ async def prepare_portrait_delivery(access: TenantAccess, task_id: str):
         raise ProviderDataError("stored_output_incomplete")
     await anyio.to_thread.run_sync(image_format, data)
 
-    async def publish(db, task):
+    async def verify(db, task):
         if task.id != task_id or versions(await _portrait_files(db, task.id, lock=True)) != expected:
             raise ProviderDataError("stored_output_changed")
-        if not inputs_available:
+        return inputs_available
+
+    return verify
+
+
+async def prepare_portrait_delivery(access: TenantAccess, task_id: str):
+    """自动交付与补交都只能发布至原任务指定的目标。"""
+    verify = await prepare_portrait_files(access, task_id)
+
+    async def publish(db, task):
+        if not await verify(db, task):
             # 提供方已有结果。与成员失效一样保留归档，只拒绝写入造型。
             artifact = await db.get(TaskOutput, (task.id, 0))
             if artifact.delivery_status is None:

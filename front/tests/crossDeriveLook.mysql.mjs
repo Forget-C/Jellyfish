@@ -1,13 +1,22 @@
-import { assignActor, editLook } from './lookConfirmations.mjs'
+import { selectImage, assignActor, editLook } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
+process.env.S05A_NO_GENERATION = "1"
 const { studio, origin, api, device, cleanup } = await storyRuntime({
-  env: { PORTRAIT_BROWSER_FIXTURE: "1" }, prefix: 'jellyfish-s05a19-', port: 15119, apiPort: 18119,
+  env: { PORTRAIT_BROWSER_FIXTURE: "1" }, prefix: 'jellyfish-s05a4-t25-', port: 25252, apiPort: 25253,
 })
 try {
   const page = await device({ hasTouch: true, viewport: { width: 1440, height: 900 } })
+  const unexpected = []
+  await page.context().route('**/api/**', route => {
+    const url = new URL(route.request().url())
+    if (url.origin === origin) return route.continue()
+    unexpected.push(url.origin)
+    return route.abort()
+  })
+  page.setDefaultTimeout(10000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', {
@@ -64,10 +73,30 @@ try {
     id: crypto.randomUUID(), name: crypto.randomUUID(), style: '真人都市',
   })
   const foreign = await create(otherProject.id)
+  const seedLook = async (character, name) => {
+    const path = studio + '/entities/character/' + character.id + '/looks'
+    const uploaded = await page.request.post(path + '/uploads', { multipart: { file: files[4] } })
+    assert.equal(uploaded.status(), 200)
+    return send(path + '/confirm-uploads', { name, request_id: crypto.randomUUID(),
+      images: [{ upload_id: (await uploaded.json()).data, view_angle: 'FRONT' }] })
+  }
+  const foreignLook = await seedLook(foreign, '夜班')
+  const foreignUrl = studio + '/entities/character/' + foreign.id + '/looks'
+  const usage = async id => (await send(studio + '/files/' + id)).usage_count
+  const counts = () => Promise.all([...source.images, ...foreignLook.images].map(image => usage(image.file_id)))
+  const before = await counts()
+  const redirected = await page.request.post(derive, { data: { ...request, target_character_id: foreign.id } })
+  assert.equal(redirected.status(), 400)
   for (const [target_character_id, status] of [[foreign.id, 400], [crypto.randomUUID(), 404], ['', 422]]) {
     const response = await page.request.post(derive, { data: { ...request, target_character_id, request_id: crypto.randomUUID() } })
     assert.equal(response.status(), status, await response.text())
   }
+  assert.deepEqual(await counts(), before)
+  assert.deepEqual(await send(url), [source])
+  assert.deepEqual(await send(targetUrl + '/looks'), [saved])
+  assert.deepEqual(await send(foreignUrl), [foreignLook])
+  const targetActor = await create(project.id, '张晨', 'actor')
+  await assignActor(send, targetUrl, targetActor.id)
   const actor = await create(project.id, '江涛', 'actor')
   await assignActor(send, entity, actor.id)
   await editLook(send, base, { description: '工装说明', costume: '夹克' })
@@ -76,7 +105,7 @@ try {
     await page.goto(origin + '/projects/' + project.id + '?tab=roles')
     await button(name).click()
     await button('定妆照').click()
-    await button(look).and(page.locator('button[aria-pressed]')).click()
+    await page.locator('button[aria-pressed]').getByText(look, { exact: true }).click()
   }
   await open('林渡', '工装')
   await button('衍生新套').click()
@@ -95,11 +124,32 @@ try {
   assert.equal(winter.derived_from.look_id, source.id)
   assert.equal(winter.images.length, 1)
   assert.equal(winter.images[0].file_id, member(third).file_id)
-  assert.equal((await send(targetUrl)).default_actor_id, null)
+  assert.equal((await send(targetUrl)).default_actor_id, targetActor.id)
   assert.equal((await send(entity)).default_actor_id, actor.id)
+  const file = studio + '/files/' + member(third).file_id
+  const detail = await send(file)
+  assert.equal(detail.usage_count, 2)
+  assert.deepEqual(detail.asset_locations.map(row => row.look_image_id).sort(), [third, winter.images[0].id].sort())
+  console.log({ before, sourceRole: role.id, sourceActor: actor.id, targetActor: targetActor.id, third, foreignLook: foreignLook.id })
+  assert.equal((await page.request.patch(targetUrl + '/looks/' + source.id, {
+    data: { description: '越界', expected: { description: '工装说明' } },
+  })).status(), 404)
+  assert.equal((await send(url))[0].description, '工装说明')
   const edited = await editLook(send, targetUrl + '/looks/' + winter.id, { description: '加厚' })
   await editLook(send, base, { name: '夏装', description: '薄款' })
-  await send(base + '/images/' + second + '/selection/primary', undefined, 'PUT')
+  await open('替身', '冬装')
+  await button('查看来源').click()
+  await page.getByText('林渡 · 夏装', { exact: true }).waitFor()
+  const preview = page.getByRole('img', { name: '来源图片 ' + third })
+  assert.ok((await preview.getAttribute('src')).includes(member(third).file_id))
+  const [opened] = await Promise.all([
+    page.waitForEvent('popup'), page.getByRole('link', { name: '定位原套' }).click(),
+  ])
+  await opened.getByText('文件定位', { exact: true }).waitFor({ timeout: 12000 })
+  assert.equal(new URL(opened.url()).searchParams.get('member'), third)
+  assert.deepEqual(unexpected, [])
+  await opened.close()
+  await selectImage(send, base, second, 'primary')
   await send(base + '/uploads', { images: [{ upload_id: await upload(files[3]), view_angle: 'BACK' }] })
   await send(base + '/images/' + third, undefined, 'DELETE')
   const stale = await page.request.post(derive, { data: { ...request, images: [choice(third)], request_id: crypto.randomUUID() } })
@@ -110,7 +160,10 @@ try {
   assert.equal(list.length, 2)
   assert.deepEqual(list.find(row => row.id === winter.id), edited)
   assert.deepEqual(list.find(row => row.id === saved.id), saved)
-  const file = studio + '/files/' + member(third).file_id
+  assert.equal((await send(file)).usage_count, 1)
+  await button('查看来源').click()
+  await page.getByText('来源已不可用').waitFor()
+  assert.equal(await preview.count(), 0)
   assert.equal((await page.request.delete(file)).status(), 409)
   assert.deepEqual(await (await page.request.get(file + '/download')).body(), files[2].buffer)
   assert.deepEqual((await send(controls)).media_calls, [])
@@ -122,6 +175,15 @@ try {
   await send(base + '/remove', (await send(url)).find(item => item.id === source.id))
   await send(entity + '?review=' + (await send(entity + '/removal')).review, undefined, 'DELETE')
   assert.deepEqual(await send(derive, request), saved)
+  const replacement = await create(project.id, '林渡')
+  await seedLook(replacement, '工装')
+  await open('替身', '冬装')
+  await page.getByText(/衍生自.*林渡.*工装/).waitFor()
+  await button('查看来源').click()
+  await page.getByText('来源已不可用').waitFor()
+  assert.equal(await page.getByRole('link', { name: '定位原套' }).count(), 0)
+  assert.deepEqual((await send(targetUrl + '/looks')).find(row => row.id === winter.id), edited)
+  assert.deepEqual(await (await page.request.get(file + '/download')).body(), files[2].buffer)
   const newRequest = { ...request, request_id: crypto.randomUUID() }
   assert.equal((await page.request.post(derive, { data: newRequest })).status(), 404)
 } finally {
