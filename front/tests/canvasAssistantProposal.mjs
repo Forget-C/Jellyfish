@@ -187,3 +187,70 @@ export async function verifyBatch({ page, panel, open, admission, canvas, reques
   await verify()
   console.log(singleCard, canvas.id, id)
 }
+
+export async function verifyApproval({ page, panel, open, admission, canvas, requests, readCanvasChat, decision, url, canvasChatApi }) {
+  const accepted = await admission
+  assert.equal(accepted.status(), 202)
+  const { turn_id: id } = (await accepted.json()).data
+  const inspect = async () => (await readCanvasChat(canvas.id)).turns.find(item => item.request_id === id)
+  await decision.getByText('第 1 / 3 张').waitFor()
+  const turn = await inspect()
+  assert.equal(requests.length, 3)
+  const preview = JSON.parse(requests[2].findLast(item => item.role === 'tool').content)
+  assert.deepEqual(preview.proposal, turn.proposal)
+  const groups = turn.proposal.groups
+  assert.deepEqual(groups.map(group => [group.title, group.state, group.edits.length]),
+    [['推近速度', 'pending', 1], ['节奏备注', 'pending', 1], ['镜头连线', 'pending', 3]])
+  let submitted
+  const actions = ['同意', '拒绝', '同意']
+  for (const [index, group] of groups.entries()) {
+    await decision.getByText(`第 ${index + 1} / 3 张`).waitFor()
+    const summary = decision.locator('summary').filter({ hasText: '查看差异' })
+    assert.equal(await summary.count(), 1, await decision.innerText())
+    assert.ok((await summary.innerText()).includes(id.slice(0, 8)))
+    assert.ok((await summary.innerText()).includes(group.edits.length + ' 项'))
+    if (index === 2) {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.getByRole('dialog', { name: '视频生成卡' }).getByRole('button', { name: '关闭详情' }).click()
+    }
+    if (index === 0) await summary.press('Enter')
+    else await summary.click()
+    const visible = await decision.innerText()
+    for (const text of [['快速推近', '缓慢推近'], ['先停顿'], ['窗前', '近景', '建立候选连线']][index]) {
+      assert.ok(visible.includes(text), visible)
+    }
+    assert.deepEqual((await inspect()).proposal, turn.proposal)
+    const button = decision.getByRole('button', { name: actions[index], exact: true })
+    if (index === 2) {
+      [submitted] = await Promise.all([
+        page.waitForResponse(response => response.url().includes('/proposals/' + id) && response.request().method() === 'POST'),
+        button.click(),
+      ])
+    } else await button.click()
+  }
+  assert.equal(submitted.status(), 200)
+  assert.deepEqual(submitted.request().postDataJSON().confirmation_choices.map(choice => [choice.group_id, choice.action]),
+    [[groups[0].id, 'approve'], [groups[1].id, 'reject'], [groups[2].id, 'approve']])
+  await page.setViewportSize({ width: 1440, height: 960 })
+  const result = panel.getByRole('status', { name: '画布执行结果' }).last().locator(':scope > p')
+  await result.filter({ hasText: /已写入 3 张/ }).waitFor()
+  await page.reload()
+  await open()
+  await result.filter({ hasText: /已拒绝 1 张/ }).waitFor()
+  const reader = await page.context().browser().newContext()
+  try {
+    const history = (await (await reader.request.get(canvasChatApi + '/' + canvas.id + '/snapshot')).json()).data.history
+    const saved = history.turns.find(item => item.request_id === id)
+    assert.deepEqual(saved.proposal.groups.map(group => group.state), ['applied', 'rejected', 'applied'])
+    const document = (await (await reader.request.get(url)).json()).data.document
+    assert.equal(document.cards.find(card => card.id === 'target').prompt.segments[0].text, '缓慢推近')
+    assert.ok(!document.cards.some(card => card.text === '先停顿'))
+    const source = document.cards.find(card => card.text === '窗前')
+    const target = document.cards.find(card => card.prompt?.segments[0]?.text === '近景')
+    assert.ok(document.edges.some(edge => edge.source_card === source.id && edge.target_card === target.id))
+    assert.equal(requests.length, 3)
+    console.log(canvas.id, id, saved.approval_audit.map(entry => entry.outcome))
+  } finally {
+    await reader.close()
+  }
+}

@@ -2614,6 +2614,7 @@
   "待审批差异概览": "Pending changes overview",
   "新增 {{added}} 张 · 涉及现有 {{reused}} 张 · 候选连线 {{links}} 条": "{{added}} new cards · {{reused}} existing cards affected · {{links}} candidate connections",
   "建立候选连线": "Add candidate connection",
+  "待审版本 {{version}} · {{count}} 项": "Version {{version}} for review · Changes: {{count}}",
   "查看差异": "View changes",
   "写入所选 {{count}} 组": "Apply {{count}} selected groups",
   "拒绝所选": "Reject selected",
