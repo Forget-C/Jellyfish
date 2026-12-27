@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
-const adjacent = process.argv.includes('--adjacent')
+const stalled = process.argv.includes('--stalled')
+const once = process.argv.includes('--once')
+const reference = process.argv.includes('--reference')
+const correct = stalled || once || reference || process.argv.includes('--correct')
+const adjacent = correct || process.argv.includes('--adjacent')
 const review = adjacent || process.argv.includes('--review')
 const defer = process.argv.includes('--defer')
 const pause = review && (defer || process.argv.includes('--pause'))
@@ -14,6 +18,24 @@ const release = Promise.withResolvers()
 const assistant = await startAssistant(async (messages, turn) => {
   requests.push(JSON.stringify(messages))
   const tools = turn.filter(m => m.role === 'tool')
+  if (correct) {
+    const json = value => ({ role: 'assistant', content: JSON.stringify(value) })
+    const task = turn[0].content
+    if (task.startsWith('修正候选')) {
+      const { card_id, attempt } = JSON.parse(task.split('\n').at(-1))
+      return json({ text: card_id === 'draft' ? '雨夜敲门声' : '门铃骤响，追到街边' + attempt })
+    }
+    if (task.startsWith('独立复核')) {
+      const { card_id } = JSON.parse(task.split('\n').at(-1))
+      return json(card_id === 'draft' ? { resolved: true } : { resolved: false, progress: stalled ? '未落实的字句' : '追到街边' })
+    }
+    if (tools.length) return json({ findings: [
+      { card_id: 'draft', layer: reference ? '引用' : '正文', evidence: '遗漏敲门声', segment_id: reference ? 'sound' : 'body' },
+      { card_id: 'clip', layer: '正文', evidence: '不可修正选区外卡', segment_id: 'body' },
+      { card_id: 'next', layer: '正文', evidence: '追到街边的声音缺失', segment_id: 'body' },
+      { card_id: 'draft', layer: '镜头', evidence: '上游待核实', segment_id: 'body' },
+    ] })
+  }
   if (pause && tools.length === 1) return { role: 'assistant', tool_calls: [{
     id: 'consent', type: 'function', index: 0, function: { name: 'ask_canvas_question',
       arguments: JSON.stringify({ question: '继续核对敲门声吗？', continue_for: 1 }) },
@@ -51,6 +73,13 @@ async function exercise() {
   const clip = { id: 'clip', type: 'model.video', model_id: 'story-video-model', prompt: { segments: [{ id: 'body', kind: 'text', text: '未选卡私有正文' }] } }
   const draft = { ...clip, id: 'draft', prompt: { segments: [{ id: 'body', kind: 'text', text: '手写雨夜' }] } }
   const next = { ...clip, id: 'next', prompt: { segments: [{ id: 'body', kind: 'text', text: '门铃骤响' }] } }
+  if (reference) {
+    document.cards.push({ id: 'noise', type: 'content.text', text: '敲门声' })
+    document.edges = [{ id: 'foley', source_card: 'noise', source_port: 'text', target_card: 'draft', target_port: 'text' }]
+    document.input_order = { draft: { text: ['foley'] } }
+    draft.prompt.segments.push({ id: 'sound', kind: 'reference', binding_id: 'foley' })
+    draft.input_bindings = [{ id: 'foley', input_port: 'text', source: { canvas_id: id, card_id: 'noise', port_id: 'text', position: 0 } }]
+  }
   if (review) {
     shot.alternatives[0].production_positions.push({ purpose: 'segment', position_id: 'p3', intent: '追到街边' })
     shot.productions.push({ model_card_id: 'next', role: 'segment', position_id: 'p3' })
@@ -63,7 +92,30 @@ async function exercise() {
   if (review) {
     await page.getByRole('menuitem', { name: '审查提示词' }).click({ timeout: 5000 })
     if (adjacent) await page.getByRole('checkbox', { name: '同时审查下一段' }).check({ timeout: 5000 })
+    if (correct) {
+      await page.getByRole('checkbox', { name: '为每张卡的一项正文或引用问题提供修正候选' }).check({ timeout: 3000 })
+      if (!once) await page.getByRole('checkbox', { name: '有新依据或实质进展时允许再修正一次' }).check()
+    }
     await button('开始审查').click()
+    if (correct) {
+      const panel = page.getByRole('complementary', { name: '画布助手' })
+      const stop = stalled ? /没有有效新依据或实质进展/ : once ? /未授权再次修正/ : /已达两次上限/
+      await panel.getByText(stop).first().waitFor({ timeout: 12000 })
+      assert.match(await panel.innerText(), /雨夜敲门声/)
+      assert.match(await panel.innerText(), /上游待核实/)
+      assert.match(await panel.innerText(), /忽略选区外的问题/)
+      if (reference) assert.match(requests.at(-1), /foley/)
+      assert.equal(requests.length, stalled || once ? 6 : 8)
+      assert.doesNotMatch(requests.join(''), /未选卡私有正文|原版敲一次/)
+      await page.reload()
+      await button('打开画布助手').click()
+      await panel.getByText(stop).first().waitFor()
+      const restored = (await send(path)).document.cards.find(card => card.id === 'draft')
+      assert.deepEqual(restored.prompt.segments, draft.prompt.segments)
+      assert.equal(requests.length, stalled || once ? 6 : 8)
+      console.log('Prompt correction passed', id)
+      return
+    }
     if (pause) {
       const form = page.getByRole('form', { name: '创作问题' })
       await form.getByText('继续核对敲门声吗？').waitFor({ timeout: 8000 })

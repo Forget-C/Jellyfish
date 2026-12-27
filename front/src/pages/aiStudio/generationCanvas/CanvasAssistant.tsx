@@ -920,7 +920,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
     if (repairRequest || sendingNow.current || lifecycle.busy || pendingQuestion || savingModel || savingApproval || uploadingReference || draftPromoting) return false
     openDrawer(false)
     setRepairRequest({ request_id: crypto.randomUUID(), stream_reply: true,
-      text: (review ? `/plan /prompt-review /${review.kind}-generation ` + uiText('仅审查当前选区的提示词，按段落定位遗漏、重复、状态跳变、时序、声音断裂和对象错配。区分语义疑点、可接受的设计差异和已证实的技术阻塞。每个问题只给一条表达或引用建议，上游疑点只说明，保留有效内容，不写入。')
+      text: (review ? `/plan /prompt-review ${review.corrections ? '/correct-' + review.corrections + ' ' : ''}/${review.kind}-generation ` + uiText('仅审查当前选区的提示词，按段落定位遗漏、重复、状态跳变、时序、声音断裂和对象错配。区分语义疑点、可接受的设计差异和已证实的技术阻塞。每个问题只给一条表达或引用建议，上游疑点只说明，保留有效内容，不写入。')
         : uiText('仅为选中的生成卡编写提示词，提交正文修改建议，不生成媒体，不修改设计。')) +
         (review?.next ? '\n' + uiText('按选区顺序审查两段衔接，以下设计依据仅适用于第一段。') : '') +
         (basis ? '\n' + uiText('按设计编写') + ' · ' + basis : '') +

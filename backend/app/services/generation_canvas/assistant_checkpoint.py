@@ -273,6 +273,21 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             session.pending_request = {**session.pending_request, 'validated_preview': preview.model_dump(mode='json')}
             await self._commit(db)
 
+    async def correction_receipt(self, key, reply=None):
+        """外发前占用本轮修正或复核名额，未收到答复时恢复只能报告未知。"""
+        await self.access.verify()
+        async with self._lock, self._sessions() as db:
+            session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
+            if session is None or session.pending_token != self._token:
+                raise HTTPException(409, 'Canvas assistant reply lease expired')
+            pending = session.pending_request
+            receipts = pending.get('prompt_corrections', {})
+            if key in receipts and reply is None:
+                return receipts[key]
+            session.pending_request = {**pending, 'prompt_corrections': {**receipts, key: reply or ''}}
+            await self._commit(db)
+            return reply
+
     async def save_delegation(self, identity, receipt):
         """Commit one completed specialist result while this turn still owns its lease."""
         async with self._lock, self._sessions() as db:

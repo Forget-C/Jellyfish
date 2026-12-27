@@ -60,6 +60,7 @@ export function ModelRenderer({ smartRequest, promptRequest, card: raw, savedCar
   const writePrompt = useContext(WritePromptContext)
   const [designOpen, setDesignOpen] = useState(false)
   const [reviewNext, setReviewNext] = useState<string>()
+  const [corrections, setCorrections] = useState<0 | 1 | 2>(0)
   const [reviewing, setReviewing] = useState(false)
   const [writing, setWriting] = useState(false)
   const fromShot = linkedShot && card.type !== 'model.text'
@@ -504,7 +505,7 @@ export function ModelRenderer({ smartRequest, promptRequest, card: raw, savedCar
             ...(!linkedShot || card.type !== 'model.text' ? [{ key: 'write', label: uiText("智能编写"), disabled: disabled || busy,
               onClick: () => { setAssistantBusy(false); setWriting(true) } }] : []),
             ...(card.type !== 'model.text' ? [{ key: 'review', label: uiText('审查提示词'), disabled: disabled || busy || !hasBody,
-              onClick: () => { setAssistantBusy(false); setReviewNext(undefined); setReviewing(true) } }] : []),
+              onClick: () => { setAssistantBusy(false); setReviewNext(undefined); setCorrections(0); setReviewing(true) } }] : []),
             { key: 'preview', label: uiText("查看完整执行提示词"), onClick: () => setPreviewOpen(true) },
           ] }}>
             <WorkbenchButton size="small" aria-label={uiText("提示词操作")} icon={<DownOutlined />} />
@@ -526,10 +527,19 @@ export function ModelRenderer({ smartRequest, promptRequest, card: raw, savedCar
         onCancel={() => setReviewing(false)} onOk={() => {
           if (disabled || busy || !hasBody || card.type === 'model.text') return
           const basis = writingBasis && 'text' in writingBasis ? writingBasis.text : undefined
-          if (writePrompt(card.id, '', basis, { kind: card.type === 'model.video' ? 'video' : 'image', next: nextReview?.id === reviewNext ? reviewNext : undefined })) setReviewing(false)
+          if (writePrompt(card.id, '', basis, { kind: card.type === 'model.video' ? 'video' : 'image', corrections, next: nextReview?.id === reviewNext ? reviewNext : undefined })) setReviewing(false)
           else setAssistantBusy(true)
         }}>
         <p>{uiText('由画布助手只读审查当前卡，逐段给出语义疑点和修改建议。是否可执行请以预检为准。')}</p>
+        <Checkbox checked={corrections > 0} onChange={event => setCorrections(event.target.checked ? 1 : 0)}>
+          {uiText('为每张卡的一项正文或引用问题提供修正候选')}
+        </Checkbox>
+        {!!corrections && <>
+          <Checkbox checked={corrections === 2} onChange={event => setCorrections(event.target.checked ? 2 : 1)}>
+            {uiText('有新依据或实质进展时允许再修正一次')}
+          </Checkbox>
+          <p>{uiText('每次修正和复核各调用一次模型，可能产生费用。只返回候选，不改正文或重绑素材。')}</p>
+        </>}
         {nextReview && <Checkbox checked={reviewNext === nextReview.id} onChange={event => setReviewNext(event.target.checked ? nextReview.id : undefined)}>
           {uiText('同时审查下一段')}
         </Checkbox>}
