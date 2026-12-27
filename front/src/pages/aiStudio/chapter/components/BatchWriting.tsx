@@ -1,4 +1,4 @@
-import { Button, Input } from 'antd'
+import { Button } from 'antd'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { FilmService, type PlanRead, type PositionPrompt } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -6,7 +6,8 @@ import { useUiText } from '../../../../uiText'
 import { WritingContext } from './PromptWriting'
 import type { ShotChange } from './ShootingPlanName'
 import { stillDraft } from './stillDraft'
-import { missingLine, videoDraft } from './videoDraft'
+import { PromptPreview } from './PromptPreview'
+import { videoDraft } from './videoDraft'
 
 function positions(plan: PlanRead) {
   const rows = [...(plan.still_positions ?? []), ...(plan.video_positions ?? []),
@@ -20,12 +21,11 @@ function positions(plan: PlanRead) {
       p.purpose === purpose && p.position_id === position_id)
     const video = 'model_id' in row
     const design: { text?: string; issue?: string } = video ? videoDraft(row, shot) : stillDraft(plan, row)
-    const text = design.text
     const prompt: PositionPrompt = { shot_id, approach_id, purpose, position_id,
-      text: saved?.text ?? text ?? '', references: saved?.references }
+      text: saved?.text ?? design.text ?? '', references: saved?.references }
     const label = [shot.intent, row.position.intent, video && row.start_seconds + '–' + row.end_seconds + 's', position_id]
       .filter(Boolean).join(' · ')
-    return [{ key: JSON.stringify([shot_id, approach_id, purpose, position_id]), prompt, design, label }]
+    return [{ key: JSON.stringify([shot_id, approach_id, purpose, position_id]), prompt, design, label, position: row }]
   })
 }
 
@@ -96,12 +96,11 @@ export function BatchWriting({ plan, save, disabled }: {
       <p>{t('只使用已保存的正文和引用，未保存正文的位置使用设计草稿。智能编写每份最多两次文本请求。')}</p>
       {stale && <p role="alert">{t('方案已更新，请重新核对')}</p>}
       {rows.map(row => {
-        const { key, label, design, prompt } = row
+        const { key, label, design, prompt, position } = row
         const result = results[key]
         const candidate = result?.candidate
-        const missing = candidate && design.text && ['video', 'segment'].includes(prompt.purpose) && missingLine(candidate.text, design.text)
         return <div key={key}>
-          {label}
+          {t('model_id' in position ? '视频' : '图片')} · {label}
           <label>{t('编写方式')}<select disabled={revision !== undefined} value={methods[key] ?? ''}
             onChange={e => select({ ...methods, [key]: e.target.value })}>
             <option value="">{t('不参与')}</option>
@@ -111,9 +110,9 @@ export function BatchWriting({ plan, save, disabled }: {
           {result && <p>{t('本批文本请求')} · {result.requests ?? t('未知')}</p>}
           {result?.saved ? <p>{t('已保存')}</p> : candidate && <>
             <p>{t('候选待确认')}</p>
-            <Input.TextArea aria-label={t('批量编写候选')} autoSize value={candidate.text} disabled={disabled || pending || stale}
-              onChange={e => update({ ...results, [key]: { ...result, candidate: { ...candidate, text: e.target.value } } })} />
-            {missing && <p role="alert">{t('请核对覆盖和先后顺序')} · {missing}</p>}
+            <PromptPreview row={position} designs={plan.shot_designs?.[prompt.shot_id] ?? []} text={candidate.text}
+              busy={disabled || pending || stale} draft={design.text} label="批量编写候选"
+              setEdit={text => update({ ...results, [key]: { ...result, candidate: { ...candidate, text } } })} />
             {candidate.references?.map((ref, i) => <div key={i}>{i + 1} · {ref.participant_id} · {ref.purpose} · {ref.file_id}</div>)}
             <Button disabled={disabled || pending || stale || !candidate.text.trim()} onClick={async () => {
               if (!await save({ write_prompt: candidate })) return
