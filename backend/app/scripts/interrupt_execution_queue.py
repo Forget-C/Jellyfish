@@ -11,7 +11,7 @@ from app.scripts.storyboard_retirement import copy_url, records
 from app.services.task_service import utcnow
 
 
-async def interrupt(db, approved):
+async def require_exclusive(db):
     """维护连接保有写权，普通账号保持只读。存在其他触发或未核实的范围即回滚。"""
     exclusive = await db.scalar(text("""
         SELECT @@global.read_only AND NOT EXISTS (
@@ -25,6 +25,11 @@ async def interrupt(db, approved):
     """))
     if not exclusive:
         raise ValueError('请保持停写并核实其他连接和触发')
+
+
+async def interrupt(db, approved):
+    """只在独占旧副本中断已核实范围。"""
+    await require_exclusive(db)
     rows = list(await db.scalars(select(Task).with_for_update()))
     report = await inventory(db)
     if report['blocked'] or report['approvals'] or report['canvases'] or report['labs']:
