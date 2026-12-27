@@ -37,7 +37,7 @@ export function ShotDesigns({ shot, plan, apply, locate, navigatingDisabled, bus
   const open = (row: ShotDesign) => {
     setRevision(plan.revision)
     setDraft({ shot_id: shot.id, source: row.source, status: row.status ?? 'here',
-      note: row.note ?? '', technique: shot.technique, other_id: row.other_id })
+      cue_start: row.cue_start, note: row.note ?? '', technique: shot.technique, other_id: row.other_id })
     reportRisk(true)
   }
   const close = () => { setDraft(undefined); reportRisk(false) }
@@ -57,7 +57,8 @@ export function ShotDesigns({ shot, plan, apply, locate, navigatingDisabled, bus
         : describe(content) : t('共同设计已取消')}</p>
       <p>{row.changed && <strong>{t('待核对')} · </strong>}
         {row.status ? t(statuses[row.status]) : t('待安排')}
-        {other >= 0 && ' · ' + label(other + 1)} {row.note}</p>
+        {other >= 0 && ' · ' + label(other + 1)} {row.note}
+        {row.cue_start != null && <> · {t('镜内起点')} {row.cue_start} {t('秒')}</>}</p>
       <Space wrap>
         <Button size="small" disabled={busy || !!draft || !available} onClick={() => open(row)}>{t('调整本镜落实')}</Button>
         <Button size="small" disabled={busy || navigatingDisabled || !available}
@@ -65,7 +66,7 @@ export function ShotDesigns({ shot, plan, apply, locate, navigatingDisabled, bus
       </Space>
       {draft?.source === row.source && <fieldset disabled={busy} style={{ display: 'grid', gap: 8, minWidth: 0 }}>
         <label>{t('落实方式')} <select value={draft.status} onChange={event => setDraft({
-          ...draft, status: event.target.value as ApplyDesign['status'], other_id: null,
+          ...draft, status: event.target.value as ApplyDesign['status'], other_id: null, cue_start: null,
         })}>
           {Object.entries(statuses).map(([key, text]) => <option key={key} value={key}>{t(text)}</option>)}
         </select></label>
@@ -76,6 +77,10 @@ export function ShotDesigns({ shot, plan, apply, locate, navigatingDisabled, bus
             r.source === row.source && r.status === 'here' && !r.changed) &&
             <option key={s.id} value={s.id}>{label(i + 1)}</option>)}
         </select></label>}
+        {row.part === 'cues' && draft.status === 'here' && <label>{t('镜内起点')}
+          <Input type="number" min={0} step="any" suffix={t('秒')} value={draft.cue_start ?? ''}
+            onChange={e => setDraft({ ...draft, cue_start: e.target.value === '' ? null : Number(e.target.value) })} />
+        </label>}
         <label>{t('本镜说明')}<Input.TextArea rows={2} value={draft.note}
           onChange={e => setDraft({ ...draft, note: e.target.value })} /></label>
         <label>{t('本镜实际拍法')}<Input.TextArea readOnly={!!originalItems(plan, shot).length} rows={2} value={draft.technique ?? ''}

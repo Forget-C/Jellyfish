@@ -9,15 +9,22 @@ from tests.directing.test_plan_video import CHAPTER
 from tests.directing.test_store import database
 
 
-async def factory(sessions, client):
+async def factory(sessions, client, *, actors=False):
     items = [dict(id=k, kind="action", text=v) for k, v in [
         ("knock", "敲门三声"), ("turn", "第三声后转身"), ("leave", "离开工厂")]]
+    people = []
+    if actors:
+        people = [dict(id=k, object_id=k+"o", name=name) for k, name in [("a", "林渡"), ("b", "阿旧")]]
+        items = [dict(id="line", kind="dialogue", text="接住", participant_ids=["a", "b"],
+                      participation=dict(a=dict(roles=["speaker"])), attributes=dict(speaker="阿旧")),
+                 dict(id="handoff", kind="action", text="递表", participant_ids=["a", "b"])]
     async with sessions.begin() as db:
         chapter = await db.get(Chapter, "ch1")
         chapter.structured_script = dict(
             origin="manual", source_text="敲门三声，第三声后转身，离开工厂。",
             identity_basis=dict(status="confirmed", assignments=[]),
-            scenes=[dict(id="mill", location="工厂", items=items)])
+            objects=[dict(id=p["object_id"], name=p["name"], origin="manual") for p in people],
+            scenes=[dict(id="mill", location="工厂", items=items, participants=people)])
     version = (await client.get(CHAPTER)).raise_for_status().json()["data"]["basis_version"]
     path = CHAPTER + "/shooting-plans/" + str(uuid4())
     base = dict(edit_token=str(uuid4()), name="工厂", basis_version=version, revision=0)
@@ -90,3 +97,42 @@ async def test_cues(tmp_path):
         early = await put(move_shot=c["id"], shot_position=2)
         assert early["shot_issues"][0]["reason"] == "反应提前"
         assert early["shot_issues"][0]["shot_ids"] == [b["id"], c["id"]]
+
+
+@pytest.mark.asyncio
+async def test_manual_limits_and_unconfirmed_expression(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        put = await factory(sessions, client)
+        await put(requirements=dict(timings={"": dict(exact=10), "mill": dict(exact=10), "turn": dict(exact=3)}),
+                  direction=dict(decisions=dict(turn="不能露出正脸")))
+        a, b, c = shot("knock", "手部"), shot("turn", "背影"), shot("leave", "门外")
+        await put(add_shot=dict(a, limit_seconds=2))
+        plan = await put(add_shot=b)
+        saved = await put(add_shot=c)
+        issues = saved["shot_issues"]
+        assert {row["target"] for row in issues if not row["review"]} == {"", "mill", "knock"}
+        assert [row["target"] for row in issues if row["review"]] == ["turn"]
+        source = plan["shot_designs"][b["id"]][0]["source"]
+        fixed = await put(apply_design=dict(shot_id=b["id"], source=source, status="exception", note="侧面剪影"))
+        assert not any(row["target"] == "turn" for row in fixed["shot_issues"])
+
+
+@pytest.mark.asyncio
+async def test_handoff_and_speaker(tmp_path):
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        put = await factory(sessions, client, actors=True)
+        moves = [dict(participant=key, start="桌旁", path="伸手", end="桌旁", contact=action)
+                 for key, action in [("a", "松手"), ("b", "接住")]]
+        blocking = dict(handoff=dict(trigger="接住", outcome="caught", moves=moves))
+        await put(direction=dict(blocking=blocking))
+        line = shot("line", "反应")
+        await put(add_shot=line)
+        take = shot("handoff", "交接手表")
+        saved = await put(add_shot=take)
+        assert {row["reason"] for row in saved["shot_issues"]} == {"未安排正式对白", "发声者不一致", "交接次数不符"}
+        transfer = dict(prop="表", giver="a", receiver="b", from_hand="左", to_hand="右", moment="第一秒")
+        staging = dict(players=[dict(participant_id=p) for p in ["a", "b"]], transfer=transfer)
+        await put(edit_shot=dict(take, staging=staging))
+        beat = dict(kind="dialogue", item_id="line", start=0, seconds=2, first=1, last=2)
+        updated = await put(edit_shot=dict(line, beats=[beat]))
+        assert [row["reason"] for row in updated["shot_issues"]] == ["发声者不一致"]

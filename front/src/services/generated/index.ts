@@ -911,6 +911,7 @@ export type { ShotBeat } from './models/ShotBeat';
 export type { ShotDesign } from './models/ShotDesign';
 export type { ShotDesignCard } from './models/ShotDesignCard';
 export type { ShotDesignFields } from './models/ShotDesignFields';
+export type { ShotIssue } from './models/ShotIssue';
 export type { ShotPlayer } from './models/ShotPlayer';
 export type { ShotProduction } from './models/ShotProduction';
 export type { ShotSourceRange } from './models/ShotSourceRange';

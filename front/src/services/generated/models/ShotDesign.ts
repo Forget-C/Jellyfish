@@ -7,6 +7,7 @@
  */
 export type ShotDesign = {
     source: string;
+    cue_start?: (number | null);
     part: string;
     target: string;
     content: Record<string, any>;

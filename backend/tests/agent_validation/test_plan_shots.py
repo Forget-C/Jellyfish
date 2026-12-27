@@ -28,6 +28,7 @@ def test_manual_factory_shot():
                     sound='远处一声汽笛', technique='固定机位留白', duration=4.5, original_number=None, limit_seconds=None)
         request = dict(base, revision=1, add_shot=shot)
         saved = data(client.put(path, json=request))
+        assert original.pop("shot_issues")[0]["target"] == "dawn"
         assert saved == data(client.get(path)) == dict(original, revision=2, shots=[shot], shot_designs=saved["shot_designs"])
         assert saved["shot_designs"][shot["id"]][0]["content"]["text"] == "固定全景"
         assert [obj['source'] for obj in saved['production_objects']] == ['location']

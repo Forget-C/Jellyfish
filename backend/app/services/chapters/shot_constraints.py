@@ -26,6 +26,9 @@ def shot_issues(plan):
             right = next((actual[k][:1] for k in targets[i+1:] if actual[k]), [])
             issues.append(issue(key, left + right, "缺少承担镜头", "剧本内容未覆盖", "在相邻位置补镜或并入已有镜头"))
     issues.extend(_cue_issues(plan, actual))
+    issues.extend(_limits(plan))
+    issues.extend(_decisions(plan))
+    issues.extend(_delivery(plan, actual))
     return issues
 
 
@@ -83,3 +86,66 @@ def _cue_issues(plan, actual):
     for key, source, current, reason in checks:
         if source in originals:
             yield from _order(plan, key, originals[source], current, reason)
+
+
+def _limits(plan):
+    """共用一个镜头时无法把整镜时长算给其中一项；只标待分配。"""
+    scenes = {scene.id: {item.id for item in scene.items} for scene in plan.structured_script.scenes
+              if scene.id in plan.shooting_order}
+    for shot in plan.shots:
+        if shot.limit_seconds and shot.duration > shot.limit_seconds:
+            yield issue(shot.item_ids[0], [shot.id], "超出时限",
+                        f"{shot.duration:g} 秒 > {shot.limit_seconds:g} 秒", "调整预计时长或核对人工上限")
+    for key, limit in (plan.requirements.timings if plan.requirements else {}).items():
+        if not limit.exact:
+            continue
+        scope = scenes.get(key, {key})
+        rows = [shot for shot in plan.shots if not key or scope.intersection(shot.item_ids)]
+        ids = [shot.id for shot in rows]
+        if not rows:
+            continue
+        if key and any(not scope.issuperset(shot.item_ids) for shot in rows):
+            yield issue(key, ids, "共用镜头时长待核对", f"要求 {limit.exact:g} 秒", "核对共用镜头的时间分配", review=True)
+        elif (total := round(sum(shot.duration for shot in rows), 9)) != limit.exact:
+            yield issue(key, ids, "明确时长不符", f"预计 {total:g} 秒，要求 {limit.exact:g} 秒", "核对预计时长与人工约束")
+
+
+def _decisions(plan):
+    """导演文字的实际表达需要人判断；本镜例外不扩展至其他镜头。"""
+    for shot in plan.shots:
+        for row in plan.shot_designs[str(shot.id)]:
+            if row.part == "decisions" and not row.status:
+                yield issue(row.target, [shot.id], "导演决定待落实", row.content["text"], "核对本镜表达或记录例外", review=True)
+
+
+def _delivery(plan, actual):
+    """对白按剧本参与职责发声。仅已接住的走位要求实际换手一次。"""
+    shots = {shot.id: shot for shot in plan.shots}
+    blocking = plan.direction.blocking if plan.direction else {}
+    for scene in plan.structured_script.scenes:
+        if scene.id not in plan.shooting_order:
+            continue
+        for item in scene.items:
+            ids = actual[item.id]
+            if not ids:
+                continue
+            rows = [shots[key] for key in ids]
+            if item.kind == "dialogue":
+                if not any(b.kind == "dialogue" and b.item_id == item.id for shot in rows for b in shot.beats):
+                    yield issue(item.id, ids, "未安排正式对白", item.text, "安排对白并核对字位")
+                names = [p.name for p in scene.participants if p.id in item.participation
+                         and "speaker" in item.participation[p.id].roles]
+                speaker = item.attributes.get("speaker")
+                if names and speaker and speaker != "、".join(names):
+                    yield issue(item.id, ids, "发声者不一致", f'{speaker} / {"、".join(names)}', "核对正式剧本发声者")
+                if not names and not speaker:
+                    yield issue(item.id, ids, "发声者待核对", item.text, "核对正式剧本发声者", review=True)
+            if item.id in blocking:
+                decision = blocking[item.id]
+                contacts = {move.participant for move in decision.moves if move.contact}
+                exchanges = [shot.id for shot in rows if shot.staging and (transfer := shot.staging.transfer)
+                             and {transfer.giver, transfer.receiver} <= contacts]
+                expected = int(decision.outcome == "caught")
+                if decision.outcome != "pending" and len(exchanges) != expected:
+                    yield issue(item.id, exchanges or ids, "交接次数不符", f"实际 {len(exchanges)} 次，要求 {expected} 次",
+                                "核对走位与本镜交接")

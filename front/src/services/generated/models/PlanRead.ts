@@ -11,11 +11,13 @@ import type { ProductionObject } from './ProductionObject';
 import type { ReviewedProposal } from './ReviewedProposal';
 import type { SharedLook } from './SharedLook';
 import type { ShotDesign } from './ShotDesign';
+import type { ShotIssue } from './ShotIssue';
 import type { ShotTiming } from './ShotTiming';
 export type PlanRead = {
     id: string;
     name: string;
     revision: number;
+    shot_issues?: Array<ShotIssue>;
     shot_timing?: Record<string, ShotTiming>;
     shot_designs?: Record<string, Array<ShotDesign>>;
     shots?: Array<PlanShot>;
