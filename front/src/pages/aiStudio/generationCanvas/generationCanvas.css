@@ -588,3 +588,19 @@
 .generation-control section > .wb-action { width: 100%; justify-content: flex-start; white-space: normal; height: auto; }
 .generation-control section > .wb-action::before { content: '▸'; }
 .generation-control section > .wb-action[aria-expanded="true"]::before { content: '▾'; }
+
+.shot-playback:focus-visible { outline: 2px solid var(--wb-focus); outline-offset: -2px; }
+.shot-playback:is([data-large="true"], :fullscreen) {
+  position: fixed;
+  inset: 3vw;
+  z-index: 10;
+  padding: 12px;
+  overflow: auto;
+  background: var(--wb-surface);
+  color: var(--wb-text);
+}
+.shot-playback:is([data-large="true"], :fullscreen) > :is(video, img) {
+  height: 55dvh;
+  max-height: 55dvh !important;
+  flex: none;
+}

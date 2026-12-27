@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Checkbox, Flex, Select } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import type { ReferenceDesignField, ShotDesignCard, ShotSelection } from '../../../services/generated'
@@ -11,10 +11,12 @@ import { buildFileDownloadUrl } from '../assets/utils'
 import { candidates } from './ShotSelections'
 import { presentationShots } from './shotPresentation'
 
+type Thumbnails = { thumbnails: Map<string, string | undefined> }
+
 const scopes = ['当前镜头', '当前场次', '指定镜头', '全画布'] as const
 
 /** 范围和游标仅属于当前浏览，不回写画布选区、顺序或选片。 */
-export function ShotPreview({ runs, canvas, selectedCards, catalog, outputs }: Pick<ProductionContext, 'canvas' | 'catalog' | 'outputs' | 'runs'> & {
+export function ShotPreview({ thumbnails, runs, canvas, selectedCards, catalog, outputs }: Pick<ProductionContext, 'canvas' | 'catalog' | 'outputs' | 'runs'> & Thumbnails & {
   selectedCards: string[]
 }) {
   const t = useUiText()
@@ -53,7 +55,7 @@ export function ShotPreview({ runs, canvas, selectedCards, catalog, outputs }: P
         options={shots.map((shot, i) => ({ value: shot.id, label: [i + 1, sceneOf(shot)?.title, title(shot)].filter(Boolean).join(' · ') }))}
         onChange={id => { setCursor(id); if (!sceneOf(shots.find(shot => shot.id === id)!)) setScope('当前镜头') }} />}
     {!!playlist.length && <ShotPlayback key={JSON.stringify(playlist.map(({ shot, item }) => [shot.id, item?.position_id, item?.alternative]))}
-      playlist={playlist} canvas={canvas} runs={runs} />}
+      playlist={playlist} thumbnails={thumbnails} canvas={canvas} runs={runs} />}
     {visible.map(shot => {
       const sourceName = designSummarySourceLabel(canvas, shot.id, definitions, outputs)
       const text = (field?: ReferenceDesignField) => field?.document
@@ -86,8 +88,16 @@ type PlaybackEntry = {
   seconds?: number | null
 }
 
-function ShotPlayback({ playlist, canvas, runs }: Pick<ProductionContext, 'canvas' | 'runs'> & { playlist: PlaybackEntry[] }) {
+function ShotPlayback({ thumbnails, playlist, canvas, runs }: Pick<ProductionContext, 'canvas' | 'runs'> & Thumbnails & { playlist: PlaybackEntry[] }) {
   const t = useUiText()
+  const region = useRef<HTMLDivElement>(null)
+  const [large, setLarge] = useState(false)
+  const [fullscreen, setFullscreen] = useState(false)
+  useEffect(() => {
+    const sync = () => setFullscreen(!!region.current && document.fullscreenElement === region.current)
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  }, [])
   const [active, setActive] = useState(false)
   const [order, setOrder] = useState(() => [...new Set(playlist.map(entry => entry.shot.id))])
   const [cursor, setCursor] = useState(0)
@@ -124,13 +134,49 @@ function ShotPlayback({ playlist, canvas, runs }: Pick<ProductionContext, 'canva
       .filter(choice => !here || choice.file_id !== item.selection?.file_id)
       .map(choice => ({ pick: choice, item, here }))
   }) : []
-  return <Flex vertical gap="small" role="region" aria-label={t('实际成果')}>
-    <Button size="small" onClick={() => {
-      move(0, true)
-      setOrder([...new Set(playlist.map(row => row.shot.id))])
-      setActive(false)
-    }}>{t('返回设计预览')}</Button>
+  const toggle = () => {
+    const video = region.current?.querySelector('video')
+    if (!video) setPlaying(!playing)
+    else if (video.paused) void video.play().catch(() => { if (video.isConnected) setPlaying(false) })
+    else video.pause()
+  }
+  return <Flex ref={region} tabIndex={0} className="shot-playback" data-large={large}
+    vertical gap="small" role="region" aria-label={t('实际成果')}
+    onKeyDown={event => {
+      if (event.altKey || event.metaKey || event.ctrlKey ||
+        (event.target as HTMLElement).closest('input,textarea,select,[contenteditable]')) return
+      if (event.key === ' ' && event.target === event.currentTarget && entry && !gap) {
+        if (!event.repeat) toggle()
+      } else if (entry && event.shiftKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        const target = first(shotIndex + (event.key === 'ArrowLeft' ? -1 : 1))
+        if (target >= 0) {
+          region.current?.focus()
+          move(target, !gap && playing)
+        }
+      } else return
+      event.preventDefault()
+      event.stopPropagation()
+    }}>
+    <Flex wrap gap={4}>
+      {!fullscreen && <Button onClick={() => { setLarge(!large); region.current?.focus() }}>
+        {large ? t('收起预览') : t('放大预览')}</Button>}
+      {document.fullscreenEnabled && <Button onClick={() => {
+        if (fullscreen) void document.exitFullscreen()
+        else void region.current?.requestFullscreen().catch(() => setLarge(true))
+        region.current?.focus()
+      }}>{fullscreen ? t('退出全屏') : t('全屏')}</Button>}
+      <Button size="small" onClick={() => {
+        move(0, true)
+        setOrder([...new Set(playlist.map(row => row.shot.id))])
+        if (fullscreen) void document.exitFullscreen()
+        setLarge(false)
+        setActive(false)
+      }}>{t('返回设计预览')}</Button>
+    </Flex>
+    <small>{t('聚焦播放器后按空格播放或暂停，Shift + ← / → 切镜')}</small>
     {entry ? <>
+      {pick && pick.modality !== 'image' && !failed && <Button onClick={toggle}>
+        {playing ? t('暂停连播') : t('继续连播')}</Button>}
       <PlaybackMedia key={JSON.stringify([entry.shot.id, entry.item?.position_id, pick?.file_id])}
         entry={{ ...entry, item: trial?.item ?? entry.item }} pick={pick} playing={playing} setPlaying={setPlaying} failed={failed}
         fail={() => { setFailed(true); setPlaying(false) }} advance={advance} />
@@ -143,6 +189,8 @@ function ShotPlayback({ playlist, canvas, runs }: Pick<ProductionContext, 'canva
         {gap && <Button size="small" onClick={advance}>{t('临时跳过')}</Button>}
         {options.map((choice, i) => <Button key={i} size="small" aria-pressed={trial?.pick.file_id === choice.pick.file_id}
           onClick={() => { setTrial(choice); setFailed(false); setPlaying(!gap && playing) }}>
+          {thumbnails.get(choice.pick.file_id) && <img loading="lazy" width={36} height={24} alt=""
+            src={thumbnails.get(choice.pick.file_id)} style={{ objectFit: 'contain' }} />}
           {t('试看')} · {!choice.here && positionText(t, choice.item) + ' · '}{choice.pick.file_id.slice(0, 8)}</Button>)}
         {trial && <Button size="small" onClick={() => move(cursor, !gap && playing)}>{t('返回已选')}</Button>}
       </Flex>
@@ -165,6 +213,17 @@ function PlaybackMedia({ entry: { title, item, seconds }, pick, playing, setPlay
   advance: () => void
 }) {
   const t = useUiText()
+  const currentVideo = useRef<HTMLVideoElement | null>(null)
+  // DOM 移除后仍可能继续播放，换源前立即停止解码和下载。
+  const attach = useCallback((video: HTMLVideoElement | null) => {
+    const previous = currentVideo.current
+    if (previous && previous !== video) {
+      previous.pause()
+      previous.removeAttribute('src')
+      previous.load()
+    }
+    currentVideo.current = video
+  }, [])
   const [url] = useState(() => pick ? buildFileDownloadUrl(pick.file_id) + '?preview=' + crypto.randomUUID() : undefined)
   const [loaded, setLoaded] = useState(false)
   const [duration, setDuration] = useState(0)
@@ -184,7 +243,7 @@ function PlaybackMedia({ entry: { title, item, seconds }, pick, playing, setPlay
     {failed ? <span role="status">{t('选片原件读取失败')}</span> : pick && (pick.modality === 'image'
       ? <img src={url} alt={title} style={{ width: '100%', maxHeight: 300, objectFit: 'contain' }}
         onLoad={() => setLoaded(true)} onError={fail} />
-      : <video src={url} controls playsInline autoPlay={playing} onPlay={() => setPlaying(true)}
+      : <video ref={attach} src={url} controls playsInline autoPlay={playing} onPlay={() => setPlaying(true)}
         onPause={event => { if (!event.currentTarget.ended) setPlaying(false) }} style={{ width: '100%', maxHeight: 300 }}
         onDurationChange={event => setDuration(event.currentTarget.duration)}
         onEnded={advance} onError={fail} />)}
