@@ -232,8 +232,8 @@ class DialogueBeat(BaseModel, extra="forbid"):
 
 class ShotTiming(BaseModel):
     estimated: float
-    lines: list[str] = Field(default_factory=list)
-    issues: list[str] = Field(default_factory=list)
+    lines: Annotated[list[str], Field(default_factory=list)]
+    issues: Annotated[list[str], Field(default_factory=list)]
 
 
 class ShotSourceRange(BaseModel, extra="forbid", str_strip_whitespace=True):

@@ -1,3 +1,4 @@
+import { ShotBeats } from './ShotBeats'
 import { ShotStagingFields, stagingForSave } from './ShotStagingFields'
 import { Button, Input, Space } from 'antd'
 import { ShotDesigns, type ShotDesignProps } from './ShotDesigns'
@@ -90,6 +91,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       <strong>{t('第 {{count}} 镜', { count: index + 1 })} · {shot.duration} {t('秒')}</strong>
       {shot.original_number && <> · {t('原稿镜号')} {shot.original_number}</>}
       {timing(shot)}
+      <ShotBeats plan={plan} shot={shot} />
       {shot.item_ids.map(id => source(id, shot))}
       <ShotStagingFields plan={plan} shot={shot} />
       {fields.map(field => shot[field] && <p key={field}>{t(labels[field])} · {shot[field]}</p>)}
@@ -154,6 +156,7 @@ export function PlanShots({ plan, busy, save, reportRisk, apply, locate, navigat
       <label>{t('时限秒数')}<Input type="number" min={0} step="any" value={draft.limit_seconds ?? ''}
         onChange={e => update({ limit_seconds: e.target.value === '' ? null : Number(e.target.value) })} /></label>
       {timing(draft)}
+      <ShotBeats plan={plan} shot={draft} change={beats => update({ beats })} />
       <ShotStagingFields plan={plan} shot={draft} change={staging => update({ staging })} />
       <Space wrap>
         <Button disabled={busy || (draft.limit_seconds != null && draft.limit_seconds <= 0)
