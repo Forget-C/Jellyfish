@@ -41,7 +41,7 @@ RECEIPTS = {
 }
 
 
-async def seed(url, port):
+async def seed(url, port, *, initialized=False):
     from app.models import Base
     from app.models.studio import Project, Chapter
     from app.models.llm import Model, ModelSettings, Provider
@@ -49,11 +49,12 @@ async def seed(url, port):
     engine = create_async_engine(url)
     try:
         async with engine.begin() as connection:
-            if engine.dialect.name == 'mysql':
+            if engine.dialect.name == 'mysql' and not initialized:
                 from sqlalchemy import inspect
                 if await connection.run_sync(lambda conn: inspect(conn).get_table_names()):
                     raise ValueError('MySQL verification requires a fresh empty database')
-            await connection.run_sync(Base.metadata.create_all)
+            if not initialized:
+                await connection.run_sync(Base.metadata.create_all)
         async with async_sessionmaker(engine).begin() as db:
             db.add(
                 Provider(
@@ -70,7 +71,11 @@ async def seed(url, port):
             db.add(Chapter(id="chapter", project_id="project", index=1, title="章节", raw_text=""))
             db.add(Model(id="model", provider_id="provider", name="gpt-4o", category="text"))
             await db.flush()
-            db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id="model"))
+            if initialized:
+                settings = await db.get(ModelSettings, 1)
+                settings.default_text_model_id = "model"
+            else:
+                db.add(ModelSettings(tenant_id="default", id=1, default_text_model_id="model"))
     finally:
         await engine.dispose()
 
@@ -153,7 +158,7 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False, revocable_access=False, competing_users=False, interrupt_delivery=None):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False, revocable_access=False, competing_users=False, interrupt_delivery=None, initialize=None):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
     # 原候选组条件只作历史对照。当前 API 只接收能收紧默认值的隔离约束。
@@ -209,7 +214,11 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
         server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), provider_handler(requests, case)))
         Thread(target=server.serve_forever, daemon=True).start()
         stack.callback(server.shutdown)
-        asyncio.run(seed(env["DATABASE_URL"], server.server_port))
+        if initialize is not None:
+            if not mysql:
+                raise ValueError("正式初始化验证仅使用隔离 MySQL 空库")
+            initialize(env)
+        asyncio.run(seed(env["DATABASE_URL"], server.server_port, initialized=initialize is not None))
         sock = stack.enter_context(socket.socket())
         sock.bind(("127.0.0.1", 0))
         api = subprocess.Popen(
