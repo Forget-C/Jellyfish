@@ -1,3 +1,4 @@
+import { promptInputId, type DesignFocus } from './designFocus'
 import { PromptComparison } from './PromptComparison'
 import { expandPrompt } from './expandPrompt'
 import { videoDraft, missingLine } from './videoDraft'
@@ -94,7 +95,8 @@ export function PromptWriting({ draft, disabled }: { draft: PositionPrompt; disa
 }
 
 /** 同一位置复用按设计编写的覆盖提示，依据已变时仅可对照。 */
-export function WritingCandidate({ task, plan, disabled, choose }: {
+export function WritingCandidate({ task, plan, disabled, choose, locate }: {
+  locate: (focus: DesignFocus) => void
   task: TaskResultRead; plan: PlanRead; disabled: boolean; choose: (change: ShotChange) => Promise<boolean>
 }) {
   const t = useUiText()
@@ -150,6 +152,10 @@ export function WritingCandidate({ task, plan, disabled, choose }: {
   return <fieldset style={{ minWidth: 0 }}>
     <legend>{t('智能编写')} · {candidate.position_id} · {task.task_id.slice(0, 8)}</legend>
     <p>{task.result?.text}</p>
+    {current && shot && <Button size="small" onClick={event => {
+      event.currentTarget.focus()
+      locate({ part: 'shot', target: shot.id, promptId: promptInputId(shot.id, candidate.approach_id, candidate.position_id, candidate.purpose) })
+    }}>{t('定位制作位置')}</Button>}
     {current && <PromptComparison plan={plan} before={current.text} prompt={{ ...candidate, text }} reason={t('智能编写')} disabled={disabled || stale || kept} done={() => keep(true)} />}
     <Input.TextArea autoSize aria-label={t('智能编写候选')} value={text} onChange={e => setEdit(e.target.value)} />
     {design?.issue && <p role="alert">{t(design.issue)}</p>}
