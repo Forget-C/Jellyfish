@@ -123,7 +123,7 @@ export function CanvasFiles({ canvas, projectId, chapterId, savedRevision, publi
           label={uiText('返回画布文件')} onClick={() => setPreview(undefined)} />}
         <Button size="small" onClick={control ? () => setView('files') : showControl}>{uiText(control ? '画布成果' : '生成控制')}</Button>
       </>}>
-      {control && <GenerationControl {...context} canvas={canvas} onLocate={id => { close(); onInspect(id) }} expanded={expanded}
+      {control && <GenerationControl {...context} canvas={canvas} onPrerequisite={id => { close(); onLocate(id, true) }} onLocate={id => { close(); onInspect(id) }} expanded={expanded}
         selected={selected} scroll={controlScroll}
         toggle={id => setExpanded(expanded.includes(id) ? expanded.filter(key => key !== id) : [...expanded, id])}
         onResults={id => {

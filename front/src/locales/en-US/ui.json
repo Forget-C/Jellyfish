@@ -2330,6 +2330,8 @@
   "{{count}} 项成果": "Results: {{count}}",
   "尚无成果": "No results yet",
   "正在读取成果": "Loading results",
+  "等待素材": "Waiting for media",
+  "定位前置": "Locate prerequisite",
   "定位原卡": "Locate card",
   "查看成果": "View results",
   "在原卡编辑和生成，在任务中心查看技术详情。": "Edit and generate on the original card. See Task Center for technical details.",
