@@ -35,6 +35,10 @@ def test_plan_draft(route):
         shot = dict(item_ids=['dawn'], picture='晨光下空厂', sound='远处一声汽笛', intent='以声衬静',
                     technique='固定全景留白', duration=4)
         replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop')])
+        finding = dict(target='dawn', position=1, severity='risk', basis='清晨空厂', reason='未明确无人',
+                       impact='可能出现人物', next_step='注明空镜')
+        findings = [finding, dict(finding, target=''), dict(finding, target='end'), dict(finding, extra=True)]
+        replies.queue.append((json.dumps(dict(findings=findings)), 'stop'))
         body = dict(edit_token=token, request_id=str(uuid4()), revision=2, storyboard=True, target='mill')
         url = path + '/direction-tasks'
         if route == 'space':
@@ -55,22 +59,28 @@ def test_plan_draft(route):
         assert task['status'] == 'succeeded', (task['error_code'], task['error'])
         assert task['result']['shots'] == [shot]
         assert task["result"]["draft_coverage"] == ["dawn"]
+        assert task['result']['draft_review'] == dict(findings=[finding], complete=False)
+        review = receipts[-1]['request']['messages']
+        assert [m['role'] for m in review] == ['system', 'user']
+        evidence = json.loads(review[1]['content'])
+        assert evidence['shots'] == [shot] and evidence['checks']['coverage'] == {'dawn': [1]}
+        assert evidence['basis'] == json.loads(receipts[-2]['request']['messages'][-1]['content'])
         assert task['metadata']['design_targets'] == {'storyboard': 'mill'}
         assert task['metadata']['applicable_parts'] == ['single']
         assert data(client.post(url, json=body))['task_id'] == task['task_id']
         assert data(client.get(path)) == initial
-        assert replies.paths == ['/v1/chat/completions'] * 3
-        for row in receipts[1:]:
+        assert replies.paths == ['/v1/chat/completions'] * 4
+        for row in receipts[1:-1]:
             text = json.dumps(row['request'], ensure_ascii=False)
             assert all(phrase not in text for phrase in ('车门', '快速推进', '人工版本'))
             assert [t['function']['name'] for t in row['request']['tools']] == ['read_direction_scope']
-        feedback = receipts[-1]['request']['messages'][-1]
+        feedback = receipts[-2]['request']['messages'][-1]
         assert feedback['role'] == 'tool' and feedback['tool_call_id'] == 'read'
         assert TEXT in feedback['content']
         assert ('固定全景' in feedback['content']) == (route != 'direct')
         assert ('东侧共用门' in feedback['content']) == (route == 'space')
         usage = task['usage']['plan']
-        assert usage['requests'] == 2 and usage['tools'] == 1 and usage['corrections'] == 0
+        assert usage['requests'] == 3 and usage['tools'] == 1 and usage['corrections'] == 0
         print(task['task_id'], usage)
         for invalid in (dict(camera=True), dict(target=''), dict(target='dawn'), dict(suggestion='改共同方向')):
             assert client.post(url, json=dict(body, request_id=str(uuid4()), **invalid)).status_code == 422
@@ -81,7 +91,7 @@ def test_plan_draft(route):
         unavailable = client.post(url, json=dict(body, request_id=str(uuid4())))
         assert unavailable.status_code == 400 and '工具结果' in unavailable.text
         assert data(client.get(path)) == initial
-        assert len(receipts) == 5
+        assert len(receipts) == 6
 
 
 def test_mixed_action_batches():
@@ -106,22 +116,26 @@ def test_mixed_action_batches():
                  for key, beat, start, end in [('a', '鸣笛', '静', '暗'), ('b', '灯', '暗', '亮'), ('c', '灯', '亮', '暗')]]
         shots = [dict(item_ids=[item['id']], picture=item['text'], sound='', intent='空寂',
                       technique='固定全景', duration=4) for item in items]
+        review = (json.dumps(dict(findings=[])), 'stop')
         replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(order=order)), 'stop'),
                               (json.dumps(dict(shots=shots[:1])), 'stop'), ('{"shots":[', 'length'),
-                              (json.dumps(dict(shots=shots[1:2])), 'stop'), (json.dumps(dict(shots=shots[2:])), 'stop')])
+                              (json.dumps(dict(shots=shots[1:2])), 'stop'), (json.dumps(dict(shots=shots[2:])), 'stop'), review])
         body = dict(edit_token=token, request_id=str(uuid4()), revision=1, storyboard=True, target='mill')
         url = path + '/direction-tasks'
         task = execute(client, worker, client.post(url, json=body))
         assert task['status'] == 'succeeded', (task['error_code'], task['error'])
         assert task['result']['shots'] == shots
         assert task['result']['draft_coverage'] == ['a', 'b', 'c']
-        batches = [json.loads(row['request']['messages'][-1]['content']) for row in receipts[3:]]
+        batches = [json.loads(row['request']['messages'][-1]['content']) for row in receipts[3:-1]]
         assert [batch['positions'] for batch in batches] == [[1], [2, 3], [2], [3]]
         assert all(batch['order'] == order and '保留空寂' in str(batch['basis']) for batch in batches)
+        evidence = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        assert evidence['shots'] == shots and evidence['checks']['seconds'] == 12
+        assert task['result']['draft_review'] == dict(findings=[], complete=True)
         assert batches[-1]['previous'] == shots[1]
         assert data(client.post(url, json=body))['task_id'] == task['task_id']
         assert data(client.get(path)) == initial
-        assert replies.paths == ['/v1/chat/completions'] * 7
+        assert replies.paths == ['/v1/chat/completions'] * 8
         print(task['task_id'], task['usage']['plan'])
 
         def submit(arrangement, *answers):
@@ -129,7 +143,7 @@ def test_mixed_action_batches():
             return execute(client, worker, client.post(url, json=dict(body, request_id=str(uuid4()))))
 
         single_group = [dict(row, beat='厂房') for row in order]
-        assert submit(single_group, (json.dumps(dict(shots=shots)), 'stop'))['result']['shots'] == shots
+        assert submit(single_group, (json.dumps(dict(shots=shots)), 'stop'), review)['result']['shots'] == shots
         for invalid in [order[:2], [dict(order[0], item_ids=['a', 'c']), order[1]],
                         [order[0], dict(order[1], before='亮'), order[2]]]:
             assert submit(invalid)['status'] == 'failed'
@@ -165,3 +179,36 @@ def test_required_passage():
             assert response.status_code == 409 and '通行' in response.text
             direction['spaces'] = [dict(targets=['mill'], layout='车间东门', passage=PATH if revision else '')]
         assert len(receipts) == 1
+
+
+def test_missing_action_review():
+    """整段遗漏无法依靠模型自报，保留同场合格镜头。"""
+    assert not (BACKEND / '.env').exists()
+    replies = Replies()
+    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+        worker = launch()
+        read, _ = setup_script(client, worker, TEXT)
+        items = [dict(id='dawn', kind='action', text=TEXT), dict(id='lamp', kind='action', text='灯亮。')]
+        scenes = [dict(id='mill', items=items)]
+        chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
+                                                       structured_script=dict(scenes=scenes))))
+        path = CHAPTER + '/shooting-plans/' + str(uuid4())
+        token = str(uuid4())
+        initial = data(client.put(path, json=dict(edit_token=token, name='清晨', revision=0,
+                                                 requirements=dict(timings=dict(dawn=dict(exact=5))),
+                                                 basis_version=chapter['basis_version'])))
+        shot = dict(item_ids=['dawn'], picture='晨光下空厂', sound='远处一声汽笛', intent='以声衬静',
+                    technique='固定全景留白', duration=4)
+        replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop'),
+                              ('{"findings":[]}', 'stop')])
+        body = dict(edit_token=token, request_id=str(uuid4()), revision=1, storyboard=True, target='mill')
+        task = execute(client, worker, client.post(path + '/direction-tasks', json=body))
+        assert task['status'] == 'succeeded', task.get('error')
+        assert task['result']['shots'] == [shot] and task['result']['draft_coverage'] == ['dawn']
+        gap, timing = task['result']['draft_review']['findings']
+        assert timing['target'] == 'dawn' and timing['position'] == 1 and timing['severity'] == 'error'
+        assert timing['reason'] == '明确时长不符'
+        assert gap['target'] == 'lamp' and gap['position'] == 0 and gap['severity'] == 'error'
+        assert gap['basis'] == '灯亮。'
+        assert json.loads(receipts[-1]['request']['messages'][-1]['content'])['checks']['coverage']['lamp'] == []
+        assert data(client.get(path)) == initial

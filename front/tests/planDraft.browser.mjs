@@ -3,12 +3,13 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 
+const review = process.argv.includes('--review')
 const mixed = process.argv.includes('--mixed')
 const direct = process.argv.includes('--direct')
 const space = process.argv.includes('--space')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-draft-', port: mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
+  prefix: 's09a-draft-', port: review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -110,6 +111,7 @@ try {
     for (const term of [task.slice(0, 8), '晨光下空厂', '远处一声汽笛', direct ? '静态空镜留白' : '固定全景留白', '以声衬静', raw]) {
       assert.ok(text.includes(term), term)
     }
+    assert.ok(text.includes('独立审查完成') && text.includes('未明确无人') && text.includes('注明空镜'), text)
     if (mixed) assert.ok(text.includes('灯亮。') && text.includes('灯灭。'))
     assert.deepEqual(await send(detail), initial)
   }
@@ -133,7 +135,7 @@ try {
   await click('手写一镜')
   await page.getByLabel('创作意图', { exact: true }).fill('手写仍可用')
   const after = await send(controls)
-  assert.equal(after.direction_calls.length, mixed ? 6 : 2)
+  assert.equal(after.direction_calls.length, mixed ? 7 : 3)
   assert.ok(!JSON.stringify(after.direction_calls).includes('车门打开'))
   assert.deepEqual(after.media_calls, before.media_calls)
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)

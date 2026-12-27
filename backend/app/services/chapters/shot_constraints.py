@@ -109,12 +109,21 @@ def _limits(plan):
         scope = scenes.get(key, {key})
         rows = [shot for shot in plan.shots if not key or scope.intersection(shot.item_ids)]
         ids = [shot.id for shot in rows]
-        if not rows:
-            continue
-        if key and any(not scope.issuperset(shot.item_ids) for shot in rows):
-            yield issue(key, ids, "共用镜头时长待核对", f"要求 {limit.exact:g} 秒", "核对共用镜头的时间分配", review=True)
-        elif (total := round(sum(shot.duration for shot in rows), 9)) != limit.exact:
-            yield issue(key, ids, "明确时长不符", f"预计 {total:g} 秒，要求 {limit.exact:g} 秒", "核对预计时长与人工约束")
+        if deviation := timing_deviation(rows, scope if key else None, limit.exact):
+            yield issue(key, ids, **deviation)
+
+
+def timing_deviation(rows, scope, exact):
+    """正式镜头和候选共用明确秒数判定。整套方案用空范围，不核算共用分配。"""
+    if not rows:
+        return None
+    if scope and any(not scope.issuperset(shot.item_ids) for shot in rows):
+        return dict(reason="共用镜头时长待核对", impact=f"要求 {exact:g} 秒",
+                    step="核对共用镜头的时间分配", review=True)
+    if (total := round(sum(shot.duration for shot in rows), 9)) != exact:
+        return dict(reason="明确时长不符", impact=f"预计 {total:g} 秒，要求 {exact:g} 秒",
+                    step="核对预计时长与人工约束", review=False)
+    return None
 
 
 def _decisions(plan):
