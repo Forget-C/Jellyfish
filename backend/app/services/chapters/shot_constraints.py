@@ -11,8 +11,8 @@ def issue(target, ids, reason, impact, step, *, review=False):
 
 def shot_issues(plan):
     """按剧本顺序找遗漏，呈现位置只用稳定镜头标识返回。"""
-    targets = [item.id for scene in plan.structured_script.scenes if scene.id in plan.shooting_order
-               for item in scene.items]
+    targets = {item.id: None for scene in plan.structured_script.scenes if scene.id in plan.shooting_order
+               for item in scene.items}
     actual = defaultdict(list)
     issues = []
     for shot in plan.shots:
@@ -20,11 +20,18 @@ def shot_issues(plan):
             actual[key].append(shot.id)
             if key not in targets:
                 issues.append(issue(key, [shot.id], "超出拍摄范围", "镜头依据不可用", "核对拍摄范围或剧本引用"))
-    for i, key in enumerate(targets):
-        if not actual[key]:
-            left = next((actual[k][-1:] for k in reversed(targets[:i]) if actual[k]), [])
-            right = next((actual[k][:1] for k in targets[i+1:] if actual[k]), [])
-            issues.append(issue(key, left + right, "缺少承担镜头", "剧本内容未覆盖", "在相邻位置补镜或并入已有镜头"))
+    # 连续遗漏共用前后锚点，每个剧本条目只扫描一次。
+    pending, left = [], []
+    for key in [*targets, None]:
+        if key is not None and not actual[key]:
+            pending.append(key)
+            continue
+        right = actual[key][:1] if key is not None else []
+        for missing in pending:
+            issues.append(issue(missing, left + right, "缺少承担镜头", "剧本内容未覆盖", "在相邻位置补镜或并入已有镜头"))
+        pending.clear()
+        if key is not None:
+            left = actual[key][-1:]
     issues.extend(_cue_issues(plan, actual))
     issues.extend(_limits(plan))
     issues.extend(_decisions(plan))

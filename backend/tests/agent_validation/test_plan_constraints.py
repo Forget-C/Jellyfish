@@ -21,7 +21,7 @@ async def factory(sessions, client, *, actors=False):
     async with sessions.begin() as db:
         chapter = await db.get(Chapter, "ch1")
         chapter.structured_script = dict(
-            origin="manual", source_text="敲门三声，第三声后转身，离开工厂。",
+            origin="manual", source_text="，".join(item["text"] for item in items),
             identity_basis=dict(status="confirmed", assignments=[]),
             objects=[dict(id=p["object_id"], name=p["name"], origin="manual") for p in people],
             scenes=[dict(id="mill", location="工厂", items=items, participants=people)])
@@ -29,8 +29,12 @@ async def factory(sessions, client, *, actors=False):
     path = CHAPTER + "/shooting-plans/" + str(uuid4())
     base = dict(edit_token=str(uuid4()), name="工厂", basis_version=version, revision=0)
 
-    async def put(**action):
+    async def put(*, rejected=False, **action):
         response = await client.put(path, json=dict(base, **action))
+        if rejected:
+            assert response.status_code == 422, response.text
+            assert (await client.get(path)).json()["data"]["revision"] == base["revision"]
+            return None
         assert response.status_code == 200, response.text
         saved = response.json()["data"]
         assert (await client.get(path)).json()["data"] == saved
@@ -50,6 +54,8 @@ async def test_locate_missing_shot(tmp_path):
         put = await factory(sessions, client)
         await put()
         first, last = shot("knock", "敲门"), shot("leave", "离开")
+        for invalid in [dict(item_ids=[]), dict(item_ids=["wrong"]), dict(extra="改写正式剧本")]:
+            await put(add_shot=dict(first, **invalid), rejected=True)
         await put(add_shot=first)
         saved = await put(add_shot=last)
         gap, = saved["shot_issues"]
@@ -83,6 +89,9 @@ async def test_cues(tmp_path):
             return await put(apply_design=dict(shot_id=row["id"], source=source, status=status,
                                                note="对齐落点", cue_start=start))
 
+        for start, status in [(-1, "here"), (False, "here"), (0, "exception")]:
+            await put(rejected=True, apply_design=dict(shot_id=a["id"], source=plan["shot_designs"][a["id"]][0]["source"],
+                                                       note="错误位置", status=status, cue_start=start))
         await place(a, 0, 0)
         await place(a, 1, 1)
         await place(c, 0, 0)
@@ -90,6 +99,11 @@ async def test_cues(tmp_path):
         assert missing["shot_issues"][0]["reason"] == "缺少第 3 次"
         good = await place(b, 2, 0)
         assert not good.get("shot_issues")
+        uncertain = await place(a, 1, None)
+        assert uncertain["shot_issues"][0]["review"]
+        premature = await place(a, 1, 0.5)
+        assert premature["shot_issues"][0]["reason"] == "发生次序错误"
+        await place(a, 1, 1)
         extra = await place(b, 0, 2)
         assert extra["shot_issues"][0]["reason"] == "重复第 1 次"
         assert extra["shot_issues"][0]["shot_ids"] == [a["id"], b["id"]]
