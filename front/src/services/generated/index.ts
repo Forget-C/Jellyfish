@@ -1083,6 +1083,8 @@ export type { VideoDurationRange } from './models/VideoDurationRange';
 export type { VideoFrameMediaReferences } from './models/VideoFrameMediaReferences';
 export type { VideoGenerationOperationInput } from './models/VideoGenerationOperationInput';
 export type { VideoGenerationOptionsRead } from './models/VideoGenerationOptionsRead';
+export type { VideoImageInput } from './models/VideoImageInput';
+export type { VideoImageSource } from './models/VideoImageSource';
 export type { VideoInputTarget } from './models/VideoInputTarget';
 export type { VideoMediaInput_Input } from './models/VideoMediaInput_Input';
 export type { VideoMediaInput_Output } from './models/VideoMediaInput_Output';
