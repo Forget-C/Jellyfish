@@ -108,7 +108,7 @@ async def recover_portrait_delivery(
     task_id: Annotated[str, Path(pattern="^[a-f0-9]{32}$")],
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskOutputRead]:
-    """仅补交原任务已归档的单张图片。演员、视角和追加回执均沿用原任务。"""
+    """仅向原演员补交已归档的单张图片。旧演员沿用原槽位和版本，角色档案照不补交。"""
     return success_response(await recover_portrait(db, task_id))
 
 
@@ -117,7 +117,7 @@ async def recover_appearance_archive(
     task_id: Annotated[str, Path(pattern="^[a-f0-9]{32}$")],
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[TaskCreatedRead]:
-    """仅取回已生成的外貌或定妆照原图。重复提交查回同一归档操作，不创建新的提供方任务。"""
+    """仅取回已生成的外貌、定妆照或旧人像原图。旧角色只归档。重复提交查回同一归档操作，不创建新的提供方任务。"""
     return created_response(await recover_appearance(db, task_id))
 
 

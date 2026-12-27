@@ -10,12 +10,14 @@ process.env.S05A_NO_GENERATION = '1'
 const url = process.env.CANVAS_BROWSER_DATABASE_URL
 assert.match(url ?? '', /^mysql\+aiomysql:\/\/[^/?#]+@127\.0\.0\.1:\d+\/jellyfish_check_s05a5_\w+$/)
 assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
+const ownership = process.env.CHECK_OWNERSHIP === '1'
 const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-runtime.mjs')
 async function start(phase) {
   const runtime = await (phase === 'before' ? old.storyRuntime : storyRuntime)({
     prefix: 's05a5-t01-', port: process.env.CHECK_RECOVERY ? 25431 : process.env.CHECK_PEOPLE ? 25612 : process.env.VERIFY_ORIGINALS ? 25524 : 25402,
     apiPort: process.env.CHECK_RECOVERY ? 25432 : process.env.CHECK_PEOPLE ? 25613 : process.env.VERIFY_ORIGINALS ? 25525 : 25403,
     env: { PORTRAIT_CUTOVER: phase, CHAPTER_IDENTITY_TEST: '1' },
+    ...(ownership ? { port: 25825, apiPort: 25826 } : {}),
   })
   const page = await runtime.device({})
   return { ...runtime, page, ...storyboardRequests(page, runtime.api + '/test/runtime-controls') }
@@ -27,7 +29,8 @@ const role = first.studio + '/entities/character/' + id
 const files = first.studio + '/files/'
 const hashes = {}
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-let front, side, original, look
+const other = ownership && crypto.randomUUID()
+let legacy, front, side, original, look
 try {
   await first.send(first.studio + '/projects', { id: project_id, name: '甲', style: '真人都市' })
   await first.send(first.studio + '/entities/character', { id, project_id, name: '林渡', description: 'private-sentinel' })
@@ -40,12 +43,23 @@ try {
     const upload = await first.page.request.post(files + 'upload', { multipart: { project_id, file } })
     assert.ok(upload.ok(), await upload.text())
     const file_id = (await upload.json()).data.id
+    if (ownership && angle === 'RIGHT') {
+      await first.send(first.studio + '/projects', { id: other, name: '乙', style: '真人都市' })
+      await first.send(files + file_id + '/projects/' + other + '?request_id=' + crypto.randomUUID(), undefined, 'PUT')
+    }
     hashes[file_id] = digest(file.buffer)
     side = await first.send(role + '/images', { file_id, view_angle: angle })
     if (angle === 'FRONT') front = side
     original = file.buffer
   }
   assert.equal(side.is_primary, false)
+  if (ownership) {
+    const uploaded = await first.page.request.post(files + 'upload', { multipart: {
+      file: await picture('purple'), project_id, usage_kind: 'character_image',
+    } })
+    assert.ok(uploaded.ok(), await uploaded.text())
+    legacy = await first.send(role + '/images', { file_id: (await uploaded.json()).data.id, view_angle: 'LEFT' })
+  }
   const blue = await picture('blue')
   const created = await first.page.request.post(role + '/looks', { multipart: {
     request_id: crypto.randomUUID(), name: '工装', view_angle: 'FRONT', file: blue,
@@ -73,7 +87,7 @@ try {
     assert.equal(digest(bytes), digest(original))
     const info = await send(file)
     assert.equal(info.size_bytes, bytes.length)
-    assert.deepEqual(info.projects, { [project_id]: '甲' })
+    assert.deepEqual(info.projects, ownership ? { [project_id]: '甲', [other]: '乙' } : { [project_id]: '甲' })
     assert.equal(info.asset_locations.length, 2)
     assert.ok(info.asset_locations.some(item => item.asset_id === id && item.image_id === side.id))
     assert.ok(info.asset_locations.some(item => item.look_id === look.id && item.reference_role === 'identity'
@@ -87,7 +101,7 @@ try {
     const tasks = await send(api + '/api/v1/film/tasks?project_id=' + project_id)
     assert.deepEqual(tasks.items, [])
     const controls = api + '/test/runtime-controls'
-    await send(controls, { subject: ['default', 'reader'], denied_projects: [project_id] })
+    await send(controls, { subject: ['default', 'reader'], denied_projects: ownership ? [project_id, other] : [project_id] })
     for (const target of [file, file + '/download', role + '/looks', role + '/images']) {
       const denied = await page.request.get(target)
       assert.ok([403, 404].includes(denied.status()), target + ' ' + denied.status())
@@ -160,6 +174,10 @@ try {
     assert.deepEqual(final.looks[0].references, before.looks[0].references)
     recovery.refresh(inventory())
     assert.deepEqual(await snapshot(), final)
+  }
+  if (ownership) {
+    const { checkOwnership } = await import('./checkOwnership.mjs')
+    await checkOwnership({ ...next, inventory, project_id, side, original, legacy, other })
   }
   if (process.env.CHECK_PEOPLE === '1') {
     const { checkPeople } = await import('./checkPeople.mjs')

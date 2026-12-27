@@ -440,15 +440,7 @@ class TaskQueries:
         if candidate_ids:
             # 同步图片在收到生成结果后才进入 saving。终态会覆盖 stage，失败码也可能与提交失败共用。
             missing = [key for key in candidate_ids if not grouped.get(key) and results[key].status in TERMINAL_TASK_STATUSES]
-            saving = set(await self.db.scalars(select(TaskEvent.task_id).where(
-                TaskEvent.task_id.in_(missing), TaskEvent.type == TASK_STATUS_EVENT,
-                TaskEvent.payload["stage"].as_string() == "saving",
-            ))) if missing else set()
-            retries = (await self.db.execute(select(*TARGET_COLUMNS, Task.retry_of_task_id).where(
-                Task.retry_of_task_id.in_(missing),
-            ))).all() if missing else []
-            retry_reads = await task_reads(self.db, retries) if retries else {}
-            children = {item.retry_of_task_id: item.id for item in retries if retry_reads.get(item.id) == TaskRead.PRIVATE}
+            saving, children = await _image_recovery(self.db, missing)
             candidate_inputs: dict[str, list] = {}
             for item in await self.db.execute(select(TaskInput.task_id, TaskInput.ordinal, TaskInput.file_id).where(
                     TaskInput.task_id.in_(candidate_ids), TaskInput.role_path == "references").order_by(TaskInput.ordinal)):
@@ -536,10 +528,27 @@ class TaskQueries:
         return results
 
 
+async def _image_recovery(db, missing):
+    """同步生成的保存阶段与可见后继仅按无输出任务批量查询。"""
+    retained = set(await db.scalars(select(TaskEvent.task_id).where(
+        TaskEvent.task_id.in_(missing), TaskEvent.type == TASK_STATUS_EVENT,
+        TaskEvent.payload["stage"].as_string() == "saving",
+    ))) if missing else set()
+    retries = (await db.execute(select(*TARGET_COLUMNS, Task.retry_of_task_id).where(
+        Task.retry_of_task_id.in_(missing),
+    ))).all() if missing else []
+    reads = await task_reads(db, retries) if retries else {}
+    children = {child.retry_of_task_id: child.id for child in retries if reads.get(child.id) == TaskRead.PRIVATE}
+    return retained, children
+
+
 async def _portrait_history(db, tasks, results):
     """旧槽位只展示提交时的业务字段和原始顺序，不能借历史输入取得失权文件。"""
     from app.services.studio.file_access import file_condition
 
+    missing = [key for key, task in tasks.items() if task.status == "failed" and not task.target_removed
+               and not task.cancel_requested_at and not results[key].outputs]
+    retained, children = await _image_recovery(db, missing)
     references = defaultdict(list)
     for item in await db.execute(select(
         TaskInput.task_id, TaskInput.ordinal, FileItem.id.label("file_id"),
@@ -552,10 +561,17 @@ async def _portrait_history(db, tasks, results):
         Task.input_snapshot["model_id"].as_string().label("model_id"),
         Task.input_snapshot["model_name"].as_string().label("model_name"),
         Task.input_snapshot["operation_input"].label("parameters"),
+        Task.input_snapshot["archive_source"].as_string().label("archive_source"),
     ).where(Task.id.in_(tasks))):
         task = tasks[row.id]
         result = results[row.id]
+        operation = row.parameters or {}
+        retrieval = bool(row.archive_source or task.provider_task_id and task.remote_status == "succeeded")
         result.metadata = {**(result.metadata or {}), "legacy_portrait": {
+            "project_id": task.project_id,
+            **({"archive_task_id": children[row.id]} if row.id in children else {}),
+            **({"can_retrieve": retrieval} if row.id in missing and operation.get("count") == 1
+               and (retrieval or row.id in retained) and task.error_code not in {"archive_expired", "archive_missing"} else {}),
             "asset_type": task.target_type.removesuffix("_image_slot"), "entity_id": task.target_parent_id,
             "slot_id": task.target_id, "target_removed": task.target_removed,
             "execution_prompt": row.prompt, "model_id": row.model_id, "model_name": row.model_name,

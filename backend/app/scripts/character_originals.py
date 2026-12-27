@@ -5,7 +5,8 @@ import re
 import httpx
 from sqlalchemy import select
 
-from app.models import Character, CharacterLook, CharacterLookImage, FileItem
+from app.models import Character, CharacterLook, CharacterLookImage, FileItem, FileUsage, Project
+from app.services.studio.file_usages import ordinary_ownership
 
 
 async def original_records(connection, report, references):
@@ -20,12 +21,31 @@ async def original_records(connection, report, references):
     for look, image, file_id in await connection.execute(statement):
         positions.append({"look_id": look, "look_image_id": image, "file_id": file_id})
     ids = {pos["file_id"] for pos in positions if pos["file_id"]}
+    ids.update(photo["file_id"] for photo in report["people"]["photos"] if photo["file_id"])
     statement = select(FileItem.id, FileItem.size_bytes, FileItem.content_hash,
                        FileItem.thumbnail_key.is_not(None).label("has_preview")).where(
         FileItem.tenant_id == report["tenant_id"], FileItem.id.in_(ids),
         FileItem.deleted_at.is_(None), FileItem.delete_requested_at.is_(None))
     report["positions"] = positions
-    report["files"] = {row.id: dict(row) for row in (await connection.execute(statement)).mappings()}
+    files = report["files"] = {
+        row.id: {**row, "project_ids": [], "ordinary_project_ids": []}
+        for row in (await connection.execute(statement)).mappings()
+    }
+    registrations = select(FileUsage.file_id, FileUsage.project_id, FileUsage.usage_kind, FileUsage.source_ref).join(
+        Project, Project.id == FileUsage.project_id).where(
+        Project.tenant_id == report["tenant_id"], FileUsage.file_id.in_(files)).order_by(FileUsage.project_id)
+    for usage in await connection.execute(registrations):
+        record = files[usage.file_id]
+        if usage.project_id not in record["project_ids"]:
+            record["project_ids"].append(usage.project_id)
+        if ordinary_ownership(usage) and usage.project_id not in record["ordinary_project_ids"]:
+            record["ordinary_project_ids"].append(usage.project_id)
+    for member in report["members"]:
+        record = files.get(member["file_id"])
+        if record and report["project_id"] not in record["ordinary_project_ids"]:
+            member["ownership_block"] = "须先保留本项目独立归属与原件读取依据"
+            if member["decision"] != "blocked":
+                member.update(decision="blocked", reason=member["ownership_block"])
 
 
 def read_original(client, record, project_id, expected):
@@ -77,7 +97,9 @@ def verify(report, baseline, port):
     previous = {item["member_id"]: item for item in prior["members"]}
     files = report["files"]
     with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
-        for key, record in files.items():
+        # 库及项目演员照片单列归属，不能用本项目授权替代库权限下载。
+        for key in sorted({pos["file_id"] for pos in report["positions"] if pos["file_id"] in files}):
+            record = files[key]
             expected = baseline["hashes"].get(key) or prior["files"].get(key, {}).get("content_hash")
             record["original"] = read_original(client, record, report["project_id"], expected)
     report["removed_positions"] = [p for p in prior["positions"] if p not in report["positions"]]

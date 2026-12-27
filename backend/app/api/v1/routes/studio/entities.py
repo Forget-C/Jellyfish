@@ -117,7 +117,7 @@ async def create_image_source_entity(
 async def adopt_candidate_photos(
     entity_id: str, body: CandidateAdoption, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[list[ActorImageRead]]:
-    """将同范围候选或其他演员的归档结果整组补入指定演员，仅补空缺选择。同一请求重放只读原成员。"""
+    """将同范围候选、旧角色或其他演员的归档结果整组补入指定演员，仅补空缺选择。同一请求重放只读原成员。"""
     from app.services.studio import candidate_adoption
     return created_response(await candidate_adoption.adopt_candidate_photos(db, entity_id, body))
 
