@@ -107,9 +107,10 @@ def preparation_admission(task, principal, budget):
     snapshot = task.input_snapshot
     notes = note_entry(task)
     key = "notes_basis" if notes else "division_basis"
+    target_valid = notes or task.target_type in ("storyboard_division", "directing_chapter")
     if (state.get("format_version") != 1 or state.get(key) != _basis(task)
             or task.tenant_id != principal.membership.tenant_id or task.initiator_user_id != principal.user.user_id
-            or not notes and task.target_type not in ("storyboard_division", "directing_chapter")):
+            or not target_valid):
         raise ProviderDataError("拍摄说明依据已失效" if notes else "划分依据已失效")
     model = snapshot["model_execution_basis"]
     features = describe_operation(model["provider_key"], model["model_name"],
