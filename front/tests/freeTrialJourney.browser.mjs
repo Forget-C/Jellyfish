@@ -148,6 +148,23 @@ try {
     path: '/v1/images/generations',
     body: { prompt: checked.input.text, model: checked.model.name, size: '1024x1024', n: index ? 3 : 1, response_format: 'url' },
   })))
+  const totals = await send(controls)
+  assert.deepEqual([totals.calls, totals.check_calls], [[], []])
+  for (const run of [first, second]) {
+    for (const output of run.nodes[0].outputs) {
+      const file = await page.request.get(studio + '/files/' + output.file_id + '/download')
+      assert.ok(file.ok())
+      const bytes = await file.body()
+      assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+      const decoded = await page.evaluate(async data => {
+        const image = new Image()
+        image.src = 'data:image/png;base64,' + data
+        await image.decode()
+        return image.naturalWidth > 0 && image.naturalHeight > 0
+      }, bytes.toString('base64'))
+      assert.ok(decoded)
+    }
+  }
   console.log(id, first.id, second.id)
   if (matrix) {
     const { trialLayout, pendingLayout } = await import('./trialLayout.mjs')
