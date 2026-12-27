@@ -263,7 +263,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   const productionModel = production && cards.find(card => card.id === production.target && productionRoles[card.type || ''])
   const previousShot = production && cards.find((card): card is ShotDesignCard => 'productions' in card && card.id !== production.source && !!card.productions?.some(item => item.model_card_id === production.target))
   const previousItem = previousShot?.productions?.find(item => item.model_card_id === production?.target)
-  const previousPosition = previousShot && positionTitle(previousShot, previousItem?.position_id)
+  const previousPosition = previousShot && positionTitle(uiText, previousShot, previousItem?.position_id)
   const [showAllProductions, setShowAllProductions] = useState(false)
   const [minimapOpen, setMinimapOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -1505,8 +1505,8 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
       // 与同端点的素材线分道，标签跟随三次曲线中点。
       const lane = -48
       const horizontal = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y)
-      const position = positionTitle(shot, position_id)
-      const text = position ? uiText(position.label) + ' ' + position.number : uiText(productionLabels[role]) + (role === 'segment' ? ' ' + segment : '')
+      const position = positionTitle(uiText, shot, position_id)
+      const text = position || uiText(productionLabels[role]) + (role === 'segment' ? ' ' + segment : '')
       return <CanvasEdge key={JSON.stringify([source, target])} className="generation-production-edge"
         onInspect={readonly ? undefined : () => setProduction({ source, target })}
         d={connectionPath(from, to, sides.source, sides.target, lane)}
@@ -1662,7 +1662,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     }} />}
     {!readonly && productionShot && productionModel && <ProductionDialog
       document={document} previous={previousShot && previousItem ? {
-        name: stackMemberTitle(previousShot.id) + (previousPosition ? ' · ' + uiText(previousPosition.label) + ' ' + previousPosition.number : ''),
+        name: stackMemberTitle(previousShot.id) + (previousPosition ? ' · ' + previousPosition : ''),
         role: previousItem.role,
       } : undefined}
       shot={productionShot} model={productionModel} shotName={stackMemberTitle(productionShot.id)} modelName={stackMemberTitle(productionModel.id)}
