@@ -9,14 +9,15 @@ const margin = handoff || process.argv.includes('--margin')
 const alternative = process.argv.includes('--alternative')
 const mixed = process.argv.includes('--mixed')
 const segments = mixed || alternative || process.argv.includes('--segments')
-const video = margin || segments || process.argv.includes('--video')
+const uses = process.argv.includes("--uses")
+const video = uses || margin || segments || process.argv.includes('--video')
 const spans = process.argv.includes('--spans')
-const images = spans || process.argv.includes('--images')
+const images = uses || spans || process.argv.includes('--images')
 const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: uses ? 37143 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: uses ? 38143 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -54,8 +55,9 @@ try {
       id: 'other-video', name: '第二模型', category: 'video', provider_id: 'story-video-provider',
       capability_profile: { video_modes: { text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } } } },
     })
-    if (margin || mixed) await send(api + '/api/v1/llm/models/story-video-model', { capability_profile: {
-      video_modes: { text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5, 8] } } },
+    if (uses || margin || mixed) await send(api + '/api/v1/llm/models/story-video-model', { ...(uses ? { name: 'viduq3-turbo' } : {}), capability_profile: {
+      video_modes: { ...(uses ? { reference_images: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
+        max_references: 2, duration_by_resolution: { '720p': [5] } } } : {}), text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5, 8] } } },
     } }, 'PATCH')
     await send(settings, { default_text_model_id, default_video_model_id: 'story-video-model' }, 'PUT')
   }
@@ -106,6 +108,11 @@ try {
     await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
     await page.getByLabel('图片用途').fill('只参考右手')
     await page.getByLabel('图片输入顺序').fill('2', { timeout: 4000 })
+    if (uses) {
+      await page.getByRole('button', { name: '指定本镜图片' }).last().click()
+      await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click()
+      await page.getByLabel('图片用途').last().fill('只参考右手')
+    }
     if (spans) {
       await page.getByRole('button', { name: '新增动作片段' }).first().click({ timeout: 5000 })
       await page.getByLabel('片段动作').fill('翻窗')
@@ -198,6 +205,16 @@ try {
     const response = await updated
     assert.ok(response.ok(), await response.text())
     result = (await response.json()).data
+    if (uses) {
+      const shared = { file_id: image, role: 'reference', treatment: '原图',
+        sources: [{ participant_id: 'player0' }, { participant_id: 'player1' }] }
+      const row = { ...result.video_positions[0], mode: 'reference_images', references: ['image'], image_inputs: [shared] }
+      const body = { ...response.request().postDataJSON(), revision: result.revision, plan_video: [row] }
+      const saved = await send(detail, body, 'PUT')
+      assert.deepEqual(saved.video_positions[0].image_inputs, [shared])
+      assert.deepEqual(await send(detail), saved)
+      result = saved
+    }
     if (handoff) {
       await click('直配视频')
       await page.getByRole('button', { name: '拆分本段' }).first().click()
