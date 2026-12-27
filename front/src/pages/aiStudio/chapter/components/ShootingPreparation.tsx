@@ -1,3 +1,4 @@
+import { boardReady } from './planBoards'
 import { PlanCarryEditor } from './PlanCarryEditor'
 import { useToolAdmission } from '../../directing/StoryboardToolAdmission'
 import { PlanShots } from './PlanShots'
@@ -327,13 +328,21 @@ function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocke
   const { reason, retry } = useToolAdmission()
   const [waitForScene, setWaitForScene] = useState('')
   const scenes = plan?.structured_script.scenes ?? []
-  const earlier = scenes.slice(0, scenes.findIndex(row => row.id === scene)).filter(row =>
-    plan?.shooting_order.includes(row.id) && plan.shot_issues?.some(issue =>
-      issue.target === row.id || row.items.some(item => item.id === issue.target)))
   const [draft, setDraft] = useState<PlanCarry>()
   const carry = draft && [...(plan?.direction?.carry ?? []), {
     ...draft, subject: draft.subject.trim(), explanation: draft.explanation.trim(),
   }]
+  const items = new Set(scenes.find(row => row.id === scene)?.items.map(item => item.id))
+  const boards = [
+    ...(carry ?? plan?.direction?.carry ?? []).filter(row => row.need === 'board'),
+    ...(plan?.direction?.continuity ?? []).filter(row => row.need === 'board').map(row => row.edge),
+  ].filter(row => items.has(row.target)).map(row => ({
+    subject: row.subject, source: scenes.find(s => s.items.some(item => item.id === row.source)),
+  }))
+  const missing = boards.filter(row => !plan || !row.source || !boardReady(plan, row.source.id))
+  const earlier = scenes.slice(0, scenes.findIndex(row => row.id === scene)).filter(row =>
+    plan?.shooting_order.includes(row.id) && !boardReady(plan, row.id)
+    && boards.every(board => board.source?.id === row.id))
   const incomplete = !!draft && (!draft.source || !draft.target || !draft.subject.trim() ||
     (draft.need === 'note' && !draft.explanation.trim()))
   const [request, setRequest] = useState(() => crypto.randomUUID())
@@ -371,6 +380,9 @@ function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocke
   return task ? <p role="status">{t('已提交，请在设计进度查看')} · {task.slice(0, 8)}</p> : <>
     <p>{t('仅发送拟生成场次的剧本、明确引用的前场状态、相关设计与要求。默认文本模型独立审查生成结果，直接细化含审查最多请求三次，含原稿镜号或至少三条的场次先安排再分批细化，含截断续作最多请求三十次。不改正式分镜。')}</p>
     {reason && <p>{t(reason)} <Button onClick={retry}>{t('重试')}</Button></p>}
+    {missing.map(({ subject, source }, i) => <p key={i}>{subject} · {source && t('第 {{count}} 场', { count: scenes.indexOf(source) + 1 })}
+      {' '}{t('须补齐正式分镜，覆盖全部条目、拆开跨场共用镜并通过规则核对。')}</p>)}
+    {boards.length > 0 && !missing.length && <p>{t('前场分镜已齐备，请核对后手动授权继续。')}</p>}
     {!!earlier.length && <label>{t('等待前场正式分镜')}{' '}
       <select value={waitForScene} disabled={disabled || pending || !!draft} onChange={e => setWaitForScene(e.target.value)}>
         <option value="">{t('不等待')}</option>
@@ -381,7 +393,7 @@ function AuthorizeDraft({ adopt, plan, start, submitted, disabled, scene, blocke
       save={rows => void adopt({ ...plan.direction, carry: rows })} />}
     {carry && <Button disabled={disabled || incomplete || pending} onClick={() => void adopt({ ...plan?.direction, carry })}>
       {t('仅保存说明')}</Button>}
-    <Button disabled={disabled || blocked || incomplete || reason !== ''} loading={pending} onClick={() => void submit()}>{waitForScene ? t('授权等待并自动生成一次') : carry ? t('保存并授权生成本场分镜草案') : t('授权生成本场分镜草案')}</Button>
+    <Button disabled={disabled || blocked || incomplete || (!!missing.length && !waitForScene) || reason !== ''} loading={pending} onClick={() => void submit()}>{waitForScene ? t('授权等待并自动生成一次') : carry ? t('保存并授权生成本场分镜草案') : t('授权生成本场分镜草案')}</Button>
     {error && <p role="alert">{error}</p>}
   </>
 }

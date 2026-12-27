@@ -63,3 +63,21 @@ async def refresh_waits(db, project_id, plan):
                                        task_public_metadata=dict(meta, revision=plan.revision))
             task.stage = 'queued'
             append_task_status(db, task)
+
+
+def require_boards(plan, scope, wait_for_scene=None):
+    """合并手写与剧本承接。多来源只准手动继续，缺项不占用任务。"""
+    states = scope.storyboard['design'].get('continuity', [])
+    required = [row for row in states if row.get('waiting') == '待前场分镜']
+    sources = list(dict.fromkeys(row['scene'] for row in required))
+    if not sources or sources == [wait_for_scene]:
+        return
+    boards = {source: predecessor(plan, source, scope.target) for source in sources}
+    missing = [row['subject'] for row in required if not boards[row['scene']]]
+    if missing:
+        raise HTTPException(409, '请补齐前场正式分镜：' + '、'.join(missing))
+    if wait_for_scene:
+        raise HTTPException(409, '必要前场已齐备，请手动继续')
+    for row in required:
+        del row['waiting']
+    scope.storyboard['predecessors'] = list(boards.values())

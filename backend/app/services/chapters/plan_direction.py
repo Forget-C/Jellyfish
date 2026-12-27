@@ -454,6 +454,8 @@ async def submit_direction(db, chapter, plan_id, body):
     await _require_independent(db, chapter, plan.id, scope)
     metadata = dict(chapter_id=chapter.id, plan_id=plan.id, target=body.target, revision=plan.revision, basis_version=plan.basis_version)
     if scope.storyboard:
+        from app.services.chapters.plan_wait import require_boards
+        require_boards(plan, scope, body.wait_for_scene)
         from app.models.llm import ModelSettings
         from app.services.llm.model_capabilities import require_storyboard_tools
         model_id = await db.scalar(select(ModelSettings.default_text_model_id))
@@ -514,6 +516,9 @@ async def _current_scope(db, project_id, plan, scope):
     if scope.storyboard and (previous := scope.storyboard.get('predecessor')):
         from app.services.chapters.plan_wait import predecessor
         actual.storyboard['predecessor'] = predecessor(plan, previous['scene'], target)
+    if scope.storyboard and scope.storyboard.get('predecessors'):
+        from app.services.chapters.plan_wait import require_boards
+        require_boards(plan, actual)
     actual.problem = scope.problem
     actual.problem_excerpt = scope.problem_excerpt
     actual.excluded = scope.excluded

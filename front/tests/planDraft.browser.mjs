@@ -5,14 +5,15 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const wait = process.argv.includes('--wait')
 const adopt = process.argv.includes('--adopt')
-const carry = process.argv.includes('--carry')
+const multi = process.argv.includes('--multi')
+const carry = multi || process.argv.includes('--carry')
 const review = process.argv.includes('--review')
 const mixed = process.argv.includes('--mixed')
 const direct = process.argv.includes('--direct')
 const space = process.argv.includes('--space')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-draft-', port: wait ? 37118 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: wait ? 38118 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
+  prefix: 's09a-draft-', port: multi ? 37119 : wait ? 37118 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: multi ? 38119 : wait ? 38118 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -89,7 +90,42 @@ try {
   }
   await preview()
   assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
-  if (carry) {
+  if (multi) {
+    let previous
+    for (const [source, subject] of [['hold', '钥匙'], ['fall', '伤势']]) {
+      await click('新增承接说明')
+      await page.getByLabel('前场条目').selectOption(source)
+      await page.getByLabel('承接事项').fill(subject)
+      await page.getByLabel('所需依据').selectOption('board')
+      const savedNote = page.waitForResponse(r => r.url().includes('/shooting-plans/') && r.request().method() === 'PUT')
+      await click('仅保存说明')
+      previous = (await savedNote).request().postDataJSON().edit_token
+      await page.getByText(subject + ' · 前场分镜', { exact: false }).first().waitFor()
+    }
+    for (const [item, picture, missing] of [['hold', '左手持钥匙', 2], ['fall', '右手受伤', 1]]) {
+      assert.ok(await page.getByRole('button', { name: '授权生成本场分镜草案' }).isDisabled())
+      assert.equal(await page.getByLabel('等待前场正式分镜').count(), 0)
+      assert.equal(await page.getByText(/须补齐正式分镜/).count(), missing)
+      await click('返回画布列表')
+      await page.goto('about:blank')
+      const edit_token = crypto.randomUUID()
+      const current = await send(detail + '/editor', { action: 'open', edit_token, previous_token: previous })
+      assert.ok(current.writable)
+      initial = await send(detail)
+      await send(detail, { edit_token, name: initial.name, basis_version: initial.basis_version,
+        revision: initial.revision, add_shot: { id: crypto.randomUUID(), item_ids: [item], duration: 4,
+          intent: '承接', picture, technique: '近景' } }, 'PUT')
+      await send(detail + '/editor', { edit_token, action: 'release' })
+      const opened = page.waitForRequest(r => r.url().endsWith('/editor') && r.method() === 'POST' && r.postDataJSON().action === 'open')
+      await page.goto(list)
+      await click(plan.name)
+      await preview()
+      previous = (await opened).postDataJSON().edit_token
+      assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
+    }
+    assert.equal(await page.getByText(/须补齐正式分镜/).count(), 0)
+    assert.deepEqual((await send(controls)).direction_calls, before.direction_calls)
+  } else if (carry) {
     await click('新增承接说明')
     await page.getByLabel('前场条目').selectOption('hold')
     await page.getByLabel('承接事项').fill('钥匙')
@@ -110,7 +146,7 @@ try {
     await page.getByLabel('等待前场正式分镜').selectOption('before', { timeout: 4000 })
     assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   }
-  const approve = page.getByRole('button', { name: wait ? '授权等待并自动生成一次' : carry ? '保存并授权生成本场分镜草案' : '授权生成本场分镜草案' })
+  const approve = page.getByRole('button', { name: wait ? '授权等待并自动生成一次' : carry && !multi ? '保存并授权生成本场分镜草案' : '授权生成本场分镜草案' })
   if (space) {
     await page.getByText('请先核对共享拍摄空间，再授权分镜').waitFor({ timeout: 4000 })
     assert.ok(await approve.isDisabled())
