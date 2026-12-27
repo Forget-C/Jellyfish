@@ -77,7 +77,7 @@ async def _observe(file_id: str, source: ReferenceMedia | None, capability: Effe
     return attachment, None
 
 
-async def describe_assistant_media(text, file_ids, sources, *, capability, specialist_media=None):
+async def describe_assistant_media(text, file_ids, sources, *, capability, specialist_media=None, review_ids=()):
     """Build main input and optionally index each sent media block with its own receipt and label."""
     if not file_ids:
         return text, None
@@ -95,10 +95,12 @@ async def describe_assistant_media(text, file_ids, sources, *, capability, speci
         detail = attachment.model_dump(mode='json')
         observations.append(detail)
         label = {'type': 'text', 'text': f'参考素材 {index} ' + json.dumps(detail, ensure_ascii=False)}
+        if attachment.file_id in review_ids:
+            label['text'] += '（允许专项审看）'
         content.append(label)
         if block:
             content.append(block)
-            if specialist_media is not None:
+            if specialist_media is not None and attachment.file_id in review_ids:
                 specialist_media[attachment.file_id] = (attachment, label, block)
     return content, observations
 

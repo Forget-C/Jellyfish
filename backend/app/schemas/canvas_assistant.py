@@ -156,6 +156,11 @@ class CanvasAssistantMessage(BaseModel):
         default_factory=list, max_length=4,
     )
 
+    review_attachment_file_ids: list[str] = Field(
+        default_factory=list, max_length=4, exclude_if=lambda value: not value,
+        description='Subset of this message’s attachments the creator permits a footage reviewer to receive.',
+    )
+
     @model_validator(mode='after')
     def check_attachment_identity(self):
         other_edit = self.revises or self.repairs or self.canvas_references or self.attachment_file_ids
@@ -177,6 +182,9 @@ class CanvasAssistantMessage(BaseModel):
             raise ValueError('A conflict retry requires a canvas context and its own approval scope')
         if len(set(self.attachment_file_ids)) != len(self.attachment_file_ids):
             raise ValueError('Assistant attachments must be distinct')
+        allowed = set(self.review_attachment_file_ids)
+        if len(allowed) != len(self.review_attachment_file_ids) or not allowed.issubset(self.attachment_file_ids):
+            raise ValueError('Review permissions must select distinct attachments from this message')
         return self
 
 

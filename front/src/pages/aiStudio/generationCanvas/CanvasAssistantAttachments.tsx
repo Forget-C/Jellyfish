@@ -11,14 +11,16 @@ import type { CanvasAssistantAttachment, FileRead } from '../../../services/gene
 import { useUiText } from '../../../uiText'
 import { buildFileDownloadUrl } from '../assets/utils'
 
+export type PendingReference = FileRead & { allowReview?: boolean }
+
 const attachmentLimit = 4
 const pageSize = 12
 
 /** Add existing file identities to the pending message. */
 export function CanvasAssistantAttachments({ projectId, files, onChange, disabled, uploading, setUploading, onReference, children }: {
   projectId: string
-  files: FileRead[]
-  onChange: (files: FileRead[]) => void
+  files: PendingReference[]
+  onChange: (files: PendingReference[]) => void
   disabled: boolean
   uploading: boolean
   setUploading: (uploading: boolean) => void
@@ -88,11 +90,17 @@ export function CanvasAssistantAttachments({ projectId, files, onChange, disable
           { key: 'reference', label: uiText('引用卡片') },
           { key: 'upload', disabled: unavailable, icon: <PaperClipOutlined />, label: uiText("上传素材") },
           { key: 'library', disabled: unavailable, icon: <FolderOpenOutlined />, label: uiText("选择参考素材") },
+          ...files.map((file, index) => ({
+            key: 'review-' + file.id, disabled: uploading,
+            label: uiText(file.allowReview ? '撤销专项审看' : '允许专项审看') + ' ' + (index + 1) + ' · ' + file.name,
+          })),
         ],
         onClick: ({ key }) => {
           if (key === 'reference') onReference()
           else if (key === 'upload') input.current?.click()
-          else { setPage(1); setLibraryOpen(true) }
+          else if (key === 'library') { setPage(1); setLibraryOpen(true) }
+          else onChange(files.map(file => key === 'review-' + file.id
+            ? { ...file, allowReview: !file.allowReview } : file))
         },
       }}>
         <WorkbenchIconButton label={uiText("添加素材或引用")} icon={<PlusOutlined />} variant="quiet"
@@ -100,7 +108,7 @@ export function CanvasAssistantAttachments({ projectId, files, onChange, disable
       </Dropdown>,
       <>
         {!!files.length && <Attachments className="canvas-assistant-x-attachments" disabled items={files.map(file => ({
-          uid: file.id, name: file.name, status: 'done',
+          uid: file.id, name: file.allowReview ? uiText('允许专项审看') + ' · ' + file.name : file.name, status: 'done',
           icon: file.type === 'image' ? 'image' : 'video',
           description: <WorkbenchIconButton label={uiText("移除") + ' ' + file.name} icon={<CloseOutlined />} variant="quiet"
             disabled={disabled || uploading} onClick={() => remove(file.id)} />,

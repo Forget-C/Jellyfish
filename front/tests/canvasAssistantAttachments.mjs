@@ -88,11 +88,19 @@ export async function checkPendingAttachments({ page, canvas, api, browserBase, 
     await check(['本地参考', '文件库参考'])
     if (delivery) {
       const history = panel.getByRole('log')
-      const send = async (text, images) => {
+      const toggleReview = async name => {
+        await showMenu()
+        await page.getByRole('menuitem', { name, exact: true }).click()
+      }
+      const send = async (text, images, allowed = []) => {
+        const command = page.waitForRequest(request => request.method() === 'POST'
+          && new URL(request.url()).pathname === new URL(session).pathname + '/turns')
         const before = observed.length
         await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
         await panel.getByRole('button', { name: '发送消息' }).click()
+        assert.deepEqual((await command).postDataJSON().review_attachment_file_ids, allowed)
         await history.getByText('已核对本轮素材', { exact: true }).nth(before).waitFor()
+        await panel.getByRole('button', { name: '发送消息' }).waitFor()
         assert.equal(observed.length, before + 1)
         const blocks = observed.at(-1).flatMap(message => message.content)
         assert.deepEqual(blocks.filter(item => item?.type === 'image_url').map(item => item.image_url.url),
@@ -106,7 +114,10 @@ export async function checkPendingAttachments({ page, canvas, api, browserBase, 
         console.log(current.id, snapshot.cursor, text, observed.length)
         return snapshot.history.turns.find(turn => turn.text === text)
       }
-      const compared = await send('只用于对话，依次比较本地参考和文件库参考', [localPng, png])
+      await toggleReview('允许专项审看 1 · 本地参考')
+      await toggleReview('允许专项审看 2 · 文件库参考')
+      await toggleReview('撤销专项审看 2 · 文件库参考')
+      const compared = await send('只用于对话，依次比较本地参考和文件库参考', [localPng, png], [localId])
       assert.deepEqual(compared.attachments.map(item => [item.file_id, item.observation]),
         [[localId, 'image'], [libraryId, 'image']])
       await page.reload()
@@ -124,6 +135,7 @@ export async function checkPendingAttachments({ page, canvas, api, browserBase, 
       await browse()
       await library.click()
       await added.waitFor()
+      await toggleReview('允许专项审看 1 · 本地参考')
       await local.click()
       await local.waitFor({ state: 'hidden' })
       const remaining = await send('仅查看剩余的文件库参考', [png])

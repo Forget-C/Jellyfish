@@ -296,7 +296,7 @@ async def test_revoked_reference_cannot_return_through_summary_or_same_name(reco
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('scope', ['allowed', 'omitted', 'unknown', 'duplicate', 'frame', 'empty'])
+@pytest.mark.parametrize('scope', ['allowed', 'omitted', 'unknown', 'duplicate', 'expanded', 'ungranted', 'frame', 'empty'])
 async def test_delegated_review_scopes_clips_before_design(recorded_media_storage, monkeypatch, scope):
     client = recorded_media_storage
     async with client.canvas_sessions.begin() as db:
@@ -330,6 +330,8 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
     ]
     if scope == 'omitted':
         tasks[0].pop('attachment_file_ids')
+    elif scope == 'expanded':
+        tasks[0]['attachment_file_ids'].append(ids[1])
     elif scope == 'duplicate':
         tasks[0]['attachment_file_ids'] = [ids[0], ids[0]]
     elif scope == 'unknown':
@@ -362,11 +364,21 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
         })
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
-    turn = await observe_canvas_turn(client, url, json={
+    command = {
+        'review_attachment_file_ids': [] if scope == 'ungranted' else [ids[2], ids[0]],
         'request_id': 'clips', 'text': '只交第三、第一段给审看，核对后再请分镜改镜', 'attachment_file_ids': ids,
         'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'canvas'},
-    })
+    }
+    if scope == 'allowed':
+        for invalid in [[ids[0], ids[0]], ['missing']]:
+            rejected = await observe_canvas_turn(client, url, json={**command, 'review_attachment_file_ids': invalid})
+            assert rejected.receipt.status_code == 422
+        assert not calls
+    turn = await observe_canvas_turn(client, url, json=command)
     assert turn.receipt.status_code == 202
+    if scope == 'allowed':
+        replay = await observe_canvas_turn(client, url, json={**command, 'review_attachment_file_ids': ids})
+        assert replay.receipt.status_code == 409
     assert turn.detail['proposal'] is None
     turns = (await read_canvas_chat_snapshot(client, url)).json()['data']['history']['turns']
     assert turns[-1]['subtasks'] == turn.detail['subtasks']
