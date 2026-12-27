@@ -9,6 +9,8 @@ import { useUiText } from '../../../../uiText'
 import type { ShotChange, usePlanName } from './ShootingPlanName'
 
 export const WritingContext = createContext<{
+  draftKey: string | null
+  writable: boolean
   plan?: PlanRead | null
   start: ReturnType<typeof usePlanName>['startDirection']
   submitted: (id: string) => void
