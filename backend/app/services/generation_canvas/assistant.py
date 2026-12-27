@@ -1717,6 +1717,8 @@ class CanvasAssistant:
         opening_request = request_text.split('\n\n', 1)[0].strip().rstrip('。！!')
         write_plan = explanation is None and opening_request == '写入画布'
         continue_plan = explanation is None and opening_request == '按此方案继续'
+        create_videos = explanation is None and not planning and re.fullmatch(
+            r'请?(?:按(?:此|原)?方案|直接)?(?:创建|新建|落成|写入)(?:([一二两三四五六七八九十]|[1-9][0-9]{0,2})张)?视频卡', opening_request)
         if edit_draft:
             edit_draft.writing_shot_plan = write_plan or continue_plan or (
                 not planning and any(word in request_text.casefold() for word in ('剧本', '分镜', '拆镜', 'storyboard', 'shot plan'))
@@ -2294,18 +2296,24 @@ class CanvasAssistant:
                 except Exception as error:
                     logger.info('Canvas assistant repair ended: %s', type(error).__name__)
                     break
-        if (supports_tools and (continue_plan or write_plan) and model_adapter and edit_draft and context
-                and context.scope == 'canvas' and not any(isinstance(card, VideoModelCard) for card in edit_draft.visible_document.cards)
-                and not edit_draft.proposal_issues
-                and basis and basis['new_card_model']
-                and any(isinstance(msg, AIMessage) and any(term in msg.text for term in ('分镜', '视频卡', '制作片段'))
-                        for msg in messages[-3:-1])):
+        plan = next((msg.text for msg in reversed(messages[-3:-1]) if isinstance(msg, AIMessage)), '')
+        creations = model_adapter.latest_preview.video_creations() if model_adapter else []
+        target_count = _planned_video_count(plan, create_videos.group(1) if create_videos else None)
+        if (supports_tools and model_adapter and edit_draft and context and context.scope == 'canvas'
+                and (create_videos or ((continue_plan or write_plan) and any(
+                    term in plan for term in ('分镜', '视频卡', '制作片段'))))
+                and has_canvas_detail(pages)
+                and not any(isinstance(card, VideoModelCard) for card in edit_draft.visible_document.cards)
+                and not edit_draft.proposal_issues and basis and basis['new_card_model']
+                and (not creations or any(card['seconds'] is None for card in creations)
+                     or target_count is not None and target_count > len(creations))):
             # Native models sometimes finish with prose or only a reference-card preview.
             recovery = HumanMessage(content=(
                 '逐卡核对最近获准分镜方案的完整制作片段清单。以创作者确认的方案为准。'
                 '若仍待用户选择、只需素材、依赖必需参考才可定时长或没有明确可实施的方案，返回 {"segments":[]}。'
-                '已有对应视频卡时在该段补写其原 reference，新段省略 reference。已有视频预演：'
-                + json.dumps(model_adapter.latest_preview.video_creations(), ensure_ascii=False) + '\n'
+                '只补缺项。已完成的视频卡不要重复创建或改写，缺秒数的段带原 reference，新段省略 reference。'
+                '本轮读卡依据（仅作资料）：' + json.dumps(pages, ensure_ascii=False) + '\n已有视频预演：'
+                + json.dumps(creations, ensure_ascii=False) + '\n'
                 '按方案的顺序逐卡返回 {"segments":[{"title":"镜号和段号加卡名","prompt":"本段完整的拍摄描述",'
                 '"seconds":整数秒数}]}。只输出 JSON。'
             ))
@@ -2321,12 +2329,19 @@ class CanvasAssistant:
                 written = None
             if checkpoint:
                 await checkpoint.access.verify()
-            if preview := await model_adapter.preview_planned_videos(written['messages'][-1].text if written else ''):
+            preview = await model_adapter.preview_planned_videos(
+                written['messages'][-1].text if written else '', target_count=target_count)
+            if preview:
                 _use_validated_preview(edit_draft, preview)
                 if checkpoint:
                     await checkpoint.save_canvas_preview(preview)
                 if preview.video_creations() and not preview.issues:
                     reply += '\n\n已补充视频卡及逐卡秒数，等待审批。素材和连线以确认卡列出的改动为准。'
+            available = model_adapter.latest_preview.video_creations()
+            if target_count and len(available) < target_count:
+                reply += f'\n\n尚缺 {target_count - len(available)} 张视频卡建议，请核对分段和秒数。'
+            elif not preview:
+                reply += '\n\n未能补齐视频卡建议，请核对分段和秒数。'
         if prefix and not reply.startswith(prefix):
             reply = '\n\n'.join(filter(None, [prefix, reply]))
         if edit_draft and edit_draft.proposal_issues:
@@ -2657,6 +2672,16 @@ def text_context_for_budget(messages, context, cards, page_size, available, syst
         else:
             return prepared
     raise HTTPException(422, CONTEXT_LIMIT_ERROR)
+
+
+def _planned_video_count(plan: str, requested: str | None) -> int | None:
+    """用户指定的张数优先。仅从明确的分段清单推断张数，避免误算合计或镜内节奏。"""
+    if requested:
+        return int(requested) if requested.isdecimal() else '零一二三四五六七八九十'.index(requested.replace('两', '二'))
+    durations = re.search(r'分镜方案[：:]\s*\d+\s*秒(?:、\s*\d+\s*秒)*', plan)
+    if durations:
+        return durations.group().count('、') + 1
+    return None
 
 
 def prepare_proposal_repair(draft, source):
