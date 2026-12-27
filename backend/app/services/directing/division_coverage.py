@@ -2,7 +2,7 @@
 
 import re
 
-from app.services.directing.errors import DirectingOutputError
+from app.services.directing.errors import AnalysisBasisChanged, DirectingOutputError
 from app.services.directing.task_budget import BudgetExceeded
 
 
@@ -136,9 +136,9 @@ def checked_division(args, result, analyze):
             patch = analyze(local, new_round)
         except BudgetExceeded as error:
             raise BudgetExceeded(f'{error}。{diagnosis}', error.scope, error.resource) from error
+        except AnalysisBasisChanged:
+            raise
         except DirectingOutputError as error:
-            if type(error) is not DirectingOutputError:
-                raise
             raise DirectingOutputError(f'{error}。{diagnosis}', error.diagnostics) from error
         except ValueError as error:
             raise DirectingOutputError(f'修正摘录无法定位，{diagnosis}') from error
