@@ -1,3 +1,5 @@
+import { boardReady } from './planBoards'
+import { pendingScriptTargets } from './scriptItems'
 import { expandPrompt } from './expandPrompt'
 import { promptKey } from './PromptComparison'
 import { bridgeCondition } from './videoDraft'
@@ -18,6 +20,14 @@ export function UndeliveredProgress({ plan, delivery }: { plan: PlanRead; delive
     .flatMap(scene => scene.items.map(item => item.id)))
   const labels = new Map(plan.structured_script.scenes.flatMap((scene, i) =>
     scene.items.map(item => [item.id, t('第 {{count}} 场', { count: i + 1 })] as const)))
+  const pending = delivery && pendingScriptTargets(plan.structured_script)
+  const waits = delivery ? [
+    ...(plan.direction?.carry ?? []).filter(row => row.need === 'board'),
+    ...(plan.direction?.continuity ?? []).filter(row => row.need === 'board').map(row => row.edge),
+  ].filter(row => {
+    const scene = plan.structured_script.scenes.find(s => s.items.some(item => item.id === row.source))
+    return !scene || !boardReady(plan, scene.id)
+  }) : []
   return <div aria-label={delivery ? undefined : t('未交付成果')} role={delivery ? undefined : 'region'}>
     {!delivery && <strong>{t('未交付成果')} · {t('整个方案')}</strong>}
     {plan.shot_issues?.map((issue, index) => {
@@ -40,7 +50,17 @@ export function UndeliveredProgress({ plan, delivery }: { plan: PlanRead; delive
       const stills = plan.still_positions?.filter(row => row.shot_id === shot.id) ?? []
       const main = plan.video_positions?.filter(row => row.shot_id === shot.id) ?? []
       const alternatives = plan.alternatives?.filter(row => row.positions[0]?.shot_id === shot.id) ?? []
+      const missing = waits.filter(row => shot.item_ids.includes(row.target))
+      // 遗漏条目的相邻镜只是补镜锚点，不应被当作冲突镜头。
+      const blocked = delivery && plan.shot_issues?.some(issue =>
+        issue.reason !== '缺少承担镜头' && (issue.shot_ids.includes(shot.id) || !issue.target))
+      const review = shot.item_ids.some(id => pending?.has(id))
       return <article key={shot.id}>
+        {delivery && <>
+          {missing.map((row, i) => <div key={i}>{t('等待前场分镜')} · {labels.get(row.source)} · {row.subject}</div>)}
+          {review && <div>{t('待核对')}</div>}
+          <strong>{t(blocked || missing.length || review ? '暂不纳入' : '可纳入')} · </strong>
+        </>}
         <b>{scenes.join('、')} · {t('第 {{count}} 镜', { count: index + 1 })} · {shot.intent} · {
           stills.length || main.length ? t('已规划') : t('仅设计，可继续安排制作')
         }</b>

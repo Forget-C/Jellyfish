@@ -162,5 +162,41 @@ try {
   assert.equal((await send(controls)).direction_calls.length, 2)
   assert.deepEqual((await send(controls)).media_calls, [])
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375)
+  await click('返回画布列表')
+  const target = path + '/shooting-plans/' + crypto.randomUUID()
+  const base = { edit_token: crypto.randomUUID(), name: '分批准备', basis_version: after.basis_version }
+  let batch = await send(target, { ...base, revision: 0, direction: { carry: [
+    { source: 'end', target: 'a3', participant: 'guest', subject: '下车姿态', need: 'board', explanation: '' },
+  ] } }, 'PUT')
+  for (const n of [1, 3, 5, 8]) {
+    const shot_id = crypto.randomUUID()
+    batch = await send(target, { ...base, revision: batch.revision, add_shot: {
+      id: shot_id, item_ids: [scenes[n - 1].items[0].id], intent: '留存' + n, technique: '平视',
+      picture: '场景', duration: 4, ...(n === 5 ? { limit_seconds: 2 } : {}),
+    } }, 'PUT')
+    if (n === 8) batch = await send(target, { ...base, revision: batch.revision, plan_still: {
+      shot_id, approach_id: shot_id, position: { position_id: crypto.randomUUID(), purpose: 'image', intent: '远景' },
+    } }, 'PUT')
+  }
+  await send(target + '/editor', { edit_token: base.edit_token, action: 'release' })
+  await page.reload()
+  await click(base.name)
+  for (const n of [1, 3, 5, 8]) await page.getByLabel('本次工作第 ' + n + ' 场', { exact: true }).check()
+  for (const n of [1, 3]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
+  await page.getByLabel('仅查阅第 2 场', { exact: true }).check()
+  const delivery = page.getByRole('region', { name: '交付准备预览' })
+  assert.match(await delivery.innerText(), /可纳入.*留存1.*仅设计.*等待前场分镜.*下车姿态.*留存3/s)
+  assert.doesNotMatch(await delivery.innerText(), /留存5|留存8/)
+  assert.equal(await page.getByLabel('本次工作第 2 场', { exact: true }).isChecked(), false)
+  for (const n of [5, 8]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
+  assert.match(await delivery.innerText(), /超出时限.*等待前场分镜.*暂不纳入.*留存5.*可纳入.*留存8.*已规划.*缺正文/s)
+  await click('返回画布列表')
+  await click(base.name)
+  await page.getByText('查看未交付成果', { exact: true }).click()
+  assert.match(await page.getByRole('region', { name: '未交付成果' }).innerText(), /留存5.*留存8/s)
+  assert.deepEqual(await send(target), batch)
+  assert.equal((await send(controls)).direction_calls.length, 2)
+  assert.deepEqual((await send(controls)).media_calls, [])
+  console.log(batch.id, batch.revision)
   console.log(id, plan.id, taskId, result.usage.plan, scoped.revision)
 } finally { await cleanup() }
