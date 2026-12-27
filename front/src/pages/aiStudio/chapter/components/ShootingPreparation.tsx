@@ -196,7 +196,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
     {ready && editor}
     {ready && plan && <DesignReviews plan={plan} />}
     {ready && script && <ShootingScope plan={plan} scenes={script.scenes} order={shootingOrder} change={changeOrder}
-      work={work} delivery={delivery} setWork={setWork} setDelivery={setDelivery}>
+      positions={positions} waits={waits} work={work} delivery={delivery} setWork={setWork} setDelivery={setDelivery}>
       {script.scenes.filter(scene => work.includes(scene.id) || delivery.includes(scene.id)).map(scene =>
         scene.items.map(item => {
           const pending = script.recipient_edits?.some(edit => edit.pending.includes(item.id))
@@ -306,13 +306,23 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   </Modal>
 }
 
-function ShootingScope({ plan, scenes, order, change, work, delivery, setWork, setDelivery, children }: {
+function ShootingScope({ positions, waits, plan, scenes, order, change, work, delivery, setWork, setDelivery, children }: {
+  positions: Map<string, string>
+  waits?: Set<string> | null
   plan?: PlanRead | null
   children: React.ReactNode
   work: string[]; delivery: string[]; setWork: (ids: string[]) => void; setDelivery: (ids: string[]) => void
   scenes: PlanRead['structured_script']['scenes']; order: string[]; change: (order: string[]) => void
 }) {
   const t = useUiText()
+  const [preview, setPreview] = useState(false)
+  const [reading, setReading] = useState<string[]>([])
+  const [generate, setGenerate] = useState<string[]>([])
+  // 移出工作范围时丢弃预选，重新加入场次不恢复此前的写入意向。
+  useEffect(() => {
+    setReading(ids => ids.filter(id => order.includes(id) && !work.includes(id)))
+    setGenerate(ids => ids.filter(id => work.includes(id)))
+  }, [order, work])
   const [checking, setChecking] = useState('')
   const [error, setError] = useState('')
   const [removal, setRemoval] = useState<{ id: string; lines: string[]; tasks: string[] }>()
@@ -350,6 +360,23 @@ function ShootingScope({ plan, scenes, order, change, work, delivery, setWork, s
       <p>{t('拟交付')} · {list(delivery)}</p>
       <small>{t('仅本次有效，退出清空。选择不会启动任务或交付。')}</small>
       {!!(work.length || delivery.length) && <p>{t('未决或缺少判断时，仅依赖该判断的操作需等待，独立空镜仍可准备。')}</p>}
+      <div><Button size="small" aria-expanded={preview} onClick={() => setPreview(!preview)}>
+        {preview ? t('收起分镜预览') : t('预览分镜范围与费用')}
+      </Button></div>
+      {preview && <section aria-label={t('分镜范围预览')}>
+        <p>{t('本次工作')} · {list(work)}<br />{t('仅查阅')} · {list(reading)}<br />
+          {t('拟生成')} · {list(generate)}<br />{t('拟交付')} · {list(delivery)}</p>
+        <p>{t('尚未授权，查阅不允许改动。')} {t('预计处理 {{count}} 个剧本条目', {
+          count: scenes.filter(scene => generate.includes(scene.id)).reduce((sum, scene) => sum + scene.items.length, 0),
+        })} · {t('费用未知')}</p>
+        <p>{t('目标视频模型')} · {plan?.requirements?.target_video_model || t('未指定')}</p>
+        {scenes.map((scene, index) => reading.includes(scene.id) && <details open key={scene.id}>
+          <summary>{t('仅查阅第 {{count}} 场', { count: index + 1 })}</summary>
+          {scene.items.map(item => <p key={item.id}>{item.text}</p>)}
+        </details>)}
+        {plan && !!work.length && <ShootingHandoff preview plan={plan} delivery={work} positions={positions} waits={waits} />}
+        {!plan && !!work.length && <p>{t('方案尚未保存，暂无可复用的专业设计。')}</p>}
+      </section>}
       {children}
     </section>
     {error && <Alert type="error" message={error} />}
@@ -372,6 +399,11 @@ function ShootingScope({ plan, scenes, order, change, work, delivery, setWork, s
         {!!rank && <>
           <Checkbox aria-label={t('本次工作第 {{count}} 场', { count })} checked={work.includes(id)}
             onChange={() => setWork(toggle(work, id))}>{t('本次工作')}</Checkbox>
+          {work.includes(id)
+            ? <Checkbox aria-label={t('拟生成第 {{count}} 场', { count })} checked={generate.includes(id)}
+              onChange={() => setGenerate(toggle(generate, id))}>{t('拟生成')}</Checkbox>
+            : <Checkbox aria-label={t('仅查阅第 {{count}} 场', { count })} checked={reading.includes(id)}
+              onChange={() => setReading(toggle(reading, id))}>{t('仅查阅')}</Checkbox>}
           <Checkbox aria-label={t('拟交付第 {{count}} 场', { count })} checked={delivery.includes(id)}
             onChange={() => setDelivery(toggle(delivery, id))}>{t('拟交付')}</Checkbox>
         </>}
