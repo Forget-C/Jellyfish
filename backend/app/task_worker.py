@@ -64,7 +64,7 @@ from app.services.directing.storyboard_identity import identity_bases, identity_
 from app.services.directing.storyboard_production import plan_storyboard_production
 from app.services.directing.storyboard_prompt import prompt_units
 from app.services.directing.storyboard_replan import (
-    approved_draft_revision, approved_production_args, carry_approved_production_references,
+    approved_draft_revision, approved_production_args, carry_approved_production_references, matches_model_choice,
     replan_storyboard, shared_scope_for_replan, storyboard_run_args,
 )
 from app.services.directing.storyboard_repair import apply_repair, merge_recheck, repair_fields, repair_storyboard
@@ -1187,9 +1187,8 @@ class TaskWorker:
             async with self.sessions() as db:
                 await SceneStoryboardService(db, task.project_id).validate_replan_basis(task)
                 if capability := resume.get('capability'):
-                    option = await get_canvas_model_option(db, args['production_model_id'])
-                    if not option.capability or option.capability.model_dump(mode='json') != capability:
-                        raise DirectingOutputError('已同意的视频模型能力已变化，已保留草案。')
+                    if not await matches_model_choice(db, args['production_model_id'], capability, question):
+                        raise DirectingOutputError('已同意的视频模型或能力已变化，已保留草案。')
                 if not await self._save_storyboard_checkpoint(db, task, prior, 'replanning_storyboard'):
                     return None
             generated = await self._run_script(task, harness, {

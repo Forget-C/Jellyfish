@@ -411,9 +411,10 @@ class StoryboardDecision:
             self.repeated_rejections.add(scope)
             self.reason = '该取舍已被拒绝，未找到符合原要求的替代方案，已保留草案。'
             raise ToolException(self.reason)
+        # 同一修订、同一问题仅改写自由文本无法证明有新取舍。结构化变更按可核实的效果比较。
         if any(item.get('proposal') == proposal if proposal else
                scope in item.get('scopes', [item['scope']]) and (_normalized(item['question']['suggestion']) == _normalized(suggestion)
-                   or item['question']['draft_revision'] == revision and item['answer']['action'] != 'reject') for item in answers):
+                   or item['question']['draft_revision'] == revision) for item in answers):
             self.reason = '该问题已经收到答复，当前草案仍缺少安全的处理办法。'
             raise ToolException(self.reason)
         if len(self.state.get('answers', {})) >= 8:
