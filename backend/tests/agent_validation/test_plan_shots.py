@@ -114,6 +114,41 @@ async def test_manual_limit_without_model(tmp_path):
             assert data(await client.get(path))['shots'] == [dict(shot, limit_seconds=limit)]
 
 
+@pytest.mark.asyncio
+async def test_cross_scene_without_model(tmp_path):
+    """剧本按厂内、门口，呈现先反应再长镜，拍摄从门口开始。"""
+    from tests.directing.test_api import client_for
+    from tests.directing.test_plan_video import prepare
+    from tests.directing.test_store import database
+
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        path, base = await prepare(sessions, client)
+        first = data(await client.put(path, json=base))
+        ranges = {'mill-item': dict(scope='天亮至出门，雨声先入', handoff='门框遮满画面'),
+                  'gate-item': dict(scope='越过门框到雨中，雨声渐强')}
+        long = dict(id=str(uuid4()), item_ids=list(ranges), intent='一镜出厂', picture='厂内跟到门外',
+                    technique='跟移', duration=7, source_ranges=ranges, staging=dict(phase='穿门', continuity='雨声'))
+        data(await client.put(path, json=dict(base, revision=1, add_shot=long)))
+        reaction = dict(id=str(uuid4()), item_ids=['gate-item'], intent='反应', picture='抬头', technique='近景', duration=2)
+        data(await client.put(path, json=dict(base, revision=2, add_shot=reaction)))
+        data(await client.put(path, json=dict(base, revision=3, move_shot=reaction['id'], shot_position=1)))
+        data(await client.put(path, json=dict(base, revision=4, shooting_order=['gate', 'mill'])))
+        reread = data(await client.get(path))
+        assert reread['structured_script'] == first['structured_script']
+        assert reread['shooting_order'] == ['gate', 'mill']
+        assert [row['id'] for row in reread['shots']] == [reaction['id'], long['id']]
+        assert reread['shots'][1]['source_ranges']['mill-item'] == ranges['mill-item']
+        assert reread['shots'][1]['source_ranges']['gate-item']['scope'] == '越过门框到雨中，雨声渐强'
+        for invalid in [dict(ranges, missing=dict(scope='空镜')), {'mill-item': ranges['mill-item']},
+                        dict(ranges, **{'gate-item': dict(scope=' ')})]:
+            request = dict(base, revision=5, edit_shot=dict(long, source_ranges=invalid))
+            assert (await client.put(path, json=request)).status_code == 422
+        assert data(await client.get(path)) == reread
+        edit = {key: value for key, value in long.items() if key not in ('source_ranges', 'staging')}
+        data(await client.put(path, json=dict(base, revision=5, edit_shot=dict(edit, duration=8))))
+        assert data(await client.get(path))['shots'][1] == dict(reread['shots'][1], duration=8)
+
+
 def test_night_factory_design():
     assert not (BACKEND / '.env').exists()
     replies = Replies()

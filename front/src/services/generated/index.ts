@@ -913,6 +913,7 @@ export type { ShotDesignCard } from './models/ShotDesignCard';
 export type { ShotDesignFields } from './models/ShotDesignFields';
 export type { ShotPlayer } from './models/ShotPlayer';
 export type { ShotProduction } from './models/ShotProduction';
+export type { ShotSourceRange } from './models/ShotSourceRange';
 export type { ShotStaging } from './models/ShotStaging';
 export type { ShotTiming } from './models/ShotTiming';
 export type { ShotTransfer } from './models/ShotTransfer';
