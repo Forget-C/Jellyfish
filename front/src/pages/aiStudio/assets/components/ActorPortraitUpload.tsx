@@ -97,6 +97,7 @@ export function ActorPortraitUpload({ actorId, projectId, name, views, disabled,
         </>}
         {fileId && <>
           {sourceName && <span>{sourceName}</span>}
+          {sourceName && <Alert type="info" message={t('图片可能保留角色造型，请确认适合作为演员档案照。')} />}
           <Image width={144} src={buildFileDownloadUrl(fileId)} alt={name} />
           <span>{t('文件已归档，待确认加入演员档案')}</span>
           <Radio.Group value={angle} onChange={event => setAngle(event.target.value)} disabled={busy}

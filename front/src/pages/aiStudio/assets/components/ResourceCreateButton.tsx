@@ -71,6 +71,7 @@ function ExistingActorPhotoDrawer({ projectId, onClose, onCreated }: {
       {fileId ? <>
         <Image width={240} src={buildFileDownloadUrl(fileId)} alt={t('档案照')} />
         <span className="break-all">{fileId}</span>
+        <Alert type="info" message={t('图片可能保留角色造型，请确认适合作为演员档案照。')} />
         {!adoption.created && <Button disabled={adoption.busy} onClick={() => {
           adoption.clearSelection()
           setFileId('')
