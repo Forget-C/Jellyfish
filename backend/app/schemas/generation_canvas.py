@@ -523,10 +523,25 @@ class DesignCard(CardDefinition):
     source_locator: str = ''
 
 
+class ShotExternalSource(BaseModel):
+    """外部成果固定到独立内容卡上的具体文件，不随内容替换漂移。"""
+    model_config = ConfigDict(extra='forbid')
+    card_id: str = Field(min_length=1, max_length=64)
+    file_id: str = Field(min_length=1, max_length=36)
+
+
+class AppliedVideoConfig(BaseModel, extra='forbid'):
+    """上次自动应用的值，仅供编辑比较，不能作为执行授权。"""
+    model_id: Text
+    config: VideoModelConfig
+    first_frame: ShotExternalSource | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class ShotProduction(BaseModel):
     """制作归属不构成素材输入，只有 segment 的相对顺序表示连续制作。"""
     model_config = ConfigDict(extra='forbid')
     model_card_id: str = Field(min_length=1, max_length=64)
+    applied_video: AppliedVideoConfig | None = Field(default=None, exclude_if=lambda value: value is None)
     role: Literal['image', 'start_frame', 'end_frame', 'segment', 'alternative', 'text']
     position_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -537,19 +552,13 @@ class ShotVideoPlan(BaseModel, extra='forbid'):
     mode: VideoOperationMode
     config: VideoModelConfig
     capability: CanvasModelCapability
+    first_frame: ShotExternalSource | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode='after')
     def matching_video(self):
         if self.capability.modality != 'video' or self.model_id != self.capability.model_id:
             raise ValueError('规划模型与视频能力依据不一致')
         return self
-
-
-class ShotExternalSource(BaseModel):
-    """外部成果固定到独立内容卡上的具体文件，不随内容替换漂移。"""
-    model_config = ConfigDict(extra='forbid')
-    card_id: str = Field(min_length=1, max_length=64)
-    file_id: str = Field(min_length=1, max_length=36)
 
 
 class ShotProductionPosition(BaseModel):

@@ -33,6 +33,7 @@ import '../directing/canvasWorkbench.css'
 import { TaskCenter } from '../components/TaskCenter'
 import './generationCanvas.css'
 import type { CanvasSourceItem } from './CanvasSourcePopover'
+import { withEditorPrompt } from './inputBindings'
 import type { GenerationCard } from './graphRules'
 import type { CanvasInspectTarget } from './canvasDiagnosticNavigation'
 
@@ -450,6 +451,23 @@ function OwnedCanvasWorkspace({
             return saved
           }}
           selectedCards={selectedCards.filter(id => document.cards?.some(card => card.id === id))}
+          applyManual={(cardId, text) => {
+            // Refuse late writes after an intervening edit, including an open prompt editor.
+            let applied = false
+            change(previous => {
+              if (previous !== document || activePromptDrafts.current.size) return previous
+              return { ...previous, cards: previous.cards?.map(card => {
+                if (card.id !== cardId || !('prompt' in card)) return card
+                const part = card.prompt?.segments?.[0]
+                if (part?.kind !== 'text' || card.prompt?.segments?.length !== 1) return card
+                applied = true
+                const next = withEditorPrompt(card, { segments: [{ ...part, text }] })
+                return card.type === 'model.video' && 'generated_prompt' in card && card.generated_prompt
+                  ? { ...next, generated_prompt: { ...card.generated_prompt, edit_confirmed: true } } : next
+              }) }
+            })
+            return applied
+          }}
           readDraft={() => {
             const active = new Map([...activePromptDrafts.current.values()].map(read => {
               const card = read()
