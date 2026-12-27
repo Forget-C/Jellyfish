@@ -633,6 +633,12 @@ class SceneStoryboardService(SceneObjectService):
             raise RevisionConflict('历史场次不能重新提取或重试分镜' if canvas_id else '历史场次不能新建分镜画布')
         if failed:
             await self._ensure_not_retried(sequence_id, failed.id)
+            # 原卡的修复及整场重做都不代表用户已确认重复计费风险。
+            if body.interactive and (failed.error_code == "chapter_request_unknown"
+                                     or (failed.execution_state or {}).get("request_state") == "pending"):
+                raise RevisionConflict("上次模型请求结果未核实，重试可能重复计费，请先核对回执")
+            if body.interactive and regenerate and not body.basis_token:
+                raise RevisionConflict("重新生成前请核对当前画布和全部镜头的影响范围")
         # A preview token still checks current scene state, even when execution uses the original inputs.
         if not original or body.basis_token:
             objects = await self.read_objects(chapter_id, sequence_id)
