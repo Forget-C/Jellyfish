@@ -109,3 +109,85 @@ def test_first_incomplete_response(fault):
             assert view["reserved"] == view["unknown"] and view["reserved"]["output"] > 0
         assert execute(client, worker, client.post(path, json=body)) == result
         assert len(calls) == 1 and chapter() == before
+
+
+@pytest.mark.parametrize("point", ["unsaved", "saved", "verified", "committed", "withdrawn", "changed"])
+def test_last_receipt(point):
+    text = "雨停了。"
+    answer = json.dumps(dict(classifications=[passage(text, "雨停了")]))
+    options = {"tighten": '{"task":{"requests":1},"operation":{"requests":1}}'}
+    with workload(iter([(answer, "stop")]), worker_env=options,
+                  provider_handler=provider) as (client, database, calls, launch):
+        def read(path):
+            return client.get(path).raise_for_status().json()["data"]
+
+        def chapter():
+            return read(CHAPTER), read(CHAPTER + "/history")
+
+        def progress():
+            with closing(sqlite3.connect(database)) as db:
+                return json.loads(db.execute("SELECT execution_progress FROM tasks WHERE id=?", (task_id,)).fetchone()[0])
+
+        client.patch(CHAPTER, json=dict(raw_text=text, expected_basis_version=read(CHAPTER)["basis_version"])).raise_for_status()
+        before = chapter()
+        body = dict(request_id="last", basis_version=before[0]["basis_version"])
+        path = CHAPTER + "/analysis/tasks"
+        accepted = client.post(path, json=body).raise_for_status()
+        task_id = accepted.json()["data"]["task_id"]
+        task = "/api/v1/film/tasks/" + task_id
+        committed = point == "committed"
+        # 复用共用模型收件后、finish_request 入口的断点，名称沿用划分测试。
+        cuts = {"unsaved": "division-unrecorded", "verified": "verified-2", "committed": "chapter-committed"}
+        worker = launch(interrupt=cuts.get(point, "return-1"))
+        assert worker.wait(timeout=40) == (82 if committed else 81)
+        receipt, = calls
+        assert receipt["response"]["choices"][0]["message"]["content"] == answer
+        assert "usage" not in receipt["response"]
+        saved = progress()
+        record, = saved["calls"].values()
+        assert record["operation"] == task_id and record["scope"] == ["chapter:0:4"]
+        assert record["status"] == ("reserved" if point == "unsaved" else "received")
+        responses = saved["chapter"].get("unvalidated_responses")
+        if point == "unsaved" or committed:
+            assert not responses
+        else:
+            response, = responses
+            assert response["response"]["content"] == answer
+            assert response["response"]["response_metadata"]["finish_reason"] == "stop"
+        assert read(task + "/status")["status"] == ("succeeded" if committed else "running")
+        stopped = chapter()
+        assert (stopped != before) == committed
+        prior = read(task + "/result") if committed else None
+        replay = client.post(path, json=body).raise_for_status().json()["data"]
+        assert replay["reused"] and replay["task_id"] == task_id
+        assert progress() == saved and chapter() == stopped
+        if point == "changed":
+            client.patch(CHAPTER, json=dict(raw_text="修订。", expected_basis_version=body["basis_version"])).raise_for_status()
+            stopped = chapter()
+        result = execute(client, launch(interrupt="withdrawn" if point == "withdrawn" else None), accepted)
+        print(point, task_id, record["status"], result["status"], result.get("error_code"), len(calls))
+        if point in ("unsaved", "withdrawn", "changed"):
+            assert result["status"] == "failed" and chapter() == stopped
+            if point == "changed":
+                assert "依据" in result["error"]
+            elif point == "withdrawn":
+                assert result["error_code"] == "task_access_denied"
+            else:
+                assert result["error_code"] == "chapter_request_unknown"
+                assert result["result"]["budget"]["pending_output"] == record["output"]
+        else:
+            assert result["status"] == "succeeded"
+            delivery = result["result"]
+            after = read(CHAPTER)
+            assert delivery["applied"] and delivery["adoption"] == {
+                "before": before[0]["basis_version"], "after": after["basis_version"]}
+            row, = after["source_classifications"]
+            assert row["excerpt"] == text and delivery["goal"]["adopted_events"] == [[0, 4]]
+            for layer in ("task", "operation"):
+                assert delivery["budget"][layer]["remaining"]["requests"] == 0
+            assert progress()["calls"] == saved["calls"]
+            if committed:
+                assert result == prior and chapter() == stopped
+        final = chapter()
+        assert client.post(path, json=body).raise_for_status().json()["data"]["task_id"] == task_id
+        assert read(task + "/result") == result and chapter() == final and len(calls) == 1
