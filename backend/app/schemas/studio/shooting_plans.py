@@ -204,11 +204,14 @@ class ObjectProposal(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 
 class ObjectReview(BaseModel, extra="forbid"):
+    """选用与拒绝的下标互斥。未表态的建议保持暂缓。"""
+    rejected: list[Annotated[int, Field(strict=True, ge=0)]] = Field(default_factory=list, max_length=12)
     task_id: str = Field(min_length=1, max_length=64)
     selected: list[Annotated[int, Field(strict=True, ge=0)]] = Field(max_length=12)
 
 
 class ReviewedProposal(ObjectProposal):
+    rejected: bool = Field(False, exclude_if=lambda value: not value)
     item_id: str
     selected: bool
 

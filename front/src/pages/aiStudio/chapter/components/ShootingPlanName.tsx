@@ -99,8 +99,8 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     const scope = { chapterId, planId }
     const videoSelection = plan ? video : initialVideo
     const requestBody = { video_selection: videoSelection, edit_token: editToken, name: name.trim(), revision: plan?.revision ?? 0, basis_version: version, shooting_order: shootingOrder,
-      // 旧方案可能没有要求。单独选模或保存镜头不能顺带采用项目预填值。
-      requirements: application || shot || video ? plan?.requirements : review?.value ?? requirements, expected_project_requirements: review?.latest, ...shot, apply_design: application, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, arrangement }
+      // 旧方案可能没有要求。单独选模、核对对象或保存镜头不能顺带采用项目预填值。
+      requirements: application || shot || video || check ? plan?.requirements : review?.value ?? requirements, expected_project_requirements: review?.latest, ...shot, apply_design: application, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, arrangement }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
         if (check) throw cause
@@ -110,7 +110,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
           receipt.data.revision !== requestBody.revision + 1) throw cause
         return receipt
       })
-      if (!data || (application || shot || video ? decisionText(data.requirements) !== decisionText(plan?.requirements)
+      if (!data || (application || shot || video || check ? decisionText(data.requirements) !== decisionText(plan?.requirements)
         : !data.requirements || !matches(data.requirements, review?.value ?? requirements))) throw new Error(t('保存失败'))
       if (application) {
         const row = data.shot_designs?.[application.shot_id]?.find(item => item.source === application.source)

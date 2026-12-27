@@ -9270,5 +9270,10 @@
   "保存剧本所用依据": "Basis for saving the script",
   "章节大纲": "Chapter outline",
   "保留转换时的原文、解释、指代和剧情事实。": "The source, notes, references and story facts used in conversion are retained.",
-  "人工创作，按保存范围采用正式原文或本次一并保存的原文。": "Manual script. Uses the saved source or the source you choose to save with it."
+  "人工创作，按保存范围采用正式原文或本次一并保存的原文。": "Manual script. Uses the saved source or the source you choose to save with it.",
+  "核对本镜制作对象": "Check objects for this shot",
+  "返回第 {{count}} 镜": "Return to shot {{count}}",
+  "本场参与者": "Scene participants",
+  "本场制作对象": "Scene production objects",
+  "缺图不阻断文字分镜。请只补查缺少的必要对象，选用不绑图或自动续修。": "Missing images do not block storyboarding. Check only for missing essential objects. Accepting an object neither assigns images nor resumes revisions."
 }

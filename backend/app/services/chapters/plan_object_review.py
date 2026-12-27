@@ -19,8 +19,16 @@ def review_scope(plan, target, question):
     text = scene['items'][0]['text']
     designs = {row['object_id']: row for row in plan.object_designs or [] if row['scene_id'] == scene['id']}
     choices = {}
-    reserved = set()
-    for obj in detail(plan).production_objects:
+    reserved = {row['name'] for row in plan.object_reviews
+                if row['item_id'] == target and row.get('rejected') and not row.get('variation')}
+    current = detail(plan)
+    source = next(s for s in current.structured_script.scenes if s.id == scene['id'])
+    members = {p.id: p.name for p in source.participants}
+    # 参与者编号在稿内唯一，只核对本场称呼。工具不接收其他条目或整份调度。
+    reserved.update(members.values())
+    reserved.update(player.alias for shot in current.shots if shot.staging
+                    for player in shot.staging.players if player.participant_id in members and player.alias)
+    for obj in current.production_objects:
         uses = [use for use in obj.uses if use.scene_id == scene['id']]
         if not uses:
             continue
@@ -35,9 +43,8 @@ def review_scope(plan, target, question):
                 looks.add(design.get('look_id'))
             row.update(variation=design.get('variation'), looks=[look['description']
                        for look in plan.shared_looks or [] if look['id'] in looks])
-    members = {p['name'] for p in scene['items'][0]['participants']}
     data = dict(question=question, text=text, choices=choices,
-                reserved=sorted(name for name in reserved | members if name in text))
+                reserved=sorted(name for name in reserved if name and name in text))
     return DirectionScope(target=target, scenes=[dict(id=scene['id'])], requirements={}, objects=data,
                           script_requirements='', statement='', decisions={})
 
@@ -52,7 +59,9 @@ async def apply_review(db, chapter, plan, review):
             or metadata['chapter_id'] != chapter.id or scope != review_scope(plan, scope.target, scope.objects['question'])):
         raise HTTPException(409, '补查依据已变化，请重新核对')
     chosen = set(review.selected)
-    if len(chosen) != len(review.selected) or not chosen <= set(range(len(proposals))):
+    rejected = set(review.rejected)
+    if (len(chosen | rejected) != len(review.selected) + len(review.rejected)
+            or not (chosen | rejected) <= set(range(len(proposals)))):
         raise HTTPException(422, '请选择本次补查的独立建议')
     scene = scope.scenes[0]['id']
     history = [row for row in plan.object_reviews
@@ -61,6 +70,8 @@ async def apply_review(db, chapter, plan, review):
     designs = plan.object_designs or []
     for index, row in enumerate(proposals):
         history.append(dict(row, item_id=scope.target, selected=index in chosen))
+        if index in rejected:
+            history[-1]['rejected'] = True
         if index not in chosen:
             continue
         owner = row.get('object_id')
