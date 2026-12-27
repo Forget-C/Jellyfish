@@ -31,7 +31,12 @@ try {
   let ready = false
   for (let attempt = 0; attempt < browserStartupAttempts(process.env); attempt++) {
     if (backend.exitCode !== null) throw new Error('isolated backend exited')
-    try { if ((await fetch(base)).ok) { ready = true; break } } catch {}
+    try {
+      if ((await fetch(base)).ok) { ready = true; break }
+    } catch (error) {
+      // The isolated backend may still be starting and not yet listening on its port.
+      if (error?.cause?.code !== 'ECONNREFUSED') throw error
+    }
     await delay(250)
   }
   assert.ok(ready, 'isolated backend ready')
