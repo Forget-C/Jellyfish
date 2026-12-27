@@ -801,15 +801,18 @@ try {
     assert.equal(await methods.count(), 3)
     for (const [i, mode] of ['smart', 'design', 'smart'].entries()) await methods.nth(i).selectOption(mode)
     if (stale) await send(controls, { report_mode: 'hold-writing' })
-    await send(controls, { writing_faults: [{ codes: ['outside'] }, { text: ' ' }, { extra: [] }] })
+    await send(controls, { writing_faults: stale ? [{ codes: ['outside'] }] : [{ codes: ['outside'] }, { text: ' ' }, { extra: [] }] })
     await panel.getByRole('button', { name: '确认批量编写' }).click()
-    if (stale) {
+    const waitForCalls = async count => {
       // 领取和查阅前仍有修订保护。等两份授权均已外发，再保存人工修改。
       for (let i = 0; i < 150; i++) {
-        if ((await send(controls)).direction_calls?.length === (before.direction_calls?.length ?? 0) + 4) break
+        if ((await send(controls)).direction_calls?.length === (before.direction_calls?.length ?? 0) + count) return
         await page.waitForTimeout(100)
       }
-      assert.equal((await send(controls)).direction_calls?.length, (before.direction_calls?.length ?? 0) + 4)
+      assert.fail('未收到预期的文本请求 ' + count)
+    }
+    if (stale) {
+      await waitForCalls(4)
       await page.getByLabel('图片提示词正文').fill('人工例外：保留逆光')
       const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
       await click('保存图片正文')
@@ -849,6 +852,43 @@ try {
         else assert.deepEqual(actual, prompt)
       }
       result = finished
+      // 分别修改一项输入，保持原稿不变。只读回执不得恢复已撤下的引用。
+      const checkChange = async (count, index, change, button, expected) => {
+        await panel.getByRole('button', { name: '清空本批候选并重新选择' }).click()
+        await methods.nth(index).selectOption('smart')
+        await send(controls, { report_mode: 'hold-writing' })
+        await panel.getByRole('button', { name: '确认批量编写' }).click()
+        await waitForCalls(count)
+        await change()
+        const put = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click(button)
+        const saved = await put
+        assert.ok(saved.ok(), await saved.text())
+        result = (await saved.json()).data
+        await send(controls, { report_mode: 'normal' })
+        await panel.getByText('依据已变，请重新决定').waitFor({ timeout: 12000 })
+        assert.match(await panel.innerText(), expected)
+        assert.ok(await save.isDisabled())
+        await panel.getByRole('button', { name: '拒绝本份候选' }).click()
+        if (await page.getByRole('button', { name: '查看设计进度' }).count()) await click('查看设计进度')
+        await click('刷新设计进度')
+        assert.deepEqual(await storyboardRequests(other, controls).send(detail), result)
+      }
+      await checkChange(6, 0, () => page.getByRole('group', { name: /独立图片 · 按设计编写/ })
+        .getByRole('checkbox', { name: /翻窗背影/ }).uncheck(), '保存图片正文', /翻窗背影/)
+      assert.deepEqual(result.position_prompts.find(p => p.purpose === 'image').references ?? [], [])
+      await checkChange(8, 0, async () => {
+        await click('编辑摄影方向')
+        await page.getByLabel('摄影场次').selectOption('mill')
+        await page.getByLabel('本场摄影方向').fill('从侧面跟拍')
+      }, '采用摄影方向', /摄影机全程跟拍.*从侧面跟拍/s)
+      await checkChange(10, 2, async () => {
+        await click('直配视频')
+        await page.getByLabel('生成秒数').last().fill('8')
+      }, '保存视频安排', /5s.*8s/s)
+      assert.equal(result.video_positions[1].seconds, 8)
+      assert.deepEqual(result.position_prompts.find(p => p.purpose === 'image').references ?? [], [])
+      assert.equal(result.position_prompts.find(p => p.purpose === 'image').text, '人工例外：保留逆光')
     }
   }
   if (batch && !stale) {
@@ -1157,7 +1197,7 @@ try {
   assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
   if (!handoff && !writing) assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   const after = await send(controls)
-  if (handoff || writing) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + (stale ? 4 : batch ? 10 : review ? 8 : writing ? 4 : 2))
+  if (handoff || writing) assert.equal(after.direction_calls.length, (before.direction_calls?.length ?? 0) + (batch ? 10 : review ? 8 : writing ? 4 : 2))
   else assert.deepEqual(after.direction_calls, before.direction_calls)
   for (const key of ['analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
   console.log(id, plan.id, result.shots[0].id, result.revision, batch ? 'batch writing' : writing ? 'writing' : handoff ? 'handoff' : 'manual save and two reads, no extra calls')
