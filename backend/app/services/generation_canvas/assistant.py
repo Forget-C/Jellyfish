@@ -2099,7 +2099,7 @@ class CanvasAssistant:
                         await model_adapter.planning.project_trusted_proposal(db, edit_draft.proposal)
                 if name in (PREVIEW_TOOL, 'preview_canvas_structure') and model_adapter:
                     _use_validated_preview(edit_draft, model_adapter.latest_preview)
-                if checkpoint and model_adapter and (name == PREVIEW_TOOL or auxiliary):
+                if checkpoint and model_adapter and (auxiliary or (name == PREVIEW_TOOL and request.tool_call['id'] not in tool_results)):
                     await checkpoint.save_canvas_preview(model_adapter.latest_preview)
                 return response
 
@@ -2122,7 +2122,10 @@ class CanvasAssistant:
                 if receipt is None:
                     receipt = canvas_tool_receipt(name, response.content, reference, max_input_tokens)
                     if checkpoint:
-                        receipt = await checkpoint.save_tool_result(call_id, receipt)
+                        # The graph can restart as soon as tool.completed commits. Retain
+                        # the trusted plan with its reply, never reconstruct it from model text.
+                        preview = model_adapter.latest_preview if model_adapter and name == PREVIEW_TOOL else None
+                        receipt = await checkpoint.save_tool_result(call_id, receipt, preview=preview)
                     tool_results[call_id] = receipt
                 if 'subtask_ids' in receipt:
                     subtasks.update((task['id'], task) for task in json.loads(response.content))

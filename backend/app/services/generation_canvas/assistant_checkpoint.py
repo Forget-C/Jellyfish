@@ -243,7 +243,7 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             await self._commit(db)
             return {}
 
-    async def save_tool_result(self, call_id: str, content: str | dict, observed_cards=()):
+    async def save_tool_result(self, call_id: str, content: str | dict, observed_cards=(), *, preview=None):
         """Save the result receipt and publish only its public read coverage."""
         async with self._lock, self._sessions() as db:
             session = await db.get(CanvasAssistantSession, self._canvas_id, with_for_update=True, populate_existing=True)
@@ -254,6 +254,8 @@ class CanvasCheckpointer(CanvasGraphSnapshot):
             if call_id in results:
                 return results[call_id]
             session.pending_request = {**pending, 'tool_results': {**results, call_id: content}}
+            if preview is not None:
+                session.pending_request['validated_preview'] = preview.model_dump(mode='json')
             if observed_cards:
                 await append_custom_event(db, session, pending['command']['request_id'], CARDS_READ, {'cards': observed_cards})
             await self._commit(db)
