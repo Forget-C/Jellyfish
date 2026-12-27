@@ -410,7 +410,13 @@ async def _require_independent(db, chapter, plan_id, scope):
         Task.target_type == 'shooting_direction', Task.target_id == plan_id, Task.kind == PLAN_DIRECTION.key,
         Task.target_removed.is_(False), Task.status.in_((TaskStatus.queued, TaskStatus.running))))
     for row in active:
-        existing = _work(DirectionScope.model_validate(row.input_snapshot['agent_input']))
+        pending = DirectionScope.model_validate(row.input_snapshot['agent_input'])
+        # 只有两份独立正文可以并行。整镜审查、拆合等仍按原范围互斥。
+        if (scope.storyboard or {}).get('writing') and (pending.storyboard or {}).get('writing'):
+            if any(scope.storyboard['original'][key] != pending.storyboard['original'][key]
+                   for key in ('shot_id', 'approach_id', 'position_id', 'purpose')):
+                continue
+        existing = _work(pending)
         if not requested or not existing or requested & existing:
             raise HTTPException(409, 'task_target_busy')
 

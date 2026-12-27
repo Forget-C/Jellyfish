@@ -807,7 +807,27 @@ journey: try {
       const start = performance.now()
       const offset = (await send(controls)).direction_calls?.length ?? 0
       for (const [i, mode] of modes.entries()) await methods.nth(i).selectOption(mode)
+      const admissions = []
+      const collect = response => {
+        if (response.url().endsWith('/direction-tasks') && response.request().method() === 'POST') admissions.push(response)
+      }
+      page.on('response', collect)
+      await send(controls, { pause_worker: true })
       await panel.getByRole('button', { name: '确认批量编写' }).click()
+      const count = modes.filter(m => m === 'smart').length
+      for (let i = 0; i < 100 && admissions.length < count; i++) await page.waitForTimeout(100)
+      page.off('response', collect)
+      assert.deepEqual(admissions.map(response => response.status()), Array(count).fill(200))
+      if (count) {
+        const request = admissions[0].request()
+        const duplicate = await page.request.post(request.url(), {
+          headers: { 'X-Storyboard-Window': request.headers()['x-storyboard-window'] },
+          data: { ...request.postDataJSON(), request_id: crypto.randomUUID() },
+        })
+        assert.equal(duplicate.status(), 409)
+        assert.match(await duplicate.text(), /task_target_busy/)
+      }
+      await send(controls, { pause_worker: false })
       const drafts = panel.getByLabel('批量编写候选')
       await panel.getByRole('button', { name: '清空本批候选并重新选择', disabled: false }).waitFor({ timeout: 30000 })
       assert.equal(await drafts.count(), 3, await panel.innerText())
