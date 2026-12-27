@@ -477,6 +477,9 @@ class TaskService:
         )
         if result.rowcount:
             row = await self.db.get(Task, task_id, populate_existing=True)
+            # 旧画布任务可能已在 submitting 阶段外发，只有新领取并持久化外发边界的任务可恢复。
+            if row.target_type == 'canvas_node' and row.kind in ('image_generation', 'video_generation'):
+                row.execution_progress = {**(row.execution_progress or {}), 'canvas_unsent_owner': worker_id}
             start_analysis(row)
             if ChapterBudget.applies(row):
                 state = row.execution_state or {}
@@ -531,6 +534,8 @@ class TaskService:
         if row.cancel_requested_at:
             await self.finish(task_id, cancelled=True)
             return False
+        if 'canvas_unsent_owner' in (row.execution_progress or {}):
+            row.execution_progress = {k: v for k, v in row.execution_progress.items() if k != 'canvas_unsent_owner'} or None
         row.stage = SUBMISSION_IN_FLIGHT
         if lookup_supported:
             row.next_poll_at = utcnow()
@@ -1422,6 +1427,23 @@ class TaskService:
         row.execution_state['unvalidated_responses'] = list(budget.responses)
         return True
 
+    async def requeue_unsent_canvas_media(self, task_id: str, worker_id: str | None) -> bool:
+        """与外发共用行锁。仅退回仍由旧进程持有的未发送任务，重新领取时复核资格。"""
+        row = await self._lock(task_id)
+        if (not worker_id or not row or row.worker_instance_id != worker_id
+                or row.status != TaskStatus.running or row.stage != 'submitting'
+                or row.target_type != 'canvas_node' or row.kind not in ('image_generation', 'video_generation')
+                or row.provider_task_id or (row.execution_progress or {}).get('canvas_unsent_owner') != worker_id):
+            return False
+        if row.cancel_requested_at:
+            await self.finish(task_id, cancelled=True)
+        else:
+            row.status, row.stage = TaskStatus.queued, 'queued'
+            row.worker_instance_id = row.started_at = None
+            await self.db.flush()
+            await self._sync_target(row)
+        return True
+
     async def interrupt_previous_workers(self, *, worker_id: str) -> int:
         """单 Worker 启动时中断旧本地请求；有远端 ID 的媒体继续查询。"""
         await self.db.execute(update(Task).where(
@@ -1434,6 +1456,9 @@ class TaskService:
             or_(Task.execution_mode == TaskExecutionMode.direct, Task.provider_task_id.is_(None)),
         )))
         for row in rows:
+            if row.target_type == 'canvas_node' and row.stage == 'submitting':
+                if await self.requeue_unsent_canvas_media(row.id, row.worker_instance_id):
+                    continue
             if recoverable_editor(row):
                 await self.requeue_simplification(row.id, worker_id=row.worker_instance_id)
                 continue
