@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
+import { appearanceSelection } from './appearance-selection.mjs'
 import { defaultPrompt } from './appearancePrompt.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
@@ -105,6 +106,38 @@ try {
   await button('第 1 批 · 1 张').click()
   await button('第 3 批 · 1 张').click()
   await page.getByText('任务编号 · ' + third.task_id).waitFor()
+  // 在同一次创建中增加角度，再回到左侧首图局改。第二张仍是唯一的建档选择。
+  await button('外貌要求').click()
+  assert.equal(await button('移除参考图 1').count(), 0)
+  const { submit: angles, status } = appearanceSelection({ page, api, studio, send, button })
+  const views = await angles('短卷发', ['正面', '侧面'])
+  assert.equal(views.length, 2)
+  const expected = ['正面', '侧面'].map(angle => defaultPrompt('短卷发') + '\n视角：' + angle)
+  for (const [index, photo] of views.entries()) {
+    const basis = (await result(photo.task)).metadata.appearance_candidate
+    assert.equal(basis.creation_id, first.creation_id)
+    assert.equal(basis.execution_prompt, expected[index])
+    assert.deepEqual(basis.references, [])
+  }
+  await old.getByRole('button', { name: '局部修改', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '局部修改图片' })
+  assert.ok((await dialog.getByRole('img', { name: '原图' }).getAttribute('src')).includes(first.file))
+  const edit = '仅将发色改成银色'
+  await field('修改要求').fill(edit)
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/appearance-candidates') && r.request().method() === 'POST'),
+    dialog.getByRole('button', { name: '生成', exact: true }).click(),
+  ])
+  assert.equal(response.status(), 201, await response.text())
+  const changed = (await response.json()).data.task_id
+  await status(changed).getByText('已归档，待采用').waitFor({ timeout: 15000 })
+  const edited = await result(changed)
+  const basis = edited.metadata.appearance_candidate
+  assert.equal(basis.creation_id, first.creation_id)
+  assert.deepEqual(basis.edit_source, { task_id: first.task_id, ordinal: 0, file_id: first.file })
+  assert.notDeepEqual(await download(edited.outputs[0].file_id), first.bytes)
+  await button('核对建档').click()
+  assert.ok((await page.getByRole('img', { name: '外貌候选', exact: true }).getAttribute('src')).includes(second.file))
   for (const task of [first, second, third]) {
     const saved = await result(task.task_id)
     assert.deepEqual(saved.metadata.appearance_candidate, task.basis)
@@ -115,13 +148,22 @@ try {
   assert.deepEqual((await send(studio + '/entities/actor?project_id=' + project.id)).items, [])
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
-  assert.deepEqual(media_calls, [...initial, {
+  assert.deepEqual(media_calls.slice(0, 3), [...initial, {
     path: '/v1/images/edits', body: {
       model: 'gpt-image-1', n: 1, prompt,
       images: [buffer, first.bytes].map(bytes => ({ image_url: 'data:image/png;base64,' + bytes.toString('base64') })),
     },
   }])
-  process.stdout.write(JSON.stringify({ prompt, references: third.basis.references, media: media_calls.length, calls }) + '\n')
+  assert.equal(media_calls.length, 6)
+  // 两项并行，实收顺序不代表用户的角度顺序。
+  assert.deepEqual(media_calls.slice(3, 5).sort((a, b) => a.body.prompt.localeCompare(b.body.prompt)),
+    expected.sort((a, b) => a.localeCompare(b)).map(prompt => ({
+      path: '/v1/images/generations', body: { model: 'gpt-image-1', n: 1, prompt, response_format: 'url' },
+    })))
+  assert.deepEqual(media_calls[5], { path: '/v1/images/edits', body: {
+    model: 'gpt-image-1', n: 1, prompt: edit, images: [{ image_url: 'data:image/png;base64,' + first.bytes.toString('base64') }],
+  } })
+  process.stdout.write(JSON.stringify({ changed, file: edited.outputs[0].file_id, prompt, references: third.basis.references, media: media_calls.length, calls }) + '\n')
 } finally {
   await cleanup()
 }
