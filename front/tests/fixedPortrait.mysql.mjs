@@ -72,6 +72,7 @@ try {
   await button('选择参考主体').click()
   const picker = page.locator('.resource-reference-page')
   await picker.getByText('项目资源', { exact: true }).first().click()
+  await button('选择参考资源 林渡').waitFor()
   await page.getByLabel('参考主体类别').click()
   await page.locator('.ant-select-item-option').getByText('演员', { exact: true }).click()
   await button('选择参考资源 江涛').click()
