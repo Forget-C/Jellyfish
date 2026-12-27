@@ -18,6 +18,13 @@ from app.services.chapters.storyboards import read_draft
 from app.services.directing.storyboard_scope import source_span
 
 
+def member_basis(item):
+    """手动整理固定受理时的成员出处与归属，供领取、交付和过期报告共用。"""
+    obj = item.candidate
+    return dict(scene=item.scene_id, task=item.task_id, name=obj.name, excerpt=obj.excerpt,
+                story=item.story_id or obj.id, appearance=item.appearance_id, adopted=item.adopted)
+
+
 async def members(db, task, *, lock=False, positions=None, reviewed=None):
     """失败场次的回退候选不作为本轮成功结果。"""
     row = await db.get(StoryboardDraft, task.target_id, with_for_update=lock, populate_existing=lock)
@@ -36,6 +43,7 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
     latest_tasks = dict(draft.object_task_ids)
     confirmed = {obj.id for context in contexts.values() for obj in context.objects}
     targets = task.input_snapshot.get('manual_targets')
+    basis = task.input_snapshot.get('manual_basis')
     batch = task.input_snapshot.get('organization_sources') or task.result or {}
     # 人工移入的目标即使没有自身的编辑记录，也不能再被自动移走或整合删除。
     destinations = {edit.story_id for edits in staged.values() for edit in edits.items.values() if edit.story_id}
@@ -49,6 +57,10 @@ async def members(db, task, *, lock=False, positions=None, reviewed=None):
         story = item.story_id or obj.id
         if positions is not None:
             positions[obj.id] = (story, scene, item.appearance_id)
+        if basis is not None and basis.get(obj.id) != member_basis(item):
+            continue
+        if targets and obj.id in targets and targets[obj.id] != item.task_id:
+            continue
         fresh = scene in batch and batch[scene] == item.task_id and not item.adopted
         if targets:
             fresh = obj.id in targets and targets[obj.id] == item.task_id and not item.adopted
@@ -737,6 +749,10 @@ def _apply(row, task, original, groups, result, context, positions, reviewed, cu
             reason = 'capacity'
         entries.append(dict(detail_of=details.get(key), duplicate_of=duplicates.get(key), id=key, scene=scene, task=item['task'], story=story, appearance=look,
                             name=item['name'], excerpt=item['excerpt'], evidence=evidence.get(key, ''), reason=reason, **suggestions.get(key, {})))
+    for key, saved in task.input_snapshot.get('manual_basis', {}).items():
+        if key in targets and key not in original:
+            entries.append(dict(id=key, reason='expired', evidence='', stale=True,
+                                **{field: value for field, value in saved.items() if field != 'adopted'}))
     stories = defaultdict(set)
     for story, scene, _ in positions.values():
         stories[story].add(scene)
@@ -777,7 +793,7 @@ async def latest_report(db, row, items):
             continue
         if item and entry.task == item.task_id and entry.scene in previous:
             item.basis_changed = previous[entry.scene] != current.get(entry.scene)
-        entry.stale = not item or item.basis_changed or (entry.task, entry.story, entry.appearance) != (
+        entry.stale = entry.stale or not item or item.basis_changed or (entry.task, entry.story, entry.appearance) != (
             item.task_id, item.story_id or item.candidate.id, item.appearance_id)
     for entry in report.entries:
         related = entry.detail_of or entry.duplicate_of
