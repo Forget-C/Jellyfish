@@ -1,4 +1,5 @@
 // 样本 H。受控提供方已收到原件后，另一端修改资料、改默认并换角。
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { storyRuntime } from './story-runtime.mjs'
@@ -6,7 +7,7 @@ import { storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
   prefix: 's05a3_t28-', port: 28328, apiPort: 29328,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_ANGLE_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_ANGLE_FIXTURE: '1', RECORD_IMAGE_DIGEST: '1', CHAPTER_IDENTITY_TEST: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -40,7 +41,7 @@ try {
       source_image_id: alternative.id, file_id: blue.id, view_angle: 'FRONT',
     }],
   })
-  const other = await send(actors, { id: crypto.randomUUID(), project_id: project.id, name: '张河' })
+  const other = await send(actors, { id: crypto.randomUUID(), project_id: project.id, name: '张晨' })
   const shared = actors + '/' + other.id + '/images'
   const second = await send(shared, { request_id: crypto.randomUUID(), file_id: green.id, view_angle: 'FRONT' })
   const records = [profile, images, studio + '/entities/character/' + role.id, shared]
@@ -115,16 +116,21 @@ try {
   assert.deepEqual(album.items.filter(m => m.file_id !== output.file_id), before[1].items)
   assert.equal(album.items.find(m => m.file_id === output.file_id).view_angle, 'LEFT')
   const bytes = await (await page.request.get(studio + '/files/' + output.file_id + '/download')).body()
-  assert.equal(bytes.readUInt32BE(16), 81)
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  assert.equal(digest, (await send(controls)).media_calls[0].digest)
+  const delivery = studio + '/generation-tasks/appearance-tasks/' + task_id + '/delivery'
+  assert.deepEqual(await send(delivery, {}), output)
+  assert.deepEqual(await reread(), [after, album, casting, newcomer])
+  assert.deepEqual((await send(roles + '/images')).items, [])
   const record = data => process.stdout.write(JSON.stringify(data) + '\n')
-  record({ task_id, output, project: project.id, original: actor.id, current: other.id })
+  record({ task_id, digest, output, project: project.id, original: actor.id, current: other.id })
   await page.goto(origin)
   await button('任务中心').click()
   await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
   await page.getByRole('row').filter({ hasText: '演员补图' }).getByRole('button', { name: '查看结果' }).click({ timeout: 5000 })
   const dialog = page.getByRole('dialog', { name: '任务结果' })
   await dialog.getByText(prompt, { exact: true }).waitFor()
-  await dialog.getByText(/青年林渡.*当前人选.*张河/).waitFor({timeout: 4000})
+  await dialog.getByText(/青年林渡.*当前人选.*张晨/).waitFor({timeout: 4000})
   await dialog.getByText(/演员外貌已变化.*银发/s).waitFor({timeout: 4000})
   await dialog.getByText(/角色文字已变化/).waitFor({timeout: 4000})
   await dialog.getByText(/主图已变化/).waitFor({timeout: 4000})
