@@ -235,6 +235,7 @@ class CanvasReadReference(BaseModel):
     turn_id: str | None = None
     tool_call_id: str | None = None
     card_id: str | None = None
+    char_limit: int | None = Field(default=None, ge=1, description='仅补读自 offset 起所需的字符数。')
 
 
 def prioritize_context_cards(context: CanvasAssistantReadContext, request: str) -> list[dict]:
@@ -373,7 +374,9 @@ def _canvas_read_payload(content):
 def canvas_read_page(message):
     """Recognize a successful scoped page and leave historical fragments out of coverage."""
     if message.type == 'tool' and message.name == 'read_canvas' and message.status == 'success':
-        return _canvas_read_payload(message.content)
+        page = _canvas_read_payload(message.content)
+        # The requested view is retained in the receipt for reconstruction only.
+        return {**page, 'view': 'summary'} if page and page.get('summarized') else page
     return None
 
 
@@ -404,8 +407,8 @@ def has_canvas_detail(pages):
 
 def read_context_coverage(pages, cards, display_titles):
     """Count only bodies, using the union of the corresponding filters as the coverage scope."""
-    detail_pages = [page for page in pages if page.get('view') != 'summary']
-    observed = {card['id'] for page in detail_pages for card in page['cards']}
+    detail_pages = [page for page in pages if page.get('view') != 'summary' or page.get('summarized')]
+    observed = {card['id'] for page in detail_pages if not page.get('summarized') for card in page['cards']}
     selectors = {(page.get('card_type'), tuple(page.get('card_ids', ())) or None, page.get('query'))
                  for page in detail_pages}
     if (None, None, None) in selectors:
