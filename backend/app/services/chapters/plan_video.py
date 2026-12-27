@@ -173,7 +173,7 @@ def choose_alternative(plan, choice):
         revision=plan.revision, choice=choice.model_dump(mode="json")))
 
 
-async def handoff_ranges(db, plan, positions):
+async def handoff_ranges(db, plan, positions, cut_ids=None):
     """逐起点核对可连续制作的区间。只允许同配置，优先最小余量，不枚举所有排列。"""
     from app.schemas.studio.shooting_plans import VideoPosition
     rows = [VideoPosition.model_validate(row) for row in positions]
@@ -183,6 +183,12 @@ async def handoff_ranges(db, plan, positions):
         raise HTTPException(422, f"{rows[0].shot_id} · {exc.detail}，请换模型、调段、调整参考或留作外部制作") from exc
     if not all(row.segment for row in rows):
         raise HTTPException(422, "请先逐段标注动作接点")
+    if cut_ids:
+        ids = [row.position.position_id for row in rows[:-1]]
+        offset = ids.index(cut_ids[0]) if cut_ids[0] in ids else -1
+        if offset < 0 or ids[offset:offset + len(cut_ids)] != cut_ids:
+            raise HTTPException(422, "请按顺序选择连续的可调整接点，保留末段终点")
+        rows = rows[offset:offset + len(cut_ids) + 1]
     configs = [row.model_dump(exclude={"position", "segment", "start_seconds", "end_seconds", "seconds"})
                for row in rows]
     ranges = []
@@ -196,7 +202,7 @@ async def handoff_ranges(db, plan, positions):
             length = next((n for n in seconds if row.start_seconds + n >= end), None)
             if length is None:
                 break
-            if i == 0 and j == len(rows)-1:
+            if i == 0 and j == len(rows)-1 and len(rows) == len(positions):
                 raise HTTPException(409, "单段已能覆盖整镜，请直接使用直配视频")
             ranges.append([row.start_seconds, end, length])
     if len(ranges) == len(rows):
@@ -209,19 +215,23 @@ def selected_positions(board, ends):
     from app.services.directing.errors import DirectingOutputError
     options = {(a, b): n for a, b, n in board["ranges"]}
     rows = board["positions"]
+    start = board["ranges"][0][0]
+    stop = board["ranges"][-1][1]
+    before = [row for row in rows if row["end_seconds"] <= start]
+    after = [row for row in rows if row["start_seconds"] >= stop]
+    rows = rows[len(before):len(rows)-len(after)]
     positions = []
-    start = 0
     first = 0
     for end in ends:
         seconds = options.get((start, end))
         if not seconds:
             raise DirectingOutputError(f"{start}–{end} 秒不在可行组合内，请核对接点或换模型")
         last = next(i for i in range(first, len(rows)) if rows[i]["end_seconds"] == end)
-        positions.append(_join(rows[first:last+1], seconds, len(ends) == 1))
+        positions.append(_join(rows[first:last+1], seconds, not before and not after and len(ends) == 1))
         first, start = last+1, end
     if start != rows[-1]["end_seconds"]:
-        raise DirectingOutputError("接点未覆盖整镜，请重新安排")
-    return positions
+        raise DirectingOutputError("接点未覆盖授权范围，请重新安排")
+    return before + positions + after
 
 
 def _join(rows, seconds, whole):

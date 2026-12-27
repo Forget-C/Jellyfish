@@ -12,11 +12,14 @@ class StructureRequest(BaseModel, extra="forbid"):
     action: Literal["cue", "merge", "move", "split", "add", "delete", "handoff"]
     ids: list[UUID] = Field(min_length=1)
     guidance: str | None = Field(None, min_length=1, max_length=500, exclude_if=lambda v: v is None)
+    cut_ids: list[str] | None = Field(None, min_length=1, exclude_if=lambda v: v is None)
 
 
 class Suggestion(BaseModel, extra="forbid", str_strip_whitespace=True):
     shot_id: UUID
     reason: str = Field(min_length=1)
+    start_state: str | None = None
+    end_state: str | None = None
     ends: list[StrictFloat] | None = Field(None, min_length=1)
     seconds: float | None = Field(None, ge=0, strict=True, allow_inf_nan=False)
     source: str | None = None
@@ -43,7 +46,7 @@ async def attach_structure(db, plan, scope, request):
         positions = [v for v in (plan.design_data or {}).get("_video_positions", []) if v["shot_id"] == ids[0]]
         if len(positions) < 3:
             raise HTTPException(409, "请用直配视频保存至少两个候选接点，明确安排无需智能判断")
-    elif request.guidance is not None:
+    elif request.guidance is not None or request.cut_ids:
         raise HTTPException(422, "只有接点判断可带本次建议")
     view = detail(plan)
     used = {row.source for rows in view.shot_designs.values() for row in rows if row.status}
@@ -59,7 +62,7 @@ async def attach_structure(db, plan, scope, request):
                             shots=shots, cues=cues, revision=plan.revision)
     if request.action == "handoff":
         from app.services.chapters.plan_video import handoff_ranges
-        ranges = await handoff_ranges(db, plan, positions)
+        ranges = await handoff_ranges(db, plan, positions, request.cut_ids)
         scope.storyboard.update(positions=positions, ranges=ranges,
                                 requirements=[row.model_dump(mode="json") for row in view.shot_designs.get(ids[0], [])])
 
@@ -77,11 +80,26 @@ def suggest(scope, text):
         raise DirectingOutputError("仅可选择获准镜头")
     action = basis["structure"]["action"]
     values = row.model_dump(mode="json", exclude_none=True)
-    if set(values) != _FIELDS[action] | {"shot_id", "reason"}:
+    expected = _FIELDS[action] | {"shot_id", "reason"}
+    if basis["structure"].get("cut_ids"):
+        expected.update(("start_state", "end_state"))
+    if set(values) != expected:
         raise DirectingOutputError("只允许获准的单项操作，不可改写人工约束")
     ids = basis["structure"]["ids"]
     if action == "handoff":
         from app.services.chapters.plan_video import selected_positions
+        if basis["structure"].get("cut_ids"):
+            start, end = basis["ranges"][0][0], basis["ranges"][-1][1]
+            left = next(v["position"]["start"] for v in basis["positions"] if v["start_seconds"] == start)
+            right = next(v["position"]["end"] for v in basis["positions"] if v["end_seconds"] == end)
+            conflicts = []
+            if row.start_state != left.strip():
+                conflicts.append(f"起点 {start} 秒应为「{left}」，建议为「{row.start_state}」")
+            if row.end_state != right.strip():
+                conflicts.append(f"终点 {end} 秒应为「{right}」，建议为「{row.end_state}」")
+            if conflicts:
+                raise DirectingOutputError("、".join(conflicts) + "。请先确认是否扩大范围或调整拍法，"
+                                           "可换模、改段、加余量、调整参考、转外部制作或只留设计")
         values["positions"] = selected_positions(basis, row.ends)
     if action == "cue" and (row.source not in basis["cues"].get(key, {}) or row.seconds >= shot["duration"]):
         raise DirectingOutputError("仅可分配所选镜头待核对的时机，请核对镜内起点")

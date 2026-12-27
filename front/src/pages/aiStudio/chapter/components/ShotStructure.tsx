@@ -20,6 +20,8 @@ export function ShotStructure({ plan, disabled, start, submitted }: {
   const [guidance, setGuidance] = useState('')
   const handoff = action === 'handoff'
   const [first, setFirst] = useState('')
+  const [cuts, setCuts] = useState<string[]>([])
+  const candidates = (plan.video_positions ?? []).filter(row => row.shot_id === first).slice(0, -1)
   const [last, setLast] = useState('')
   const [busy, setBusy] = useState(false)
   const [request, setRequest] = useState(() => crypto.randomUUID())
@@ -37,7 +39,9 @@ export function ShotStructure({ plan, disabled, start, submitted }: {
     setBusy(true)
     setError('')
     try {
-      const result = await start(scene.id, request, false, { storyboard: true, structure: { action, guidance: handoff ? guidance.trim() || undefined : undefined, ids: selected.map(row => row.id) } })
+      const result = await start(scene.id, request, false, { storyboard: true, structure: {
+        action, cut_ids: handoff && cuts.length ? cuts : undefined,
+        guidance: handoff ? guidance.trim() || undefined : undefined, ids: selected.map(row => row.id) } })
       if (result) submitted(result.taskId)
     } catch (cause) {
       setError(apiErrorMessage(cause))
@@ -53,10 +57,19 @@ export function ShotStructure({ plan, disabled, start, submitted }: {
         <label>{t('建议类型')}<select value={action} onChange={e => setAction(e.target.value as StructureRequest['action'])}>
           {Object.entries(actions).map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}
         </select></label>
-        <label>{t('建议起镜')}<select value={first} onChange={e => setFirst(e.target.value)}><option value="" />{options}</select></label>
+        <label>{t('建议起镜')}<select value={first} onChange={e => { setFirst(e.target.value); setCuts([]) }}><option value="" />{options}</select></label>
         {handoff ? <>
           <label>{t('本次接点建议')}<input maxLength={500} value={guidance} onChange={e => setGuidance(e.target.value)} /></label>
           {t('请在直配视频中先标注至少两个候选接点。发送本镜的声画安排、本次建议和可行组合，由模型判断保留哪些接点。')}
+          {!!candidates.length && <>
+            <p>{t('不勾选时判断整镜。局部重排请只勾选允许撤去的连续接点，其他接点及两端状态保持不变。')}</p>
+            {candidates.map(({ position, end_seconds: end }) => <label key={position.position_id}>
+              <input type="checkbox" checked={cuts.includes(position.position_id)}
+                onChange={e => setCuts(candidates.map(part => part.position.position_id)
+                  .filter(id => id === position.position_id ? e.target.checked : cuts.includes(id)))} />
+              {t('允许调整 {{end}} 秒接点', { end })} · {position.end}
+            </label>)}
+          </>}
         </> : <label>{t('建议止镜')}<select value={last} onChange={e => setLast(e.target.value)}><option value="" />{options}</select></label>}
         {first && (handoff || last) && !scene && t('请选择本场按现有顺序相邻的镜头')}
         <Button disabled={!scene || !!reason || disabled} loading={busy} onClick={() => void submit()}>{t(handoff ? '授权一次接点判断' : '授权一次结构建议')}</Button>
@@ -65,6 +78,14 @@ export function ShotStructure({ plan, disabled, start, submitted }: {
     </fieldset>
     {error && <p role="alert">{error}</p>}
   </details>
+}
+
+function GenerationChange({ original, proposed }: { original: VideoPosition[]; proposed: VideoPosition[] }) {
+  const t = useUiText()
+  const total = (parts: VideoPosition[]) => parts.reduce((sum, part) => sum + part.seconds, 0)
+  const used = original[original.length - 1]?.end_seconds ?? 0
+  return <p>{t('整镜生成次数')} {original.length} → {proposed.length} · {t('计划生成')} {total(original)} → {total(proposed)} {t('秒')}
+    {' · '}{t('制作余量')} {total(original) - used} → {total(proposed) - used} {t('秒')}</p>
 }
 
 export function StructureReview({ plan, task, disabled, adopt }: {
@@ -97,6 +118,7 @@ export function StructureReview({ plan, task, disabled, adopt }: {
     {task.error && <p role="alert">{task.error}</p>}
     {row && current && shot ? <>
       {action === 'handoff' && <>
+        <GenerationChange original={(plan.video_positions ?? []).filter(part => part.shot_id === shot.id)} proposed={row.positions} />
         {(row.positions as VideoPosition[]).map(part => <p key={part.position.position_id}>
           {part.start_seconds}–{part.end_seconds} {t('秒')} · {t('生成')} {part.seconds} {t('秒')}
           {' · '}{part.position.start} → {part.position.end} · {part.position.handoff}
