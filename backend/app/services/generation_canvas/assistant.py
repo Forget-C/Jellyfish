@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Sequence
 import json
+from functools import partial
 from datetime import UTC, datetime, timedelta
 import logging
 import re
@@ -42,6 +43,7 @@ from app.schemas.generation_canvas import CanvasDocument, VideoModelCard
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
 from app.services.generation_canvas.assistant_execution import (
     IncompleteCanvasReply, accept_turn, configure_output, preview_repair, require_new_intent, start_canvas_read,
+    start_evidence_tool,
 )
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
 from app.services.generation_canvas.assistant_checks import QUALITY_GUIDANCE, assistant_check_tool
@@ -1800,7 +1802,8 @@ class CanvasAssistant:
                 professional += ('需要委派时仅返回 JSON：{"delegations":[{"id":"名称","role":"角色标识",'
                                  '"task":"具体任务","card_ids":[],"depends_on":[]}]}。')
         if supports_tools:
-            tools.extend(skill_tools(used_skills, skill_report))
+            start_read = partial(start_evidence_tool, checkpoint.access) if checkpoint else None
+            tools.extend(skill_tools(used_skills, skill_report, start_read))
             if delegation:
                 tools.append(delegation.tool())
             if checkpoint is not None:
