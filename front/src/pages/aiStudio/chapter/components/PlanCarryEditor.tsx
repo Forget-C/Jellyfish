@@ -20,7 +20,7 @@ export function PlanCarryEditor({ plan, scene, disabled, draft, change, save }: 
   })))
   if (!targets.length || !sources.length) return null
   const rows = plan.direction?.carry ?? []
-  const needs = { script: t('剧本状态'), note: t('承接说明'), look: t('待造型'), footage: t('待选片'), material: t('待承接素材') }
+  const needs = { board: t('前场分镜'), script: t('剧本状态'), note: t('承接说明'), look: t('待造型'), footage: t('待选片'), material: t('待承接素材') }
   const people = targets.flatMap(item => (item.participant_ids ?? []).map(id => ({
     target: item.id, participant: id, label: [current?.story_time, item.text,
       current?.participants?.find(p => p.id === id)?.name, id].filter(Boolean).join(' · '),

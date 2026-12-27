@@ -151,7 +151,7 @@ class PlanCarry(BaseModel):
     target: str
     participant: str
     subject: str = Field(min_length=1, max_length=100)
-    need: Literal["script", "note", "look", "footage", "material"]
+    need: Literal["script", "note", "look", "footage", "material", "board"]
     explanation: str = Field(max_length=1000)
 
     @model_validator(mode="after")

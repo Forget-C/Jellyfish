@@ -10,6 +10,6 @@ export type PlanCarry = {
     target: string;
     participant: string;
     subject: string;
-    need: 'script' | 'note' | 'look' | 'footage' | 'material';
+    need: 'script' | 'note' | 'look' | 'footage' | 'material' | 'board';
     explanation: string;
 };
