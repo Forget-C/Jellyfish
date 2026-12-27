@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AlternativeChoice } from './AlternativeChoice';
 import type { ApplyDesign } from './ApplyDesign';
 import type { CorrectionChoice } from './CorrectionChoice';
 import type { ManualObject } from './ManualObject';
@@ -17,6 +18,7 @@ import type { PlanVideoSelection } from './PlanVideoSelection';
 import type { SharedLook } from './SharedLook';
 import type { SplitShot } from './SplitShot';
 import type { StillPosition } from './StillPosition';
+import type { VideoAlternative } from './VideoAlternative';
 import type { VideoPosition } from './VideoPosition';
 export type PlanSave = {
     corrections?: (CorrectionChoice | null);
@@ -24,6 +26,8 @@ export type PlanSave = {
      * 按位置新增或修改一项图片或外部安排
      */
     plan_still?: (StillPosition | null);
+    plan_alternative?: (VideoAlternative | null);
+    choose_alternative?: (AlternativeChoice | null);
     /**
      * 同镜主拍法的完整视频安排
      */

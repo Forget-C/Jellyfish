@@ -1,3 +1,4 @@
+import { ShotAlternatives } from './ShotAlternatives'
 import { SegmentEditor } from './SegmentEditor'
 import { Button, Space } from 'antd'
 import { useState } from 'react'
@@ -31,10 +32,10 @@ function DurationReview({ rows, expected }: { rows: VideoPosition[]; expected: n
   const t = useUiText()
   if (!rows.length) return null
   const generated = rows.reduce((sum, row) => sum + row.seconds, 0)
-  const used = rows[rows.length - 1].end_seconds
+  const used = Number((rows[rows.length - 1].end_seconds - rows[0].start_seconds).toFixed(6))
   const margin = Number((generated - used).toFixed(6))
   // 规划只允许相邻使用区间共用端点，不把额外生成的尾部算作剪辑重叠。
-  if (rows.some((row, i) => row.start_seconds !== (rows[i - 1]?.end_seconds ?? 0)
+  if (rows.some((row, i) => row.start_seconds !== (rows[i - 1]?.end_seconds ?? rows[0].start_seconds)
     || row.end_seconds <= row.start_seconds || row.end_seconds > row.start_seconds + row.seconds)) {
     return <p role="alert">{t('请核对使用范围，生成时长须覆盖每段表演')}</p>
   }
@@ -74,6 +75,7 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
   const t = useUiText()
   const { read, details } = useCanvasModelDetails(true)
   const [rows, setRows] = useState<VideoPosition[]>([])
+  const [sourceIds, setSourceIds] = useState<string[]>()
   const saved = plan.video_positions?.filter(row => row.shot_id === shot.id) ?? []
   const scene = plan.structured_script.scenes.find(s => s.items.some(item => shot.item_ids.includes(item.id)))
   const model = scene && plan.video_models?.[scene.id]
@@ -81,18 +83,25 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
   const cap = detail?.option?.capability
   const modes = VIDEO_MODES.filter(([key]) => cap?.video_modes?.[key]?.supported)
   const matched = cap ? rows.flatMap(row => matchSeconds(row, cap) ?? []) : []
-  const open = async (id: string) => {
+  const open = async (id: string, source?: VideoPosition[]) => {
+    setSourceIds(source?.map(v => v.position.position_id))
     toggle(true)
     setRows([])
     const capability = (await read(id))?.capability
     const mode = VIDEO_MODES.find(([key]) => capability?.video_modes?.[key]?.supported)?.[0]
     if (!capability || !mode) return
-    setRows(saved.length ? saved.map(row => row.model_id === id ? row : { ...row, model_id: id, ...options(capability, mode) })
+    const approach = crypto.randomUUID()
+    const initial = source ? source.map((v): VideoPosition => ({
+      ...v, approach_id: approach, segment: { ...v.segment, sources: [v.position.position_id] },
+      position: { ...v.position, position_id: crypto.randomUUID(), purpose: source.length === 1 ? 'video' : 'segment' },
+    })) : saved
+    setRows(initial.length ? initial.map(row => row.model_id === id ? row : { ...row, model_id: id, ...options(capability, mode) })
       : [{ shot_id: shot.id, approach_id: shot.id, model_id: id, ...options(capability, mode),
         start_seconds: 0, end_seconds: shot.duration, seconds: Math.ceil(shot.duration),
         position: { position_id: crypto.randomUUID(), purpose: 'video', start: '', end: '', handoff: '', intent: shot.intent } }])
   }
   return <>
+    {!active && plan.alternatives?.some(v => v.positions[0].shot_id === shot.id) && <strong>{t('主拍法')}</strong>}
     <DurationReview rows={active ? rows : saved} expected={shot.duration} />
     {!active && saved.map(row => <p key={row.position.position_id}>
       {t(row.position.purpose === 'video' ? '整镜视频' : '制作片段')} · {row.start_seconds}–{row.end_seconds} {t('秒')}
@@ -108,8 +117,10 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
       {row.model_id !== model && <strong>{t('模型已变更，请重新核对')}</strong>}
     </p>)}
     {model && !blocked && <Button disabled={busy} onClick={() => void open(model)}>{t('直配视频')}</Button>}
+    {!active && saved.length > 0 && <ShotAlternatives plan={plan} shot={shot} main={saved} save={save}
+      busy={busy || blocked} create={model && !blocked ? source => void open(model, source) : undefined} />}
     {active && <fieldset disabled={busy}>
-      <legend>{t('主拍法')} · {shot.technique} · {t('费用未知')} · {t('提示词限制未知')}</legend>
+      <legend>{t(sourceIds ? '备选拍法' : '主拍法')} · {shot.technique} · {t('费用未知')} · {t('提示词限制未知')}</legend>
       {!detail ? t('加载中') : !cap || !modes.length ? t('缺少可规划的视频能力') : rows.map((row, i) => {
         const rule = cap.video_modes?.[row.mode]
         const update = (values: Partial<VideoPosition>) => setRows(rows.map(entry => entry === row ? { ...entry, ...values } : entry))
@@ -146,7 +157,10 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
         {!!rows.length && (matched.length === rows.length
           ? <Button disabled={busy} onClick={() => setRows(matched)}>{t('按使用范围匹配生成时长')}</Button>
           : <span>{t('当前时长无法匹配，请核对接点、分段或模型')}</span>)}
-        <Button disabled={busy || !rows.length} onClick={async () => { if (await save({ plan_video: rows.map(forSave) })) toggle(false) }}>{t('保存视频安排')}</Button>
+        <Button disabled={busy || !rows.length} onClick={async () => {
+          const positions = rows.map(forSave)
+          if (await save(sourceIds ? { plan_alternative: { source_ids: sourceIds, positions } } : { plan_video: positions })) toggle(false)
+        }}>{t(sourceIds ? '保存备选拍法' : '保存视频安排')}</Button>
         <Button disabled={busy} onClick={() => toggle(false)}>{t('取消')}</Button>
       </Space>
     </fieldset>}

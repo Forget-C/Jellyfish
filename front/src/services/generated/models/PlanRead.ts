@@ -16,6 +16,7 @@ import type { ShotMergeRecord } from './ShotMergeRecord';
 import type { ShotSplitRecord } from './ShotSplitRecord';
 import type { ShotTiming } from './ShotTiming';
 import type { StillPosition } from './StillPosition';
+import type { VideoAlternativeRead } from './VideoAlternativeRead';
 import type { VideoPosition } from './VideoPosition';
 export type PlanRead = {
     id: string;
@@ -32,6 +33,7 @@ export type PlanRead = {
      */
     adopted_drafts?: Record<string, Array<(string | null)>>;
     still_positions?: Array<StillPosition>;
+    alternatives?: Array<VideoAlternativeRead>;
     video_positions?: Array<VideoPosition>;
     /**
      * 按正式场次保存的目标模型编号，null 仅做设计
