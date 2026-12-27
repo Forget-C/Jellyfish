@@ -13,8 +13,8 @@ assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
 const old = await import(process.env.PORTRAIT_OLD_TREE + '/front/tests/story-runtime.mjs')
 async function start(phase) {
   const runtime = await (phase === 'before' ? old.storyRuntime : storyRuntime)({
-    prefix: 's05a5-t01-', port: process.env.VERIFY_ORIGINALS ? 25524 : 25402,
-    apiPort: process.env.VERIFY_ORIGINALS ? 25525 : 25403,
+    prefix: 's05a5-t01-', port: process.env.CHECK_PEOPLE ? 25612 : process.env.VERIFY_ORIGINALS ? 25524 : 25402,
+    apiPort: process.env.CHECK_PEOPLE ? 25613 : process.env.VERIFY_ORIGINALS ? 25525 : 25403,
     env: { PORTRAIT_CUTOVER: phase, CHAPTER_IDENTITY_TEST: '1' },
   })
   const page = await runtime.device({})
@@ -97,8 +97,8 @@ try {
     return { info, images, looks, character, tasks }
   }
   const before = await snapshot()
-  const inventory = (tenant = 'default', database = url) => execFileSync(process.env.CANVAS_TEST_PYTHON, [
-    '-m', 'app.scripts.character_image_retirement', 'inventory', '--tenant-id', tenant, '--project-id', project_id,
+  const inventory = (tenant = 'default', database = url, project = project_id) => execFileSync(process.env.CANVAS_TEST_PYTHON, [
+    '-m', 'app.scripts.character_image_retirement', 'inventory', '--tenant-id', tenant, '--project-id', project,
   ], { cwd: new URL('../../backend/', import.meta.url), encoding: 'utf8', stdio: 'pipe',
     env: { ...process.env, JELLYFISH_CHARACTER_RETIREMENT_URL: database } })
   for (const run of [() => inventory('other'), () => inventory('default', url + '?charset=utf8mb4'),
@@ -129,4 +129,8 @@ try {
   await page.getByRole('button', { name: '林渡', exact: true }).click()
   await page.locator('input[value="林渡"]').waitFor()
   assert.deepEqual(await snapshot(), before)
+  if (process.env.CHECK_PEOPLE === '1') {
+    const { checkPeople } = await import('./checkPeople.mjs')
+    await checkPeople({ ...next, inventory, project_id, role, side, look })
+  }
 } finally { await next.cleanup() }

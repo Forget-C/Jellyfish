@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.scripts.character_originals import original_records, verify
+from app.scripts.character_people import people_inventory
 from app.config import settings
 from app.models import Character, CharacterImage, CharacterLook, FileItem, Project
 
@@ -56,16 +57,21 @@ async def inventory(connection, tenant_id, project_id):
     statement = select(
         Character.id.label("character_id"), Character.default_actor_id.label("actor_id"),
         CharacterImage.id.label("member_id"), CharacterImage.view_angle, CharacterImage.is_primary,
+        CharacterImage.is_view_default,
         FileItem.id.label("file_id"), FileItem.size_bytes,
     ).join(CharacterImage, CharacterImage.character_id == Character.id).outerjoin(
         FileItem, (FileItem.id == CharacterImage.file_id) & (FileItem.tenant_id == tenant_id)
         & FileItem.deleted_at.is_(None) & FileItem.delete_requested_at.is_(None),
     ).where(Character.project_id == project_id).order_by(CharacterImage.id)
+    people = await people_inventory(connection, tenant_id, project_id)
+    blocked_roles = {item["id"] for item in people["characters"] if item["decision"] == "blocked"}
     members = []
     for row in (await connection.execute(statement)).mappings():
         dependent = dependencies[row.member_id]
         if dependent:
             decision, reason = "blocked", "仍有参考依赖旧成员"
+        elif row.character_id in blocked_roles:
+            decision, reason = "blocked", "选角指向失效对象或其他范围，需单独核对"
         elif not row.file_id or row.size_bytes is None:
             decision, reason = "review", "空槽或原件信息不足，需人工核实"
         else:
@@ -74,6 +80,7 @@ async def inventory(connection, tenant_id, project_id):
                         "decision": decision, "reason": reason})
     report = {"tenant_id": tenant_id, "project_id": project_id, "members": members}
     await original_records(connection, report, positions)
+    report["people"] = people
     return report
 
 
