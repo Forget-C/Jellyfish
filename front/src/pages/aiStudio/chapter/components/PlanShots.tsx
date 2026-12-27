@@ -46,6 +46,7 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
   const [pending, setPending] = useState(restored)
   const busy = blocked || !!pending
   const [operation, setOperation] = useState<{ kind: 'split' | 'merge'; id: string }>()
+  const [checked, setChecked] = useState(false)
   const [deleting, setDeleting] = useState<string>()
   const [filter, setFilter] = useState('')
   const [destination, setDestination] = useState<string>()
@@ -267,7 +268,7 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
         {shots[index + 1] && <Button disabled={busy || !!filter} onClick={() => {
           setOperation({ kind: 'merge', id: shot.id }); reportRisk(true)
         }}>{t('与下一镜合并')}</Button>}
-        <Button danger disabled={busy} onClick={() => setDeleting(shot.id)}>{t('删除镜头')}</Button>
+        <Button danger disabled={busy} onClick={() => { setChecked(false); setDeleting(shot.id) }}>{t('删除镜头')}</Button>
       </Space>}
       {operation?.kind === 'split' && operation.id === shot.id && <ShotSplit projectId={projectId} plan={plan} shot={shot} busy={busy} save={save}
         close={() => { setOperation(undefined); reportRisk(false) }} />}
@@ -275,11 +276,13 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
         <ShotMerge plan={plan} first={shot} second={shots[index + 1]} busy={busy} save={save}
           close={() => { setOperation(undefined); reportRisk(false) }} />}
       {deleting === shot.id && <>
+        <ProductionImpact plan={plan} stages={[shot]} checked={setChecked}
+          exit={t('本镜的制作安排和正文将移出方案，仅解除本镜引用。保留共享文件和独立画布，不撤下已交付项。')} />
         {shots.map((other, i) => plan.shot_designs?.[other.id]?.some(row => row.other_id === shot.id) &&
           <p key={other.id}>{t('第 {{count}} 镜', { count: i + 1 })} · {t('他镜承担')} · {t('待核对')}</p>)}
         <p>{t('删除本镜及上述剧本关联，保留剧本和摄影方向')} · {t('此后 {{count}} 镜将重新编号', { count: shots.length - index - 1 })}</p>
         <Space wrap>
-          <Button danger disabled={busy} onClick={async () => {
+          <Button danger disabled={busy || !checked} onClick={async () => {
             if (await save({ delete_shot: shot.id, confirm_original: !!originalItems(plan, shot).length })) setDeleting(undefined)
           }}>{t('确认删除镜头')}</Button>
           <Button aria-label={t('取消')} disabled={busy} onClick={() => setDeleting(undefined)}>{t('取消')}</Button>
