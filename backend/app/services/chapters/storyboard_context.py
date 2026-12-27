@@ -412,7 +412,8 @@ async def analyze_notes(db, project_id, draft, request_id):
     return await submit_one_shot_task(db, operation=CHAPTER_SHOOTING_CHECK, request_id=request_id.hex,
         inputs=ShootingCheckInput(script_text=draft.raw_text, shooting_preparation=preparation),
         target_type='storyboard_notes', target_id=draft.id, project_id=project_id, reject_active=True,
-        metadata={'source_version': draft.source_version}, title='草稿拍摄解释分析')
+        metadata={'source_version': draft.source_version}, snapshot_metadata={'note_revision': draft.revision},
+        title='草稿拍摄解释分析')
 
 
 async def latest_analysis(db, project_id, draft):

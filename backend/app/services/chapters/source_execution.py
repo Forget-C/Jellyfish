@@ -16,6 +16,32 @@ from .source_evidence import delivery_plan
 from .source_reviews import planned_requests, review_key
 
 
+def note_entry(task):
+    """只接入草稿的选文提炼与独立拍摄分析，工作台整章检查另行受理。"""
+    return (task.kind, task.target_type) in {
+        ("directing_note_extract", "storyboard_note_extraction"),
+        ("directing_shooting_check", "storyboard_notes"),
+    }
+
+
+async def verify_note_revision(db, task):
+    """按草稿受理修订核对配置阶段和项目归属，避免发送已失效的选文或解释。"""
+    from sqlalchemy import select
+    from app.models.directing import StoryboardDraft
+    from app.models.studio import Chapter
+
+    snapshot = task.input_snapshot
+    revision = (snapshot["agent_request"]["revision"] if task.target_type == "storyboard_note_extraction"
+                else snapshot["note_revision"])
+    current = await db.scalar(select(StoryboardDraft.id).join(Chapter).where(
+        StoryboardDraft.id == task.target_id, Chapter.project_id == task.project_id,
+        StoryboardDraft.revision == revision, StoryboardDraft.stage == "configure",
+        StoryboardDraft.created_at <= task.created_at,
+    ).with_for_update())
+    if not current:
+        raise ProviderDataError("草稿已更新，请重新核对拍摄说明")
+
+
 def chapter_entry(task):
     """正式章与工作稿的剧本请求也共用执行保护，专业分流仍由各自输入决定。"""
     snapshot = task.input_snapshot
@@ -54,6 +80,9 @@ def _basis(task):
              snapshot.get("first_basis_version"), snapshot.get("partial_basis_version")]
     if task.kind == "directing_divide":
         facts.extend([task.target_type, snapshot.get("division_limits"), snapshot.get("task_public_metadata")])
+    if note_entry(task):
+        facts.extend([task.kind, task.target_type, snapshot.get("note_limits"), snapshot.get("note_revision"),
+                      snapshot.get("task_public_metadata")])
     if task.target_type == "chapter_draft_analysis":
         facts.extend([snapshot.get("task_public_metadata"), snapshot.get("last_restoration"),
                       snapshot.get("draft_basis_version")])
@@ -64,34 +93,40 @@ def _basis(task):
     return sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
 
 
-def freeze_division(task, principal, prior):
+def freeze_preparation(task, principal, prior):
     """同稿重试沿用原操作。划分使用独立依据，不能取得原文分析策略或创建其待核索引。"""
     task.tenant_id = principal.membership.tenant_id
     task.input_snapshot["operation_root"] = prior.get("operation_root", task.id)
-    task.execution_progress = {"format_version": 1, "division": {}, "division_basis": _basis(task)}
+    key = "notes" if note_entry(task) else "division"
+    task.execution_progress = {"format_version": 1, key: {}, key + "_basis": _basis(task)}
 
 
-def division_admission(task, principal, budget):
-    """核实划分的冻结稿件和当前领取身份。工作台划分保留纯文字能力。"""
+def preparation_admission(task, principal, budget):
+    """核实划分或拍摄说明的冻结稿件和领取身份，只有草稿划分需要补查工具。"""
     state = task.execution_progress or {}
     snapshot = task.input_snapshot
-    if (state.get("format_version") != 1 or state.get("division_basis") != _basis(task)
+    notes = note_entry(task)
+    key = "notes_basis" if notes else "division_basis"
+    if (state.get("format_version") != 1 or state.get(key) != _basis(task)
             or task.tenant_id != principal.membership.tenant_id or task.initiator_user_id != principal.user.user_id
-            or task.target_type not in ("storyboard_division", "directing_chapter")):
-        raise ProviderDataError("划分依据已失效")
+            or not notes and task.target_type not in ("storyboard_division", "directing_chapter")):
+        raise ProviderDataError("拍摄说明依据已失效" if notes else "划分依据已失效")
     model = snapshot["model_execution_basis"]
     features = describe_operation(model["provider_key"], model["model_name"],
                                   ModelCapabilityProfile.model_validate(model.get("capability_profile") or {}),
                                   operation="chat").features
-    scope = frozenset({f"{task.target_id}:0:{len(snapshot['agent_input']['script_text'])}"})
+    if task.target_type == "storyboard_note_extraction":
+        scope = frozenset(f"{task.target_id}:{item}" for item in snapshot["agent_request"]["source_note_ids"])
+    else:
+        scope = frozenset({f"{task.target_id}:0:{len(snapshot['agent_input']['script_text'])}"})
     context = ExecutionContext(principal, "task", task.id, snapshot["operation_root"], task.kind, scope,
-                               state["division_basis"], scope, supports_tools=features.tool_results,
+                               state[key], scope, supports_tools=features.tool_results,
                                claim_id=task.worker_instance_id)
     policy = ExecutionPolicy(budget.requests, budget.task_limits["tools"], budget.task_limits["corrections"],
                              requires_tools=task.target_type == "storyboard_division")
     accepted = admit(context, policy)
     if accepted.action != "request":
-        raise ProviderDataError(f"划分请求未获准：{accepted.reason}")
+        raise ProviderDataError(f"拍摄准备请求未获准：{accepted.reason}")
     return accepted
 
 
@@ -252,7 +287,7 @@ def _apply_work(row, admission, ledger, facts, work, *, model=None):
 
 def reserve_source(root, row, principal, budget, body, output):
     """宿主持有根任务和载体锁。临时估算只为组装输出参数，正式发送按实际 JSON 核准。"""
-    admission = (division_admission(row, principal, budget) if row.kind == "directing_divide"
+    admission = (preparation_admission(row, principal, budget) if row.kind == "directing_divide" or note_entry(row)
                  else source_admission(row, principal, budget=budget))
     context = admission.context
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()

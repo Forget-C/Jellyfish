@@ -65,6 +65,8 @@ class Task(Base, TimestampMixin):
             return self.execution_progress.get("chapter")
         if self.kind == "directing_divide" and self.execution_progress is not None:
             return self.execution_progress.get("division")
+        if self.execution_progress is not None and "notes_basis" in self.execution_progress:
+            return self.execution_progress.get("notes")
         return self.storyboard_interaction
 
     @execution_state.setter
@@ -73,6 +75,8 @@ class Task(Base, TimestampMixin):
             self.execution_progress = {**self.execution_progress, "chapter": state}
         elif self.kind == "directing_divide" and self.execution_progress is not None:
             self.execution_progress = {**self.execution_progress, "division": state}
+        elif self.execution_progress is not None and "notes_basis" in self.execution_progress:
+            self.execution_progress = {**self.execution_progress, "notes": state}
         else:
             self.storyboard_interaction = state
 
