@@ -11,6 +11,24 @@ from app.main import app
 from app.models.llm import Model, ModelSettings, Provider
 from app.models.studio import Project
 
+if os.environ.get('CANVAS_ASSISTANT_CONTINUATION_ONLY'):
+    from datetime import datetime, timedelta
+    from app.services.chat import execution_budget
+    from app.services.generation_canvas import assistant_checkpoint
+
+    clock = Path(os.environ['CANVAS_BROWSER_DATABASE']).with_name('elapsed')
+
+    def elapsed():
+        return int(clock.read_text()) if clock.exists() else 0
+
+    class LeaseClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(seconds=elapsed())
+
+    assistant_checkpoint.datetime = LeaseClock
+    execution_budget.monotonic = elapsed
+
 # 页面切换会取消旧 SSE 连接，不让 SQLite 回收中的连接被其他轮次复用。
 location_test = os.environ.get('CANVAS_ASSISTANT_LOCATION_ONLY')
 engine = create_async_engine('sqlite+aiosqlite:///' + os.environ['CANVAS_BROWSER_DATABASE'],
