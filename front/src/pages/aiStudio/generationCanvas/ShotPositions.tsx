@@ -16,8 +16,8 @@ const fields = [['start', '起始状态'], ['end', '结束状态'], ['handoff', 
 export function externalSourceTitle(t: ReturnType<typeof useUiText>, document: CanvasDocument, id: string) {
   const name = document.display_titles?.['card:' + id]
   if (name && !document.cards?.some(card => card.id !== id && document.display_titles?.['card:' + card.id] === name)) return name
-  const image = document.cards?.find(card => card.id === id)?.type === 'content.image'
-  return (name || (image ? t('图片') : t('视频'))) + ' · ' + id.slice(0, 8)
+  const type = document.cards?.find(card => card.id === id)?.type
+  return (name || (type === 'content.image' ? t('图片') : type === 'content.audio' ? t('音频') : t('视频'))) + ' · ' + id.slice(0, 8)
 }
 
 function ExternalSources({ document, position, disabled, update }: {
@@ -30,7 +30,8 @@ function ExternalSources({ document, position, disabled, update }: {
     if ('uploading' in card && card.uploading) return []
     const supported = card.type === 'content.image'
       ? ['start_frame', 'end_frame', 'key_frame', 'external', 'live_action']
-      : card.type === 'content.video' ? ['video', 'segment', 'external', 'live_action'] : []
+      : card.type === 'content.video' ? ['video', 'segment', 'external', 'live_action']
+        : card.type === 'content.audio' ? ['audio', 'external'] : []
     return supported.includes(position.purpose) ? [{ card_id: card.id, file_id: card.file_id }] : []
   })
   const label = (id: string) => externalSourceTitle(t, document, id)

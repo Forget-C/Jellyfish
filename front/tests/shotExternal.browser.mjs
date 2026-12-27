@@ -30,9 +30,9 @@ try {
   const id = page.url().split('/').at(-1)
   const read = () => send(studio + '/generation-canvases/' + id + '?project_id=canvas-project')
   const initial = await read()
-  const upload = async (name, mimeType, buffer) => {
+  const upload = async (name, mimeType, buffer, free = false) => {
     const response = await page.request.post(studio + '/files/upload', { multipart: {
-      project_id: 'canvas-project', usage_kind: 'generation_upload', file: { name, mimeType, buffer },
+      ...(free ? {} : { project_id: 'canvas-project' }), usage_kind: 'generation_upload', file: { name, mimeType, buffer },
     } })
     assert.ok(response.ok(), await response.text())
     return (await response.json()).data.id
@@ -42,9 +42,10 @@ try {
   const red = image('red')
   const photo = await upload('red.png', 'image/png', red)
   const ref = await upload('blue.png', 'image/png', image('blue'))
-  const clip = await upload('test.mp4', 'video/mp4', execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi',
+  const movie = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi',
     '-i', 'testsrc2=s=128x128:r=10:d=1', '-c:v', 'libx264', '-bf', '0', '-threads', '1',
-    '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1']))
+    '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'])
+  const clip = await upload('test.mp4', 'video/mp4', movie)
   const endpoint = studio + '/generation-canvases/' + id + '?project_id=canvas-project'
   const shot = { id: 'door', name: '开门', type: 'direction.shot', production_positions: [
     { position_id: 'first', purpose: 'start_frame' }, { position_id: 'movie', purpose: 'video' },
@@ -84,6 +85,13 @@ try {
   assert.equal(await drawer.getByText('尚未建卡').count(), 0)
   await drawer.getByRole('article').getByText(/蓝图/).waitFor()
   assert.equal(await drawer.getByText('外部成果 · 蓝图', { exact: true }).count(), 0)
+  await drawer.getByRole('button', { name: '画布成果' }).click()
+  const results = page.getByRole('complementary', { name: '画布成果' })
+  await results.getByText('共 2 项文件').waitFor({ timeout: 5000 })
+  await results.getByText('外部成果 · 开门 · 整镜视频 2').waitFor()
+  assert.equal(await results.getByText(/blue.png/).count(), 0)
+  await results.getByRole('button', { name: '按分镜' }).click()
+  await results.getByRole('heading', { name: '开门' }).waitFor()
   const first = saved.document.cards[0]
   assert.deepEqual(first.productions, shot.productions)
   assert.deepEqual(first.production_positions.map(item => item.external_sources), [
@@ -116,6 +124,57 @@ try {
   const removed = await save()
   assert.equal(removed.document.cards[0].production_positions[0].external_sources, undefined)
   assert.deepEqual(await (await page.request.get(studio + '/files/' + photo + '/download')).body(), red)
+  const tone = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=660:duration=1',
+    '-f', 'wav', 'pipe:1'])
+  const sound = await upload('tone.wav', 'audio/wav', tone)
+  removed.document.cards.push({ id: 'sound', type: 'content.audio', file_id: sound })
+  removed.document.cards[0].production_positions.push({ position_id: 'music', purpose: 'audio' })
+  removed.document.display_titles['card:sound'] = '提示音'
+  await send(endpoint, { request_id: crypto.randomUUID(), expected_revision: removed.revision, document: removed.document }, 'PUT')
+  await open()
+  await button('纯声音 3').click()
+  await add('提示音')
+  await save()
+  await page.reload()
+  await button('画布成果').click()
+  await results.getByText('外部成果 · 开门 · 纯声音 3').waitFor({ timeout: 5000 })
+  await results.getByText('共 2 项文件').waitFor()
+  assert.equal(await results.getByText(/red.png/).count(), 0)
+  await results.getByRole('combobox', { name: '媒体类型' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('音频', { exact: true }).click()
+  await results.getByText('共 1 项文件').waitFor()
+  await results.getByRole('button', { name: /预览 tone/ }).click()
+  await results.locator('audio').waitFor({ state: 'attached' })
+  assert.deepEqual(await (await page.request.get(studio + '/files/' + sound + '/download')).body(), tone)
+  const root = studio + '/generation-canvases'
+  const free = await send(root, { name: '自由试拍' })
+  await page.goto(origin + '/canvases/' + free.id)
+  await button('画布成果').click()
+  await results.getByText('暂无画布文件').waitFor({ timeout: 5000 })
+  assert.equal(await button('按分镜').count(), 0)
+  const cards = []
+  const positions = []
+  for (const [type, purpose, filename, mime, bytes] of [
+    ['image', 'key_frame', 'green.png', 'image/png', image('green')],
+    ['audio', 'audio', 'free.wav', 'audio/wav', tone],
+    ['video', 'live_action', 'free.mp4', 'video/mp4', movie],
+  ]) {
+    const file_id = await upload(filename, mime, bytes, true)
+    cards.push({ id: type, type: 'content.' + type, file_id })
+    positions.push({ position_id: type, purpose, external_sources: [{ card_id: type, file_id }] })
+  }
+  cards.push({ id: 'independent', type: 'direction.shot', name: '独立试拍', production_positions: positions })
+  await send(root + '/' + free.id, { request_id: crypto.randomUUID(), expected_revision: free.revision,
+    document: { ...free.document, cards } }, 'PUT')
+  await page.reload()
+  await button('画布成果').click()
+  await results.getByText('共 3 项文件').waitFor({ timeout: 5000 })
+  for (const [label, purpose] of [['视频', '实拍 3'], ['图片', '关键图 1'], ['音频', '纯声音 2']]) {
+    await results.getByRole('combobox', { name: '媒体类型' }).click()
+    await page.locator('.ant-select-dropdown:visible').getByText(label, { exact: true }).click()
+    await results.getByText('外部成果 · 独立试拍 · ' + purpose).waitFor({ timeout: 5000 })
+    await results.getByText('共 1 项文件').waitFor()
+  }
   const receipts = await send(controls)
   assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
   console.log('External sources passed', id)
