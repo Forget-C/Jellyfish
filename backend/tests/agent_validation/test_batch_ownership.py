@@ -10,6 +10,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from tests.simplification_baseline import stop, workload, wait_for
+from .receipt_audit import audited_workload
 from .controlled import provider
 from .test_identity_clues import PEOPLE, lookup
 
@@ -52,7 +53,8 @@ def test_shared_operation(mode):
     replies = iter([(query, 'tool_calls'), (answer, 'stop')] * 2)
     limit = {'default': 144, 'limited': 3}.get(mode, 4)
     env = {} if mode == 'default' else dict(tighten=json.dumps(dict(operation=dict(requests=limit))))
-    with workload(replies, worker_env=env, provider_handler=provider) as (client, database, receipts, launch):
+    run = audited_workload if mode == "limited" else workload
+    with run(replies, worker_env=env, provider_handler=provider) as (client, database, receipts, launch):
         seed(client, database)
         questions = client.get(BASE + 'project-impacts?project_id=project').raise_for_status().json()['data']
         assert len(questions) == 2

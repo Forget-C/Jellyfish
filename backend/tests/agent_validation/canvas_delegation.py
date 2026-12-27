@@ -11,6 +11,7 @@ from tests.agent_validation.controlled import provider
 from tests.agent_validation.lab_mysql_admission import _wait
 from tests.agent_validation.lab_mysql_answers import _png, _tool
 from tests.simplification_baseline import workload
+from .receipt_audit import audited_workload
 
 
 BASE = '/api/v1/studio'
@@ -18,10 +19,11 @@ DELEGATE = 'delegate_canvas_tasks'
 
 
 @pytest.fixture
-def session():
+def session(request):
     cases = deque([_tool('read_canvas')])
     handler = partial(provider, usage=dict(prompt_tokens=100, completion_tokens=10, total_tokens=110))
-    with workload(iter(cases.popleft, None), provider_handler=handler, isolated_images=True) as (api, _, receipts, _):
+    run = getattr(request, "param", workload)
+    with run(iter(cases.popleft, None), provider_handler=handler, isolated_images=True) as (api, _, receipts, _):
         api.patch('/api/v1/llm/models/model', json={'capability_profile': {
             'image_inputs': {'declaration': 'supported'}, 'tool_calling': {'declaration': 'supported'},
         }}).raise_for_status()
@@ -49,13 +51,20 @@ def session():
         assert not cases
 
 
+@pytest.mark.parametrize("session", [audited_workload], indirect=True)
 def test_review_before_design(session):
-    _, cases, receipts, files, *_ = session
+    _, cases, receipts, files, _, _, history = session
     tasks = [
         dict(id='review', role='footage-continuity-review', task='审看蓝色画面', attachment_file_ids=files[1:]),
         dict(id='design', role='storyboard-design', task='设计过渡', depends_on=['review']),
     ]
-    cases.extend([_tool(DELEGATE, tasks=tasks), ('蓝色占满画面', 'stop'), ('建议淡入', 'stop'),
+
+    def during_design(_):
+        prior, = history()['pending_progress']['subtasks']
+        assert prior['id'] == 'review' and prior['result'] == '蓝色占满画面'
+        return '建议淡入'
+
+    cases.extend([_tool(DELEGATE, tasks=tasks), ('蓝色占满画面', 'stop'), (during_design, 'stop'),
                   ('蓝色画面建议淡入', 'stop')])
     turn = _turn(session)
     main, dispatch, review, design, synthesis = [item['request'] for item in receipts]

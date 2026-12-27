@@ -9,6 +9,7 @@ import pytest
 
 from tests.agent_validation.lab_compaction import payload
 from tests.simplification_baseline import workload
+from .receipt_audit import audited_workload
 
 
 def _weather(requests, _case):
@@ -91,8 +92,8 @@ def test_weather():
 def test_disconnect_during_chat_replay(tmp_path):
     """收到首个事件立即断开，下一次读取仍须完整，短事务须能正常归还。"""
     log = tmp_path / 'api.log'
-    with log.open('w') as diagnostics, workload(None, diagnostics=diagnostics, provider_handler=_weather) as (
-        client, _, requests, _,
+    with log.open('w') as diagnostics, audited_workload(None, diagnostics=diagnostics, provider_handler=_weather) as (
+        client, database, requests, _,
     ):
         base = '/api/v1/studio'
         session = client.post(base + '/experiment-sessions', json={'lab_type': 'chat'}).json()['data']['id']
@@ -102,13 +103,22 @@ def test_disconnect_during_chat_replay(tmp_path):
             lines = response.iter_lines()
             first = next(lines)
             assert first.startswith('id: ')
-            assert 'rainfall' in next(line for line in lines if 'turn.completed' in line and line.startswith('data:'))
+            assert 'rain' in next(line for line in lines if 'message.updated' in line and line.startswith('data:'))
+        with client.stream('GET', url + '/events', params={'after': int(first[4:])}) as response:
+            assert 'rainfall' in next(line for line in response.iter_lines()
+                                      if 'turn.completed' in line and line.startswith('data:'))
         for _ in range(10):
             with client.stream('GET', url + '/events') as response:
                 assert next(response.iter_lines()) == first
         replay = client.get(url + '/events', params={'after': int(first[4:]), 'follow': False})
         assert first not in replay.text.splitlines()
         assert 'turn.completed' in replay.text and 'rainfall' in replay.text
-        assert len(requests) == 1
+        assert client.post(url + '/turns', json={'request_id': 'one', 'text': 'weather'}).status_code == 202
+        history = client.get(url + '/snapshot').raise_for_status().json()['data']['history']
+        assert not history['active_turn'] and history['messages'][-1]['content'] == 'rainfall'
+        state = payload(database, session, 'one')['_execution_progress']
+        assert state['layers']['operation']['settled']['output'] == 8
+        request, = requests
+        assert request['stream'] and request['messages'][-1]['content'] == 'weather'
     assert 'no active connection' not in log.read_text()
     assert 'Exception terminating connection' not in log.read_text()
