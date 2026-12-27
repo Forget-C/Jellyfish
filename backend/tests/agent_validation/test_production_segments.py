@@ -32,45 +32,66 @@ async def seed_looks(database):
         await engine.dispose()
 
 
-@pytest.mark.parametrize('scenario', ['legal', 'conflict', 'later', 'edited', 'retry', 'looks'])
+@pytest.mark.parametrize('scenario', ['legal', 'conflict', 'later', 'edited', 'retry', 'looks', 'middle', 'rewrite'])
 def test_production_segments(scenario):
     legal = scenario != 'conflict'
     later = scenario in ('later', 'edited', 'retry')
     unavailable = scenario == 'retry'
-    looks = scenario == 'looks'
+    middle = scenario == 'middle'
+    rewrite = scenario == 'rewrite'
+    revised = '镜中老年林渡缓缓抬头。'
+    reviews = []
+    looks = scenario == 'looks' or middle or rewrite
     drafts = []
     assert not (BACKEND / '.env').exists()
     first, second = (FIRST, SECOND) if legal else ('从零到第六秒，' + FIRST, '随后两人连续交谈四秒。')
     if looks:
         first, second = '少年林渡走到桌边站定。', '镜中老年林渡抬头。'
-    source = first + second
+    lines = [first, second]
+    if middle or rewrite:
+        lines.append('少年林渡转身离开。')
+    source = ''.join(lines)
     ids = []
-    modes_used = ['subject_reference'] * 2 if looks else ['text_to_video', 'first_frame']
+    modes_used = ['subject_reference'] * len(lines) if looks else ['text_to_video', 'first_frame']
 
     def reply(request):
         inputs = json.loads(next(m['content'] for m in reversed(request['messages']) if m['role'] == 'user'))
+        if rewrite and request.get('tools'):
+            if any(m['role'] == 'tool' for m in request['messages']):
+                return '已处理分镜。'
+            return [dict(type='function', id='repair', function=dict(name='repair_storyboard_issue',
+                    arguments=json.dumps(dict(issue=0, approach='让老年林渡缓缓抬头。'))))]
         if 'organization_inputs' in inputs:
             state = dict(position='桌边', facing='彼此', held_objects='无', motion='停在原处', sound='保留店内底噪')
             return json.dumps(dict(shots=[dict(id='conversation', segments=[
                 dict(id='arrival', excerpt=first, seconds=5 if legal else 6, ratio='16:9',
                      resolution='720p', mode=modes_used[0], end_state=state),
                 dict(id='dialogue', excerpt=second, seconds=5 if legal else 4, ratio='16:9',
-                     resolution='720p', mode=modes_used[1], start_state=state, cut_reason='站定后开始交谈'),
+                     resolution='720p', mode=modes_used[1], start_state=state, cut_reason='站定后开始交谈', **({'end_state': state} if middle or rewrite else {})),
+                *([dict(id='exit', excerpt=lines[2], seconds=5, ratio='16:9', resolution='720p',
+                        mode=modes_used[2], start_state=state, cut_reason='抬头后离开')] if middle or rewrite else []),
             ])]))
         if 'prompt_unit' in inputs:
-            return json.dumps(dict(segments=[dict(kind='text', text=inputs['prompt_unit']['excerpt'])],
+            return json.dumps(dict(segments=[dict(kind='text', text=revised if 'review_findings' in inputs else inputs['prompt_unit']['excerpt'])],
                                    designs=[dict(card_id=item['card']['id'], placement='before') for item in inputs['designs']]))
         if 'storyboard_draft' in inputs:
+            reviews.append(inputs)
+            if rewrite and len(reviews) == 1:
+                return json.dumps(dict(issues=[dict(kind='conflict', shot_ids=['conversation'],
+                    requirements='抬头节奏需要明确', suggestion='修正提示词',
+                    prompt_unit_ids=[inputs['video_prompts'][1]['card_id']])]))
             return json.dumps(dict(issues=[]))
         if looks and not ids:
             return json.dumps(dict(objects=[dict(kind='character', name='林渡', excerpt=line, local_group='lin',
                                                  appearance_kind='age', appearance_name=line[:2])
                                             for line in (first, second)]))
         drafts.append(source)
-        shot = dict(id='conversation', excerpt=source, estimated_seconds=10)
+        shot = dict(id='conversation', excerpt=source, estimated_seconds=5 * len(lines))
         if looks:
             shot.update(object_ids=ids, occurrences=[dict(id='arrival', excerpt=first, object_ids=ids[:1]),
                                                       dict(id='dialogue', excerpt=second, object_ids=ids[1:])])
+        if middle or rewrite:
+            shot['occurrences'].append(dict(id='exit', excerpt=lines[2], object_ids=ids[:1]))
         return json.dumps(dict(shots=[shot]))
 
     paths = []
@@ -78,7 +99,7 @@ def test_production_segments(scenario):
     def observe(receipts, case):
         class Listener(stream_provider(receipts, case)):
             def do_POST(self):
-                if unavailable and len(receipts) == 2:
+                if (unavailable and len(receipts) == 2) or (middle and len(receipts) == 4):
                     size = int(self.headers['Content-Length'])
                     receipts.append(dict(request=json.loads(self.rfile.read(size)), size=size, http=400))
                     self.send_error(400, 'Planning unavailable')
@@ -147,6 +168,13 @@ def test_production_segments(scenario):
 
         result = finish(detail)
         canvas = get(canvas_path)
+        if middle:
+            print(task, result['status'], [r['size'] for r in receipts])
+            assert result['status'] == 'failed', result
+            basis = get(detail + '/retry/basis')
+            task = post(detail + '/retry', request_id='middle', basis_token=basis['basis']['token'])['task_id']
+            result = finish(tasks + '/' + task)
+            canvas = get(canvas_path)
         if later:
             [design] = canvas['document']['storyboard']['shots']
             assert not design['model_card_ids'] and result['production_base_revision'] == canvas['revision']
@@ -188,15 +216,26 @@ def test_production_segments(scenario):
             units = [json.loads(next(m['content'] for m in reversed(r['request']['messages']) if m['role'] == 'user'))
                      for r in receipts]
             writers = [u for u in units if 'prompt_unit' in u]
-            assert [u['script_text'] for u in writers] == [first, second], result
+            if rewrite:
+                assert [u['script_text'] for u in writers] == lines + lines[1:], result
+                assert writers[2]['prompt_unit']['previous_segment_text'] == second
+                assert writers[4]['prompt_unit']['previous_segment_text'] == revised
+                assert len(reviews) == 2
+                writers = writers[:1] + writers[3:]
+            if middle:
+                assert [u['script_text'] for u in writers] == [first, second, second, lines[2]], result
+                assert writers[1] == writers[2]
+                writers.pop(1)
+                assert writers[2]['prompt_unit']['previous_segment_text'] == second
+            assert [u['script_text'] for u in writers] == lines, result
             if looks:
                 [plan] = [u['organization_inputs'][0] for u in units if 'organization_inputs' in u]
-                assert [unit['reference_count'] for unit in plan['units']] == [1, 1]
+                assert [unit['reference_count'] for unit in plan['units']] == [1] * len(lines)
                 assert [obj['image_file_id'] for obj in result['frozen_basis']['objects']] == [None, None]
             assert result['review_state'] == 'passed', result
             [shot] = canvas['document']['storyboard']['shots']
-            assert shot['estimated_seconds'] == 10
-            first_unit, second_unit = [u['prompt_unit'] for u in writers]
+            assert shot['estimated_seconds'] == 5 * len(lines)
+            first_unit, second_unit = [u['prompt_unit'] for u in writers[:2]]
             assert 'previous_segment_text' not in first_unit
             assert second_unit['previous_segment_text'] == first
             assert first_unit['segment']['end_state'] == second_unit['segment']['start_state']
@@ -207,22 +246,22 @@ def test_production_segments(scenario):
                 assert unit['shot']['segments'] == [unit['segment']]
                 if looks:
                     [reference] = writer['references']
-                    assert reference['card']['scene_object_source']['object_id'] == ids[index]
-                    assert unit['shot']['object_ids'] == [ids[index]]
-                    assert ids[1 - index] not in json.dumps(writer)
+                    assert reference['card']['scene_object_source']['object_id'] == ids[index % 2]
+                    assert unit['shot']['object_ids'] == [ids[index % 2]]
+                    assert ids[1 - index % 2] not in json.dumps(writer)
                     check = post(f"/api/v1/studio/generation-canvases/{accepted['canvas_id']}/precheck?project_id=project",
                                  card_id=model_id)
-                    assert [item['file_id'] for item in check['input']['media']] == [('red', 'blue')[index]], check
+                    assert [item['file_id'] for item in check['input']['media']] == [('red', 'blue')[index % 2]], check
                 else:
                     assert not writer['references']
                 get(f"/api/v1/studio/generation-canvases/{accepted['canvas_id']}/cards/{model_id}/compile?project_id=project")
             assert not get(f"/api/v1/studio/generation-canvases/{accepted['canvas_id']}/runtime?project_id=project")['runs']
             assert len(receipts) == before_compile
-            if not later:
-                assert before_compile == 5 + offset
+            if not later and not rewrite:
+                assert before_compile == 5 + offset + 2 * middle
             cards = {card['id']: card for card in canvas['document']['cards']}
             assert [cards[s['model_card_id']]['prompt']['segments'][0]['text']
-                    for s in shot['segments']] == [first, second], result
+                    for s in shot['segments']] == ([first, revised, lines[2]] if rewrite else lines), result
             assert [(s['seconds'], s['mode']) for s in shot['segments']] == [(5, mode) for mode in modes_used]
         else:
             assert not canvas['document'].get('storyboard')
