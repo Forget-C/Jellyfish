@@ -78,7 +78,7 @@ async def test_mixed_execution(tmp_path, loopback):
             subprocess.run([sys.executable, '-m', 'app.scripts.migrate_database'], env=env, check=True)
             report = json.loads(inspect_inventory(url).stdout)
             assert report['tasks']['done']['keep'] == [
-                'budget_usage', 'draft:draft:scene', 'event:1', 'result', 'task_inputs:file',
+                'budget_usage', 'draft:draft:scene', 'event:1', 'result', 'submission', 'task_inputs:file',
                 'task_outputs:file', 'version:version']
             assert report['files']['file']['uses'] == ['p:asset_image:asset']
             await replay(engine)

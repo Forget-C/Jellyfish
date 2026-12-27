@@ -12,7 +12,7 @@ from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.models.directing import DirectingRevision, DivisionVersion, Sequence, StoryboardDraft
 from app.models.experiment_sessions import ExperimentMessage, ExperimentSession
 from app.models.generation_canvas import CanvasRunNode, GenerationCanvas
-from app.scripts.storyboard_retirement import copy_url, legacy_waits, records, task_summary
+from app.scripts.storyboard_retirement import copy_url, has_submission, legacy_waits, records, task_summary
 
 
 def item(tenant, project):
@@ -52,6 +52,8 @@ def task_item(row, projects):
         result['keep'].append('object_batch')
         if not row.project_id or OBJECT_BATCH[row.target_type] != row.kind:
             result['block'].append('object_scope_unknown')
+    if has_submission(row.input_snapshot):
+        result['keep'].append('submission')
     if row.result is not None:
         result['keep'].append('result')
     state = records(row.storyboard_interaction)

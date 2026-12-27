@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import settings
 from app.core.contracts.model_execution import ModelExecutionBasis
-from app.models import Actor, Chapter, Character, Costume, FileItem, FileUsage, Project, Prop, Scene, Task, TaskInput, TaskOutput
+from app.models import Actor, Chapter, Character, Costume, FileItem, FileUsage, Project, Prop, Scene, Task, TaskEvent, TaskInput, TaskOutput
 from app.models.canvas_assistant import CanvasAssistantSession
 from app.models.canvas_edit_approval import CanvasEditApprovalSnapshot
 from app.models.canvas_generation_approval import CanvasGenerationApproval
@@ -126,6 +126,27 @@ TARGETS = ('storyboard_draft', 'storyboard_division', 'storyboard_clues', 'story
            'storyboard_note_extraction', 'storyboard_objects', 'storyboard_organization')
 
 
+def has_submission(snapshot):
+    """旧直接提交和嵌套业务请求均可用于防重。"""
+    if isinstance(snapshot, dict):
+        return any(key == 'request_id' or key.endswith('_request_id') or has_submission(value)
+                   for key, value in snapshot.items())
+    return isinstance(snapshot, list) and any(has_submission(value) for value in snapshot)
+
+
+def protected_checkpoint(state):
+    """无法确认独立的步骤或夹有业务属性的记录均留待核实。"""
+    if state is None:
+        return False
+    if not isinstance(state, dict) or state.keys() - {'resume', 'pending', 'repair', 'request_state'}:
+        return True
+    if 'resume' not in state:
+        return False
+    resume = records(state['resume'])
+    step = resume.get('step')
+    return resume.keys() != {'step'} or not isinstance(step, int) or isinstance(step, bool)
+
+
 def task_summary(task):
     """旧执行记录、待答和未知回执分别列明，禁止以失败状态推断未发送。"""
     snapshot = records(task.input_snapshot)
@@ -215,8 +236,11 @@ async def preflight(db):
     owners = dict((await db.execute(select(Chapter.id, Chapter.project_id))).all())
     rows = list(await db.scalars(select(Task).order_by(Task.id)))
     tasks = {row.id: task_summary(row) for row in rows if row.target_type in TARGETS}
-    shared = set()
+    shared = set(await db.scalars(select(TaskEvent.task_id).distinct()))
     for row in rows:
+        if (row.execution_progress is not None or row.result is not None or has_submission(row.input_snapshot)
+                or protected_checkpoint(row.storyboard_interaction)):
+            shared.add(row.id)
         links = set(references([row.retry_of_task_id, row.input_snapshot, row.storyboard_interaction, row.result]))
         shared.update((tasks.keys() & links) - {row.id})
     drafts = {}
@@ -321,7 +345,7 @@ async def retire(db, task_ids, draft_ids):
             blocked[key] = 'request_unknown'
         elif item['status'] == 'running' and item['stage'] != AWAITING_STORYBOARD_ANSWER:
             blocked[key] = 'active_write'
-        elif (key in linked or item.get('protected_by_canvas') or item.get('draft_references')
+        elif ('shared_reference' in item['blockers'] or key in linked or item.get('draft_references')
               or (item.get('protected_by_draft') and item['draft_id'] not in draft_ids)):
             blocked[key] = 'reference'
     if blocked:
