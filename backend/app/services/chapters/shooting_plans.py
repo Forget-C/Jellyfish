@@ -204,6 +204,41 @@ async def _validate_spaces(db, chapter, plan, direction, order):
                     await project_place(db, chapter.project_id, art["place_id"])
 
 
+def _protect_original(plan, body, shots, shot, index):
+    """只用正式条目判定保护范围。旧手写镜号不能据此推定为原稿。"""
+    items = {item["id"]: item for scene in plan.structured_script["scenes"] for item in scene["items"]
+             if item.get("attributes", {}).get("shot_number")}
+    if not items:
+        return
+    order = {key: i for i, key in enumerate(items)}
+    linked = [key for key in shot["item_ids"] if key in items]
+    if body.add_shot and linked and shot.get("original_number") != items[linked[0]]["attributes"]["shot_number"]:
+        raise HTTPException(422, "请核对正式剧本的原稿镜号")
+    if body.confirm_original:
+        return
+    protected = bool(linked)
+    if body.add_shot:
+        protected = bool(shot.get("redesigned"))
+        for key in linked:
+            attrs = items[key]["attributes"]
+            seconds = str(float(shot["duration"])).removesuffix(".0")
+            if (attrs.get("duration") and attrs["duration"].replace(" ", "") not in (seconds+"秒", seconds+"s")
+                    or any(attrs[k] not in shot["technique"] for k in ("camera", "movement", "requirement") if attrs.get(k))
+                    or items[key]["text"] not in shot["picture"] + shot["sound"]):
+                protected = True
+            for position, other in enumerate(shots):
+                for source in other["item_ids"]:
+                    if source in items and (source == key or (position < index) != (order[source] < order[key])):
+                        protected = True
+    elif body.move_shot:
+        protected = any(items.keys() & set(row["item_ids"]) for row in shots + [shot])
+    elif body.edit_shot:
+        previous = plan.shots[index]
+        protected = protected or bool(items.keys() & set(previous["item_ids"]))
+    if protected:
+        raise HTTPException(409, "请先核对原稿镜头的安排和拍摄要求")
+
+
 def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
     """只按稳定编号定位，呈现镜号仅用于决定写入位置。已删除的编号不能重新指向别镜。"""
     shots = list(plan.shots)
@@ -243,6 +278,7 @@ def _change_shot(plan: ShootingPlan, body: PlanSave) -> None:
             incoming = type(incoming).model_validate(dict(incoming.model_dump(), staging=shot["staging"]))
         shot = incoming.model_dump(mode="json")
         check_shot_staging(plan, shot)
+    _protect_original(plan, body, shots, shot, body.shot_position - 1 if body.shot_position else index)
     if body.delete_shot:
         saved["_retired_shots"] = [*retired, key]
         if key in saved.get("_shot_designs", {}):
@@ -353,6 +389,10 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
         if body.apply_design:
+            for index, row in enumerate(plan.shots):
+                if (row["id"] == str(body.apply_design.shot_id) and body.apply_design.technique
+                        and body.apply_design.technique != row["technique"]):
+                    _protect_original(plan, body, plan.shots, row, index)
             apply_design(plan, detail(plan), body.apply_design)
         elif any(shot_actions):
             _change_shot(plan, body)

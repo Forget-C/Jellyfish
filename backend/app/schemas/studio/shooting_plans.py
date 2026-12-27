@@ -224,6 +224,7 @@ class PlanShot(ShotContent):
     id: UUID
     item_ids: list[str] = Field(min_length=1)
     source_ranges: dict[str, ShotSourceRange] = Field(default_factory=dict, exclude_if=lambda v: not v)
+    redesigned: bool = Field(False, strict=True, exclude_if=lambda v: not v, description="本镜已确认局部重做")
     original_number: str | None = Field(None, min_length=1, max_length=64, description="原稿指定镜号，创建后保留")
     limit_seconds: float | None = Field(None, gt=0, strict=True, allow_inf_nan=False, description="人工时长上限，独立于预计时长")
 
@@ -260,6 +261,7 @@ class PlanSave(BaseModel):
     edit_shot: PlanShot | None = None
     move_shot: UUID | None = None
     delete_shot: UUID | None = None
+    confirm_original: bool = Field(False, strict=True, description="本次已核对原稿保护要求，限所见方案修订")
     shot_position: int | None = Field(None, ge=1, strict=True, description="插入或移动后的呈现镜号，从 1 起。新增省略则追加")
     edit_token: UUID
     exclude_story_change: bool = Field(False, strict=True, description="创作者明确排除候选中的剧情变化建议")
