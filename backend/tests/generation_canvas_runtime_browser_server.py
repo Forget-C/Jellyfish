@@ -1789,6 +1789,8 @@ async def lifespan(_app):
                             call.update(reply=reply, body=json.loads(request.content))
                             if reply == 'lost':
                                 raise httpx.ReadError('controlled submission response loss', request=request)
+                            if reply == 'timeout':
+                                raise httpx.ReadTimeout('controlled submission timeout', request=request)
                             if reply == 'missing':
                                 return httpx.Response(200, json={'code': 0, 'data': {}})
                             if reply == 'malformed':
