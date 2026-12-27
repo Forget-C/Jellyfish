@@ -44,6 +44,23 @@ try {
   await openCanvasCard(page, 'consumer')
   assert.equal(await card.getByRole('button', { name: '@文本1', exact: true }).count(), 0, 'future output is not offered')
   await openCanvasCard(page, 'm')
+  // Another editor replaces the saved prompt before the first editor prechecks.
+  const replacePrompt = async (text, expected_revision) => {
+    const changed = structuredClone(document)
+    changed.cards[0].prompt.segments[0].text = text
+    const response = await fetch(`${base}/${canvas.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_id: crypto.randomUUID(), expected_revision, document: changed }) })
+    assert.ok(response.ok, await response.clone().text())
+    return (await response.json()).data.revision
+  }
+  const changedRevision = await replacePrompt('另一窗口的正文', 1)
+  await card.getByRole('button', { name: '预检运行', exact: true }).click()
+  const mismatch = page.getByText('画布已在其他窗口更新，请重新打开后预检', { exact: true })
+  await mismatch.or(page.getByRole('dialog', { name: '运行预检' })).waitFor()
+  assert.ok(await mismatch.isVisible(), 'must not authorize a different saved revision')
+  await replacePrompt('原始提示词', changedRevision)
+  await page.reload()
+  await openCanvasCard(page, 'm')
   await card.getByRole('button', { name: '预检运行', exact: true }).click()
   await page.getByRole('dialog', { name: '运行预检' }).waitFor()
   assert.equal(await page.getByRole('region', { name: '实际提交文本' }).textContent(), '原始提示词')
