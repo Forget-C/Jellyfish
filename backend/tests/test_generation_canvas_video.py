@@ -1730,3 +1730,40 @@ def test_shot_scope_requires_a_choice_between_indistinguishable_participants():
     compiled = compile_card(CanvasDocument.model_validate(draft), 'v', capability=cap)
     assert not compiled.can_run
     assert any(issue.code == 'SUBJECT_IMAGE_AMBIGUOUS' and 'run' in issue.blocks for issue in compiled.diagnostics)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['sqlite', 'mysql'], indirect=True)
+@pytest.mark.parametrize(('field', 'value'), [('ratio', '17:13'), ('resolution', '9999p')])
+async def test_frame_conflict_preserves_source_until_explicit_correction(runtime, image_storage, field, value):
+    await save_video_inputs(runtime, 'vidu', [
+        {'id': 'prompt', 'kind': 'text', 'text': '镜头缓慢推进'}, instruction('首帧参考', ['a']),
+    ])
+    client, url = runtime.client, runtime.url
+    saved = (await client.get(url)).json()['data']
+    card = saved['document']['cards'][-1]
+    card['config']['resolution'] = '720p'
+    original = card['config'].copy()
+    saved['document']['cards'].insert(0, {'id': 'shot', 'type': 'direction.shot',
+        'productions': [{'model_card_id': 'v', 'role': 'segment'}]})
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.capability_profile = {'video_modes': {'first_frame': {
+            'supported': True, 'ratios': ['16:9'],
+            'duration_by_resolution': {'720p': {'min_seconds': 1, 'max_seconds': 15},
+                                       '1080p': {'min_seconds': 1, 'max_seconds': 15}},
+        }}}
+    card['config'][field] = value
+    for revision, expected in [(2, False), (3, True)]:
+        response = await client.put(url, json={'request_id': f'frame-{revision}',
+            'expected_revision': revision, 'document': saved['document']})
+        assert response.status_code == 200, response.text
+        preview = (await client.post(url + '/precheck', json={'card_id': 'v'})).json()['data']
+        assert preview['can_run'] is expected, preview['diagnostics']
+        reopened = (await client.get(url)).json()['data']['document']['cards'][-1]
+        assert reopened['config'] == card['config']
+        assert reopened['input_bindings'] == card['input_bindings']
+        if not expected:
+            assert any(d['target']['path'] == ['config', field] and 'run' in d['blocks']
+                       for d in preview['diagnostics'])
+            card['config'] = original

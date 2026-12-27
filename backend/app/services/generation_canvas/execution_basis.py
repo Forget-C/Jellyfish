@@ -258,6 +258,24 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
                              'audio': '当前模式本次不发送音轨设置，已保留卡片偏好'}[name],
                     target={'card_id': card.id, 'path': path},
                 ))
+        # 镜头制作承接只核对实际外发的参考与参数，保留普通独立卡的试发行为。
+        if compiled.media and any(link.model_card_id == card_id for shot in document.cards
+                                  if shot.type == 'direction.shot' for link in shot.productions):
+            conflicts = {
+                'VIDEO_MODE_DECLARATION_MISMATCH': '模型未声明支持当前模式，请更换模型或调整参考用途',
+                'VIDEO_REFERENCE_DECLARATION_MISMATCH': '参考数量超过模型声明上限，请调整参考或更换模型',
+            }
+            for diagnostic in compiled.diagnostics:
+                message = conflicts.get(diagnostic.code)
+                if diagnostic.code == 'VIDEO_PARAMETER_DECLARATION_MISMATCH':
+                    field = diagnostic.target['path'][-1]
+                    label = {'ratio': '画幅', 'resolution': '分辨率', 'seconds': '时长'}[field]
+                    message = f'当前模式未声明支持{label} {parameters.get(field)}，请调整{label}或更换模型'
+                if message:
+                    diagnostic.severity = 'error'
+                    diagnostic.blocks = ['run']
+                    diagnostic.message = message
+                    compiled.can_run = False
         if config and compiled.video_media is not None and preferences.get('audio') is not None and parameters.get('audio') is not None:
             profile = config.get('capability_profile') or {}
             mode = canvas_video_mode(compiled.video_media)
