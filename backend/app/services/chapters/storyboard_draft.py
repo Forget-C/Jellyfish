@@ -73,8 +73,10 @@ def _control(llm, scope, kind, covered=frozenset()):
         feedback = ExecutionFeedback(covered, deliverable=covered, agent_ended=not kind)
         return rules.decide(facts, basis, feedback, work=work).decision
 
-    # 编写结果只供对照。外发后改稿仍可读回候选，领取、工具和模型请求继续检查修订。
-    receipt = kind is None and bool(scope.storyboard.get('writing'))
+    # 编写和局部修正的回执仅供核对。领取、工具、追加修正和采用仍须检查依据。
+    receipt = kind is None and (
+        scope.storyboard.get('writing') or (scope.storyboard.get('inspection') or {}).get('correction')
+    )
     verification = budget.verify(check, recording_result=True) if receipt else budget.verify(check)
     decision = asyncio.run_coroutine_threadsafe(verification, llm.loop).result()
     if kind and decision.action == 'continue':

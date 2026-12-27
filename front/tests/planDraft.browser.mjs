@@ -1,14 +1,17 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 
+const editFirst = process.argv.includes('--takeover-edit')
+const takeover = editFirst || process.argv.includes('--takeover')
 const choices = process.argv.includes('--choices')
 const retry = process.argv.includes('--retry')
 const correct = process.argv.includes('--correct')
-const inspect = process.argv.includes('--inspect')
+const inspect = takeover || process.argv.includes('--inspect')
 const wait = process.argv.includes('--wait')
-const adopt = process.argv.includes('--adopt')
+const adopt = takeover || process.argv.includes('--adopt')
 const multi = process.argv.includes('--multi')
 const carry = multi || process.argv.includes('--carry')
 const review = process.argv.includes('--review')
@@ -17,7 +20,7 @@ const direct = process.argv.includes('--direct')
 const space = process.argv.includes('--space')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-draft-', port: choices ? 37128 : retry ? 37127 : correct ? 37126 : inspect ? 37121 : multi ? 37119 : wait ? 37118 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: choices ? 38128 : retry ? 38127 : correct ? 38126 : inspect ? 38121 : multi ? 38119 : wait ? 38118 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
+  prefix: 's09a-draft-', port: takeover ? 37170 : choices ? 37128 : retry ? 37127 : correct ? 37126 : inspect ? 37121 : multi ? 37119 : wait ? 37118 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: takeover ? 38170 : choices ? 38128 : retry ? 38127 : correct ? 38126 : inspect ? 38121 : multi ? 38119 : wait ? 38118 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -236,6 +239,7 @@ try {
   await verify()
   await progress.locator('article:focus').filter({ hasText: task.slice(0, 8) }).waitFor({ timeout: 3000 })
   if (!inspect) await send(api + '/api/v1/llm/models/canvas-runtime-text', { capability_profile: { tool_results: false } }, 'PATCH')
+  if (takeover) await page.getByText('本窗口正在编辑').waitFor()
   const reopened = wait && page.waitForRequest(r => r.url().endsWith('/editor') && r.method() === 'POST' && r.postDataJSON().action === 'open')
   await page.reload()
   await verify()
@@ -270,7 +274,11 @@ try {
     assert.ok(JSON.stringify(checked.direction_calls.at(-1)).includes(original.shots[0].id))
     assert.deepEqual(checked.media_calls, before.media_calls)
     console.log('reviewed', original.shots[0].id)
-    if (correct) {
+    if (takeover) {
+      await page.getByLabel('遗漏问题与已有尝试').fill('漏掉汽笛尾声')
+      await send(controls, { report_mode: 'hold-review' })
+      await verifyTakeover({ page, progress, click, id, plan, list, original, detail, canvases, controls, send, before })
+    } else if (correct) {
       await page.getByLabel('遗漏问题与已有尝试').fill('漏掉汽笛尾声', { timeout: 4000 })
       if (retry) await page.getByLabel(/有新依据或实质进展/).check({ timeout: 5000 })
       if (choices) await send(controls, { report_mode: 'hold-review' })
@@ -388,3 +396,100 @@ try {
     console.log(id, plan.id, task, adopt ? 'adopted' : 'draft remains pending, tools unavailable, manual enabled')
   }
 } finally { await cleanup() }
+
+async function verifyTakeover({ page, progress, click, id, plan, list, original, detail, canvases, controls, send, before }) {
+  const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
+  await click('授权补声音并复查')
+  const accepted = await receipt
+  const taskId = (await accepted.json()).data.task_id
+  const result = api + '/api/v1/film/tasks/' + taskId + '/result'
+  await progress.getByText(/已保存候选，独立审查未完成 · 待复查/).waitFor({ timeout: 12000 })
+  const pending = await send(result)
+  assert.ok(pending.initiator_user_id)
+  const tabs = await Promise.all([device(), device()])
+  const claim = tab => tab.getByRole('button', { name: '接管方案' })
+  await Promise.all(tabs.map(async tab => {
+    await tab.goto(list)
+    await tab.getByRole('button', { name: plan.name, exact: true }).click()
+    await claim(tab).waitFor()
+  }))
+  // 仅暂停真实自动保存，等旧窗口确认失权后再放行。
+  let writes = 0
+  const blocked = page.waitForRequest(r => r.url().endsWith(plan.id) && r.method() === 'PUT')
+  const release = Promise.withResolvers()
+  await page.route('**/shooting-plans/' + plan.id, async route => {
+    if (route.request().method() === 'PUT') {
+      writes++
+      await release.promise
+    }
+    await route.continue()
+  })
+  await page.getByLabel('方案名称').fill('原窗口未存文字')
+  await blocked
+  const receipts = await Promise.all(tabs.map(async tab => {
+    const response = tab.waitForResponse(r => r.url().endsWith('/editor') &&
+      r.request().postDataJSON()?.action === 'takeover')
+    await claim(tab).click()
+    const reply = await response
+    return { ...reply.request().postDataJSON(), ...(await reply.json()).data }
+  }))
+  assert.equal(receipts[0].expected, receipts[1].expected)
+  assert.equal(receipts.filter(r => r.writable).length, 1)
+  const winner = receipts.findIndex(r => r.writable)
+  const read = storyboardRequests(tabs[1 - winner], controls).send
+  await tabs[winner].getByRole('button', { name: '查看设计进度' }).click()
+  await claim(page).waitFor({ timeout: 6000 })
+  const late = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+  release.resolve()
+  assert.equal((await late).status(), 409)
+  await click('核对并复制输入')
+  assert.match(await page.getByLabel('本窗口输入').inputValue(), /原窗口未存文字/)
+  const old = { edit_token: accepted.request().postDataJSON().edit_token, name: original.name,
+    revision: original.revision, basis_version: original.basis_version }
+  const correction = { corrections: { action: 'adopt', task_ids: [taskId] } }
+  const write = storyboardRequests(tabs[winner], controls).send
+  const current = { ...old, edit_token: receipts[winner].edit_token }
+  await assert.rejects(read(detail, { ...old, edit_token: receipts[1 - winner].edit_token, name: '竞争落选' }, 'PUT'), /409/)
+  const manual = { ...original.shots[0], sound: '人工保留的雨声' }
+  if (editFirst) await write(detail, { ...current, edit_shot: manual }, 'PUT')
+  await send(controls, { report_mode: 'release' })
+  for (let i = 0; i < 40 && (await read(result)).status === 'running'; i++) {
+    await delay(250)
+  }
+  const finished = await read(result)
+  assert.equal(finished.status, 'succeeded', finished.error)
+  assert.equal(finished.progress, 100)
+  assert.equal(finished.result.shots[0].sound, '远处一声汽笛；汽笛渐弱')
+  assert.equal(finished.metadata.plan_id, plan.id)
+  assert.equal(finished.metadata.revision, original.revision)
+  assert.equal(finished.metadata.basis_version, original.basis_version)
+  assert.deepEqual(finished.metadata.inspected_shots, [original.shots[0].id])
+  assert.equal(finished.usage.stages.initial.requests, 2)
+  assert.equal(finished.usage.stages.semantic.requests, 1)
+  assert.equal(finished.usage.plan.requests, 8)
+  assert.equal(finished.initiator_user_id, pending.initiator_user_id)
+  assert.equal(finished.cancel_requested, false)
+  await assert.rejects(send(detail, { ...old, ...correction }, 'PUT'), /409/)
+  if (editFirst) {
+    const updated = await read(detail)
+    assert.deepEqual(updated.shots, [manual])
+    await assert.rejects(write(detail, { ...current, revision: updated.revision, ...correction }, 'PUT'), /409/)
+    assert.deepEqual(await read(detail), updated)
+  } else {
+    await tabs[winner].getByRole('button', { name: '采用局部修正' }).waitFor({ timeout: 8000 })
+    assert.deepEqual(await read(detail), original)
+    await write(detail, { ...current, ...correction }, 'PUT')
+    assert.deepEqual((await read(detail)).shots, [{ ...original.shots[0], sound: '远处一声汽笛；汽笛渐弱' }])
+  }
+  const another = detail.slice(0, detail.lastIndexOf('/') + 1) + crypto.randomUUID()
+  const separate = { edit_token: crypto.randomUUID(), name: '另一方案', basis_version: old.basis_version }
+  const created = await write(another, { ...separate, revision: 0 }, 'PUT')
+  await assert.rejects(write(another, { ...separate, revision: created.revision, ...correction }, 'PUT'), /409/)
+  assert.deepEqual(await read(another), created)
+  assert.equal(writes, 1)
+  assert.deepEqual((await send(controls)).video_posts, before.video_posts)
+  assert.equal((await send(controls)).direction_calls.length, 8)
+  assert.deepEqual((await send(controls)).media_calls, before.media_calls)
+  assert.deepEqual(await read(studio + '/generation-canvases'), canvases)
+  process.stdout.write(['takeover', id, plan.id, taskId, editFirst ? 'edited first' : 'adopted'].join(' ') + '\n')
+}
