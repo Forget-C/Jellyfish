@@ -416,19 +416,20 @@ async def organize(db, project_id, chapter_id, draft_id, body: OrganizationReque
     return await progress(db, row, project_id)
 
 
-async def retry_organization(db, project_id, chapter_id, draft_id, task_id, additional_requests=0):
+async def retry_organization(db, project_id, chapter_id, draft_id, task_id, additional_requests=0, accepted_task_id=None):
     """按失败回执重放一次整理，不能由客户端指定成员或提取任务。"""
     row = await lock_draft(db, project_id, chapter_id, draft_id)
     draft = read_draft(row)
     await storyboard_objects.load_object_statuses(db, project_id, draft)
     if draft.organization_tasks.get(task_id) == 'failed' or dict(draft.clue_tasks).get(task_id) == 'failed':
         await TaskService(db).retry(task_id, request_id=task_id, reject_active=False,
-                                    organization_increment=additional_requests)
+                                    organization_increment=additional_requests, accepted_task_id=accepted_task_id)
     else:
         child = await db.scalar(select(Task).where(
             Task.project_id == project_id, Task.target_type.in_(('storyboard_organization', 'storyboard_clues')),
             Task.target_id == draft.id, Task.retry_of_task_id == task_id))
-        if not child or child.input_snapshot.get('organization_increment', 0) != additional_requests:
+        if (not child or child.input_snapshot.get('organization_increment', 0) != additional_requests
+                or child.input_snapshot.get('accept_duplicate_for_task_id') != accepted_task_id):
             raise HTTPException(409, '请刷新并核对最新对象候选')
         require_task_initiator(db, child)
     return await progress(db, row, project_id)

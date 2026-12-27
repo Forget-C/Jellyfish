@@ -370,6 +370,8 @@ class StoryboardStructureOption(Contract):
 class StoryboardRetry(Contract):
     """使用失败任务的原配置，在同一目标上提交新的文本任务。"""
 
+    accept_duplicate_for_task_id: Identity | None = Field(
+        default=None, description='仅接受指定原任务唯一未决模型调用的重复计费风险，只适用于本次原范围关联重试。')
     request_id: Identity
     basis_token: str | None = Field(default=None, min_length=64, max_length=64)
     use_saved_objects: bool = False

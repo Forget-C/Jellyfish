@@ -45,7 +45,7 @@ def test_failure_card_retry(redo):
             tool('ask_storyboard_question', issue=0, question='两人要坐下交谈吗？', suggestion='两人面对面坐在桌旁。'),
             (json.dumps(dict(intent='answer', reply='坐下便于交谈。')), 'stop')]
     if redo == 'unknown':
-        answers = [('', 'unknown')]
+        answers = [('', 'unknown'), ('', 'unknown')]
     with workload(iter(answers), provider_handler=provider) as (client, _, receipts, launch):
         def get(path):
             return data(client.get(path))
@@ -75,6 +75,19 @@ def test_failure_card_retry(redo):
             response = client.post(tasks, json=fresh)
             assert response.status_code == 409 and "重复" in response.text, response.text
             assert len(receipts) == 1
+            approved = dict(retry, accept_duplicate_for_task_id=task)
+            assert client.post(detail + '/retry', json=dict(approved, accept_duplicate_for_task_id='other')).status_code == 409
+            child = data(client.post(detail + '/retry', json=approved))['task_id']
+            assert data(client.post(detail + '/retry', json=approved))['task_id'] == child
+            assert client.post(detail + '/retry', json=retry).status_code == 409
+            assert client.post(detail + '/retry', json=dict(approved, request_id=str(uuid4()))).status_code == 409
+            target = tasks + '/' + child
+            wait_for(worker, lambda: get(target)['status'] == 'failed')
+            assert get('/api/v1/film/tasks/' + child + '/result')['usage']['plan']['requests'] == 2
+            second = dict(request_id=str(uuid4()), accept_duplicate_for_task_id=child,
+                          basis_token=get(target + '/retry/basis')['basis']['token'])
+            assert client.post(target + '/retry', json=second).status_code == 409
+            assert len(receipts) == 2 and get(detail)['status'] == 'failed'
             return
         assert failure['draft_retained'], failure
         basis = get(detail + '/retry/basis')

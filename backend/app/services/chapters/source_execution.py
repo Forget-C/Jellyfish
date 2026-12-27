@@ -16,6 +16,20 @@ from .source_evidence import delivery_plan
 from .source_reviews import planned_requests, review_key
 
 
+def duplicate_call(task, accepted_task_id):
+    """串行任务以原任务号指明唯一一笔未决调用，缺少调用或归属证据时禁止授权。"""
+    if not task or task.id != accepted_task_id or (task.execution_state or {}).get('request_state') != 'pending':
+        return None
+    calls = (task.execution_progress or {}).get('calls', {})
+    pending = [(key, call) for key, call in calls.items() if call.get('status') == 'reserved']
+    if len(pending) != 1:
+        return None
+    key, call = pending[0]
+    if call.get('scope') and call.get('operation') == task.input_snapshot.get('operation_root') and call.get('digest'):
+        return key
+    return None
+
+
 def storyboard_entry(task):
     """章节候选与工作台分镜共用控制，交付沿用各自授权。"""
     if task.kind in ('directing_storyboard', 'directing_storyboard_check') and task.target_type == 'directing_sequence':

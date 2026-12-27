@@ -43,7 +43,7 @@ from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.chapters.simplification import freeze_editor
 from app.services.chapters.source_reviews import guard_storyboard, plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
-    chapter_entry, finish_source, freeze_preparation, freeze_source, storyboard_entry, note_entry, preparation_key, preparation_limits, reserve_source, settle_late_source, settle_source, source_tool_decision,
+    chapter_entry, duplicate_call, finish_source, freeze_preparation, freeze_source, storyboard_entry, note_entry, preparation_key, preparation_limits, reserve_source, settle_late_source, settle_source, source_tool_decision,
     consistent_source_usage, track_source, transfer_exploration,
 )
 from app.services.chat.lab_activity import analysis_activity, split_operation, start_analysis
@@ -379,7 +379,7 @@ class TaskService:
         await self.db.execute(delete(Task).where(Task.id.in_(task_ids)))
 
     async def retry(self, task_id: str, *, request_id: str, reject_active: bool,
-                    agent_request: dict | None = None, organization_increment: int = 0) -> tuple[Task, bool]:
+                    agent_request: dict | None = None, organization_increment: int = 0, accepted_task_id: str | None = None) -> tuple[Task, bool]:
         """复制原任务输入，按原任务和动作标识重放受理；调用方负责核对业务准入与占用锁。"""
         source = await self._lock(task_id)
         if source is None:
@@ -387,6 +387,8 @@ class TaskService:
         require_task_initiator(self.db, source)
         await require_task_access(self.db, source.project_id, task_id=source.id)
         from app.services.generation_canvas.retirement_upgrade import EXPIRED_REASON, RETIRED_STAGE
+        if accepted_task_id and (source.target_type != 'storyboard_organization' or organization_increment):
+            raise HTTPException(409, '重复计费风险授权只适用于原范围整理重试，不含追加')
         if organization_increment and source.target_type != 'storyboard_organization':
             raise HTTPException(409, '只能追加整理请求')
         if source.stage == RETIRED_STAGE:
@@ -397,7 +399,8 @@ class TaskService:
         ))
         if existing is not None:
             require_task_initiator(self.db, existing)
-            if existing.input_snapshot.get('organization_increment', 0) != organization_increment:
+            if (existing.input_snapshot.get('organization_increment', 0) != organization_increment
+                    or existing.input_snapshot.get('accept_duplicate_for_task_id') != accepted_task_id):
                 raise HTTPException(409, detail='task_request_conflict')
             if agent_request is not None and existing.input_snapshot.get("agent_request") != agent_request:
                 raise HTTPException(409, detail="task_request_conflict")
@@ -437,8 +440,22 @@ class TaskService:
         if source.target_type == 'storyboard_organization':
             if (source.result or {}).get('repair_stop') == 'no_progress':
                 raise HTTPException(409, '整理未取得新依据，请核对后再处理')
+            snapshot.pop('accepted_duplicate_call', None)
+            snapshot.pop('accept_duplicate_for_task_id', None)
+            # 已授权的一次重试不能替后续关联任务接受旧风险。
+            if await self.db.scalar(select(Task.id).where(
+                    Task.project_id == source.project_id, Task.target_type == source.target_type,
+                    Task.target_id == source.target_id, Task.id != task_id,
+                    Task.input_snapshot['operation_root'].as_string() == snapshot.get('operation_root'),
+                    or_(Task.error_code == 'chapter_request_unknown', Task.result['pending_request'].as_boolean().is_(True)))):
+                raise HTTPException(409, '同一操作另有整理请求结果尚未核实')
             if source.error_code == 'chapter_request_unknown' or (source.result or {}).get('pending_request'):
-                raise HTTPException(409, '整理请求结果尚未核实')
+                call = duplicate_call(source, accepted_task_id)
+                if not call:
+                    raise HTTPException(409, '整理请求结果尚未核实')
+                snapshot.update(accepted_duplicate_call=call, accept_duplicate_for_task_id=accepted_task_id)
+            elif accepted_task_id:
+                raise HTTPException(409, '没有可核实的未决整理请求')
             if not snapshot.get('organization_limits'):
                 raise HTTPException(409, '原整理额度无法核实')
             limit = snapshot['organization_limits']['requests']

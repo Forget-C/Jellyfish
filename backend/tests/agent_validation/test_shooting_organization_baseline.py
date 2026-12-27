@@ -10,10 +10,15 @@ from .controlled import BACKEND, CHAPTER, provider, wait_for, workload
 from .shooting_baseline import count_updates, rss, update_metrics
 
 
-@pytest.mark.parametrize('scope', ['unknown', 'extend', 'backtrack', 'proof', 'partial', 'all', 'custom', 'replace', 'move', 'queries', 'limit', 'repeat', 'organization-read', 'followup', 'settled'])
+@pytest.mark.parametrize('scope', ['unknown', 'authorized', 'extend', 'backtrack', 'proof', 'partial', 'all', 'custom', 'replace', 'move', 'queries', 'limit', 'repeat', 'organization-read', 'followup', 'settled'])
 def test_manual_organization(scope):
     assert not (BACKEND / '.env').exists()
+    accepted_risk = scope == 'authorized'
+    if accepted_risk:
+        scope = 'unknown'
     with workload(answers(scope), provider_handler=provider) as (client, database, receipts, launch):
+        if accepted_risk:
+            client.patch('/api/v1/llm/models/model', json=dict(capability_profile=dict(max_output_tokens=4096))).raise_for_status()
         def data(response):
             assert response.is_success, response.text
             return response.json()['data']
@@ -132,6 +137,22 @@ def test_manual_organization(scope):
                 replay = dict(body, request_id=str(uuid4()))
                 assert client.post(path + '/object-organization', params=query, json=replay).status_code == 409
                 assert len(receipts) == 3
+                if not accepted_risk:
+                    return
+                approval = dict(query, accept_duplicate_for_task_id=task)
+                assert client.post(retry_path, params=dict(approval, additional_requests=1)).status_code == 409
+                assert client.post(retry_path, params=dict(query, accept_duplicate_for_task_id='other')).status_code == 409
+                child, = data(client.post(retry_path, params=approval))['organization_tasks']
+                assert child != task
+                assert child in data(client.post(retry_path, params=approval))['organization_tasks']
+                assert client.post(retry_path, params=query).status_code == 409
+                child_path = '/api/v1/film/tasks/' + child
+                wait_for(worker, lambda: data(client.get(child_path + '/status'))['status'] in ('succeeded', 'failed'))
+                assert len(receipts) == 4, data(client.get(child_path + '/result'))
+                assert data(client.get(child_path + '/result'))['usage']['plan']['requests'] == 4
+                again = path + '/object-organization/' + child + '/retry'
+                assert client.post(again, params=query).status_code == 409
+                assert data(client.get(result + '/result'))['result'] == outcome['result']
                 return
             if scope == 'extend':
                 assert len(receipts) == 3

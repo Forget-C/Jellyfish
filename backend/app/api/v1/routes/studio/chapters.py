@@ -813,10 +813,13 @@ async def organize_storyboard_objects(chapter_id: str, project_id: str, draft_id
              operation_id='retry_storyboard_object_organization')
 async def retry_storyboard_object_organization(chapter_id: str, project_id: str, draft_id: UUID, task_id: str,
                                                additional_requests: int = Query(default=0, ge=0, le=11),
+                                               accept_duplicate_for_task_id: str | None = Query(
+                                                   default=None, min_length=1, max_length=64,
+                                                   description='仅接受指定原整理任务唯一未决调用的重复计费风险，不能同时追加额度。'),
                                                db: AsyncSession = Depends(model_retry_db, scope="function")) -> ApiResponse[storyboards.DraftRead]:
     """仅重试失败的对象整理，不重新提取对象。"""
     return success_response(await storyboard_generation.retry_organization(
-        db, project_id, chapter_id, draft_id, task_id, additional_requests))
+        db, project_id, chapter_id, draft_id, task_id, additional_requests, accept_duplicate_for_task_id))
 
 
 @router.post('/{chapter_id}/storyboard-drafts/{draft_id}/object-batch', operation_id='extract_storyboard_object_batch',

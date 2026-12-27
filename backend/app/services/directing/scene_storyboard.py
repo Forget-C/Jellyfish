@@ -53,6 +53,7 @@ from app.services.studio.file_usages import upsert_file_usage
 from app.schemas.task import TaskCreatedRead
 from app.services.one_shot_tasks import submit_one_shot_task
 from app.services.one_shot_agents import SAVED_STORYBOARD_CHECK
+from app.services.chapters.source_execution import duplicate_call
 from app.services.task_service import AWAITING_STORYBOARD_ANSWER, TaskService, require_task_initiator
 
 
@@ -202,6 +203,10 @@ class SceneStoryboardService(SceneObjectService):
             raise RevisionConflict('处理建议已变化，请重新核对')
         other_intent = body.regenerate or body.targeted_repair or body.review_plan
         review_only = self._review_source(failed) or failed.kind == STORYBOARD_CHECK_KIND
+        if body.accept_duplicate_for_task_id and (
+                other_intent or review_only or body.use_saved_objects or not body.basis_token
+                or failed.input_snapshot.get('production_plan_source') or body.correction_notes or body.structure_choice_id):
+            raise RevisionConflict('仅可接受原范围重试的重复计费风险')
         if body.correction_notes.strip() and (other_intent or review_only):
             raise ValueError("纠错意见仅用于分镜结构纠错")
         if body.regenerate and (body.structure_choice_id or body.targeted_repair or body.review_plan):
@@ -220,14 +225,15 @@ class SceneStoryboardService(SceneObjectService):
             return await self._retry_production(chapter_id, sequence_id, failed, body)
         request = self._retry_request(failed, body.request_id, body.basis_token, use_saved=body.use_saved_objects)
         return await self._submit(chapter_id, sequence_id, request,
-                                  canvas_id=failed.input_snapshot['canvas_id'], failed=failed, regenerate=body.regenerate, structure_choice_id=body.structure_choice_id, correction_notes=body.correction_notes.strip())
+                                  canvas_id=failed.input_snapshot['canvas_id'], failed=failed, regenerate=body.regenerate,
+                                  accepted_task_id=body.accept_duplicate_for_task_id, structure_choice_id=body.structure_choice_id, correction_notes=body.correction_notes.strip())
 
     @staticmethod
     def _retry_request(failed: Task, request_id: str, basis_token: str | None = None, *,
                        use_saved: bool = False) -> StoryboardReextractRequest:
         """保留原任务实际文本模型，单独记录本次确认依据。"""
         config = {**{key: value for key, value in failed.input_snapshot['storyboard_request'].items()
-                     if key not in ('regenerate', 'structure_choice_id', 'correction_notes')}, 'request_id': request_id,
+                     if key not in ('regenerate', 'structure_choice_id', 'correction_notes', 'accept_duplicate_for_task_id')}, 'request_id': request_id,
                   'basis_token': basis_token, 'use_saved_objects': use_saved}
         config['text_model_id'] = failed.input_snapshot['model_id']
         return StoryboardReextractRequest.model_validate(config)
@@ -604,7 +610,7 @@ class SceneStoryboardService(SceneObjectService):
         if confirmed.object_task_active and (not body.use_saved_objects or not confirmed.preparation_revision):
             raise RevisionConflict('对象提取进行中，请等待或明确使用已保存对象继续')
 
-    async def _check_generation_risk(self, sequence_id, canvas_id, basis_token):
+    async def _check_generation_risk(self, sequence_id, canvas_id, basis_token, accepted_task_id):
         """相同生成依据的新画布或同画布再提，换请求号不能清除未核实外发。"""
         if not canvas_id and not basis_token:
             return
@@ -615,17 +621,19 @@ class SceneStoryboardService(SceneObjectService):
             Task.input_snapshot['production_plan_source'].as_string().is_(None),
             Task.input_snapshot['review_retry_from'].as_string().is_(None)))
         if any(row.error_code == 'chapter_request_unknown'
-               or (row.execution_state or {}).get('request_state') == 'pending' for row in prior):
+               or (row.execution_state or {}).get('request_state') == 'pending' for row in prior if row.id != accepted_task_id):
             raise RevisionConflict('上次模型请求结果未核实，重试可能重复计费，请先核对回执')
 
     async def _submit(self, chapter_id: str, sequence_id: str, body: StoryboardRequest,
-                      *, canvas_id: str | None = None, failed: Task | None = None, regenerate: bool = False,
+                      *, canvas_id: str | None = None, failed: Task | None = None, regenerate: bool = False, accepted_task_id=None,
                       structure_choice_id: str | None = None, correction_notes: str = "") -> StoryboardTaskRead:
         sequence, chapter = await self._scene(chapter_id, sequence_id, lock=True)
         request = body.model_dump(mode='json')
         original = failed if failed and not regenerate and not body.use_saved_objects else None
         retry_parent = failed if failed and body.interactive else original
         retry_parent_id = retry_parent.id if retry_parent else None
+        if accepted_task_id:
+            request['accept_duplicate_for_task_id'] = accepted_task_id
         if correction_notes:
             request['correction_notes'] = correction_notes
         if regenerate:
@@ -645,10 +653,13 @@ class SceneStoryboardService(SceneObjectService):
             return await self._storyboard_read(existing)
         if not sequence.is_current:
             raise RevisionConflict('历史场次不能重新提取或重试分镜' if canvas_id else '历史场次不能新建分镜画布')
-        await self._check_generation_risk(sequence_id, canvas_id, body.basis_token)
+        accepted_call = duplicate_call(failed, accepted_task_id)
+        if accepted_task_id and not accepted_call:
+            raise RevisionConflict('无法核实指定的重复计费风险')
+        await self._check_generation_risk(sequence_id, canvas_id, body.basis_token, accepted_task_id)
         if failed:
             await self._ensure_not_retried(sequence_id, failed.id)
-            if failed.error_code == "chapter_request_unknown" or (failed.execution_state or {}).get("request_state") == "pending":
+            if not accepted_call and (failed.error_code == "chapter_request_unknown" or (failed.execution_state or {}).get("request_state") == "pending"):
                 raise RevisionConflict("上次模型请求结果未核实，重试可能重复计费，请先核对回执")
             if body.interactive and regenerate and not body.basis_token:
                 raise RevisionConflict("重新生成前请核对当前画布和全部镜头的影响范围")
@@ -756,7 +767,7 @@ class SceneStoryboardService(SceneObjectService):
             snapshot={'scene_admission_order': await self._next_scene_task_order(sequence_id), 'storyboard_request': request, 'chapter_id': chapter.id, 'canvas_id': canvas.id,
                       'reextract_canvas_id': canvas_id, **execution, 'run_args': args,
                       'review_protected_designs': sorted(protected), 'review_basis': review_basis,
-                      **authorization,
+                      **authorization, **({'accepted_duplicate_call': accepted_call} if accepted_call else {}),
                       **({'review_current_document': current} if canvas_id else {})})
         if failed and body.interactive:
             text = ('同意建议，在原画布继续处理分镜。' if 'structure_resume' in args
