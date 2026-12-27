@@ -1,5 +1,6 @@
 """受理后变更模型设置，核对分镜、卡片和外貌文字的实际外发。"""
 from contextlib import closing
+from hashlib import sha256
 import json
 import sqlite3
 from uuid import uuid4
@@ -60,7 +61,8 @@ def test_shooting_model(mode, entry):
                                    json=dict(action='optimize', text='短发'))
             change(client, mode)
             result = execute(client, launch(), accepted)
-            frozen(result['task_id'])
+            task = result['task_id']
+            frozen(task)
             blocked = mode in ('service', 'model')
             assert result['status'] == ('failed' if blocked else 'succeeded'), result
             assert len(receipts) == int(not blocked)
@@ -94,6 +96,11 @@ def test_shooting_model(mode, entry):
                 data(client.patch(MODEL, json=dict(name='gpt-4o')))
                 data(client.patch(PROVIDER, json=dict(base_url=original)))
             if mode == 'rotation':
+                data(client.post('/api/v1/llm/providers', json=dict(id='other', name='other', provider_key='openai',
+                                                                   api_key='synthetic', base_url=original)))
+                data(client.patch(MODEL, json=dict(provider_id='other')))
+                assert client.post(path, json=command).status_code == 409 and len(receipts) == 4
+                data(client.patch(MODEL, json=dict(provider_id='provider')))
                 change(client, 'tools')
             answer = data(client.post(path, json=command))
             assert data(client.post(path, json=command)) == answer
@@ -102,3 +109,18 @@ def test_shooting_model(mode, entry):
             assert receipts[-1]['request']['model'] == 'gpt-4o'
             result = data(client.get('/api/v1/film/tasks/' + task + '/result'))
             assert result['usage']['plan']['requests'] == 5
+
+        if receipts:
+            with closing(sqlite3.connect(database)) as db:
+                state = json.loads(db.execute('SELECT execution_progress FROM tasks WHERE id=?', (task,)).fetchone()[0])
+            if entry == 'text':
+                records = list(state['requests'].values())
+            else:
+                direct = state['confirmation_feedback'][command['feedback_id']]
+                records = [*state['calls'].values(), *direct['requests'].values()]
+            for item, record in zip(receipts, records, strict=True):
+                body = item['request']
+                payload = json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode()
+                assert record['digest'] == sha256(payload).hexdigest()
+                assert record['input'] == len(payload)
+                assert record['output'] == body['max_tokens']
