@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { reviewReferences } from './storyboardObjectMenu.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { migratePortraitFixture } from './portraitCutover.mjs'
 import { storyboardCanvasApi, storyboardCanvasPath, withFixedSource } from './storyboard-canvas-fixture.mjs'
@@ -130,5 +131,27 @@ try {
   binding.file_id = file_id
   await send(target, copy(), 'PUT')
   assert.equal((await send(target)).document.cards.find(item => item.id === 'lin').image_binding.file_id, file_id)
+  // chapterDelivery 曾依赖此 PATCH 成功触发失效。重放必须拒绝并保留原位置。
+  const album = await send(images)
+  const patch = await page.request.patch(images + '/' + album.items[0].id, { data: { file_id: 'costume-image' } })
+  assert.equal(patch.status(), 409, await patch.text())
+  assert.deepEqual(await send(images), album)
+  assert.deepEqual((await send(draft + query)).contexts, previous.contexts)
+  await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=history-chapter&draft=' + previous.id)
+  await reviewReferences(page)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('改选已确认参考').click()
+  await page.getByRole('img', { name: '林渡已选参考图' }).waitFor()
+  assert.equal(await page.getByLabel('林渡的项目参考').count(), 0)
+  await button('清除关联').click()
+  const clearedDraft = page.waitForResponse(r => r.url().includes('/context?') && r.request().method() === 'PUT')
+  await button('保存对象参考').click()
+  assert.ok((await clearedDraft).ok())
+  await page.reload()
+  const [textOnly] = (await send(draft + query)).contexts.s1.objects
+  assert.equal(textOnly.id, previous.contexts.s1.objects[0].id)
+  assert.equal(textOnly.name, '林渡')
+  assert.equal(textOnly.asset_id, null)
+  assert.equal(textOnly.image_file_id, null)
   await check()
 } finally { await next.cleanup() }
