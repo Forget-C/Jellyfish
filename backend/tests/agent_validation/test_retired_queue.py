@@ -7,15 +7,15 @@ import sys
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core.identity import SingleUserIdentityProvider
-from app.core.tenant_access import TenantAccess
 from app.models import Chapter, Project, Task
 from app.services.task_claim import maintain_queue
 from app.services.task_service import TaskService
 from tests.isolated_mysql import TARGET_ENV, isolated_mysql_url
 from tests.simplification_baseline import workload
+from tests.support.tenant import business_sessions
 from tests.test_execution_preflight import rehearsal
 from .controlled import provider
 
@@ -84,8 +84,8 @@ async def replay(url):
         sessions = async_sessionmaker(engine)
         await maintain_queue(sessions, restart='new')
         await maintain_queue(sessions)
-        principal = await SingleUserIdentityProvider().current()
-        async with TenantAccess(principal, engine).sessions().begin() as db:
+        business = await business_sessions(engine)
+        async with business.begin() as db:
             service = TaskService(db)
             for key in ACTIVE:
                 assert await service.reserve_claim(key, 'new', poll=False) is None
@@ -95,6 +95,11 @@ async def replay(url):
                 assert row.error_message == '升级中断' and row.finished_at and not row.worker_instance_id
                 assert row.input_snapshot == dict(request_id='submit-' + key)
                 assert row.result == dict(receipt=key)
+            for key in ACTIVE + DONE:
+                for request_id in ('submit-' + key, 'new-' + key):
+                    with pytest.raises(HTTPException) as expired:
+                        await service.retry(key, request_id=request_id, reject_active=True)
+                    assert expired.value.status_code == 409 and expired.value.detail == 'task_retry_basis_unavailable'
             assert await db.scalar(sa.select(sa.func.count()).select_from(Task)) == 6
     finally:
         await engine.dispose()

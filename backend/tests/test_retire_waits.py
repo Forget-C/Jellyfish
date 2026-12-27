@@ -116,14 +116,27 @@ async def test_retire_waits(loopback):
                     await start_waiting(db, 'p', row)
                     session = await db.get(CanvasAssistantSession, canvas)
                     assert (await enqueue_message(db, session, command, [])).state == 'removed'
+                    for changed in (
+                        dict(text='另一份正文'),
+                        dict(canvas_references=[dict(canvas_id='other', card_ids=['target'])]),
+                        dict(attachment_file_ids=['other-file']),
+                    ):
+                        altered = CanvasAssistantMessage.model_validate({**command.model_dump(), **changed})
+                        with pytest.raises(HTTPException) as conflict:
+                            await enqueue_message(db, session, altered, [])
+                        assert conflict.value.status_code == 409 and conflict.value.detail == 'Queue request already used'
+                    with pytest.raises(HTTPException) as inactive:
+                        await enqueue_message(db, session, command.model_copy(update={'request_id': 'new'}), [])
+                    assert inactive.value.status_code == 409 and inactive.value.detail == 'No active assistant turn'
                     assert not await pending_queue(db, canvas)
                     assert (await ApprovalService(db).read_decision(access, decision)).source == 'automatic'
                     receipt = await CanvasGenerationApprovals(db).read_receipt(access, decision)
                     assert receipt.state == 'cancelled' and not receipt.admission
-                    with pytest.raises(HTTPException) as expired:
-                        await canvas_runs(db, None).submit(canvas, CanvasRunSubmit(
-                            request_id=receipt.generation_request_id, preview_token=token))
-                    assert expired.value.detail['code'] == 'PREVIEW_STALE'
+                    for request_id in (receipt.generation_request_id, 'new'):
+                        with pytest.raises(HTTPException) as expired:
+                            await canvas_runs(db, None).submit(canvas, CanvasRunSubmit(
+                                request_id=request_id, preview_token=token))
+                        assert expired.value.detail['code'] == 'PREVIEW_STALE'
                     assert not (await canvas_runs(db, None).snapshot(canvas)).runs
                     await db.commit()
                     assert not await db.scalar(select(Task.id))
