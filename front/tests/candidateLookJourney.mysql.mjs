@@ -262,10 +262,10 @@ try {
     assert.equal(member.actual_actor.id, person.id)
     assert.equal(member.file_id, job.generation.file_id)
     assert.equal(member.view_angle, angle)
-    assert.equal(basis.action, ['create', 'append', 'remake', 'edit'][number - 4])
+    assert.equal(basis.action, ['create', 'append', 'edit', 'remake', 'trial'][number - 4])
     assert.equal(job.archived_file_id, member.file_id)
     assert.deepEqual(basis.references.map(ref => [ref.file_id, ref.role]), refs)
-    if (number === 4) {
+    if (number === 4 || number === 7) {
       for (const phrase of ['巡夜银扣', '图 1：身份参考', '图 2：服装参考', '图 3：道具参考']) assert.ok(prompt.includes(phrase))
     }
     assert.equal(basis.look_id, look.id)
@@ -313,8 +313,11 @@ try {
   assert.equal(await field('角色设定').inputValue(), '身份秘密。外貌：短发。服装：黑衣。')
   await button('默认演员 · 江涛').click()
   await page.getByRole('radio', { name: '张晨', exact: true }).check()
+  await page.getByText('从「江涛」换为「张晨」。保留演员档案、角色设定、长期参考和已有定妆照。', { exact: true }).waitFor()
   await button('保存选角').click()
   await button('默认演员 · 张晨').waitFor()
+  assert.deepEqual(await send(looks), [savedLook])
+  assert.equal((await send(role)).references[0].file_id, unused.file_id)
   await enter('工装')
   await button('生成定妆照').click()
   await button('本次演员 · 江涛').waitFor()
@@ -326,24 +329,48 @@ try {
   assert.equal(source.is_primary, false)
 
   await enter('工装')
+  const group = page.getByRole('group').filter({ has: page.locator('img[src*="' + source.file_id + '"]') })
+  await group.getByRole('button', { name: '局部修改', exact: true }).click()
+  await page.getByLabel('修改要求').fill('右肩加银扣')
+  await page.getByLabel('保持内容').fill('保留袖口')
+  const result = await generate('工装', actor, 'LEFT', [[source.file_id, 'design']], 6, source)
+  assert.notEqual(result.id, source.id)
+
+  await enter('工装')
   await page.getByRole('group', { name: /^正面/ }).getByRole('button', { name: '按新人重制' }).click()
   const remake = '工装 · 张晨'
   assert.equal(await page.getByLabel('新套名称').inputValue(), remake)
   await button('保存并配置生成').click()
   await button('移除参考：张晨').waitFor()
-  const fresh = await generate(remake, replacement, 'FRONT', [[next.file_id, 'identity']], 6)
+  for (const [kind, name] of [['服装', '夹克'], ['道具', '眼镜']]) {
+    await add(kind, name)
+    await button('应用参考').click()
+  }
+  await page.getByLabel('本次附加要求').fill('巡夜银扣')
+  const fresh = await generate(remake, replacement, 'FRONT', [
+    [next.file_id, 'identity'], [coat.file_id, 'costume'], [glasses.file_id, 'prop'],
+  ], 7)
   await enter('工装')
-  const group = page.getByRole('group').filter({ has: page.locator('img[src*="' + source.file_id + '"]') })
-  await group.getByRole('button', { name: '局部修改', exact: true }).click()
-  await page.getByLabel('修改要求').fill('右肩加银扣')
-  await page.getByLabel('保持内容').fill('保留袖口')
-  const result = await generate('工装', actor, 'LEFT', [[source.file_id, 'design']], 7, source)
-  assert.notEqual(result.id, source.id)
+  await page.getByRole('group', { name: /^正面/ }).getByRole('button', { name: '按新人重制' }).click()
+  await button('在原套试做').click()
+  await page.locator('.ant-space').filter({ has: page.locator('img[src*="' + front.file_id + '"]') })
+    .filter({ has: page.getByRole('checkbox', { name: /江涛.*仅作造型参考/ }) }).last()
+    .getByRole('checkbox', { name: /江涛.*仅作造型参考/ }).check()
+  const attempted = await generate('工装', replacement, 'FRONT', [[next.file_id, 'identity'], [front.file_id, 'design']], 8)
 
   const before = await send(looks)
   const work = before.find(look => look.name === '工装')
   const updated = before.find(look => look.name === remake)
-  assert.equal(work.images.length, 3)
+  assert.equal(work.images.length, 4)
+  assert.equal(work.images.find(row => row.id === attempted.id).actual_actor.id, replacement.id)
+  assert.deepEqual((await send(path + '/removal')).roles, [])
+  assert.deepEqual((await send(entities + 'actor/' + replacement.id + '/removal')).roles, ['林渡'])
+  for (const look of before) {
+    for (const image of look.images) {
+      const file = await send(studio + '/files/' + image.file_id)
+      assert.ok(file.asset_locations.some(row => row.look_id === look.id && row.look_image_id === image.id))
+    }
+  }
   for (const original of [front, source, result]) {
     const image = work.images.find(row => row.id === original.id)
     assert.equal(image.file_id, original.file_id)
@@ -408,7 +435,7 @@ try {
     recordEvidence({ name, images, decision: other ? actor.id : null })
   }
   const runtime = await send(controls)
-  assert.equal(runtime.media_calls.length, 7)
+  assert.equal(runtime.media_calls.length, 8)
   assert.deepEqual(runtime.calls, [])
   recordEvidence({ media: runtime.media_calls.length, calls: runtime.calls })
 } finally {
