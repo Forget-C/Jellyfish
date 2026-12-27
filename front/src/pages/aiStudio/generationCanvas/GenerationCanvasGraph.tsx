@@ -1635,10 +1635,11 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
           <DetailRenderer productionAssociation={!sourceStack && productionRoles[detailCard.type || ''] && <ModelProduction key={detailCard.id} document={document}
             target={detailCard.id} disabled={!!detailReadonly} onSelect={id => setProduction({ source: id, target: detailCard.id })} />}
             defaultImageModelId={modelDefaults?.default_image_model_id}
+            smartRequest={diagnosticTarget?.writePrompt === 'smart'}
             promptRequest={diagnosticTarget?.writePrompt && diagnosticTarget.cardId === detailCard.id ? diagnosticTarget.serial : undefined}
             onLocateProduction={(id, write) => {
               if (write) {
-                navigateInspection.current(id, { cardId: id, serial: Date.now(), writePrompt: true })
+                navigateInspection.current(id, { cardId: id, serial: Date.now(), writePrompt: write })
                 return
               }
               clearSelection()

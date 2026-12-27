@@ -7,6 +7,7 @@ import { useUiText } from '../../../uiText'
 import type { CardRendererProps } from './rendererRegistry'
 import { VIDEO_MODES } from '../models/MediaCapabilityFields'
 import { VideoPlanUpdate, appliedVideo, videoChanges } from './VideoPlanUpdate'
+import { BatchWriting } from './BatchWriting'
 import { ShotJoin } from './ShotJoin'
 import { CanvasModelSelect } from './CanvasModelSelect'
 import { productionLabels, roleByPurpose } from './ShotProductions'
@@ -385,7 +386,7 @@ export function ShotPlanning(props: Props & Pick<CardRendererProps, 'onLocatePro
     setCreated(undefined)
     onLocateProduction?.(single, true)
   }, [single, onLocateProduction])
-  const locate = (id: string, write: boolean) => {
+  const locate = (id: string, write: boolean | 'smart') => {
     close()
     onLocateProduction?.(id, write)
   }
@@ -414,7 +415,9 @@ export function ShotPlanning(props: Props & Pick<CardRendererProps, 'onLocatePro
           {t('请先创建生成卡或关联已有生成卡')}
           <WorkbenchButton onClick={() => setOpen('create')}>{t('规划并创建')}</WorkbenchButton>
         </>}
-        {targets.map(link => {
+        {open === 'write' && targets.length > 1
+          ? <BatchWriting {...props} targets={targets} locate={locate} close={close} />
+          : targets.map(link => {
           const at = positions.findIndex(position => position.position_id === link.position_id)
           return <WorkbenchButton key={link.model_card_id} onClick={() => locate(link.model_card_id, open === 'write')}>
             {t(productionLabels[link.role])} {at >= 0 && at + 1} · {link.model_card_id.slice(0, 8)}
