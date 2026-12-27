@@ -5,6 +5,15 @@ import pytest
 from tests.test_generation_canvas_api import canvas_client, canvas_file_store  # noqa: F401
 
 
+async def seed_existing_dynamic(sessions, canvas_id, document):
+    """模拟旧版已保存的角色动态卡，公开 API 只可沿用原绑定。"""
+    from app.models.generation_canvas import GenerationCanvas
+    async with sessions.begin() as db:
+        canvas = await db.get(GenerationCanvas, canvas_id)
+        card = next(c for c in document["cards"] if c["id"] == "ref")
+        canvas.document = {**canvas.document, "cards": [*canvas.document["cards"], card]}
+
+
 @pytest.mark.asyncio
 async def test_scene_reference_tracks_selection_and_keeps_story_identity(canvas_client, canvas_file_store):
     from app.models.studio import Chapter, Character, CharacterImage, FileItem
@@ -30,6 +39,10 @@ async def test_scene_reference_tracks_selection_and_keeps_story_identity(canvas_
         assert rejected.status_code == 422
         assert rejected.json()['detail']['code'] == 'INVALID_SCENE_OBJECT_SOURCE'
     doc['cards'][0]['scene_object_source']['sequence_id'] = 'scene'
+    rejected = await client.put(url, json={'request_id': 'new', 'expected_revision': 0, 'document': doc})
+    assert rejected.status_code == 422
+    assert rejected.json()['detail']['code'] == 'INVALID_SCENE_OBJECT_SOURCE'
+    await seed_existing_dynamic(canvas_file_store['sessions'], canvas['id'], doc)
     saved = await client.put(url, json={'request_id': 'dynamic', 'expected_revision': 0, 'document': doc})
     assert saved.status_code == 200, saved.text
     async def image():
@@ -92,6 +105,7 @@ async def test_dynamic_image_run_freezes_actual_file_after_selection_is_cleared(
     port = 'image' if modality == 'image' else 'first_frame'
     runtime.document['edges'] = [{'id': 'ref-image', 'source_card': 'ref', 'source_port': 'image', 'target_card': model_card_id, 'target_port': port}]
     runtime.document['input_order'] = {model_card_id: {port: ['ref-image']}}
+    await seed_existing_dynamic(runtime.sessions, runtime.canvas_id, runtime.document)
     saved = await runtime.client.put(runtime.url, json={'request_id': 'dynamic-run', 'expected_revision': 2, 'document': bind_document_prompts(runtime.document)})
     assert saved.status_code == 200, saved.text
     preview = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': model_card_id})).json()['data']
@@ -143,6 +157,7 @@ async def test_scene_reference_publishes_stable_angle_positions(canvas_client, c
     document = canvas['document']
     document['cards'] = [{'id': 'ref', 'type': 'reference.character', 'name': '张三',
         'scene_object_source': {'sequence_id': 'angles-scene', 'object_id': 'zhang'}}]
+    await seed_existing_dynamic(canvas_file_store['sessions'], canvas['id'], document)
     saved = await canvas_client.put(url, json={'request_id': 'angles', 'expected_revision': 0, 'document': document})
     assert saved.status_code == 200, saved.text
     outputs = (await canvas_client.get(url + '/cards/ref/outputs')).json()['data']['outputs']
@@ -178,6 +193,7 @@ async def test_multiple_dynamic_views_keep_one_story_object_and_missing_view_blo
         'canvas_id': runtime.canvas_id, 'card_id': 'ref', 'port_id': 'image', 'position': pos}} for pos in [0, 2]]}
     document['edges'] = [{'id': 'ref-image', 'source_card': 'ref', 'source_port': 'image', 'target_card': 'image', 'target_port': 'image'}]
     document['input_order'] = {'image': {'image': ['ref-image']}}
+    await seed_existing_dynamic(runtime.sessions, runtime.canvas_id, document)
     saved = await runtime.client.put(runtime.url, json={'request_id': 'multiple', 'expected_revision': 2, 'document': bind_document_prompts(document)})
     assert saved.status_code == 200, saved.text
     compiled = (await runtime.client.get(runtime.url + '/cards/image/compile')).json()['data']

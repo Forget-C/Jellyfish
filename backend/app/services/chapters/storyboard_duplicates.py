@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from pydantic import Field
 
 from app.core.contracts.directing.common import Contract, Identity
-from app.services.chapters import storyboard_undo
+from app.services.chapters import storyboard_candidates, storyboard_undo
 from app.services.chapters.storyboard_appearances import validate_appearances
 from app.services.chapters.storyboard_context import SceneContext, invalidate_runs
 from app.services.chapters.storyboard_identity import overview
@@ -110,6 +110,8 @@ def _combine(row, context, review, keep, extra, reference, body, detail):
     primary, removed = keep.candidate.id, extra.candidate.id
     asset = reference.asset_id if reference else None
     image = reference.image_file_id if reference else None
+    if reference is not keep:
+        storyboard_candidates.check_new_reference(keep.candidate.kind, asset)
     if keep.adopted:
         saved = next(item for item in context.objects if item.id == primary)
         saved.description = body.description.strip()

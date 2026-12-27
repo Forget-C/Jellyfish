@@ -15,7 +15,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.scripts.character_originals import original_records, verify
 from app.scripts.character_people import people_inventory
 from app.config import settings
-from app.models import Character, CharacterImage, CharacterLook, FileItem, Project
+from app.models.directing import Sequence, StoryboardDraft
+from app.models import Chapter, Character, CharacterImage, CharacterLook, FileItem, Project
 
 
 def inventory_url():
@@ -27,6 +28,32 @@ def inventory_url():
             or url.database.casefold() == (make_url(settings.database_url).database or "").casefold()):
         raise ValueError
     return url
+
+
+async def dynamic_references(connection, project_id):
+    """场次选用按主图及角度默认解析，未交付章节草稿仍会复核原主图。"""
+    scenes, drafts = defaultdict(list), defaultdict(list)
+    query = select(Sequence.chapter_id, Sequence.id, Sequence.object_preparation).join(Chapter).where(
+        Chapter.project_id == project_id).order_by(Sequence.id)
+    for chapter, sequence, prepared in await connection.execute(query):
+        for item in (prepared or {}).get("objects", []):
+            if item["kind"] == "character" and item.get("asset_id"):
+                scenes[item["asset_id"]].append({"chapter_id": chapter, "sequence_id": sequence, "object_id": item["id"]})
+    query = select(StoryboardDraft.chapter_id, StoryboardDraft.id, StoryboardDraft.contexts,
+                   StoryboardDraft.candidate_edits).join(Chapter).where(
+        Chapter.project_id == project_id, StoryboardDraft.stage != "delivered").order_by(StoryboardDraft.id)
+    for chapter, draft, contexts, edits in await connection.execute(query):
+        for scene, context in (contexts or {}).items():
+            for item in context.get("objects", []):
+                if item["kind"] == "character" and item.get("asset_id"):
+                    drafts[item["asset_id"]].append({"chapter_id": chapter, "draft_id": draft, "scene_id": scene,
+                                                     "object_id": item["id"], "file_id": item.get("image_file_id")})
+        for scene, batch in (edits or {}).items():
+            for key, item in batch["items"].items():
+                if item.get("reference_changed") and item.get("asset_id"):
+                    drafts[item["asset_id"]].append({"chapter_id": chapter, "draft_id": draft, "scene_id": scene,
+                                                     "candidate_id": key, "file_id": item.get("image_file_id")})
+    return scenes, drafts
 
 
 async def inventory(connection, tenant_id, project_id):
@@ -65,10 +92,15 @@ async def inventory(connection, tenant_id, project_id):
     ).where(Character.project_id == project_id).order_by(CharacterImage.id)
     people = await people_inventory(connection, tenant_id, project_id)
     blocked_roles = {item["id"] for item in people["characters"] if item["decision"] == "blocked"}
+    scenes, drafts = await dynamic_references(connection, project_id)
     members = []
     for row in (await connection.execute(statement)).mappings():
         dependent = dependencies[row.member_id]
-        if dependent:
+        scene_refs = scenes[row.character_id] if row.is_primary or row.is_view_default else []
+        draft_refs = [ref for ref in drafts[row.character_id] if row.is_primary or ref["file_id"] == row.file_id]
+        if scene_refs or draft_refs:
+            decision, reason = "blocked", "场次对象或分镜草稿仍需核对角色主图或视角默认图"
+        elif dependent:
             decision, reason = "blocked", "仍有参考依赖旧成员"
         elif row.character_id in blocked_roles:
             decision, reason = "blocked", "选角指向失效对象或其他范围，需单独核对"
@@ -76,7 +108,8 @@ async def inventory(connection, tenant_id, project_id):
             decision, reason = "review", "空槽或原件信息不足，需人工核实"
         else:
             decision, reason = "candidate", "仅拟解除旧档案成员，保留原件和固定参考，其他使用与原件仍需核实"
-        members.append({**row, "fixed_references": fixed[row.file_id], "member_references": dependent,
+        members.append({**row, "scene_references": scene_refs, "draft_references": draft_refs,
+                        "fixed_references": fixed[row.file_id], "member_references": dependent,
                         "decision": decision, "reason": reason})
     report = {"tenant_id": tenant_id, "project_id": project_id, "members": members}
     await original_records(connection, report, positions)

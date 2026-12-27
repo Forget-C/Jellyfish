@@ -510,7 +510,7 @@ class NamedImageReferenceCard(CardDefinition):
     object_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
     name_binding: OutputIdentity | None = None
     image_binding: ReferenceImageBinding | None = None
-    scene_object_source: SceneObjectSource | None = None
+    scene_object_source: SceneObjectSource | None = Field(default=None, description="角色动态来源仅可在原卡沿用，新增角色图片请从图片内容卡固定选用。")
     input_ports: ClassVar[tuple[str, ...]] = ('name', 'image_source')
     output_ports: ClassVar[tuple[str, ...]] = ('image', 'object')
 
