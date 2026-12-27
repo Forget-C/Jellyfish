@@ -42,6 +42,8 @@ const reviewCalls = []
 const reviewInputs = []
 const prompts = []
 const locationRequests = []
+const proposalOnly = process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
+const proposalRequests = []
 const observed = []
 const replyGates = new Map()
 const multipleToolRequest = '核对连续与并行画布读取'
@@ -92,6 +94,7 @@ const provider = createHttpServer(async (request, response) => {
     return
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
+  if (proposalOnly) proposalRequests.push(messages)
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
   if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && !tools && stream) {
     const delta = { role: 'assistant', content: feedbackText }
@@ -599,7 +602,7 @@ const provider = createHttpServer(async (request, response) => {
           target: { kind: 'model_prompt_segment', segment_id: 'text', match_text: '快速推近' }, text: '缓慢推近' })] },
       ]) }] }
     } else if (requestEdit && !proposed) {
-      const card = draft.cards.find(item => item.id === draft.target_card_ids[0])
+      const card = draft.cards.find(item => item.id === (proposalOnly ? 'target' : draft.target_card_ids[0]))
       const target = { kind: 'video_prompt_segment', segment_id: 'text' }
       const edit = { card_id: card.id, target, text: '缓慢推近' }
       const operation = preview(card.prompt?.segments?.some(segment => segment.id === 'path') ? [
@@ -732,7 +735,7 @@ try {
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
-  if (process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
+  if (proposalOnly || process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
     // 在独立页面预热 Vite，实测页面仍执行原 8 秒限制。
     const warmup = await browser.newPage()
     await warmup.goto('http://127.0.0.1:' + webPort + '/canvases')
@@ -2584,9 +2587,10 @@ try {
     await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('分析当前选中的卡片')
     await panel.getByRole('button', { name: '发送消息' }).click()
     await panel.getByText('找到原先的草稿').waitFor()
-    const callDetails = panel.getByRole('button', { name: '调用详情', exact: true }).last()
+    const current = proposalOnly ? panel.getByRole('article').filter({ hasText: '分析当前选中的卡片' }).last() : panel
+    const callDetails = current.getByRole('button', { name: '调用详情', exact: true }).last()
     await callDetails.click()
-    await panel.getByText('read_canvas', { exact: true }).last().waitFor()
+    await current.getByText('read_canvas', { exact: true }).last().waitFor()
     await callDetails.click()
     assert.deepEqual(observed.at(-1).target_card_ids, ['other'])
     if (process.env.CANVAS_ASSISTANT_TARGET_ONLY) {
@@ -2607,10 +2611,11 @@ try {
       await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('只从摄影角度看')
       await panel.getByRole('button', { name: '发送消息' }).click()
       await panel.getByText('建议保持景别，再选择机位。', { exact: true }).waitFor()
-      await panel.getByRole('button', { name: '调用详情', exact: true }).last().click()
-      await panel.getByText('本轮使用的技能', { exact: true }).waitFor()
-      await panel.getByText('镜头与场面调度', { exact: true }).waitFor()
-      await panel.getByText(/加载耗时/).waitFor()
+      const skill = proposalOnly ? panel.getByRole('article').filter({ hasText: '建议保持景别，再选择机位。' }).last() : panel
+      await skill.getByRole('button', { name: '调用详情', exact: true }).last().click()
+      await skill.getByText('本轮使用的技能', { exact: true }).waitFor()
+      await skill.getByText('镜头与场面调度', { exact: true }).waitFor()
+      await skill.getByText(/加载耗时/).waitFor()
       await page.locator('[data-card-id="other"]').click()
       const assistantDraft = panel.getByRole('textbox', { name: '给画布助手发消息' })
       await assistantDraft.fill('继续检查这张卡')
@@ -2655,6 +2660,12 @@ try {
       input.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
     }, await copied.jsonValue())
     await panel.getByLabel('引用卡片', { exact: true }).first().getByRole('button').waitFor()
+    if (proposalOnly) {
+      assert.equal(await page.locator('[data-card-id="target"]').getAttribute('data-selected'), 'true')
+      proposalRequests.length = 0
+    }
+    const admission = proposalOnly && page.waitForResponse(response =>
+      response.request().method() === 'POST' && response.url().includes('/' + canvas.id + '/turns'))
     await writer.fill('把这张卡的推近放慢')
     await panel.getByRole('button', { name: '发送消息' }).click()
     if (process.env.CANVAS_ASSISTANT_TARGET_ONLY) {
@@ -2663,6 +2674,14 @@ try {
       const latest = snapshot.turns.findLast(turn => turn.text === '把这张卡的推近放慢')
       assert.equal(latest.proposal.card_id, target)
       assert.equal(latest.proposal.after, '缓慢推近')
+      continue
+    }
+    if (proposalOnly) {
+      const { verifyPendingProposal } = await import('./canvasAssistantProposal.mjs')
+      await verifyPendingProposal({
+        page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, requests: proposalRequests,
+        decision: activeDecision(approvalTitle), entry: decisionEntry(approvalTitle),
+      })
       continue
     }
     const proposal = await openDecision()
@@ -2832,7 +2851,7 @@ try {
       await panel.getByText('手动审批', { exact: true }).waitFor()
     }
   }
-  if (process.env.CANVAS_ASSISTANT_TARGET_ONLY) break canvasJourney
+  if (proposalOnly || process.env.CANVAS_ASSISTANT_TARGET_ONLY) break canvasJourney
   assert.equal(observed.length, 7)
   const layoutCanvas = (await (await fetch(canvasApi, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '布局回执' }),
