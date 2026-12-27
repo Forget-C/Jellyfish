@@ -94,29 +94,36 @@ def _image_binding(ref):
     return {k: v for k, v in ref.items() if k != "input_order"}
 
 
-async def _check_images(db, chapter, plan, before):
+async def check_shot_images(db, chapter, plan, before=None):
     """启用时核实原件，历史固定图即使已失效也可以逐处解除。"""
     changed = [(shot, pid, ref) for shot, pid, span_id, ref in player_images(plan.shots)
-               if before.get((shot["id"], pid, span_id)) != _image_binding(ref)]
+               if before is None or before.get((shot["id"], pid, span_id)) != _image_binding(ref)]
     if not changed:
         return
     objects = enumerate_objects(AdoptedScript.model_validate(plan.structured_script),
                                 plan.manual_objects, plan.arrangements)
     designs = {(d["scene_id"], d["object_id"]): d for d in plan.object_designs or []}
     for shot, pid, ref in changed:
+        location = f'{shot["intent"]} · {shot["id"]} · {pid} · ' if before is None else ""
         uses = [use for obj in objects if obj.id == ref["object_id"] for use in obj.uses
                 if use.participant_id == pid and use.item_id in shot["item_ids"]]
         if not uses:
-            raise HTTPException(422, "图片主体不属于本镜参与者")
+            raise HTTPException(422, location + "图片主体不属于本镜参与者")
         for use in uses:
             design = designs.get((use.scene_id, ref["object_id"]), {})
             if design.get("choice", {}).get("method") in {"exclude", "defer"}:
-                raise HTTPException(422, "请先核对本场制作对象")
+                raise HTTPException(422, location + "请先核对本场制作对象")
             if ref["source"] == "scene" and (design.get("reference_file_id") != ref["file_id"]
                     or use.review_reason or (use.look_id and str(use.look_id) != design.get("look_id"))):
-                raise HTTPException(422, "请重新核对本场选图与形象")
+                raise HTTPException(422, location + "请重新核对本场选图与形象")
     for file_id in sorted({ref["file_id"] for _, _, ref in changed}):
-        await require_plan_image(db, chapter, file_id)
+        try:
+            await require_plan_image(db, chapter, file_id)
+        except HTTPException as exc:
+            if before is not None:
+                raise
+            affected = [f'{shot["intent"]} · {pid}' for shot, pid, ref in changed if ref["file_id"] == file_id]
+            raise HTTPException(exc.status_code, "、".join(affected) + " · " + exc.detail) from exc
 
 
 def check_shot_staging(plan, shot):
@@ -668,7 +675,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         elif any(shot_actions):
             _change_shot(plan, body)
         if any(shot_actions):
-            await _check_images(db, chapter, plan, before)
+            await check_shot_images(db, chapter, plan, before)
         if body.object_review:
             if not same_content:
                 raise HTTPException(409, "请单独保存补查取舍")
