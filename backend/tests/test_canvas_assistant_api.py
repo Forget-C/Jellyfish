@@ -1021,9 +1021,9 @@ async def test_registered_specialists_keep_independent_work_when_review_fails(ca
     }
     if not native_tools:
         assert result['reply'].startswith('主助手复核')
-    assert sorted(consulted) == ['审看素材', '规划独立的节拍']
+    assert consulted == ['规划独立的节拍']
     specialist_skills = {skill['id'] for task in result['subtasks'] for skill in task['skills']}
-    assert specialist_skills == {'footage-review', 'script-planning', 'shot-staging'}
+    assert specialist_skills == {'script-planning', 'shot-staging'}
     assert specialist_skills <= {load['id'] for load in result['skill_loads']
                                  if load['state'] == 'completed' and load['duration_ms'] >= 0}
     assert (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns'][0]['subtasks'] == result['subtasks']
@@ -1613,8 +1613,7 @@ async def test_specialist_batches_validate_before_dispatch(canvas_client, monkey
     url = f"/canvases/{canvas['id']}"
 
     def task(key, *requires):
-        role = 'footage-continuity-review' if key == 'a' else 'storyboard-design'
-        return {'id': key, 'role': role, 'task': f'专项{key}', 'depends_on': list(requires)}
+        return {'id': key, 'role': 'storyboard-design', 'task': f'专项{key}', 'depends_on': list(requires)}
 
     batches = {
         'ordered': [[task('a')], [task('b', 'a'), task('c', 'b'), task('d', 'c')], [task('renamed')]],
@@ -1654,7 +1653,7 @@ async def test_specialist_batches_validate_before_dispatch(canvas_client, monkey
         })
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
-    request = {'request_id': 'batches', 'text': '先审看后分镜', 'context': {
+    request = {'request_id': 'batches', 'text': '按前置逐项设计分镜', 'context': {
         'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas'}}
     sent = await observe_canvas_turn(canvas_client, url, json=request)
     assert sent.receipt.status_code == 202
