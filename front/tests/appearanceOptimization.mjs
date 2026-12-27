@@ -17,7 +17,7 @@ try {
   })
   const button = name => page.getByRole('button', { name, exact: true })
   const result = id => send(api + '/api/v1/film/tasks/' + id + '/result')
-  const optimize = async (text, scope) => {
+  const optimize = async (text, scope, verify) => {
     const appearance = page.getByRole('textbox', { name: '外貌要求', exact: true })
     await appearance.fill(text)
     await send(controls, { pause_worker: true })
@@ -33,6 +33,7 @@ try {
     assert.equal(await suggestion.inputValue(), '清瘦，利落短发')
     assert.equal(await appearance.inputValue(), '人工改写')
     await page.getByText('原输入已变化，使用建议会替换当前外貌要求。').waitFor()
+    await verify?.()
     await button('放弃建议').click()
     assert.equal(await appearance.inputValue(), '人工改写')
     const row = await result(id)
@@ -68,7 +69,37 @@ try {
   assert.equal(media_calls.length, 1)
   assert.match(media_calls[0].body.prompt, /独立长发候选/)
   assert.equal((await result(image.task_id)).status, 'succeeded')
-  recordEvidence({ first, second, image: image.task_id })
+  // 已有演员与角色定妆照只作为对照，不应被送入文字模型或被建议修改。
+  const actors = studio + '/entities/actor'
+  const actor = await send(actors, { id: crypto.randomUUID(), project_id: project.id, name: '江涛', hair: '银色卷发' })
+  const cast = await send(studio + '/entities/character', {
+    id: crypto.randomUUID(), project_id: project.id, name: '巡夜人', default_actor_id: actor.id,
+  })
+  const character = studio + '/entities/character/' + cast.id
+  const looks = character + '/looks'
+  await page.setContent('<body style="background:cyan">工装</body>')
+  const file = { name: 'look.png', mimeType: 'image/png', buffer: await page.screenshot() }
+  const upload = await page.request.post(looks + '/uploads', { multipart: { file } })
+  assert.ok(upload.ok(), await upload.text())
+  const look = await send(looks + '/confirm-uploads', {
+    name: '工装', request_id: crypto.randomUUID(),
+    images: [{ upload_id: (await upload.json()).data, view_angle: 'FRONT', actual_actor_id: actor.id }],
+  })
+  assert.equal(look.images.length, 1)
+  const snapshot = () => Promise.all([actors + '/' + actor.id, character, looks].map(url => send(url)))
+  const before = await snapshot()
+  const unchanged = async () => assert.deepEqual(await snapshot(), before)
+  await page.goto(origin + '/projects/' + project.id + '?tab=actors')
+  await button('江涛').first().click()
+  await button('试验外貌').click()
+  const third = await optimize('短发，清瘦', ['appearance_text', project.id, project.id], unchanged)
+  await unchanged()
+  const after = await send(controls)
+  assert.deepEqual(after.media_calls, media_calls)
+  assert.equal(after.calls.length, 3)
+  assert.deepEqual(after.calls[2].messages.slice(1), [{ role: 'user', content: '短发，清瘦' }])
+  assert.doesNotMatch(JSON.stringify(after.calls[2]), /银色卷发|江涛|工装|巡夜人|image_url/)
+  recordEvidence({ first, second, third, image: image.task_id, look: look.id })
 } finally {
   await cleanup()
 }
