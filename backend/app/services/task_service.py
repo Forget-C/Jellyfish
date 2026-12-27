@@ -51,7 +51,8 @@ from app.services.chat.tool_calls import close_unconfirmed_calls
 WAITING_EXTRACTIONS = 'waiting_extractions'
 WAITING_CLUES = 'waiting_chapter_clues'
 BATCH_PAUSED = 'batch_paused'
-WAITING_TASK_STAGES = (WAITING_EXTRACTIONS, WAITING_CLUES, BATCH_PAUSED)
+WAITING_PLAN_STORYBOARD = "waiting_plan_storyboard"
+WAITING_TASK_STAGES = (WAITING_PLAN_STORYBOARD, WAITING_EXTRACTIONS, WAITING_CLUES, BATCH_PAUSED)
 AWAITING_SOURCE = 'awaiting_source_answer'
 AWAITING_STORYBOARD_ANSWER = 'awaiting_storyboard_answer'
 CANVAS_MEDIA_PROCESSING = 'canvas_media_processing'
@@ -248,6 +249,8 @@ class TaskService:
         stage = WAITING_EXTRACTIONS if snapshot.get('await_extractions') else 'queued'
         if snapshot.get('await_clues'):
             stage = WAITING_CLUES
+        if kind == "shooting_direction" and snapshot.get("task_public_metadata", {}).get("wait_for_scene"):
+            stage = WAITING_PLAN_STORYBOARD
         row = Task(
             initiator_user_id=request_initiator(self.db), operation_source=OperationSource(operation_source).value,
             id=uuid4().hex, kind=kind, title=title[:255], target_type=target_type, target_id=target_id,
@@ -1575,7 +1578,20 @@ class TaskService:
             self._publish_status(row)
         if row.target_removed:
             return
-        if row.target_type == 'storyboard_clues' and row.status in TERMINAL_TASK_STATUSES:
+        if (row.kind == "shooting_direction" and row.status in (TaskStatus.failed, TaskStatus.cancelled)
+                and row.input_snapshot.get("agent_input", {}).get("storyboard")):
+            # 同一方案前场失败或停止时，后场授权失效。只终结仍在等待的任务。
+            metadata = row.input_snapshot["task_public_metadata"]
+            reference = Task.input_snapshot["task_public_metadata"]
+            waiting = await self.db.scalars(select(Task).where(
+                Task.project_id == row.project_id, Task.target_id == row.target_id, Task.kind == row.kind,
+                Task.status == TaskStatus.queued, Task.stage == WAITING_PLAN_STORYBOARD,
+                reference["chapter_id"].as_string() == metadata["chapter_id"],
+                reference["wait_for_scene"].as_string() == metadata["target"]).with_for_update())
+            for child in waiting:
+                await self.finish(child.id, error_code="previous_scene_stopped",
+                                  error="前场任务失败或停止，请手动补齐后重新授权")
+        elif row.target_type == 'storyboard_clues' and row.status in TERMINAL_TASK_STATUSES:
             # 分析失败也释放逐场提取，保留各自冻结的本场原文。
             waiting = await self.db.scalars(select(Task).where(
                 Task.project_id == row.project_id, Task.status == TaskStatus.queued, Task.stage == WAITING_CLUES,
