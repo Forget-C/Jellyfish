@@ -81,9 +81,7 @@ from app.services.generation.media_execution import (
     MediaPreparationFailed, MediaTrackingInterrupted, build_media_input, deliver_media, load_media_inputs, prepare_portrait_delivery, restore_media_config, retained_appearance, store_media_output,
 )
 from app.services.generation_canvas.approved_edits import advance_approved_canvas_edits
-from app.services.generation_canvas.approved_generation import (
-    advance_approved_canvas_generations, begin_approved_provider_submission, preserve_approved_provider_submission,
-)
+from app.services.generation_canvas.approved_generation import advance_approved_canvas_generations
 from app.services.generation_canvas.assistant_generation import publish_generation_changes
 from app.services.generation_canvas.assistant_review import advance_assistant_reviews
 from app.services.generation_canvas.model_options import get_canvas_model_option, list_canvas_model_options
@@ -149,13 +147,6 @@ def _kling_omni(task: Task) -> bool:
     layout = snapshot.get("media_layout") or {}
     return uses_omni(snapshot.get("provider_key"), snapshot.get("model_name"), layout.get("subjects"),
                      has_reference_images=bool(layout.get("has_reference_images")))
-
-
-def _tracks_kling_submission(task: Task) -> bool:
-    """两处新版可灵入口留下待核对的受理状态。"""
-    return _kling_omni(task) or (
-        task.kind == "image_generation" and (task.input_snapshot or {}).get("provider_key") == "kling"
-    )
 
 
 class TaskWorker:
@@ -460,11 +451,7 @@ class TaskWorker:
                 if await self._load(task_id) is None:
                     return
                 tracks_external_id = _tracks_kling_external_id(task)
-                if task.target_type == 'canvas_node' and not (_tracks_kling_submission(task) or tracks_external_id):
-                    async with self.sessions.begin() as db:
-                        if not await begin_approved_provider_submission(db, task_id, worker_id=self.worker_id):
-                            return
-                elif task.execution_mode == "remote":
+                if task.target_type == 'canvas_node' or task.execution_mode == "remote":
                     async with self.sessions.begin() as db:
                         if not await TaskService(db).begin_provider_submission(
                             task_id, worker_id=self.worker_id, lookup_supported=tracks_external_id):
@@ -500,7 +487,9 @@ class TaskWorker:
                     service = TaskService(db)
                     if recoverable_editor(current):
                         await service.requeue_simplification(task_id, worker_id=self.worker_id)
-                    elif (not await service.requeue_storyboard(task_id, worker_id=self.worker_id)
+                    elif (not (current.target_type == 'canvas_node' and
+                               await service.requeue_unsent_canvas_media(task_id, self.worker_id))
+                          and not await service.requeue_storyboard(task_id, worker_id=self.worker_id)
                           and not await service.mark_provider_submission_unknown(task_id)):
                         await service.finish(task_id, error_code="execution_interrupted", error="执行进程已停止，请重新提交")
                     await db.commit()
@@ -644,12 +633,11 @@ class TaskWorker:
 
     async def _preserve_unknown_submission(self, task_id: str) -> bool:
         async with self.sessions.begin() as db:
-            if await preserve_approved_provider_submission(db, task_id):
-                return True
             task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
             if task and (task.execution_state or {}).get('request_state') == 'pending':
                 return await TaskService(db).requeue_storyboard(task_id, worker_id=self.worker_id)
-            if task is None or (task.execution_mode != "remote" and task.target_type not in TRACKED_IMAGE_TARGETS):
+            if task is None or (task.execution_mode != "remote" and task.target_type != 'canvas_node'
+                                and task.target_type not in TRACKED_IMAGE_TARGETS):
                 return False
             return bool(task.provider_task_id) or await TaskService(db).mark_provider_submission_unknown(task_id)
 

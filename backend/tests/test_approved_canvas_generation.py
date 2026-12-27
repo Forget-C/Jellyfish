@@ -18,7 +18,7 @@ from app.models.llm import Model, Provider
 from app.schemas.generation_canvas import CanvasCreate, CanvasPrecheckRequest, CanvasRunSubmit, CanvasSave
 from app.services.approval import ApprovalAccess, ApprovalScope, ApprovalService
 from app.services.generation_canvas.approved_generation import (
-    CanvasGenerationApprovals, advance_approved_canvas_generations, begin_approved_provider_submission,
+    CanvasGenerationApprovals, advance_approved_canvas_generations,
 )
 from app.services.generation_canvas.edits import canvas_edits
 from app.services.generation_canvas.generation_inputs import canvas_generation_inputs
@@ -211,7 +211,7 @@ async def test_crash_after_durable_send_marker_does_not_resubmit(generation_sess
         accepted = await CanvasGenerationApprovals(db).read_receipt(access, decision.id)
         task_id = accepted.admission.task_ids[0]
         assert await TaskService(db).claim(task_id, worker_id='crashed-worker')
-        assert await begin_approved_provider_submission(db, task_id, worker_id='crashed-worker')
+        assert await TaskService(db).begin_provider_submission(task_id, worker_id='crashed-worker')
 
     requests = []
 

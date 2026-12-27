@@ -322,28 +322,3 @@ async def _admit(db: AsyncSession, entry: CanvasGenerationApproval, generation_i
             target={'card_id': entry.card_id}, blocks=['run'],
         ).model_dump()
         return None
-
-
-async def begin_approved_provider_submission(db: AsyncSession, task_id: str, *, worker_id: str) -> bool:
-    """已获批生成标记真正对外发送的边界，既有运行保留原处理方式。"""
-    return not await _tracks_task(db, task_id) or await TaskService(db).begin_provider_submission(
-        task_id, worker_id=worker_id,
-    )
-
-
-async def preserve_approved_provider_submission(db: AsyncSession, task_id: str) -> bool:
-    """受理写入结果不明时，先核对已登记的远端身份再保留不确定状态。"""
-    if not await _tracks_task(db, task_id):
-        return False
-    task = await db.get(Task, task_id, with_for_update=True, populate_existing=True)
-    if task is None:
-        return False
-    if task.provider_task_id and task.execution_mode == 'remote':
-        return True
-    return await TaskService(db).mark_provider_submission_unknown(task_id)
-
-
-async def _tracks_task(db: AsyncSession, task_id: str) -> bool:
-    return bool(await db.scalar(select(CanvasGenerationApproval.task_id).where(
-        CanvasGenerationApproval.task_id == task_id,
-    )))
