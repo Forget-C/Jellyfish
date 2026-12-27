@@ -14,7 +14,7 @@ from app.core.integrations.media_provider import ProviderDataError
 from app.core.permissions import PermissionUnavailable
 from app.models.llm import ModelCategoryKey
 from app.models.task import Task
-from app.services.chapters.source_execution import chapter_entry, interactive_storyboard, note_entry, verify_note_revision, workbench_extraction
+from app.services.chapters.source_execution import chapter_entry, interactive_storyboard, note_entry, object_entry, verify_note_revision, workbench_extraction
 from app.services.directing.errors import AnalysisBasisChanged
 from app.services.directing.task_budget import workbench_chapter_text
 from app.services.llm.execution_ledger import output_limit
@@ -186,7 +186,7 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
         async with access.session() as db:
             try:
                 current = await resolve_task_model_execution(
-                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task) or note_entry(task) or workbench_extraction(task) or interactive_storyboard(task) or task.kind in ('shooting_direction', 'directing_divide'),
+                    db, basis, ModelCategoryKey.text, for_dispatch=reserve is not None or chapter_entry(task) or note_entry(task) or object_entry(task) or interactive_storyboard(task) or task.kind in ('shooting_direction', 'directing_divide'),
                 )
             except ProviderDataError as error:
                 raise DispatchDenied("task_model_unavailable", "原模型已停用或接入已变化") from error
@@ -258,7 +258,7 @@ def text_dispatch(worker, task, basis, config, budget=None, *, reserve=None, val
                     size = len(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode())
                     if size > budget.input_cap or budget.context_window and size + limit > budget.context_window:
                         raise DispatchDenied("task_limit_exceeded", "模型上下文容量不足")
-                if chapter_entry(task) or ((task.kind == "directing_divide" or note_entry(task) or workbench_extraction(task) or interactive_storyboard(task)) and budget.operation_root):
+                if chapter_entry(task) or ((task.kind == "directing_divide" or note_entry(task) or object_entry(task) or interactive_storyboard(task)) and budget.operation_root):
                     from app.services.chapters.analysis import verify_analysis_basis
                     try:
                         if chapter_entry(task):

@@ -27,6 +27,15 @@ def workbench_extraction(task):
     return task.kind == "directing_object_extract" and task.target_type == "directing_sequence"
 
 
+def object_entry(task):
+    """制作对象链各载体独立领取，共用发起目标的累计。"""
+    return workbench_extraction(task) or (task.kind, task.target_type) in {
+        ("directing_chapter_clues", "storyboard_clues"),
+        ("directing_object_extract", "storyboard_objects"),
+        ("directing_object_organize", "storyboard_organization"),
+    }
+
+
 def note_entry(task):
     """拍摄说明提炼、草稿分析和工作台整章检查共用说明任务额度及执行进展。"""
     return (task.kind, task.target_type) in {
@@ -98,6 +107,10 @@ def _basis(task):
                       snapshot.get("storyboard_request"), snapshot.get("review_basis")])
     if workbench_extraction(task):
         facts.extend([task.kind, task.target_type, snapshot.get("extraction_limits"), snapshot.get("chapter_id")])
+    elif object_entry(task):
+        facts.extend([task.kind, task.target_type, snapshot.get("extraction_limits"), snapshot.get("chapter_id"),
+                      snapshot.get("clue_limits"), snapshot.get("organization_limits"), snapshot.get("clue_task"),
+                      snapshot.get("organization_task"), snapshot.get("task_public_metadata")])
     if note_entry(task):
         facts.extend([task.kind, task.target_type, snapshot.get("note_limits"), snapshot.get("note_revision"),
                       snapshot.get("task_public_metadata")])
@@ -114,7 +127,7 @@ def _basis(task):
 def _preparation_key(task):
     if interactive_storyboard(task):
         return "storyboard"
-    if workbench_extraction(task):
+    if object_entry(task):
         return "objects"
     return "notes" if note_entry(task) else "division"
 
@@ -122,7 +135,8 @@ def _preparation_key(task):
 def freeze_preparation(task, principal, prior):
     """同稿重试沿用原操作。划分使用独立依据，不能取得原文分析策略或创建其待核索引。"""
     task.tenant_id = principal.membership.tenant_id
-    task.input_snapshot["operation_root"] = prior.get("operation_root", task.id)
+    root = task.input_snapshot.get("operation_root") if object_entry(task) else None
+    task.input_snapshot["operation_root"] = root or prior.get("operation_root", task.id)
     key = _preparation_key(task)
     task.execution_progress = {"format_version": 1, key: {}, key + "_basis": _basis(task)}
 
@@ -146,6 +160,10 @@ def preparation_admission(task, principal, budget):
                                   operation="chat").features
     if storyboard:
         scope = frozenset({f"{task.target_id}:{snapshot['canvas_id']}:{snapshot['interactive_initial_revision']}"})
+    elif task.target_type == "storyboard_clues":
+        scope = frozenset(f"{task.target_id}:{item['scene_id']}" for item in snapshot["agent_input"]["chapter_scenes"])
+    elif task.target_type == "storyboard_organization":
+        scope = frozenset(f"{task.target_id}:{scene}" for scene in snapshot["agent_input"]["scenes"])
     elif task.target_type == "storyboard_note_extraction":
         scope = frozenset(f"{task.target_id}:{item}" for item in snapshot["agent_request"]["source_note_ids"])
     else:
@@ -318,7 +336,7 @@ def _apply_work(row, admission, ledger, facts, work, *, model=None):
 
 def reserve_source(root, row, principal, budget, body, output):
     """宿主持有根任务和载体锁。临时估算只为组装输出参数，正式发送按实际 JSON 核准。"""
-    admission = (preparation_admission(row, principal, budget) if row.kind == "directing_divide" or note_entry(row) or workbench_extraction(row) or interactive_storyboard(row)
+    admission = (preparation_admission(row, principal, budget) if row.kind == "directing_divide" or note_entry(row) or object_entry(row) or interactive_storyboard(row)
                  else source_admission(row, principal, budget=budget))
     context = admission.context
     payload = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()

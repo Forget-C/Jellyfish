@@ -26,9 +26,10 @@ def test_clue_reclaim_obeys_accepted_and_runtime_limits():
 def test_chapter_clue_delivery(case):
     from hashlib import sha256
     import json
+    from threading import Event
     from uuid import uuid4
 
-    from .controlled import BACKEND, CHAPTER, provider, workload
+    from .controlled import BACKEND, CHAPTER, provider, wait_for, workload
     from .test_admission import execute
 
     assert not (BACKEND / '.env').exists()
@@ -44,13 +45,19 @@ def test_chapter_clue_delivery(case):
         clue['evidence'][0]['excerpt'] = '举起旧椅子'
     clues = [] if case == 'empty' else [clue]
 
+    release = Event()
+
+    def hold_window(_request):
+        assert release.wait(30)
+        return '{"clues":[]}'
+
     def answers():
         first = True
         while True:
             if receipts[-1]['request'].get('stream'):
                 yield [({'content': json.dumps(dict(objects=[prop]))}, 'stop')], 'chunks'
             else:
-                yield json.dumps(dict(clues=clues if first else [])), 'stop'
+                yield json.dumps(dict(clues=clues)) if first else hold_window, 'stop'
                 first = False
 
     with workload(answers(), provider_handler=provider) as (client, _, receipts, launch):
@@ -110,13 +117,26 @@ def test_chapter_clue_delivery(case):
         system = receipts[0]['request']['messages'][0]['content']
         assert '模型请求 0/6' in system and '/180 秒' in system
         assert reopen()['object_clue_scope'] == []
-        assert execute(client, worker, extract())['status'] == 'succeeded'
+        repeated = execute(client, worker, extract())
+        assert repeated['status'] == 'succeeded'
+        assert repeated['usage']['plan']['requests'] == 1
+        assert data(client.get('/api/v1/film/tasks/' + task + '/result'))['usage']['plan']['requests'] == 2
         assert len(receipts) == 3
         edit_window()
         assert reopen()['object_clue_scope'] == ['c'] and len(receipts) == 3
-        assert execute(client, worker, extract())['status'] == 'succeeded'
+        accepted = extract()
+        try:
+            status = data(client.get('/api/v1/film/tasks/' + data(accepted)['task_id'] + '/status'))
+            assert status['stage'] != 'waiting_chapter_clues'
+            assert execute(client, worker, accepted)['status'] == 'succeeded'
+        finally:
+            release.set()
+        wait_for(worker, lambda: not reopen()['clue_tasks'])
         assert len(receipts) == 5
         inputs = [json.loads(row['request']['messages'][-1]['content']) for row in receipts]
-        assert [item['scene_id'] for item in inputs[3]['chapter_scenes']] == ['c']
-        for i in (1, 2, 4):
-            assert inputs[i]['chapter_clues'] == [clue]
+        updated, = [item['chapter_scenes'] for item in inputs[3:] if 'chapter_scenes' in item]
+        assert [item['scene_id'] for item in updated] == ['c']
+        for item in inputs[1:]:
+            if 'chapter_scenes' in item:
+                continue
+            assert item['chapter_clues'] == [clue]
