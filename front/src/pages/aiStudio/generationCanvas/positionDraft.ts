@@ -1,0 +1,30 @@
+import type { CanvasDocument, ImageModelCard, VideoModelCard } from '../../../services/generated'
+import { draftDesignPrompt } from '../designPrompt'
+import { arrangedPositions } from './ShotPositions'
+
+/** 制作归属仅用来定位。跨范围设计和引用无法可靠拆分时，保留原卡让用户核对。 */
+export function positionDraft(document: CanvasDocument, card: ImageModelCard | VideoModelCard, seconds?: number | null) {
+  if (card.prompt?.segments?.some(part => part.kind !== 'text' || part.text))
+    return { issue: '已有正文或引用，请先手动核对' }
+  const matches = document.cards?.flatMap(shot => shot.type === 'direction.shot' && 'productions' in shot
+    ? (shot.productions ?? []).filter(item => item.model_card_id === card.id).map(item => ({ shot, item })) : [])
+  if (matches?.length !== 1 || !matches[0].item.position_id) return { issue: '请在镜头卡中指定唯一制作位置' }
+  const { shot, item } = matches[0]
+  const position = arrangedPositions(shot).find(value => value.position_id === item.position_id)
+  if (!position) return { issue: '请在镜头卡中指定唯一制作位置' }
+  const video = card.type === 'model.video'
+  const sound = video && shot.sound
+  const camera = shot.design_requirements?.cinematography
+  const scoped = position.alternative || position.purpose === 'segment'
+  if (card.input_bindings?.length || card.prompt_basis?.length || shot.input_bindings?.length ||
+      ('design_media_uses' in card && card.design_media_uses?.length) || position.external_sources?.length ||
+      (sound && sound.document?.segments?.length)) return { issue: '请核对参与者身份与素材引用' }
+  if (Object.keys(document.design_requirements ?? {}).length || Object.keys(shot.design_exceptions ?? {}).length ||
+      Object.keys(shot.design_requirements ?? {}).some(key => key !== 'cinematography') ||
+      (scoped && (camera || shot.participants?.length || sound && sound.text)) ||
+      (sound && sound.text && sound.state !== 'fact'))
+    return { issue: '请核对整镜设计在本位置的适用范围' }
+  return draftDesignPrompt(position, video ? 'video' : 'image', seconds, {
+    camera, participants: shot.participants, sound: sound ? sound.text : undefined,
+  })
+}

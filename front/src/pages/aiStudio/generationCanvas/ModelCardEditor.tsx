@@ -1,4 +1,5 @@
 import type { VideoCard } from './videoCardOptions'
+import { positionDraft } from './positionDraft'
 import { PromptBasisEditor } from './PromptBasisEditor'
 import { useUiText } from '../../../uiText'
 import { CanvasAssociations, type AssociationEntry, type AssociationDetailContext } from './CanvasAssociations'
@@ -56,6 +57,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     source.type === 'direction.shot' && 'productions' in source && source.productions?.some(item => item.model_card_id === card.id))
   const protectedPrompt = !!generated || (card.type === 'model.video' && !!linkedShot)
   const writePrompt = useContext(WritePromptContext)
+  const [designOpen, setDesignOpen] = useState(false)
   const [writing, setWriting] = useState(false)
   const [suggestion, setSuggestion] = useState('')
   const [assistantBusy, setAssistantBusy] = useState(false)
@@ -224,6 +226,12 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     if (typeof value.audio === 'boolean' && !audioSwitch) diagnostics.push(uiText("当前视频模式无法切换音轨，已有设置已保留"))
     if (typeof value.seed === 'number' && !capability.supports_seed) diagnostics.push(uiText("当前模型不支持已有随机种子，配置已保留"))
   }
+  const designDraft = designOpen && linkedShot && card.type !== 'model.text'
+    ? positionDraft(document, card, videoCard?.config?.seconds) : undefined
+  const designIssue = designDraft && ('issue' in designDraft ? uiText(designDraft.issue) :
+    diagnostics[0] || (!capability || capability.model_id !== card.model_id || durationPending || generated ||
+      (videoCard ? !capability.video_modes?.[videoMode]?.supported : !imageMode?.supported)
+      ? uiText('请先核对模型能力、参数和已有生成记录') : ''))
   const labelFor = (output: CanvasResolvedOutput) => {
     const source = output.source.canvas_id === document.id ? document.cards?.find(item => item.id === output.source.card_id) : undefined
     const name = source && ('name' in source && typeof source.name === 'string' ? source.name : undefined)
@@ -465,6 +473,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
         </> : <>
           <WorkbenchButton size="small" disabled={disabled || busy} onClick={startPromptEdit}>{uiText("编辑提示词")}</WorkbenchButton>
           <Dropdown trigger={['click']} menu={{ items: [
+            ...(linkedShot && card.type !== 'model.text' ? [{ key: 'design', label: uiText('按设计编写'),
+              disabled: disabled || busy, onClick: () => setDesignOpen(true) }] : []),
             ...(!linkedShot ? [{ key: 'write', label: uiText("智能编写"), disabled: disabled || busy,
               onClick: () => { setAssistantBusy(false); setWriting(true) } }] : []),
             { key: 'preview', label: uiText("查看完整执行提示词"), onClick: () => setPreviewOpen(true) },
@@ -473,6 +483,16 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
           </Dropdown>
         </>}
       </Space.Compact>
+      {designDraft && <WorkbenchModal title={uiText('按设计编写')} open={designOpen} onCancel={() => setDesignOpen(false)}
+        footer={'text' in designDraft && !designIssue ? <WorkbenchButton variant="primary" disabled={disabled || busy}
+          onClick={() => {
+            if (onChange(withEditorPrompt(card, { segments: [{ id: crypto.randomUUID(), kind: 'text', text: designDraft.text }] })) !== false) setDesignOpen(false)
+          }}>{uiText('填入正文')}</WorkbenchButton> : null}>
+        {designIssue ? <Alert type="warning" message={designIssue} /> : 'text' in designDraft && <>
+          <p>{uiText('仅按当前制作位置与明确适用的设计编写，请核对整镜意图和素材。')}</p>
+          <CanvasTextPreview text={designDraft.text} label={uiText('按设计编写')} />
+        </>}
+      </WorkbenchModal>}
       <WorkbenchModal title={uiText("智能编写")} open={writing} okText={uiText("开始编写")}
         onCancel={() => setWriting(false)} onOk={() => {
           if (disabled || busy || linkedShot || !writePrompt(card.id, suggestion.trim())) setAssistantBusy(true)
