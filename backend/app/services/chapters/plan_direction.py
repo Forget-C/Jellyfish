@@ -47,7 +47,15 @@ class PromptDraft(PositionPrompt):
     text: str = ''
 
 
+class PromptCorrection(BaseModel, extra='forbid'):
+    """授权修正本人同版审查回执中的一项，不允许改绑素材。"""
+    review_id: str = Field(min_length=1, max_length=64)
+    index: int = Field(ge=0, strict=True, description="审查发现的零基序号")
+    retry: bool = Field(False, strict=True, description="有实质进展或新依据且额度允许时再试一次")
+
+
 class DirectionRequest(BaseModel):
+    prompt_correction: PromptCorrection | None = None
     prompt_review: list[PositionPrompt] | None = Field(None, min_length=1, description="只读核对单份正文或同镜同拍法按时序连续的片段正文")
     writing: PromptDraft | None = Field(None, description='单独授权对该位置的现稿和已选引用智能编写')
     shot_review: ShotReview | None = None
