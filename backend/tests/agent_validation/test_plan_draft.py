@@ -526,7 +526,8 @@ def test_paired_corrections():
 
         for key in (one, two):
             assert metadata(key)['choice'] == dict(action='defer', reason='等声音核对')
-        decline = dict(task_ids=[one], action='reject', reason='无需余音')
+        alternative = propose(pair[0], '余音', [], 6)
+        decline = dict(task_ids=[alternative], action='reject', reason='无需余音')
         data(client.put(path, json=dict(save, revision=6, corrections=decline)))
         assert metadata(one)['choice'] == dict(action='reject', reason='无需余音')
         assert not metadata(one).get('eligible_shots')
@@ -540,7 +541,7 @@ def test_paired_corrections():
         assert client.put(path, json=old).status_code == 409
         assert client.put(path, json=dict(old, revision=8)).status_code == 409
         assert data(client.get(path))['shots'][2]['sound'] == '手写风声'
-        assert len(receipts) == 16
+        assert len(receipts) == 19
 
         for parts in ([pair[0]], [pair[1], pair[1]], [pair[0], dict(pair[1], shot_id=str(uuid4()))]):
             invalid = dict(body, revision=8, request_id=str(uuid4()), shot_review=dict(body['shot_review'], package=parts))
@@ -549,4 +550,4 @@ def test_paired_corrections():
         last = propose(dict(shot_id=distant['id'], focus='sound'), '脚步', [], 8)
         data(client.put(path, json=dict(save, revision=8, corrections=dict(choice, task_ids=[first, last]))))
         assert [row['sound'] for row in data(client.get(path))['shots']] == ['门响；小雨', '', '手写风声；脚步']
-        assert len(receipts) == 22
+        assert len(receipts) == 25

@@ -712,9 +712,9 @@ def correction_key(task):
 def _choice(plan, task):
     records = (plan.design_data or {}).get('_correction_choices', {})
     record = records.get(task.id)
-    if records and not record:
-        key = correction_key(task)
-        record = next((row for row in records.values() if row['key'] == key and row['action'] == 'reject'), None)
+    if records and (not record or record['action'] == 'defer'):
+        key = record['key'] if record else correction_key(task)
+        record = next((row for row in records.values() if row['key'] == key and row['action'] == 'reject'), record)
     return {k: record[k] for k in ('action', 'reason')} if record else None
 
 
