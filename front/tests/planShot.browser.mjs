@@ -104,6 +104,7 @@ journey: try {
   const [plan] = await send(path + '/shooting-plans')
   const detail = path + '/shooting-plans/' + plan.id
   const initial = await send(detail)
+  assert.equal(plan.storyboard_scene_count, 0)
   const before = await send(controls)
   const canvases = await send(studio + '/generation-canvases')
   const tasks = await send(api + '/api/v1/film/tasks')
@@ -165,6 +166,7 @@ journey: try {
   let result = (await (await receipt).json()).data
   assert.deepEqual(result, await send(detail))
   assert.deepEqual(result.direction, initial.direction)
+  assert.equal((await send(path + '/shooting-plans'))[0].storyboard_scene_count, images ? 0 : 1)
   if (images) {
     if (spans) {
       const [a, b] = result.shots[0].staging.players
