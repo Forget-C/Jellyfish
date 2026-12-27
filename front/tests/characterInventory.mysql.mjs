@@ -10,6 +10,7 @@ process.env.S05A_NO_GENERATION = '1'
 const url = process.env.CANVAS_BROWSER_DATABASE_URL
 assert.match(url ?? '', /^mysql\+aiomysql:\/\/[^/?#]+@127\.0\.0\.1:\d+\/jellyfish_check_s05a5_\w+$/)
 assert.ok(process.env.JELLYFISH_BROWSER_OUTPUT)
+const audit = process.env.CHECK_SCOPE === '1'
 const reuse = process.env.CHECK_REUSE === '1'
 const race = process.env.CHECK_RACE === '1'
 const lastUse = race || reuse || process.env.CHECK_LAST_USE === '1'
@@ -27,7 +28,7 @@ async function start(phase) {
     ...(lastUse ? { port: 25933, apiPort: 25934 } : {}),
     ...(race ? { port: 25962, apiPort: 25963 } : {}),
     ...(reuse ? { port: 25942, apiPort: 25943 } : {}),
-    ...(process.env.CHECK_INTERRUPT ? { port: 25972, apiPort: 25973 } : {}),
+    ...(audit || process.env.CHECK_INTERRUPT ? { port: 25972, apiPort: 25973 } : {}),
     ...(process.env.CHECK_RELEASE ? { port: 25434, apiPort: 25435 } : {}),
   })
   const page = await runtime.device(process.env.CHECK_RELEASE ? { viewport: { width: 1440, height: 900 } } : {})
@@ -40,10 +41,11 @@ const role = first.studio + '/entities/character/' + id
 const files = first.studio + '/files/'
 const hashes = {}
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const other = ownership && crypto.randomUUID()
+const other = (audit || ownership) && crypto.randomUUID()
 let legacy, front, side, original, look
 try {
   await first.send(first.studio + '/projects', { id: project_id, name: '甲', style: '真人都市' })
+  if (audit && !ownership) await first.send(first.studio + '/projects', { id: other, name: '乙', style: '真人都市' })
   await first.send(first.studio + '/entities/character', { id, project_id, name: '林渡', description: 'private-sentinel' })
   const picture = async color => {
     await first.page.setContent('<body style="background:' + color + '">')
@@ -147,6 +149,27 @@ try {
   assert.equal(inventory(), report)
   assert.doesNotMatch(report, /private-sentinel|mysql\+|storage_key|fixture-private/)
   const { members } = JSON.parse(report)
+  if (audit) {
+    const scope = projects => execFileSync(process.env.CANVAS_TEST_PYTHON, [
+      '-m', 'app.scripts.character_image_retirement', 'audit', '--tenant-id', 'default', '--project-id', other,
+    ], { cwd: new URL('../../backend/', import.meta.url), encoding: 'utf8', stdio: 'pipe',
+      input: JSON.stringify(projects.map(project => ['default', project])),
+      env: { ...process.env, JELLYFISH_CHARACTER_RETIREMENT_URL: url } })
+    for (const ids of [[other], [other, project_id], [other, project_id, 'canvas-project', other]]) {
+      assert.throws(() => scope(ids), error => error.status === 2 && !error.stdout && !error.stderr.includes(project_id))
+    }
+    assert.throws(() => scope([other, project_id, 'canvas-project']), error => {
+      assert.equal(error.status, 1, error.stderr)
+      assert.doesNotMatch(error.stdout, /private-sentinel|mysql\+|storage_key|fixture-private/)
+      const result = JSON.parse(error.stdout)
+      assert.equal(result.decision, 'blocked')
+      assert.equal(result.projects.find(item => item.project_id === other).members, 0)
+      assert.equal(result.projects.find(item => item.project_id === project_id).blocked_members, 1)
+      assert.ok(result.unverified.includes('pending_messages'))
+      return true
+    })
+    assert.equal(inventory(), report)
+  }
   const blocked = members.find(item => item.member_id === front.id)
   assert.equal(blocked.decision, 'blocked')
   assert.deepEqual(blocked.member_references, [{ character_id: id, look_id: look.id, position: 2 }])

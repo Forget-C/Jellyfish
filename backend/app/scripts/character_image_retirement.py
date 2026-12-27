@@ -5,7 +5,7 @@ import json
 import os
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.scripts.character_originals import original_records, verify
-from app.scripts.character_recovery import recovery_plan, rehearse
+from app.scripts.character_recovery import recovery_plan, rehearse, scope
 from app.scripts.character_release import prepare_restore, release, restore
 from app.scripts.character_people import people_inventory
 from app.config import settings
@@ -168,6 +168,45 @@ async def inventory(connection, tenant_id, project_id):
     return report
 
 
+async def audit(connection, args, requested):
+    """共用结构仍有运行时读取。只核对显式列出的整库范围，不签发解除计划。"""
+    target = await scope(connection, args)
+    query = select(Project.tenant_id, Project.id)
+    projects = sorted(list(row) for row in await connection.execute(query))
+    if (not isinstance(requested, list) or sorted(requested) != projects
+            or [args.tenant_id, args.project_id] not in projects):
+        raise ValueError
+    summaries = []
+    for tenant, project in projects:
+        report = await inventory(connection, tenant, project)
+        members = report["members"]
+        summaries.append({
+            "tenant_id": tenant, "project_id": project, "members": len(members),
+            "blocked_members": sum(item["decision"] == "blocked" for item in members),
+            "review_members": sum(item["decision"] == "review" for item in members),
+            "selected": sum(bool(item["actor_id"]) for item in report["people"]["characters"]),
+            "file_records": len(report["files"]),
+            "member_references": sum(len(item["member_references"]) for item in members),
+            "dynamic_references": sum(len(item["scene_references"]) + len(item["draft_references"])
+                                      for item in members),
+        })
+    # 另计已移除目标及缺少项目依据的历史任务，不把仍能关联到成员的任务当成全集。
+    tasks = select(Task.status, Task.stage, Task.target_type)
+    states = Counter()
+    slot_states = Counter()
+    for status, stage, kind in await connection.execute(tasks):
+        state = "submission_unknown" if stage == "submission_unknown" else status
+        states[state] += 1
+        if kind in ("character_image_slot", "actor_image_slot"):
+            slot_states[state] += 1
+    return {
+        "scope": target, "projects": summaries, "task_states": states, "slot_tasks": slot_states, "decision": "blocked",
+        "retained": ["character_album_reads", "portrait_task_history", "file_usage_protection"],
+        "unverified": ["other_databases", "old_clients", "old_workers", "pending_messages",
+                       "source_confirmation", "file_access", "approval", "recovery", "expected_diff"],
+    }
+
+
 async def run(connection, args):
     """提交解除使用串行化事务，读锁保持到提交。未确认计划时拒绝执行。"""
     if args.action == "restore":
@@ -187,6 +226,8 @@ async def run(connection, args):
         await connection.execute(text("START TRANSACTION WITH CONSISTENT SNAPSHOT"))
     else:
         await connection.execute(text("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"))
+    if args.action == "audit":
+        return await audit(connection, args, json.load(sys.stdin))
     result = await inventory(connection, args.tenant_id, args.project_id)
     if args.action in ("plan", "rehearse", "release"):
         request = json.load(sys.stdin)
@@ -202,7 +243,7 @@ async def run(connection, args):
 async def main():
     """仅独立批准的解除或恢复可以提交，错误不回显连接或业务载荷。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["inventory", "verify", "plan", "rehearse", "release", "restore"])
+    parser.add_argument("action", choices=["inventory", "audit", "verify", "plan", "rehearse", "release", "restore"])
     parser.add_argument("--tenant-id", required=True)
     parser.add_argument("--project-id", required=True)
     parser.add_argument("--api-port", type=int)
@@ -221,6 +262,8 @@ async def main():
     except (OSError, ValueError, SQLAlchemyError, TypeError, AttributeError, KeyError):
         parser.error("请核实专用合成库、租户、项目及参考数据")
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    if args.action == "audit":
+        sys.exit(1)
 
 
 if __name__ == "__main__":
