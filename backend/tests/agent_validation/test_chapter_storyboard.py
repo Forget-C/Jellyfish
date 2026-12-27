@@ -6,7 +6,8 @@ from uuid import uuid4
 
 import pytest
 
-from .controlled import BACKEND, CHAPTER, task_cap, wait_for, workload
+from .controlled import BACKEND, CHAPTER, task_cap, wait_for
+from .storyboard_receipts import storyboard_workload
 from .shooting_baseline import stream_provider
 from .test_shooting_batch import data
 from .test_shooting_single import seed_reference
@@ -27,7 +28,7 @@ def test_selected_storyboards(limit):
         return json.dumps(dict(shots=[dict(id='fall', excerpt=inputs['script_text'],
                                            object_ids=[item['id'] for item in inputs['objects']])]))
 
-    with workload(reply, worker_env=task_cap(limit), provider_handler=stream_provider) as (client, database, receipts, launch):
+    with storyboard_workload(reply, worker_env=task_cap(limit), provider_handler=stream_provider) as (client, database, receipts, launch):
         asyncio.run(seed_reference(database))
         data(client.patch(CHAPTER, json=dict(raw_text=raw,
                                             expected_basis_version=data(client.get(CHAPTER))['basis_version'])))
@@ -143,7 +144,7 @@ def test_storyboard_backfill(action):
             shots=[dict(id='fall', excerpt=first, object_ids=[inputs['objects'][0]['id']]),
                    dict(id='rain', excerpt=second, object_ids=['umbrella'])]))
 
-    with workload(reply, provider_handler=stream_provider) as (client, database, receipts, launch):
+    with storyboard_workload(reply, provider_handler=stream_provider) as (client, database, receipts, launch):
         asyncio.run(seed_reference(database))
         data(client.patch(CHAPTER, json=dict(raw_text=raw,
                                             expected_basis_version=data(client.get(CHAPTER))['basis_version'])))

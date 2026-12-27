@@ -368,6 +368,15 @@ class StoryboardDecision:
         async with self.tool_lock:
             if self.parked:
                 raise ToolException('任务已暂停等待答复')
+            # 答复后仍需模型处理决定。已无继续执行的额度时保留草案，不让创作者空等。
+            if isinstance(self.harness.budget, ChapterBudget):
+                capacity = self.harness.budget.report()
+                for scope, label in (('task', '任务'), ('operation', '操作')):
+                    remaining = capacity[scope]['remaining']
+                    for key, resource in (('requests', '模型请求次数'), ('input', '输入额度'),
+                                          ('output', '输出额度'), ('seconds', '执行时间')):
+                        if not remaining[key]:
+                            raise BudgetExceeded(f'{label}{resource}已达上限', scope, key)
             return self._ask_about_finding(issue, question.strip(), suggestion.strip(), change, alternatives, independent)
 
     def _ask_about_finding(self, issue, question, suggestion, change, alternatives=None, independent=None):

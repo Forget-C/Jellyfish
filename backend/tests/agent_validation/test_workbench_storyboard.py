@@ -7,7 +7,8 @@ from time import monotonic
 import pytest
 
 from tests import worker_process
-from .controlled import BACKEND, CHAPTER, task_cap, wait_for, workload
+from .controlled import BACKEND, CHAPTER, task_cap, wait_for
+from .storyboard_receipts import storyboard_workload
 from .shooting_baseline import DIRECTING, count_updates, rss, stream_provider, update_metrics
 
 SOURCE = '兄弟在店中交谈'
@@ -25,7 +26,7 @@ def reply(request):
 def test_interactive_creation(missing, tmp_path, monkeypatch):
     assert not (BACKEND / '.env').exists()
     limits = task_cap(1 if missing == 'capacity' else None)
-    with workload(reply, worker_env=limits, provider_handler=stream_provider) as (client, database, receipts, launch):
+    with storyboard_workload(reply, worker_env=limits, provider_handler=stream_provider) as (client, database, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -124,7 +125,7 @@ def test_first_application_changed_basis(changed):
         return response
 
     assert not (BACKEND / '.env').exists()
-    with workload(controlled_reply, provider_handler=stream_provider) as (client, _, receipts, launch):
+    with storyboard_workload(controlled_reply, provider_handler=stream_provider) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
