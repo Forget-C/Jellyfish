@@ -1,4 +1,5 @@
 import { ProductionImpact } from './ProductionImpact'
+import { PromptImpact } from './PromptImpact'
 import { ShotStill } from './ShotStill'
 import { ShotVideo } from './ShotVideo'
 import { ShotMerge } from './ShotMerge'
@@ -116,6 +117,7 @@ export function PlanShots({ projectId, plan, busy, save, reportRisk, apply, loca
   return <section aria-label={t('文字分镜')}>
     <h4>{t('文字分镜')} · {plan.shots?.length ?? 0}</h4>
     <ProductionImpact plan={plan} />
+    <PromptImpact plan={plan} />
     <OriginalShots plan={plan} disabled={busy || !!draft || !!operation || !!deleting || !!applying}
       start={(shot, at) => { setFilter(''); setDraft(shot); setPosition(at); reportRisk(true) }} />
     {!!plan.shot_issues?.length && <section aria-label={t('分镜规则核对')}>

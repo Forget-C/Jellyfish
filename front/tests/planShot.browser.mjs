@@ -710,7 +710,39 @@ try {
     assert.deepEqual(updated.position_prompts, result.position_prompts)
     assert.deepEqual(await send(detail), updated)
     await page.getByText('开头从侧面跟拍，结尾', { exact: true }).first().waitFor({ timeout: 4000 })
-    result = updated
+    const impact = page.getByRole('region', { name: '提示词更新范围' })
+    await impact.waitFor({ timeout: 3000 })
+    assert.match(await impact.innerText(), /第 1 场.*第 1 镜.*连续跟拍.*0–7 秒.*视频片段/)
+    assert.match(await impact.innerText(), /开头摄影机全程跟拍，结尾.*开头从侧面跟拍，结尾/s)
+    assert.doesNotMatch(await impact.innerText(), /7–12 秒/)
+    const commit = async name => {
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click(name)
+      result = (await (await saved).json()).data
+      assert.deepEqual(await storyboardRequests(other, controls).send(detail), result)
+    }
+    await click('编辑摄影方向')
+    await page.getByLabel('摄影场次').selectOption('mill')
+    await page.getByLabel('本场摄影方向').fill(direction)
+    await commit('采用摄影方向')
+    await impact.waitFor({ state: 'hidden', timeout: 3000 })
+    await click('图片与外部制作')
+    await page.getByLabel('制作要求').fill('门前背影')
+    await page.getByLabel('范围起点').fill('敲门前')
+    await commit('保存制作位置')
+    await page.getByLabel('图片提示词正文').fill('起始图人工正文')
+    await commit('保存图片正文')
+    const original = result
+    await click('直配视频')
+    await page.getByLabel('声音起止').last().fill('第三声后只留风声')
+    await commit('保存视频安排')
+    assert.deepEqual(result.position_prompts, original.position_prompts)
+    await impact.waitFor({ timeout: 3000 })
+    assert.match(await impact.innerText(), /第 1 场.*第 1 镜.*连续跟拍.*7–12 秒.*视频片段.*第三声后只留风声/s)
+    assert.doesNotMatch(await impact.innerText(), /0–7 秒|起始图/)
+    await page.getByRole('button', { name: '按设计重新编写', exact: true }).last().click()
+    await click('取消编辑')
+    assert.deepEqual(await send(detail), result)
   }
   if (references) {
     for (const kind of ['图片', '视频']) {
