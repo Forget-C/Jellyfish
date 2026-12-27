@@ -5,7 +5,24 @@ import pytest
 
 from app.core.contracts.source_analysis import FactTarget
 from app.services.chapters.story_analysis import FactBatches, merge_facts
+from app.services.directing.errors import DirectingOutputError
 from .test_fact_handover import handover_basis
+
+
+def test_repeated_reading_in_followup_is_not_new_evidence():
+    basis, _, body, _ = handover_basis(False)
+    checked = dict(start=0, excerpt=basis.raw_text[:8], state='checked')
+    reply = json.dumps(dict(body, readings=[checked]))
+    batches = FactBatches(basis)
+    original = batches.submit(reply)
+    assert original.events and original.relations
+    repeated = batches.submit(reply)
+    assert repeated == original
+    assert any(q['start'] == 0 for q in repeated.stages[0]['questions'])
+    with pytest.raises(DirectingOutputError):
+        batches.submit(json.dumps(dict(readings=[dict(checked, state='reused')])))
+    with pytest.raises(DirectingOutputError):
+        FactBatches(basis).submit(json.dumps(dict(body, readings=[checked, checked])))
 
 
 @pytest.mark.parametrize('case', ['valid', 'expired', 'local'])

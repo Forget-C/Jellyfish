@@ -623,6 +623,10 @@ class FactBatches:
             raise DirectingOutputError(self.rejected)
         combined = {key: list(rows) for key, rows in self.body.items()}
         for key, rows in batch.items():
+            if key == 'readings' and combined.get(key):
+                # 补问时重述已核过的同一阅读记录不增加证据。新批内重复和状态冲突仍交原校验拒绝。
+                prior = {json.dumps(row, sort_keys=True) for row in combined[key]}
+                rows = [row for row in rows if json.dumps(row, sort_keys=True) not in prior]
             combined[key] = [*combined.get(key, []), *rows]
             if key in ('events', 'relations'):
                 # 原文位置参与比对。保留同一句在别处的再次发生，重放不重复计证。
