@@ -1532,10 +1532,21 @@ class TaskWorker:
         event_lock = asyncio.Lock()
 
         async def observe(**values):
-            if values['state'] == 'started' and isinstance(harness.budget, ChapterBudget):
-                harness.budget.tool()
             call = ChatToolCall(**{**values, 'id': f"{phase}:{segment}:{values['id']}"})
             async with event_lock, self.sessions.begin() as db:
+                budget = harness.budget
+                if values['state'] == 'started' and isinstance(budget, ChapterBudget):
+                    budget.tool()
+                    if task.target_type == 'storyboard_draft' and budget.operation_root:
+                        budget.tool_value = values['name']
+                        try:
+                            await TaskService(db).record_chapter_request(budget, self.worker_id, None)
+                        except BudgetExceeded:
+                            budget.usage['tools'] -= 1
+                            budget.stage['tools'] -= 1
+                            raise
+                        finally:
+                            budget.tool_value = None
                 await TaskService(db).publish_storyboard_tool(task.id, self.worker_id,
                     event=f'tool.{call.state}', payload=call.model_dump(mode='json'))
 

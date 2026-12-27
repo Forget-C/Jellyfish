@@ -325,6 +325,13 @@ if __name__ == '__main__':
         def chapter_committed(session):
             if session.info.get('chapter_written'):
                 os._exit(82)
+    elif sys.argv[1].startswith('storyboard-last-'):
+        from app.services.execution_limits import OPERATION_LIMITS
+        resource = sys.argv[1].split('-')[-1]
+        cap = {'requests': 3, 'review': 8}.get(resource, 1)
+        if resource == 'review':
+            resource = 'requests'
+        OPERATION_LIMITS[resource] = min(OPERATION_LIMITS[resource], cap)
     elif sys.argv[1] == 'storyboard-operation-two':
         from app.services.execution_limits import OPERATION_LIMITS
         OPERATION_LIMITS['requests'] = min(OPERATION_LIMITS['requests'], 2)
