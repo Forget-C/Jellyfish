@@ -1782,7 +1782,8 @@ async def lifespan(_app):
                                          for part in parts[1:]]
                     evidence = {'visible_evidence': '背景颜色可见'}
                 control['check_calls'].append(payload)
-                results = [{'item_id': item['item_id'], 'outcome': 'risk', 'message': '核对材料',
+                outcome = 'nonconforming' if payload.get('pixels') == [(0, 128, 128)] and not os.getenv('CANVAS_HISTORY_CHECK') else 'risk'
+                results = [{'item_id': item['item_id'], 'outcome': outcome, 'message': '核对材料',
                             'suggestion': '保留原件', **evidence} for item in payload['requirements']]
                 return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
                     'role': 'assistant', 'content': json.dumps({'results': results})}}]})
