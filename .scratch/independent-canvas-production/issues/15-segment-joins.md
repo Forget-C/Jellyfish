@@ -26,3 +26,5 @@ Node 24、Chrome、独立 MySQL 8.0.39 空库 jellyfish_check_s10a15_ 加随机�
 已关联生成卡或局部备选范围的位置禁止直接拆合，需先整理关系。未实测有文件时的实长、多种配色、窄屏、真实费用或实际素材生成。实长只读取首张关联卡的首个可用视频文件元数据。智能重排另票处理。前端 typecheck 和 ShotPlanning ESLint 通过。虚拟环境 pytest -q tests/test_generation_canvas_shot_productions.py 18 通过、2 跳过。
 
 画布 3d54163347e8594a8f3ad5b1f2d02dda 追加两段公开预检。通过 API 用已保存的规划参数准备两张合成卡，分别核对第三声敲击与停顿转身、同一保存修订和各自唯一执行节点，读取本修订的配置合计 13 秒。没有提交制作。uv run --no-sync pylint app 10.00/10。
+
+同步 fa06f8c58，保留 external_sources 字段，绑定外部来源的位置也禁止直接拆合。重建 OpenAPI 后去除新增的 use_seconds 属性与集成版逐项相等。画布 2c6557b3b5a95d629e823e80cad35f1e 组合复验上述公开链路、前端 typecheck 及 ESLint 通过。

@@ -2,7 +2,7 @@ import { type ReactNode, useState } from 'react'
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import { ConfigProvider, Dropdown, Flex, Input } from 'antd'
 import { WorkbenchButton, WorkbenchIconButton } from '../../../components/workbench/WorkbenchButton'
-import type { ShotDesignCard, ShotProductionPosition } from '../../../services/generated'
+import type { CanvasDocument, ShotDesignCard, ShotProductionPosition } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 
 type Position = ShotProductionPosition
@@ -12,9 +12,46 @@ export const positionLabels: Record<Position['purpose'], string> = {
 }
 const fields = [['start', '起始状态'], ['end', '结束状态'], ['handoff', '交接'], ['intent', '对应意图']] as const
 
+export function externalSourceTitle(t: ReturnType<typeof useUiText>, document: CanvasDocument, id: string) {
+  const name = document.display_titles?.['card:' + id]
+  if (name && !document.cards?.some(card => card.id !== id && document.display_titles?.['card:' + card.id] === name)) return name
+  const image = document.cards?.find(card => card.id === id)?.type === 'content.image'
+  return (name || (image ? t('图片') : t('视频'))) + ' · ' + id.slice(0, 8)
+}
+
+function ExternalSources({ document, position, disabled, update }: {
+  document: CanvasDocument; position: Position; disabled?: boolean; update: (sources: Position['external_sources']) => void
+}) {
+  const t = useUiText()
+  const sources = position.external_sources ?? []
+  const candidates = (document.cards ?? []).flatMap(card => {
+    if (!('file_id' in card) || !card.file_id) return []
+    if ('uploading' in card && card.uploading) return []
+    const supported = card.type === 'content.image'
+      ? ['start_frame', 'end_frame', 'key_frame', 'external', 'live_action']
+      : card.type === 'content.video' ? ['video', 'segment', 'external', 'live_action'] : []
+    return supported.includes(position.purpose) ? [{ card_id: card.id, file_id: card.file_id }] : []
+  })
+  const label = (id: string) => externalSourceTitle(t, document, id)
+  const available = candidates.filter(item => !sources.some(source => source.file_id === item.file_id))
+  return <>
+    {sources.map(source => <Flex wrap align="center" gap="small" key={source.card_id}>
+      <span>{t('外部成果')} · {label(source.card_id)}</span>
+      {!disabled && <WorkbenchButton variant="quiet" aria-label={t('解除外部成果') + ' ' + label(source.card_id)}
+        onClick={() => update(sources.filter(item => item !== source))}>{t('解除')}</WorkbenchButton>}
+    </Flex>)}
+    {!disabled && !!available.length && <Dropdown trigger={['click']} menu={{
+      items: available.map(item => ({ key: item.card_id, label: label(item.card_id),
+        onClick: () => update([...sources, item]) })),
+    }}>
+      <WorkbenchButton variant="quiet">{t('指定外部成果')}</WorkbenchButton>
+    </Dropdown>}
+  </>
+}
+
 /** 整镜设计始终可见。仅切换查看范围时不改动文档或生成卡关系。 */
-export function ShotPositions({ items = [], productions, disabled, onChange }: {
-  items?: Position[]; productions?: { position_id?: string | null }[]; disabled?: boolean; onChange: (next: Position[]) => void
+export function ShotPositions({ document, items = [], productions, disabled, onChange }: {
+  document: CanvasDocument; items?: Position[]; productions?: { position_id?: string | null }[]; disabled?: boolean; onChange: (next: Position[]) => void
 }) {
   const t = useUiText()
   const [selected, select] = useState('')
@@ -52,9 +89,11 @@ export function ShotPositions({ items = [], productions, disabled, onChange }: {
           {!disabled && <>
             <WorkbenchIconButton label={t('上移制作位置')} icon={<ArrowUpOutlined />} disabled={!index} onClick={() => move(-1)} />
             <WorkbenchIconButton label={t('下移制作位置')} icon={<ArrowDownOutlined />} disabled={index === items.length - 1} onClick={() => move(1)} />
-            <WorkbenchIconButton label={t('移除制作位置')} icon={<DeleteOutlined />} disabled={productions?.some(item => item.position_id === current.position_id)} onClick={() => onChange(items.filter(item => item !== current))} />
+            <WorkbenchIconButton label={t('移除制作位置')} icon={<DeleteOutlined />} disabled={!!current.external_sources?.length || productions?.some(item => item.position_id === current.position_id)} onClick={() => onChange(items.filter(item => item !== current))} />
           </>}
         </Flex>
+        <ExternalSources document={document} position={current} disabled={disabled}
+          update={external_sources => onChange(items.map(item => item !== current ? item : { ...item, external_sources }))} />
         {fields.map(([key, label]) => <label key={key}>{t(label)}
           <Input aria-label={t(label)} readOnly={disabled}
             value={current[key] || ''} onChange={event => onChange(items.map(item => item !== current ? item : { ...item, [key]: event.target.value }))} />
@@ -77,7 +116,8 @@ const continuous = (ids: string[], range: string[]) => {
 }
 
 /** 查看某种拍法仅切换编辑上下文，始终以当前安排的连续片段界定范围。 */
-export function ShotArrangements({ shot, disabled, onChange, planning }: {
+export function ShotArrangements({ document, shot, disabled, onChange, planning }: {
+  document: CanvasDocument
   planning: (shot: ShotDesignCard, edit: (positions: Position[]) => void) => ReactNode
   shot: ShotDesignCard; disabled?: boolean; onChange: (shot: ShotDesignCard) => void
 }) {
@@ -149,7 +189,7 @@ export function ShotArrangements({ shot, disabled, onChange, planning }: {
     {warning && <span role="alert">{t('替代范围重叠或片段不连续，请先整理拍法。')}</span>}
     {!draft && !disabled && planning(current ? { ...shot, production_positions: current.production_positions,
       estimated_duration: current.replaces === 'whole' ? shot.estimated_duration : undefined } : shot, edit)}
-    {!draft && <ShotPositions key={current?.alternative_id ?? ''} productions={productions}
+    {!draft && <ShotPositions document={document} key={current?.alternative_id ?? ''} productions={productions}
       items={current ? current.production_positions : items} disabled={disabled} onChange={edit} />}
   </Flex>
 }

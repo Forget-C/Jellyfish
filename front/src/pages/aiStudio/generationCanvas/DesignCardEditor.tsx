@@ -70,7 +70,7 @@ export function DesignCardEditor({ card: raw, documentPending, savedRevision, de
             purpose="design" value={fields[id]} onChange={value => onChange({ ...card, [id]: value })} />)}
         </div>
         <ShotParticipants key={card.id} shot={card} document={document} disabled={disabled} onChange={participants => onChange({ ...card, participants })} />
-        <ShotArrangements shot={card} disabled={disabled} onChange={onChange}
+        <ShotArrangements document={document} shot={card} disabled={disabled} onChange={onChange}
           planning={(shot, edit) => <ShotPlanning shot={shot} savedRevision={savedRevision} documentPending={documentPending}
             document={document} defaultModelId={defaultModelId} modelOutputs={modelOutputs} onChange={edit} />} />
         <ShotProductions onTransfer={onTransferProduction} key={String(editorOpen)} shot={card} document={document} disabled={disabled} onChange={productions => onChange({ ...card, productions })} />

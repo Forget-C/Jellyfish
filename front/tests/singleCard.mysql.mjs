@@ -1,4 +1,4 @@
-import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { openCanvasCard, closeCanvasDetails, openModelInspection } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { browserStartupAttempts, browserOutput, browserCleanup, captureBackend } from './browser-runtime.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -31,7 +31,12 @@ try {
   let ready = false
   for (let attempt = 0; attempt < browserStartupAttempts(process.env); attempt++) {
     if (backend.exitCode !== null) throw new Error('isolated backend exited')
-    try { if ((await fetch(base)).ok) { ready = true; break } } catch {}
+    try {
+      if ((await fetch(base)).ok) { ready = true; break }
+    } catch (error) {
+      // The isolated backend may still be starting and not yet listening on its port.
+      if (error?.cause?.code !== 'ECONNREFUSED') throw error
+    }
     await delay(250)
   }
   assert.ok(ready, 'isolated backend ready')
@@ -85,6 +90,7 @@ try {
   page.on('request', request => {
     if (/\/(runs|precheck)$/.test(new URL(request.url()).pathname) && request.method() === 'POST') attempts.push(request.url())
   })
+  let videoRevision = 2
   for (const card of cards) {
     if (references && card.id === 'video') {
       const saved = await request('', undefined, 'GET')
@@ -109,6 +115,55 @@ try {
         assert.equal(pre.input.media[0].file_id, secondFrame.id)
         assert.deepEqual(pre.input.media[0].source, card.input_bindings[0].source)
       }
+      const conflict = await request('', undefined, 'GET')
+      const draft = conflict.document
+      draft.cards.push({ id: 'shot', type: 'direction.shot', name: '下一镜' })
+      draft.cards.find(item => item.id === 'video').input_bindings.push({
+        id: 'subject', input_port: 'subject_image', subject_name: '船',
+        source: { canvas_id: canvas.id, card_id: 'left', port_id: 'image', position: 0 },
+      })
+      await request('', { request_id: 'conflict', expected_revision: conflict.revision, document: draft }, 'PUT')
+      await page.reload()
+      const source = page.locator('article[data-card-id="image"]')
+      await source.locator('.generation-title-button').press('Enter')
+      const name = source.getByRole('textbox', { name: '卡片名称' })
+      await name.fill('另一个同名来源')
+      await name.press('Enter')
+      await openCanvasCard(page, 'shot')
+      await page.getByRole('button', { name: '添加制作位置' }).click()
+      await page.getByRole('menuitem', { name: '视频片段', exact: true }).click()
+      const handoff = '等待上镜末帧，来源未定'
+      await page.getByRole('textbox', { name: '交接', exact: true }).fill(handoff)
+      await closeCanvasDetails(page)
+      await page.getByRole('button', { name: '保存画布' }).click()
+      await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+      const updated = await request('', undefined, 'GET')
+      assert.equal(updated.document.display_titles['card:image'], '另一个同名来源')
+      const shot = updated.document.cards.find(item => item.id === 'shot')
+      assert.equal(shot.production_positions[0].handoff, handoff)
+      assert.equal(shot.productions?.length || 0, 0)
+      assert.ok(!updated.document.edges.some(edge => [edge.source_card, edge.target_card].includes('shot')))
+      await openCanvasCard(page, 'video')
+      const pending = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/precheck'))
+      await page.getByRole('button', { name: '预检运行', exact: true }).click()
+      const review = (await (await pending).json()).data
+      assert.ok(review.diagnostics.some(d => d.code === 'VIDEO_REFERENCE_COMBINATION_OMITTED'), JSON.stringify(review.diagnostics))
+      const dialog = page.getByRole('dialog', { name: '运行预检' })
+      await dialog.getByRole('alert').filter({ hasText: '首帧本次跳过' }).waitFor()
+      assert.equal(await dialog.getByRole('button', { name: '仍然生成视频', exact: true }).count(), 1)
+      await dialog.getByRole('button', { name: '返回画布' }).click()
+      assert.equal((await control({})).media_calls.length, 1)
+      await dialog.waitFor({ state: 'hidden' })
+      await openModelInspection(page)
+      await page.getByRole('button', { name: '取消主体图片 @图片2', exact: true }).click()
+      await closeCanvasDetails(page)
+      await page.getByRole('button', { name: '保存画布' }).click()
+      await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+      const chosen = await request('', undefined, 'GET')
+      const target = chosen.document.cards.find(item => item.id === 'video')
+      assert.deepEqual(target.input_bindings.map(item => item.id), ['frame'])
+      assert.deepEqual(target.input_bindings[0].source, card.input_bindings[0].source)
+      videoRevision = chosen.revision
       await page.reload()
     }
     await openCanvasCard(page, card.id)
@@ -142,7 +197,7 @@ try {
     assert.equal(preview.model.id, card.model_id)
     assert.equal(preview.input.text, card.prompt.segments[0].text)
     assert.deepEqual(preview.execution_nodes, [card.id])
-    assert.equal(preview.revision, references && card.id === 'video' ? 4 : 2)
+    assert.equal(preview.revision, card.id === 'video' ? videoRevision : 2)
     assert.ok(preview.can_run, JSON.stringify(preview.diagnostics))
     const accepted = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/runs'))
     await page.getByRole('dialog', { name: '运行预检' }).getByRole('button', { name: /^(?:仍然)?生成(?:文本|图片|视频)$/ }).click()
@@ -191,7 +246,7 @@ try {
     }
     await closeCanvasDetails(page)
   }
-  assert.equal(attempts.length, 6)
+  assert.equal(attempts.length, references ? 7 : 6)
   const reopened = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/runtime'))
   await page.reload()
   const snapshot = (await (await reopened).json()).data

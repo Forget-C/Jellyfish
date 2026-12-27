@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ShotExternalSource } from './ShotExternalSource';
 import type { ShotVideoPlan } from './ShotVideoPlan';
 /**
  * 镜头内按稳定身份记录用途和动作范围，顺序只决定展示与衔接。
@@ -17,5 +18,6 @@ export type ShotProductionPosition = {
      * 预计使用秒数，不含生成余量，不作为成片实长或裁剪指令。
      */
     use_seconds?: (number | null);
+    external_sources?: Array<ShotExternalSource>;
     video_plan?: (ShotVideoPlan | null);
 };

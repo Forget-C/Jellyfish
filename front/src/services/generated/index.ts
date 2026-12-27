@@ -907,6 +907,7 @@ export type { ShootingSpace } from './models/ShootingSpace';
 export type { ShotAlternative } from './models/ShotAlternative';
 export type { ShotDesignCard } from './models/ShotDesignCard';
 export type { ShotDesignFields } from './models/ShotDesignFields';
+export type { ShotExternalSource } from './models/ShotExternalSource';
 export type { ShotParticipant } from './models/ShotParticipant';
 export type { ShotParticipantReference } from './models/ShotParticipantReference';
 export type { ShotProduction } from './models/ShotProduction';
