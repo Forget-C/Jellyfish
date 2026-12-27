@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 
-// 只核对送审前的事实。保留默认旅程中历史入口的原始断言。
+// saved 专项在重开后继续批准。保留默认旅程中历史入口的原始断言。
 export async function verifyPendingProposal({
   page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, requests, decision, entry, namedEdit, singleCard, durationRequest,
 }) {
@@ -24,7 +24,7 @@ export async function verifyPendingProposal({
   const attempts = ['attempts', 'cycle'].includes(singleCard)
   const text = singleCard === 'text'
   const requestCount = attempts ? 6 : text ? 1 : 3
-  const original = singleCard ? '快速推近' : '已保存正文'
+  const original = singleCard && singleCard !== 'saved' ? '快速推近' : '已保存正文'
   assert.equal(requests.length, requestCount)
   const tools = messages => messages.filter(message => message.role === 'tool')
   assert.deepEqual(requests.slice(0, 3).map(messages => tools(messages).map(tool => tool.name)),
@@ -68,7 +68,7 @@ export async function verifyPendingProposal({
   if (singleCard && !duration && !attempts) {
     assert.deepEqual(turn.approval_audit ?? [], [])
     assert.deepEqual(turn.proposal_issues ?? [], [])
-    assert.match(await decision.innerText(), /快速推近 → 缓慢推近/)
+    assert.ok((await decision.innerText()).includes(original + ' → 缓慢推近'))
     await decision.getByText('本卡', { exact: true }).waitFor()
   }
   const edits = turn.proposal.groups.flatMap(group => {
@@ -105,6 +105,23 @@ export async function verifyPendingProposal({
   if (duration || attempts) assert.deepEqual((await readTurn()).proposal_issues, turn.proposal_issues)
   assert.deepEqual(await readCard(), card)
   assert.equal(requests.length, requestCount)
+  if (singleCard === 'saved') {
+    await decision.locator('summary').filter({ hasText: '查看差异' }).click()
+    const details = await decision.innerText()
+    for (const value of ['已保存正文', '缓慢推近']) assert.ok(details.includes(value), details)
+    assert.deepEqual(await readCard(), card)
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().includes('/proposals/' + id) && r.request().method() === 'POST'),
+      decision.getByRole('button', { name: '同意', exact: true }).click(),
+    ])
+    assert.equal(response.status(), 200)
+    await panel.getByRole('status', { name: '画布执行结果' }).getByText('已写入 1 张', { exact: true }).waitFor()
+    const saved = await readTurn()
+    assert.equal(saved.proposal.groups[0].state, 'applied')
+    assert.deepEqual(saved.approval_audit.map(item => [item.mode, item.outcome, item.group_ids]),
+      [['manual', 'applied', ['1']]])
+    assert.equal(requests.length, requestCount)
+  }
   console.log(canvas.id, id, turn.proposal.groups.map(group => group.id))
 }
 

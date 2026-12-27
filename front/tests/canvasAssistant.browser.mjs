@@ -72,7 +72,8 @@ const proposalRequests = []
 function slowPush(read) {
   assert.deepEqual(read.cards.map(card => card.id), ['target'])
   const [card] = read.cards
-  const segment = card.prompt.segments.find(item => item.text === (singleCard === 'unchanged' ? '缓慢推近' : '快速推近'))
+  const initial = singleCard === 'saved' ? '已保存正文' : '快速推近'
+  const segment = card.prompt.segments.find(item => item.text === (singleCard === 'unchanged' ? '缓慢推近' : initial))
   assert.ok(segment)
   return [{ title: '推近速度', changes: [{ kind: 'edit_field', change: {
     card_id: card.id, target: { kind: 'video_prompt_segment', segment_id: segment.id }, text: '缓慢推近',
@@ -3047,7 +3048,7 @@ try {
       ...(generated ? { generated_prompt: { version: 1, edit_confirmed: true } } : {}),
     })
     const document = { ...saved.document, cards: [...(saved.document.cards || []),
-      card('target', singleCard ? '快速推近' : '已保存正文', true), card('other', '另一个同名模型卡')] }
+      card('target', singleCard && singleCard !== 'saved' ? '快速推近' : '已保存正文', true), card('other', '另一个同名模型卡')] }
     if (singleCard === 'unchanged') {
       document.cards.find(item => item.id === 'target').prompt.segments[0].text = '缓慢推近'
       document.display_titles = { ...document.display_titles, 'card:target': '窗边特写' }
@@ -3077,7 +3078,7 @@ try {
     if (singleCard) {
       const before = (await (await fetch(url)).json()).data
       await open()
-      if (batchOnly || ['layout', 'native', 'automatic', 'duration', 'attempts', 'cycle', 'unchanged'].includes(singleCard)) {
+      if (batchOnly || ['layout', 'native', 'saved', 'automatic', 'duration', 'attempts', 'cycle', 'unchanged'].includes(singleCard)) {
         await panel.getByRole('combobox', { name: '助手模型' }).click()
         await page.locator('.ant-select-item-option').getByText('browser-tool-model · 可读画布与提出修改', { exact: true }).click()
         await panel.getByText('browser-tool-model', { exact: true }).waitFor()
@@ -3183,7 +3184,12 @@ try {
         requests: proposalRequests, decision: activeDecision(approvalTitle), entry: decisionEntry(approvalTitle), singleCard, durationRequest })
       const after = (await (await fetch(url)).json()).data
       assert.equal(videoRequests.length, 0)
-      if (singleCard === 'approval') {
+      if (singleCard === 'saved') {
+        assert.equal(after.document.cards.find(card => card.id === 'target').prompt.segments[0].text, '缓慢推近')
+        assert.deepEqual(after.document.cards.filter(card => card.id !== 'target'),
+          before.document.cards.filter(card => card.id !== 'target'))
+      }
+      if (['approval', 'saved'].includes(singleCard)) {
         assert.ok(after.revision > before.revision)
         continue
       }

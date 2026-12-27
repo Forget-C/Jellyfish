@@ -58,7 +58,7 @@ export async function checkPendingAttachments({ page, canvas, api, browserBase, 
       console.log(current.id, names, snapshot.data.cursor, writes)
     }
     const add = panel.getByRole('button', { name: '添加素材或引用', exact: true })
-    const showMenu = () => delivery || process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY === 'keyboard'
+    const showMenu = () => ['delivery', 'keyboard'].includes(process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY)
       ? add.press('Enter') : add.click()
     await showMenu()
     const choosing = page.waitForEvent('filechooser')

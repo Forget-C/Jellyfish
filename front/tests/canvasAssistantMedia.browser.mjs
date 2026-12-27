@@ -14,7 +14,7 @@ const api = 'http://127.0.0.1:8464'
 const canvases = api + '/api/v1/studio/generation-canvases'
 const browserBase = 'http://127.0.0.1:4464'
 const observed = []
-const delivery = process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY === 'delivery'
+const delivery = ['delivery', 'pointer-delivery'].includes(process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY)
 const provider = createHttpServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
