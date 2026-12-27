@@ -222,7 +222,16 @@ class CanvasModelAdapter:
             groups.append({'title': '分镜制作片段', 'changes': pending})
             if self.latest_preview.plan:
                 await self.planning.restore_question_preview()
-        return await self.planning.preview(groups)
+        original = self.latest_preview
+        result = await self.planning.preview(groups)
+        if current and result.issues:
+            # 补段可能与首段同组。失败时重新核对原组，保留本次诊断和已消费的机会。
+            self.planning.latest = original.model_copy(update={
+                'issues': result.issues, 'attempt_state': result.attempt_state,
+            })
+            await self.planning.restore_question_preview()
+            self.planning.latest = self.latest_preview.model_copy(update={'preview_attempts': result.preview_attempts})
+        return self.latest_preview
 
     async def _inspect(self, card_id: str, group_id: str | None = None, preview_id: str | None = None) -> str:
         return await _tool_result(self.planning.inspect_inputs(card_id, group_id=group_id, preview_id=preview_id))

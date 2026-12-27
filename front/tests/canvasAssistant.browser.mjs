@@ -62,6 +62,8 @@ const batchOnly = ['mixed', 'failed', 'approval'].includes(singleCard)
 const batchRequest = '按这张卡设计镜头，预演修改和新增卡片连线'
 const durationRequest = '把这张卡改为 3.0 秒，另建一个 2.5 秒的镜头，先核对参数'
 const videoCompletion = process.env.CANVAS_ASSISTANT_VIDEO_COMPLETION
+const failedCompletion = videoCompletion === 'failure'
+const stopCompletion = videoCompletion === 'stop'
 const proposalOnly = videoCompletion || singleCard || readCoverageOnly || intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
 const proposalRequests = []
 function slowPush(read) {
@@ -137,7 +139,11 @@ const provider = createHttpServer(async (request, response) => {
   if (proposalOnly) proposalRequests.push(messages)
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
   if (videoCompletion && !tools && feedbackText?.includes('逐卡核对')) {
-    const content = JSON.stringify({ segments: [{ title: 'S01 · 雨巷', prompt: '沿街缓慢推近', seconds: 8 }] })
+    if (stopCompletion) await new Promise(resolve => replyGates.set('writer', resolve))
+    const continuing = messages.some(item => item.role === 'user' && JSON.stringify(item.content).includes('按此方案继续'))
+    const content = failedCompletion && continuing ? '' : JSON.stringify({
+      segments: [{ title: 'S01 · 雨巷', prompt: '沿街缓慢推近', seconds: failedCompletion ? 2.5 : 8 }],
+    })
     if (stream) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
       response.end('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { role: 'assistant', content },
@@ -522,7 +528,10 @@ const provider = createHttpServer(async (request, response) => {
       }] }
     } else if (videoCompletion) {
       answer = { role: 'assistant', content: '分镜方案：雨巷缓慢推近 8 秒。' }
-      if (draftText === '按此方案继续' && !proposed) {
+      if (stopCompletion && draftText === '请按方案创建视频卡') {
+        await new Promise(resolve => replyGates.set('main', resolve))
+      }
+      if ((draftText === '按此方案继续' || failedCompletion && draftText === '请按方案创建视频卡') && !proposed) {
         answer = { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview([
           { title: '独立参考', changes: [{ kind: 'add_card', reference: 'street',
             card: { kind: 'add_text_card', text: '雨巷参考' } }] },
@@ -1714,7 +1723,26 @@ try {
         const accepted = await receipt
         assert.equal(accepted.status(), 202)
         const planning = text.startsWith('/plan')
-        await panel.getByText(planning ? '分镜方案：雨巷缓慢推近' : '已补充视频卡').last().waitFor()
+        if (stopCompletion && !planning) {
+          const gate = canvas.project_id ? 'writer' : 'main'
+          for (let i = 0; i < 80 && !replyGates.has(gate); i++) await delay(50)
+          assert.ok(replyGates.has(gate), gate)
+          const stopping = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/stop/snapshot'))
+          await panel.getByRole('button', { name: '停止回复', exact: true }).click()
+          const snapshot = (await (await stopping).json()).data
+          replyGates.get(gate)()
+          await page.reload()
+          const history = await readCanvasChat(canvas.id, query)
+          assert.equal(history.cursor, snapshot.cursor)
+          assert.equal(history.turns.at(-1).stopped, true)
+          assert.doesNotMatch(JSON.stringify(history.turns.at(-1)), /沿街缓慢推近/)
+          assert.equal(proposalRequests.length, canvas.project_id ? 4 : 2)
+          assert.equal(videoRequests.length, 0)
+          assert.deepEqual(await read(), before)
+          console.log(gate, history.turns.at(-1).request_id, proposalRequests.length, history.cursor)
+          continue
+        }
+        await panel.getByText(planning ? '分镜方案：雨巷缓慢推近' : failedCompletion ? '缩小范围' : '已补充视频卡').last().waitFor()
         const turn = (await readCanvasChat(canvas.id, query)).turns.at(-1)
         assert.equal(turn.request_id, (await accepted.json()).data.turn_id)
         const replay = await fetch(accepted.url(), {
@@ -1724,14 +1752,23 @@ try {
         assert.deepEqual((await replay.json()).data, (await accepted.json()).data)
         console.log(turn.request_id, text, proposalRequests.length, turn.proposal?.groups.map(group => group.title))
         assert.equal(turn.text, text)
-        assert.equal(proposalRequests.length, planning ? 2 : canvas.project_id ? 4 : 3)
+        assert.equal(proposalRequests.length, planning ? 2 : canvas.project_id || failedCompletion ? 4 : 3)
         assert.ok(proposalRequests[1].some(item => item.tool_call_id === 'context'))
         if (planning) assert.ok(!turn.proposal)
         else {
           assert.match(proposalRequests.at(-1).at(-1).content, /逐卡核对.*本轮读卡依据/s)
-          assert.match(JSON.stringify(turn.proposal), /沿街缓慢推近/)
+          assert.match(turn.reply, /分镜方案：雨巷缓慢推近/)
+          if (failedCompletion) {
+            assert.match(turn.reply, /尚未写入画布/)
+            assert.doesNotMatch(turn.reply, /已补充视频卡/)
+            assert.match(JSON.stringify(turn.proposal), /雨巷参考/)
+            assert.equal(turn.proposal.groups.length, 1)
+            assert.match(turn.reply, canvas.project_id ? /补全未返回内容/ : /补全参数/)
+          } else {
+            assert.match(JSON.stringify(turn.proposal), /沿街缓慢推近/)
+            assert.equal(turn.proposal.groups.length, canvas.project_id ? 2 : 1)
+          }
           assert.ok(turn.proposal.groups.every(group => group.state === 'pending'))
-          assert.equal(turn.proposal.groups.length, canvas.project_id ? 2 : 1)
           if (canvas.project_id) assert.match(JSON.stringify(turn.proposal), /雨巷参考/)
         }
         assert.deepEqual(await read(), before)

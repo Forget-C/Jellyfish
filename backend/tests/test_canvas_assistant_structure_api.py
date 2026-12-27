@@ -1574,7 +1574,7 @@ async def test_secondary_preview_reports_exhausted_attempts(canvas_client, monke
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('options', 'cuts', 'expected'), [
-    ([], False, []), ([], True, []), ([5, 10, 15], False, [15]), ([5], False, [5, 5, 5]),
+    ([6], True, [6]), ([], False, []), ([], True, []), ([5, 10, 15], False, [15]), ([5], False, [5, 5, 5]),
     ([2, 6, 7], True, [6, 2, 7]), ([2, 5, 6, 7], True, [6]), (list(range(1, 16)), True, [6, 2, 7]),
 ])
 async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, options, cuts, expected):
@@ -1634,13 +1634,13 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
             completions.append(body)
             message['content'] = json.dumps({'segments': [
                 {'title': op['display_title'], 'prompt': op['card']['prompt'], 'seconds': op['card']['seconds'], **({'reference': 'part-0'} if cut_requested and op['reference'] == 'part-0' else {})}
-                for op in groups[0]['changes'] if allowed not in ([2, 6, 7], [2, 5, 6, 7]) or op['reference'] != 'part-0']}, ensure_ascii=False)
+                for op in groups[0]['changes'] if allowed not in ([6], [2, 6, 7], [2, 5, 6, 7]) or op['reference'] != 'part-0']}, ensure_ascii=False)
         elif not updating and allowed == [5] and 'read' in receipts:
             message['content'] = '我将建立三张视频卡，每段 5 秒。'
         elif not planning and 'preview' not in receipts:
             if cut_requested and allowed and not updating:
                 groups[0]['changes'] = groups[0]['changes'][:1]
-                if allowed not in ([2, 6, 7], [2, 5, 6, 7]):
+                if allowed not in ([6], [2, 6, 7], [2, 5, 6, 7]):
                     groups[0]['changes'][0]['card'].pop('seconds')
             key, name, args = ('preview', 'preview_canvas_changes', {'groups': groups}) if 'read' in receipts or seconds == [15] else (
                 'read', 'read_canvas', {})
@@ -1660,7 +1660,16 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
     assert not completions
     exchange = await send_structure(canvas_client, url, canvas, command)
     assert len(completions) == int(bool(expected) and expected != [15])
+    if options == [6]:
+        assert exchange['proposal_issues']
+        assert 'S01' in str(exchange['proposal'])
+        assert 'S02' not in str(exchange['proposal'])
+        assert '按上述镜头建卡。' in exchange['reply']
+        assert '缩小范围' in exchange['reply']
+        assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
+        return
     if options == [2, 5, 6, 7]:
+        assert '补全参数' in exchange['reply']
         assert '尚缺 1 张视频卡' in exchange['reply']
         assert len(exchange['proposal']['groups']) == 1
         assert 'S02' not in str(exchange['proposal'])
