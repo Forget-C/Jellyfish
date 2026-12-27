@@ -43,7 +43,7 @@ async def test_worker_resumes_exact_authorized_versions(runtime, monkeypatch):
         if body.get('stream'):
             execution_inputs.append(body['messages'][-1]['content'])
             chunk = {'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': 'Result'},
-                                  'finish_reason': None}]}
+                                  'finish_reason': 'stop'}]}
             return httpx.Response(200, request=request, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
                                   headers={'Content-Type': 'text/event-stream'})
         if any(item['role'] == 'tool' for item in body['messages']):

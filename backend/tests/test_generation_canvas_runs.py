@@ -257,7 +257,7 @@ async def test_ordinary_omni_text_generation_keeps_its_frozen_request_without_ch
         assert body['enable_thinking'] is False
         assert not {'modalities', 'reasoning_effort', 'response_format'} & body.keys()
         chunk = {'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': 'Ordinary text'},
-                              'finish_reason': None}]}
+                              'finish_reason': 'stop'}]}
         return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
                               headers={'Content-Type': 'text/event-stream'})
 
@@ -945,7 +945,7 @@ async def test_text_card_precheck_survives_key_rotation_and_worker_uses_current_
 
     def reply(request):
         calls.append(request)
-        chunk = {'choices': [{'index': 0, 'delta': {'content': 'Rotated output'}, 'finish_reason': None}]}
+        chunk = {'choices': [{'index': 0, 'delta': {'content': 'Rotated output'}, 'finish_reason': 'stop'}]}
         return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
                               headers={'Content-Type': 'text/event-stream'})
 
@@ -1252,7 +1252,7 @@ async def test_mysql_free_canvas_can_execute_in_its_creation_second(runtime):
 
     def reply(request):
         received.append(json.loads(request.content))
-        chunk = {'choices': [{'index': 0, 'delta': {'content': 'First'}, 'finish_reason': None}]}
+        chunk = {'choices': [{'index': 0, 'delta': {'content': 'First'}, 'finish_reason': 'stop'}]}
         return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
                               headers={'Content-Type': 'text/event-stream'})
 
@@ -1268,3 +1268,113 @@ async def test_mysql_free_canvas_can_execute_in_its_creation_second(runtime):
     assert node['task_id'] == accepted['task_ids'][0]
     assert node['status'] == 'succeeded' and node['text'] == 'First'
     assert len(received) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+@pytest.mark.parametrize(('outcome', 'error'), [
+    ('length', 'response_truncated'),
+    ('refusal', 'provider_refused'),
+    ('malformed', 'invalid_response'),
+    ('unknown', 'dispatch_unknown'),
+    ('unavailable', 'provider_failed'),
+    ('partial', 'response_partial'),
+])
+async def test_incomplete_card_text_is_not_published(runtime, outcome, error):
+    from tests.test_task_worker_access import drain
+
+    async with runtime.sessions.begin() as db:
+        (await db.get(Model, runtime.model_id)).capability_profile = {'native_streaming': outcome == 'partial'}
+    accepted, _ = await accept(runtime)
+    requests = []
+
+    def supplier(request):
+        requests.append(json.loads(request.content))
+        if outcome == 'unknown':
+            raise httpx.ReadError('controlled disconnect')
+        if outcome == 'unavailable':
+            return httpx.Response(503)
+        if outcome == 'malformed':
+            return httpx.Response(200, json={'choices': [{}]})
+        if outcome == 'partial':
+            chunk = {'choices': [{'index': 0, 'delta': {'content': 'unfinished'}, 'finish_reason': None}]}
+            return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n',
+                                  headers={'Content-Type': 'text/event-stream'})
+        return httpx.Response(200, json={'id': 'short', 'choices': [
+            {'index': 0, 'message': {'role': 'assistant', 'content': 'unfinished'}, 'finish_reason': outcome},
+        ]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(supplier)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            await drain(worker)
+        finally:
+            worker.text_pool.shutdown()
+    assert len(requests) == 1
+    path = '/api/v1/film/tasks/' + accepted['task_ids'][0]
+    result = (await runtime.client.get(path + '/result')).json()['data']
+    assert result['error_code'] == error, result
+    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    assert not state['current_outputs']
+    assert state['runs'][0]['nodes'][0]['status'] == 'failed'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+async def test_card_uses_plain_text_when_optional_model_format_is_unavailable(runtime):
+    from tests.test_task_worker_access import drain
+
+    async with runtime.sessions.begin() as db:
+        model = await db.get(Model, runtime.model_id)
+        model.capability_profile = {'native_streaming': False, 'json_object': False}
+        model.params = {'response_format': {'type': 'json_object'}, 'temperature': 0.1}
+    accepted, _ = await accept(runtime)
+    requests = []
+
+    def supplier(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={'id': 'plain', 'choices': [
+            {'index': 0, 'message': {'role': 'assistant', 'content': 'plain text'}, 'finish_reason': 'stop'},
+        ], 'usage': {'prompt_tokens': 37, 'completion_tokens': 2}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(supplier)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            await drain(worker)
+        finally:
+            worker.text_pool.shutdown()
+    body, = requests
+    assert 'response_format' not in body and body['temperature'] == 0.1
+    assert body['messages'] == [{'role': 'user', 'content': 'Frozen prompt'}]
+    state = (await runtime.client.get(runtime.url + '/runtime')).json()['data']
+    node = state['runs'][0]['nodes'][0]
+    assert node['task_id'] == accepted['task_ids'][0]
+    assert node['status'] == 'succeeded' and node['text'] == 'plain text'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
+async def test_card_rechecks_text_capability_before_dispatch(runtime):
+    from tests.test_task_worker_access import drain
+
+    accepted, _ = await accept(runtime)
+    changed = await runtime.client.patch(f'/api/v1/llm/models/{runtime.model_id}', json={
+        'capability_profile': {'text_outputs': False},
+    })
+    assert changed.status_code == 200, changed.text
+    requests = []
+
+    def unexpected(request):
+        requests.append(request)
+        return httpx.Response(500)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(unexpected)) as transport:
+        worker = TaskWorker(runtime.sessions, client=transport)
+        try:
+            await drain(worker)
+        finally:
+            worker.text_pool.shutdown()
+    assert not requests
+    path = '/api/v1/film/tasks/' + accepted['task_ids'][0]
+    result = (await runtime.client.get(path + '/result')).json()['data']
+    assert result['error_code'] == 'task_model_unavailable', result
