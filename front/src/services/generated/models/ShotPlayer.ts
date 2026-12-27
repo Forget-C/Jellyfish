@@ -1,0 +1,17 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+/**
+ * 按参与者编号记录本镜调度，同一故事身份可同时出现多次。
+ */
+export type ShotPlayer = {
+    participant_id: string;
+    alias?: string;
+    interval?: string;
+    position?: string;
+    gaze?: string;
+    holding?: string;
+    action?: string;
+    belief?: string;
+};
