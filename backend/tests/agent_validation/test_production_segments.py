@@ -180,6 +180,8 @@ def test_production_segments(scenario):
             result = finish(tasks + '/' + task)
             canvas = get(canvas_path)
         if later:
+            assert result['status'] == 'succeeded'
+            design_task = task
             [design] = canvas['document']['storyboard']['shots']
             assert not design['model_card_ids'] and result['production_base_revision'] == canvas['revision']
             offset = len(receipts)
@@ -210,6 +212,9 @@ def test_production_segments(scenario):
                 result = finish(tasks + '/' + task)
             canvas = get(canvas_path)
             assert drafts == [source]
+            assert task != design_task and get(tasks + '/' + design_task)['status'] == 'succeeded'
+            assert get('/api/v1/film/tasks/' + design_task + '/result')['usage']['plan']['requests'] == offset
+            assert len(receipts) - offset == (5 if scenario == 'retry' else 4)
             assert canvas['document']['storyboard']['shots'][0]['shot_id'] == design['shot_id']
         print(task, result['status'], [r['size'] for r in receipts])
         assert receipts and all(r['request']['model'] == 'gpt-4o' for r in receipts)
