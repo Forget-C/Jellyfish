@@ -87,7 +87,8 @@ def test_wait_recheck(early):
             assert len(receipts) == 2
 
 
-def test_asset_edit():
+@pytest.mark.parametrize('access', ['edit', 'deny'])
+def test_asset(access):
     from functools import partial
     from itertools import repeat
     from tests.simplification_baseline import USAGE
@@ -109,6 +110,13 @@ def test_asset_edit():
         before = data(client.get(base + '/library'))
         body = dict(request_id='analysis', description='怀表', context='钟楼')
         accepted = client.post(path + '/analysis/tasks', json=body)
+        if access == 'deny':
+            result = execute(client, launch(interrupt='withdrawn'), accepted)
+            assert result['status'] == 'failed' and result['error_code'] == 'task_access_denied', result
+            assert not receipts
+            assert data(client.get(path))['name'] == '同名'
+            assert data(client.get(base + '/library')) == before
+            return
         result = execute(client, launch(), accepted)
         assert result['status'] == 'succeeded', result['error']
         assert result['metadata']['asset_changed'] is True
