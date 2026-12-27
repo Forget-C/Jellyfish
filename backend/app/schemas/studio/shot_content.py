@@ -50,6 +50,10 @@ class ShotStaging(BaseModel, extra="forbid", str_strip_whitespace=True, json_sch
         keys = {player.participant_id for player in self.players}
         if len(keys) != len(self.players):
             raise ValueError("同一参与者只能安排一次")
+        orders = [p.reference.input_order for p in self.players
+                  if isinstance(p.reference, PlayerImage) and p.reference.input_order is not None]
+        if len(set(orders)) != len(orders):
+            raise ValueError("同镜图片输入顺序不能重复")
         if transfer := self.transfer:
             if transfer.giver == transfer.receiver or not {transfer.giver, transfer.receiver} <= keys:
                 raise ValueError("请选择本镜两位不同的参与者交接")

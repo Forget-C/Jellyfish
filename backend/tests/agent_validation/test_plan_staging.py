@@ -115,3 +115,24 @@ def test_plan_staging():
         assert len(data(client.get(files + other))['plan_locations']) == 2
         assert len(data(client.get(path + '/discard-preview'))['plan']['references']) == 3
         assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']
+
+        ordered = [dict(ref, purpose='主体', input_order=2), dict(selected, input_order=1)]
+        data(edit_refs(*ordered))
+        players = data(client.get(path))['shots'][-1]['staging']['players']
+        assert [(p['participant_id'], p['reference']) for p in players] == list(zip(['left', 'right'], ordered))
+        for order in [0, -1, 1.5, True, 1]:
+            assert edit_refs(dict(ordered[0], input_order=order), ordered[1]).status_code == 422
+        assert data(client.get(path))['shots'][-1]['staging']['players'] == players
+        assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']
+
+        # 列表倒置且同名，显示号随之交换。业务顺序、身份和原件仍应一致。
+        reversed_players = [dict(players[1], alias='林渡'), dict(players[0], alias='林渡')]
+        change = dict(shots[-1], staging=dict(players=reversed_players), sound='工程师在门外')
+        data(client.put(path, json=dict(base, revision=data(client.get(path))['revision'], edit_shot=change)))
+        assert data(client.get(path))['shots'][-1]['staging']['players'] == reversed_players
+        data(edit_refs('review', ordered[1]))
+        assert edit_refs(dict(ordered[0], file_id='missing'), ordered[1]).status_code == 409
+        assert edit_refs(dict(ordered[0], display_code='图1'), ordered[1]).status_code == 422
+        assert [p['reference'] for p in data(client.get(path))['shots'][-1]['staging']['players']] == [
+            'review', ordered[1]]
+        assert len(receipts) == 1 and replies.paths == ['/v1/chat/completions']

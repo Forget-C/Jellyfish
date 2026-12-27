@@ -65,6 +65,9 @@ export function ShotStagingFields({ projectId, plan, shot, change }: {
       <Button key={p.id} onClick={() => update({ players: [...players, { participant_id: p.id, position: p.position }] })}>
         {t('安排{{name}}', { name: name(p.id) })}
       </Button>)}</Space>}
+    {players.some(p => p.reference && typeof p.reference === 'object') && <p>
+      {t('图号仅在本镜显示。编写代号限当次核对，接收卡另行编号，供应商代号在提交时转换。未填顺序的图片排在指定顺序之后，沿用参与者顺序。')}
+    </p>}
     {players.map(player => <div key={player.participant_id} style={{ display: 'grid', minWidth: 0 }}>
       <strong>{name(player.participant_id)}</strong>
       {fields<keyof typeof moves>(moves, player, (key, value) => update({ players: players.map(p => p === player ? { ...p, [key]: value } : p) }))}
@@ -110,6 +113,13 @@ function PlayerReference({ projectId, plan, shot, player, set }: {
   return <>
     {image ? <>
       <strong>{t(image.source === 'scene' ? '已固定本场图片' : '本镜指定图片')}</strong>
+      <p style={{ overflowWrap: 'anywhere' }}>
+        {t('图{{number}}', { number: (shot.staging?.players ?? []).indexOf(player) + 1 })} · {player.participant_id} · {image.object_id} · {image.file_id}
+      </p>
+      {projectId ? <label>{t('图片输入顺序')}<Input type="number" min={1} max={2147483647} step={1}
+        value={image.input_order ?? ''} onChange={event => set({ ...image,
+          input_order: event.target.value ? Number(event.target.value) : undefined })} /></label>
+        : image.input_order && <p>{t('输入顺序 {{order}}', { order: image.input_order })}</p>}
       <ReferenceImage key={image.file_id} fileId={image.file_id} />
       {projectId ? <label>{t('图片用途')}<Input value={image.purpose}
         onChange={event => set({ ...image, purpose: event.target.value })} /></label> : <p>{image.purpose}</p>}

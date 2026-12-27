@@ -98,6 +98,7 @@ try {
     await page.getByRole('button', { name: '指定本镜图片' }).first().click({ timeout: 5000 })
     await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
     await page.getByLabel('图片用途').fill('只参考右手')
+    await page.getByLabel('图片输入顺序').fill('2', { timeout: 4000 })
     assert.deepEqual((await send(studio + '/files/' + image)).plan_locations, [])
   }
   assert.deepEqual(await send(detail), initial)
@@ -108,6 +109,7 @@ try {
   assert.deepEqual(result.direction, initial.direction)
   if (images) {
     assert.equal(result.shots[0].staging.players[0].reference.file_id, image)
+    assert.equal(result.shots[0].staging.players[0].reference.input_order, 2)
     assert.equal((await send(studio + '/files/' + image)).plan_locations[0].participant_id, 'player0')
   }
   assert.equal(result.shots.length, 1)
@@ -307,7 +309,7 @@ try {
   for (const session of [page, other]) {
     const region = session.getByRole('region', { name: '文字分镜' })
     const text = await region.innerText()
-    for (const word of [...Object.values(fields), ...(images ? ['只参考右手'] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
+    for (const word of [...Object.values(fields), ...(images ? ['只参考右手', '输入顺序 2', image] : []), ...(staging ? ['青年', '老年', '右手松开', '左手持表', '怀表', '第二秒'] : [scenes[0].items[0].text]), direction]) assert.ok(text.includes(word), word)
     if (margin) {
       for (const word of ['计划使用 12 秒', '计划生成 13 秒', '制作余量 1 秒', '重叠 0 秒', '费用未知',
         '素材实际时长未知', '后期', '保持姿态，不多敲或提前转身', '不重放第三声']) assert.ok(text.includes(word), word)
