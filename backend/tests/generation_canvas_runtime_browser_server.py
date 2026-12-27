@@ -194,6 +194,9 @@ class ControlledModel:
                                     for name, word, basis, impact in cases if word in prompts[0]['text']]
                     return AIMessage(content=json.dumps(dict(findings=findings)))
                 if writing := scope['storyboard'].get('writing'):
+                    deadline = monotonic() + 40
+                    while control.get('report_mode') == 'hold-writing' and monotonic() < deadline:
+                        sleep(.03)
                     reply = dict(text='桌左青年，柔光', check='双人站位不变', codes=[r['code'] for r in writing['references']])
                     if writing['position'].get('start_seconds') == 7 and control.get('writing_faults'):
                         reply.update(control['writing_faults'].pop(0))

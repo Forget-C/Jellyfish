@@ -4,7 +4,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const sync = process.argv.includes('--script-sync')
 const migration = sync || process.argv.includes('--migration')
-const batch = migration || process.argv.includes('--batch-writing')
+const stale = process.argv.includes('--stale-writing')
+const batch = migration || stale || process.argv.includes('--batch-writing')
 const dynamic = process.argv.includes('--dynamic')
 const correction = process.argv.includes('--prompt-correction')
 const review = correction || process.argv.includes('--prompt-review')
@@ -29,7 +30,7 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: sync ? 37163 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: sync ? 38163 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -795,14 +796,31 @@ journey: try {
       } else result = changed
     }
   }
+  const panel = page.getByRole('group', { name: '选择编写位置' })
   if (batch) {
     await page.getByText('批量编写', { exact: true }).click({ timeout: 4000 })
-    const panel = page.getByRole('group', { name: '选择编写位置' })
     const methods = panel.getByLabel('编写方式')
     assert.equal(await methods.count(), 3)
     for (const [i, mode] of ['smart', 'design', 'smart'].entries()) await methods.nth(i).selectOption(mode)
-    await send(controls, { writing_faults: [{ codes: ['outside'] }, { text: ' ' }, { extra: [] }] })
+    if (stale) await send(controls, { report_mode: 'hold-writing' })
+    await send(controls, { writing_faults: stale ? [{ codes: ['outside'] }] : [{ codes: ['outside'] }, { text: ' ' }, { extra: [] }] })
     await panel.getByRole('button', { name: '确认批量编写' }).click()
+    const waitForCalls = async count => {
+      // 领取和查阅前仍有修订保护。等两份授权均已外发，再保存人工修改。
+      for (let i = 0; i < 150; i++) {
+        if ((await send(controls)).direction_calls?.length === (before.direction_calls?.length ?? 0) + count) return
+        await page.waitForTimeout(100)
+      }
+      assert.fail('未收到预期的文本请求 ' + count)
+    }
+    if (stale) {
+      await waitForCalls(4)
+      await page.getByLabel('图片提示词正文').fill('人工例外：保留逆光')
+      const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('保存图片正文')
+      assert.ok((await receipt).ok())
+      await send(controls, { report_mode: 'normal' })
+    }
     await panel.getByText('候选待确认', { exact: true }).nth(1).waitFor({ timeout: 20000 })
     await panel.getByRole('alert').filter({ hasText: /素材代号/ }).waitFor({ timeout: 12000 })
     const calls = (await send(controls)).direction_calls.slice(before.direction_calls?.length ?? 0)
@@ -811,6 +829,71 @@ journey: try {
     assert.deepEqual(sent.map(item => item.position.position.position_id).sort(),
       [result.still_positions[0], result.video_positions[1]].map(r => r.position.position_id).sort())
     assert.doesNotMatch(JSON.stringify(calls), /每声之间停一秒/)
+    if (stale) {
+      const imageRow = methods.first().locator('xpath=../..')
+      const save = panel.getByRole('button', { name: '保存本份正文' })
+      await imageRow.getByText('依据已变，请重新决定').waitFor({ timeout: 3000 })
+      for (const label of ['发起依据', '青年背影', '当前正文', '人工例外：保留逆光']) assert.ok((await imageRow.innerText()).includes(label))
+      assert.equal(await imageRow.getByLabel('批量编写候选').inputValue(), '桌左青年，柔光')
+      assert.ok(await save.first().isDisabled())
+      assert.ok(await save.last().isEnabled())
+      const changed = await send(detail)
+      const receipt = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await save.last().click()
+      assert.ok((await receipt).ok())
+      await imageRow.getByRole('button', { name: '拒绝本份候选' }).click()
+      await imageRow.getByText('已拒绝').waitFor()
+      await other.reload()
+      await other.getByRole('button', { name: plan.name, exact: true }).click()
+      assert.equal(await other.getByLabel('图片提示词正文').inputValue(), '人工例外：保留逆光')
+      const finished = await storyboardRequests(other, controls).send(detail)
+      assert.equal(finished.revision, result.revision + 2)
+      for (const prompt of changed.position_prompts) {
+        const actual = finished.position_prompts.find(p => p.position_id === prompt.position_id)
+        if (prompt.basis.position.start_seconds === 0) assert.match(actual.text, /每声之间停一秒/)
+        else assert.deepEqual(actual, prompt)
+      }
+      result = finished
+      // 分别修改一项输入，保持原稿不变。只读回执不得恢复已撤下的引用。
+      const checkChange = async (count, index, change, button, expected) => {
+        await panel.getByRole('button', { name: '清空本批候选并重新选择' }).click()
+        await methods.nth(index).selectOption('smart')
+        await send(controls, { report_mode: 'hold-writing' })
+        await panel.getByRole('button', { name: '确认批量编写' }).click()
+        await waitForCalls(count)
+        await change()
+        const put = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click(button)
+        const saved = await put
+        assert.ok(saved.ok(), await saved.text())
+        result = (await saved.json()).data
+        await send(controls, { report_mode: 'normal' })
+        await panel.getByText('依据已变，请重新决定').waitFor({ timeout: 12000 })
+        assert.match(await panel.innerText(), expected)
+        assert.ok(await save.isDisabled())
+        await panel.getByRole('button', { name: '拒绝本份候选' }).click()
+        if (await page.getByRole('button', { name: '查看设计进度' }).count()) await click('查看设计进度')
+        await click('刷新设计进度')
+        assert.deepEqual(await storyboardRequests(other, controls).send(detail), result)
+      }
+      await checkChange(6, 0, () => page.getByRole('group', { name: /独立图片 · 按设计编写/ })
+        .getByRole('checkbox', { name: /翻窗背影/ }).uncheck(), '保存图片正文', /翻窗背影/)
+      assert.deepEqual(result.position_prompts.find(p => p.purpose === 'image').references ?? [], [])
+      await checkChange(8, 0, async () => {
+        await click('编辑摄影方向')
+        await page.getByLabel('摄影场次').selectOption('mill')
+        await page.getByLabel('本场摄影方向').fill('从侧面跟拍')
+      }, '采用摄影方向', /摄影机全程跟拍.*从侧面跟拍/s)
+      await checkChange(10, 2, async () => {
+        await click('直配视频')
+        await page.getByLabel('生成秒数').last().fill('8')
+      }, '保存视频安排', /5s.*8s/s)
+      assert.equal(result.video_positions[1].seconds, 8)
+      assert.deepEqual(result.position_prompts.find(p => p.purpose === 'image').references ?? [], [])
+      assert.equal(result.position_prompts.find(p => p.purpose === 'image').text, '人工例外：保留逆光')
+    }
+  }
+  if (batch && !stale) {
     assert.deepEqual(await send(detail), result)
     await panel.getByRole('button', { name: '保存本份正文' }).first().waitFor({ timeout: 3000 })
     const adopt = panel.getByRole('button', { name: '保存本份正文' })
@@ -889,8 +972,8 @@ journey: try {
         assert.ok(preview.includes(taskId.slice(0, 8)), preview)
         assert.ok(preview.includes('手写保持三声') && preview.includes('视频制作位置') && preview.includes('智能编写 · 第 1 镜'), preview)
         const request = (await opening).postDataJSON()
-        const stale = { ...request, confirm: true, revision: source.revision - 1 }
-        assert.equal((await page.request.post(detail + '/sync', { data: stale })).status(), 409)
+        const outdated = { ...request, confirm: true, revision: source.revision - 1 }
+        assert.equal((await page.request.post(detail + '/sync', { data: outdated })).status(), 409)
         await click('取消同步')
         assert.deepEqual(await usage(), originalUsage)
         assert.deepEqual(await send(detail), source)
@@ -991,7 +1074,7 @@ journey: try {
       assert.deepEqual(cross.production_history.position_prompts.filter(p => p.shot_id === joined.shots[0].id), joined.position_prompts)
       result = cross
     }
-  } else if (writing) {
+  } else if (writing && !stale) {
     const imagePrompt = page.getByLabel('图片提示词正文').locator('xpath=ancestor::fieldset[1]')
     await imagePrompt.getByText('智能编写', { exact: true }).click({ timeout: 4000 })
     await imagePrompt.getByLabel('本次编写建议').fill('突出青年')

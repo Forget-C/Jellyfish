@@ -280,6 +280,8 @@ def test_plan_staging():
             denied = execute(client, worker, client.post(url, json=dict(review, request_id=str(uuid4()))))
             assert denied['status'] == 'failed' and not denied.get('result') and '超出授权' in denied['error']
         assert replies.paths == ['/v1/chat/completions'] * 23
+        # 多轮受控复核可能超过编辑窗口有效期。与浏览器一样只续本窗口，不抢占或改动内容。
+        assert data(client.post(path + '/editor', json=dict(action='renew', edit_token=base['edit_token'])))['writable']
         correction = dict(review, request_id=str(uuid4()), prompt_correction=dict(review_id=task['task_id'], index=0))
         correction.pop('prompt_review')
         for i in [1, 2, 3, 4, 5, -1]:

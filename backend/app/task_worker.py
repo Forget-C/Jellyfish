@@ -402,7 +402,7 @@ class TaskWorker:
                             if active is False:
                                 raise ValueError('迟到回执已结算，原执行已停止')
 
-                        async def verify(read=None):
+                        async def verify(read=None, *, recording_result=False):
                             """返回当前执行范围。指定补查时只重试该次读取，避免重跑模型。"""
                             async def check(db):
                                 await resolve_chapter_model(db, ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"]))
@@ -411,7 +411,7 @@ class TaskWorker:
                                     await verify_analysis_basis(db, task)
                                 return db.access if read is None else await read(db)
 
-                            return await verify_execution(self, task, check)
+                            return await verify_execution(self, task, check, recording_result=recording_result)
 
                         budget.worker_id = self.worker_id
                         budget.verify = verify

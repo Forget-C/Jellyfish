@@ -6,6 +6,7 @@ import { useUiText } from '../../../../uiText'
 import { WritingContext } from './PromptWriting'
 import type { ShotChange } from './ShootingPlanName'
 import { stillDraft } from './stillDraft'
+import { promptKey } from './PromptComparison'
 import { PromptPreview } from './PromptPreview'
 import { videoDraft } from './videoDraft'
 
@@ -25,12 +26,28 @@ function positions(plan: PlanRead) {
       text: saved?.text ?? design.text ?? '', references: saved?.references }
     const label = [shot.intent, row.position.intent, video && row.start_seconds + '–' + row.end_seconds + 's', position_id]
       .filter(Boolean).join(' · ')
-    return [{ key: JSON.stringify([shot_id, approach_id, purpose, position_id]), prompt, design, label, position: row }]
+    // 与单份编写核对相同的局部输入。片段不依赖整镜对白和其他片段的声音。
+    const designs = (plan.shot_designs?.[shot_id] ?? []).filter(item =>
+      item.status !== 'elsewhere' && item.status !== 'production' && (video || ['camera', 'art', 'objects'].includes(item.part)))
+    const players = prompt.references?.map(ref => {
+      const player = shot.staging?.players?.find(item => item.participant_id === ref.participant_id)
+      const span = player?.spans?.find(item => item.id === ref.span_id)
+      return [player?.alias, player?.position, player?.gaze, player?.holding, span ?? player?.reference]
+    })
+    const inputs = [saved !== undefined, prompt, row, design, shot.technique, players,
+      purpose !== 'segment' && shot.intent, purpose === 'video' && [shot.picture, shot.sound]]
+    const model = video ? [row.model_id, row.mode, row.ratio, row.resolution, row.seconds + 's',
+      ...row.image_inputs?.map(image => image.file_id) ?? []] : [row.file_id]
+    const details = [design.text ?? design.issue, ...model,
+      ...designs.map(item => item.status === 'exception' ? item.note : item.content.text),
+      ...(prompt.references ?? []).map(ref => [ref.participant_id, ref.purpose, ref.file_id].join(' · '))]
+      .filter(Boolean).join('\n')
+    return [{ key: promptKey(prompt), prompt, design, label, position: row, details, inputs, designs }]
   })
 }
 
 type Row = ReturnType<typeof positions>[number]
-type Outcome = { saved?: boolean; retry?: boolean; error?: string; candidate?: PositionPrompt; requests?: number }
+type Outcome = { origin?: Row; rejected?: boolean; saved?: boolean; retry?: boolean; error?: string; candidate?: PositionPrompt; requests?: number }
 
 /** 每个智能位置单独受理，按任务回执列出结果，规则位置只在本地处理。 */
 export function BatchWriting({ plan, save, disabled }: {
@@ -41,13 +58,12 @@ export function BatchWriting({ plan, save, disabled }: {
   const [methods, select] = useState<Record<string, string>>({})
   const [results, update] = useState<Record<string, Outcome>>({})
   const [pending, setPending] = useState(false)
-  const [revision, setRevision] = useState<number>()
+  const [started, setStarted] = useState(false)
   const active = useRef(true)
   useEffect(() => {
     active.current = true
     return () => { active.current = false }
   }, [])
-  const stale = revision !== undefined && plan.revision !== revision
   const rows = positions(plan)
   if (!context || !rows.length) return null
   const { start, submitted } = context
@@ -78,14 +94,14 @@ export function BatchWriting({ plan, save, disabled }: {
     }
   }
   async function submit(items: Row[]) {
-    setRevision(plan.revision)
+    setStarted(true)
     setPending(true)
     await Promise.all(items.map(async row => {
       const result = await run(row)
       const previous = results[row.key]
       if (previous) result.requests = previous.requests === undefined || result.requests === undefined
         ? undefined : previous.requests + result.requests
-      update(prev => ({ ...prev, [row.key]: result }))
+      update(prev => ({ ...prev, [row.key]: { ...result, origin: row } }))
     }))
     setPending(false)
   }
@@ -94,21 +110,28 @@ export function BatchWriting({ plan, save, disabled }: {
     <fieldset disabled={disabled || pending} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
       <legend>{t('选择编写位置')}</legend>
       <p>{t('只使用已保存的正文和引用，未保存正文的位置使用设计草稿。智能编写每份最多两次文本请求。')}</p>
-      {stale && <p role="alert">{t('方案已更新，请重新核对')}</p>}
       {rows.map(row => {
         const { key, label, design, prompt, position } = row
         const result = results[key]
         const candidate = result?.candidate
+        const origin = result?.origin
+        const stale = !!origin && (JSON.stringify(origin.inputs) !== JSON.stringify(row.inputs) ||
+          (methods[key] === 'smart' && JSON.stringify(origin.designs) !== JSON.stringify(row.designs)))
         return <div key={key}>
           {t('model_id' in position ? '视频' : '图片')} · {label}
-          <label>{t('编写方式')}<select disabled={revision !== undefined} value={methods[key] ?? ''}
+          <label>{t('编写方式')}<select disabled={started} value={methods[key] ?? ''}
             onChange={e => select({ ...methods, [key]: e.target.value })}>
             <option value="">{t('不参与')}</option>
             <option value="design">{t('按设计编写')}</option>
             <option value="smart">{t('智能编写')}</option>
           </select></label>
           {result && <p>{t('本批文本请求')} · {result.requests ?? t('未知')}</p>}
-          {result?.saved ? <p>{t('已保存')}</p> : candidate && <>
+          {result?.rejected ? <p>{t('已拒绝')}</p> : result?.saved ? <p>{t('已保存')}</p> : candidate && <>
+            {origin && <div style={{ whiteSpace: 'pre-wrap' }}>
+              <strong>{t('发起依据')}</strong> · {origin.prompt.text}{'\n'}{origin.details}
+              <p><strong>{t('当前正文')}</strong> · {prompt.text}{stale && '\n' + row.details}</p>
+            </div>}
+            {stale && <p role="alert">{t('依据已变，请重新决定')}</p>}
             <p>{t('候选待确认')}</p>
             <PromptPreview row={position} designs={plan.shot_designs?.[prompt.shot_id] ?? []} text={candidate.text}
               busy={disabled || pending || stale} draft={design.text} label="批量编写候选"
@@ -116,9 +139,10 @@ export function BatchWriting({ plan, save, disabled }: {
             {candidate.references?.map((ref, i) => <div key={i}>{i + 1} · {ref.participant_id} · {ref.purpose} · {ref.file_id}</div>)}
             <Button disabled={disabled || pending || stale || !candidate.text.trim()} onClick={async () => {
               if (!await save({ write_prompt: candidate })) return
-              setRevision(plan.revision + 1)
               update(prev => ({ ...prev, [key]: { ...result, saved: true } }))
             }}>{t('保存本份正文')}</Button>
+            <Button disabled={disabled || pending} onClick={() =>
+              update(prev => ({ ...prev, [key]: { ...result, rejected: true } }))}>{t('拒绝本份候选')}</Button>
           </>}
           {result?.error && <p role="alert">{t(result.error)}</p>}
           {result?.retry && <Button disabled={disabled || pending || stale || context.reason !== ''} onClick={() => submit([row])}>
@@ -127,14 +151,14 @@ export function BatchWriting({ plan, save, disabled }: {
         </div>
       })}
       {!!count && context.reason && <p>{t(context.reason)} <Button onClick={context.retry}>{t('重新检查')}</Button></p>}
-      {revision === undefined
+      {!started
         ? <Button disabled={disabled || !selected.length || (!!count && context.reason !== '')} onClick={() => submit(selected)}>
           {t('确认批量编写')} · {t('智能编写')} {count}
         </Button>
         : <Button disabled={disabled || pending} loading={pending} onClick={() => {
           select({})
           update({})
-          setRevision(undefined)
+          setStarted(false)
         }}>{t('清空本批候选并重新选择')}</Button>}
     </fieldset>
   </details>
