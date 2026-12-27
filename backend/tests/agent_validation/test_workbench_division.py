@@ -88,3 +88,12 @@ def test_workbench_rechecks_chapter_access_before_sending():
         wait_for(worker, lambda: client.get(path + '/status').json()['data']['status'] in {'succeeded', 'failed'})
         result = client.get(path + '/result').raise_for_status().json()['data']
         assert result['status'] == 'failed' and not receipts
+
+
+def test_workbench_repairs_missing_tail_on_last_request():
+    result, opened, receipts = measure('bench-gap', tight=True)
+    assert result['status'] == 'succeeded'
+    assert [row['excerpt'] for row in opened['result']['scenes']] == ['前厅点灯。', '次日，后院下雨。']
+    assert [json.loads(row['request']['messages'][-1]['content'])['script_text']
+            for row in receipts] == [SOURCE, '次日，后院下雨。']
+    assert result['usage']['plan']['corrections'] == 1

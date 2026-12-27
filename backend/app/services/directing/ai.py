@@ -330,11 +330,11 @@ def generate_directing_result(kind: str, llm, args: dict):
         if any(item.excerpt not in texts.get(item.scene_id, '') for clue in result.clues for item in clue.evidence):
             raise ValueError('章节线索引用了对应场次中不存在的原文')
     if kind == "directing_divide":
-        if args.get('storyboard_division'):
-            def correct(patch):
-                if budget := getattr(llm, 'budget', None):
+        if 'division_baseline' in args and 'source_start' not in args:
+            def correct(patch, new_round):
+                if new_round and (budget := getattr(llm, 'budget', None)):
                     budget.correct('semantic')
-                return generate_directing_result(kind, llm, {**patch, 'storyboard_division': False})
+                return generate_directing_result(kind, llm, patch)
 
             return checked_division(args, result, correct)
         restore_division_excerpts(args, result)
