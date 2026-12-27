@@ -1,3 +1,4 @@
+import { retryReceipt } from './personReceipt.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { storyRuntime } from './story-runtime.mjs'
@@ -9,6 +10,7 @@ const { api, studio, origin, device, cleanup } = await storyRuntime({
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(15000)
+  const peer = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', {
@@ -86,6 +88,9 @@ try {
     id: crypto.randomUUID(), name: '项目乙', style: '真人都市',
   })
   const submit = async (label, suffix, method = 'POST') => {
+    if (['/publish-to-library', '/actor/image-source'].includes(suffix)) {
+      await retryReceipt(page, peer, api, '**' + suffix, data => data.id)
+    }
     const pending = page.waitForResponse(r => r.url().endsWith(suffix) && r.request().method() === method)
     await button(label).click()
     const result = await pending
