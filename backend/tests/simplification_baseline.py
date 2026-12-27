@@ -158,7 +158,7 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False, revocable_access=False, competing_users=False, interrupt_delivery=None, initialize=None):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False, revocable_access=False, competing_users=False, interrupt_delivery=None, initialize=None, legacy_env=None):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
     # 原候选组条件只作历史对照。当前 API 只接收能收紧默认值的隔离约束。
@@ -198,6 +198,12 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
             if key in {"DATABASE_URL", "S3_BUCKET_NAME", "S3_ENDPOINT_URL", "S3_ORPHAN_CLEANUP_SCOPE", "PATH"}
         }
         env.update(HOME=str(root), MCP_ENABLED="false", JELLYFISH_DEV_RUNTIME_DIR=str(root / "runtime"))
+        if legacy_env:
+            if mysql or (BACKEND / ".env").exists() or set(legacy_env) - {
+                "JELLYFISH_SOURCE_AGENT", "JELLYFISH_SOURCE_LIMITS", "SOURCE_VARIANT",
+            }:
+                raise ValueError("旧开关对照仅允许隔离 SQLite 与指定变量")
+            env.update(legacy_env)
         sqlite_root = None if mysql else root
         if mysql:
             target = isolated_mysql_url(os.environ.get(TARGET_ENV))
