@@ -199,7 +199,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
     <fieldset ref={fields} disabled={!ownership.writable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
     {ready && editor}
     {ready && plan && <DesignReviews plan={plan} />}
-    {ready && script && <ShootingScope start={startDirection} submitted={setDraftTask}
+    {ready && script && <ShootingScope locate={setFocus} start={startDirection} submitted={setDraftTask}
       disabled={busy || reviewing || risk || changed || !ownership.writable || editingDirection || !!directionInput} plan={plan} scenes={script.scenes} order={shootingOrder} change={changeOrder}
       positions={positions} waits={waits} work={work} delivery={delivery} setWork={setWork} setDelivery={setDelivery}>
       {script.scenes.filter(scene => work.includes(scene.id) || delivery.includes(scene.id)).map(scene =>
@@ -349,7 +349,8 @@ function AuthorizeDraft({ start, submitted, disabled, scene }: DraftApproval & {
   </>
 }
 
-function ShootingScope({ start, submitted, disabled, positions, waits, plan, scenes, order, change, work, delivery, setWork, setDelivery, children }: DraftApproval & {
+function ShootingScope({ locate, start, submitted, disabled, positions, waits, plan, scenes, order, change, work, delivery, setWork, setDelivery, children }: DraftApproval & {
+  locate: (focus: DesignFocus) => void
   positions: Map<string, string>
   waits?: Set<string> | null
   plan?: PlanRead | null
@@ -361,6 +362,13 @@ function ShootingScope({ start, submitted, disabled, positions, waits, plan, sce
   const [preview, setPreview] = useState(false)
   const [reading, setReading] = useState<string[]>([])
   const [generate, setGenerate] = useState<string[]>([])
+  const target = generate[0]
+  const direction = plan?.direction
+  const space = direction?.spaces?.find(row => row.targets.includes(target))
+  const needsPassage = !space?.passage && scenes.find(row => row.id === target)?.items.some(
+    item => direction?.blocking?.[item.id]?.moves.some(move => move.needs_passage))
+  const gap = space?.conflict ? t('请先核对共享拍摄空间，再授权分镜')
+    : needsPassage ? t('本场走位依赖通道，请先补齐共享拍摄空间的人物通行') : ''
   // 移出工作范围时丢弃预选，重新加入场次不恢复此前的写入意向。
   useEffect(() => {
     setReading(ids => ids.filter(id => order.includes(id) && !work.includes(id)))
@@ -421,11 +429,16 @@ function ShootingScope({ start, submitted, disabled, positions, waits, plan, sce
           {scene.items.map(item => <p key={item.id}>{item.text}</p>)}
         </details>)}
         {plan && !!work.length && <ShootingHandoff preview plan={plan} delivery={work} positions={positions} waits={waits} />}
-        {plan && generate.length === 1 && work.includes(generate[0]) && order.includes(generate[0]) &&
-          <AuthorizeDraft key={plan.revision + ':' + generate[0]} scene={generate[0]} start={start} submitted={submitted}
-            disabled={disabled || !!scenes.find(scene => scene.id === generate[0])?.items.some(item => waits?.has(item.id))} />}
+        {generate.length === 1 && work.includes(target) && order.includes(target) && <>
+          {gap ? <p>{gap} <Button disabled={disabled} onClick={() => locate({
+            part: direction?.art?.[target] ? 'spaces' : 'art', target,
+          })}>{direction?.art?.[target] ? t('补齐本场空间安排') : t('先补本场美术决定')}</Button></p>
+            : <p>{t('可直接细化镜头，无需补图或重做专业设计。')}</p>}
+          <p>{t('新增费用、扩大范围或调整导演方向、剧情及揭示需另行确认。')}</p>
+          <AuthorizeDraft key={(plan?.revision ?? 1) + ':' + target} scene={target} start={start} submitted={submitted}
+            disabled={disabled || !!gap || !!scenes.find(scene => scene.id === target)?.items.some(item => waits?.has(item.id))} /></>}
         {plan && generate.length > 1 && <p>{t('请单独选择一场生成分镜草案')}</p>}
-        {!plan && !!work.length && <p>{t('方案尚未保存，暂无可复用的专业设计。')}</p>}
+        {!plan && !!work.length && <p>{t('首次授权将保存方案，暂无可复用的专业设计。')}</p>}
       </section>}
       {children}
     </section>

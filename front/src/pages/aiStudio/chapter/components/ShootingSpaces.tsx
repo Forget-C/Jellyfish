@@ -26,10 +26,10 @@ export function ShootingSpaces({ plan, order, busy, adopt, reportRisk }: {
   const scenes = plan.structured_script.scenes.flatMap(({ id, location }, i) => direction?.art?.[id]
     ? [{ id, label: [t('第 {{count}} 场', { count: i + 1 }), location].filter(Boolean).join(' · ') }] : [])
   const available = scenes.filter(({ id }) => order.includes(id) && !rows.some(row => row.targets.includes(id)))
-  const start = (i: number) => {
+  const start = (i: number, target = available[0]?.id) => {
     setIndex(i)
     setRevision(plan.revision)
-    setDraft(rows[i] ?? { targets: [available[0].id], layout: '', passage: '', visibility: '', audibility: '', unverified: '', conflict: false })
+    setDraft(rows[i] ?? { targets: [target], layout: '', passage: '', visibility: '', audibility: '', unverified: '', conflict: false })
   }
   const change = (patch: Partial<ShootingSpace>) => {
     if (draft) setDraft({ ...draft, ...patch })
@@ -48,7 +48,7 @@ export function ShootingSpaces({ plan, order, busy, adopt, reportRisk }: {
   }
   const focus = useDesignFocus('spaces', id => {
     const i = rows.findIndex(row => row.targets.includes(id))
-    if (i >= 0 && !draft) start(i)
+    if (!draft && (i >= 0 || available.some(row => row.id === id))) start(i, id)
   }, busy, '')
   return <section ref={focus} tabIndex={-1} aria-label={t('共享拍摄空间')} style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
     <Space wrap>

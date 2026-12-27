@@ -3,9 +3,11 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 
+const direct = process.argv.includes('--direct')
+const space = process.argv.includes('--space')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-draft-', port: 37111, apiPort: 38111,
+  prefix: 's09a-draft-', port: direct ? 37215 : space ? 37115 : 37111, apiPort: direct ? 38215 : space ? 38115 : 38111,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -32,16 +34,31 @@ try {
   const list = url + '&canvases=' + id
   await page.goto(list)
   await click('新建拍摄方案')
-  await click('编辑摄影方向')
-  await page.getByLabel('摄影场次').selectOption('mill')
-  await page.getByLabel('本场摄影方向').fill('固定全景')
-  const camera = page.waitForResponse(r => r.url().includes('/shooting-plans/') && r.request().method() === 'PUT')
-  await click('采用摄影方向')
-  assert.equal((await (await camera).json()).data.direction.camera.mill.text, '固定全景')
-  await page.getByText('固定全景', { exact: false }).first().waitFor()
-  const [plan] = await send(path + '/shooting-plans')
-  const detail = path + '/shooting-plans/' + plan.id
-  const initial = await send(detail)
+  if (!direct) {
+    await click('编辑摄影方向')
+    await page.getByLabel('摄影场次').selectOption('mill')
+    await page.getByLabel('本场摄影方向').fill('固定全景')
+    const camera = page.waitForResponse(r => r.url().includes('/shooting-plans/') && r.request().method() === 'PUT')
+    await click('采用摄影方向')
+    assert.equal((await (await camera).json()).data.direction.camera.mill.text, '固定全景')
+    await page.getByText('固定全景', { exact: false }).first().waitFor()
+  }
+  const plans = path + '/shooting-plans'
+  let [plan] = await send(plans)
+  if (direct) assert.equal(plan, undefined)
+  let detail = plan && plans + '/' + plan.id
+  if (space) {
+    await click('编辑美术与环境')
+    await page.getByLabel('美术场次').selectOption('mill')
+    await page.getByLabel('本场美术决定').fill('暗厂房')
+    await click('采用美术决定')
+    await click('整理拍摄空间')
+    await page.getByLabel('已知布局与站位').fill('东侧共用门')
+    await page.getByLabel('关键布局待核对，暂不供摄影使用').check()
+    await click('保存待核对布局')
+    await page.getByRole('button', { name: '核对共享空间' }).waitFor()
+  }
+  let initial = detail && await send(detail)
   const before = await send(controls)
   const canvases = await send(studio + '/generation-canvases')
   const tasks = await send(api + '/api/v1/film/tasks')
@@ -54,15 +71,37 @@ try {
   await preview()
   assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
   const approve = page.getByRole('button', { name: '授权生成本场分镜草案' })
+  if (space) {
+    await page.getByText('请先核对共享拍摄空间，再授权分镜').waitFor({ timeout: 4000 })
+    assert.ok(await approve.isDisabled())
+    await click('补齐本场空间安排')
+    await click('取消整理')
+    assert.deepEqual(await send(detail), initial)
+    await click('补齐本场空间安排')
+    await page.getByLabel('关键布局待核对，暂不供摄影使用').uncheck()
+    const savedSpace = page.waitForResponse(r => r.url().includes('/shooting-plans/') && r.request().method() === 'PUT')
+    await click('采用共享空间')
+    assert.ok((await savedSpace).ok())
+    initial = await send(detail)
+    assert.equal(initial.direction.spaces[0].conflict, false)
+    assert.equal(initial.direction.camera.mill.text, '固定全景')
+    assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
+  }
   const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'), { timeout: 6000 })
   const [response] = await Promise.all([receipt, approve.click({ timeout: 4000 })])
   assert.ok(response.ok(), await response.text())
   const task = (await response.json()).data.task_id
+  if (direct) {
+    plan = (await send(plans))[0]
+    detail = plans + '/' + plan.id
+    initial = await send(detail)
+    assert.ok(!initial.direction?.camera?.mill && !initial.shots?.length)
+  }
   const progress = page.getByRole('region', { name: '设计进度' })
   const verify = async () => {
     await progress.getByText('分镜草案 · 待审', { exact: true }).waitFor({ timeout: 8000 })
     const text = await progress.innerText()
-    for (const term of [task.slice(0, 8), '晨光下空厂', '远处一声汽笛', '固定全景留白', '以声衬静', raw]) {
+    for (const term of [task.slice(0, 8), '晨光下空厂', '远处一声汽笛', direct ? '静态空镜留白' : '固定全景留白', '以声衬静', raw]) {
       assert.ok(text.includes(term), term)
     }
     assert.deepEqual(await send(detail), initial)
