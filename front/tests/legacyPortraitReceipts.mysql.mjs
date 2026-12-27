@@ -65,7 +65,7 @@ try {
     const response = await page.request.post(url, { data, headers })
     assert.equal(response.status(), 201, await response.text())
     const task = (await response.json()).data.task_id
-    samples.push({ kind, id, entity, url, task, data, headers })
+    samples.push({ kind, id, entity, url, task, data, headers, slotId: slot.id })
     await until(async () => (await send(tasks + task + '/result')).status === 'succeeded')
     const [output] = (await send(tasks + task + '/result')).outputs
     const download = await page.request.get(studio + '/files/' + output.file_id + '/download')
@@ -137,6 +137,11 @@ try {
       await control({ subject: owner })
     }
     const before = await read(entity + '/images')
+    const generic = studio + '/generation-tasks/assets/' + kind + '/' + id + '/slots/' + sample.slotId + '/tasks'
+    for (const key of [headers['Idempotency-Key'], crypto.randomUUID()]) {
+      const denied = await tab.request.post(generic, { data, headers: { 'Idempotency-Key': key } })
+      assert.equal(denied.status(), 422, await denied.text())
+    }
     await check(false)
     assert.deepEqual(await read(entity + '/images'), before)
     const review = await read(entity + '/removal')
