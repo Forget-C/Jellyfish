@@ -1,6 +1,7 @@
 """同一成员组经真实 Worker 整理，按提供方实收核对覆盖及恢复。"""
 from hashlib import sha256
 import json
+import sqlite3
 from uuid import uuid4
 
 import pytest
@@ -20,17 +21,23 @@ def independent(request):
     return json.dumps(dict(groups=[], decisions=decisions))
 
 
-@pytest.mark.parametrize('capacity,count,retry', [(32000, 1, False), (13600, 3, False), (10000, 0, False), (13600, 3, True), (13600, 3, 'omit')])
-def test_organization_capacity(capacity, count, retry):
+@pytest.mark.parametrize('capacity,count,case', [
+    (32000, 1, False), (13600, 3, False), (10000, 0, False), (13600, 3, True), (13600, 3, 'omit'),
+    (13600, 3, 'resume-first'), (13600, 3, 'resume-failure'), (13600, 3, 'resume-merge'),
+    (13600, 3, 'resume-middle'), (13600, 3, 'resume-conflict'), (13600, 3, 'changed'),
+])
+def test_organization_capacity(capacity, count, case):
     assert not (BACKEND / '.env').exists()
-    answers = [('{"clues":[]}', 'stop')] + [(independent, 'stop')] * 4
-    if retry == 'omit':
+    answers = [('{"clues":[]}', 'stop')] + [(independent, 'stop')] * 5
+    resume = str(case).startswith('resume')
+    retry = case in (True, 'resume-failure', 'resume-middle', 'changed')
+    if case == 'omit':
         answers[2] = ('{"groups":[]}', 'stop')
         answers[4] = ('{"groups":[]}', 'stop')
     elif retry:
         answers[2] = ('', 400)
     answers = iter(answers)
-    with workload(answers, provider_handler=provider) as (client, _, receipts, launch):
+    with workload(answers, provider_handler=provider) as (client, database, receipts, launch):
         client.patch(MODEL, json=dict(capability_profile=dict(max_input_tokens=capacity))).raise_for_status()
         path = CHAPTER + '/storyboard-drafts/' + str(uuid4())
         query = dict(project_id='project')
@@ -56,6 +63,20 @@ def test_organization_capacity(capacity, count, retry):
         members = {row['candidate']['id']: row['task_id'] for row in before}
         body = dict(request_id=str(uuid4()), revision=draft['revision'], scope='all', members=members, visible=members)
         task, = data(client.post(path + '/object-organization', params=query, json=body))['organization_tasks']
+        if resume:
+            stop, sent = {'resume-first': ('call-3', 2), 'resume-middle': ('call-4', 3)}.get(
+                case, ('organization-merge', 4))
+            interrupted = launch(interrupt=stop)
+            assert interrupted.wait(timeout=45) == 81
+            assert len(receipts) == sent
+            with sqlite3.connect(database) as db:
+                progress, = db.execute('SELECT execution_progress FROM tasks WHERE id=?', (task,)).fetchone()
+                state = json.loads(progress)
+                batches = state['objects']['organization']['batches']
+                assert len(batches) == len(receipts) - 1 - int(retry)
+                if case == 'resume-conflict':
+                    batches['1'] = batches['0']
+                    db.execute('UPDATE tasks SET execution_progress=? WHERE id=?', (json.dumps(state), task))
         worker = launch()
         result = '/api/v1/film/tasks/' + task
         wait_for(worker, lambda: data(client.get(result + '/status'))['status'] in ('failed', 'succeeded'))
@@ -64,12 +85,19 @@ def test_organization_capacity(capacity, count, retry):
         requests = [row['request'] for row in receipts[1:]]
         sizes = [len(json.dumps(req, ensure_ascii=False, separators=(',', ':')).encode()) for req in requests]
         print(task, sizes, outcome['error'], opened['report'])
+        if case == 'resume-conflict':
+            assert outcome['status'] == 'failed' and '待核' in outcome['error']
+            assert len(receipts) == 4 and opened['items'] == before
+            with sqlite3.connect(database) as db:
+                stored, = db.execute('SELECT execution_progress FROM tasks WHERE id=?', (task,)).fetchone()
+                assert json.loads(stored)['objects']['organization'] == state['objects']['organization']
+            return
         assert outcome['status'] == 'succeeded'
         if count == 3:
             completed = outcome['result']['organization_batches']
             assert [set(row['members']) for row in completed] == [
                 {item['id'] for item in batch(record['request'])} for record in receipts[1:4] if record['http'] == 200]
-        if retry == 'omit':
+        if case == 'omit':
             assert completed[1]['missing'] == completed[1]['members']
             assert {item['scene'] for item in opened['report']['entries'] if item['reason'] == 'unfinished'} == {'a', 'c'}
             return
@@ -85,12 +113,26 @@ def test_organization_capacity(capacity, count, retry):
             failed = {row['id'] for row in batch(requests[1])}
             assert {item['id'] for item in opened['report']['entries'] if item['reason'] == 'failed'} == failed
             assert outcome['result']['batch_failures'] == [dict(members=sorted(failed), reason='http_400')]
+            if case == 'changed':
+                target = next(row['id'] for row in batch(requests[0]) if row['scene'] == 'a')
+                edit = dict(story_id=target, member_id=target, appearance_id='default', task_id=None, description='木柄红伞')
+                change = dict(revision=data(client.get(path, params=query))['revision'], decisions={},
+                              expected_impact={}, shared_descriptions=[edit])
+                data(client.post(path + '/cross-scene-objects', params=query, json=change))
             retry_path = path + '/object-organization/' + task + '/retry'
             renewed = data(client.post(retry_path, params=query))
             child, = renewed['organization_tasks']
             wait_for(worker, lambda: overview()['report']['id'] == child)
             opened = overview()
             print('retry', child, opened['report'])
+            if case == 'changed':
+                assert sorted(''.join(sorted(item['scene'] for item in batch(row['request'])))
+                              for row in receipts[4:]) == ['ab', 'ac']
+                assert data(client.get('/api/v1/film/tasks/' + child + '/result'))['result']['reused_batches'] == 1
+                assert {item['reason'] for item in opened['report']['entries']} == {'independent'}
+                latest = data(client.get(path, params=query))
+                assert latest['appearances'][target]['default']['description'] == '木柄红伞'
+                return
             assert len(receipts) == 5
             assert {row['id'] for row in batch(receipts[-1]['request'])} == failed
         assert {item['reason'] for item in opened['report']['entries']} == {'independent' if count else 'capacity'}
