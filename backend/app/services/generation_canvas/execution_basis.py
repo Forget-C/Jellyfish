@@ -262,6 +262,7 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
         if compiled.media and any(link.model_card_id == card_id for shot in document.cards
                                   if shot.type == 'direction.shot' for link in shot.productions):
             conflicts = {
+                'VIDEO_REFERENCE_COMBINATION_OMITTED': '参考用途不能混用，请取消冲突用途或更换模型后再提交',
                 'VIDEO_MODE_DECLARATION_MISMATCH': '模型未声明支持当前模式，请更换模型或调整参考用途',
                 'VIDEO_REFERENCE_DECLARATION_MISMATCH': '参考数量超过模型声明上限，请调整参考或更换模型',
             }
