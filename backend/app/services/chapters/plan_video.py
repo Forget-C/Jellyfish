@@ -145,6 +145,14 @@ async def validate_video(db, plan, positions, source_ids=None):
     _check_handoffs(positions)
     for row in positions:
         bridge = row.segment and row.segment.bridge
+        if bridge and bridge.kind == "follow_still":
+            target = next((item for item in saved.get("_still_positions", [])
+                           if item["shot_id"] == key and item["position"]["position_id"] == bridge.still_id
+                           and item["position"]["purpose"] != "external"), None)
+            if not target:
+                raise HTTPException(409, "请核对本镜动态承接图片位置")
+            if target.get("file_id"):
+                await require_plan_image(db, await db.get(Chapter, plan.chapter_id), target["file_id"])
         if bridge and bridge.kind == "alternative":
             if not any(item["shot_id"] == key and item.get("file_id") == bridge.file_id
                        for item in saved.get("_still_positions", [])):

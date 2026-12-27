@@ -353,6 +353,12 @@ class AlternativeBridge(BaseModel, extra="forbid"):
     file_id: str = Field(min_length=1, max_length=64)
 
 
+class FollowStillBridge(BaseModel, extra="forbid"):
+    """仅跟随本镜指定图片位置的当前原件，未绑定原件时等待。"""
+    kind: Literal["follow_still"]
+    still_id: str = Field(min_length=1)
+
+
 class SegmentNotes(BaseModel, extra="forbid", str_strip_whitespace=True):
     """在镜内使用范围记录声画和实际发生次数。来源只追溯拆合，不绑定素材。"""
     action: str = ""
@@ -361,7 +367,7 @@ class SegmentNotes(BaseModel, extra="forbid", str_strip_whitespace=True):
     pause: str = ""
     sound: str = ""
     sources: list[str] = Field(default_factory=list)
-    bridge: PendingBridge | OutputBridge | AlternativeBridge | None = Field(None, exclude_if=lambda value: value is None)
+    bridge: PendingBridge | OutputBridge | AlternativeBridge | FollowStillBridge | None = Field(None, exclude_if=lambda value: value is None)
 
 
 class VideoImageSource(BaseModel, extra="forbid", str_strip_whitespace=True, json_schema_mode_override="validation"):

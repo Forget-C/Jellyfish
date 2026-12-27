@@ -7,7 +7,8 @@ const references = writing || process.argv.includes('--references')
 const still = process.argv.includes('--still')
 const local = process.argv.includes('--local-handoff')
 const handoff = local || process.argv.includes('--handoff')
-const bridge = process.argv.includes('--bridge')
+const follow = process.argv.includes('--follow')
+const bridge = follow || process.argv.includes('--bridge')
 const videoPrompt = references || process.argv.includes('--video-prompt')
 const margin = bridge || videoPrompt || handoff || process.argv.includes('--margin')
 const alternative = process.argv.includes('--alternative')
@@ -21,7 +22,7 @@ const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: writing ? 37153 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: writing ? 38153 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: writing ? 37153 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: writing ? 38153 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -296,6 +297,43 @@ try {
         assert.deepEqual(result.video_positions[1].references, [])
         assert.deepEqual(await send(detail), result)
       }
+    }
+    if (follow) {
+      const file = result.still_positions[2].file_id
+      const locations = async () => (await send(studio + '/files/' + file)).plan_locations
+      assert.equal((await locations()).length, 2)
+      assert.equal((await send(detail + '/discard-preview')).plan.references.length, 2)
+      const changeStill = async attach => {
+        await page.getByRole('button', { name: '修改制作位置' }).nth(2).click()
+        if (attach) {
+          await click('复用项目图片')
+          await page.getByTitle('mill', { exact: true }).click()
+        } else await page.getByRole('button', { name: /解除图片/ }).click()
+        const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click('保存制作位置')
+        const next = (await (await saved).json()).data
+        assert.deepEqual(next.video_positions, result.video_positions)
+        assert.deepEqual(next.shots, result.shots)
+        assert.deepEqual(next.position_prompts, result.position_prompts)
+        result = next
+        assert.deepEqual(await send(detail), result)
+      }
+      await changeStill(false)
+      assert.deepEqual((await locations()).map(row => row.purpose), ['固定承接'])
+      assert.equal((await page.request.delete(studio + '/files/' + file)).status(), 409)
+      const stillId = result.still_positions[2].position.position_id
+      await click('直配视频')
+      await page.getByLabel('承接画面来源').selectOption('still:' + stillId, { timeout: 3000 })
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('保存视频安排')
+      result = (await (await saved).json()).data
+      assert.deepEqual(result.video_positions[0].segment.bridge, { kind: 'follow_still', still_id: stillId })
+      assert.deepEqual(await locations(), [])
+      await page.getByText(/动态跟随替代画面.*等待图片/).first().waitFor({ timeout: 4000 })
+      await changeStill(true)
+      assert.deepEqual((await locations()).map(row => row.purpose), ['图片安排', '动态承接'])
+      assert.deepEqual(result.video_positions[1].references, [])
+      await page.getByText(/动态跟随替代画面.*核对原件/).first().waitFor({ timeout: 4000 })
     }
     if (videoPrompt) {
       const texts = page.getByLabel('视频提示词正文')
@@ -640,6 +678,21 @@ try {
     assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
     assert.deepEqual((await send(controls)).media_calls, before.media_calls)
     console.log(id, plan.id, original.position_id, changed.revision, '智能编写')
+  }
+  if (follow) {
+    await click('核对原件')
+    const preview = page.getByRole('img', { name: '承接原件' })
+    await preview.waitFor({ timeout: 5000 })
+    await preview.evaluate(image => image.decode())
+    const file = result.still_positions[2].file_id
+    assert.ok((await preview.getAttribute('src')).includes(file))
+    await click('删除镜头')
+    const removed = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('确认删除镜头')
+    assert.ok((await removed).ok())
+    assert.deepEqual((await send(detail)).shots, [])
+    assert.deepEqual((await send(studio + '/files/' + file)).plan_locations, [])
+    assert.deepEqual((await send(detail + '/discard-preview')).plan.references, [])
   }
   // 公开接口也允许只建文字方案，不能把本机预填的项目要求写回空要求。
   await click('返回画布列表')
