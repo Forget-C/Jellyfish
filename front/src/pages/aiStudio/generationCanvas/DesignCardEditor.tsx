@@ -15,7 +15,7 @@ import { designFieldEntries } from './designFieldReferences'
 import type { CardRendererProps } from './rendererRegistry'
 import './designPresetEditor.css'
 
-const shotFields = ['visible_result', 'narrative_role', 'estimated_duration']
+const shotFields = ['visible_result', 'narrative_role', 'sound', 'estimated_duration']
 
 export function DesignCardEditor({ card: raw, document, onChange, disabled, editorOpen, onUndoDesign, onTransferProduction }: CardRendererProps) {
   const uiText = useUiText()
