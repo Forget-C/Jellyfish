@@ -55,6 +55,14 @@ class DirectionRequest(BaseModel):
         return selected[0] if selected else 'direction'
 
 
+def _pending_items(script):
+    proof = script.get('conversion') or {}
+    pending = {row['target'] for row in proof.get('pending_participants', [])}
+    pending.update(key for row in proof.get('fact_waits', []) for key in row['targets'])
+    pending.update(key for row in script.get('recipient_edits', []) for key in row['pending'])
+    return pending
+
+
 def direction_scope(plan, target, redo=False, *, profession: Profession = 'direction'):
     """正向投影正文。未决仅阻止包含相应位置的任务，不以原文或旧解释补项。"""
     storyboard = profession == 'storyboard'
@@ -64,10 +72,7 @@ def direction_scope(plan, target, redo=False, *, profession: Profession = 'direc
     blocking = profession == 'blocking'
     editing = profession == 'editing'
     script = plan.structured_script
-    proof = script.get('conversion') or {}
-    pending = {row['target'] for row in proof.get('pending_participants', [])}
-    pending.update(key for row in proof.get('fact_waits', []) for key in row['targets'])
-    pending.update(key for row in script.get('recipient_edits', []) for key in row['pending'])
+    pending = _pending_items(script)
     direction = plan.direction or {}
     statement = direction.get('statement', '')
     # 仅将实际生效的值投影到任务，例外优先于共同设计。
@@ -198,10 +203,7 @@ def _carry_states(plan, items):
     """只读取明确引用的状态。未实收的前场成果不能由说明代替。"""
     script = plan.structured_script
     direction = plan.direction or {}
-    proof = script.get('conversion') or {}
-    pending = {row['target'] for row in proof.get('pending_participants', [])}
-    pending.update(key for row in proof.get('fact_waits', []) for key in row['targets'])
-    pending.update(key for row in script.get('recipient_edits', []) for key in row['pending'])
+    pending = _pending_items(script)
     sources = {item['id']: (scene, item) for scene in script['scenes'] for item in scene['items']}
     needs = {'look': '待造型', 'footage': '待选片', 'material': '待承接素材', 'board': '待前场分镜'}
     states = []
@@ -211,13 +213,13 @@ def _carry_states(plan, items):
         scene, item = sources[row['source']]
         state = dict(row, scene=scene['id'], story_time=scene.get('story_time', ''))
         if row['need'] == 'script':
-            if row['source'] in pending:
+            if row['source'] in pending or (item.get('piece') or {}).get('original') in pending:
                 raise HTTPException(409, f"请核对{row['subject']}状态或补充承接说明")
             state['text'] = item['text']
         elif row['need'] in needs:
             state['waiting'] = needs[row['need']]
         states.append(state)
-    for edge in proof.get('continuity', []):
+    for edge in (script.get('conversion') or {}).get('continuity', []):
         if edge['target'] not in items or edge['source'] not in sources:
             continue
         scene, item = sources[edge['source']]

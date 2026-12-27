@@ -27,11 +27,15 @@ def test_plan_carry():
         key = dict(source='key', target='door', participant='pdoor', subject='钥匙', need='script', explanation='')
         hurt = dict(key, source='hurt', subject='伤势', need='note', explanation='右手受伤')
         footage = dict(key, subject='衣袖', need='footage')
+        look = dict(key, subject='伤妆', need='look')
+        material = dict(key, subject='门口接景', need='material')
+
         def save(rows):
             return client.put(path, json=dict(base, revision=1, direction=dict(statement='', carry=rows)))
+
         for invalid in [dict(hurt, explanation=' '), dict(key, source='door'), dict(key, participant='pkey'), key]:
             assert save([key, invalid]).status_code == 422
-        saved = data(save([key, hurt, footage]))
+        saved = data(save([key, hurt, footage, look, material]))
         assert data(client.get(path)) == saved and len(receipts) == 1
         shot = dict(item_ids=['door'], picture='左手开门', intent='避开伤处', technique='近景', sound='', duration=4)
         replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop')])
@@ -40,7 +44,7 @@ def test_plan_carry():
         assert task['status'] == 'succeeded', task.get('error')
         assert len(receipts) == 3
         feedback = receipts[-1]['request']['messages'][-1]['content']
-        assert all(word in feedback for word in ['晨', '午', '左手持钥匙', '右手受伤', 'pdoor', '衣袖', '待选片'])
+        assert all(word in feedback for word in ['晨', '午', '左手持钥匙', '右手受伤', 'pdoor', '衣袖', '待选片', '待承接素材', '待造型'])
         assert '另一房间' not in str(receipts)
         assert data(client.get(path)) == saved
         print(task['task_id'], task['usage']['plan'])
