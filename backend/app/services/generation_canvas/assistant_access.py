@@ -1,6 +1,7 @@
 """画布助手只能复用仍有效的本轮资料，不向模型提供身份与授权对象。"""
 
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, field
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIde
 from app.core.permissions import PermissionUnavailable
 from app.core.tenant_access import TenantAccess
 from app.models.canvas_assistant import CanvasAssistantSession
+from app.services.generation_canvas.assistant_execution import reserve_reply
 from app.services.generation_canvas.assistant_media import ReferenceMedia, resolve_assistant_media
 from app.services.generation_canvas.store import CanvasStore
 from app.models.llm import ModelCategoryKey
@@ -29,7 +31,9 @@ class CanvasAgentAccess:
     references: tuple[tuple[str, int], ...]
     sources: tuple[ReferenceMedia, ...]
 
-    def dispatch(self, model, provider, budget=None):
+    progress_lock: asyncio.Lock = field(default_factory=asyncio.Lock, compare=False)
+
+    def dispatch(self, model, provider, budget=None, caps=None):
         """绑定到传输层，子 Agent、压缩和自动重试沿用原模型及取材范围。"""
         config = resolve_provider_config_from_provider(provider=provider, category=ModelCategoryKey.text)
         basis = freeze_model_execution(model, provider, config)
@@ -44,8 +48,12 @@ class CanvasAgentAccess:
                 current = resolve_provider_config_from_provider(provider=owner, category=ModelCategoryKey.text)
                 if current != config or freeze_model_execution(item, owner, current) != basis:
                     raise HTTPException(409, 'Assistant model changed')
-            if budget:
-                budget.check()
+                if budget:
+                    budget.check()
+                if caps:
+                    async with self.progress_lock:
+                        return await reserve_reply(self, db, body, caps, basis.model_id)
+            return None
 
         return authorize
 

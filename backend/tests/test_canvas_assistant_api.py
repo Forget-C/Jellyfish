@@ -571,6 +571,30 @@ async def test_resending_interrupted_assistant_turn_returns_original_receipt(can
 
 
 @pytest.mark.asyncio
+async def test_canvas_turn_without_text_output_never_dispatches(canvas_client, monkeypatch):
+    sent = []
+    original = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        sent.append(request)
+        return httpx.Response(400, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'test-key'
+        (await db.get(Model, 'canvas-text')).capability_profile = {'text_outputs': False}
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    canvas = (await canvas_client.post('/canvases', json={'name': '无文本能力'})).json()['data']
+    url = canvas_chat_url(f"/canvases/{canvas['id']}")
+    response = await canvas_client.post(url + '/turns', json={'request_id': 'no-text', 'text': '给我建议'})
+    assert response.status_code == 422, response.text
+    assert 'ASSISTANT_TEXT_CAPABILITY_REQUIRED' in response.text
+    assert not sent
+
+
+@pytest.mark.asyncio
 async def test_assistant_model_context_limit_keeps_current_request_and_drops_old_exchange(canvas_client, monkeypatch):
     prompts = []
     real_send = httpx.AsyncClient.send
@@ -1030,6 +1054,7 @@ async def test_cross_canvas_reference_observes_allowed_source_and_rejects_other_
 @pytest.mark.asyncio
 @pytest.mark.parametrize('stop', [False, True])
 async def test_visible_reply_precedes_completion_and_survives_reconnect(canvas_client, monkeypatch, stop):
+    sent = []
     released, paused = asyncio.Event(), asyncio.Event()
     original = httpx.AsyncClient.send
 
@@ -1046,12 +1071,14 @@ async def test_visible_reply_precedes_completion_and_survives_reconnect(canvas_c
     async def respond(client, request, **kwargs):
         if request.url.host != 'example.test':
             return await original(client, request, **kwargs)
-        assert json.loads(request.content)['stream']
+        sent.append(json.loads(request.content))
+        assert sent[-1]['stream']
         return httpx.Response(200, request=request, headers={'content-type': 'text/event-stream'}, stream=Stream())
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
     async with canvas_client.canvas_sessions.begin() as db:
         (await db.get(Provider, 'canvas-provider')).api_key = 'test-key'
+        (await db.get(Model, 'canvas-text')).capability_profile = {'max_output_tokens': 312}
         db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
     canvas = (await canvas_client.post('/canvases', json={'name': '流式回归'})).json()['data']
     url = '/canvases/' + canvas['id'] + '/assistant'
@@ -1073,6 +1100,8 @@ async def test_visible_reply_precedes_completion_and_survives_reconnect(canvas_c
         released.set()
     final = await wait_for_chat_event(canvas_client, session, 'live', 'turn.completed', after=delta['cursor'])
     assert final['payload']['text'] == ('## 第一段' if stop else '## 第一段\n第二段')
+    request, = sent
+    assert request.get('max_completion_tokens', request.get('max_tokens')) == 312
 
 
 @pytest.mark.asyncio
@@ -1157,3 +1186,48 @@ async def test_budget_question_preserves_design_and_requires_explicit_continuati
         model_input = json.dumps(prompts[-1], ensure_ascii=False)
         assert ('剩余 300 秒' if mode == 'new_turn' else '剩余 220 秒') in model_input
         assert '初步设计' in model_input
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('limit, expected', [(524288, 'turn.completed'), (524289, 'turn.interrupted')])
+async def test_canvas_reply_charges_one_dispatch_before_followup(canvas_client, monkeypatch, limit, expected):
+    """首发占用一半操作额度。再申请同额可达，多一单位则停在工具之后。"""
+    sent = []
+    original = httpx.AsyncClient.send
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        sent.append(json.loads(request.content))
+        message = {'role': 'assistant', 'content': '已核对'}
+        reason = 'stop'
+        if len(sent) == 1:
+            reason = 'tool_calls'
+            message = {'role': 'assistant', 'tool_calls': [{
+                'id': 'read', 'type': 'function', 'function': {'name': 'read_canvas', 'arguments': '{}'},
+            }]}
+        return httpx.Response(200, request=request, json={
+            'id': 'reply', 'object': 'chat.completion', 'created': 1, 'model': 'canvas-text',
+            'usage': {'prompt_tokens': 1024, 'completion_tokens': 524288 if len(sent) == 1 else 3},
+            'choices': [{'index': 0, 'finish_reason': reason, 'message': message}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    async with canvas_client.canvas_sessions.begin() as db:
+        (await db.get(Provider, 'canvas-provider')).api_key = 'test-key'
+        (await db.get(Model, 'canvas-text')).capability_profile = {
+            'tool_calling': {'declaration': 'supported'}, 'max_output_tokens': limit,
+        }
+        db.add(ModelSettings(id=1, default_text_model_id='canvas-text'))
+    canvas = (await canvas_client.post('/canvases', json={'name': '累计'})).json()['data']
+    path = f"/canvases/{canvas['id']}"
+    body = {'request_id': 'read-before-reply', 'text': '检查画布', 'context': {
+        'draft': canvas['document'], 'revision': canvas['revision'], 'scope': 'canvas',
+    }}
+    result = await observe_canvas_turn(canvas_client, path, json=body)
+    assert result.event['type'] == expected
+    if expected == 'turn.completed':
+        assert result.detail['reply'] == '已核对'
+        assert len(sent) == 2
+    else:
+        assert len(sent) == 1

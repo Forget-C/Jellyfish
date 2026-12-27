@@ -10,6 +10,7 @@ from langchain_core.tools import ToolException, tool
 from app.schemas.canvas_assistant_media import CanvasAssistantAttachment
 from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask, CanvasDelegationBatch
 from app.services.generation_canvas.assistant_auto_review import review_without_tools
+from app.services.generation_canvas.assistant_execution import specialist_id
 from app.services.generation_canvas.assistant_skills import load_skill, skill_catalog
 from app.services.generation_canvas.store import CanvasStore
 
@@ -117,7 +118,11 @@ class CanvasDelegation:
             async with asyncio.timeout(20):
                 agent = create_deep_agent(model=self._client, tools=[], middleware=[review_without_tools], system_prompt=system)
                 message = HumanMessage(content=[{'type': 'text', 'text': payload}, *media] if media else payload)
-                answer = await agent.ainvoke({'messages': [message]})
+                token = specialist_id.set(result.id)
+                try:
+                    answer = await agent.ainvoke({'messages': [message]})
+                finally:
+                    specialist_id.reset(token)
             text = answer['messages'][-1].text.strip()
             if not text:
                 raise ValueError('Empty specialist result')
