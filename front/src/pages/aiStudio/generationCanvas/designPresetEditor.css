@@ -93,7 +93,7 @@
 }
 @media (min-width: 701px) {
   .design-preset-fields-compact { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-  .design-preset-fields-compact > :first-child { grid-column: 1 / -1; }
+  .design-preset-fields-compact > :first-child, .design-preset-fields-compact > [data-design-field="sound"] { grid-column: 1 / -1; }
   .design-preset-fields-compact > :last-child:nth-child(odd) { grid-column: auto; }
 }
 @media (max-width: 700px), (pointer: coarse) {

@@ -50,7 +50,7 @@ def _rewrite(card, requirements):
 
 
 def _media(card):
-    return [part['source'] for field in ('standard', 'visible_result', 'narrative_role', 'estimated_duration')
+    return [part['source'] for field in ('standard', 'visible_result', 'narrative_role', 'sound', 'estimated_duration')
             for part in ((card.get(field) or {}).get('document') or {}).get('segments', [])
             if part.get('kind') == 'reference']
 

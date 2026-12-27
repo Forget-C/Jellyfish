@@ -300,6 +300,7 @@ class ShotDesignFields(BaseModel):
     model_config = ConfigDict(extra='forbid')
     narrative_role: ReferenceDesignField
     visible_result: ReferenceDesignField
+    sound: ReferenceDesignField = Field(default_factory=ReferenceDesignField, exclude_if=lambda value: value == ReferenceDesignField())
     estimated_duration: ReferenceDesignField
 
 
