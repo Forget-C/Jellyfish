@@ -10,7 +10,6 @@ import type { AdoptReferenceMainRequest } from '../models/AdoptReferenceMainRequ
 import type { ApiResponse_ActorLibraryReceipt_ } from '../models/ApiResponse_ActorLibraryReceipt_';
 import type { ApiResponse_ActorPhotoRemoval_ } from '../models/ApiResponse_ActorPhotoRemoval_';
 import type { ApiResponse_CastRemoval_ } from '../models/ApiResponse_CastRemoval_';
-import type { ApiResponse_CharacterImageRead_ } from '../models/ApiResponse_CharacterImageRead_';
 import type { ApiResponse_dict_str__Any__ } from '../models/ApiResponse_dict_str__Any__';
 import type { ApiResponse_EntityNameExistenceCheckResponse_ } from '../models/ApiResponse_EntityNameExistenceCheckResponse_';
 import type { ApiResponse_list_ActorImageRead__ } from '../models/ApiResponse_list_ActorImageRead__';
@@ -28,7 +27,6 @@ import type { DefaultActorRequest } from '../models/DefaultActorRequest';
 import type { EntityNameExistenceCheckRequest } from '../models/EntityNameExistenceCheckRequest';
 import type { ImageSourceRequest } from '../models/ImageSourceRequest';
 import type { LibraryCopyRequest } from '../models/LibraryCopyRequest';
-import type { ProfileImageChoice } from '../models/ProfileImageChoice';
 import type { PropCreate } from '../models/PropCreate';
 import type { PropUpdate } from '../models/PropUpdate';
 import type { SceneCreate } from '../models/SceneCreate';
@@ -84,33 +82,6 @@ export class StudioEntitiesService {
                 'project_id': projectId,
             },
             errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Add Profile Image
-     * 旧补选入口已停写。请维护演员档案照、保存长期参考或管理定妆照。
-     * @returns ApiResponse_CharacterImageRead_ Successful Response
-     * @throws ApiError
-     */
-    public static chooseCharacterProfileImage({
-        entityId,
-        requestBody,
-    }: {
-        entityId: string,
-        requestBody: ProfileImageChoice,
-    }): CancelablePromise<ApiResponse_CharacterImageRead_> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/api/v1/studio/entities/character/{entity_id}/profile-images',
-            path: {
-                'entity_id': entityId,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                409: `角色档案照已停写`,
                 422: `Validation Error`,
             },
         });

@@ -60,6 +60,7 @@ async def check_person_draft_access(
 
 
 @router.post("/character/{entity_id}/profile-images", operation_id="choose_character_profile_image",
+             include_in_schema=False,
              responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写"}})
 async def add_profile_image(
     entity_id: str, body: ProfileImageChoice, db: AsyncSession = Depends(get_tenant_db, scope="function"),

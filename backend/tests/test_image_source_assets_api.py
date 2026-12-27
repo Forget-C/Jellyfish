@@ -606,3 +606,19 @@ async def test_unconfirmed_actor_without_role_needs_full_review(client_db):
     reopened = (await client.get(path)).json()["data"]
     assert reopened["details_editable"] and reopened["hair"] is None
     assert reopened["age_appearance"] == "30岁"
+
+
+def test_public_contract_retires_person_slot_writes_and_profile_choice():
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    studio = "/api/v1/studio/"
+    retired = {
+        "entities/character/{entity_id}/profile-images",
+        "generation-tasks/actors/{actor_id}/slots/{slot_id}/tasks",
+        "generation-tasks/characters/{character_id}/slots/{slot_id}/tasks",
+    }
+    assert not {path for path in retired if "post" in paths.get(studio + path, {})}
+    assert "post" in paths[studio + "generation-tasks/assets/{asset_type}/{asset_id}/slots/{slot_id}/tasks"]
+    assert "post" in paths[studio + "generation-tasks/actor-portraits/{actor_id}"]
+    assert "post" in paths[studio + "entities/character/{character_id}/looks"]
