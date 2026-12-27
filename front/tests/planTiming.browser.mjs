@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const merge = process.argv.includes('--merge')
 const split = process.argv.includes('--split')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-timing-', port: split ? 37122 : 37107, apiPort: split ? 38122 : 38107,
+  prefix: 's09a-timing-', port: merge ? 37124 : split ? 37122 : 37107, apiPort: merge ? 38124 : split ? 38122 : 38107,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -45,14 +46,33 @@ try {
     await click('手写一镜')
     await region.getByLabel('镜头剧本位置').selectOption('line')
     await region.getByRole('button', { name: '安排对白', exact: true }).click({ timeout: 5000 })
-    const fields = { 创作意图: '挽留', 画面: picture, 拍法: '切', 预计秒数: '2', 首字: String(i * 2 + 1),
+    const fields = { 创作意图: '挽留', 画面: picture, 拍法: merge ? ['固定机位', '跟拍', '切'][i] : '切', 预计秒数: '2', 首字: String(i * 2 + 1),
       末字: String(i * 2 + 2), 持续秒数: '2' }
     for (const [label, value] of Object.entries(fields)) await region.getByLabel(label, { exact: true }).fill(value)
     await save(() => click('保存镜头'))
     await rows.nth(i).getByText('林渡 · ' + line.text.slice(i*2, i*2+2), { exact: true }).waitFor()
   }
   assert.equal(await region.getByRole('alert').count(), 0)
-  if (split) {
+  if (merge) {
+    const prior = await send(detail)
+    const start = () => rows.first().getByRole('button', { name: '与下一镜合并' }).click({ timeout: 5000 })
+    await start()
+    assert.equal(await region.getByRole('button', { name: '确认合镜' }).isDisabled(), true)
+    await click('取消合镜')
+    assert.deepEqual(prior, await send(detail))
+    await start()
+    await region.getByLabel('合镜拍法').fill('先固定，再跟拍')
+    await save(() => click('确认合镜'))
+    await click('返回画布列表')
+    await click('等我')
+    await rows.first().getByText('林渡 · 等我', { exact: true }).waitFor()
+    await rows.first().getByText('林渡 · ，别', { exact: true }).waitFor()
+    assert.match(await rows.first().innerText(), /先固定，再跟拍/)
+    const result = await send(detail)
+    assert.deepEqual(result.shot_merges[0].originals, prior.shots.slice(0, 2))
+    assert.deepEqual(result.shots.slice(1), prior.shots.slice(2))
+    assert.equal(await region.getByRole('alert').count(), 0)
+  } else if (split) {
     const beforeCut = await send(detail)
     const start = () => rows.first().getByRole('button', { name: '拆镜', exact: true }).click({ timeout: 5000 })
     await start()

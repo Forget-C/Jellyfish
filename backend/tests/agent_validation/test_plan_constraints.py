@@ -150,3 +150,33 @@ async def test_handoff_and_speaker(tmp_path):
         beat = dict(kind="dialogue", item_id="line", start=0, seconds=2, first=1, last=2)
         updated = await put(edit_shot=dict(line, beats=[beat]))
         assert [row["reason"] for row in updated["shot_issues"]] == ["发声者不一致"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owner,start", [(0, 1), (1, None)])
+async def test_split_single_flash(tmp_path, owner, start):
+    async with database(tmp_path) as sessions, client_for(sessions) as client:
+        put = await factory(sessions, client)
+        flash = dict(ordinal=1, position="门外闪光", start=1, duration=0.2, replay=False)
+        await put(direction=dict(cues=dict(turn=dict(count=1, after="", placements=[flash]))))
+        original = shot("turn", "转身")
+        plan = await put(add_shot=original)
+        source = plan["shot_designs"][original["id"]][0]["source"]
+        choice = dict(source=source, note="窗边只闪一次", status="here")
+        await put(apply_design=dict(choice, shot_id=original["id"], cue_start=start))
+        parts = [dict(shot("turn", "侧身"), duration=d) for d in (1, 2)]
+        ids = [part["id"] for part in parts]
+        saved = await put(split_shot=dict(shot_id=original["id"], kind="time", note="切到窗边", parts=parts))
+        pending, = [row for row in saved["shot_issues"] if row["target"] == "turn"]
+        assert pending["review"] and pending["shot_ids"] == ids
+        assert "窗边只闪一次" in pending["impact"] and "门外闪光" in pending["impact"]
+        assert not any(saved["shot_designs"][key][0]["status"] for key in ids)
+        resolved = await put(apply_design=dict(choice, shot_id=ids[owner]))
+        assert not any(row["target"] == "turn" for row in resolved["shot_issues"])
+        assert resolved["shot_designs"][ids[owner]][0]["status"] == "here"
+        assert not resolved["shot_designs"][ids[1-owner]][0]["status"]
+        merged = str(uuid4())
+        result = await put(merge_shots=dict(first=ids[0], second=ids[1], id=merged, technique="固定转跟拍"))
+        assert not any(row["target"] == "turn" for row in result["shot_issues"])
+        assert result["shot_designs"][merged][0]["status"] == "here"
+        assert result["shot_designs"][merged][0]["note"] == "窗边只闪一次"
