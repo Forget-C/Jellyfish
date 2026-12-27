@@ -46,12 +46,12 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
       {t(row.position.purpose === 'video' ? '整镜视频' : '制作片段')} · {row.start_seconds}–{row.end_seconds} {t('秒')}
       {' · '}{row.seconds} {t('秒')} · {row.ratio} · {row.resolution ?? t('分辨率未知')} · {t('费用未知')}
       {' · '}{row.model_id} · {t(VIDEO_MODES.find(([mode]) => mode === row.mode)?.[1] ?? '')}
-      {' · '}{row.audio == null ? t('声音未指定') : t(row.audio ? '有声' : '静音')}
+      {' · '}{typeof row.audio !== 'boolean' ? t('声音未指定') : t(row.audio ? '有声' : '静音')}
       {row.model_id !== model && <strong>{t('模型已变更，请重新核对')}</strong>}
     </p>)}
     {model && !blocked && <Button disabled={busy} onClick={() => void open(model)}>{t('直配视频')}</Button>}
     {active && <fieldset disabled={busy}>
-      <legend>{t('主拍法')} · {shot.technique} · {t('费用未知')}</legend>
+      <legend>{t('主拍法')} · {shot.technique} · {t('费用未知')} · {t('提示词限制未知')}</legend>
       {!detail ? t('加载中') : !cap || !modes.length ? t('缺少可规划的视频能力') : rows.map((row, i) => {
         const rule = cap.video_modes?.[row.mode]
         const update = (values: Partial<VideoPosition>) => setRows(rows.map(entry => entry === row ? { ...entry, ...values } : entry))
@@ -71,7 +71,7 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
             {Array.isArray(choices.duration) ? choices.duration.join(' / ') : [choices.min, choices.max].join('–')} {t('秒')}
             {rule?.audio_switch ? <label>{t('声音')}<select value={String(row.audio)} onChange={e => update({ audio: e.target.value === 'null' ? null : e.target.value === 'true' })}>
               <option value="null">{t('未指定')}</option><option value="true">{t('有声')}</option><option value="false">{t('静音')}</option>
-            </select></label> : t('声音开关不可用')}
+            </select></label> : t(cap.audio_switch?.declaration === 'unknown' ? '声音开关未知' : '声音开关不可用')}
             {!!row.references?.length && <span>{t('预期参考')} · {row.references.join(' + ')}</span>}
             {row.start_seconds}–{row.end_seconds} {t('秒')}
             {i > 0 && <label>{t('接点秒数')}<input type="number" step="any" value={row.start_seconds}

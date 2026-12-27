@@ -88,6 +88,7 @@ try {
     assert.equal(result.video_models.mill, 'story-video-model')
     await page.getByRole('button', { name: '直配视频' }).click({ timeout: 5000 })
     await page.getByLabel('生成秒数').fill('5')
+    assert.match(await page.getByRole('group', { name: /主拍法/ }).innerText(), /提示词限制未知/)
     const updated = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
     await click('保存视频安排')
     const response = await updated

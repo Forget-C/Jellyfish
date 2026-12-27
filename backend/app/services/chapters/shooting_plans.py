@@ -539,8 +539,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             position = body.shot_position or len(plan.shots)
             if position and position <= len(plan.shots) and plan.shots[position - 1] == body.add_shot.model_dump(mode="json"):
                 return plan
-        if replay or (not any((*shot_actions, body.object_review, body.add_object)) and same_design
-                      and body.revision + 1 == plan.revision and same_content and same_arrangements):
+        unchanged = not any((*shot_actions, body.object_review, body.add_object)) and same_design and same_content and same_arrangements
+        if replay or (unchanged and body.revision + 1 == plan.revision):
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
