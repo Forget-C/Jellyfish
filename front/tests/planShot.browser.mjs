@@ -24,7 +24,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
 try {
   console.log(output)
   const page = await device()
-  if (handoff || spans || mixed) page.setDefaultNavigationTimeout(60000)
+  if (handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -163,6 +163,7 @@ try {
       await page.getByLabel('制作用途').selectOption(purpose)
       await page.getByLabel('制作要求').fill('清晨空厂 · ' + purpose)
       await page.getByLabel('范围起点').fill('汽笛前')
+      await page.getByLabel('范围终点').fill('汽笛后转身')
       if (purpose === 'external') await page.getByLabel('制作来源').fill('外拍组')
       if (purpose === 'image') {
         await click('复用项目图片')
@@ -176,6 +177,26 @@ try {
       assert.deepEqual(await send(detail), result)
       await page.getByRole('button', { name: '保存制作位置' }).waitFor({ state: 'hidden' })
     }
+    for (const [i, purpose] of purposes.slice(0, 4).entries()) {
+      const field = page.getByLabel('图片提示词正文').nth(i)
+      await field.waitFor({ timeout: 4000 })
+      const text = await field.inputValue()
+      assert.ok(text.includes('清晨空厂 · ' + purpose) && text.includes('固定全景'), text)
+      assert.equal(text.includes('转身'), purpose === 'end_frame')
+      await field.fill(text + '，晨光')
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await page.getByRole('button', { name: '保存图片正文' }).nth(i).click()
+      result = (await (await saved).json()).data
+      assert.deepEqual(await send(detail), result)
+      assert.equal(result.position_prompts[i].basis.position.position.purpose, purpose)
+    }
+    const first = page.getByLabel('图片提示词正文').first()
+    await first.fill('本地草稿')
+    await click('图片与外部制作')
+    await page.getByLabel('制作用途').waitFor()
+    assert.equal(await first.inputValue({ timeout: 1500 }), '本地草稿')
+    await page.getByRole('button', { name: /取\s*消/ }).click()
+    assert.equal(await first.inputValue(), '本地草稿')
     assert.deepEqual(result.shots, expected)
     assert.deepEqual(result.video_positions, [])
     assert.deepEqual(result.still_positions.map(row => row.position.purpose), purposes)
@@ -363,6 +384,10 @@ try {
   await click('返回画布列表')
   await click(plan.name)
   if (still) {
+    for (const [i, item] of result.position_prompts.entries()) {
+      assert.equal(await page.getByLabel('图片提示词正文').nth(i).inputValue(), item.text)
+      assert.ok(item.text.endsWith('晨光'))
+    }
     for (const row of result.still_positions) {
       const text = await page.getByText(row.position.intent, { exact: false }).first().innerText()
       assert.ok(text.includes('汽笛前') && text.includes(row.source || row.file_id || '待补素材'), text)

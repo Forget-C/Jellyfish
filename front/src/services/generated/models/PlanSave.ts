@@ -15,12 +15,14 @@ import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
 import type { PlanVideoSelection } from './PlanVideoSelection';
+import type { PositionPrompt } from './PositionPrompt';
 import type { SharedLook } from './SharedLook';
 import type { SplitShot } from './SplitShot';
 import type { StillPosition } from './StillPosition';
 import type { VideoAlternative } from './VideoAlternative';
 import type { VideoPosition } from './VideoPosition';
 export type PlanSave = {
+    write_prompt?: (PositionPrompt | null);
     corrections?: (CorrectionChoice | null);
     /**
      * 按位置新增或修改一项图片或外部安排

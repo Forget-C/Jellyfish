@@ -418,7 +418,22 @@ class CorrectionChoice(BaseModel, extra="forbid"):
         return self
 
 
+class PositionPrompt(BaseModel, extra="forbid"):
+    """方案内图片或视频正文，按镜头和拍法内的稳定位置定位。"""
+    shot_id: UUID
+    approach_id: UUID
+    position_id: str = Field(min_length=1)
+    purpose: Literal["image", "key_frame", "start_frame", "end_frame", "video", "segment"]
+    text: str = Field(pattern=r"\S")
+
+
+class PositionPromptRead(PositionPrompt):
+    """编写时的正式镜头、位置与适用设计，后续修改制作安排不会刷新原依据。"""
+    basis: dict
+
+
 class PlanSave(BaseModel):
+    write_prompt: PositionPrompt | None = None
     corrections: CorrectionChoice | None = None
     plan_still: StillPosition | None = Field(None, description="按位置新增或修改一项图片或外部安排")
     plan_alternative: VideoAlternative | None = None
@@ -493,6 +508,7 @@ class ShotIssue(BaseModel):
 
 
 class PlanRead(PlanIdentity):
+    position_prompts: list[PositionPromptRead] = Field(default_factory=list, exclude_if=lambda value: not value)
     shot_issues: list[ShotIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
     shot_timing: dict[str, ShotTiming] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shot_designs: dict[str, list[ShotDesign]] = Field(default_factory=dict)
