@@ -1,6 +1,7 @@
 """交互新建分镜的工具条件和指定画布首次应用。"""
 import json
 import shutil
+from threading import Event
 from time import monotonic
 
 import pytest
@@ -85,8 +86,16 @@ def test_interactive_creation(missing, tmp_path, monkeypatch):
             assert saved['revision'] == initial['revision'] + 1
             assert saved['document']['storyboard']['task_id'] == task
             assert result['frozen_basis']['source_text'] == SOURCE
-            receipt = client.post(detail + '/apply', json=dict(
-                expected_revision=initial['revision'], overwrite_card_ids=[])).raise_for_status().json()['data']
+            document = saved['document']
+            cards = {card['id']: card for card in document['cards']}
+            shot, = document['storyboard']['shots']
+            source = document['fixed_source']['card_id']
+            assert cards[source]['text'] == SOURCE and shot['card_id'] in cards
+            assert document['storyboard']['origins'][shot['card_id']]['sources'][0]['card_id'] == source
+            application = dict(expected_revision=initial['revision'], overwrite_card_ids=[])
+            original = client.post(detail + '/receipt', json=application).raise_for_status().json()['data']
+            receipt = client.post(detail + '/apply', json=application).raise_for_status().json()['data']
+            assert original == receipt and receipt['id'] == accepted['canvas_id']
             assert receipt['document'] == saved['document'] and receipt['revision'] == saved['revision']
             assert len(receipts) == 2
             print(task, monotonic()-started, update_metrics(db, task), rss(worker.pid), rss(launch.api_pid),
@@ -100,3 +109,56 @@ def test_interactive_creation(missing, tmp_path, monkeypatch):
             assert len(receipts) == 4
             for task_id in (task, second_task):
                 assert get('/api/v1/film/tasks/' + task_id + '/result')['usage']['plan']['requests'] == 2
+
+
+@pytest.mark.parametrize('changed', ['source', 'canvas'])
+def test_first_application_changed_basis(changed):
+    """在真实审查返回前变更原文或画布，过期启动授权不能自动或手动首存。"""
+    reviewing, release = Event(), Event()
+
+    def controlled_reply(request):
+        response = reply(request)
+        if json.loads(response).get('issues') == []:
+            reviewing.set()
+            assert release.wait(15)
+        return response
+
+    assert not (BACKEND / '.env').exists()
+    with workload(controlled_reply, provider_handler=stream_provider) as (client, _, receipts, launch):
+        def get(path):
+            return client.get(path).raise_for_status().json()['data']
+
+        def edit(text):
+            client.patch(CHAPTER, json=dict(raw_text=text, expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
+
+        edit(SOURCE)
+        scene = client.post(DIRECTING + '/sequences', json=dict(
+            title='店内', position=0, source_version=get(DIRECTING)['source_version'],
+            span=dict(start=0, end=len(SOURCE)))).raise_for_status().json()['data']
+        tasks = DIRECTING + '/sequences/' + scene['id'] + '/storyboards'
+        accepted = client.post(tasks, json=dict(request_id='interactive', name='店内分镜', text_model_id='model',
+            pending_modality='video', basis_token=get(tasks + '/basis')['token'], interactive=True)).raise_for_status().json()['data']
+        canvas = '/api/v1/studio/generation-canvases/' + accepted['canvas_id'] + '?project_id=project'
+        initial = get(canvas)
+        detail = tasks + '/' + accepted['task_id']
+        worker = launch()
+        try:
+            wait_for(worker, reviewing.is_set)
+            if changed == 'source':
+                edit('姐妹在店中交谈')
+            else:
+                client.put(canvas, json=dict(request_id='rename', expected_revision=initial['revision'],
+                    document=dict(initial['document'], name='人工更名'))).raise_for_status()
+            before = get(canvas)
+        finally:
+            release.set()
+        wait_for(worker, lambda: get(detail)['status'] in ('failed', 'succeeded'))
+        result = get(detail)
+        print(accepted['task_id'], result['status'], result.get('error'), [r['size'] for r in receipts])
+        assert get(canvas)['revision'] == before['revision']
+        assert get(canvas)['document'] == before['document']
+        assert result['candidate'] and result['error'] and result['pending_application']
+        application = dict(expected_revision=initial['revision'], overwrite_card_ids=[])
+        assert client.post(detail + '/apply', json=application).status_code == 409
+        assert client.post(detail + '/receipt', json=application).raise_for_status().json()['data'] is None
+        assert len(receipts) == 2

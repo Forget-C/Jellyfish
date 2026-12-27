@@ -77,6 +77,42 @@ def test_selected_storyboards(limit):
             if not limit:
                 assert run['candidate_revision'] and run['review_status'] == 'passed', run
         assert not data(client.get(CHAPTER + '/canvases', params=query))['items']
+        if not limit:
+            def deliver(**changes):
+                return client.post(path + '/deliver', params=query, json={**delivery, **changes})
+
+            delivery = dict(revision=read()['revision'], task_ids=list(ids.values()), canvas_id=accepted['canvas_id'])
+            assert deliver().status_code == 409  # d 尚未就绪
+            for scene in scenes:
+                scene['selected'] = scene['id'] == 'b'
+            data(client.put(path, params=query, json=dict(revision=read()['revision'], scenes=scenes,
+                stage='configure', source_version=sha256(raw.encode()).hexdigest())))
+            delivery.update(revision=read()['revision'], task_ids=[ids['b']])
+            assert deliver(task_ids=list(ids.values())).status_code == 409
+            assert deliver(canvas_id=str(uuid4())).status_code == 409
+            assert deliver().is_success  # 丢弃首个响应正文
+            checked = data(client.post(path + '/delivery-check', params=query, json=delivery))
+            assert checked['delivered_tasks'] == {'b': ids['b']}
+            canvas = '/api/v1/studio/generation-canvases/' + accepted['canvas_id']
+            saved = data(client.get(canvas, params=query))
+            document = saved['document']
+            assert [s['task_id'] for s in document['fixed_source']['delivery']['scenes']] == [None, ids['b'], None, None]
+            assert any(card.get('file_id') == 'blue' for card in document['cards'])
+            source = data(client.get('/api/v1/film/tasks/' + ids['b'] + '/result'))['result']['document']
+            shot, = [card for card in document['cards'] if card['type'] == 'direction.shot']
+            original = next(card for card in source['cards'] if card['id'] == shot['id'])
+            assert shot['visible_result'] == original['visible_result']
+            document['name'] = '交付后手动更名'
+            edited = data(client.put(canvas, params=query, json=dict(request_id='rename',
+                          expected_revision=saved['revision'], document=document)))
+            assert edited['revision'] > saved['revision']
+            receipt = data(deliver())
+            assert receipt['canvas_id'] == accepted['canvas_id'] and receipt['revision'] == saved['revision']
+            assert data(client.get(canvas, params=query))['document'] == document
+            other = data(client.get('/api/v1/film/tasks/' + ids['a'] + '/result'))
+            assert other['result']['document']['storyboard']['task_id'] == ids['a']
+            assert len(data(client.get(CHAPTER + '/canvases', params=query))['items']) == 1
+            assert len(receipts) == 4
         if limit:
             command = dict(revision=read()['revision'], request_id=str(uuid4()), scene_id='a', retry_task_id=ids['a'])
             retry = next(run['task_id'] for run in submit()['runs'] if run['scene_id'] == 'a')
@@ -154,6 +190,14 @@ def test_storyboard_backfill(action):
             command = dict(revision=read()['revision'], task_id=original['task_id'], action='backfill',
                            missed_id='umbrella', backfill_choice=choice)
             return data(client.post(path + '/revise', params=query, json=command))
+
+        if action == 'pending':
+            command = dict(revision=read()['revision'], task_ids=[original['task_id']], canvas_id=read()['canvas_id'])
+            blocked = client.post(path + '/deliver', params=query, json=command)
+            assert blocked.status_code == 409 and '必要引用' in blocked.text, blocked.text
+            assert read()['runs'] == [original]
+            assert not data(client.get(CHAPTER + '/canvases', params=query))['items']
+            assert len(receipts) == 2
 
         if action != 'repair':
             if action == 'reject':
