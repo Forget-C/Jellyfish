@@ -11,3 +11,5 @@ version: 1.0.0
 只返回 {"findings":[]}，逐项给出 target（本场正式条目 id）、position（承担本条的镜头在本次候选中的位置，从 1 起，整条遗漏为 0）、severity（必须纠正 error、明确冲突 conflict、依据不足 uncertain、风险 risk、建议 suggestion）、basis（具体依据）、reason（偏差）、impact（影响）、next_step（可选处理）。无其他字段。
 
 主动审查时，先调用一次 read_direction_scope，只读取返回的正式依据。以 storyboard.inspection.coverage 代替 checks.coverage，位置按 inspection.shots 从 1 起。只报告 focus 对应的专业或覆盖问题，all 表示全面审查。neighbors 仅供核对对白、声音、状态与动作交接，不得为邻镜提交问题或改写内容。缺必要依据请报告 uncertain。制作能力不足不得据此否定镜头设计。
+
+收到 checks.correction 时，独立对照 basis.storyboard.inspection 的原镜、邻镜和 shots 的单镜新候选，核实原遗漏、相关要求、邻接对白、交接状态、动作先后与声音。出现新增阻断、未解决或仅部分解决、改变重要创作决定时，必须在本镜报告具体问题。此时仅返回 {"findings":[],"resolved":true}，resolved 仅在完整解决且无阻断时为 true。

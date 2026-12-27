@@ -345,3 +345,43 @@ def test_selected_review():
         report = task['result']['draft_review']
         assert report['complete']
         assert [(f['target'], f['position'], f['severity']) for f in report['findings']] == [('c', 0, 'error')]
+
+
+def test_local_correction():
+    """一镜补声，独立复核后仍须人工采用。"""
+    assert not (BACKEND / '.env').exists()
+    replies = Replies()
+    with workload(replies, provider_handler=observe) as (client, _, receipts, launch):
+        worker = launch()
+        read, _ = setup_script(client, worker, TEXT)
+        scenes = [dict(id='mill', items=[dict(id='a', kind='action', text=TEXT),
+                                         dict(id='b', kind='action', text='门合拢。'),
+                                         dict(id='c', kind='action', text='远处秘密')])]
+        chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
+                                                       structured_script=dict(scenes=scenes))))
+        path = CHAPTER + '/shooting-plans/' + str(uuid4())
+        save = dict(edit_token=str(uuid4()), name='清晨', basis_version=chapter['basis_version'])
+        data(client.put(path, json=dict(save, revision=0)))
+        for index, key in enumerate('abc'):
+            shot = dict(id=str(uuid4()), item_ids=[key], intent='静', picture=['厂房', '门动', '远处秘密'][index],
+                        technique='手持', duration=3)
+            data(client.put(path, json=dict(save, revision=index+1, add_shot=shot)))
+        initial = data(client.get(path))
+        target, neighbor, distant = initial['shots']
+        url = path + '/direction-tasks'
+        body = dict(edit_token=save['edit_token'], revision=4, storyboard=True, target='mill', request_id=str(uuid4()),
+                    shot_review=dict(focus='sound', shot_id=target['id'], correction='遗漏汽笛'))
+        replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(append='远处汽笛')), 'stop'),
+                              (json.dumps(dict(findings=[], resolved=True)), 'stop')])
+        accepted = client.post(url, json=body)
+        data(accepted)
+        task = execute(client, worker, accepted)
+        assert task['status'] == 'succeeded', task.get('error')
+        assert len(receipts) == 4 and distant['id'] not in str(receipts) and '远处秘密' not in str(receipts)
+        review = json.loads(receipts[-1]['request']['messages'][-1]['content'])
+        assert review['shots'][0]['sound'] == '远处汽笛'
+        assert review['basis']['storyboard']['inspection']['neighbors'] == [neighbor]
+        assert data(client.get(path)) == initial
+        data(client.put(path, json=dict(save, revision=4, adopt_draft=task['task_id'])))
+        assert data(client.get(path))['shots'] == [dict(target, sound='远处汽笛'), neighbor, distant]
+        assert len(receipts) == 4
