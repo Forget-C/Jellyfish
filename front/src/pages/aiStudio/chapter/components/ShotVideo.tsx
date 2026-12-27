@@ -1,6 +1,7 @@
 import { ShotAlternatives } from './ShotAlternatives'
 import { SegmentEditor } from './SegmentEditor'
-import { Button, Space } from 'antd'
+import { VideoModelPicker } from '../../directing/StoryboardVideoModel'
+import { Button, Modal, Space } from 'antd'
 import { useState } from 'react'
 import type { CanvasModelCapability, PlanRead, PlanShot, VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -79,24 +80,43 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
   const saved = plan.video_positions?.filter(row => row.shot_id === shot.id) ?? []
   const scene = plan.structured_script.scenes.find(s => s.items.some(item => shot.item_ids.includes(item.id)))
   const model = scene && plan.video_models?.[scene.id]
-  const detail = model ? details.get(model) : undefined
-  const cap = detail?.option?.capability
-  const modes = VIDEO_MODES.filter(([key]) => cap?.video_modes?.[key]?.supported)
-  const matched = cap ? rows.flatMap(row => matchSeconds(row, cap) ?? []) : []
+  const [picking, setPicking] = useState<VideoPosition>()
+  const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const matched = rows.flatMap(row => {
+    const cap = details.get(row.model_id)?.option?.capability
+    return cap ? matchSeconds(row, cap) ?? [] : []
+  })
+  const changeModel = async (id: string, target?: VideoPosition) => {
+    setLoading(true)
+    const capability = (await read(id))?.capability
+    setLoading(false)
+    setFailed(!capability)
+    if (!capability) return
+    setRows(current => current.map(row => !target || row === target ? { ...row, model_id: id } : row))
+    setPicking(undefined)
+  }
   const open = async (id: string, source?: VideoPosition[]) => {
     setSourceIds(source?.map(v => v.position.position_id))
     toggle(true)
     setRows([])
-    const capability = (await read(id))?.capability
-    const mode = VIDEO_MODES.find(([key]) => capability?.video_modes?.[key]?.supported)?.[0]
-    if (!capability || !mode) return
+    setFailed(false)
     const approach = crypto.randomUUID()
     const initial = source ? source.map((v): VideoPosition => ({
       ...v, approach_id: approach, segment: { ...v.segment, sources: [v.position.position_id] },
       position: { ...v.position, position_id: crypto.randomUUID(), purpose: source.length === 1 ? 'video' : 'segment' },
     })) : saved
-    setRows(initial.length ? initial.map(row => row.model_id === id ? row : { ...row, model_id: id, ...options(capability, mode) })
-      : [{ shot_id: shot.id, approach_id: shot.id, model_id: id, ...options(capability, mode),
+    setLoading(true)
+    await Promise.all([...new Set([id, ...initial.map(v => v.model_id)])].map(key => read(key)))
+    setLoading(false)
+    if (initial.length) {
+      setRows(initial)
+      return
+    }
+    const capability = details.get(id)?.option?.capability
+    const mode = VIDEO_MODES.find(([key]) => capability?.video_modes?.[key]?.supported)?.[0]
+    if (!capability || !mode) return
+    setRows([{ shot_id: shot.id, approach_id: shot.id, model_id: id, ...options(capability, mode),
         start_seconds: 0, end_seconds: shot.duration, seconds: Math.ceil(shot.duration),
         position: { position_id: crypto.randomUUID(), purpose: 'video', start: '', end: '', handoff: '', intent: shot.intent } }])
   }
@@ -114,26 +134,51 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
           row.position.end, row.position.handoff].filter(Boolean).join(' · ')}
         {' · '}{t('承担次数')} {row.segment.count ?? t('未知')}
       </span>}
-      {row.model_id !== model && <strong>{t('模型已变更，请重新核对')}</strong>}
+      {!model && <strong>{t('仅保留设计，视频安排暂不使用')}</strong>}
     </p>)}
     {model && !blocked && <Button disabled={busy} onClick={() => void open(model)}>{t('直配视频')}</Button>}
     {!active && saved.length > 0 && <ShotAlternatives plan={plan} shot={shot} main={saved} save={save}
       busy={busy || blocked} create={model && !blocked ? source => void open(model, source) : undefined} />}
     {active && <fieldset disabled={busy}>
       <legend>{t(sourceIds ? '备选拍法' : '主拍法')} · {shot.technique} · {t('费用未知')} · {t('提示词限制未知')}</legend>
-      {!detail ? t('加载中') : !cap || !modes.length ? t('缺少可规划的视频能力') : rows.map((row, i) => {
+      {loading && t('加载中')}
+      {failed && <p role="alert">{t('无法核实模型能力，已保留选择')}</p>}
+      {!loading && !rows.length && t('缺少可规划的视频能力')}
+      {model && rows.some(row => row.model_id !== model) &&
+        <Button disabled={busy || loading} onClick={() => void changeModel(model)}>{t('统一为场次模型')}</Button>}
+      <Modal open={!!picking} title={t('更换本段模型')} onCancel={() => setPicking(undefined)} footer={null} destroyOnHidden closable={!loading} maskClosable={!loading} keyboard={!loading}>
+        {failed && <p role="alert">{t('无法核实模型能力，已保留选择')}</p>}
+        <VideoModelPicker model={picking?.model_id ?? null} single required planningOnly saving={busy || loading}
+          onChange={id => { if (id && picking) void changeModel(id, picking) }} />
+      </Modal>
+      {rows.map((row, i) => {
+        const detail = details.get(row.model_id)
+        const cap = detail?.option?.capability
+        const picker = <p>
+          {t('位置')} {row.position.position_id} · {row.model_id}
+          {rows.length > 1 && <Button disabled={busy || loading} onClick={() => { setFailed(false); setPicking(row) }}>{t('更换本段模型')}</Button>}
+          {i > 0 && rows[i - 1].model_id !== row.model_id && <strong>{t('混用模型可能改变画风和光线，请核对接点姿态与声音承接')}</strong>}
+        </p>
+        if (!cap) return <div key={row.position.position_id}>{picker}
+          <span role="alert">{t(detail?.failed ? '能力读取失败，已保留选择' : '缺少可规划的视频能力，可换模或仅保留设计')}</span>
+        </div>
+        const modes = VIDEO_MODES.filter(([key]) => cap.video_modes?.[key]?.supported)
         const rule = cap.video_modes?.[row.mode]
         const update = (values: Partial<VideoPosition>) => setRows(rows.map(entry => entry === row ? { ...entry, ...values } : entry))
         const choices = videoOutputChoices(row, cap, row.mode)
         return <div key={row.position.position_id}>
+          {picker}
           <Space wrap>
             <label>{t('视频模式')}<select value={row.mode} onChange={e => update(options(cap, e.target.value as VideoPosition['mode']))}>
+              {!rule?.supported && <option disabled value={row.mode}>{row.mode} · {t('请复核模式和参考输入')}</option>}
               {modes.map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}
             </select></label>
             <label>{t('画幅')}<select value={row.ratio} onChange={e => update({ ratio: e.target.value })}>
+              {!(rule?.ratios ?? cap.ratios)?.includes(row.ratio) && <option disabled value={row.ratio}>{row.ratio} · {t('请复核构图')}</option>}
               {(rule?.ratios ?? cap.ratios)?.map(ratio => <option key={ratio}>{ratio}</option>)}
             </select></label>
             {choices.resolutions.length ? <label>{t('分辨率')}<select value={row.resolution ?? ''} onChange={e => update({ resolution: e.target.value })}>
+              {!choices.resolutions.includes(row.resolution ?? '') && <option disabled value={row.resolution ?? ''}>{row.resolution} · {t('请复核分辨率')}</option>}
               {choices.resolutions.map(value => <option key={value}>{value}</option>)}
             </select></label> : row.resolution ?? t('分辨率未知')}
             <label>{t('生成秒数')}<input type="number" min={1} value={row.seconds || ''} onChange={e => update({ seconds: Number(e.target.value) })} /></label>
@@ -141,6 +186,8 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
             {rule?.audio_switch ? <label>{t('声音')}<select value={String(row.audio)} onChange={e => update({ audio: e.target.value === 'null' ? null : e.target.value === 'true' })}>
               <option value="null">{t('未指定')}</option><option value="true">{t('有声')}</option><option value="false">{t('静音')}</option>
             </select></label> : t(cap.audio_switch?.declaration === 'unknown' ? '声音开关未知' : '声音开关不可用')}
+            {!rule?.audio_switch && typeof row.audio === 'boolean' &&
+              <Button onClick={() => update({ audio: null })}>{t('取消声音指定并复核声画承接')}</Button>}
             {!!row.references?.length && <span>{t('预期参考')} · {row.references.join(' + ')}</span>}
             {row.start_seconds}–{row.end_seconds} {t('秒')}
             {i > 0 && <label>{t('接点秒数')}<input type="number" step="any" value={row.start_seconds}
@@ -157,7 +204,7 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
         {!!rows.length && (matched.length === rows.length
           ? <Button disabled={busy} onClick={() => setRows(matched)}>{t('按使用范围匹配生成时长')}</Button>
           : <span>{t('当前时长无法匹配，请核对接点、分段或模型')}</span>)}
-        <Button disabled={busy || !rows.length} onClick={async () => {
+        <Button disabled={busy || loading || !rows.length || rows.some(row => !details.get(row.model_id)?.option?.capability)} onClick={async () => {
           const positions = rows.map(forSave)
           if (await save(sourceIds ? { plan_alternative: { source_ids: sourceIds, positions } } : { plan_video: positions })) toggle(false)
         }}>{t(sourceIds ? '保存备选拍法' : '保存视频安排')}</Button>

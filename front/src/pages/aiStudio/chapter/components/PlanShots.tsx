@@ -62,7 +62,7 @@ export function PlanShots({ projectId, plan, busy, save, reportRisk, apply, loca
     setDraft({ id: crypto.randomUUID(), item_ids: [], intent: '', technique: '', duration: 0,
       original_number: null, limit_seconds: null })
   }
-  const timing = (shot: PlanShot) => shot.limit_seconds != null && <>
+  const timing = (shot: PlanShot) => typeof shot.limit_seconds === 'number' && <>
     {' · '}{t('时限秒数')} {shot.limit_seconds}
     {shot.duration > shot.limit_seconds && <strong role="alert">{t('超出时限')}</strong>}
   </>
@@ -129,7 +129,7 @@ export function PlanShots({ projectId, plan, busy, save, reportRisk, apply, loca
     </section>}
     {!!shots.length && <p>
       {t('分镜预计合计')} · {total} {t('秒')}
-      {exact != null && <> · {t('明确总时长')} · {exact} {t('秒')}
+      {typeof exact === 'number' && <> · {t('明确总时长')} · {exact} {t('秒')}
         {total !== exact && <strong role="alert">{t('待核对')}</strong>}</>}
     </p>}
     {!!shots.length && <label>{t('按剧本位置查镜头')}
@@ -234,7 +234,7 @@ export function PlanShots({ projectId, plan, busy, save, reportRisk, apply, loca
       <ShotBeats plan={plan} shot={draft} change={beats => update({ beats })} />
       <ShotStagingFields projectId={projectId} plan={plan} shot={draft} change={staging => update({ staging })} />
       <Space wrap>
-        <Button disabled={busy || (draft.limit_seconds != null && draft.limit_seconds <= 0)
+        <Button disabled={busy || (typeof draft.limit_seconds === 'number' && draft.limit_seconds <= 0)
           || (draft.item_ids.length > 1 && draft.item_ids.some(id => !draft.source_ranges?.[id]?.scope.trim()))
           || (!editing && !options.some(row => row.id === draft.item_ids[0])) || !draft.intent.trim()
           || !draft.technique.trim() || !(draft.picture?.trim() || draft.sound?.trim()) || !(draft.duration > 0)}

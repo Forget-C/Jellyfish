@@ -8,8 +8,8 @@ import { useUiText } from '../../../uiText'
 import { VIDEO_MODES } from '../models/MediaCapabilityFields'
 import { useCanvasModelDetails } from '../generationCanvas/useCanvasModelDetails'
 
-export function VideoModelPicker({ model, onChange, single, saving, planningOnly }: {
-  model: string | null; onChange: (id: string | null) => void; single: boolean; saving: boolean; planningOnly?: boolean
+export function VideoModelPicker({ model, onChange, single, saving, planningOnly, required }: {
+  model: string | null; onChange: (id: string | null) => void; single: boolean; saving: boolean; planningOnly?: boolean; required?: boolean
 }) {
   const uiText = useUiText()
   const [query, setQuery] = useState('')
@@ -38,9 +38,9 @@ export function VideoModelPicker({ model, onChange, single, saving, planningOnly
   if (single) return <>
     <Input allowClear aria-label={uiText("搜索视频模型")} placeholder={uiText("搜索视频模型")}
       value={query} onChange={event => setQuery(event.target.value)} />
-    <Button block type="text" aria-pressed={!model} disabled={saving}
+    {!required && <Button block type="text" aria-pressed={!model} disabled={saving}
       onFocus={() => setPreview(null)} onMouseEnter={() => setPreview(null)}
-      onClick={() => onChange(null)}>{uiText("仅生成分镜设计")}</Button>
+      onClick={() => onChange(null)}>{uiText("仅生成分镜设计")}</Button>}
     {failure}
     <div style={{ maxHeight: '30dvh', overflowY: 'auto' }}>
       {models.filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase())).map(item =>

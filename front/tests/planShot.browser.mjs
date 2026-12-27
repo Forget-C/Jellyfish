@@ -6,14 +6,15 @@ const still = process.argv.includes('--still')
 const handoff = process.argv.includes('--handoff')
 const margin = handoff || process.argv.includes('--margin')
 const alternative = process.argv.includes('--alternative')
-const segments = alternative || process.argv.includes('--segments')
+const mixed = process.argv.includes('--mixed')
+const segments = mixed || alternative || process.argv.includes('--segments')
 const video = margin || segments || process.argv.includes('--video')
 const images = process.argv.includes('--images')
 const staging = images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: 's09a-shot-', port: mixed ? 37138 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: mixed ? 38138 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -47,7 +48,11 @@ try {
   if (video) {
     const settings = api + '/api/v1/llm/model-settings'
     const { default_text_model_id } = await send(settings)
-    if (margin) await send(api + '/api/v1/llm/models/story-video-model', { capability_profile: {
+    if (mixed) await send(api + '/api/v1/llm/models', {
+      id: 'other-video', name: '第二模型', category: 'video', provider_id: 'story-video-provider',
+      capability_profile: { video_modes: { text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } } } },
+    })
+    if (margin || mixed) await send(api + '/api/v1/llm/models/story-video-model', { capability_profile: {
       video_modes: { text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5, 8] } } },
     } }, 'PATCH')
     await send(settings, { default_text_model_id, default_video_model_id: 'story-video-model' }, 'PUT')
@@ -223,6 +228,11 @@ try {
     await page.getByLabel('承接方式').fill('声音延续')
     await page.getByLabel('承担次数').first().fill('1')
     await page.getByLabel('承担次数').last().fill('0')
+    if (mixed) {
+      await page.getByRole('button', { name: '更换本段模型' }).last().click({ timeout: 4000 })
+      await click('第二模型')
+      await page.getByText(/混用模型/).first().waitFor()
+    }
     await saveVideo()
     const [a, b] = result.video_positions
     assert.equal(a.position.position_id, original)
@@ -231,8 +241,29 @@ try {
     assert.deepEqual(b.segment.sources, [original])
     await click('返回画布列表')
     await click(plan.name)
+    if (mixed) {
+      const route = '**/models/other-video/capability*'
+      await page.route(route, request => request.abort())
+      await click('直配视频')
+      await page.getByText('能力读取失败，已保留选择', { exact: true }).waitFor({ timeout: 4000 })
+      assert.ok(await page.getByRole('button', { name: '保存视频安排' }).isDisabled())
+      assert.deepEqual(await send(detail), result)
+      await page.getByRole('group', { name: /主拍法/ }).getByRole('button', { name: '取消', exact: true }).click()
+      await page.unroute(route)
+    }
     await click('直配视频')
     assert.equal(await page.getByLabel('承接方式').inputValue(), '声音延续')
+    if (mixed) {
+      assert.deepEqual([a.model_id, b.model_id], ['story-video-model', 'other-video'])
+      await page.getByText(/混用模型/).first().waitFor({ timeout: 4000 })
+      await saveVideo()
+      assert.deepEqual(result.video_positions, [a, b])
+      await click('直配视频')
+      await click('统一为场次模型')
+      await saveVideo()
+      assert.deepEqual(result.video_positions, [a, { ...b, model_id: a.model_id }])
+      await click('直配视频')
+    }
     await click('合并下一段')
     await saveVideo()
     assert.equal(result.video_positions.length, 1)
