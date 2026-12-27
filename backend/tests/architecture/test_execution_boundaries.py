@@ -226,6 +226,14 @@ def test_reviewed_compaction_does_not_allow_a_second_send():
     ]
 
 
+@pytest.mark.parametrize("scope", ["invoke", "ainvoke"])
+def test_dependency_provider_cannot_send_even_with_old_approval(scope):
+    approved = Counter([f"dependencies.py {scope} client.post"])
+    prefix, wait = ("async ", "await ") if scope == "ainvoke" else ("", "")
+    source = f"{prefix}def {scope}():\n    {wait}client.post(url, json=payload)"
+    assert violations("dependencies.py", source, approved) == ["dependencies.py:2 missing control"]
+
+
 def test_removed_site_cannot_leave_permission_for_future_use(tmp_path):
     (tmp_path / "old.py").write_text("")
     assert inspect_application(tmp_path, Counter(["old.py run client.invoke"])) == [
@@ -263,7 +271,7 @@ def has_control(path, scope, node, symbol, resolved):
                         "text_trials.send", "CanvasAssistant(db, project_id).send", "request",
                         "self.request", "self.budget.request"}:
             return True
-        return (path.startswith("core/integrations/") or path == "dependencies.py"
+        return (path.startswith("core/integrations/")
                 or (path == "services/generation/media_execution.py" and scope == "_authorized_download"))
     return True
 
