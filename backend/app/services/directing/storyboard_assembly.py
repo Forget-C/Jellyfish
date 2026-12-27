@@ -109,6 +109,10 @@ def storyboard_design_inputs(args: dict) -> dict:
     return inputs
 
 
+class AmbiguousShotIdentity(ValueError):
+    """多个镜头共用身份，无法把修正绑定到原草案。"""
+
+
 def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
     """在模型纠错周期内拒绝无出处、非法身份与无法表达的字段。"""
     source = args['script_text']
@@ -167,7 +171,7 @@ def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
         path = ('shots', index)
         span = spans[shot.id]
         if shot.id in shot_ids:
-            raise ValueError('镜头身份必须唯一')
+            raise AmbiguousShotIdentity('镜头身份必须唯一')
         shot_ids.add(shot.id)
         if span:
             shot.excerpt = source[slice(*span)]
