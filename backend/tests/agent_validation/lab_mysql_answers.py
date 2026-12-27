@@ -48,7 +48,7 @@ def _application():
 @contextmanager
 def _windows(root, *, application=__name__, worker_module='app.task_worker'):
     # 第二个 API 进程只替换外部身份目录与对象存储。使用与 S02a 相同的隔离库和回环端。
-    env = dict(DATABASE_URL=os.environ[TARGET_ENV], PATH=os.environ['PATH'], HOME=str(root),
+    env = dict(PYTHONPATH=str(BACKEND), DATABASE_URL=os.environ[TARGET_ENV], PATH=os.environ['PATH'], HOME=str(root),
                MCP_ENABLED='false', JELLYFISH_DEV_RUNTIME_DIR=str(root / 'runtime'),
                CANVAS_BROWSER_DATABASE=':memory:', CANVAS_BROWSER_MEDIA_STORAGE=str(root / 'media'),
                **isolated_storage_environment())
