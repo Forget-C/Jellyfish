@@ -1,11 +1,12 @@
 // 样本 K。各类型的槽位编号即使相同，仍应按真实资产及类型交付。
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 const { api, studio, origin, device, cleanup } = await storyRuntime({
   prefix: 's05a3_t48-', port: 28349, apiPort: 29349,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', LOOK_ANGLE_FIXTURE: '1' },
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', LOOK_ANGLE_FIXTURE: '1', RECORD_IMAGE_DIGEST: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -39,7 +40,10 @@ try {
     assert.equal((await send(controls)).media_calls.length, received)
     await button('生成图片').click()
     await extra.fill(name + '蓝色背景')
-    const submit = async () => {
+    const submit = async source => {
+      await button('预览提示词').click()
+      const preview = await page.getByRole('textbox', { name: '最终提示词' }).inputValue()
+      if (source) await send(controls, { media_hold: true })
       const [response] = await Promise.all([
         page.waitForResponse(r => r.url().includes('/generation-tasks/assets/' + kind + '/' + asset.id + '/slots/') && r.request().method() === 'POST'),
         button('生成').last().click(),
@@ -47,6 +51,19 @@ try {
       assert.ok(response.ok(), await response.text())
       const id = (await response.json()).data.task_id
       const slot = response.url().split('/slots/')[1].split('/')[0]
+      if (source) {
+        // 让局改在用户已离开图库后完成，验证仍投递给原资源。
+        try {
+          for (let i = 0; i < 100 && (await send(controls)).media_calls.length === received; i++) {
+            await page.waitForTimeout(100)
+          }
+          assert.equal((await send(controls)).media_calls.length, received + 1)
+          await page.goto(origin + '/assets?tab=' + kind)
+          assert.equal((await send(tasks + '/' + id + '/status')).status, 'running')
+        } finally {
+          await send(controls, { media_hold: false })
+        }
+      }
       const url = tasks + '/' + id + '/result'
       let result = await send(url)
       for (let i = 0; i < 100 && ['queued', 'running'].includes(result.status); i++) {
@@ -72,8 +89,20 @@ try {
       const { media_calls, calls } = await send(controls)
       assert.equal(media_calls.length, received)
       assert.deepEqual(calls, [])
-      const { body } = media_calls.at(-1)
-      assert.equal(body.prompt, response.request().postDataJSON().execution_prompt)
+      const { body, digest } = media_calls.at(-1)
+      const request = response.request().postDataJSON()
+      assert.equal(request.execution_prompt, preview)
+      assert.equal(request.model_id, 'story-image-model')
+      assert.deepEqual(request.operation_input, { kind: 'image_generation', count: 1, save_as_candidate: false })
+      assert.deepEqual(request.asset_references, source ? [{ file_id: source.photo.file_id, role: 'design' }] : [])
+      assert.deepEqual(request.media.references, source
+        ? [{ file_id: source.photo.file_id, media_kind: 'image', ordinal: 0 }] : [])
+      assert.deepEqual(body, {
+        model: 'gpt-image-1', n: 1, prompt: request.execution_prompt,
+        ...(source ? { images: [{ image_url: 'data:image/png;base64,' + source.bytes.toString('base64') }] }
+          : { response_format: 'url' }),
+      })
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), digest)
       process.stdout.write(JSON.stringify({ kind, id, slot, photo }) + "\n")
       return { id, photo, body, bytes }
     }
@@ -92,9 +121,8 @@ try {
     await button('查看全部（1）').click()
     await button('局部修改正面图片 1').click()
     await page.getByRole('textbox', { name: '修改要求' }).fill('左上角增加一束光')
-    const edit = await submit()
+    const edit = await submit(first)
     assert.match(edit.body.prompt, /左上角增加一束光/)
-    assert.deepEqual(edit.body.images, [{ image_url: 'data:image/png;base64,' + first.bytes.toString('base64') }])
     assert.equal(edit.photo.view_angle, first.photo.view_angle)
     assert.ok(!edit.photo.is_primary && !edit.photo.is_view_default)
     assert.notEqual(edit.photo.file_id, first.photo.file_id)
@@ -127,6 +155,10 @@ try {
   for (const [url, { first, edit, side }] of snapshots) {
     const records = async () => (await send(url)).items.filter(row => row.file_id).sort((a, b) => a.id - b.id)
     assert.deepEqual(await records(), [first.photo, edit.photo, side.photo])
+    for (const { photo, bytes } of [first, edit, side]) {
+      const original = await page.request.get(studio + '/files/' + photo.file_id + '/download')
+      assert.deepEqual(await original.body(), bytes)
+    }
     await send(url + '/' + edit.photo.id, undefined, 'DELETE')
     assert.deepEqual(await records(), [first.photo, side.photo])
     assert.equal((await page.request.get(tasks + '/' + edit.id + '/result')).status(), 404)
