@@ -589,6 +589,11 @@ async def test_unconfirmed_actor_without_role_needs_full_review(client_db):
     rendered = await client.post(preview, json={})
     assert rendered.status_code == 200, rendered.text
     assert "旧发色" not in rendered.json()["data"]["execution_prompt"]
+    draft = await client.post("/api/v1/studio/generation-prompts/assets/draft/render", json={
+        "asset_type": "actor", "resource": {"id": "legacy", "name": "历史演员", "hair": "草稿发色"},
+    })
+    assert draft.status_code == 200, draft.text
+    assert draft.json()["data"]["variables_snapshot"]["description"] == ""
     fields = {"details_editable": True, "age_appearance": "30岁", "expected_settings": {"age_appearance": None}}
     assert (await client.patch(path, json=fields)).status_code == 409
     locked = (await client.get(path)).json()["data"]

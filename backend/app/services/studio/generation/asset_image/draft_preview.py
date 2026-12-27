@@ -92,6 +92,9 @@ async def render_draft_preview(db, *, entity_type, resource, view_angle, options
     asset = spec.model(**values)
     saved = await db.get(spec.model, asset.id)
     await require_asset_scope(db, saved.project_id if saved is not None else asset.project_id, "read")
+    # 内存草稿不会触发入库默认值。已有演员的来源只认保存记录，避免误锁普通草稿。
+    if entity_type == "actor":
+        asset.origin = saved.origin if saved is not None else "created"
     if saved is not None:
         if saved.id != asset.id or ("project_id" in resource and saved.project_id != asset.project_id):
             raise HTTPException(400, "预览对象与项目不匹配")
