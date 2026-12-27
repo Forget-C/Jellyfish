@@ -1,6 +1,9 @@
 """部分提取成功后，从公开回执重建增量整理范围。"""
 import json
+import os
 from uuid import uuid4
+
+from tests.isolated_mysql import TARGET_ENV
 
 from .controlled import BACKEND, provider, wait_for, workload
 from .test_organization_capacity import batch, independent
@@ -17,7 +20,7 @@ def test_partial_organization_and_retry():
 
     replies = iter([('{"clues":[]}', 'stop'), (extract, 'chunks'), ('', 'error'), (extract, 'chunks'),
                     (independent, 'stop'), (extract, 'chunks'), (independent, 'stop')])
-    with workload(replies, provider_handler=provider) as (client, _, receipts, launch):
+    with workload(replies, provider_handler=provider, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
         path, body = prepare(client)
         body['targets'] = dict.fromkeys('abc')
         query = dict(project_id='project')

@@ -119,7 +119,7 @@ def check_reservation(usage, key, shortage):
 def account_operation(root, row, budget, pending):
     """共享行锁下先占用输入估算和最大输出，已返回的请求再按回执差额结算。"""
     state = root.execution_state or {}
-    track_pending = budget.source_basis or budget.division_input or row.input_snapshot.get("storyboard_limits")
+    track_pending = budget.supports_late_usage or row.input_snapshot.get("storyboard_limits")
     if pending and state.get('batch_outage'):
         raise BudgetExceeded('批次服务异常，已停止新增请求')
     used = dict(state.get('operation_usage', {}))
@@ -224,6 +224,7 @@ class ChapterBudget(ExecutionBudget):
             # 只对明确分开授权的缺项分别预留查阅和提交，计数与时间上限仍在同一任务。
             budget.requests *= len(snapshot['agent_input']['parts'])
         budget.source_basis = (task.execution_progress or {}).get('source_basis')
+        budget.objects_basis = (task.execution_progress or {}).get("objects_basis")
         # 草稿首次分析可带入同文上游，需要按短编号核对已有提及与反证。
         budget.first_reading = bool(
             (snapshot.get('first_basis_version') and len(snapshot['agent_input']['identities']) < 2)
@@ -312,6 +313,7 @@ class ChapterBudget(ExecutionBudget):
         self.usage = {'tools': 0, 'scopes': [], 'corrections': 0, 'requests': 0, 'input': 0, 'output': 0, **(state.get('budget_usage') or {})}
         self.tool_value = None
         self.source_basis = None
+        self.objects_basis = None
         self.first_reading = False
         self.source_ref = None
         self.source_call = None
@@ -330,6 +332,11 @@ class ChapterBudget(ExecutionBudget):
         self.recovering = self.responses.copy()
         self.replay_searches = []
         self.pending_searches = []
+
+    @property
+    def supports_late_usage(self) -> bool:
+        """这些入口同时保留逐次调用和两层预占，可在原领取失效后核对迟报。"""
+        return bool(self.source_basis or self.division_input or self.objects_basis)
 
     def begin_script_batches(self, remaining, verified):
         """原任务接管直接复用回包。关联重试仅沿用同一冻结输入下的检查点，不复制旧阶段计量。"""

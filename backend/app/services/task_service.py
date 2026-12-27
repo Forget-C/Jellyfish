@@ -1378,7 +1378,7 @@ class TaskService:
         root = await self._operation_root(budget.operation_root) if budget.operation_root else None
         row = await self._lock(budget.task_id)
         inactive = not row or row.worker_instance_id != worker_id or row.status != TaskStatus.running or row.cancel_requested_at
-        if inactive and (budget.source_basis or budget.division_input) and pending is False and organization is None:
+        if inactive and budget.supports_late_usage and pending is False and organization is None:
             if not budget.current_response:
                 return False
             # 普通任务锁按当前领取过滤。失权后仅在原租户内锁定调用，禁止走业务保存。
