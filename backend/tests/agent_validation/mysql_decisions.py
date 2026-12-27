@@ -35,7 +35,7 @@ def test_review_and_reject():
         client.patch('/api/v1/llm/models/model', json={'capability_profile': {
             'tool_calling': {'declaration': 'supported'},
         }}).raise_for_status()
-        for mode in ('review', 'reject', 'edit'):
+        for mode in ('review', 'reject', 'edit', 'approve'):
             _review(client, cases, receipts, mode)
 
 
@@ -81,6 +81,42 @@ def _review(client, cases, receipts, mode):
         return '{"decision":"approve","reason":"命中指定字段"}'
 
     assert not cases
+    if mode == 'approve':
+        cases.append((review, 'stop'))
+        target = isolated_mysql_url(os.environ[TARGET_ENV])
+        with ThreadPoolExecutor(2) as pool:
+            approval = pool.submit(client.post, path, json=auto, timeout=20)
+            try:
+                assert entered.wait(10)
+                # 复核实收后再锁画布，保证自动决定和拒绝按此顺序排队。
+                with pymysql.connect(**target.translate_connect_args(username='user')) as db, db.cursor() as cursor:
+                    cursor.execute('SELECT id FROM generation_canvases WHERE id=%s FOR UPDATE', (canvas['id'],))
+                    release.set()
+                    _blocked(cursor, 1)
+                    rejection = pool.submit(client.post, path, json=manual, timeout=20)
+                    _blocked(cursor, 2)
+                    db.rollback()
+            finally:
+                release.set()
+            approved = approval.result().raise_for_status().json()['data']
+            assert rejection.result().status_code == 409
+        before, = _history(client, chat)['turns']
+        audit, = before['approval_audit']
+        assert audit['outcome'] == 'applied'
+        replay = client.post(path, json=auto).raise_for_status().json()['data']
+        assert approved['automatic_review']['reason'] == '命中指定字段'
+        assert replay == {**approved, 'automatic_review': {
+            **approved['automatic_review'], 'reason': '已签发此组的原决定',
+        }}
+        current = client.get(url).raise_for_status().json()['data']
+        assert current['revision'] == revision + 1
+        assert current['document']['cards'][0]['prompt']['segments'][0]['text'] == '缓慢推近'
+        turn, = _history(client, chat)['turns']
+        assert turn['proposal']['state'] == 'applied'
+        assert turn['approval_audit'] == [audit]
+        assert len(receipts) - start == 4
+        print(mode, canvas['id'], len(receipts) - start, flush=True)
+        return
     if mode == 'reject':
         lock = ('SELECT id FROM generation_canvases WHERE id=%s FOR UPDATE', canvas['id'])
         rejected, result = ordered_posts(client, lock, path, [manual, auto])
