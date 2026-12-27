@@ -121,9 +121,10 @@ try {
   assert.equal(row.size_bytes, original.length)
   assert.deepEqual(row.fixed_references, [{ character_id: id, look_id: look.id, position: 1 }])
   assert.equal(row.decision, 'candidate')
+  let recovery
   if (process.env.CHECK_RECOVERY === '1') {
     const { checkRecovery } = await import('./checkRecovery.mjs')
-    checkRecovery({ report, project_id, api, side, front, hashes })
+    recovery = checkRecovery({ report, project_id, api, side, front, hashes })
     assert.equal(inventory(), report)
     assert.deepEqual(await snapshot(), before)
   }
@@ -135,6 +136,31 @@ try {
   await page.getByRole('button', { name: '林渡', exact: true }).click()
   await page.locator('input[value="林渡"]').waitFor()
   assert.deepEqual(await snapshot(), before)
+  if (recovery) {
+    const controls = api + '/test/runtime-controls'
+    await send(controls, { subject: ['default', 'reader'], denied_projects: [project_id] })
+    recovery.rejectStale()
+    await send(controls, { subject: ['default', 'admin'] })
+    const suite = role + '/looks/' + look.id
+    const save = { description: '雨天工装', expected: { description: before.looks[0].description } }
+    await send(suite, save, 'PATCH')
+    await assert.rejects(send(suite, save, 'PATCH'), /409/)
+    const edited = await snapshot()
+    assert.equal(edited.looks[0].description, save.description)
+    assert.deepEqual(edited.images, before.images)
+    assert.deepEqual(edited.looks[0].references, before.looks[0].references)
+    const latest = inventory()
+    recovery.rejectStale()
+    const updated = recovery.refresh(latest)
+    await editLook(send, suite, { description: '雪天工装' })
+    updated.rejectStale()
+    const final = await snapshot()
+    assert.equal(final.looks[0].description, '雪天工装')
+    assert.deepEqual(final.images, before.images)
+    assert.deepEqual(final.looks[0].references, before.looks[0].references)
+    recovery.refresh(inventory())
+    assert.deepEqual(await snapshot(), final)
+  }
   if (process.env.CHECK_PEOPLE === '1') {
     const { checkPeople } = await import('./checkPeople.mjs')
     await checkPeople({ ...next, inventory, project_id, role, side, look })

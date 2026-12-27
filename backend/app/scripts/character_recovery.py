@@ -5,7 +5,7 @@ import os
 
 from sqlalchemy import select, text
 
-from app.models import CharacterImage
+from app.models import Character, CharacterImage, CharacterLook
 from app.scripts.character_originals import verify
 
 
@@ -23,6 +23,18 @@ async def scope(connection, args):
         raise ValueError
     return {"database": database, "server": server, "db_port": url.port, "revision": revisions[0],
             "api_port": args.api_port, "tenant_id": args.tenant_id, "project_id": args.project_id}
+
+
+async def retained_digest(connection, member):
+    """只读清单只列人工字段名。另绑定固定参考所在角色和套别内容，防止两次非空编辑沿用旧批准。"""
+    references = member["fixed_references"]
+    roles = {member["character_id"], *(item["character_id"] for item in references)}
+    looks = {item["look_id"] for item in references if item["look_id"]}
+    rows = []
+    for model, ids in ((Character, roles), (CharacterLook, looks)):
+        statement = select(model.__table__).where(model.id.in_(ids)).order_by(model.id)
+        rows.extend(dict(row) for row in (await connection.execute(statement)).mappings())
+    return digest(rows)
 
 
 async def recovery_plan(connection, args, report, request):
@@ -50,6 +62,7 @@ async def recovery_plan(connection, args, report, request):
         "loss": "仅在事务内移除这一旧成员及其角度默认关系，原件与固定参考不变",
         "recovery": {"row_sha256": digest(row), "method": "原位按完整行恢复并比对，随后回滚整个事务"},
         "inventory_sha256": digest(report),
+        "retained_sha256": await retained_digest(connection, member),
     }
     plan["digest"] = digest(plan)
     return plan, row

@@ -25,6 +25,23 @@ export function checkRecovery({ report, project_id, api, side, front, hashes }) 
     { scope: { ...plan.scope, database: 'other' } }, { scope: { ...plan.scope, api_port: 1 } }]) {
     assert.throws(() => run('rehearse', { ...baseline, plan: { ...plan, ...change } }, plan.digest), rejected)
   }
-  const result = run('rehearse', { ...baseline, plan }, plan.digest)
-  assert.deepEqual(result, { restored_member: side.id, rolled_back: true, digest: plan.digest })
+  assert.throws(() => run('rehearse', { ...baseline, plan }, 'unapproved'), rejected)
+  assert.throws(() => run('rehearse', { ...baseline, plan }, plan.digest, front), rejected)
+  assert.throws(() => run('rehearse', { ...baseline, hashes: {}, plan }, plan.digest), rejected)
+  const confirm = (input, current) => {
+    const result = run('rehearse', { ...input, plan: current }, current.digest)
+    assert.deepEqual(result, { restored_member: side.id, rolled_back: true, digest: current.digest })
+    return { rejectStale: () => assert.throws(() => run('rehearse', { ...input, plan: current }, current.digest), rejected) }
+  }
+  return {
+    ...confirm(baseline, plan),
+    refresh(latest) {
+      const input = { inventory: JSON.parse(latest), hashes }
+      const fresh = run('plan', input)
+      assert.notEqual(fresh.digest, plan.digest)
+      assert.deepEqual(fresh.keep, plan.keep)
+      assert.deepEqual(fresh.recovery, plan.recovery)
+      return confirm(input, fresh)
+    },
+  }
 }
