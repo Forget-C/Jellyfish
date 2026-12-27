@@ -18,6 +18,7 @@ def test_multiple_required_boards():
         scenes = [dict(id='s'+key, story_time=time, participants=[dict(id='p'+key, name='林渡', object_id='lin')],
                        items=[dict(id=key, text=text, kind='action', participant_ids=['p'+key])])
                   for key, time, text in [('key', '晨', '林渡左手持钥匙。'), ('hurt', '午', '林渡受伤。'), ('door', '晚', '林渡开门。')]]
+        scenes[0]['items'].append(dict(id='wind', text='风吹树梢。', kind='action'))
         scenes.extend(dict(id=f's{i}', items=[dict(id=f'i{i}', kind='action', text=f'独立动作{i}。')]) for i in range(4, 21))
         script = dict(scenes=scenes, objects=[dict(id='lin', name='林渡', origin='manual')])
         chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'], structured_script=script)))
@@ -53,6 +54,8 @@ def test_multiple_required_boards():
 
         independent = generate('s4', 'i4')
         assert len(receipts) == 4 and '开门' not in str(receipts[1:])
+        wind = dict(id=str(uuid4()), item_ids=['wind'], picture='树梢摇动', intent='交代', technique='远景', duration=4)
+        saved = data(client.put(path, json=dict(base, revision=saved['revision'], add_shot=wind)))
         for item, picture in [('key', '钥匙在左手'), ('hurt', '右手有伤口')]:
             source = dict(id=str(uuid4()), item_ids=[item], picture=picture, intent='交代', technique='近景', duration=4)
             saved = data(client.put(path, json=dict(base, revision=saved['revision'], add_shot=source)))
@@ -61,10 +64,46 @@ def test_multiple_required_boards():
                 assert blocked.status_code == 409 and '伤势' in blocked.text and '钥匙' not in blocked.text
             assert data(client.get(path)) == saved
             assert len(receipts) == 4
-        generate('sdoor', 'door')
+        door = generate('sdoor', 'door')
         assert len(receipts) == 7
         feedback = receipts[-2]['request']['messages'][-1]['content']
         assert '钥匙在左手' in feedback and '右手有伤口' in feedback
         assert '独立动作' not in feedback and '独立动作20' not in str(receipts)
         assert data(client.get(tasks + '/' + independent + '/status'))['status'] == 'succeeded'
         assert data(client.get(path)) == saved
+
+        assert '树梢摇动' not in str(receipts)
+
+        def applicable():
+            return data(client.get(tasks + '/' + door + '/result'))['metadata']['applicable_parts']
+
+        saved = data(client.put(path, json=dict(base, revision=saved['revision'], edit_shot=dict(wind, picture='树叶飘落'))))
+        assert applicable() == ['single']
+        for change in [dict(picture='左手有伤口'), dict(technique='远景'), dict(duration=6)]:
+            saved = data(client.put(path, json=dict(base, revision=saved['revision'], edit_shot=dict(source, **change))))
+            assert applicable() == []
+            saved = data(client.put(path, json=dict(base, revision=saved['revision'], edit_shot=source)))
+            assert applicable() == ['single']
+        assert data(client.get(tasks + '/' + independent + '/result'))['metadata']['applicable_parts'] == ['single']
+        assert len(receipts) == 7
+
+        # 刻意在领取之前改动同场的无关镜头，原授权仍然有效。
+        worker.terminate()
+        worker.wait(timeout=15)
+        pending = submit()
+        data(pending)
+        saved = data(client.put(path, json=dict(base, revision=saved['revision'], edit_shot=wind)))
+        shot = dict(item_ids=['door'], picture='开门', intent='交代', technique='近景', sound='', duration=4)
+        replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(shots=[shot])), 'stop'),
+                              (json.dumps(dict(findings=[])), 'stop')])
+        worker = launch()
+        result = execute(client, worker, pending)
+        assert result['status'] == 'succeeded', result.get('error')
+        assert len(receipts) == 10
+        worker.terminate()
+        worker.wait(timeout=15)
+        pending = submit()
+        data(pending)
+        saved = data(client.put(path, json=dict(base, revision=saved['revision'], edit_shot=dict(source, duration=7))))
+        assert execute(client, launch(), pending)['status'] == 'failed'
+        assert len(receipts) == 10

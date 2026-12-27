@@ -112,7 +112,7 @@ async def _verify_current(worker, task, recording_result):
             if task.kind == 'shooting_direction':
                 from app.services.chapters.plan_direction import verify_direction
                 await verify_direction(db, task.project_id, task.target_id, task.input_snapshot['task_public_metadata'],
-                                       recording_result=recording_result)
+                                       task_id=task.id, recording_result=recording_result)
             if task.target_type == "chapter_draft_analysis" and chapter_entry(task):
                 from app.services.chapters.source_execution import verify_draft_access
                 if (current.execution_state or {}).get('batch_pause'):
