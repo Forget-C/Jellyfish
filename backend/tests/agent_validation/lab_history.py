@@ -51,3 +51,24 @@ def test_summary_must_cover_a_complete_turn_in_the_session():
         ask(client, url, 1, '新问题')
         texts = [item['content'] for item in receipts[-1]['request']['messages'] if item['role'] != 'system']
         assert texts == ['原问题', '原答复', '新问题']
+
+
+def test_duplicate_turn_numbers_keep_visible_records_but_start_fresh_context():
+    cases = iter([('甲答', 'stop'), ('乙答', 'stop'), ('独立答复', 'stop'), ('续答', 'stop')])
+    with workload(cases, provider_handler=provider) as (client, database, receipts, _):
+        profile(database)
+        session, url = _chat(client)
+        ask(client, url, 0, '甲要求')
+        ask(client, url, 1, '乙要求')
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("UPDATE experiment_messages SET payload=json_set(payload, '$.turn_id', '重复') "
+                       "WHERE session_id=?", (session,))
+            db.commit()
+        history = client.get(url + '/snapshot').json()['data']['history']['messages']
+        assert [m['content'] for m in history] == ['甲要求', '甲答', '乙要求', '乙答']
+        assert len(receipts) == 2
+        ask(client, url, 2, '独立提问')
+        ask(client, url, 3, '继续提问')
+        for call, expected in zip(receipts[2:], [['独立提问'], ['独立提问', '独立答复', '继续提问']], strict=True):
+            assert [m['content'] for m in call['request']['messages'] if m['role'] != 'system'] == expected
+        assert client.get(url + '/snapshot').json()['data']['history']['messages'][:4] == history

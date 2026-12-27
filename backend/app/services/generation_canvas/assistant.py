@@ -261,7 +261,8 @@ class CanvasAssistant:
         if len(history) != len(turns):
             return False
         complete = [turn for turn in history if compactable_exchange(turn)]
-        older = [turn for turn in complete[:-RECENT_COMPLETE_TURNS] if turn.sequence > previous.get('through', 0)]
+        usable = usable_canvas_summary(previous, complete) or {}
+        older = [turn for turn in complete[:-RECENT_COMPLETE_TURNS] if turn.sequence > usable.get('through', 0)]
         if not older:
             return False
         through = older[-1].sequence
@@ -275,7 +276,7 @@ class CanvasAssistant:
                                           authorize=access.dispatch(model, provider, compact=reserve))
         await self.db.rollback()
 
-        summary = await summarize_conversation(client, previous.get('summary'), material, max_input_tokens=capability.max_input_tokens)
+        summary = await summarize_conversation(client, usable.get('summary'), material, max_input_tokens=capability.max_input_tokens)
 
         await access.verify()
         session = await self._lock_session(canvas_id)
@@ -1044,10 +1045,11 @@ class CanvasAssistant:
             require_new_intent(request, pending, turns, session.compaction, source=retry)
         if explanation is not None:
             turns = []
+        # 停止轮次只供查阅，不能为新请求携带半截回答、工具结果或审批依据。
+        turns = [turn for turn in turns if not turn.stopped]
         history, dependencies, history_media = await reusable_history(self.store, turns, selected)
-        compaction = session.compaction if turns and len(turns) == len(history) and selected is None else None
-        if compaction and compaction.get('retired'):
-            compaction = None
+        compaction = (usable_canvas_summary(session.compaction, history)
+                      if len(turns) == len(history) and selected is None else None)
         if compaction:
             # 工具定位和人工决定来自原回执，不能依赖模型在分段合并时逐字保留。
             references = []
@@ -2545,6 +2547,16 @@ def _revision_scope(turn, group_id=None):
               and (group_id is None or group['id'] == group_id)]
     first = groups[0]['edits'][0] if groups else {}
     return {**proposal, **first, 'groups': groups}
+
+
+def usable_canvas_summary(saved, history):
+    """只有覆盖位置仍对应可读完整轮次的摘要，才能用于续聊或再次压缩。"""
+    if not saved or saved.get('retired'):
+        return None
+    through, text = saved.get('through'), saved.get('summary')
+    if not isinstance(text, str) or not text.strip() or not isinstance(through, int) or isinstance(through, bool):
+        return None
+    return saved if any(turn.sequence == through and compactable_exchange(turn) for turn in history) else None
 
 
 def compactable_exchange(turn: CanvasAssistantTurn) -> bool:
