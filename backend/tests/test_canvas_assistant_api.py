@@ -277,7 +277,7 @@ async def test_assistant_reopens_isolated_canvas_history_and_replays_turn(canvas
         assert snapshot['turns'] == []
         assert snapshot['cursor'] == 0
         assert snapshot['session_id'] == url.split('?')[0].split('/')[-2]
-        assert snapshot['capabilities'] == ['snapshot', 'send', 'events', 'stop', 'approval', 'question', 'compact', 'reset']
+        assert snapshot['capabilities'] == ['snapshot', 'send', 'events', 'stop', 'approval', 'question', 'queue', 'compact', 'reset']
     assert prompts == []
 
     async def send(url, request_id, text):
@@ -701,7 +701,7 @@ async def test_explicit_plan_uses_named_skills_without_available_writes(canvas_c
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("canvas_client", ["app-handler-file"], indirect=True)
-@pytest.mark.parametrize("outcome", ["completed", "interrupted", "stopped", "legacy", "consecutive", "budget"])
+@pytest.mark.parametrize("outcome", ["completed", "interrupted", "stopped", "legacy", "consecutive", "budget", "stop_waiting"])
 async def test_creative_question_resumes_original_turn_and_replays_answer(canvas_client, monkeypatch, outcome):
     import asyncio
     from tests.chat_events import read_chat_events
@@ -775,6 +775,21 @@ async def test_creative_question_resumes_original_turn_and_replays_answer(canvas
     paused = (await canvas_client.get(url + '/snapshot')).json()['data']['history']['pending_progress']['tool_calls']
     assert [(call['id'], call['state']) for call in paused] == [('ask-dramatic-intent', 'paused')]
     assert paused[0]['duration_ms'] >= 0
+
+    if outcome in ('completed', 'stop_waiting'):
+        independent = {'request_id': 'later', 'text': '下一条独立消息'}
+        assert (await canvas_client.post(url + '/turns', json=independent)).status_code == 409
+        assert (await canvas_client.post(url + '/queue', json=independent)).status_code == 200
+        history = (await canvas_client.get(url + '/snapshot')).json()['data']['history']
+        assert history['pending_question']['id'] == question['id']
+        assert history['queue'][0]['request_id'] == 'later' and len(model_calls) == 1
+        if outcome == 'stop_waiting':
+            stop = await canvas_client.post(url + '/turns/same-turn/stop/snapshot')
+            assert stop.status_code == 200 and stop.json()['data']['turns'][-1]['stopped']
+            await wait_for_chat_event(canvas_client, url, 'later', 'question.asked')
+            assert len(model_calls) == 2
+            return
+        assert (await canvas_client.delete(url + '/queue/later')).status_code == 200
 
     if outcome == 'budget':
         frozen = {'limit_seconds': 300, 'used_seconds': 80, 'remaining_seconds': 220, 'running': False}

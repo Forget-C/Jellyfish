@@ -67,11 +67,11 @@ from app.services.generation_canvas.assistant_questions import (
 )
 from app.services.generation_canvas.assistant_events import (
     CARDS_READ, SKILL_HISTORY_EVENTS, TOOL_HISTORY_EVENTS, apply_archived_turn_events, archived_turn_events,
-    event_read, project_tool_history, publish_conversation_reset, publish_events, read_card_events,
+    event_read, project_tool_history, publish_conversation_reset, publish_events, publish_queue_event, read_card_events,
 )
 from app.services.generation_canvas.assistant_lifecycle import clear_removed_canvas_assistant_records, require_assistant_idle
 from app.services.generation_canvas.assistant_queue import (
-    complete_queued_turn, pending_queue, queue_item,
+    complete_queued_turn, enqueue_message, pending_queue, queue_item, remove_message,
 )
 from app.services.generation_canvas.assistant_layout import CanvasAssistantLayoutDraft, decide_assistant_layout, issue_canvas_layout_approval
 from app.core.tenant_access import request_initiator
@@ -328,7 +328,7 @@ class CanvasAssistant:
         return CanvasAssistantHistory(
             session_id=canvas_id,
             cursor=session.event_cursor if session else 0,
-            capabilities=('snapshot', 'send', 'events', 'stop', 'approval', 'question', 'compact', 'reset'),
+            capabilities=('snapshot', 'send', 'events', 'stop', 'approval', 'question', 'queue', 'compact', 'reset'),
             conversation_generation=session.conversation_generation if session else 0,
             turns=[await self._exchange(turn, events=events_by_turn.get(turn.request_id, ())) for turn in turns],
             pending_request=pending,
@@ -571,6 +571,57 @@ class CanvasAssistant:
             raise HTTPException(404, 'Canvas not found')
         return session
 
+    async def enqueue(self, canvas_id, command, generation):
+        """排队本身不预占模型调用或轮次时间。"""
+        session = await self._lock_session(canvas_id)
+        require_conversation_generation(session.conversation_generation, generation)
+        return await enqueue_message(self.db, session, command, await self._turns(canvas_id))
+
+    async def remove_queued(self, canvas_id, request_id, generation):
+        """仅撤回当前会话中的指令。"""
+        session = await self._lock_session(canvas_id)
+        require_conversation_generation(session.conversation_generation, generation)
+        return await remove_message(self.db, session, request_id)
+
+    async def drain_queue(self, canvas_id, generation):
+        """仅在原宿主结束后推进 FIFO。新轮次仍由 send 受理并提交，暂停时保留其后指令。"""
+        await self.db.commit()
+        while True:
+            session = await self._lock_session(canvas_id)
+            if session.conversation_generation != generation or session.pending_request:
+                return
+            entries = await pending_queue(self.db, canvas_id)
+            if not entries or entries[0].state != 'queued':
+                return
+            entry = entries[0]
+            if entry.command.get('_owner') != self.db.access.principal.user.user_id:
+                return
+            request_id = entry.request_id
+            command = CanvasAssistantMessage.model_validate(entry.command)
+            try:
+                await CanvasAgentAccess(self.db.access, self.store.project_id, canvas_id, None, (), ()).verify()
+                if command.context and (
+                        command.context.revision != (await self.store.get(canvas_id)).revision
+                        or entry.command['_approval'] != session.approval_revision):
+                    await remove_message(self.db, session, request_id, 'queue.target_changed')
+                    await self.db.commit()
+                    continue
+                entry.state = 'admitted'
+                entry.turn_id = request_id
+                publish_queue_event(self.db, session, queue_item(entry), 'queue.admitted')
+                await self.send(canvas_id, command, conversation_generation=generation, from_queue=True,
+                                on_accepted=lambda _cursor: None)
+            except HTTPException as error:
+                await self.db.rollback()
+                session = await self._lock_session(canvas_id)
+                if session.conversation_generation != generation or session.pending_request:
+                    return
+                entries = await pending_queue(self.db, canvas_id)
+                if entries and entries[0].request_id == request_id and entries[0].state == 'queued':
+                    reason = 'queue.access_denied' if error.status_code == 403 else 'queue.unavailable'
+                    await remove_message(self.db, session, request_id, reason)
+            await self.db.commit()
+
     async def answer(self, canvas_id: str, source_id: str,
                      answer: CanvasAssistantQuestionAnswer, *, on_accepted=None, conversation_generation: int = 0) -> None:
         """Resume or explicitly replace a paused turn, or replay its answer receipt."""
@@ -791,7 +842,7 @@ class CanvasAssistant:
     async def send(self, canvas_id: str, command: CanvasAssistantMessage, *,
                    answer: CanvasAssistantQuestionAnswer | None = None, on_accepted=None,
                    continuation: tuple[str, CanvasPlanningPreview] | None = None,
-                   resume_interrupted=False, confirmation_child: bool = False,
+                   resume_interrupted=False, from_queue=False, confirmation_child: bool = False,
                    conversation_generation: int | None = None) -> CanvasAssistantExchange:
         """Append one ordered exchange, or replay a previously completed request."""
         await self._ensure_session(canvas_id)
@@ -814,6 +865,10 @@ class CanvasAssistant:
                       and (session.pending_until is None or session.pending_until <= assistant_lease_now()))
             if replay is not None and not resume:
                 return replay
+        if not resuming and not from_queue:
+            if await self.db.get(CanvasAssistantQueuedMessage, (canvas_id, command.request_id)) or (
+                    not pending and await pending_queue(self.db, canvas_id)):
+                raise HTTPException(409, 'Check the existing assistant queue')
         previous = await self.db.get(CanvasAssistantTurn, (canvas_id, command.request_id))
         supplemental = previous.instructions if previous else pending.get('instructions') if resuming else None
         context = None
@@ -1354,6 +1409,8 @@ class CanvasAssistant:
             return replay
         if accepted is not None and accepted.kind == 'turn.accepted':
             raise HTTPException(409, 'Request already used for a different assistant message')
+        if await self.db.get(CanvasAssistantQueuedMessage, (canvas_id, command.request_id)):
+            raise HTTPException(409, "Check the existing assistant queue")
         previous = await self.db.get(CanvasAssistantTurn, (canvas_id, command.request_id))
         if previous:
             if previous.submitted_preview_id != command.submit_preview_id or previous.text != command.text:

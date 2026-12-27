@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.routes.studio.generation_canvases import canvas_db
-from app.schemas.canvas_assistant import CanvasAssistantHistory
+from app.schemas.canvas_assistant import CanvasAssistantHistory, CanvasAssistantMessage, CanvasAssistantQueueItem
+from app.services.generation_canvas.assistant import CanvasAssistant
 from app.schemas.canvas_assistant_edit import CanvasAssistantProposalDecision, CanvasAssistantProposalResult
 from app.schemas.canvas_assistant_generation import CanvasAssistantGenerationApproval, CanvasAssistantGenerationRead
 from app.schemas.canvas_assistant_layout import CanvasAssistantLayout, CanvasAssistantLayoutDecision
@@ -65,3 +66,23 @@ async def reapprove_canvas_generation(canvas_id: str, source_id: str, body: Canv
     """Accept the exact changed generation input without resubmitting earlier versions."""
     return success_response(await reapprove_generation(
         db, project_id, canvas_id, source_id, body, conversation_generation=conversation_generation))
+
+
+@router.post('/canvas/{canvas_id}/queue', response_model=ApiResponse[CanvasAssistantQueueItem],
+             operation_id='chat_canvas_enqueue')
+async def enqueue_canvas_message(canvas_id: str, body: CanvasAssistantMessage, project_id: str = '',
+                                 db: AsyncSession = Depends(canvas_db('execute'), scope='function'),
+                                 conversation_generation: ConversationGenerationHeader = 0):
+    """明确指定下一轮处理，普通发送和续答仍使用原入口。"""
+    assistant = CanvasAssistant(db, project_id)
+    return success_response(await assistant.enqueue(canvas_id, body, conversation_generation))
+
+
+@router.delete('/canvas/{canvas_id}/queue/{request_id}', response_model=ApiResponse[CanvasAssistantQueueItem],
+               operation_id='chat_canvas_remove_queued')
+async def remove_canvas_message(canvas_id: str, request_id: str, project_id: str = '',
+                                db: AsyncSession = Depends(canvas_db('execute'), scope='function'),
+                                conversation_generation: ConversationGenerationHeader = 0):
+    """仅原发起人可在受理为轮次前撤回。"""
+    assistant = CanvasAssistant(db, project_id)
+    return success_response(await assistant.remove_queued(canvas_id, request_id, conversation_generation))
