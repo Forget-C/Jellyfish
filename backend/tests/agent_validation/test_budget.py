@@ -156,3 +156,11 @@ def test_accepted_model_and_followup_capability():
         assert basis['parameters']['temperature'] == 0.3 and basis['limits']['task']['requests'] == 2
         chapter = client.get(CHAPTER).raise_for_status().json()['data']
         assert not (chapter['understanding'] or {}).get('analyzed')
+
+
+def test_method_feedback_exceeds_remaining_input():
+    report, receipts = exercise({'task': {'input': 43000}}, 1, '章节查证请求未获准：exhausted')
+    request = receipts[0]['request']
+    assert request['tools'] and 'event-reading@1.0.0' in request['messages'][0]['content']
+    for scope in ('task', 'operation'):
+        assert report[scope]['used']['tools'] == 1
