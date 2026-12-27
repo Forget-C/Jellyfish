@@ -20,6 +20,17 @@ _ROLE_SKILLS = {
 }
 
 
+def _operation_reply(text):
+    """只读专项不得把结构化操作或审批决定作为前置意见交给下一项任务。"""
+    try:
+        payload = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(payload, dict) and not payload.keys().isdisjoint({
+        'decision', 'action', 'tool_calls', 'delegations', 'changes', 'groups',
+    })
+
+
 def recheck_delegations(records, sources):
     """Keep each spent slot but withdraw conclusions that rely on an inaccessible file."""
     unavailable = {key for key, receipt in records.items()
@@ -192,6 +203,9 @@ class CanvasDelegation:
                 return
             if len(text) > 6000:
                 result.status, result.result = 'failed', '专项答复超过读取上限，已截断，不能作为完整依据'
+                return
+            if _operation_reply(text):
+                result.status, result.result = 'failed', '只读专项返回了操作请求或审批决定，未取得可核对的意见'
                 return
             result.status = 'failed' if text.startswith(('证据不足：', '证据不足:')) else 'completed'
             result.result = text

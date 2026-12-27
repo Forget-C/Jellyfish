@@ -332,7 +332,8 @@ async def _review_canvas(client, scope, members=None):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('scope', ['allowed', 'omitted', 'unknown', 'duplicate', 'expanded', 'ungranted', 'frame', 'empty', 'insufficient', 'protected'])
+@pytest.mark.parametrize('scope', ['allowed', 'omitted', 'unknown', 'duplicate', 'expanded', 'ungranted', 'frame', 'empty', 'insufficient', 'protected',
+                                   'approval', 'edit_tool', 'invalid_tool'])
 async def test_delegated_review_scopes_clips_before_design(recorded_media_storage, monkeypatch, scope):
     client = recorded_media_storage
     ids, canvas, url, draft, tasks = await _review_canvas(client, scope)
@@ -360,6 +361,15 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
         calls.append(body)
         review = {'empty': '', 'insufficient': '证据不足：未观察到转场'}.get(scope, '蓝切红反差大')
         answer = {'role': 'assistant', 'content': {2: review, 3: '增加过渡镜头'}.get(len(calls), '综合建议')}
+        if len(calls) == 2 and scope == 'approval':
+            answer['content'] = '{"decision":"approve","reason":"代为同意"}'
+        if len(calls) == 2 and scope in ('edit_tool', 'invalid_tool'):
+            answer['content'] = '代为同意'
+            answer['tool_calls'] = [{
+                'index': 0, 'id': 'edit', 'type': 'function', 'function': {
+                    'name': 'submit_canvas_approval', 'arguments': '{}' if scope == 'edit_tool' else '{',
+                },
+            }]
         if scope == 'insufficient' and len(calls) == 3:
             assert '未观察到转场' in str(body['messages']) and 'blocked' in str(body['messages'])
             answer['content'] = '未观察到转场，暂停改镜'
@@ -397,6 +407,12 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
     assert turns[-1]['subtasks'] == turn.detail['subtasks']
     if scope != 'allowed':
         assert [item['status'] for item in turn.detail['subtasks']] == ['failed', 'blocked']
+        if scope in ('approval', 'edit_tool', 'invalid_tool'):
+            assert len(calls) == 3 and not calls[1].get('tools')
+            assert '代为同意' not in str(calls[-1])
+            assert 'blocked' in str(calls[-1])
+            assert (await client.get(url)).json()['data']['revision'] == canvas['revision']
+            return
         if scope == 'insufficient':
             assert '未观察到转场，暂停改镜' in turn.detail['reply']
         assert len(calls) == (3 if scope in ('empty', 'insufficient') else 2)
