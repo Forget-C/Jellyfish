@@ -373,20 +373,55 @@ def test_local_correction():
                     shot_review=dict(focus='sound', shot_id=target['id'], correction='遗漏汽笛'))
         for extra in (dict(structure=dict(action='split', ids=[target['id']])), dict(wait_for_scene='mill')):
             assert client.post(url, json=dict(body, request_id=str(uuid4()), **extra)).status_code == 422
+        invalid = dict(body, shot_review=dict(focus='sound', retry=True))
+        assert client.post(url, json=invalid).status_code == 422
+        partial = dict(findings=[], resolved=False, progress='汽笛')
+        for authorize in (False, True):
+            request = dict(body, request_id=str(uuid4()), shot_review=dict(body['shot_review'], retry=authorize))
+            count = len(receipts)
+            replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(append='汽笛')), 'stop'),
+                                  (json.dumps(partial), 'stop')])
+            if authorize:
+                replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(append='汽笛渐弱')), 'stop'),
+                                      (json.dumps(partial), 'stop')])
+            stopped = execute(client, worker, client.post(url, json=request))
+            reason = stopped['result']['draft_review']['findings'][-1]['next_step']
+            assert ('已达两次' if authorize else '未授权') in reason
+            assert stopped['usage']['stages']['semantic']['corrections'] == (2 if authorize else 1)
+            assert data(client.post(url, json=request))['task_id'] == stopped['task_id']
+            assert len(receipts) == count + (6 if authorize else 3)
+            assert data(client.get(path)) == initial
+        for quote, retry in [('编造的证据', False), ('远处一声汽笛', True)]:
+            request = dict(body, request_id=str(uuid4()), shot_review=dict(body['shot_review'], retry=True))
+            count = len(receipts)
+            unresolved = dict(findings=[], resolved=False, evidence=quote)
+            replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(append='响声')), 'stop'),
+                                  (json.dumps(unresolved), 'stop')])
+            if retry:
+                replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(append='响声')), 'stop')])
+            stopped = execute(client, worker, client.post(url, json=request))
+            assert len(receipts) == count + (5 if retry else 3)
+            assert stopped['result']['shots'][0]['sound'] == '响声'
+            reason = stopped['result']['draft_review']['findings'][-1]['next_step']
+            assert ('重复' if retry else '没有可核实') in reason
+            assert data(client.get(path)) == initial
+        baseline = len(receipts)
         replies.queue.extend([(lookup, 'tool_calls'), (json.dumps(dict(append='远处汽笛')), 'stop'),
                               (json.dumps(dict(findings=[], resolved=True)), 'stop')])
+        body['shot_review']['retry'] = True
         accepted = client.post(url, json=body)
         data(accepted)
         task = execute(client, worker, accepted)
         assert task['status'] == 'succeeded', task.get('error')
-        assert len(receipts) == 4 and distant['id'] not in str(receipts) and '远处秘密' not in str(receipts)
+        assert task['usage']['plan']['corrections'] == 7
+        assert len(receipts) == baseline + 3 and distant['id'] not in str(receipts) and '远处秘密' not in str(receipts)
         review = json.loads(receipts[-1]['request']['messages'][-1]['content'])
         assert review['shots'][0]['sound'] == '远处汽笛'
         assert review['basis']['storyboard']['inspection']['neighbors'] == [neighbor]
         assert data(client.get(path)) == initial
         data(client.put(path, json=dict(save, revision=4, adopt_draft=task['task_id'])))
         assert data(client.get(path))['shots'] == [dict(target, sound='远处汽笛'), neighbor, distant]
-        assert len(receipts) == 4
+        assert len(receipts) == baseline + 3
 
         action = dict(focus='blocking', shot_id=neighbor['id'], correction='上次停在门动，缺关门收尾')
         saved = data(client.get(path))
