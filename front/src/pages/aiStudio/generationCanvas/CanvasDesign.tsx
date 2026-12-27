@@ -5,7 +5,7 @@ import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import type { CanvasDocument, CanvasStoryboardScene, ShotDesignCard } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 
-const departments = {
+export const departments = {
   cinematography: '摄影', direction: '导演', performance: '表演', staging: '调度', continuity: '连续性', prompt: '提示词',
 }
 type Scope = {

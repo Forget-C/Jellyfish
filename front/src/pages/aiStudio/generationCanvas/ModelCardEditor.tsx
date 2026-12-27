@@ -1,3 +1,4 @@
+import { departments } from './CanvasDesign'
 import type { VideoCard } from './videoCardOptions'
 import { positionDraft } from './positionDraft'
 import { PromptBasisEditor } from './PromptBasisEditor'
@@ -109,6 +110,8 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const { cardTitles, cardDefinitions, candidatePorts, portLabels } = useGraphRules()
   const adopted = card.input_bindings || []
   const formalOutputs = resolved.loading ? modelOutputs?.[card.id] || [] : resolved.outputs
+  const preview = !documentPending && !resolved.loading && resolved.compiled?.revision === savedRevision ? resolved.compiled : undefined
+  const roles = Object.entries(departments).filter(([role]) => document.design_requirements?.[role])
   const videoOutputs = [...resolved.candidates, ...(resolved.compiled?.media || [])]
   const videoCompilation = videoCard?.model_id === savedModelId ? resolved.compiled : undefined
   const savedVideo = videoCard && videoCompilation ? compiledVideoReferences(videoCard, videoCompilation) : undefined
@@ -465,6 +468,11 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       <PromptEditor referenceActionsRef={promptEditor} onInputActivity={videoCard ? onPromptActivity : undefined} compact onSubmit={submit} submitDisabled={submitDisabled} toolsHost={referenceTools} document={document} card={card} value={promptDraft || editorPrompt(card)} candidates={sources.map(item => ({ source: item.source, token: item.token || '', displayLabel: displayLabel(item), available: item.available !== false || !!item.processing_status, inputPorts: supportedPorts(item), disabledReason: candidateIssue(item), ...(card.type === 'model.image' ? { name: labelFor(item), fileId: item.modality === 'image' ? item.file_id : undefined, adopted: adopted.some(binding => sourceKey(binding.source) === sourceKey(item.source)) } : {}) }))} disabled={disabled || protectedPrompt && !promptDraft} onChange={changePrompt} />
       <Space.Compact className="generation-prompt-actions">
         {promptDraft ? <>
+          {!!roles.length && <Dropdown trigger={['click']} menu={{ items: roles.map(([role, label]) => ({
+            key: role, label: uiText(label), onClick: () => promptEditor.current?.insertRequirement(role),
+          })) }}>
+            <WorkbenchButton size="small" disabled={disabled}>{uiText('插入动态要求')}</WorkbenchButton>
+          </Dropdown>}
           <WorkbenchButton size="small" disabled={disabled || missingPromptConnection(promptDraft)} onClick={() => {
             const next = withEditorPrompt(card, promptDraft)
             if (onChange(generated ? { ...next, generated_prompt: { ...generated, edit_confirmed: true } } as VideoCard : next) !== false) setPromptDraft(undefined)
@@ -504,7 +512,21 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
         {assistantBusy && <Alert type="warning" message={uiText("请先完成当前操作")} />}
       </WorkbenchModal>
       <WorkbenchModal title={uiText("完整执行提示词")} open={previewOpen} onCancel={() => setPreviewOpen(false)} footer={null}>
-        <CanvasTextPreview text={!documentPending && !resolved.loading && resolved.compiled?.revision === savedRevision && resolved.compiled?.text || uiText("保存并读取后查看完整提示词")} label={uiText("完整执行提示词")} />
+        <CanvasTextPreview text={preview?.text ?? uiText("保存并读取后查看完整提示词")} label={uiText("完整执行提示词")} />
+        {preview && <>
+          <p>{modelName || card.model_id} · {uiText('参数')} {Object.entries(card.config ?? {}).filter(([, value]) => value != null)
+            .map(([key, value]) => `${key} = ${value}`).join(' · ') || uiText('默认')}</p>
+          {card.prompt?.segments?.map((segment, index) => {
+            if (segment.kind !== 'instruction' || segment.command !== '画布共同要求') return null
+            const role = segment.parameters?.role as keyof typeof departments
+            return <p key={segment.id}>{index + 1} · {uiText(segment.command)} · {uiText(departments[role] || '来源缺失')}</p>
+          })}
+          {preview.media?.map((item, index) => <p key={sourceKey(item.source)}>
+            {index + 1} · {item.token} · {item.source.card_id} · {card.input_bindings?.filter(binding =>
+              sourceKey(binding.source) === sourceKey(item.source)).map(binding => uiText(portLabels[binding.input_port] || binding.input_port)).join('、')}
+          </p>)}
+          {preview.diagnostics?.map((issue, index) => <p key={index}>{issue.message}</p>)}
+        </>}
       </WorkbenchModal>
     </div>
     {!busy && (disabled || runDisabled) && <small role="status">{uiText("当前不可提交，请核对保存与运行状态")}</small>}
