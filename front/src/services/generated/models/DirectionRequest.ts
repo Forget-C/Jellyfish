@@ -10,7 +10,7 @@ export type DirectionRequest = {
      */
     wait_for_scene?: (string | null);
     /**
-     * 生成待审文字分镜，指定 shot_review 时仅读取已保存分镜
+     * 生成待审文字分镜，指定 shot_review 时核对已保存分镜
      */
     storyboard?: boolean;
     object_question?: ('missing' | 'group' | 'independent' | 'appearance' | null);

@@ -23,9 +23,11 @@ Profession = Literal['storyboard', 'direction', 'art', 'camera', 'sound', 'editi
 
 
 class ShotReview(BaseModel, extra='forbid'):
-    """只读核对方案内已保存的镜头，不产生可采用的候选。"""
+    """默认只读核对已保存镜头。单镜补漏需明确授权，并独立复查。"""
     focus: Literal['all', 'coverage', 'direction', 'camera', 'art', 'performance', 'blocking', 'editing', 'sound']
     shot_id: UUID | None = None
+    correction: str | None = Field(None, min_length=1, max_length=500,
+                                   description='本镜遗漏问题与已有尝试。仅 sound 补声音或 blocking 补动作收尾，采用后才改稿。')
     scenes: list[str] = Field(default_factory=list, description="除 target 外同时审查的场次")
 
 
@@ -33,7 +35,7 @@ class DirectionRequest(BaseModel):
     shot_review: ShotReview | None = None
     model_config = ConfigDict(extra='forbid')
     wait_for_scene: str | None = Field(None, min_length=1, description='单独授权等待指定前场正式分镜齐备后自动生成一次本场草案')
-    storyboard: bool = Field(False, description='生成待审文字分镜，指定 shot_review 时仅读取已保存分镜')
+    storyboard: bool = Field(False, description='生成待审文字分镜，指定 shot_review 时核对已保存分镜')
     object_question: ObjectQuestion | None = None
     blocking: bool = Field(False, description="仅为指定剧本条目生成走位候选")
     performance: bool = Field(False, description="单独生成指定剧本参与者的本场表演")
