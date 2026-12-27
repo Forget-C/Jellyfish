@@ -1522,3 +1522,72 @@ async def test_program_and_native_reads_share_canvas_and_tool_capacity(canvas_cl
     assert all(page['cards'] == [] and page['revision'] == canvas['revision'] for page in pages)
     assert result.event['type'] == 'turn.interrupted'
     assert (await canvas_client.get(url)).json()['data']['revision'] == canvas['revision']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('overreach', [False, True])
+async def test_single_specialist_receives_only_assigned_card_and_returns_advice(canvas_client, monkeypatch, overreach):
+    async with canvas_client.canvas_sessions.begin() as db:
+        provider = await db.get(Provider, 'canvas-provider')
+        provider.api_key = 'local-test-key'
+        model = await db.get(Model, 'canvas-text')
+        model.capability_profile = {'tool_calling': {'declaration': 'supported'}}
+        db.add(ModelSettings(id=1, default_text_model_id=model.id))
+    canvas = (await canvas_client.post('/canvases', json={'name': '专项范围'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    draft = {**canvas['document'], 'cards': [
+        {'id': key, 'type': 'model.video', 'prompt': {'segments': [{'id': 'p', 'kind': 'text', 'text': text}]}}
+        for key, text in [('target', '蓝色风筝'), ('excluded', '橘色雨伞')]
+    ]}
+    task = {'id': 'design', 'role': 'storyboard-design', 'task': '保持色调，建议节拍', 'card_ids': ['target']}
+    original = httpx.AsyncClient.send
+    calls = []
+
+    def invoke(name, args):
+        return {'id': name, 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)}}
+
+    async def respond(client, request, **kwargs):
+        if request.url.host != 'example.test':
+            return await original(client, request, **kwargs)
+        body = json.loads(request.content)
+        calls.append(body)
+        answer = {'role': 'assistant', 'content': '仅讨论候选'}
+        if len(calls) == 2:
+            answer = {'role': 'assistant', 'tool_calls': [invoke('delegate_canvas_tasks', {'tasks': [task]})]}
+        if len(calls) == 3:
+            answer['content'] = '依据蓝色风筝建议停两拍，光线待核'
+            if overreach:
+                answer = {'role': 'assistant', 'tool_calls': [invoke(name, {}) for name in (
+                    'write_file', 'delegate_canvas_tasks', 'submit_canvas_approval', 'request_canvas_generation')]}
+        return httpx.Response(200, request=request, json={
+            'id': 'scope', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+            'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop',
+                         'message': answer}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
+    context = {'draft': draft, 'revision': canvas['revision'], 'scope': 'canvas'}
+    simple = await observe_canvas_turn(canvas_client, url, json={
+        'request_id': 'simple', 'text': '/shot-staging 只讨论白色窗帘', 'context': context})
+    assert not simple.detail['subtasks'] and len(calls) == 1 and '固定机位' in str(calls[0])
+    request = {'request_id': 'one', 'text': '请分镜师建议风筝节拍', 'context': context}
+    sent = await observe_canvas_turn(canvas_client, url, json=request)
+    assert sent.receipt.status_code == 202
+    assert len(calls) == 4
+    child = calls[2]
+    assert not child.get('tools')
+    assert '白色窗帘' not in str(child) and '橘色雨伞' not in str(child)
+    payload = json.loads(child['messages'][-1]['content'])
+    assert payload['任务'] == task['task'] and payload['前置结果'] == []
+    assert [card['id'] for card in payload['卡片']] == ['target'] and '蓝色风筝' in str(payload)
+    assert payload['角色'] == 'storyboard-design'
+    assert '待核' in str(child) and '不得写入画布、审批、提交生成或继续委派' in str(child)
+    result, = sent.detail['subtasks']
+    assert result['status'] == ('failed' if overreach else 'completed')
+    assert ('停两拍' in str(calls[3])) is not overreach
+    assert sent.detail['proposal'] is None
+    turns = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns']
+    assert [turn['subtasks'] for turn in turns if turn['subtasks']] == [[result]]
+    assert (await observe_canvas_turn(canvas_client, url, json=request)).detail == sent.detail
+    assert len(calls) == 4
+    assert (await canvas_client.get(url + '/runtime')).json()['data']['runs'] == []
