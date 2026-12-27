@@ -46,6 +46,10 @@ LIMITS = {
 }
 
 
+# 已存分镜独立检查及复查继承拍摄检查的单任务上限。
+LIMITS['directing_storyboard_check'] = LIMITS['directing_shooting_check']
+
+
 def source_limits(raw='{}', *, facts_only=False):
     """只受理能收紧现行硬上限的服务端约束，固定在任务快照中。"""
     requests = FACT_REQUEST_LIMIT if facts_only else LIMITS['chapter_analysis'][0]
@@ -181,7 +185,7 @@ def account_operation(root, row, budget, pending):
 def workbench_chapter_text(task):
     """工作台划分、整章检查、场次提取和非交互分镜使用提交的快照，无需章节补查工具。"""
     from app.services.chapters.source_execution import workbench_extraction
-    if task.kind == 'directing_storyboard' and task.target_type == 'directing_sequence':
+    if task.kind in ('directing_storyboard', 'directing_storyboard_check') and task.target_type == 'directing_sequence':
         snapshot = task.input_snapshot
         return bool(snapshot.get('storyboard_limits') and not snapshot['storyboard_request'].get('interactive'))
     if workbench_extraction(task):

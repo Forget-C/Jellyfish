@@ -46,6 +46,7 @@ def verify_productions(document, modality):
 async def test_complex_scope_reaches_real_compiler_without_expanding_dependencies(tmp_path, monkeypatch, overwrite):
     calls = []
     outputs = []
+    writers = {}
 
     class ControlledModel:
         """替换供应商输出，保留任务、验证、保存及真实编译。"""
@@ -55,6 +56,8 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
 
         def invoke(self, messages, **_options):
             if response := video_prompt_response(messages):
+                inputs = json.loads(messages[1].content)
+                writers[inputs['prompt_unit']['card_id']] = inputs
                 return response
             if 'storyboard_draft' in json.loads(messages[1].content):
                 return SimpleNamespace(content='{"issues": []}')
@@ -151,6 +154,11 @@ async def test_complex_scope_reaches_real_compiler_without_expanding_dependencie
             assert len({item for shot in (first, second) for item in shot['object_ids']}) == 2
             for model_id, include, exclude in zip(second['model_card_ids'],
                     ['分段动作取出', '分段动作举高'], ['分段动作举高', '分段动作取出']):
+                writer = writers[model_id]
+                unit = writer['prompt_unit']
+                assert unit['shot']['object_ids'] == unit['segment']['object_ids']
+                assert 'reference_uses' not in unit['shot'] and 'reference_overrides' not in unit['shot']
+                assert len(writer['references']) == 1
                 checked = await read_data(client, 'POST', video_path + '/precheck', {'card_id': model_id})
                 assert checked['can_run'], checked['diagnostics']
                 assert include in checked['input']['text'] and exclude not in checked['input']['text']

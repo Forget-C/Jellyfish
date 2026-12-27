@@ -13,7 +13,7 @@ from app.services.directing.storyboard_assembly import storyboard_design_inputs,
 from app.services.directing.storyboard_repair import SHOT_FIELDS
 from app.services.directing.storyboard_review import invoke_storyboard_json
 from app.services.directing.storyboard_review_basis import evidence_digest
-from app.services.directing.storyboard_scope import StoryboardDesignPlan, source_span
+from app.services.directing.storyboard_scope import StoryboardDesignPlan, has_production_reference, source_span
 
 
 class StoryboardChangeProposal(BaseModel):
@@ -61,7 +61,7 @@ class StoryboardChangeProposal(BaseModel):
                 raise ValueError('换模须明确覆盖整张画布，并选用已核实的其他可用视频模型')
             return f"将本次制作模型更换为 {model['name']}（{self.model_id}），保留镜头设计并重新安排制作片段。"
         if self.kind == 'change_reference':
-            references = {row['id']: row['name'] for row in args['objects'] if row.get('image_file_id')
+            references = {row['id']: row['name'] for row in args['objects'] if has_production_reference(row)
                           and any(row['id'] in shot['object_ids'] for shot in shots)}
             if not self.reference_ids or not set(self.reference_ids) <= references.keys():
                 raise ValueError('请明确受影响镜头实际具有的对象参考')
