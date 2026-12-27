@@ -56,6 +56,8 @@ def test_asset_analysis(case):
     if case == 'actor-fallback':
         assert 'response_format' not in receipts[-1]['request']
     assert [row['http'] for row in receipts] == ([400, 200] if case == 'actor-fallback' else [200])
+    stage = opened["usage"]["stages"]["script_character_portrait"]
+    assert stage["requests"] == stage["unavailable"] == len(receipts)
 
 
 def test_unlocatable_excerpt_fails_after_full_recheck():
