@@ -36,6 +36,9 @@ try {
   const invalid = await page.request.put(path, { data: { request_id: crypto.randomUUID(), expected_revision: 0,
     document: { ...document, material_notes: { [file_id]: 'x'.repeat(2001) } } } })
   assert.equal(invalid.status(), 422)
+  const blank = await page.request.put(path, { data: { request_id: crypto.randomUUID(), expected_revision: 0,
+    document: { ...document, continuity_notes: { door: { [file_id]: { observation: ' ', decision: '暂缓' } } } } } })
+  assert.equal(blank.status(), 422)
   await save({ revision: 0, document })
   const endpoint = suffix => studio + '/generation-canvases/' + id + suffix + query
   const generate = async card => {
@@ -98,6 +101,14 @@ try {
     await results.getByText('sun', { exact: true }).first().waitFor({ timeout: 3000 })
   }
   await compare()
+  const continuity = results.getByText('实际连续性', { exact: true }).first()
+  await continuity.click({ timeout: 3000 })
+  const observed = results.getByLabel('实际观察 · ' + first.slice(0, 8))
+  const fact = '右手持灯，穿黑衣，靠门站立'
+  await observed.fill(fact)
+  const record = doc => doc.continuity_notes?.door
+  assert.equal(record((await send(path)).document), undefined)
+  await results.getByRole('button', { name: '确认手记' }).click()
   const note = results.getByRole('textbox', { name: '素材备注 · ' + first.slice(0, 8) })
   const content = '保留红光，右侧偏暗，后期补色'
   await note.fill(content)
@@ -110,6 +121,7 @@ try {
   assert.deepEqual(await results.locator('img[data-preview-file-id]').evaluateAll(rows =>
     rows.map(row => row.dataset.previewFileId)), [first, file_id])
   const removed = await send(path)
+  assert.deepEqual(record(removed.document), { [first]: { observation: fact, decision: '暂缓' } })
   assert.deepEqual(removed.document.material_notes, { [first]: content })
   assert.equal(removed.document.cards.find(card => card.id === 'door').production_positions[0].selection, undefined)
   removed.document.cards = removed.document.cards.filter(card => card.id !== 'sun')
@@ -123,6 +135,8 @@ try {
   const selected = async () => (await send(path)).document.cards.find(card => card.id === 'door').production_positions[0].selection
   assert.equal(await selected(), undefined)
   await compare()
+  await continuity.click()
+  assert.equal(await observed.inputValue(), fact)
   assert.equal(await note.inputValue(), content)
   await results.getByRole('button', { name: '结束试看' }).click()
   assert.equal(await selected(), undefined)

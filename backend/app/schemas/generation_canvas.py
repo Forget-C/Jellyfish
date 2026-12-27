@@ -663,6 +663,13 @@ class ShotParticipant(BaseModel, extra='forbid'):
     references: list[ShotParticipantReference] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
+class ShotContinuityNote(BaseModel):
+    """本镜按原件确认的手记和处理意向，不授权助手观察或触发实际重做。"""
+    model_config = ConfigDict(extra='forbid')
+    observation: Annotated[Text, Field(max_length=2000)]
+    decision: Literal['暂缓', '接受差异', '本镜例外', '核对共同要求', '另行重做']
+
+
 class ShotDesignCard(DesignCard):
     """shot 的专用字段及可选直接关系。"""
     type: Literal['direction.shot'] = Field(default='direction.shot', json_schema_extra={'enum': ['direction.shot']})
@@ -961,6 +968,10 @@ class CanvasDocument(BaseModel):
     schema_version: Literal[2] = 2
     cover_file_id: str | None = Field(default=None, min_length=1, max_length=36)
     # 仅随画布记录文字，不参与文件授权、引用保护或选片判定。
+    continuity_notes: dict[
+        Annotated[str, Field(min_length=1, max_length=64)],
+        dict[Annotated[str, Field(min_length=1, max_length=36)], ShotContinuityNote],
+    ] = Field(default_factory=dict, exclude_if=lambda value: not value)
     material_notes: dict[Annotated[str, Field(min_length=1, max_length=36)], Annotated[str, Field(max_length=2000)]] = Field(
         default_factory=dict, exclude_if=lambda value: not value)
     display_titles: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)

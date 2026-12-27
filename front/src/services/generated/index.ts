@@ -908,6 +908,7 @@ export type { ShootingPreparation_Output } from './models/ShootingPreparation_Ou
 export type { ShootingScope } from './models/ShootingScope';
 export type { ShootingSpace } from './models/ShootingSpace';
 export type { ShotAlternative } from './models/ShotAlternative';
+export type { ShotContinuityNote } from './models/ShotContinuityNote';
 export type { ShotDesignCard } from './models/ShotDesignCard';
 export type { ShotDesignFields } from './models/ShotDesignFields';
 export type { ShotExternalSource } from './models/ShotExternalSource';

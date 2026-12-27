@@ -70,6 +70,8 @@ try {
   const newer = await generate(['black', 'white', 'yellow'])
   const tailRequest = (await send(api + '/test/runtime-controls')).media_calls.at(-1).body.images[1]
   const current = await send(url(''))
+  const observation = '第七秒画面转绿'
+  current.document.continuity_notes = { shot: { [selected.file_id]: { observation, decision: '接受差异' } } }
   current.document.cards.find(c => c.id === 'shot').production_positions[0].selection = selected
   await send(url(''), { request_id: crypto.randomUUID(), expected_revision: current.revision, document: current.document }, 'PUT')
   // 自动提取也会新增文件，在提取完成后再检查取消选帧无副作用。
@@ -89,7 +91,10 @@ try {
   const version = drawer.getByRole('combobox', { name: '前段视频' })
   await wait(async () => await slider.inputValue() === '7000')
   assert.equal(await version.inputValue(), selected.file_id)
+  const confirmed = drawer.getByText('已确认 · ' + observation + ' · 接受差异', { exact: true })
+  await confirmed.waitFor({ timeout: 3000 })
   await version.selectOption(newer.file_id)
+  assert.equal(await confirmed.count(), 0)
   await wait(async () => await slider.getAttribute('max') === '7999')
   await slider.fill('3210')
   await drawer.getByText('3.210 秒').waitFor()

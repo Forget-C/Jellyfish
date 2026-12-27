@@ -2,14 +2,16 @@ import { useState } from 'react'
 import { Flex, Input } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasCheckReportRead, CanvasDocument, CanvasRunRead, ShotSelection } from '../../../services/generated'
+import type { CanvasCheckReportRead, CanvasDocument, CanvasRunRead, ShotDesignCard, CanvasSnapshot, ShotSelection } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
+import { ShotContinuity } from './ShotContinuity'
 import { CheckReportDetails } from './CheckReportDetails'
 import { RunInputReferences } from './RunPreview'
 import { buildFileDownloadUrl } from '../assets/utils'
 
 /** 试看身份由用户指定，后台发布只更新标记。每次重新打开都要重新读取原件。 */
-export function ShotComparison({ pick, label, canvas, runs, latest, onChange }: {
+export function ShotComparison({ shot, outputs, pick, label, canvas, runs, latest, onChange }: {
+  shot: ShotDesignCard; outputs?: CanvasSnapshot['current_outputs']
   pick: ShotSelection; label: string; canvas: CanvasDocument; runs: CanvasRunRead[]
   latest: boolean; onChange?: (doc: CanvasDocument) => void
 }) {
@@ -53,6 +55,7 @@ export function ShotComparison({ pick, label, canvas, runs, latest, onChange }: 
           else delete notes[pick.file_id]
           onChange?.({ ...canvas, material_notes: Object.keys(notes).length ? notes : undefined })
         }} />
+      <ShotContinuity shot={shot} outputs={outputs} canvas={canvas} fileId={pick.file_id} onChange={onChange} />
       <details onToggle={event => {
         setOpened(event.currentTarget.open)
         if (event.currentTarget.open) void inspect()
