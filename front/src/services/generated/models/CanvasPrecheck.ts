@@ -17,4 +17,5 @@ export type CanvasPrecheck = {
     diagnostics?: Array<CanvasDiagnostic>;
     can_run: boolean;
     preview_token?: (string | null);
+    duplicate_charge_task_id?: (string | null);
 };

@@ -8,7 +8,10 @@ import type { StreamConnection } from '../../../services/eventStream'
 
 /** 画布各阅读入口使用同一可读运行状态，不向用户暴露传输枚举。 */
 export const canvasNodeStatusLabels: Record<string, string> = { waiting: '等待上游', queued: '排队中', running: '运行中', succeeded: '已完成', failed: '失败 · 未完成', cancelled: '已取消 · 未完成', blocked: '已阻止 · 未完成' }
-export const canvasNodeStageLabels: Record<string, string> = { queued: '排队中', generating: '生成中', archiving: '归档中', cancelling: '取消中，等待任务终态', finished: '已结束' }
+export const canvasNodeStageLabels: Record<string, string> = { submission_unknown: '待核实', tracking_stopped: '已停止跟踪', queued: '排队中', generating: '生成中', archiving: '归档中', cancelling: '取消中，等待任务终态', finished: '已结束' }
+
+export const canvasNodeLabel = (node?: CanvasNodeRead) => node &&
+  (node.stage === 'submission_unknown' || node.stage === 'tracking_stopped' ? canvasNodeStageLabels[node.stage] : canvasNodeStatusLabels[node.status])
 
 export const activeNode = (node?: CanvasNodeRead) => !!node && ['waiting', 'queued', 'running'].includes(node.status)
 /** 历史视频可在升级后恢复为当前输出，节点仍记录原结算事实。 */
@@ -198,14 +201,15 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
       if (s === state.current) { s.submitting = false; setSubmitting(false); refreshSnapshot() }
     }
   }
-  const submit = async (resubmit = false) => {
+  const submit = async (resubmit = false, acknowledgedTaskId?: string) => {
     const s = state.current
     const checkingReceipt = !!s.pending && !(resubmit && unconfirmed)
     const checkingOnly = !canEdit()
     if (!canvasId || s.scope !== scope || s.submitting || storageBlocked || (!checkingReceipt && checkingOnly)) return
     setCheckedReceipt(undefined)
     if (!s.pending && (s.previewGeneration !== s.generation || !preview?.can_run || !preview.preview_token)) return
-    const command = s.pending || { cardId: preview!.card_id, command: { request_id: crypto.randomUUID(), preview_token: preview!.preview_token! } }
+    const command = s.pending || { cardId: preview!.card_id, command: { request_id: crypto.randomUUID(), preview_token: preview!.preview_token!,
+      acknowledge_duplicate_charge_for_task_id: acknowledgedTaskId } }
     s.submitting = true; setSubmitting(true); setError(''); setStaleIssue(undefined)
     try {
       const params = { projectId, canvasId, requestBody: command.command }

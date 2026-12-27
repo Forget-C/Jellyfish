@@ -40,10 +40,17 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
     head = await event_head(db, node.canvas_id)
     if node.status in TERMINAL:
         return
+    previous_stage = node.stage
     node.status, node.stage, node.progress = task.status, task.stage, task.progress
     if task.cancel_requested_at is not None and node.status not in TERMINAL:
         node.stage = 'cancelling'
     node.error_code, node.error_message = task.error_code, task.error_message
+    if node.stage == 'submission_unknown':
+        node.error_message = f'原请求 {task.id} 受理待核实，可能已收费。继续等待不会重发。'
+    elif (node.status == 'cancelled' and not task.provider_task_id
+          and previous_stage in ('submission_unknown', 'submission_in_flight')):
+        node.stage = 'tracking_stopped'
+        node.error_message = f'原请求 {task.id} 已停止本地跟踪，远端取消未确认，可能已收费。'
     if delta:
         node.text += delta
     terminal = node.status in TERMINAL

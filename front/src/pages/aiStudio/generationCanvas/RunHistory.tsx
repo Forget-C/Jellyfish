@@ -7,7 +7,7 @@ import { WorkbenchButton as Button, WorkbenchIconButton } from '../../../compone
 import type { CanvasCatalog, CanvasDocument, CanvasNodeRead, CanvasResolvedOutput, CanvasRunRead } from '../../../services/generated'
 import { WorkbenchDetails } from '../../../components/workbench/WorkbenchDetails'
 import { RunHistoryNode } from './RunHistoryNode'
-import { activeNode, canvasNodeStatusLabels } from './useGenerationCanvasRuntime'
+import { activeNode, canvasNodeLabel } from './useGenerationCanvasRuntime'
 
 type CardRun = { runId: string; acceptedAt?: string | null; nodes: CanvasNodeRead[] }
 type HistoryFilter = 'all' | 'active'
@@ -98,7 +98,7 @@ export function RunHistory({ menuTrigger, runs, canvas, catalog, currentOutputs,
       : `[data-history-card="${CSS.escape(page.cardId || '')}"]`
     setPage(page.runId ? { cardId: page.cardId } : {})
   }
-  const status = (node: CanvasNodeRead) => uiText(node.stage === 'cancelling' || cancelling.has(node.id) ? "取消中" : canvasNodeStatusLabels[node.status] || node.status)
+  const status = (node: CanvasNodeRead) => uiText(node.stage === 'cancelling' || cancelling.has(node.id) ? "取消中" : canvasNodeLabel(node) || node.status)
   const showing = (item: CardRun) => filter === 'all' || item.nodes.some(activeNode)
   const cardName = (id: string, node: CanvasNodeRead) => {
     const card = actualCards.get(id)
@@ -175,7 +175,7 @@ export function RunHistory({ menuTrigger, runs, canvas, catalog, currentOutputs,
             </div>
           </> : <div data-history-run={record.runId}>
             {targetNode && targetRun === record.runId && !target?.nodes.some(node => node.id === targetNode) && <p role="status">{uiText("目标节点不可用，已打开运行记录")}</p>}
-            {record.nodes.map((node, index) => <RunHistoryNode key={node.id} node={node} disabled={disabled} saving={saving} cancelling={cancelling.has(node.id)}
+            {record.nodes.map((node, index) => <RunHistoryNode onWait={close} key={node.id} node={node} disabled={disabled} saving={saving} cancelling={cancelling.has(node.id)}
               feedback={index === 0 ? feedback : undefined}
               currentResult={!!node.result_set_id && !!currentOutputs?.[node.card_id]?.some(output => output.result_set_id === node.result_set_id)}
               onSave={(value, position) => void save(value, position)} onCopy={value => void copy(value)}

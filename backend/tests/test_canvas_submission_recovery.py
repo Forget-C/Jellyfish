@@ -1,4 +1,4 @@
-"""F-02: public independent canvas, actual Worker and isolated provider/storage boundaries."""
+"""F-02 / F-03: public independent canvas, actual Worker and isolated provider/storage boundaries."""
 import asyncio
 import json
 
@@ -16,13 +16,14 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent', 'mysql-first-run'], indirect=True)
-@pytest.mark.parametrize('interruption', ['before-send', 'lost-response'])
+@pytest.mark.parametrize('interruption', ['before-send', 'lost-response', 'unsupported'])
 async def test_canvas_restarts_without_recreating_video(runtime, image_storage, interruption):
+    unsupported = interruption == 'unsupported'
     runtime.app.include_router(router, prefix='/files')
     async with runtime.sessions.begin() as db:
         engine = db.bind
         model = await db.get(Model, runtime.model_id)
-        model.category, model.name, model.params = 'video', 'kling-4.0', {}
+        model.category, model.name, model.params = 'video', 'kling-3.0' if unsupported else 'kling-4.0', {}
         (await db.get(Provider, runtime.provider_id)).provider_key = 'kling'
     runtime.document['cards'][0].update(id='video', type='model.video', config={
         'ratio': '16:9', 'seconds': 5, 'resolution': '720p',
@@ -50,6 +51,8 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
     def remote(request):
         calls.append((request.method, request.url.path, dict(request.url.params)))
         if request.method == 'POST':
+            if unsupported:
+                raise httpx.ReadError('accepted without lookup')
             assert json.loads(request.content)['options']['external_task_id'] == task_id
             if interruption == 'lost-response':
                 raise httpx.ReadError('accepted before disconnect')
@@ -67,7 +70,7 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
             raise IdentityUnavailable
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(remote)) as client:
-        async def restart_and_tick(claim_only=False, identities=None):
+        async def restart_and_tick(claim_only=False, identities=None, idle=False):
             worker = TaskWorker(runtime.sessions, client=client, identity_provider=identities)
             try:
                 await maintain_queue(runtime.sessions, restart=worker.worker_id)
@@ -76,6 +79,9 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
                     assert await claim.recover(worker.identity_provider, worker.policy, worker.limits.execution_seconds)
                     return
                 await worker.tick()
+                if idle:
+                    assert not worker.jobs
+                    return
                 # MySQL DATETIME 秒精度可能将 next_poll_at 舍入到下一秒，等到该轮可领取。
                 if not worker.jobs:
                     await asyncio.sleep(1)
@@ -85,10 +91,49 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
             finally:
                 worker.text_pool.shutdown(wait=False)
 
-        lost = interruption == 'lost-response'
+        lost = interruption != 'before-send'
         await restart_and_tick(claim_only=not lost)
         assert (await reread())['stage'] == ('submission_unknown' if lost else 'submitting')
         assert len(calls) == int(lost)
+        if unsupported:
+            original = {'request_id': 'run', 'preview_token': preview['preview_token']}
+            async def submit(command):
+                return await runtime.client.post(runtime.url + '/runs', json=command)
+
+            assert '可能已收费' in (await reread())['error_message']
+            assert (await submit(original)).json()['data'] == accepted
+            await restart_and_tick(idle=True)
+            assert (await reread())['stage'] == 'submission_unknown'
+            stopped = await runtime.client.post(runtime.url + '/runs/' + accepted['run_id'] + '/cancel')
+            assert stopped.status_code == 200, stopped.text
+            assert (await reread())['stage'] == 'tracking_stopped'
+            assert (await submit(original)).json()['data'] == accepted
+            fresh = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'video'})).json()['data']
+            assert fresh['duplicate_charge_task_id'] == task_id
+            batch = await runtime.client.post(runtime.url + '/run-selection', json=[{
+                'request_id': 'batch', 'card_id': 'video', 'preview_token': fresh['preview_token'],
+            }])
+            assert batch.json()['data'][0]['status'] == 'blocked', batch.text
+            retry = {'request_id': 'new', 'preview_token': fresh['preview_token']}
+            assert (await submit(retry)).status_code == 409
+            key = 'acknowledge_duplicate_charge_for_task_id'
+            assert (await submit({**retry, key: 'unrelated'})).status_code == 409
+            await restart_and_tick(idle=True)
+            assert len(calls) == 1
+            assert (await submit({**original, 'request_id': 'stale', key: task_id})).status_code == 409
+            retry[key] = task_id
+            response = await submit(retry)
+            assert response.status_code == 200, response.text
+            second = response.json()['data']
+            assert second['task_ids'] != [task_id]
+            assert (await submit(retry)).json()['data'] == second
+            await restart_and_tick()
+            assert [method for method, *_ in calls] == ['POST', 'POST']
+            runs = (await runtime.client.get(runtime.url + '/runtime')).json()['data']['runs']
+            by_task = {n['task_id']: n for run in runs for n in run['nodes']}
+            assert by_task[task_id]['stage'] == 'tracking_stopped'
+            assert by_task[second['task_ids'][0]]['basis'][key] == task_id
+            return
         await restart_and_tick(identities=Unavailable())
         assert len(calls) == int(lost)
         assert (await reread())['stage'] == ('submission_unknown' if lost else 'queued')

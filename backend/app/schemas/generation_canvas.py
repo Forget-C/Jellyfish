@@ -1180,13 +1180,20 @@ class CanvasPrecheck(BaseModel):
     diagnostics: list[CanvasDiagnostic] = Field(default_factory=list)
     can_run: bool
     preview_token: str | None = None
+    duplicate_charge_task_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
-class CanvasRunSubmit(BaseModel):
+class _CanvasRunRequest(BaseModel):
     """重放必须保留原始请求身份及预检凭据。"""
     model_config = ConfigDict(extra='forbid')
     request_id: str = Field(min_length=1, max_length=64)
     preview_token: str = Field(min_length=1, max_length=64)
+
+
+class CanvasRunSubmit(_CanvasRunRequest):
+    """重放必须保留原始请求身份及预检凭据。"""
+    acknowledge_duplicate_charge_for_task_id: str | None = Field(
+        default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
 
 
 class CanvasRunProduction(BaseModel):
@@ -1284,7 +1291,7 @@ class CanvasRename(CanvasCreate):
     expected_revision: int = Field(ge=0)
 
 
-class CanvasSelectionItem(CanvasRunSubmit):
+class CanvasSelectionItem(_CanvasRunRequest):
     """逐项绑定用户已核对的卡与单卡预检。"""
     card_id: str = Field(min_length=1)
 

@@ -8,4 +8,5 @@
 export type CanvasRunSubmit = {
     request_id: string;
     preview_token: string;
+    acknowledge_duplicate_charge_for_task_id?: (string | null);
 };
