@@ -5,11 +5,12 @@ import { readFileSync, statSync } from 'node:fs'
 import { assignActor, editLook } from './lookConfirmations.mjs'
 
 export async function checkRelease({ next, report, project_id, role, side, hashes, before, original }) {
-  const run = (action, request, extra = {}) => JSON.parse(execFileSync(process.env.CANVAS_TEST_PYTHON, [
+  const run = (action, request, extra = {}, member = side.id) => JSON.parse(execFileSync(process.env.CANVAS_TEST_PYTHON, [
     '-m', 'app.scripts.character_image_retirement', action, '--tenant-id', 'default',
-    '--project-id', project_id, '--api-port', new URL(next.api).port, '--member-id', String(side.id),
+    '--project-id', project_id, '--api-port', new URL(next.api).port, '--member-id', String(member),
   ], { cwd: new URL('../../backend/', import.meta.url), encoding: 'utf8', stdio: 'pipe', input: JSON.stringify(request),
     env: { ...process.env, JELLYFISH_CHARACTER_RETIREMENT_URL: process.env.CANVAS_BROWSER_DATABASE_URL, ...extra } }))
+  const reuse = process.env.CHECK_UPGRADE === '1' && !process.env.CHECK_STALE
   const stale = process.env.CHECK_STALE === '1'
   const trace = event => process.stdout.write(JSON.stringify({ event, time: Date.now(), project_id, member: side.id }) + '\n')
   const actor = stale ? crypto.randomUUID() : null
@@ -36,6 +37,25 @@ export async function checkRelease({ next, report, project_id, role, side, hashe
     report = JSON.stringify(run('inventory', {}))
   }
   const baseline = { inventory: JSON.parse(report), hashes }
+  const verifyForeign = async ({ send, page, api, studio }) => {
+    const controls = api + '/test/runtime-controls'
+    const file = studio + '/files/' + side.file_id
+    await send(controls, { subject: ['other', 'admin'], denied_projects: [] })
+    for (const path of [file, file + '/download', role + '/images', role + '/looks']) {
+      const denied = await page.request.get(path)
+      assert.ok([403, 404].includes(denied.status()))
+      assert.ok(!(await denied.text()).includes(side.file_id))
+    }
+    await send(controls, { subject: ['default', 'admin'] })
+  }
+  if (reuse) {
+    await verifyForeign(next)
+    const linked = before.looks[0].references[1].source_image_id
+    assert.ok(linked)
+    assert.throws(() => run('plan', baseline, {}, linked), error => error.status === 2 && !error.stdout)
+    assert.deepEqual(await next.send(role + '/images'), before.images)
+    assert.deepEqual(await next.send(role + '/looks'), before.looks)
+  }
   const plan = run('plan', baseline)
   const rehearsal = run('rehearse', { ...baseline, plan }, { JELLYFISH_REHEARSAL_APPROVAL: plan.digest })
   const request = { ...baseline, plan, rehearsal, operator: 'admin' }
@@ -99,6 +119,41 @@ export async function checkRelease({ next, report, project_id, role, side, hashe
   return async runtime => {
     await open(runtime)
     await verify(runtime)
+    if (reuse) {
+      const { page, send, studio } = runtime
+      const file = studio + '/files/' + side.file_id
+      const actors = studio + '/entities/actor?project_id=' + project_id
+      const album = await send(role + '/images')
+      const locations = (await send(file)).asset_locations
+      assert.deepEqual((await send(actors)).items, [])
+      await page.getByRole('button', { name: '新建定妆照', exact: true }).click()
+      await page.getByRole('textbox', { name: '套名' }).fill('雨装')
+      await page.getByRole('button', { name: '从文件管理选择', exact: true }).click()
+      await page.locator('.file-library-image-picker button:has(img[src*="' + side.file_id + '"])').click()
+      assert.deepEqual((await send(file)).asset_locations, locations)
+      const saved = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/confirm-uploads'))
+      await page.getByRole('button', { name: '保存定妆照', exact: true }).click()
+      const response = await saved
+      assert.ok(response.ok(), await response.text())
+      const look = (await response.json()).data
+      assert.equal(look.images[0].file_id, side.file_id)
+      assert.equal(look.images[0].actual_actor, null)
+      reject(request, { ...approved, JELLYFISH_RELEASE_BACKUP: backup + '.replay' })
+      const current = await send(file)
+      assert.deepEqual(current.projects, before.info.projects)
+      assert.ok(current.asset_locations.some(row => row.look_id === look.id && row.look_image_id === look.images[0].id))
+      assert.deepEqual(current.asset_locations.filter(row => row.look_id !== look.id), locations)
+      assert.deepEqual(await send(role + '/images'), album)
+      assert.deepEqual((await send(actors)).items, [])
+      assert.equal((await send(role)).default_actor_id, null)
+      assert.deepEqual(await (await page.request.get(file + '/download')).body(), original)
+      await verifyForeign(runtime)
+      await send(controls, { subject: ['default', 'reader'], denied_projects: [project_id] })
+      assert.ok([403, 404].includes((await page.request.get(file + '/download')).status()))
+      await send(controls, { subject: ['default', 'admin'] })
+      process.stdout.write(JSON.stringify({ project_id, file: side.file_id, bytes: original.length,
+        hash: hashes[side.file_id], member: side.id, look: before.looks[0].id, added: look.id }) + '\n')
+    }
     if (stale) {
       const { send, studio, page } = runtime
       trace('new use')
