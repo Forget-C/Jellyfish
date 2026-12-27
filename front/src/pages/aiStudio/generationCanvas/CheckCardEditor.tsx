@@ -92,8 +92,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
   const connected = report && (report.materials?.length ? report.materials.every(row => state.targets.includes(row.source.card_id))
     : report.joint_products?.length ? report.joint_products.every(row => state.targets.includes(row.source.card_id))
     : state.targets.includes(report.basis.target_card_id))
-  const repairContext = { projectId, canvasId, cardId, disabled: disabled || cancelling || documentPending, onReport: showReport,
-    onAskRepair, reports, openReview: state.openReport, repairModelId: card.check_model_id ?? state.preview?.check_model_id }
+  const repairContext = { disabled: disabled || cancelling || documentPending, onAskRepair, openReview: state.openReport }
   // The retained editor may be display:none while another card is open.
   useLayoutEffect(() => {
     if (!visible) return

@@ -36,6 +36,7 @@ try {
     { id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'], acceptance_requirements: [
       { id: 'light', content: '确认光线' },
       { id: 'compare', content: compare, stage: 'post', document: { segments: [reference('sun', 'image', 1), reference('note', 'text'), text(compare)] } },
+      { id: 'pattern', content: '核对格纹', stage: 'post', document: { segments: [reference('sun', 'image', 1), reference('note', 'text'), text('核对格纹')] } },
       { id: 'action', content: action, stage: 'post', document: { segments: [reference('knock', 'video'), reference('turn', 'video'), text(action)] } },
     ] })
   document.edges = ['sun', 'note', ...videos].map(source_card => ({ id: 'edge-' + source_card, source_card, source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }))
@@ -131,7 +132,7 @@ try {
   const pair = calls.find(row => row.materials?.some(item => item.modality === 'text'))
   assert.deepEqual(pair.pixels, [[0, 128, 128]])
   assert.equal(pair.materials[1].text, '青色伞面')
-  assert.equal(pair.requirements[0].original_text, compare)
+  assert.deepEqual(pair.requirements.map(item => item.original_text), [compare, '核对格纹'])
   const sequence = calls.find(row => row.materials?.[0].modality === 'video')
   assert.equal(sequence.requirements[0].original_text, action)
   for (const row of [sequence, calls[4]]) {
@@ -155,6 +156,48 @@ try {
   await switchPlan('whole', [])
   await switchPlan(['turn'], ['alt', 'knock'])
   assert.equal((await send(controls)).check_calls.length, 5)
+  const current = await send(endpoint(''))
+  current.document.cards.find(row => row.id === 'note').text = '金色格纹'
+  const requirements = current.document.cards.find(row => row.id === 'check').acceptance_requirements
+  for (const row of requirements.filter(item => ['compare', 'pattern'].includes(item.id))) {
+    row.document.segments = [reference('note', 'text'), reference('sun', 'image', 2), text(row.content)]
+  }
+  await send(endpoint(''), { request_id: crypto.randomUUID(), expected_revision: current.revision, document: current.document }, 'PUT')
+  await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  await openCanvasCard(page, 'check')
+  await post.click()
+  await page.getByRole('switch', { name: '多选材料' }).click()
+  await check(compare).check()
+  await plan.getByRole('combobox', { name: '选择验收要求' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText(/核对格纹/).click()
+  await plan.getByRole('button', { name: '补齐所需材料' }).click()
+  await plan.getByText('已选 2 份 · 预计调用 1 次').waitFor()
+  assert.equal((await send(controls)).check_calls.length, 5)
+  const admission = page.waitForResponse(r => r.url().includes('/batch/runs') && r.request().method() === 'POST')
+  await submit.click()
+  const receipt = await admission
+  const body = receipt.request().postDataJSON()
+  assert.equal(body.expected_calls, 1)
+  assert.equal(body.keys.length, 1)
+  assert.ok(body.item_ids[body.keys[0]])
+  const [fresh] = (await receipt.json()).data
+  const updated = await complete(6)
+  const latest = updated.find(row => row.id === fresh.id)
+  assert.equal(latest.scope, 'item')
+  assert.equal(latest.results.length, 1)
+  assert.equal(latest.results[0].item_id, body.item_ids[body.keys[0]])
+  assert.deepEqual(latest.materials.map(row => row.source.card_id), ['note', 'sun'])
+  await page.reload()
+  await openCanvasCard(page, 'check')
+  await page.getByRole('tab', { name: '检查记录' }).click()
+  const final = await reports()
+  for (const row of [...all, latest]) assert.deepEqual(final.find(item => item.id === row.id).results, row.results)
+  const sent = (await send(controls)).check_calls
+  assert.equal(sent.length, 6)
+  assert.deepEqual(sent[5].requirements.map(row => row.original_text), ['核对格纹'])
+  assert.deepEqual(sent[5].materials.map(row => row.modality), ['text', 'image'])
+  assert.equal(sent[5].materials[0].text, '金色格纹')
+  assert.deepEqual(sent[5].pixels, [[255, 215, 0]])
   console.log('PASS', id)
 } catch (error) {
   console.log(JSON.stringify((await send(controls)).check_calls).slice(-2000))

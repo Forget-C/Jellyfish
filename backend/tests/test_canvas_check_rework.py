@@ -1,4 +1,4 @@
-"""从原问题经画布助手审批追踪到用户另行生成的产物。"""
+"""报告只提供优化上下文，助手审批与生成均不得改写原报告。"""
 import asyncio
 import json
 import shutil
@@ -21,7 +21,7 @@ from tests.test_generation_canvas_runs import accept, runtime  # noqa: F401
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent'], indirect=True)
 @pytest.mark.parametrize('action', ['reject', 'conflict', 'stop', 'approve', 'quality', 'materials', 'joint'])
-async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monkeypatch, action, image_storage, tmp_path):
+async def test_report_remains_independent_of_assistant_decisions(runtime, monkeypatch, action, image_storage, tmp_path):
     joint = action == 'joint'
     async with runtime.sessions.begin() as db:
         model = await db.get(Model, runtime.model_id)
@@ -178,9 +178,8 @@ async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monk
                         'card_ids': [target_id], 'check_issue': issue}})
         assert turn.detail.get('proposal'), turn.detail
         assert '中途换手' in seen[-1] and '换到左手' in seen[-1]
-        pending, = (await get(checks + '/reports'))[0]['repairs']
-        assert pending['state'] == 'pending' and pending['turn_id'] == 'repair'
-        assert '保持右手持伞' in str(pending)
+        assert '保持右手持伞' in str(turn.detail['proposal'])
+        assert not (await get(checks + '/reports'))[0].get('repairs')
         if action == 'stop':
             stopped = await client.post(canvas_chat_action_url(url, '/turns/repair/stop/snapshot'))
             assert stopped.is_success, stopped.text
@@ -194,94 +193,17 @@ async def test_rework_requires_actual_edit_and_manual_regeneration(runtime, monk
         decision_state = {'reject': 'rejected', 'conflict': 'conflict', 'stop': 'superseded'}.get(action, 'applied')
         assert len(generated) == len(calls) == 1
         updated, = await get(checks + '/reports')
-        link, = updated['repairs']
-        assert link['state'] == decision_state
-        assert not link.get('review_ids')
-        endpoint = checks + '/reports/' + report['id'] + '/repairs/' + link['id'] + '/review'
-        def selected(product):
-            return {**{key: product[key] for key in ('run_id', 'node_id', 'position')},
-                    'request_id': 'rework', 'expected_calls': 1, 'check_model_id': check_id}
-        assert (await client.post(endpoint, json=selected(old))).status_code == 422
-        if decision_state != 'applied':
-            return
-        await produce('second')
-        await tick()
-        new = next(row for row in await get(checks + '/products') if row['run_id'] != old['run_id'] and row['source']['card_id'] == target_id)
-        assert len(generated) == 2 and '保持右手持伞' in generated[-1]
-        assert not (await get(checks + '/reports'))[0]['repairs'][0]['review_ids']
-        body = selected(new)
-        if action == 'joint':
-            assert (await client.post(endpoint, json={**body, 'joint_side': 'left'})).status_code == 422
-            body['joint_side'] = 'right'
-        bypass = endpoint.replace('/checks/check/', '/checks/m/')
-        assert (await client.post(bypass, json=body)).status_code in (404, 422)
-        current = await get(url)
-        draft = current['document']
-        draft['cards'].append({'type': 'review.check', 'check_model_id': check_id, 'id': 'replacement'})
-        await save_canvas(client, url, draft, current['revision'])
-        endpoint = endpoint.replace('/checks/check/', '/checks/replacement/')
-        assert (await client.post(endpoint, json=body)).status_code == 409
-        draft['cards'] = [card for card in draft['cards'] if card['id'] != 'check']
-        for edge in draft['edges']:
-            edge['target_card'] = 'replacement'
-        draft['input_order']['replacement'] = draft['input_order'].pop('check')
-        await save_canvas(client, url, draft, current['revision'] + 1)
-        response = await client.post(endpoint, json=body)
-        assert response.is_success, response.text
-        await tick()
-        replay = (await client.post(endpoint, json=body)).raise_for_status().json()['data']
-        assert replay['id'] == response.json()['data']['id']
-        assert (await client.post(endpoint, json=selected(old))).status_code == 409
-        latest, original_report = await get(url + '/checks/replacement/reports')
-        assert latest['repair_id'] == link['id'] and latest['check_card_id'] == 'replacement'
-        assert original_report['repairs'][0]['review_ids'] == [latest['id']]
-        assert latest['results'][0]['outcome'] == ('risk' if quality else 'nonconforming')
-        if pair:
-            name = 'joint_products' if action == 'joint' else 'materials'
-            assert latest[name][0] == report[name][0]
-            assert latest[name][1]['result_set_id'] == new['result_set_id']
-            if joint:
-                assert latest[name][1]['file_id'] == new['file_id']
-            else:
-                assert latest[name][1]['text'] == '仍然换到左手'
-                assert '前段右手' in str(calls[-1]) and '仍然换到左手' in str(calls[-1])
-            assert original_report[name] == report[name] and len(calls) == 2
-            plan = (await client.post(url + '/precheck', json={'card_id': 'other'})).raise_for_status().json()['data']
-            (await client.post(url + '/runs', json={'request_id': 'third', 'preview_token': plan['preview_token']})).raise_for_status()
+        assert not updated.get('repairs')
+        assert updated['results'] == report['results']
+        endpoint = checks + '/reports/' + report['id'] + '/repairs/legacy/review'
+        assert (await client.post(endpoint, json={})).status_code == 404
+        if decision_state == 'applied':
+            await produce('second')
             await tick()
-            body['request_id'] = 'changed'
-            blocked = await client.post(endpoint, json=body)
-            assert blocked.status_code == 409, blocked.text
-            detail = blocked.json()['detail']
-            assert detail['code'] == 'CHECK_REPAIR_BASIS_CHANGED'
-            assert len(detail['target']['combination']) == 2
-            assert len(calls) == 2
-            body['confirmed_basis'] = detail['target']['basis_hash']
-            changed = await client.post(endpoint, json=body)
-            assert changed.is_success, changed.text
-            await tick()
-            fresh, _, prior = await get(url + '/checks/replacement/reports')
-            assert fresh[name][0]['result_set_id'] != report[name][0]['result_set_id']
-            assert fresh[name][1]['result_set_id'] == new['result_set_id']
-            assert not fresh.get('repair_id') and len(calls) == 3
-            assert prior['repairs'][0]['review_ids'] == [latest['id']]
-            current = await get(url)
-            draft = current['document']
-            draft['edges'] = [edge for edge in draft['edges'] if edge['source_card'] != 'other']
-            draft['input_order']['replacement']['check_basis'].remove('other')
-            await save_canvas(client, url, draft, current['revision'])
-            missing = await client.post(endpoint, json={**body, 'request_id': 'missing'})
-            assert missing.status_code == 409 and 'other' in missing.json()['detail']['message']
-            assert {entry['id'] for entry in await get(url + '/checks/replacement/reports')} <= {
-                latest['id'], fresh['id'], prior['id']}
-            await tick()
-            assert len(calls) == 3
-            return
-        assert latest['product']['run_id'] == new['run_id']
-        assert latest['results'][0]['submitted_excerpt'] == '仍然换到左手'
-        assert original_report['results'][0]['submitted_excerpt'] == '换到左手'
-        assert len(calls) == 2 and ('中途换手' if quality else '右手持伞') in str(calls[-1]['requirements'])
-        assert len(generated) == 2
+            assert len(generated) == 2 and '保持右手持伞' in generated[-1]
+            assert len(calls) == 1
+            original, = await get(checks + '/reports')
+            assert original['results'] == report['results']
     finally:
         worker.text_pool.shutdown(wait=False)
         await transport.aclose()
