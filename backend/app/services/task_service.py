@@ -1363,7 +1363,7 @@ class TaskService:
                 row.execution_state.pop('dispatch_budget', None)
                 return False
             raise ValueError('章节任务已停止')
-        if budget.source_basis and budget.tool_value:
+        if budget.tool_value and (budget.source_basis or row.target_type == "storyboard_organization"):
             if row.target_removed or (row.deadline_at and row.deadline_at <= utcnow()):
                 raise task_budget.BudgetExceeded("章节执行权已失效")
             # 工具预检不持有事务。提交时与人工决定、改稿及删除串行核实。
@@ -1371,7 +1371,10 @@ class TaskService:
             from app.services.directing.errors import AnalysisBasisChanged
             from app.services.studio.project_access import require_chapter
 
-            if row.target_type == "chapter_draft_analysis":
+            if row.target_type == "storyboard_organization":
+                from app.services.chapters.source_execution import verify_organization_read
+                await verify_organization_read(self.db, row, budget)
+            elif row.target_type == "chapter_draft_analysis":
                 from app.services.chapters.source_execution import verify_draft_access
                 await verify_draft_access(self.db, row, lock=True)
             else:

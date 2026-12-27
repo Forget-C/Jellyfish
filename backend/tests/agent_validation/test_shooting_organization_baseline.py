@@ -10,20 +10,21 @@ from .controlled import BACKEND, CHAPTER, provider, wait_for, workload
 from .shooting_baseline import count_updates, rss, update_metrics
 
 
-@pytest.mark.parametrize('scope', ['all', 'custom', 'replace', 'move'])
+@pytest.mark.parametrize('scope', ['all', 'custom', 'replace', 'move', 'queries', 'limit', 'repeat', 'organization-read', 'followup', 'settled'])
 def test_manual_organization(scope):
     assert not (BACKEND / '.env').exists()
-    with workload(answers(), provider_handler=provider) as (client, database, receipts, launch):
+    with workload(answers(scope), provider_handler=provider) as (client, database, receipts, launch):
         def data(response):
             assert response.is_success, response.text
             return response.json()['data']
 
         path = CHAPTER + '/storyboard-drafts/' + str(uuid4())
         query = dict(project_id='project')
-        raw = '红伞落地。蓝帽落地。'
+        keys = {'queries': 'abc', 'limit': 'abcdefghijkl'}.get(scope, 'ab')
+        raw = '红伞落地。蓝帽落地。' + '空场无人。' * (len(keys) - 2)
         data(client.patch(CHAPTER, json=dict(raw_text=raw,
                                             expected_basis_version=data(client.get(CHAPTER))['basis_version'])))
-        scenes = [dict(id=key, title=key, span=dict(start=i * 5, end=i * 5 + 5)) for i, key in enumerate('ab')]
+        scenes = [dict(id=key, title=key, span=dict(start=i * 5, end=i * 5 + 5)) for i, key in enumerate(keys)]
         draft = data(client.put(path, params=query, json=dict(revision=0, source_version=sha256(raw.encode()).hexdigest(),
                                                             stage='configure', scenes=scenes)))
         client.headers['X-Storyboard-Window'] = str(uuid4())
@@ -69,6 +70,10 @@ def test_manual_organization(scope):
                 data(client.post(path + '/cross-scene-objects', params=query, json=change))
                 before = overview()['items']
                 assert all((row['story_id'] or row['candidate']['id']) == target for row in before)
+            if scope in ('organization-read', 'followup', 'settled'):
+                interrupted = launch(interrupt=scope)
+                assert interrupted.wait(timeout=45) == 81
+                assert len(receipts) == (4 if scope == 'settled' else 3)
             worker = launch()
             result = '/api/v1/film/tasks/' + task
             wait_for(worker, lambda: data(client.get(result + '/status'))['status'] in ('failed', 'succeeded'))
@@ -88,6 +93,11 @@ def test_manual_organization(scope):
                 assert entry['stale'] and entry['reason'] == 'expired'
                 assert len(receipts) == 1
                 return
+            if scope in ('limit', 'repeat'):
+                assert outcome['usage']['plan']['tools'] == (10 if scope == 'limit' else 1)
+                assert len(receipts) == (13 if scope == 'limit' else 4)
+                assert opened['report']['entries'][0]['reason'] == 'failed'
+                return
             assert all(row['reason'] == 'independent' for row in opened['report']['entries'])
             assert outcome['usage']['plan']['requests'] == len(receipts) == 4
             for count, receipt in enumerate(receipts[1:]):
@@ -98,7 +108,24 @@ def test_manual_organization(scope):
                 'SELECT execution_progress, storyboard_interaction FROM tasks WHERE id=?', (task,)).fetchone()
             assert interaction is None and update_metrics(db, task)[2] is None
             assert 'organization' not in json.loads(progress)['objects']
-            assert outcome['usage']['plan']['tools'] == 1
+            if scope == 'queries':
+                assert outcome['usage']['plan']['tools'] == 2
+                tools = {msg['tool_call_id']: json.loads(msg['content']) for msg in receipts[-1]['request']['messages']
+                         if msg['role'] == 'tool'}
+                assert tools['query-0']['context']['text'] == '蓝帽落地。'
+                assert tools['query-1'] == tools['query-0']
+                assert tools['query-2']['members'] == [] and tools['query-2']['context']['text'] == '空场无人。'
+                for index in range(3, 6):
+                    assert set(tools[f'query-{index}']) == {'error'}
+            else:
+                assert outcome['usage']['plan']['tools'] == 1
+            sent = {msg['tool_call_id']: msg['content'] for msg in receipts[-1]['request']['messages']
+                    if msg['role'] == 'tool'}
+            expected = [('b', 'query-0', 1), ('c', 'query-2', 0)] if scope == 'queries' else [('b', 'look', 1)]
+            assert outcome['result']['scene_reads'] == [
+                dict(scene=scene, members=n, sha256=sha256(sent[call].encode()).hexdigest()) for scene, call, n in expected
+            ]
+            assert opened['report']['entries'][0]['evidence'] in {'红伞落地。', '蓝帽落地。'}
             assert outcome['usage']['plan']['corrections'] == 1
             assert any(message['role'] == 'tool' and '蓝帽落地。' in message['content']
                        for row in receipts for message in row['request']['messages'])
@@ -110,13 +137,23 @@ def test_manual_organization(scope):
             assert len(receipts) == count
 
 
-def answers():
+def answers(scope):
     """首次故意漏交，补读第二场后只对已送达的缺项作出判断。"""
     yield '{"clues":[]}', 'stop'
     yield '{"groups":[]}', 'stop'
     call = dict(index=0, id='look', type='function',
                 function=dict(name='read_organization_scene', arguments='{"scene":"b"}'))
-    yield [call], 'tool_calls'
+    if scope in ('limit', 'repeat'):
+        for i, key in enumerate('bcdefghijkl' if scope == 'limit' else 'bb'):
+            yield [dict(call, id=f'read-{i}', function=dict(call['function'], arguments=json.dumps(dict(scene=key))))], 'tool_calls'
+        return
+    if scope == 'queries':
+        queries = [dict(scene='b'), dict(scene='b'), dict(scene='c'), dict(scene='outside'),
+                   dict(scene='a', extra=True), dict(scene=1)]
+        yield [dict(call, index=i, id=f'query-{i}', function=dict(call['function'], arguments=json.dumps(args)))
+               for i, args in enumerate(queries)], 'tool_calls'
+    else:
+        yield [call], 'tool_calls'
 
     def respond(request):
         message = next(row for row in request['messages'] if row['role'] == 'user')
