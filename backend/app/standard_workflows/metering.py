@@ -37,16 +37,9 @@ class Meter:
         """只向已获预占的动作交付一次申请。"""
         ref = action.work.ref
         with self._lock:
-            latest = facts.operation
-            if latest and (latest.key != self.operation.key or latest.operation_id != self.operation.operation_id):
-                return replace(self.accepted, action="stop", reason="operation_mismatch")
-            if latest and latest not in (self._initial, self.operation):
-                # 本地已推进时也不能用另一条分支覆盖未结调用。
-                if self.operation is self._initial:
-                    self.operation = latest
-                self.diverged = True
-            if self.diverged:
-                return replace(self.accepted, action="verify", reason="ledger_conflict")
+            blocked = self._prepare(action, facts)
+            if blocked:
+                return blocked
             result = self.rules().decide(facts.eligibility, facts.basis, action.feedback, work=action.work)
             if result.decision.action != "continue" or result.decision.reason != "reserved":
                 return result.decision
@@ -87,3 +80,33 @@ class Meter:
             receipt = self.rules().receipt(ref, event)
             self.operation = self.operation.apply(self.accepted, receipt.ledger)
         return receipt.reason
+
+    def _prepare(self, action, facts):
+        latest = facts.operation
+        if latest and (latest.key != self.operation.key or latest.operation_id != self.operation.operation_id):
+            return replace(self.accepted, action="stop", reason="operation_mismatch")
+        if latest and latest not in (self._initial, self.operation):
+            # 本地已推进时也不能用另一条分支覆盖未结调用。
+            if self.operation is self._initial:
+                self.operation = latest
+            self.diverged = True
+        if self.diverged:
+            return replace(self.accepted, action="verify", reason="ledger_conflict")
+        return self._replan(action, facts) if facts.plan is not None else None
+
+    def _replan(self, action, facts):
+        """先核未决回执，避免同一份计划再次占用已启动的份额。"""
+        rules = self.rules()
+        if rules.ledger.calls:
+            prior = rules.decide(facts.eligibility, facts.basis, action.feedback).decision
+            if prior.action == "verify" and prior.reason != "review_goal":
+                return prior
+        try:
+            planned = ae.plan_budget(rules.ledger.budget, facts.plan)
+        except ValueError:
+            return replace(self.accepted, action="stop", reason="invalid_plan")
+        ledger = replace(rules.ledger, budget=planned.budget)
+        self.operation = self.operation.apply(self.accepted, ledger)
+        if action.work.step is not None and action.work.step not in facts.plan:
+            return replace(self.accepted, action="stop", reason="step_not_planned")
+        return None
