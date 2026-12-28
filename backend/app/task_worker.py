@@ -2163,7 +2163,8 @@ class TaskWorker:
                     raise DirectingOutputError('任务已取消，停止结构纠错')
             args = {**args, 'structure_checkpoint': checkpoint}
         work = (execute, llm, args) if execute else (generate_script_result, task.kind, llm, args)
-        if self.tracing and task.kind in ("chapter_idea", "script_simplify", "chapter_analysis", "shooting_direction", "directing_divide"):
+        if self.tracing and (task.kind in ("chapter_idea", "script_simplify", "chapter_analysis", "shooting_direction", "directing_divide")
+                             or task.target_type in ("storyboard_objects", "storyboard_clues", "storyboard_organization")):
             from app.worker_tracing import execute_thread
             work = (execute_thread, self.tracing, *work)
         future = asyncio.wrap_future(self.text_pool.submit(*work))
