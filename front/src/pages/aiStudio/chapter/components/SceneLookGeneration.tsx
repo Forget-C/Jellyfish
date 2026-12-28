@@ -11,7 +11,7 @@ export function SceneLookGeneration({ projectId, look, actor, disabled, refresh,
   const t = useUiText()
   const [open, setOpen] = useState(false)
   return <>
-    <Button disabled={disabled} onClick={() => setOpen(true)}>{t(remake ? '前往重制' : '生成新造型')}</Button>
+    <Button disabled={disabled} onClick={() => setOpen(true)}>{t(remake ? '前往重制' : look.images.length ? '原套补图' : '生成新造型')}</Button>
     {open && <ResourceEditorDrawer open drawer kind="character" assetId={look.character_id} projectId={projectId}
       initialLook={look} initialTrialActorId={remake ? actor?.id : undefined}
       generationContext={(id, count) => <Review id={id} actor={actor} count={count} remake={remake} />}
