@@ -97,6 +97,16 @@ try {
   assert.ok(!content.includes('阿青'))
   assert.match(content, /小林.*说话人.*仅出声.*座机.*电话.*停两拍再答.*等等/)
   for (const row of [/小林.*青年.*眼镜跌碎/, /小林.*青年.*等等/, /老林.*老年.*拄杖迎接/, /小林.*阶段待定.*转身/]) assert.match(content, row)
+  await objects(page).getByLabel('按剧本场次筛选').selectOption('s1', { timeout: 4000 })
+  await objects(page).getByLabel('按对象或剧本称呼筛选').fill('老林')
+  assert.match(await objects(page).innerText(), /老林.*老年.*拄杖迎接/)
+  assert.doesNotMatch(await objects(page).innerText(), /小林|护士长/)
+  await page.getByLabel('本次工作第 2 场').check()
+  await button('返回画布列表').click()
+  assert.deepEqual(await send(path + '/shooting-plans'), [])
+  await button('新建拍摄方案').click()
+  await objects(page).getByText('诊室', { exact: true }).waitFor()
+  assert.equal(await objects(page).getByLabel('按对象或剧本称呼筛选').inputValue(), '')
   await page.getByRole('textbox', { name: '制作对象名称' }).fill('录音机')
   await page.getByRole('combobox', { name: '适用场次' }).selectOption('s2')
   const createdPlan = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/shooting-plans/'))
@@ -219,13 +229,17 @@ try {
   await page.reload()
   await button(plan.name).click()
   assert.equal(await page.getByRole('textbox', { name: '转交者', exact: true }).inputValue({ timeout: 3000 }), '林渡')
-  const propRequest = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/shooting-plans/'))
+  const propRequest = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(new URL(target).pathname))
   await button('保存用途').click()
   await objects(page).getByText(/造型组成.*道具/).waitFor({ timeout: 4000 })
-  const propBody = (await propRequest).postDataJSON()
+  const receipt = await propRequest
+  assert.ok(receipt.ok(), await receipt.text())
+  const propBody = receipt.request().postDataJSON()
   const propPlan = await send(target)
   assert.deepEqual(propPlan.structured_script, detail.structured_script)
-  assert.deepEqual(propPlan.object_designs.at(-1).relations, [
+  assert.deepEqual(propPlan, (await receipt.json()).data)
+  const { scene_id, object_id } = propBody.object_design
+  assert.deepEqual(propPlan.object_designs.find(row => row.scene_id === scene_id && row.object_id === object_id).relations, [
     { item_id: 'i1', giver: '林渡', holder: '林渡', user: '林渡', missed: '阿旧', owner: '', receiver: '' },
   ])
   for (const patch of [{ item_id: 'i2' }, { owner: '人'.repeat(129) }, { image_id: 'unknown' }]) {

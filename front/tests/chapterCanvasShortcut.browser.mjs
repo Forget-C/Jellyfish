@@ -34,11 +34,30 @@ try {
     const plans = await send(path + '/shooting-plans')
     assert.equal(plans.length, count)
     await page.goto(url)
+    await page.getByRole('row').filter({ hasText: '清晨' }).getByRole('button', { name: '画布', exact: true }).click()
+    await click(count ? plans[0].name : '新建拍摄方案')
+    await page.getByRole('dialog', { name: '拍摄准备', exact: true }).waitFor()
+    await click('返回画布列表')
+    assert.deepEqual(await send(path + '/shooting-plans'), plans)
+    await page.goto(url)
     await click(/清晨 · 编辑章节/)
     if (!canvases) await click('剧本')
     await click(count ? '查看画布' : '进入拍摄准备')
     if (count) await page.getByRole('button', { name: plans[0].name, exact: true }).waitFor()
-    else await page.getByRole('dialog', { name: '拍摄准备', exact: true }).waitFor()
+    else {
+      await page.getByRole('dialog', { name: '拍摄准备', exact: true }).waitFor()
+      if (canvases) {
+        await click('返回剧本')
+        await page.getByRole('textbox', { name: '动作', exact: true }).first().fill('清晨，薄雾散去。')
+        const saving = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')
+        await click('保存并进入拍摄准备')
+        const receipt = await saving
+        assert.ok(receipt.ok(), await receipt.text())
+        await page.getByRole('dialog', { name: '拍摄准备', exact: true }).waitFor()
+        assert.equal((await send(path)).structured_script.scenes[0].items[0].text, '清晨，薄雾散去。')
+        assert.deepEqual(await send(path + '/shooting-plans'), [])
+      }
+    }
     return plans
   }
   for (const count of [0, 1]) {
