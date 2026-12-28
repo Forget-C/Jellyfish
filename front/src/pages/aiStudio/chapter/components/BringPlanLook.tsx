@@ -1,10 +1,10 @@
 import { Checkbox, Input, Space } from 'antd'
-import type { BringLook, CharacterLookRead, SharedLook } from '../../../../services/generated'
+import type { BringLook, CharacterLookRead, SharedLookRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
 export type LookContext = {
   objectId: string
-  candidates: SharedLook[]
+  candidates: SharedLookRead[]
   positions: (id: string) => string[]
 }
 
@@ -16,7 +16,7 @@ export function BringPlanLook({ context, source, value, change, disabled }: {
   const t = useUiText()
   const { candidates, objectId, positions } = context
   const current = candidates.find(row => row.id === value?.id)
-  const choose = (row?: SharedLook) => change({
+  const choose = (row?: SharedLookRead) => change({
     id: row?.id ?? crypto.randomUUID(), object_id: objectId, create: !row,
     name: row?.name ?? source.name, description: row?.description ?? source.description ?? '',
     source_name: source.name, source_description: source.description ?? null,
@@ -48,6 +48,8 @@ export function BringPlanLook({ context, source, value, change, disabled }: {
           onChange={e => change({ ...value, description: e.target.value })} /></label>
       </>}
       {value && current && <>
+        {current.imported_from?.look_id !== source.id &&
+          <small>{t('若造型差异明显，建议另建形象。仅换参考图可继续复用。')}</small>}
         <div>{affected.length ? [t('修改共享文字会影响本次出镜及以下使用位置'), ...affected].join(' · ') : t('当前仅本次出镜使用这一形象')}</div>
         {(['name', 'description'] as const).map(field => {
           const incoming = source[field]
