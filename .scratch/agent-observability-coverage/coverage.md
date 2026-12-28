@@ -48,19 +48,25 @@ python -m pytest -q tests/model_tracing.py tests/usage_tracing.py tests/takeover
 
 | 业务与在用入口 | 代表场景与待辨认区别 | 公共引用及专项归属 | 证据强度 | 负责票与复核点 |
 | --- | --- | --- | --- | --- |
-| S06b～f text.create_idea_task、create_text_optimization_task、create_text_consistency_check_task、精简及草稿与正式章分析 | 创意、编辑修复、分类、全文身份、故事角色、指代、事实特征、综合核对及大纲，区分选段、补查、跨段、拒绝、局部采用与保存 | P1～3，专项待补 | 精简部分可辨，余待验 | 20～24、39 对照原文、范围、首个拒绝及正式重读 |
-| S04a/b chapters.analyze_chapter_source、identity_proposals、create_project_identity | 跨章授权查证后更新候选，对照实际提供资料和正式应用，排除普通浏览 | P2、3 待补 | 待验 | 25 查权限变化和项目重读 |
-| S07 两类章节分析的 script 范围 | 既有规则、模型给规则、直接转换，核对原文映射、覆盖、保真、场界等待、修正及采用 | P1～3 待补 | 待验 | 26 [路由样本](../../backend/tests/agent_validation/test_script_routing.py)重读正式稿，迁移后交 P7 |
-| S08 chapters.generate_plan_direction、save_shooting_plan、directing.create_shooting_check_task | 要求与本次建议分列，核实导演统筹、专业候选、相互核对及采用 | P2、3 待补 | 待验 | 27 对照实际输入和计划重读，新增组合交 S02f.6 |
-| 章节画布与工作台 chapters.submit_storyboard_division_analysis、extract_storyboard_object_batch、organize_storyboard_objects，directing.preview_division、apply_scene_object_candidate | 划分复用或补查、逐场提取、线索补查、统一整理、预演与应用，失败后核独立保留成果 | P2、3 待补 | 待验 | 28、29 比对逐场回执及保留成果 |
-| S09a chapters.generate_chapter_storyboard、answer_chapter_storyboard、confirm_storyboard_review，directing.submit_storyboard_production | 草案结构、拆合、独立审查与修正复查，片段绑定参考，规则拼接与 Agent 编写、审查与采用分开 | P2、3 待补 | 待验 | 30、31 按镜头与片段重读，不外推交付 |
-| S05a generation_tasks.submit_actor_portrait、recover_portrait_delivery，character_looks.generate、derive、confirm_regeneration | 候选未建档、补图、新建、局改、衍生、换角重制、找回与明确选用 | P2、6 待补 | 待验 | 32 逐图核受控媒体实收及选用 |
-| S10a generation_canvases.compile_canvas_card、precheck_canvas、submit_canvas_run、run_canvas_check、run_check_batch | 试拍、镜头卡与生成卡、提示词更新、预检、单卡与集中提交，区分受理终态、验收建议和实际优化 | P2、3 待补 | 待验 | 35、36 核对运行回执、媒体实收和验收报告 |
-| 助手与实验室 session_transport.send_bound_turn、bound_snapshot，lab_chat.lab_stop、chat_sessions.reapprove_canvas_generation | 查证及工具裁剪、审批后动作、主回复与独立任务、停止恢复 | P4、5 待补 | 待验 | 37、38 重读轮次与动作，不重复包裹公共调用 |
-| S05b 已合入，character_looks.generate、choose_image、recover_look_delivery，chapters.save_shooting_plan | 普通换角零生成，主动补图后切场，迟到结果找回、逐图采用与场次重开 | P2、6 待补 | 待验 | 33 对照 34～40、56 的场次范围、受控实收与重读 |
-| S09b 已合入，chapters.deliver_first_shot、add_plan_shots、apply_prompt、get_increment_receipt | 首次、增量、同号重放、丢回执、局部续交、关联保存回滚，区分交付与实际生成 | P3 待补 | 待验 | 34 对照 58～64、69～70，两侧重读和零模型、零媒体实收 |
+| S06b～f text.create_idea_task、create_text_optimization_task、create_text_consistency_check_task、精简及草稿与正式章分析 | 创意、编辑修复、分类、全文身份、故事角色、指代、事实特征、综合核对及大纲，区分选段、补查、跨段、拒绝、局部采用与保存 | P1～3，专项样本已补 [20](issues/20-chapter-scope.md)、[39](issues/39-chapter-diagnostics.md) | b3eb2a395、f326e2985，创意候选、精简与稿件隔离，接管不重发首段。80 首败在 Reading 校验，F637 全文已采用但目标未完成 | 优化、一致性检查与修复缺独立实收，S01b.3 复核。事实判断交 S06g，一键分析交 S02f.5 |
+| S04a/b chapters.analyze_chapter_source、identity_proposals、create_project_identity | 跨章授权查证后更新候选，对照实际提供资料和正式应用，排除普通浏览 | P2、3，专项样本已补 [25](issues/25-project-evidence.md)、[39](issues/39-chapter-diagnostics.md) | f326e2985，第二笔才含获准摘要及项目人物。试算未写，称谓确认重放只新增一次 | 仅验授权样本，未据摘要推断大纲撤权。查证权限变更时复核 |
+| S07 两类章节分析的 script 范围 | 既有规则、模型给规则、直接转换，核对原文映射、覆盖、保真、场界等待、修正及采用 | P1～3，专项样本已补 [26](issues/26-script-conversion.md) | 9db9bd4a4，规则转换零调用，混合稿两笔，漏行局部修正。待答采用 409，答后重读可回查原文 | 规则标记可并存。S02f.2、.3 接入调度和恢复时复验 |
+| S08 chapters.generate_plan_direction、save_shooting_plan、directing.create_shooting_check_task | 要求与本次建议分列，核实导演统筹、专业候选、相互核对及采用 | P2、3，专项样本已补 [27](issues/27-professional-design.md) | 2b2afd53a，摄影受阻后协调产生候选，原任务保存 409，复核任务保存生效 | 未外推独立拍摄检查入口。S01b.3 核实缺证入口，组合生成和局部接续交 S02f.6 |
+| 章节画布与工作台 chapters.submit_storyboard_division_analysis、extract_storyboard_object_batch、organize_storyboard_objects，directing.preview_division、apply_scene_object_candidate | 划分复用或补查、逐场提取、线索补查、统一整理、预演与应用，失败后核独立保留成果 | P2、3，专项样本已补 [28](issues/28-scene-division.md)、[29](issues/29-object-organization.md) | a42079494、04e802773，补分类后划分 429，重试复用检查点。三场部分失败只整理两场，重试仅重提失败场。另核预演与应用复用数 | 独立工作台建议仍未保存。升级副本旧任务退出不覆盖现行草稿。替换时由 S02f.7 复核 |
+| S09a chapters.generate_chapter_storyboard、answer_chapter_storyboard、confirm_storyboard_review，directing.submit_storyboard_production | 草案结构、拆合、独立审查与修正复查，片段绑定参考，规则拼接与 Agent 编写、审查与采用分开 | P2、3，专项样本已补 [30](issues/30-storyboard-review.md)、[31](issues/31-segment-prompts.md) | 04e802773、4cd128aaf，合法修正四笔、拒绝三笔。拆合另核结构。双道具按片段绑定，规则草稿零请求，选卡批准后重读 | 拆合限本地结构样本。未穷举单段多图，交付见 S09b，媒体变化交 S10b |
+| S05a generation_tasks.submit_actor_portrait、recover_portrait_delivery，character_looks.generate、derive、confirm_regeneration | 候选未建档、补图、新建、局改、衍生、换角重制、找回与明确选用 | P2、6，专项样本已补 [32](issues/32-person-images.md) | f9965e37f，五笔图片，按创建号找回。局改未自动选主图，衍生复用文件，重制按新演员和原造型顺序取参考 | 选用及衍生零新增生成。场次选用另见 S05b，引用阻塞变化交 S12b |
+| S10a generation_canvases.compile_canvas_card、precheck_canvas、submit_canvas_run、run_canvas_check、run_check_batch | 试拍、镜头卡与生成卡、提示词更新、预检、单卡与集中提交，区分受理终态、验收建议和实际优化 | P2、3，专项样本已补 [35](issues/35-canvas-generation.md)、[36](issues/36-canvas-acceptance.md) | 00ca321cd、4f6027db0，单卡与集中各一图，参考顺序与像素相符。验收固定历史备选，手改未生成，第三次提交才实收新提示词 | 集中仅一项。视频与多项竞争缺本组实收，S01b.3 复核，实际交付后制作交 S10b |
+| 助手与实验室 session_transport.send_bound_turn、bound_snapshot，lab_chat.lab_stop、chat_sessions.reapprove_canvas_generation | 查证及工具裁剪、审批后动作、主回复与独立任务、停止恢复 | P4、5，专项样本已补 [37](issues/37-lab-dialogue.md)、[38](issues/38-assistant-approval.md) | 8a5938033、04e802773，摘要与工具回读对照下一笔实收。主答后后台精简独立执行。预演未写，通过后等答续接，重复答复未增请求 | 图片及审批用原生内存，后台另验跨进程。快照重开未模拟进程重启，双向调用交 S02f.4，正式助手交 S11 |
+| S05b 已合入，character_looks.generate、choose_image、recover_look_delivery，chapters.save_shooting_plan | 普通换角零生成，主动补图后切场，迟到结果找回、逐图采用与场次重开 | P2、6，专项样本已补 [33](issues/33-scene-looks.md) | 4ba1c64c0，两场换角后找回原演员迟到图，明确选图只改第二场。主动正面和补侧面各一笔，换角、选用零新增 | b388f1d94 已含 34～40、56。局改重制、撤权及部分失败补交不据本组重判，选角规则变更再验 |
+| S09b 已合入，chapters.deliver_first_shot、add_plan_shots、apply_prompt、get_increment_receipt | 首次、增量、同号重放、丢回执、局部续交、关联保存回滚，区分交付与实际生成 | P3，专项样本已补 [34](issues/34-canvas-delivery.md) | 3fe9398f4，首交丢响应按操作号重取，异参 409。注入回执失败两侧回滚，同号补一位置，增量重放修订只进一次，交付零模型和媒体 | 920030786 已含 58～64、69～70。未逐类复跑增量、并发权限或删除竞争，交付规则变更再验 |
 
-S05b 与 S09b 沿用[联合审查](../shooting-plan-canvas-delivery/evidence/joint-casting.md)的历史限制。40 按实际已合入范围核对各行，新增功能由 18 交接，新编排、新入口和真实质量均不从本表推定已验。
+### 存量证据的使用范围
+
+[40](issues/40-existing-handoff.md) 在 `04e802773` 汇合。各行版本对应链接内的独立样本，通常以回环实收、业务重读和进程外 OTLP 交叉核对，例外见各行。已核仅限所列区别，缺证项仍待验。共享模型、工具与执行只查一次，沿用[公共交付](issues/19-shared-handoff.md)。S05b 与 S09b 沿用[联合审查](../shooting-plan-canvas-delivery/evidence/joint-casting.md)的历史限制。
+
+- 章节按任务回执的 `task.id` 查执行及核对结果，待核关系不得计为已用关系。另按本次 PATCH 请求查 `outline.adopt` 与 `outline.summary_formal`，对照正式章重读。位置 2 含人工修改，位置不证明逐字采用，也不假设保存与分析共用 Trace。
+- 拍摄方案按摄影任务查 `design.status`，从复核任务的 `design.coordinated_from` 回到受阻任务。分开看要求、建议和协调方法，再用各自任务号对照 PUT 状态与方案重读。
+- 无实收样本留待验。受限正文、非安全编号及超限列表按各票规则省略。若业务已发生而记录缺失，先查当前入口与导出白名单，再用独立接收端对照采样、进程退出和导出故障，无法区分时保留未知。公共缺失交 S01b，专业差异交功能票。未合入的新编排见下表，不能沿用旧入口结论。
 
 ## 增量功能交接
 
