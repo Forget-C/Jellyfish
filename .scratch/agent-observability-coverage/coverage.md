@@ -18,15 +18,31 @@
 
 | 编号、宿主与入口 | 代表场景与区别 | 接入归属 | 证据强度 | 负责票与复核点 |
 | --- | --- | --- | --- | --- |
-| P1 受理与领取，text.create_text_simplification_task、chapters.retry_chapter_simplification_task、analyze_chapter_draft | 后台首交、重送、冲突、换 Worker，区分排队、重放和实际领取 | 精简公共已覆盖，草稿交接及重试需复查 | 精简已核，其他部分可辨 | 02、04、05 跨进程交接、并发及恢复 |
-| P2 共享执行，精简和正式章经 TaskWorker、ExecutionControl | 结构不符备用发送、技术重试与拒绝，核对实发、已收、未知、复用及实际停因 | 精简专用回调已覆盖，其他待补 | 部分可辨，仅精简有本版对照 | 03、06、07、09～13 依实收与工具反馈查重复计量、迟到及停因 |
-| P3 章节与拍摄宿主，chapters.analyze_chapter_source、directing.create_division_task | 分段并行、批量与非 Harness 操作，核对局部成果、定向修正与累计 | 待补 | 待验，正式章为补前对照 | 02～05、20～31 首笔调用及汇合后重读 |
-| P4 实验室，session_transport.send_bound_turn、compact_bound_session、subscribe_bound | text 试模、直接聊天、多模态断流、压缩、工具转后台，区分当轮结束与独立任务 | 待补 | 待验，12 仅有旧业务样本 | 08、09、37 流事件、重连快照和任务回执 |
-| P5 画布助手，session_transport.answer_bound_turn、chat_sessions.decide_assistant_proposal | 主答、Skill、专业委派、复核、预演、等答重开与批准，核对是否真正执行 | 待补 | 待验 | 10、11、38 决定后重读动作和下一轮输入 |
-| P6 旧入口与替代，原实验 variant、candidate_requests → 当前正式章默认分析与受限续办 | 对比旧参数拒绝和有效默认请求，旧角色图片生产转演员档案照及定妆照 | 旧实验已退出，现行替代待补 | [旧实验退役](../agent-execution-cutover/evidence/11.md)部分可辨，当前替代待验 | 18、19、32、41 复查实际可受理范围，不重开旧开关 |
-| P7 [标准流程](../../backend/app/standard_workflows/) assemble、completion.conclude | 直接执行确定性分支、合流、局部阻塞、复用和先查回执 | 基础图待补，业务迁移未接入 | 待验 | 14、15 运行基础图，不虚构模型、库或 Worker。S02f.2、.3 接入后复查 |
+| P1 受理与领取，text.create_text_simplification_task、chapters.retry_chapter_simplification_task、analyze_chapter_draft | 后台首交、重送、冲突、换 Worker，区分排队、重放和实际领取 | 精简、草稿及接续已接入 | Phoenix 验精简交接、取消。按 task.id、合规 request.id 查 receipt.reused 与 task.execute，重送不代表新执行。草稿及重试见 05 | 02、04、05 跨进程交接、并发及恢复 |
+| P2 共享执行，精简和正式章经 TaskWorker、ExecutionControl | 结构不符备用发送、技术重试与拒绝，核对实发、已收、未知、复用及实际停因 | 模型与执行决定已接入 | 内存按调用查 llm.token_count.*、workflow.reason，回环 OTLP 按 task.id 查 task.recovery、task.receipt。缺失用量不可算零，费用另查 | 03、06、07、09～13 依实收与工具反馈查重复计量、迟到及停因 |
+| P3 章节与拍摄宿主，chapters.analyze_chapter_source、directing.create_division_task | 分段并行、批量与非 Harness 操作，核对局部成果、定向修正与累计 | 章节代表路径已接入 | 回环 OTLP 按任务和同链 output.schema、output.location、output.outcome 对照 output.adoption。交付按合规 request.id 查 receipt.found、receipt.reused（34）。不能外推拍摄批量及并行汇合 | 02～05、20～31 首笔调用及汇合后重读 |
+| P4 实验室，session_transport.send_bound_turn、compact_bound_session、subscribe_bound | text 试模、直接聊天、多模态断流、压缩、工具转后台，区分当轮结束与独立任务 | 流式与工具转后台已接入 | 内存按合规 turn.id 查 stream.outcome，回环 OTLP 按 tool.call.id 对照独立 task.id。压缩、重连另验 | 08、09、37 流事件、重连快照和任务回执 |
+| P5 画布助手，session_transport.answer_bound_turn、chat_sessions.decide_assistant_proposal | 主答、Skill、专业委派、复核、预演、等答重开与批准，核对是否真正执行 | 工具、技能与委派已接入 | 内存从 turn.id 沿父子关系查 tool.call.id、skill.id、skill.outcome、specialist.role。建议返回不证明批准或执行 | 10、11、38 决定后重读动作和下一轮输入 |
+| P6 旧入口与替代，原实验 variant、candidate_requests → 当前正式章默认分析与受限续办 | 对比旧参数拒绝和有效默认请求，旧角色图片生产转演员档案照及定妆照 | 旧实验已退出，正式分析已接入 | [旧实验退役](../agent-execution-cutover/evidence/11.md)按 HTTP 422 与当前任务回执、实收对照。有效任务同 P3，拒绝不保证有任务号。人物替代按 task.id、person.action 查，见 32 回环 OTLP | 18、19、32、41 复查实际可受理范围，不重开旧开关 |
+| P7 [标准流程](../../backend/app/standard_workflows/) assemble、completion.conclude | 直接执行确定性分支、合流、局部阻塞、复用和先查回执 | 基础图已接入，业务迁移另验 | 内存按同次 Trace 内 workflow.node、workflow.dependencies、workflow.received、workflow.recovery 查分支。无跨进程或持久回执证明 | 14、15 运行基础图，不虚构模型、库或 Worker。S02f.2、.3 接入后复查 |
 
 **补前对照**　正式章 POST `/api/v1/studio/chapters/{chapter_id}/analysis/tasks` 可提交并接续。[受理路由](../../backend/app/api/v1/routes/studio/chapters.py)与[导出筛选](../../backend/app/observability.py)比对，当前仅有精简、章节精简重试和草稿分析路由，任务筛选仅含精简及草稿分析。[Worker](../../backend/app/task_worker.py) 只给精简装配模型回调。静态确认缺口，未凭空白记录判定无调用。02 用同一正式章入口和[合成查证场景](../../backend/tests/agent_validation/test_feedback_search.py)核对实际交接。
+
+### 独立复现与首败定位
+
+[19 票](issues/19-shared-handoff.md)在 37a976650 上复核，随后同步 e11a63fda 和 687571bae 复查交付、任务交接及人物替代。按[本地联验](../../deploy/phoenix/README.md#后端独立联验)准备干净 backend，串行执行下列命令。仅第一行需要独占已确认的本机 Phoenix。其余使用临时回环接收端或进程内导出，不能在 Phoenix 中回查。只用获准合成材料。
+
+```sh
+python -m unittest tests.api_phoenix.Reception.test_handoff tests.continuity_phoenix.Continuity.test_cancel
+python -m pytest -q tests/agent_validation/test_cutover_switches.py::test_formal_policy
+python -m pytest -q tests/stream_tracing.py tests/tool_tracing.py tests/skill_tracing.py tests/delegation_tracing.py tests/delegation_background.py
+python -m pytest -q tests/workflow_tracing.py tests/workflow_recovery_tracing.py tests/decision_tracing.py
+python -m pytest -q tests/model_tracing.py tests/usage_tracing.py tests/takeover_tracing.py tests/output_tracing.py tests/delivery_tracing.py
+```
+
+1. 先保存版本、时间窗、公开任务或轮次编号及首个异常状态。旧任务从 `GET /api/v1/film/tasks/{task_id}/status`、`/result` 查原回执，勿重发取证。按上表在对应接收端筛选，Phoenix 可查 `/v1/projects/jellyfish/spans`，核对时间窗与分页，再按 Trace ID 和父子 ID 区分原执行、复用和新尝试。早期回执可能没有父级，保留期、采样、批量延迟与丢弃也会造成空查。
+2. 从首次不同的受理、领取、实际请求、模型返回、工具反馈、校验、采用依次定位。先用回环实收核对次数与输入，再看模型层单次用量，勿与 HTTP 或任务合计重复相加。HTTP 成功后仍可能校验拒绝或基线变化未采用。工具循环用调用号对照下一次实收，分支按依赖判断，勿按到达时间拼接并行任务。只保存差异结论，省略、不安全或截断的字段不可推断。
+3. 开关与故障对照见 17，在独占环境执行 `python -m unittest tests.export_failures.Isolation.test_matrix tests.export_failures.Isolation.test_rejection tests.export_failures.Isolation.test_reload`。以精简和流式轮次的关闭组对照显式禁用、正常开启、缺依赖、配置错误、断连、拒收及重载，比较业务结果、实收次数、退出与资源。其他宿主未逐项注入。结束后按[手动调试](../../deploy/phoenix/README.md#隔离环境手动调试)停止两个进程、撤销临时端点、停止 Phoenix 并普通重启。保留专用卷。41～49 负责同版复核，48 首次人工看界面。
 
 ## 十一类存量业务
 
