@@ -4,7 +4,7 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|31|34|35|37|38|40|42|44|55)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|31|34|35|37|38|40|42|43|44|55)\w*$/)
 const stop = process.argv.includes('--stop-look')
 const late = process.argv.includes('--late-look')
 if (late) assert.ok(['switch', 'cast', 'select', 'takeover', 'member'].includes(process.env.LATE_CASE))
@@ -218,11 +218,12 @@ async function run() {
     }
     return
   }
-  if (late || process.argv.includes('--append-look')) {
+  const race = process.argv.includes('--race-look')
+  if (late || race || process.argv.includes('--append-look')) {
     const { checkAppend } = await import('./plan-append-look.mjs')
     try {
       if (late) await cast(first, candidate)
-      await checkAppend({ late, page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url })
+      await checkAppend({ race, twin, late, page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url })
     } catch (error) {
       console.log(await page.locator('body').innerText())
       await page.screenshot({ path: output + '/failed.png' })

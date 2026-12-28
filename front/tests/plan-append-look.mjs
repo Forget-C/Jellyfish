@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { assignActor, editLook } from './lookConfirmations.mjs'
 import { actorPhotos } from './lookActorPhotos.mjs'
 
-export async function checkAppend({ switchCast, late, page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url }) {
+export async function checkAppend({ race, twin, switchCast, late, page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url }) {
   const character = studio + '/entities/character/' + role
   await assignActor(send, character, candidate.id)
   const { picture, photo: portrait } = actorPhotos(await device(), studio, send)
@@ -15,6 +15,7 @@ export async function checkAppend({ switchCast, late, page, api, studio, read, s
   }
   const save = (name, images) => send(looks + '/confirm-uploads', { name, images, request_id: crypto.randomUUID() })
   const old = await save('工装', [await stage('green', candidate), await stage('orange', candidate, 'LEFT')])
+  if (race) Object.assign(old, await send(looks + '/' + old.id + '/uploads', { images: [await stage('pink', candidate, 'LEFT')] }))
   if (switchCast) {
     await editLook(send, looks + '/' + old.id, { description: '巡夜工装', costume: '夹克', props: '眼镜', hair_makeup: '短发' })
     if (!(await read(looks)).some(row => row.name === '试妆')) await save('试妆', [await stage('gold', {})])
@@ -27,7 +28,8 @@ export async function checkAppend({ switchCast, late, page, api, studio, read, s
   await page.getByLabel('参考用途').fill('旧工装')
   const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url() === first.target)
   await button('保存到本次出镜').click()
-  let plan = (await (await saved).json()).data
+  const fixed = await saved
+  let plan = (await fixed.json()).data
   await assignActor(send, character, usual.id)
   assert.equal((await read(character)).default_actor_id, usual.id)
   assert.deepEqual(await read(first.target), plan)
@@ -74,12 +76,16 @@ export async function checkAppend({ switchCast, late, page, api, studio, read, s
     assert.equal(prompt, rendered.execution_prompt)
     await page.screenshot({ path: output + '/' + target.name + '.png' })
     const pending = page.waitForResponse(r => r.url().endsWith('/' + target.id + '/tasks'))
-    if (late) await send(controls, { media_hold: true })
+    if (late || race) await send(controls, { media_hold: true })
     await generate.click()
     const response = await pending
     assert.ok(response.ok(), await response.text())
     const input = response.request().postDataJSON()
     const { task_id } = (await response.json()).data
+    if (race) {
+      const { interleave } = await import('./plan-cast-race.mjs')
+      plan = await interleave({ page, send, read, controls, count, prompt, fixed, plan, character, usual, twin, candidate, looks, target, device })
+    }
     if (late) {
       const { changeDuringDelivery } = await import('./plan-late-look.mjs')
       plan = await changeDuringDelivery({ submission: response, device, page, api, studio, send, read, plan, controls, count, task_id, first, candidate, usual, portrait, url, open, button, output, prompt })
@@ -102,6 +108,11 @@ export async function checkAppend({ switchCast, late, page, api, studio, read, s
     assert.equal(result.status, 'succeeded')
     assert.equal(result.outputs[0].delivery_status, 'published')
     const image = look.images.find(row => row.file_id === result.outputs[0].file_id)
+    if (race) {
+      assert.equal(image.is_primary, false)
+      assert.equal(image.is_view_default, false)
+      assert.equal(new Set(look.images.map(row => row.file_id)).size, look.images.length)
+    }
     assert.equal(image.view_angle, angle)
     assert.equal(image.actual_actor?.id, actor)
     assert.equal(look.tasks.find(row => row.task_id === task_id).archived_file_id, image.file_id)
@@ -123,6 +134,14 @@ export async function checkAppend({ switchCast, late, page, api, studio, read, s
     const enabled = page.locator('button[aria-label^="选用定妆照"]:enabled')
     await claim.or(enabled).first().waitFor()
     if (await claim.isVisible()) await claim.click()
+    if (race) {
+      await page.getByText('项目默认演员 · ' + twin.name + ' · ' + twin.id).first().waitFor()
+      for (const [scope, actor] of [['本场选角', plan.production_objects.flatMap(o => o.uses).find(u => u.scene_cast).scene_cast],
+        ['本次动作选角', plan.production_objects.flatMap(o => o.uses).find(u => u.action_cast).action_cast]]) {
+        await page.getByText(scope + ' · ' + actor.character_name + ' · ' + actor.actor_name + ' · ' + actor.actor_id).first().waitFor()
+      }
+      await page.screenshot({ path: output + '/cast.png' })
+    }
     await open()
     await page.locator('figure img[src*="' + image.file_id + '"]').first().evaluate(img => img.decode())
     const changed = late && ['select', 'takeover', 'member'].includes(process.env.LATE_CASE)
@@ -130,6 +149,14 @@ export async function checkAppend({ switchCast, late, page, api, studio, read, s
       ? page.locator('figure').filter({ hasText: '多人' }).filter({ hasText: candidate.id }).getByRole('radio')
       : page.getByRole('radio', { name: /工装.*正面/ })
     assert.ok(await selected.isChecked())
+    if (race) {
+      await page.screenshot({ path: output + '/returned.png' })
+      assert.equal((await send(response.url(), input)).task_id, task_id)
+      assert.deepEqual(await list(), fresh)
+      assert.equal((await send(controls)).media_calls.length, count + 1)
+      assert.equal(result.outputs.length, 1)
+      assert.ok((await page.request.get(studio + '/files/' + image.file_id + '/download')).ok())
+    }
     if (late) {
       await page.screenshot({ path: output + '/returned.png' })
       assert.equal(basis.character_id, role)
@@ -153,7 +180,7 @@ export async function checkAppend({ switchCast, late, page, api, studio, read, s
     }
   }
   await submit(old, photo.file, 'identity', candidate.id, 'LEFT')
-  if (late) return
+  if (late || race) return
   const source = label => dialog.getByRole('checkbox', { name: '补图来源 · ' + label })
   await page.setViewportSize({ width: 390, height: 844 })
   await append(mixed.name)
