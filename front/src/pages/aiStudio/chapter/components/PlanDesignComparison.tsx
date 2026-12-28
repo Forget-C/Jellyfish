@@ -1,4 +1,4 @@
-import { useDeliveryRequest } from './useDeliveryRequest'
+import type { Deliver } from './useDeliveryRequest'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { SegmentReview, type SegmentDecision } from './SegmentReview'
 import { StructureReview } from './StructureReview'
@@ -170,12 +170,12 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
     }))
 }
 
-export function PlanDesignComparison({ plan, projectId, editToken, disabled, recordAddition }: {
+export function PlanDesignComparison({ plan, projectId, editToken, deliver, disabled, recordAddition }: {
+  deliver: Deliver
   recordAddition: (receipt: NonNullable<PlanRead['first_delivery']>) => void
   plan: PlanRead; projectId: string; editToken: string; disabled: boolean
 }) {
   const t = useUiText()
-  const deliveryRequest = useDeliveryRequest(plan, editToken)
   const [result, setResult] = useState<Snapshot | 'loading' | 'failed'>()
   const [selected, setSelected] = useState<Selected>({})
   const [choices, setChoices] = useState<Choices>({})
@@ -261,12 +261,10 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
     setSaving(true)
     setFeedback('')
     try {
-      const { data: receipt } = await StudioChaptersService.addPlanShots({
-        chapterId: plan.chapter_id, projectId, planId: plan.id,
-        requestBody: deliveryRequest({ revision: data.plan.revision, basis_version: data.plan.basis_version,
-          reviewed_canvas_revision: data.canvas.revision, resegment, ...first, additional }),
-      })
-      if (!receipt || receipt.canvas_id !== data.canvas.id) throw new Error(t('请重新打开方案核对交付结果'))
+      const receipt = await deliver({ revision: data.plan.revision, basis_version: data.plan.basis_version,
+        reviewed_canvas_revision: data.canvas.revision, resegment, ...first, additional })
+      if (!receipt) return
+      if (receipt.canvas_id !== data.canvas.id) throw new Error(t('请重新打开方案核对交付结果'))
       recordAddition(receipt)
     } catch (cause) {
       setFeedback(apiErrorMessage(cause))

@@ -1,3 +1,4 @@
+import { useDeliveryRequest } from './useDeliveryRequest'
 import { PlanDesignComparison } from './PlanDesignComparison'
 import { ProductionImpact } from './ProductionImpact'
 import { UndeliveredProgress } from './UndeliveredProgress'
@@ -128,7 +129,10 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   const last = useRef<DesignFocus>()
   const [draftTask, setDraftTask] = useState<string>()
   const [work, setWork] = useState<string[]>([])
-  const [delivery, setDelivery] = useState<string[]>([])
+  const openDelivered = (id: string, card?: string) => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id) +
+    (card ? '?' + new URLSearchParams({ card }) : '')))
+  const request = useDeliveryRequest(key, plan, chapter.project_id, ownership.editToken, recordAddition, openDelivered)
+  const [delivery, setDelivery] = useState<string[]>(request.scenes)
   const changeOrder = (order: string[]) => {
     setWork(ids => ids.filter(id => order.includes(id)))
     setDelivery(ids => ids.filter(id => order.includes(id)))
@@ -201,8 +205,9 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       {plan.sync_reviews.map((row, i) => <p key={i}>{row}</p>)}
     </details>}
     {plan && <p>{t('正在编辑拍摄方案，保存不会改动当前画布设计。试拍和画布修改也不会自动写回方案。')}</p>}
-    {plan?.first_delivery && <PlanDesignComparison recordAddition={recordAddition} editToken={ownership.editToken}
-      disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection}
+    {plan && request.notice}
+    {plan?.first_delivery && <PlanDesignComparison deliver={request.deliver} recordAddition={recordAddition} editToken={ownership.editToken}
+      disabled={request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
       key={[plan.id, plan.revision, plan.additions?.length].join('-')} plan={plan} projectId={chapter.project_id} />}
     {plan?.first_delivery && <Button disabled={busy}
       onClick={() => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, plan.first_delivery!.canvas_id), { state: { openCanvasDesign: true } }))}>
@@ -254,11 +259,11 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       {plan && !!delivery.length && <section aria-label={t('交付准备预览')}>
         <strong>{t('交付准备预览')}</strong>
         <UndeliveredProgress key={plan.id + ':' + plan.revision} plan={plan} locate={setFocus} delivery={delivery} projectId={chapter.project_id}
-          confirm={selection => <FirstPlanDelivery plan={plan} selection={selection} projectId={chapter.project_id} editToken={ownership.editToken}
-            disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection}
+          restored={request.preview} confirm={(selection, preview) => <FirstPlanDelivery plan={plan} selection={selection} projectId={chapter.project_id}
+            deliver={selection => request.deliver(selection, preview)}
+            disabled={request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
             recordAddition={recordAddition}
-            open={(id, card) => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id) +
-              (card ? '?' + new URLSearchParams({ card }) : '')))} />} />
+            open={openDelivered} />} />
         <Button onClick={() => setDelivery([])}>{t('取消拟交付')}</Button>
       </section>}
       {plan && !!delivery.length && <ShootingHandoff plan={plan} delivery={delivery} positions={positions} waits={waits}>

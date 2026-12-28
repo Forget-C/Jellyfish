@@ -425,6 +425,18 @@ async def _check_images(db, chapter, fixed, selected):
             raise HTTPException(409, "、".join(images[file_id]) + " · " + error.detail) from error
 
 
+async def receipt_for(db, chapter_id: str, plan_id: str, request_id: str) -> FirstDeliveryReceipt | None:
+    """只读当前主体在指定方案的原回执。无可见结果不能判定原请求未生效。"""
+    result = await db.scalar(select(PlanDeliveryReceipt.result).where(
+        PlanDeliveryReceipt.chapter_id == chapter_id,
+        PlanDeliveryReceipt.initiator_user_id == request_initiator(db),
+        PlanDeliveryReceipt.request_id == request_id,
+    ))
+    if not result or result.get("plan_id") != plan_id:
+        return None
+    return FirstDeliveryReceipt.model_validate(result)
+
+
 async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest, *, paired=False) -> FirstDeliveryReceipt:
     """先持章锁核实原操作。重放只返回历史结果，新的写入仍需持有编辑权并核对正式版本。"""
     operation = add_shots if paired else _first_delivery
