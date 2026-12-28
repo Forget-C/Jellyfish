@@ -91,6 +91,8 @@ def _bring_look(plan, object_id, change, source):
 async def choose_look_photo(db, chapter, plan, change):
     """在同一修订内核实所有选中位置。任何一处不合格都不写回。"""
     from app.services.chapters.shooting_plans import detail
+    if change.no_look_photo and change.photo:
+        raise HTTPException(422, "不能同时指定和停用定妆照")
     if change.retain and not change.photo:
         raise HTTPException(422, "请选择要保留的定妆照")
     if change.bring and not change.photo:
@@ -113,6 +115,9 @@ async def choose_look_photo(db, chapter, plan, change):
     saved = plan.design_data or {}
     previous = {(r["scene_id"], r["participant_id"], r["item_id"]): r for r in saved.get("_look_photos", [])}
     rows = [row for key, row in previous.items() if key not in targets]
+    # 无图决定只占用出镜位置，不登记文件引用。改选、解除和批量更新只清除目标位置。
+    omitted = [r for r in saved.get("_no_look_photos", [])
+               if (r["scene_id"], r["participant_id"], r["item_id"]) not in targets]
     verified = None
     script = view.structured_script
     items = {item.id: item for scene in script.scenes for item in scene.items}
@@ -124,6 +129,10 @@ async def choose_look_photo(db, chapter, plan, change):
                 continue
             target = choice.model_dump(include={"scene_id", "participant_id", "item_id"})
             original = previous.get(key, {})
+            if choice.no_look_photo:
+                if not use.character_id or not visual_position(use, items):
+                    raise HTTPException(422, "请核对出镜位置与制作角色")
+                omitted.append(target)
             if choice.photo:
                 role = use.character_id
                 method = next(((row.get("choice") or {}).get("method") for row in plan.object_designs or []
@@ -163,7 +172,7 @@ async def choose_look_photo(db, chapter, plan, change):
                     _bring_look(plan, obj.id, choice, source)
     if targets:
         raise HTTPException(422, "请选择本方案已列入的参与位置")
-    plan.design_data = dict(saved, _look_photos=rows)
+    plan.design_data = dict(saved, _look_photos=rows, _no_look_photos=omitted)
 
 
 async def show_photos(db, chapter, plan, view):
@@ -171,12 +180,16 @@ async def show_photos(db, chapter, plan, view):
     await show_actor_photos(db, chapter, plan, view)
     photos = {(row["scene_id"], row["participant_id"], row["item_id"]): row
               for row in (plan.design_data or {}).get("_look_photos", [])}
-    if not photos:
+    omitted = {(r["scene_id"], r["participant_id"], r["item_id"])
+               for r in (plan.design_data or {}).get("_no_look_photos", [])}
+    if not photos and not omitted:
         return view
     items = {item.id: item for scene in view.structured_script.scenes for item in scene.items}
     for obj in view.production_objects:
         for use in obj.uses:
-            row = photos.get((use.scene_id, use.participant_id, use.item_id))
+            key = use.scene_id, use.participant_id, use.item_id
+            use.no_look_photo = key in omitted
+            row = photos.get(key)
             if not row:
                 continue
             if (not row.get("borrowed") and use.character_id != row["character_id"]) or not visual_position(use, items):

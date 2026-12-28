@@ -19,6 +19,7 @@ export async function checkLookPhoto({ script, device, page, send, read, studio,
   const batch = (name, images) => send(url + '/confirm-uploads', { name, images, request_id: crypto.randomUUID() })
   const look = await batch('工装', [await add('red'), await add('green'), await add('blue')])
   const other = await batch('晚宴', [await add('yellow')])
+  if (process.argv.includes('--invalid-look')) await batch('工装', [await add('purple')])
   const base = url + '/' + look.id
   if (process.argv.includes('--bring-look')) await send(base, { description: '蓝色工装', expected: { description: null } }, 'PATCH')
   const [first, second, third] = (await read(url)).find(row => row.id === look.id).images
@@ -34,6 +35,9 @@ export async function checkLookPhoto({ script, device, page, send, read, studio,
     await page.waitForTimeout(600) // 等待弹窗入场动画结束，仅用于截图。
     await page.screenshot({ path: output + '/' + name + '.png' })
   }
+  if (process.argv.includes('--invalid-look')) return (await import('./plan-invalid-look.mjs')).checkInvalid({
+    page, dialog, read, send, target, button, open, capture, controls, before, second, third, base, detail,
+  })
   await dialog.getByRole('radio', { name: /晚宴/ }).waitFor()
   await dialog.getByText('晚宴', { exact: true }).waitFor()
   assert.match(await dialog.innerText(), /常用/)

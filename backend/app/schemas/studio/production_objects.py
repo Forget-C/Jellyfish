@@ -121,6 +121,7 @@ class LookPhotoChoice(BaseModel, extra="forbid"):
     participant_id: str
     item_id: str
     photo: FixedLookPhoto | None
+    no_look_photo: bool = Field(False, strict=True, description="仅与空图片一起提交，明确本次不用定妆照")
     retain: LookRetention | None = None
 
 
@@ -140,6 +141,7 @@ class ProductionUse(BaseModel):
     look_actor: LookActorRead | None = Field(None, exclude_if=lambda v: v is None)
     look_retained: bool = Field(False, exclude_if=lambda v: not v)
     look_photo_name: str | None = Field(None, exclude_if=lambda v: v is None)
+    no_look_photo: bool = Field(False, exclude_if=lambda v: not v, description="本次明确不用定妆照，独立于档案照")
     look_photo_unavailable: bool = Field(False, exclude_if=lambda v: not v)
     actor_photo: FixedActorPhoto | None = Field(None, exclude_if=lambda v: v is None)
     photo_unavailable: bool = Field(False, exclude_if=lambda v: not v)

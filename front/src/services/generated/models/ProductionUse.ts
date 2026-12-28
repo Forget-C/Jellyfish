@@ -13,6 +13,10 @@ export type ProductionUse = {
     look_actor?: (LookActorRead | null);
     look_retained?: boolean;
     look_photo_name?: (string | null);
+    /**
+     * 本次明确不用定妆照，独立于档案照
+     */
+    no_look_photo?: boolean;
     look_photo_unavailable?: boolean;
     actor_photo?: (FixedActorPhoto | null);
     photo_unavailable?: boolean;
