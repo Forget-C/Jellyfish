@@ -79,6 +79,8 @@ def provider(receipts, case, *, usage=None):
                 if message.get('content'):
                     output.append(dict(type='message', content=[dict(type='output_text', text=message['content'])]))
                 response = dict(id='resp_synthetic', status='completed', output=output)
+            if delivery == 'raw_json':
+                response = content
             if delivery == 'image':
                 response = {'data': [{'b64_json': content}]}
             if delivery == 'error' or isinstance(delivery, int):

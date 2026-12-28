@@ -64,6 +64,7 @@ async def test_direct(setup):
     assert call.attributes["gen_ai.response.model"] == receipt["response"]["model"]
     assert json.loads(call.attributes["llm.invocation_parameters"])["temperature"] == receipt["request"]["temperature"]
     assert call.attributes["gen_ai.response.finish_reasons"] == ("stop",)
+    assert call.attributes["llm.token_count.total"] == receipt["response"]["usage"]["total_tokens"]
 
 
 @pytest.mark.asyncio
@@ -127,6 +128,7 @@ async def test_agent(setup, host, monkeypatch):
     post, = [s for s in spans if s.kind == SpanKind.CLIENT]
     assert post.parent.span_id == call.context.span_id
     assert call.attributes["llm.model_name"] == receipt["request"]["model"]
+    assert usage_reports(spans) == [{"prompt": 120, "completion": 30, "total": 150}]
     if host == "simplify":
         from app.chains.agents.script_simplifier_agent import SCRIPT_SIMPLIFIER_PROMPT
         rendered, = [s for s in spans if s.attributes.get("openinference.span.kind") == "PROMPT"]
@@ -143,7 +145,12 @@ async def test_responses_retry(setup):
     from app.core.integrations.openai.responses import OpenAIResponses
 
     sdk, sink, receipts, replies, config = setup
-    replies.extend([("", 503), ("private-marker", "stop")])
+    replies.extend([("", 503), ({
+        "id": "resp_synthetic", "status": "completed",
+        "output": [{"type": "message", "content": [{"type": "output_text", "text": "private-marker"}]}],
+        "usage": {"input_tokens": 12, "output_tokens": 0, "total_tokens": "invalid",
+                  "input_tokens_details": {"cached_tokens": 4}, "currency": "EUR", "cost_micros": 999},
+    }, "raw_json")])
     params = {"max_retries": 1, "max_tokens": 20, "default_query": {"sig": "private-marker"},
               "default_headers": {"Cookie": "private-marker"}, "metadata": {"password": "private-marker"},
               "reasoning": {"summary": "private-marker"}}
@@ -161,6 +168,7 @@ async def test_responses_retry(setup):
     call, = [s for s in spans if s.attributes.get("openinference.span.kind") == "LLM"]
     attempts = [s for s in spans if s.kind == SpanKind.CLIENT and s.parent.span_id == call.context.span_id]
     assert [s.attributes["http.response.status_code"] for s in attempts] == [503, 200]
+    assert usage_reports(spans) == [{"prompt": 12, "completion": 0, "prompt_details.cache_read": 4}]
     assert "gen_ai.response.model" not in call.attributes and "llm.model_name" not in call.attributes
     assert json.loads(call.attributes["llm.invocation_parameters"]) == {"max_output_tokens": 20, "stream": False}
     assert all("private-marker" not in span.to_json() for span in spans)
@@ -226,3 +234,69 @@ async def test_chat_projection(setup):
     assert projected[0] == projected[3] == {"role": "user"}
     assert call.attributes["input.omitted"]
     assert all("private-marker" not in span.to_json() for span in spans)
+
+
+
+def usage_reports(spans):
+    reports = []
+    for span in spans:
+        counts = {k.removeprefix("llm.token_count."): v for k, v in span.attributes.items()
+                  if k.startswith("llm.token_count.")}
+        assert not any("cost" in k for k in span.attributes)
+        if span.attributes.get("openinference.span.kind") == "LLM":
+            reports.append(counts)
+        else:
+            assert not counts
+    return reports
+
+
+def test_candidates(setup):
+    from langchain_core.messages import HumanMessage
+    from app.core.integrations.langchain_chat import LangChainChatModelAdapter
+    from app.worker_tracing import execute_thread
+
+    sdk, sink, receipts, replies, config = setup
+    choices = [{"index": i, "message": {"content": text}, "finish_reason": "stop"}
+               for i, text in enumerate(("雨", "雪"))]
+    model = OpenAICompatibleChat(config, "gpt-4o", {}, httpx.AsyncClient)
+    adapter = LangChainChatModelAdapter(provider=model, model_name="gpt-4o")
+    for count in (7, 0):
+        replies.append(({"choices": choices, "usage": {"prompt_tokens": count}}, "raw_json"))
+        result = execute_thread(sdk, adapter.generate, [[HumanMessage(TEXT)]])
+        assert [g.text for g in result.generations[0]] == ["雨", "雪"]
+    assert [r["response"]["usage"]["prompt_tokens"] for r in receipts] == [7, 0]
+    sdk.force_flush()
+    assert usage_reports(sink.get_finished_spans()) == [{"prompt": 7}, {"prompt": 0}]
+
+
+async def test_continuation_without_cache_report(setup):
+    from app.core.integrations.openai.responses import OpenAIResponses
+
+    sdk, sink, receipts, replies, config = setup
+    replies.append(("完成", "stop"))
+    model = OpenAIResponses(config, "gpt-4o", {"use_previous_response_id": True}, httpx.AsyncClient)
+    result = await model.invoke([{"role": "assistant", "content": "雨", "response_id": "resp_synthetic"},
+                                 {"role": "user", "content": TEXT}])
+    assert result.choices[0].text == "完成"
+    receipt, = receipts
+    assert receipt["request"]["previous_response_id"] == "resp_synthetic"
+    sdk.force_flush()
+    assert usage_reports(sink.get_finished_spans()) == [{}]
+
+
+async def test_partial_usage(setup):
+    sdk, sink, receipts, replies, config = setup
+    model = OpenAICompatibleChat(config, "gpt-4o", {}, httpx.AsyncClient)
+    for usage in (
+        {"prompt_tokens": False, "completion_tokens": -1, "total_tokens": 2**63,
+         "prompt_tokens_details": {"cached_tokens": 0}},
+        {"prompt_tokens": 1, "completion_tokens": 0, "prompt_tokens_details": "invalid"},
+    ):
+        replies.append(({"choices": [{"message": {"content": "雨"}, "finish_reason": "stop"}],
+                         "usage": usage}, "raw_json"))
+        result = await model.invoke([{"role": "user", "content": TEXT}])
+        assert result.usage == usage
+    assert len(receipts) == 2
+    sdk.force_flush()
+    assert usage_reports(sink.get_finished_spans()) == [{"prompt_details.cache_read": 0},
+                                                        {"prompt": 1, "completion": 0}]
