@@ -509,7 +509,30 @@ class PlanIdentity(BaseModel):
     revision: int
 
 
+class FirstDeliveryRequest(BaseModel, extra="forbid"):
+    """仅提交所见范围与依据，镜头和剧本都从正式方案取。"""
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    scene_id: str
+    shot_id: UUID
+
+
+class FirstDeliveryReceipt(BaseModel):
+    """首次成功的固定对应，不随两侧后续修改漂移。"""
+    chapter_id: str
+    plan_id: str
+    revision: int
+    basis_version: str
+    scene_id: str
+    shot_id: UUID
+    canvas_id: str
+    canvas_revision: int
+    card_id: str
+
+
 class PlanSummary(PlanIdentity):
+    first_delivery: FirstDeliveryReceipt | None = Field(None, exclude_if=lambda value: value is None)
     updated_at: datetime
     scene_count: int
     storyboard_scene_count: int = Field(0, description="正式分镜覆盖全部条目且规则核对通过的场次数")
@@ -548,6 +571,7 @@ class ProductionHistory(BaseModel):
 
 
 class PlanRead(PlanIdentity):
+    first_delivery: FirstDeliveryReceipt | None = Field(None, exclude_if=lambda value: value is None)
     production_history: ProductionHistory | None = Field(None, exclude_if=lambda value: value is None)
     position_prompts: list[PositionPromptRead] = Field(default_factory=list, exclude_if=lambda value: not value)
     shot_issues: list[ShotIssue] = Field(default_factory=list, exclude_if=lambda value: not value)

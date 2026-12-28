@@ -429,6 +429,8 @@ class CanvasStore:
     async def delete(self, canvas_id: str, *, expected_revision: int) -> None:
         """删除前核实真实占用；历史、引用与文档在调用方事务内一起释放。"""
         canvas = await self.get(canvas_id, lock=True)
+        if (canvas.document.get('fixed_source') or {}).get('shooting_plan_id'):
+            raise HTTPException(409, '已交付的画布不能单独删除')
         await self.delete_record(canvas, expected_revision=expected_revision)
 
     async def delete_record(self, canvas: GenerationCanvas, *, expected_revision: int) -> None:

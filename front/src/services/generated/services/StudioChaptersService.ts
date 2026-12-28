@@ -17,6 +17,7 @@ import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
 import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAccess_';
 import type { ApiResponse_ExtractionPreview_ } from '../models/ApiResponse_ExtractionPreview_';
 import type { ApiResponse_FactUse_ } from '../models/ApiResponse_FactUse_';
+import type { ApiResponse_FirstDeliveryReceipt_ } from '../models/ApiResponse_FirstDeliveryReceipt_';
 import type { ApiResponse_IdentityImpact_ } from '../models/ApiResponse_IdentityImpact_';
 import type { ApiResponse_list_BatchChapter__ } from '../models/ApiResponse_list_BatchChapter__';
 import type { ApiResponse_list_ChapterImpact__ } from '../models/ApiResponse_list_ChapterImpact__';
@@ -67,6 +68,7 @@ import type { DuplicateChoice } from '../models/DuplicateChoice';
 import type { EditorCommand } from '../models/EditorCommand';
 import type { ExplanationSync } from '../models/ExplanationSync';
 import type { ExtractionSelection } from '../models/ExtractionSelection';
+import type { FirstDeliveryRequest } from '../models/FirstDeliveryRequest';
 import type { GenerationRequest } from '../models/GenerationRequest';
 import type { IdentityGroup } from '../models/IdentityGroup';
 import type { ObjectBatch } from '../models/ObjectBatch';
@@ -2839,6 +2841,40 @@ export class StudioChaptersService {
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Deliver First Shot
+     * 按正式方案的一场一镜创建独立可编辑的对应画布。
+     * @returns ApiResponse_FirstDeliveryReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static deliverFirstShot({
+        chapterId,
+        planId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        projectId: string,
+        requestBody: FirstDeliveryRequest,
+    }): CancelablePromise<ApiResponse_FirstDeliveryReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/first-delivery',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'project_id': projectId,
             },
             body: requestBody,
             mediaType: 'application/json',

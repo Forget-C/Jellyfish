@@ -9,7 +9,9 @@ import { PlanCarryEditor } from './PlanCarryEditor'
 import { useToolAdmission } from '../../directing/StoryboardToolAdmission'
 import { PlanShots } from './PlanShots'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
-import { useLocation } from 'react-router-dom'
+import { FirstPlanDelivery } from './FirstPlanDelivery'
+import { chapterCanvasLocation } from '../../directing/chapterNavigation'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { DesignLocation, type DesignFocus } from './designFocus'
 import { ShootingHandoff } from './ShootingHandoff'
 import { ShootingCues } from './ShootingCues'
@@ -116,6 +118,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   const { latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, savePrompt, changeShot, applyDesign, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
+  const navigate = useNavigate()
   const { state } = useLocation()
   const returning: DesignFocus | undefined = !directionTask && state?.returnPlan === initial?.id ? state?.designFocus : undefined
   const valid = !returning || script?.scenes.some(scene => shootingOrder.includes(scene.id) && (scene.id === returning.target ||
@@ -188,7 +191,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
         : !ready ? t('剧本身份待确认') : basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')}
       description={ready ? t('可准备专业设计和文字分镜。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
     {initial && <ShootingScriptChanges previous={initial.structured_script} current={chapter.structured_script}>
-      {plan && chapter.structured_script?.identity_basis?.status === 'confirmed' &&
+      {plan && !plan.first_delivery && chapter.structured_script?.identity_basis?.status === 'confirmed' &&
         <ScriptSync plan={plan} chapterVersion={chapter.basis_version} editToken={ownership.editToken} finish={() => leave(close)}
           disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection} />}
     </ShootingScriptChanges>}
@@ -244,6 +247,9 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
         <strong>{t('交付准备预览')}</strong>
         <UndeliveredProgress plan={plan} locate={setFocus} delivery={delivery} />
         <Button onClick={() => setDelivery([])}>{t('取消拟交付')}</Button>
+        <FirstPlanDelivery plan={plan} delivery={delivery} projectId={chapter.project_id} editToken={ownership.editToken}
+          disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection}
+          open={id => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id)))} />
       </section>}
       {plan && !!delivery.length && <ShootingHandoff plan={plan} delivery={delivery} positions={positions} waits={waits}>
         {proof && <ShootingContinuity handoff script={script} proof={proof} order={delivery} waits={waits}

@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AdoptedScript } from './AdoptedScript';
+import type { FirstDeliveryReceipt } from './FirstDeliveryReceipt';
 import type { ObjectDesignRead } from './ObjectDesignRead';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
@@ -24,6 +25,7 @@ export type PlanRead = {
     id: string;
     name: string;
     revision: number;
+    first_delivery?: (FirstDeliveryReceipt | null);
     production_history?: (ProductionHistory | null);
     position_prompts?: Array<PositionPromptRead>;
     shot_issues?: Array<ShotIssue>;

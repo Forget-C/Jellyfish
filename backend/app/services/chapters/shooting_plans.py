@@ -57,7 +57,7 @@ async def summaries(db: AsyncSession, chapter: Chapter) -> list[PlanSummary]:
     rows = await db.scalars(select(ShootingPlan)
                             .where(ShootingPlan.chapter_id == chapter.id)
                             .order_by(ShootingPlan.updated_at.desc(), ShootingPlan.id))
-    return [PlanSummary(id=row.id, updated_at=row.updated_at, name=row.name, revision=row.revision,
+    return [PlanSummary(id=row.id, first_delivery=row.first_delivery, updated_at=row.updated_at, name=row.name, revision=row.revision,
                         storyboard_scene_count=_storyboard_scene_count(row),
                         scene_count=len(row.structured_script["scenes"]),
                         current_script=AdoptedScript.model_validate(row.structured_script) == current)
