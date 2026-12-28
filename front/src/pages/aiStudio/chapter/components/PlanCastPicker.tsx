@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { StudioEntitiesService, type LocalCast, type LocalCastRead, type PlanActor, type PlanCast, type PlanRead, type ProductionUse } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
+import { LibraryImportDrawer } from '../../assets/components/ResourceCreateButton'
 import { ActorProfile, type Actor } from '../../assets/components/DefaultActor'
 import { ResourceCardMetadata, resourceSources } from '../../assets/components/ResourceCardMetadata'
 import { resolveAssetUrl } from '../../assets/utils'
@@ -58,6 +59,7 @@ function CastDialog({ local, saveLocal, place, text, projectId, plan, use, chara
   const [profile, setProfile] = useState<Actor>()
   const [selected, setSelected] = useState<Actor | null>()
   const [error, setError] = useState('')
+  const [importing, setImporting] = useState(false)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
@@ -92,6 +94,10 @@ function CastDialog({ local, saveLocal, place, text, projectId, plan, use, chara
 
   const locked = disabled || saving || usual === undefined ||
     (!inherit && (selected === undefined || (!local && current?.id === selected?.id)))
+  const assign = (id: string | null) => save({
+    character_id: characterId, scene_id: use.scene_id, participant_id: participant, item_id: use.item_id,
+    actor_id: id, expected_actor_id: current?.id ?? null, expected_default_actor_id: usual?.id ?? null,
+  })
   const submit = async () => {
     if (locked) return
     setSaving(true)
@@ -99,8 +105,7 @@ function CastDialog({ local, saveLocal, place, text, projectId, plan, use, chara
       const ok = local ? await saveLocal({
         scope, inherit, scene_id: use.scene_id, participant_id: participant, item_id: use.item_id,
         actor_id: inherit ? null : selected?.id ?? null, character_id: inherit ? characterId : target.id,
-      }) : await save({ character_id: characterId, scene_id: use.scene_id, participant_id: participant, item_id: use.item_id,
-        actor_id: selected?.id ?? null, expected_actor_id: current?.id ?? null, expected_default_actor_id: usual?.id ?? null })
+      }) : await assign(selected?.id ?? null)
       if (ok) close()
       else setError(t('保存失败，请重新打开核对选角。'))
     } finally { setSaving(false) }
@@ -109,6 +114,11 @@ function CastDialog({ local, saveLocal, place, text, projectId, plan, use, chara
     if (profile) setProfile(undefined)
     else if (!saving) close()
   }
+  if (importing) return <LibraryImportDrawer kind="actor" projectId={projectId} onClose={close}
+    casting={{ plan: plan.name, character: use.character_name ?? '', current: planActor ? label(planActor) : t('未选角') }}
+    onCreated={async id => {
+      if (!await assign(id)) throw new Error(t('保存失败，请重新打开核对选角。'))
+    }} />
   return <Modal open centered title={t(local ? '本场与动作选角' : '选择本项目演员')} onCancel={dismiss}
     modalRender={node => <div onKeyDown={event => {
       // 档案刚打开时焦点仍可能在选择器。图片预览有自己的键盘处理。
@@ -140,6 +150,7 @@ function CastDialog({ local, saveLocal, place, text, projectId, plan, use, chara
           {t('撤销本层指定')}</Button>}
         {inherit && <div role="status">{t('撤销后沿用')} · {fallback}</div>}
       </> : <div>{t('应用于本方案该角色未局部指定的出镜。保留项目默认、其他方案、已有定妆照和任务。')}</div>}
+      {!local && <Button disabled={disabled || saving || usual === undefined} onClick={() => setImporting(true)}>{t('从资产库导入演员')}</Button>}
       <Input placeholder={t('搜索演员')} allowClear disabled={saving} value={query}
         onChange={e => { setQuery(e.target.value); setPage(1) }} />
       <select aria-label={t('全部来源')} className="w-full rounded border border-solid border-gray-300 bg-transparent p-1"

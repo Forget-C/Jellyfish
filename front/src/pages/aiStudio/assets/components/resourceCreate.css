@@ -53,3 +53,8 @@
 .object-resource-picker-toolbar:empty { display: none; }
 .object-resource-picker-content { display: flex; flex-direction: column; min-height: 0; gap: 16px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 2px; }
 .object-resource-picker-content > * { flex-shrink: 0; }
+
+/* 方案导入从拍摄准备弹窗打开，抽屉和外侧点击区应位于该弹窗之上。 */
+.resource-editor-outside:has(+ .resource-editor-drawer .plan-actor-import),
+.resource-editor-drawer.ant-drawer:has(.plan-actor-import) { z-index: 1001; }
+.resource-selection-drawer .resource-editor-fields label.ant-radio-wrapper { display: inline-flex; gap: 0; }
