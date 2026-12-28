@@ -27,6 +27,10 @@ def independent(request):
     (13600, 3, 'resume-middle'), (13600, 3, 'resume-conflict'), (13600, 3, 'changed'),
 ])
 def test_organization_capacity(capacity, count, case):
+    run_capacity(capacity, count, case)
+
+
+def run_capacity(capacity, count, case, endpoint=None):
     assert not (BACKEND / '.env').exists()
     answers = [('{"clues":[]}', 'stop')] + [(independent, 'stop')] * 5
     resume = str(case).startswith('resume')
@@ -37,7 +41,7 @@ def test_organization_capacity(capacity, count, case):
     elif retry:
         answers[2] = ('', 400)
     answers = iter(answers)
-    with workload(answers, provider_handler=provider) as (client, database, receipts, launch):
+    with workload(answers, endpoint, endpoint, provider_handler=provider) as (client, database, receipts, launch):
         task, path, query, before, members, overview = organize(client, capacity)
         if resume:
             stop, sent = {'resume-first': ('call-3', 2), 'resume-middle': ('call-4', 3)}.get(
@@ -85,6 +89,7 @@ def test_organization_capacity(capacity, count, case):
             assert set(outcome['result']['omitted']) == set(members)
         assert opened['items'] == before
         assert {item['id'] for item in opened['report']['entries']} == set(members)
+        child = None
         if retry:
             failed = {row['id'] for row in batch(requests[1])}
             assert {item['id'] for item in opened['report']['entries'] if item['reason'] == 'failed'} == failed
@@ -114,6 +119,7 @@ def test_organization_capacity(capacity, count, case):
         assert {item['reason'] for item in opened['report']['entries']} == {'independent' if count else 'capacity'}
         if count == 3:
             assert {''.join(sorted(row['scene'] for row in batch(req))) for req in requests} == {'ab', 'ac', 'bc'}
+        return task, child
 
 
 @pytest.mark.parametrize('basis', ['duplicate', 'detail', 'related'])

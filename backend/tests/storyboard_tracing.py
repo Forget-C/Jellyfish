@@ -139,3 +139,16 @@ async def test_topology(request, tmp_path, monkeypatch, image_storage, scenario)
         return
     changes = [s.attributes['storyboard.change'] for s in sink.get_finished_spans() if s.name == 'storyboard.replan']
     assert changes == {'merge': ['merge'], 'accepted_change': ['split'], 'rejected_change': []}[scenario]
+
+
+def test_chapter_generation(receiver):
+    from tests.agent_validation.test_chapter_storyboard import selected_storyboards
+    from tests.chapter_scope_tracing import received
+    endpoint, batches = receiver
+    tasks = selected_storyboards(None, endpoint=endpoint)
+    spans = received(batches)
+    parents = {(s.trace_id, s.span_id) for s in spans if s.name.endswith('/generate')
+               and 'task.id' not in attributes([s], s.name)}
+    for task in tasks.values():
+        job, = [s for s in spans if s.name == 'task.execute' and attributes([s], s.name)['task.id'] == task]
+        assert (job.trace_id, job.parent_span_id) in parents

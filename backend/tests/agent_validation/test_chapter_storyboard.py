@@ -18,7 +18,7 @@ def test_selected_storyboards(limit):
     selected_storyboards(limit)
 
 
-def selected_storyboards(limit, timing=None):
+def selected_storyboards(limit, timing=None, endpoint=None):
     assert not (BACKEND / '.env').exists()
     lines = dict(a='镜1：伞。', b='蓝帽落地。', c='绿鞋落地。', d='雪花落地。')
     raw = ''.join(lines.values())
@@ -32,7 +32,8 @@ def selected_storyboards(limit, timing=None):
         return json.dumps(dict(shots=[dict(id='fall', excerpt=inputs['script_text'],
                                            object_ids=[item['id'] for item in inputs['objects']])]))
 
-    with storyboard_workload(reply, worker_env=task_cap(limit), provider_handler=stream_provider,
+    with storyboard_workload(reply, api_env=endpoint, worker_env={**(endpoint or {}), **task_cap(limit)},
+                             provider_handler=stream_provider,
                              mysql=bool(timing), interrupt_delivery=timing) as (client, database, receipts, launch):
         asyncio.run(seed_reference(database))
         data(client.patch(CHAPTER, json=dict(raw_text=raw,
@@ -138,6 +139,7 @@ def selected_storyboards(limit, timing=None):
             assert len(receipts) == len(sent) == 2
             retried = data(client.get('/api/v1/film/tasks/' + retry + '/result'))
             assert retried['error_code'] == 'chapter_budget_exhausted'
+        return ids
 
 
 @pytest.mark.parametrize('action', ['repair', 'reject', 'pending'])

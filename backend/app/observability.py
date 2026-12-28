@@ -16,6 +16,7 @@ from opentelemetry.trace import SpanContext, Status
 
 PERSON_TARGETS = ("appearance_candidate", "library_appearance_candidate", "actor_portrait", "character_look_image_slot")
 REQUEST_UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+DRAFT_ROUTE = "/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/"
 PLAN_ROUTE = "/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/"
 RECEIPT_ROUTES = (PLAN_ROUTE + "increment-receipts/{request_id}", PLAN_ROUTE + "delivery-receipts/{request_id}")
 DELIVERY_ROUTES = tuple(
@@ -294,7 +295,9 @@ def trace_receipt(task, reused):
     if not _traced_task(task):
         return
     # 同批会创建多项任务，不能用最后一项覆盖整次提交的身份。
-    if getattr(task, "target_type", None) not in ("storyboard_objects", "storyboard_clues", "storyboard_organization"):
+    target = getattr(task, "target_type", None)
+    batch = target == "chapter_draft_analysis" and task.input_snapshot.get("chapter_batch")
+    if not batch and target not in ("storyboard_objects", "storyboard_clues", "storyboard_organization", "storyboard_draft"):
         trace.get_current_span().set_attributes({**_identifiers(task), "receipt.reused": reused})
     if reused:
         return
@@ -432,9 +435,10 @@ class RequestBatch(BatchSpanProcessor):
         cancel = route.endswith(CANCEL_ROUTE) and "task.id" in attributes
         receipt = method == "GET" and route.endswith(RECEIPT_ROUTES)
         allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, PLAN_ROUTE + "direction-tasks", *DELIVERY_ROUTES,
+                   "/studio/chapters/analysis-batches", "/studio/chapters/analysis-batches/retry",
                    "/storyboards", "/storyboards/{task_id}/retry",
-                   "/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/object-batch",
-                   "/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/analysis",
+                   DRAFT_ROUTE + "objects", DRAFT_ROUTE + "object-batch", DRAFT_ROUTE + "object-organization",
+                   DRAFT_ROUTE + "object-organization/{task_id}/retry", DRAFT_ROUTE + "analysis", DRAFT_ROUTE + "generate",
                    "/studio/projects/{project_id}/directing/chapters/{chapter_id}/division/tasks")
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
         chapter = method == "POST" and (cancel or route.endswith(allowed))

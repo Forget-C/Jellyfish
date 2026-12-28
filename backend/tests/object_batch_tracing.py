@@ -43,3 +43,25 @@ def test_manual_adoption(receiver):
         stage = attributes([s for s in spans if s.parent_span_id in parents], name)
         assert stage['organization.before'] == report['before']
     assert stage['organization.reused'] == report['reused']
+
+
+def test_organization_retry(receiver):
+    from tests.agent_validation.test_organization_capacity import run_capacity
+    endpoint, batches = receiver
+    first, child = run_capacity(13600, 3, True, endpoint)
+    spans = received(batches)
+    for task, route in ((first, '/object-organization'), (child, '/object-organization/{task_id}/retry')):
+        job, = [s for s in spans if s.name == 'task.execute' and attributes([s], s.name)['task.id'] == task]
+        assert any(s.name.endswith(route) and s.span_id == job.parent_span_id and s.trace_id == job.trace_id
+                   for s in spans), route
+
+
+def test_single_extraction(receiver):
+    from tests.agent_validation.test_shooting_clues import run_clue_delivery
+    endpoint, batches = receiver
+    clue, extraction = run_clue_delivery('empty', endpoint)
+    spans = received(batches)
+    for task in (clue, extraction):
+        job, = [s for s in spans if s.name == 'task.execute' and attributes([s], s.name)['task.id'] == task]
+        assert any(s.name.endswith('/objects') and s.span_id == job.parent_span_id and s.trace_id == job.trace_id
+                   for s in spans)

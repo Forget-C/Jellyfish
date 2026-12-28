@@ -46,6 +46,10 @@ def answer(request):
 
 @pytest.mark.parametrize('mode', ['default', 'normal', 'changed', 'limited'])
 def test_shared_operation(mode):
+    run_shared_operation(mode)
+
+
+def run_shared_operation(mode, endpoint=None):
     def query(request):
         name, = [name for name in NAMES if name in str(request)]
         return lookup(dict(name=name, project=True), dict(name='未选身份', project=True))[0]
@@ -54,7 +58,7 @@ def test_shared_operation(mode):
     limit = {'default': 144, 'limited': 3}.get(mode, 4)
     env = {} if mode == 'default' else dict(tighten=json.dumps(dict(operation=dict(requests=limit))))
     run = audited_workload if mode == "limited" else workload
-    with run(replies, worker_env=env, provider_handler=provider) as (client, database, receipts, launch):
+    with run(replies, api_env=endpoint, worker_env={**(endpoint or {}), **env}, provider_handler=provider) as (client, database, receipts, launch):
         seed(client, database)
         questions = client.get(BASE + 'project-impacts?project_id=project').raise_for_status().json()['data']
         assert len(questions) == 2
@@ -145,3 +149,4 @@ def test_shared_operation(mode):
             assert client.patch(foreign, json=save).status_code == 409
             assert client.get(foreign).json()['data'] == before
         assert len(receipts) == expected
+        return [row['task_id'] for row in rows]

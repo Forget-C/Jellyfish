@@ -119,3 +119,15 @@ def test_selection_resume(receiver, resume):
     review_trace = attributes(spans, 'chapter.review')
     assert review_trace['chapter.segments'] == 2 and review_trace['chapter.reused_segments'] == int(resume)
     assert all('密'.encode() not in batch.SerializeToString() for batch in batches)
+
+
+def test_chapter_batch(receiver):
+    from tests.agent_validation.test_batch_ownership import run_shared_operation
+    endpoint, batches = receiver
+    tasks = run_shared_operation('default', endpoint)
+    spans = received(batches)
+    parents = {(s.trace_id, s.span_id) for s in spans if s.name.endswith('/analysis-batches')
+               and 'task.id' not in attributes([s], s.name)}
+    for task in tasks:
+        job, = [s for s in spans if s.name == 'task.execute' and attributes([s], s.name)['task.id'] == task]
+        assert (job.trace_id, job.parent_span_id) in parents
