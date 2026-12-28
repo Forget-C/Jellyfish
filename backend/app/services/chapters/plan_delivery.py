@@ -1044,10 +1044,21 @@ async def review_dynamic(db, chapter, plan_id, revision, canvas_revision, role, 
     return result
 
 
+def _dynamic_inputs(document, shot_id, role):
+    """按实际制作归属找到会展开本项共同文字的生成卡，供写入和撤销复核。"""
+    ids = {link.model_card_id for owner in document.cards
+           if isinstance(owner, ShotDesignCard) and owner.shot_id == shot_id for link in owner.productions}
+    return {card.id: CanvasStore.command_digest(card.prompt.model_dump(mode="json"))
+            for card in document.cards if isinstance(card, ModelCard) and card.id in ids and any(
+                isinstance(part, PromptInstruction) and part.command == "画布共同要求"
+                and part.parameters.get("role") == role for part in card.prompt.segments)}
+
+
 @_increment("apply_dynamic", DynamicUpdateReceipt)
 async def apply_dynamic(db, chapter, plan_id, body):
     """局部动态值按获准的方案镜头固定，跨场镜头必须确认涉及的每一场。"""
-    plan = detail(await _locked_plan(db, chapter, plan_id, body, paired=True))
+    row = await _locked_plan(db, chapter, plan_id, body, paired=True)
+    plan = detail(row)
     store = CanvasStore(db, chapter.project_id)
     canvas = await store.get(plan.first_delivery.canvas_id, lock=True)
     document = _paired_document(canvas, chapter, plan_id)
@@ -1063,6 +1074,7 @@ async def apply_dynamic(db, chapter, plan_id, body):
     shots = {s.id: s for s in plan.shots}
     affected = set()
     applied = []
+    changes = {}
     for key in body.shot_ids:
         shot = shots.get(key)
         scenes = {s.id for s in _shot_scenes(plan, shot)} if shot else set()
@@ -1077,6 +1089,8 @@ async def apply_dynamic(db, chapter, plan_id, body):
         affected.update(scenes)
         local = document.dynamic_requirements.setdefault(str(key), {})
         if local.get(body.role, document.design_requirements[body.role]) != group.text:
+            changes[str(key)] = {"before": local.get(body.role),
+                                 "inputs": _dynamic_inputs(document, str(key), body.role)}
             local[body.role] = group.text
             applied.append(key)
         if not local:
@@ -1084,17 +1098,13 @@ async def apply_dynamic(db, chapter, plan_id, body):
     if affected != set(body.scene_ids):
         raise HTTPException(409, "请确认所有受影响的场次")
     if applied:
-        changed = {str(key) for key in applied}
-        ids = [link.model_card_id for owner in cards.values() if owner.shot_id in changed for link in owner.productions]
-        await _check_inputs(store, canvas, document, [
-            card.id for card in document.cards if isinstance(card, ModelCard) and card.id in ids and any(
-                isinstance(part, PromptInstruction) and part.command == "画布共同要求"
-                and part.parameters.get("role") == body.role for part in card.prompt.segments)])
-        command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
-                             document=document.model_dump(mode="json"))
-        canvas = await store.save_scene_application(
-            canvas, command, store.command_digest(command.document), chapter_version=fixed.chapter_version,
-            evidence=StoryboardSaveEvidence(scene_sources=fixed_source_state(document)))
+        await _check_inputs(store, canvas, document, [key for change in changes.values() for key in change["inputs"]])
+        canvas = await _save_prompts(store, canvas, document)
+        dynamic = {"role": body.role, "common": document.design_requirements[body.role],
+                   "after": group.text, "shots": changes}
+        row.delivery_snapshot = dict(row.delivery_snapshot, undo={
+            "revision": canvas.revision, "dynamic": dynamic, "changes": {}})
+        await db.flush()
     return DynamicUpdateReceipt(canvas_id=canvas.id, canvas_revision=canvas.revision,
                                 shot_ids=applied, role=body.role, text=group.text)
 
@@ -1530,6 +1540,33 @@ def _restore_designs(document, designs, restored, skipped):
                 restored.append(key)
 
 
+async def _restore_dynamic(store, canvas, document, batch, restored, skipped):
+    """逐镜撤销局部覆盖。原来继承共同值时只解除覆盖，不能把旧共同值写回画布。"""
+    role = batch["role"]
+    for key, change in batch["shots"].items():
+        local = document.dynamic_requirements.get(key, {})
+        before = change["before"]
+        if (local.get(role) != batch["after"] or _dynamic_inputs(document, key, role) != change["inputs"]
+                or (before is None and document.design_requirements.get(role) != batch["common"])):
+            skipped.append(f"{key} · 动态文字或使用范围已变化")
+            continue
+        if before is None:
+            del local[role]
+        else:
+            local[role] = before
+        try:
+            await _check_inputs(store, canvas, document, change["inputs"])
+        except HTTPException as error:
+            if error.status_code not in (404, 409, 422):
+                raise
+            local[role] = batch["after"]
+            skipped.append(f"{key} · {error.detail}")
+            continue
+        if not local:
+            del document.dynamic_requirements[key]
+        restored.append(key)
+
+
 async def undo_delivery(db, chapter, plan_id, canvas_id, canvas_revision, delivery_revision):
     """同事务消费对应批次。仅将可恢复卡写为新修订，不改变方案和历史。"""
     row = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
@@ -1542,6 +1579,8 @@ async def undo_delivery(db, chapter, plan_id, canvas_id, canvas_revision, delive
     if canvas.revision != canvas_revision or undo.get("revision") != delivery_revision:
         raise HTTPException(409, "画布或交付批次已变化，请重新核对")
     restored, skipped = [], []
+    if dynamic := undo.get("dynamic"):
+        await _restore_dynamic(store, canvas, document, dynamic, restored, skipped)
     _restore_designs(document, undo.get("designs", {}), restored, skipped)
     for key, change in undo["changes"].items():
         try:

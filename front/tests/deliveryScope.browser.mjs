@@ -394,6 +394,23 @@ journey: try {
       assert.deepEqual(await read(canvas), sample)
       assert.deepEqual(await inputs(), cold)
       await limit(8)
+      const undo = async (batch, current = batch) => {
+        assert.equal(batch.delivery_undo_revision, batch.revision)
+        const receipt = await send(endpoint + '/undo-delivery' + query + '&canvas_id=' + first.canvas_id +
+          '&canvas_revision=' + current.revision + '&delivery_revision=' + batch.revision, {})
+        const after = await read(canvas)
+        assert.equal(after.revision, receipt.canvas_revision)
+        assert.equal(after.delivery_undo_revision, undefined)
+        console.log('动态撤销', receipt)
+        return { receipt, after }
+      }
+      await apply()
+      const single = await undo(await read(canvas))
+      assert.deepEqual(single.after.document, sample.document)
+      assert.deepEqual(await inputs(), cold)
+      await click('收起设计差异')
+      await click('查看设计差异')
+      await area.getByLabel('应用范围').selectOption('scene:later')
       await apply()
       assert.deepEqual(await inputs(), [cold[0], '原文。走廊暖黄光'])
       await area.getByLabel('应用范围').selectOption('scene:s7')
@@ -432,6 +449,19 @@ journey: try {
       await apply()
       assert.equal(request.shot_ids.length, 4)
       assert.deepEqual(await inputs(), ['原文。走廊柔光', '原文。走廊柔光'])
+      const batch = await read(canvas)
+      const manual = structuredClone(batch.document)
+      const protectedShot = plan.shots[0].id
+      manual.dynamic_requirements[protectedShot].direction = '手写蓝光'
+      manual.cards.push({ type: 'content.text', type_version: 1, id: 'notes', text: '非本次交付' })
+      await read(canvas, { request_id: crypto.randomUUID(), expected_revision: batch.revision, document: manual }, 'PUT')
+      const { receipt, after } = await undo(batch, await read(canvas))
+      assert.deepEqual(receipt.restored.sort(), plan.shots.slice(1).map(s => s.id).sort())
+      assert.equal(receipt.skipped.length, 1)
+      assert.ok(receipt.skipped[0].includes(protectedShot))
+      assert.deepEqual(await inputs(), ['原文。手写蓝光', '原文。走廊暖黄光'])
+      for (const shot of plan.shots.slice(1)) manual.dynamic_requirements[shot.id].direction = '走廊暖黄光'
+      assert.deepEqual(after.document, manual)
       assert.deepEqual((await read(history)).runs, runs)
       assert.deepEqual(await read(endpoint), plan)
       assert.deepEqual(await read(file), usages)
