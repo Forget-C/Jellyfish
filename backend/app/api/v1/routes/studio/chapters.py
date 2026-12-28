@@ -21,6 +21,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
+from app.schemas.studio.shooting_plans import PromptReplaceRequest, PromptReplaceReceipt
 from app.schemas.studio.shooting_plans import PromptFillRequest, PromptFillReview, PromptFillReceipt
 from app.schemas.studio.shooting_plans import VideoConfigReview, VideoConfigRequest, VideoConfigReceipt
 from app.schemas.studio.shooting_plans import FirstDeliveryRequest, FirstDeliveryReceipt, DesignUpdateRequest, DesignUpdateReceipt
@@ -979,6 +980,17 @@ async def review_prompt(
     chapter = await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")
     return success_response(await plan_delivery.review_prompt(db, chapter, str(plan_id)))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/replace-prompts", operation_id="replace_prompts")
+async def replace_prompts(
+    chapter_id: str, plan_id: UUID, body: PromptReplaceRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[PromptReplaceReceipt]:
+    """逐卡核对已有正文，一次确认选中的整份候选。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.replace_prompts(db, chapter, str(plan_id), body))
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/fill-prompt", operation_id="apply_prompt")

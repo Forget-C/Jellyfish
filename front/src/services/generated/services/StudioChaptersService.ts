@@ -40,6 +40,7 @@ import type { ApiResponse_PlanRead_ } from '../models/ApiResponse_PlanRead_';
 import type { ApiResponse_PlanSyncResult_ } from '../models/ApiResponse_PlanSyncResult_';
 import type { ApiResponse_PromptFillReceipt_ } from '../models/ApiResponse_PromptFillReceipt_';
 import type { ApiResponse_PromptFillReview_ } from '../models/ApiResponse_PromptFillReview_';
+import type { ApiResponse_PromptReplaceReceipt_ } from '../models/ApiResponse_PromptReplaceReceipt_';
 import type { ApiResponse_str_ } from '../models/ApiResponse_str_';
 import type { ApiResponse_SyncPreview_ } from '../models/ApiResponse_SyncPreview_';
 import type { ApiResponse_SyncReceipt_ } from '../models/ApiResponse_SyncReceipt_';
@@ -85,6 +86,7 @@ import type { PlanSave } from '../models/PlanSave';
 import type { PlanSync } from '../models/PlanSync';
 import type { ProjectUpdates } from '../models/ProjectUpdates';
 import type { PromptFillRequest } from '../models/PromptFillRequest';
+import type { PromptReplaceRequest } from '../models/PromptReplaceRequest';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
 import type { SourceAnalysisRequest } from '../models/SourceAnalysisRequest';
 import type { StopGeneration } from '../models/StopGeneration';
@@ -2941,6 +2943,40 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/fill-prompt',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Replace Prompts
+     * 逐卡核对已有正文，一次确认选中的整份候选。
+     * @returns ApiResponse_PromptReplaceReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static replacePrompts({
+        chapterId,
+        planId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        projectId: string,
+        requestBody: PromptReplaceRequest,
+    }): CancelablePromise<ApiResponse_PromptReplaceReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/replace-prompts',
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,
