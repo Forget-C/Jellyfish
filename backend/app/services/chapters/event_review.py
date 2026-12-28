@@ -141,7 +141,9 @@ class EventReview:
                     continue
                 self.links[i, j] = links
         try:
-            reading = Reading.model_validate(body)
+            from app.output_tracing import validation
+            with validation('EventReading', fields=('classifications', 'events', 'references_note')):
+                reading = Reading.model_validate(body)
         except ValidationError as error:
             self.failure = '结构拒绝：' + '、'.join(
                 ('.'.join(map(str, item['loc'])) or '响应')

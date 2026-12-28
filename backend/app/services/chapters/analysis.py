@@ -352,11 +352,11 @@ def _analyze_story(llm, inputs, *, forecast=False):
 
 def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
     """在本段内解析编号与引文，保留全章坐标。"""
+    from app.output_tracing import chapter_location, validation
     try:
         headings = set()
         positions = []
         if inputs.classification_only:
-            from app.output_tracing import validation
             with validation('ClassificationReading', fields=('classifications', *PositionedPassage.model_fields)):
                 batch = ClassificationReading.model_validate_json(response.text)
             if any(row.start is not None for row in batch.classifications):
@@ -366,7 +366,10 @@ def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
             headings = {(units[row.line.unit][0] + row.marker.offset, row.marker.quote)
                         for row in source_structure(inputs.raw_text) if row.marker}
         else:
-            reading = Reading.model_validate_json(response.text)
+            with validation('Reading', fields=('classifications', 'events', 'references_note'),
+                            source=inputs.raw_text if not (inputs.authorized or candidate or left)
+                            and right == len(inputs.raw_text) else None):
+                reading = Reading.model_validate_json(response.text)
         rows = []
         events = []
         mentions = []
@@ -395,6 +398,7 @@ def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
             else:
                 start = inputs.raw_text.find(item.excerpt, cursor, right)
                 if start < 0 or inputs.raw_text[cursor:start].strip():
+                    chapter_location('excerpt_not_found' if start < 0 else 'gap', index, cursor)
                     raise ValueError
             if not item.excerpt.strip():
                 raise ValueError
@@ -438,6 +442,7 @@ def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
                 marker=item.marker, scope=item.scope, question=item.question))
         if not positions and inputs.raw_text[cursor:right].strip():
             raise ValueError
+        chapter_location('complete')
         bridge_mentions([m for m in mentions if m], inputs.identities)
         references = locate_references(passages, mentions, inputs, left, right)
     except ValueError as error:
