@@ -2167,6 +2167,17 @@ async def lifespan(_app):
     from sqlalchemy.orm import Session
     from app.models.task import Task
 
+    if os.getenv('CANVAS_BROWSER_ROLLBACK_PLAN') == '1':
+        from app.models.studio_projects import ShootingPlan
+
+        @event.listens_for(Session, 'after_flush')
+        def reject_first_pair_delete(session, _context):
+            # 两侧 DELETE 都已发出，提交前让真实事务回滚一次。
+            if not control.get('pair_rollback') and any(
+                    isinstance(row, ShootingPlan) and row.first_delivery for row in session.deleted):
+                control['pair_rollback'] = True
+                raise RuntimeError('controlled paired deletion rollback')
+
     @event.listens_for(Session, 'after_flush')
     def arm_interruption(session, _context):
         if control.get('interrupt_received'):

@@ -2751,7 +2751,7 @@ export class StudioChaptersService {
     }
     /**
      * Discard Shooting Plan
-     * 按预览放弃一个未交付方案。
+     * 按预览放弃未交付方案或同时删除方案与配对画布。
      * @returns ApiResponse_NoneType_ Successful Response
      * @throws ApiError
      */
@@ -2759,10 +2759,15 @@ export class StudioChaptersService {
         chapterId,
         planId,
         token,
+        canvasId,
     }: {
         chapterId: string,
         planId: string,
         token: string,
+        /**
+         * 成对删除时必须明确确认预览中的画布编号
+         */
+        canvasId?: (string | null),
     }): CancelablePromise<ApiResponse_NoneType_> {
         return __request(OpenAPI, {
             method: 'DELETE',
@@ -2773,6 +2778,7 @@ export class StudioChaptersService {
             },
             query: {
                 'token': token,
+                'canvas_id': canvasId,
             },
             errors: {
                 422: `Validation Error`,
@@ -2810,7 +2816,7 @@ export class StudioChaptersService {
     }
     /**
      * Preview Plan Discard
-     * 列出未交付内容、编辑、任务和实际引用，不更改方案。
+     * 核对方案及已配对画布的内容、任务、引用和历史。
      * @returns ApiResponse_PlanDiscardPreview_ Successful Response
      * @throws ApiError
      */

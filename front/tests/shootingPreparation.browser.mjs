@@ -35,10 +35,11 @@ for (const failure of preview || reveal || beats || shared || takeover || direct
       identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }],
     }) }
   if (videoSelection) env.CANVAS_TEST_CONTEXT = '0'
-  const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
     prefix: 's08-preparation-', port: videoSelection ? 37103 : mysqlReplay ? 17866 : newScript ? 16855 : mysqlEdit ? 16864 : copy ? 16854 : sync ? 16852 : preview ? 16851 : reveal ? 16825 : beats ? 16824 : guidance ? 16927 : shared ? 16823 : takeover ? 16913 : recovery ? 16912 : timing ? 16910 : multi ? 16929 : directing ? 16926 : 16807, apiPort: videoSelection ? 38103 : mysqlReplay ? 18866 : newScript ? 17855 : mysqlEdit ? 17864 : copy ? 17854 : sync ? 17852 : preview ? 17851 : reveal ? 17825 : beats ? 17824 : guidance ? 17927 : shared ? 17823 : takeover ? 17913 : recovery ? 17912 : timing ? 17910 : multi ? 17929 : directing ? 17926 : 17807, env,
   })
   try {
+    if (discard) console.log(output)
     const page = await device()
     const { send } = storyboardRequests(page, api + '/test/runtime-controls')
     const url = origin + '/projects/canvas-project?tab=chapters'
@@ -331,6 +332,7 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
         for (let i = 0; i < 100 && ['running', 'queued'].includes((await send(taskUrl)).status); i++) await delay(100)
         assert.equal((await send(taskUrl)).status, 'succeeded')
         await reject(original.token)
+        const settled = await send(controls)
         if (checks) await checks.rejectDiscard({ page, send, sourceUrl, source, taskUrl })
         const release = checks && await checks.delayReceipt(device, taskUrl)
         await page.setViewportSize({ width: 375, height: 768 })
@@ -365,6 +367,9 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
         assert.ok(deleted.ok(), await deleted.text())
         assert.equal((await page.request.get(targetUrl)).status(), 404)
         assert.deepEqual((await send(file)).plan_locations, [])
+        const afterDiscard = await send(controls)
+        for (const key of ['analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(afterDiscard[key], settled[key])
+        console.log('discard requests', settled.analysis_calls.length, settled.direction_calls.length, settled.media_calls.length)
         console.log('discard', source.chapter_id, source.id, target.id, direct.id, job.task_id)
         return
       }

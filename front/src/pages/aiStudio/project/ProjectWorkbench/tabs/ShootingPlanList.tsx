@@ -20,8 +20,8 @@ export function useShootingPlans(chapterId: string, refresh: number) {
   return { plans, error }
 }
 
-export function ShootingPlanList({ chapterId, plans, error, open, onDeleted, q, draftCount, children }: {
-  onDeleted: () => void
+export function ShootingPlanList({ chapterId, plans, error, open, discard, q, draftCount, children }: {
+  discard: (id: string) => void
   q: string; draftCount: number; children: ReactNode
   chapterId: string; plans: PlanSummary[]; error: string; open: (id: string) => void
 }) {
@@ -36,7 +36,7 @@ export function ShootingPlanList({ chapterId, plans, error, open, onDeleted, q, 
         label={plan.name} onClick={() => open(plan.id)}
         actions={<Space direction="vertical" size={0}>
           <CopyPlan key={plan.revision} chapterId={chapterId} plan={plan} open={open} />
-          <DiscardPlan chapterId={chapterId} plan={plan} onDeleted={onDeleted} />
+          <Button danger type="text" aria-label={t('放弃方案') + ' ' + plan.name} onClick={() => discard(plan.id)}>{t('放弃方案')}</Button>
         </Space>}
         detail={<><time dateTime={plan.updated_at}>{new Date(plan.updated_at).toLocaleString()}</time>
           <span className="chapter-canvas-progress">
@@ -188,55 +188,62 @@ export function CopyPlan({ chapterId, plan, open }: {
   </span>
 }
 
-function DiscardPlan({ chapterId, plan, onDeleted }: {
-  chapterId: string; plan: PlanSummary; onDeleted: () => void
+export function DiscardPlan({ chapterId, planId, canvasId, close, onDeleted }: {
+  chapterId: string; planId: string; canvasId?: string; close: () => void; onDeleted: () => void
 }) {
   const t = useUiText()
   const [preview, setPreview] = useState<(PlanDiscardPreview & { detail: PlanRead })>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const scope = { chapterId, planId: plan.id }
-  const start = async () => {
-    if (busy) return
-    setBusy(true)
-    setError('')
-    try {
-      const [{ data }, { data: detail }] = await Promise.all([
-        StudioChaptersService.previewPlanDiscard(scope), StudioChaptersService.getShootingPlan(scope),
-      ])
-      if (!data || !detail || detail.revision !== data.plan.revision) throw new Error(t('方案或引用已变化，请重新预览'))
+  useEffect(() => {
+    const scope = { chapterId, planId }
+    const impact = StudioChaptersService.previewPlanDiscard(scope)
+    const plan = StudioChaptersService.getShootingPlan(scope)
+    void Promise.all([impact, plan]).then(([{ data }, { data: detail }]) => {
+      if (!data || !detail || detail.revision !== data.plan.revision ||
+        data.canvas?.id !== canvasId || detail.first_delivery?.canvas_id !== canvasId) {
+        throw new Error(t('方案或引用已变化，请重新预览'))
+      }
       setPreview({ ...data, detail })
-    } catch (cause) { setError(apiErrorMessage(cause)) }
-    finally { setBusy(false) }
-  }
+    }).catch(cause => { if (!impact.isCancelled && !plan.isCancelled) setError(apiErrorMessage(cause)) })
+    return () => { impact.cancel(); plan.cancel() }
+  }, [chapterId, planId, canvasId, t])
+  const canvas = preview?.canvas
+  const disabled = !!error || !preview || planBusy(preview.plan) || !!canvas?.blocked
   const submit = async () => {
-    if (!preview || busy || error || planBusy(preview.plan)) return
+    if (!preview || busy || disabled) return
     setBusy(true)
     try {
-      await StudioChaptersService.discardShootingPlan({ ...scope, token: preview.token })
-      setPreview(undefined)
+      await StudioChaptersService.discardShootingPlan({ chapterId, planId, canvasId, token: preview.token })
       onDeleted()
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
-  const cancel = () => { if (!busy) { setPreview(undefined); setError('') } }
-  // 入场动画期间焦点可能仍在触发按钮上，Escape 只关闭预览。
-  return <span onKeyDown={event => {
-    if ((preview || error) && event.key === 'Escape') { event.stopPropagation(); cancel() }
-  }}>
-    <Button danger type="text" loading={busy && !preview} aria-label={t('放弃方案') + ' ' + plan.name}
-      onClick={start}>{t('放弃方案')}</Button>
-    <Modal styles={{ body: { maxHeight: '55dvh', overflowY: 'auto' } }} title={t('放弃拍摄方案')} open={!!preview || !!error} cancelText={t('取消')}
-      okText={t('确认放弃方案')} confirmLoading={busy} onOk={submit}
-      okButtonProps={{ danger: true, disabled: !!error || !preview || planBusy(preview.plan) }}
-      onCancel={cancel}>
-      {preview && <>
-        {preview.detail.shots?.length ? <ProductionImpact plan={preview.detail} stages={preview.detail.shots}
-          exit={t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')} />
-          : <p>{t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')}</p>}
-        <PlanLossDetails plan={preview.plan} />
+  const exit = canvasId ? t('方案、画布和运行历史将一并删除，无法撤销。独立作品和项目文件保留。')
+    : t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')
+  const detail = preview?.detail
+  const added = new Set([detail?.first_delivery, ...detail?.additions ?? []].flatMap(batch =>
+    batch?.added?.length ? batch.added.map(item => item.shot_id) : batch ? [batch.shot_id] : []))
+  const remaining = detail?.shots?.filter(shot => !added.has(shot.id)) ?? []
+  return <Modal styles={{ body: { maxHeight: '55dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }}
+    title={canvasId ? t('删除整套作品') : t('放弃拍摄方案')} open cancelText={t('取消')}
+    okText={canvasId ? t('确认整套删除') : t('确认放弃方案')} confirmLoading={busy} onOk={submit}
+    okButtonProps={{ danger: true, disabled }} onCancel={() => { if (!busy) close() }}>
+    {!preview && !error && t('加载中…')}
+    {preview && detail && <>
+      <p>{exit}</p>
+      <PlanLossDetails plan={preview.plan} paired={!!canvas} />
+      {canvas && <>
+        <strong>{t('画布')} · {canvas.name} · {canvas.id.slice(0, 8)} · {t('修订')} {canvas.revision}</strong>
+        <p>{t('画布当前内容（含人工修改）')} · {canvas.cards.join('、')}</p>
+        <p>{t('独立补拍')} {canvas.extra_shots.length} · {canvas.extra_shots.join('、')}</p>
+        <p>{t('运行历史')} {canvas.runs} · {t('成果')} {canvas.results} · {t('解除引用')} {canvas.files.length} {canvas.files.join('、')}</p>
+        {canvas.blocked && <Alert type="warning" message={canvas.blocked} />}
+        <p>{t('已交付镜头')} · {detail.shots?.filter(shot => added.has(shot.id)).map(shot => shot.intent).join('、')}</p>
       </>}
-      {error && <Alert type="error" message={error} />}
-    </Modal>
-  </span>
+      <p>{t('待核对')} · {(detail.sync_reviews?.length ?? 0) + Object.keys(detail.design_reviews ?? {}).length + (detail.shot_issues?.length ?? 0)}</p>
+      {!!remaining.length && <ProductionImpact plan={detail} stages={remaining} exit={exit} />}
+    </>}
+    {error && <Alert type="error" message={error} />}
+  </Modal>
 }

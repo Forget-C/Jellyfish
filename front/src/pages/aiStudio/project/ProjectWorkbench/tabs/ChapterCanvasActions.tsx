@@ -10,7 +10,7 @@ type Props = {
   chapterId: string
   item: { id: string; name: string; revision: number }
   draft?: boolean
-  paired?: boolean
+  paired?: () => void
   onChanged: (deleted: boolean) => void
 }
 
@@ -60,8 +60,9 @@ export function ChapterCanvasActions({ projectId, chapterId, item, draft, paired
   const abandon = uiText("放弃创建")
   const menu = <Dropdown trigger={['click']} menu={{
       items: [{ key: 'rename', label: uiText("重命名") },
-        ...paired ? [] : [draft ? { key: 'abandon', danger: true, label: abandon } : { key: 'delete', danger: true, label: uiText("删除画布") }]],
+        ...paired ? [{ key: 'pair', danger: true, label: uiText("删除画布与方案") }] : [draft ? { key: 'abandon', danger: true, label: abandon } : { key: 'delete', danger: true, label: uiText("删除画布") }]],
       onClick: ({ key }) => {
+        if (key === 'pair') return paired?.()
         setError('')
         setImpact(undefined)
         if (key === 'abandon') void inspect()

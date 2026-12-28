@@ -12,11 +12,11 @@ const labels: Record<string, string> = {
 export const planBusy = (plan: PlanLoss) =>
   plan.editor !== null || plan.tasks.some(job => ['queued', 'running'].includes(job.status))
 
-export function PlanLossDetails({ plan }: { plan: PlanLoss }) {
+export function PlanLossDetails({ plan, paired }: { plan: PlanLoss; paired?: boolean }) {
   const t = useUiText()
   const label = (key: string) => t(labels[key] ?? key)
   return <section style={{ overflowWrap: 'anywhere' }}>
-    <strong>{plan.name} · {plan.id.slice(0, 8)} · {t('尚未交付')}</strong>
+    <strong>{plan.name} · {plan.id.slice(0, 8)} · {paired ? t('拍摄方案') : t('尚未交付')}</strong>
     <p>{t('共 {{count}} 场', { count: plan.scenes })} · {t('创作要求')} · {t('对象设计')} {plan.objects} · {t('形象')} {plan.looks}</p>
     {!!plan.designs.length && <p>{plan.designs.map(label).join(' · ')}</p>}
     <p>{t('任务')} {plan.tasks.length} · {plan.editor === null ? t('无活动编辑窗口') : t('编辑中') + ' ' + plan.editor}</p>

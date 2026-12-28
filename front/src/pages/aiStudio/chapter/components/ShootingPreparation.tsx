@@ -40,8 +40,8 @@ import { headerFields, itemFields, modes, pendingScriptTargets, roles, scriptKin
 import { BasisComparison } from './ScriptBasis'
 import { withPieces } from './scriptCuts'
 
-export function OpenShootingPlan({ directionTask, chapterId, edit, planId, close }: {
-  directionTask?: string; chapterId: string; edit: (panel: 'script' | 'story', planId?: string, focus?: DesignFocus) => void; planId: string; close: () => void
+export function OpenShootingPlan({ discard, directionTask, chapterId, edit, planId, close }: {
+  discard?: PreparationProps['discard']; directionTask?: string; chapterId: string; edit: (panel: 'script' | 'story', planId?: string, focus?: DesignFocus) => void; planId: string; close: () => void
 }) {
   const t = useUiText()
   const [chapter, setChapter] = useState<ChapterRead>()
@@ -60,7 +60,7 @@ export function OpenShootingPlan({ directionTask, chapterId, edit, planId, close
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [chapterId, planId, t])
-  return chapter ? <ShootingPreparation directionTask={directionTask} initial={plan} chapter={chapter} close={close} edit={edit} />
+  return chapter ? <ShootingPreparation discard={discard} directionTask={directionTask} initial={plan} chapter={chapter} close={close} edit={edit} />
     : <Modal open title={t('拍摄准备')} onCancel={close} footer={error ? <Button onClick={close}>{t('返回画布列表')}</Button> : null}>
       {error ? <Alert type="error" message={error} /> : t('加载中…')}
     </Modal>
@@ -83,6 +83,7 @@ function MissingBasis({ chapter }: { chapter: ChapterRead }) {
 }
 
 type PreparationProps = {
+  discard?: (planId: string, canvasId: string) => void
   directionTask?: string
   initial?: PlanRead
   onSaved?: () => void
@@ -113,7 +114,7 @@ export function ShootingPreparation(props: PreparationProps) {
   return <PreparationEditor {...props} project={project} />
 }
 
-function PreparationEditor({ directionTask, chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
+function PreparationEditor({ discard, directionTask, chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
   const writingAdmission = useToolAdmission()
   const script = initial ? initial.structured_script : chapter.structured_script
@@ -186,6 +187,8 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   return <Modal open title={t('拍摄准备')} width={720} onCancel={() => leave(close)}
     styles={{ body: { maxHeight: '65dvh', overflowY: 'auto', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' } }}
     footer={<Space wrap>
+      {discard && plan?.first_delivery && <Button danger disabled={busy || risk || changed || reviewing || editingDirection || request.blocked || !ownership.writable}
+        onClick={() => leave(() => { close(); discard(plan.id, plan.first_delivery!.canvas_id) })}>{t('删除方案与画布')}</Button>}
       {edit && <Button disabled={busy} onClick={() => leave(close)}>{t('返回画布列表')}</Button>}
       <Button disabled={busy} onClick={() => leave(() => edit ? edit(missing ? 'story' : 'script', plan?.id, last.current) : close())}>
         {missing ? t('前往故事理解补齐身份') : edit && !ready ? t('前往剧本') : t('返回剧本')}
