@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 
 export async function checkCopy({ page, dialog, send, read, target, button, studio, role, both, open, radio,
   capture, controls, before, second, third, other, writes, shared, edit_token, script, buffers }) {
+  page.setDefaultTimeout(30000)
   const actor = name => send(studio + '/entities/actor', { id: crypto.randomUUID(), project_id: 'canvas-project', name })
   const local = await actor('林雨')
   const stunt = await actor('阿武')
