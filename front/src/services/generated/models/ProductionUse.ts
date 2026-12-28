@@ -4,7 +4,10 @@
 /* eslint-disable */
 import type { FixedActorPhoto } from './FixedActorPhoto';
 import type { FixedLookPhoto } from './FixedLookPhoto';
+import type { LocalCastRead } from './LocalCastRead';
 export type ProductionUse = {
+    scene_cast?: (LocalCastRead | null);
+    action_cast?: (LocalCastRead | null);
     look_photo?: (FixedLookPhoto | null);
     look_photo_name?: (string | null);
     look_photo_unavailable?: boolean;

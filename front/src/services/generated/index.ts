@@ -662,6 +662,8 @@ export type { LabRecordedMessage } from './models/LabRecordedMessage';
 export type { LastFrameCard } from './models/LastFrameCard';
 export type { LegacyCriterion } from './models/LegacyCriterion';
 export type { LibraryCopyRequest } from './models/LibraryCopyRequest';
+export type { LocalCast } from './models/LocalCast';
+export type { LocalCastRead } from './models/LocalCastRead';
 export type { LogLevel } from './models/LogLevel';
 export type { LookActorChoice } from './models/LookActorChoice';
 export type { LookActorRead } from './models/LookActorRead';

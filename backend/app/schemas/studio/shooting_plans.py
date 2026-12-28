@@ -476,7 +476,15 @@ class PlanActor(BaseModel):
     name: str
 
 
+class LocalCast(SceneCharacter):
+    """指定本场参与者或单个剧本条目，撤销整层与保留角色暂不选角分开。"""
+    scope: Literal["scene", "action"]
+    inherit: bool
+    actor_id: str | None = Field(max_length=64, pattern=r"\S")
+
+
 class PlanSave(BaseModel):
+    local_cast: LocalCast | None = None
     look_photo: LookPhotoChoice | None = None
     actor_photo: ActorPhotoChoice | None = None
     write_prompt: PositionPrompt | None = None

@@ -97,7 +97,18 @@ class LookPhotoChoice(BaseModel, extra="forbid"):
     photo: FixedLookPhoto | None
 
 
+class LocalCastRead(BaseModel):
+    """本层决定存在且演员为空表示明确暂不选角，失效或待核对时不得沿用上级。"""
+    character_id: str
+    character_name: str
+    actor_id: str | None
+    actor_name: str | None
+    status: Literal["valid", "unavailable", "review"]
+
+
 class ProductionUse(BaseModel):
+    scene_cast: LocalCastRead | None = Field(None, exclude_if=lambda v: v is None)
+    action_cast: LocalCastRead | None = Field(None, exclude_if=lambda v: v is None)
     look_photo: FixedLookPhoto | None = Field(None, exclude_if=lambda v: v is None)
     look_photo_name: str | None = Field(None, exclude_if=lambda v: v is None)
     look_photo_unavailable: bool = Field(False, exclude_if=lambda v: not v)

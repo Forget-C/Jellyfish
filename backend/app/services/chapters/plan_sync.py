@@ -287,6 +287,10 @@ def map_script(plan, current: ChapterRead, report: PlanSyncResult):
             row["item_id"], "本次定妆照", row["purpose"],
             row["participant_id"] in mapping.safe and row["item_id"] in mapping.safe)]
     retired = list((plan.design_data or {}).get("_retired_shots", []))
+    if local := (plan.design_data or {}).get("_local_cast"):
+        data["_local_cast"] = [row for row in local if mapping.keep(
+            row["item_id"] or row["participant_id"], "局部选角", row,
+            row["participant_id"] in mapping.safe and (not row["item_id"] or row["item_id"] in mapping.safe))]
     if cast := (plan.design_data or {}).get("_plan_cast"):
         data["_plan_cast"] = cast
     if models := (plan.design_data or {}).get("_video_models"):
