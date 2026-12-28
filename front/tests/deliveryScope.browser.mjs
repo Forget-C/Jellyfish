@@ -1,4 +1,4 @@
-import { moveCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { closeCanvasDetails, moveCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
@@ -104,7 +104,7 @@ journey: try {
     const shot_id = crypto.randomUUID()
     batch = await send(target, { ...base, revision: batch.revision, add_shot: {
       id: shot_id, item_ids: [scenes[n - 1].items[0].id], intent: '留存' + n, technique: '平视',
-      picture: '场景' + n, duration: 4, ...(!partial && n === 5 ? { limit_seconds: 2 } : {}),
+      picture: '场景' + n, duration: 4, ...(!partial && !restore && n === 5 ? { limit_seconds: 2 } : {}),
     } }, 'PUT')
     if (n === 8) for (const intent of ['远景', '近景']) batch = await send(target, { ...base, revision: batch.revision, plan_still: {
       shot_id, approach_id: shot_id, position: { position_id: crypto.randomUUID(), purpose: 'image', intent },
@@ -151,7 +151,8 @@ journey: try {
     await select(8)
     const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
     await click('交付并打开新画布')
-    const receipt = (await (await delivered).json()).data
+    const firstResponse = await delivered
+    const receipt = (await firstResponse.json()).data
     const canvasPath = studio + '/generation-canvases/' + receipt.canvas_id + query
     const canvas = () => read(canvasPath)
     const shot = doc => doc.cards.find(c => c.id === receipt.card_id)
@@ -159,6 +160,8 @@ journey: try {
     const model = initial.document.cards.find(c => c.type === 'model.image')
     const remove = async key => {
       const card = page.locator('article[data-card-id="' + key + '"]')
+      await page.getByRole('button', { name: '画布成果', exact: true }).waitFor()
+      await click('适应全部')
       await card.getByRole('button', { name: '卡片操作', exact: true }).press('Enter')
       await card.getByRole('button', { name: '删除卡片', exact: true }).press('Enter')
       await click('确认删除')
@@ -169,7 +172,9 @@ journey: try {
     const deleted = await canvas()
     assert.ok(!shot(deleted.document))
     assert.deepEqual(deleted.document.cards.find(c => c.id === model.id), model)
+    let opened
     const reopen = async () => {
+      opened = editor()
       await page.goto(url + '&canvases=' + id)
       await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: base.name, exact: true }) })
         .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
@@ -186,6 +191,14 @@ journey: try {
     assert.ok(!shot(supplemented.document))
     assert.deepEqual(supplemented.document.cards.filter(c => c.type === 'model.image'), [model])
     await select(1, false)
+    const replay = async () => {
+      const before = await canvas()
+      const result = await send(target + '/add-shots' + query, {
+        ...firstResponse.request().postDataJSON(), edit_token: (await opened).postDataJSON().edit_token,
+      })
+      assert.equal(result.card_id, receipt.card_id)
+      assert.deepEqual(await canvas(), before)
+    }
     const confirm = async name => {
       const done = page.waitForResponse(r => r.url().endsWith(canvasPath.slice(api.length)) && r.request().method() === 'PUT')
       await click(name)
@@ -202,22 +215,73 @@ journey: try {
     assert.equal(restored.cards.length, supplemented.document.cards.length + 1)
     assert.equal(shot(restored).productions?.length ?? 0, 0)
     const far = delivery.getByText(/远景.*已解除来源/).locator('..')
+    await replay()
     await far.getByRole('combobox').click({ timeout: 5000 })
     await page.getByRole('option', { name: new RegExp(model.id) }).click()
     const linked = await confirm('确认关联已有卡')
     assert.deepEqual(shot(linked).productions, shot(initial.document).productions)
     assert.deepEqual(linked.cards.find(c => c.id === model.id), model)
     await click('打开对应镜头 · 第 4 镜')
+    await page.waitForURL('**/canvases/' + receipt.canvas_id + '?**')
+    await page.goto(page.url().split('?')[0])
     await remove(model.id)
     await reopen()
     await delivery.getByLabel('纳入图片位置 2').uncheck()
     await far.getByText(/远景.*已解除来源/).waitFor({ timeout: 5000 })
+    await replay()
     const rebuilt = await confirm('确认新增空白生成卡')
     assert.equal(rebuilt.cards.filter(c => c.type === 'model.image').length, 1)
     assert.notEqual(shot(rebuilt).productions[0].model_card_id, model.id)
     assert.deepEqual((await read(target)).first_delivery, receipt)
-    console.log(receipt, model.id, tasks.length)
-    usages = await read(file)
+    const other = supplemented.document.cards.find(c => c.type === 'direction.shot')
+    const rebuiltId = shot(rebuilt).productions[0].model_card_id
+    const card = key => page.locator('article[data-card-id="' + key + '"]')
+    const visit = async () => {
+      await click('打开对应镜头 · 第 4 镜')
+      await page.waitForURL('**/canvases/' + receipt.canvas_id + '?**')
+      await page.goto(page.url().split('?')[0])
+      await card(other.id).waitFor()
+      await click('适应全部')
+    }
+    await visit()
+    await card(other.id).locator('[data-connection-side="right"]').dragTo(card(rebuiltId).locator('[data-connection-side="left"]'))
+    await page.getByRole('dialog', { name: '转移制作归属' }).getByRole('button', { name: '确认转移' }).click()
+    const persist = async () => {
+      await click('保存画布')
+      await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+      return (await canvas()).document
+    }
+    const moved = await persist()
+    const owner = doc => doc.cards.find(c => c.id === other.id)
+    assert.equal(owner(moved).productions[0].model_card_id, rebuiltId)
+    assert.equal(shot(moved).production_positions[0].manual_rebuild, true)
+    await reopen()
+    await replay()
+    await select(5)
+    const extra = page.waitForResponse(r => r.url().includes('/add-shots?'))
+    await click('加入原画布')
+    assert.ok((await extra).ok())
+    const afterMove = (await canvas()).document
+    assert.deepEqual(owner(afterMove), owner(moved))
+    assert.deepEqual(shot(afterMove), shot(moved))
+    await select(5, false)
+    await visit()
+    await card(other.id).press('Enter')
+    await page.getByRole('button', { name: /^解除制作归属 / }).click()
+    await closeCanvasDetails(page)
+    const released = await persist()
+    assert.equal(owner(released).productions?.length ?? 0, 0)
+    assert.deepEqual(released.cards.find(c => c.id === rebuiltId), rebuilt.cards.find(c => c.id === rebuiltId))
+    await reopen()
+    await replay()
+    await far.getByRole('combobox').click()
+    await page.getByRole('option', { name: new RegExp(rebuiltId) }).waitFor()
+    assert.deepEqual((await read(studio + '/generation-canvases/' + receipt.canvas_id + '/runtime' + query)).runs, [])
+    console.log(receipt, model.id, tasks.items.length, other.id, rebuiltId, (await canvas()).revision)
+    const after = await read(file)
+    assert.deepEqual(after.plan_locations, usages.plan_locations)
+    assert.ok(after.canvas_locations.some(row => row.canvas_id === receipt.canvas_id))
+    usages = after
   } else if (partial) {
     assert.match(await delivery.innerText(), /拟新增 2 镜/)
     const button = delivery.getByRole('button', { name: '交付并打开新画布' })
