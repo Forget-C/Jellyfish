@@ -144,7 +144,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
                                shot_basis={card.id: _shot_basis(plan, shot, scene) for scene, shot, card in selected},
                                chapter_version=sha256(text.encode()).hexdigest(), shooting_plan_id=plan_id)
     store = CanvasStore(db, chapter.project_id)
-    canvas = await store.create(chapter.allocate_canvas_name(), scene=SceneCanvasSeed(
+    canvas = await store.create(plan.name, scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, fixed_source=fixed))
     document = CanvasDocument.model_validate(canvas.document)
     for _, shot, card in selected:

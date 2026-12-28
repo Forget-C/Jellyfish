@@ -6,7 +6,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const basisCheck = process.argv.includes('--shot-basis')
 const deliverImages = process.argv.includes('--deliver-images')
-const deliver = deliverImages || basisCheck || process.argv.includes('--first-delivery')
+const pairedEntry = process.argv.includes('--paired-entry')
+const deliver = deliverImages || pairedEntry || basisCheck || process.argv.includes('--first-delivery')
 const narrow = process.argv.includes('--narrow-layouts')
 const layouts = narrow || process.argv.includes('--layouts')
 const sync = process.argv.includes('--script-sync')
@@ -45,6 +46,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
+  ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
   ...(basisCheck ? { port: 37511, apiPort: 38511 } : {}),
   ...(layouts ? { port: narrow ? 37778 : 37777, apiPort: narrow ? 38778 : 38777 } : {}),
   ...(copying ? { port: 37164, apiPort: 38164 } : {}),
@@ -129,6 +131,17 @@ journey: try {
   const initial = await send(detail)
   assert.equal(plan.storyboard_scene_count, 0)
   const before = await send(controls)
+  if (pairedEntry) {
+    assert.ok(before.analysis_calls.length > 0)
+    const pending = page.getByRole('region', { name: '尚未交付' })
+    for (const cover of [true, false]) {
+      await click('返回画布列表')
+      const entry = pending.getByRole('button', { name: plan.name, exact: true })
+      await entry.click(cover ? { position: { x: 28, y: 30 } } : {})
+      assert.equal(await page.getByLabel('方案名称', { exact: true }).inputValue(), plan.name)
+    }
+    assert.equal((await send(path)).undelivered_count, 1)
+  }
   // S08 试拍入口只用于准备独立对照。方案操作开始前固定归属和整个文档。
   const query = '?project_id=canvas-project'
   const trial = exiting && await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
@@ -294,6 +307,11 @@ journey: try {
     assert.equal(deliveryReceipt.basis_version, result.basis_version)
     assert.equal(deliveryReceipt.scene_id, 'mill')
     const canvas = await read(studio + '/generation-canvases/' + deliveryReceipt.canvas_id + query)
+    assert.equal(canvas.document.name, plan.name)
+    const chapter = await read(path)
+    assert.equal(chapter.has_shooting_plan, true)
+    assert.equal(chapter.canvas_count, 1)
+    assert.equal(chapter.undelivered_count, 0)
     assert.equal(canvas.document.fixed_source.chapter_id, id)
     assert.equal(canvas.document.cards.length, deliverImages ? 6 : 2)
     const card = canvas.document.cards.find(c => c.id === deliveryReceipt.card_id)
@@ -388,7 +406,25 @@ journey: try {
     await page.reload()
     await page.getByText(fields.画面, { exact: false }).first().waitFor()
     await page.goto(list)
-    await click(plan.name)
+    const existing = page.getByRole('region', { name: '已有画布' })
+    const link = name => existing.getByRole('link', { name, exact: true })
+    await link(plan.name).waitFor({ timeout: 5000 })
+    await existing.getByRole('button', { name: '拍摄设计' }).waitFor({ timeout: 5000 })
+    assert.equal(await page.getByRole('region', { name: '尚未交付' }).count(), 0)
+    assert.equal(await existing.getByRole('listitem').count(), 1)
+    if (pairedEntry) {
+      for (const entry of [link(plan.name).getByText(plan.name), link(plan.name), link('打开画布')]) {
+        const box = await entry.boundingBox()
+        assert.ok(box)
+        await entry.click({ position: { x: 12, y: box.height / 2 } })
+        await page.waitForURL('**/canvases/' + deliveryReceipt.canvas_id)
+        await page.getByText(fields.画面, { exact: false }).first().waitFor()
+        await page.goto(list)
+      }
+      await page.goto(url + '&edit=' + id + '&panel=script')
+      await click('查看画布')
+    }
+    await click('拍摄设计')
     await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
     await page.getByLabel('拟交付第 1 场', { exact: true }).check()
     const scope = page.getByRole('region', { name: '交付准备预览' })
@@ -396,17 +432,67 @@ journey: try {
     assert.doesNotMatch(await scope.innerText(), /拟新增 1 镜/)
     assert.equal(await button.count(), 0)
     await click('取消拟交付')
+    let currentRevision = canvas.revision
+    if (pairedEntry) {
+      const name = '空厂长镜'
+      await page.getByLabel('方案名称', { exact: true }).fill(name)
+      const savedName = page.waitForResponse(r => r.url().includes('/shooting-plans/' + plan.id) && r.request().method() === 'PUT')
+      await click('保存方案')
+      assert.ok((await savedName).ok())
+      const canvasUrl = studio + '/generation-canvases/' + canvas.id + query
+      const renamed = await read(canvasUrl)
+      assert.deepEqual(renamed.document, { ...canvas.document, name })
+      assert.deepEqual(await read(detail), (await (await savedName).json()).data)
+      await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+      await scope.getByText('可复用原镜头', { exact: true }).waitFor({ timeout: 5000 })
+      await click('返回画布列表')
+      await link(name).waitFor({ timeout: 5000 })
+      await click('更多 · ' + name)
+      await page.getByRole('menuitem', { name: '重命名' }).click()
+      const finalName = '远处汽笛'
+      await page.getByLabel('新名称').fill(finalName)
+      const patch = page.waitForResponse(r => r.url().includes('/canvases/' + canvas.id + '/name') && r.request().method() === 'PATCH')
+      await click('保存名称')
+      assert.ok((await patch).ok())
+      await link(finalName).waitFor({ timeout: 5000 })
+      const finalCanvas = await read(canvasUrl)
+      const finalPlan = await read(detail)
+      assert.deepEqual(finalCanvas.document, { ...canvas.document, name: finalName })
+      assert.deepEqual(finalPlan, { ...result, name: finalName, revision: result.revision + 2,
+        first_delivery: deliveryReceipt, renamed_canvas_revision: finalCanvas.revision })
+      await click('拍摄设计')
+      assert.equal(await page.getByLabel('方案名称', { exact: true }).inputValue(), finalName)
+      await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+      await scope.getByText('可复用原镜头', { exact: true }).waitFor({ timeout: 5000 })
+      currentRevision = finalCanvas.revision
+      const endpoint = path + '/canvases/' + canvas.id + '/name' + query
+      const invalid = await other.request.patch(endpoint, { data: { name: '长'.repeat(129), expected_revision: currentRevision } })
+      assert.equal(invalid.status(), 422)
+      assert.deepEqual(await read(detail), finalPlan)
+      assert.deepEqual(await read(canvasUrl), finalCanvas)
+    }
     assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
     const after = await send(controls)
-    for (const key of ['direction_calls', 'analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
+    for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], before[key])
     const summary = await read(path + '/canvases' + query)
     assert.equal(summary.pagination.total, 1)
     assert.equal((await page.request.post(endpoint, { data: body })).status(), 409)
     assert.equal((await page.request.get(detail + '/discard-preview')).status(), 409)
-    const remove = path + '/canvases/' + canvas.id + query + '&expected_revision=' + canvas.revision
+    const remove = path + '/canvases/' + canvas.id + query + '&expected_revision=' + currentRevision
     assert.equal((await page.request.delete(remove)).status(), 409)
     assert.equal((await read(path + '/canvases' + query)).pagination.total, 1)
-    console.log(deliveryReceipt)
+    if (pairedEntry) {
+      const isolated = await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
+      await page.goto(list)
+      await link(isolated.document.name).waitFor()
+      await link('远处汽笛').waitFor()
+      assert.equal(await existing.getByRole('listitem').count(), 2)
+      assert.equal((await read(path)).canvas_count, 2)
+      assert.equal((await read(path)).undelivered_count, 0)
+      assert.equal(await existing.getByRole('button', { name: '拍摄设计' }).count(), 1)
+      console.log('Independent canvas', isolated.id)
+    }
+    console.log(deliveryReceipt, currentRevision)
     break journey
   }
   if (resume) {

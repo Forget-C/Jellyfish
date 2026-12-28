@@ -16,21 +16,21 @@ function positionKey(row: VideoPosition | StillPosition) {
   return JSON.stringify([row.shot_id, row.approach_id, row.position.position_id, row.position.purpose])
 }
 
-/** 首交回执仅用于定位。两侧修订及原卡均未变化才提示可复用。 */
-function ExistingShot({ receipt, projectId }: { receipt: FirstDeliveryReceipt; projectId: string }) {
+/** 首交回执仅用于定位。除共名外两侧修订及原卡均未变化才提示可复用。 */
+function ExistingShot({ receipt, projectId, revision }: { revision: number; receipt: FirstDeliveryReceipt; projectId: string }) {
   const t = useUiText()
   const [matched, setMatched] = useState<boolean>()
   useEffect(() => {
     let current = true
     const request = StudioGenerationCanvasesService.canvasGet({ projectId, canvasId: receipt.canvas_id })
     request.then(({ data }) => {
-      if (current) setMatched(data?.revision === receipt.canvas_revision &&
+      if (current) setMatched(data?.revision === revision &&
         data.document.fixed_source?.shooting_plan_id === receipt.plan_id &&
         data.document.cards?.some(card => 'shot_id' in card && card.id === receipt.card_id && card.type === 'direction.shot' &&
           card.shot_id === receipt.shot_id) === true)
     }).catch(() => { if (current) setMatched(false) })
     return () => { current = false; request.cancel() }
-  }, [projectId, receipt])
+  }, [projectId, receipt, revision])
   return <strong>{t(matched === undefined ? '正在核对画布状态' : matched ? '可复用原镜头' : '请核对原画布与方案差异')}</strong>
 }
 
@@ -141,8 +141,8 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
         }</b> <ShotLink id={shot.id} plan={plan} locate={locate} />
         {receipt && item && <div>
           {t('已交付')} · {t('修订')} {receipt.revision}
-          {delivery && checked && projectId && (receipt.revision === plan.revision
-            ? <ExistingShot receipt={{ ...receipt, ...item }} projectId={projectId} />
+          {delivery && checked && projectId && (receipt.revision === plan.revision || plan.renamed_canvas_revision != null
+            ? <ExistingShot revision={plan.renamed_canvas_revision ?? receipt.canvas_revision} receipt={{ ...receipt, ...item }} projectId={projectId} />
             : <strong>{t('请核对原画布与方案差异')}</strong>)}
         </div>}
         {takes.map(({ stills, videos, keys }, take) => {

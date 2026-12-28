@@ -4376,6 +4376,8 @@
   "已发送取消请求，系统会在当前步骤结束后停止。": "Cancellation requested. The task will stop after the current step.",
   "已发送取消请求，系统会在当前步骤结束后停止，并在结束后同步最新结果。": "Cancellation requested. The task will stop after the current step and refresh its results.",
   "已取消": "Cancelled",
+  "打开画布": "Open canvas",
+  "拍摄设计": "Shooting design",
   "打开画布助手": "Open canvas assistant",
   "画布助手": "Canvas assistant",
   "关闭画布助手": "Close canvas assistant",

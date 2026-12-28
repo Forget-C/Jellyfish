@@ -1,4 +1,4 @@
-import { ShootingPlanList } from './ShootingPlanList'
+import { ShootingPlanList, useShootingPlans } from './ShootingPlanList'
 import { OpenShootingPlan } from '../../../chapter/components/ShootingPreparation'
 import { StoryboardReadOnly, useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
@@ -233,6 +233,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
     setParams(next, { replace: true, state })
   }, [params, setParams, state])
   const [planRefresh, setPlanRefresh] = useState(0)
+  const { plans, error: planError } = useShootingPlans(chapter.id, planRefresh)
   const [search, setSearch] = useState(params.get('canvasSearch') || '')
   const [canvasPage, setCanvasPage] = useState<number>()
   const [expanded, setExpanded] = useState(false)
@@ -518,7 +519,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
       {pending && <Button loading={saving} onClick={() => void create()}>{uiText("核实创建结果")}</Button>}
       <Input allowClear aria-label={uiText("搜索画布名称")} placeholder={uiText("搜索画布名称")}
         value={search} onChange={event => { setSearch(event.target.value); setCanvasPage(undefined) }} />
-      <ShootingPlanList onDeleted={() => { setPlanRefresh(value => value + 1); onDeleted() }} chapterId={chapter.id} refresh={planRefresh} open={setPlanId} q={q} draftCount={matches.length}>
+      <ShootingPlanList onDeleted={() => { setPlanRefresh(value => value + 1); onDeleted() }} chapterId={chapter.id} plans={plans} error={planError} open={setPlanId} q={q} draftCount={matches.length}>
         {!!matches.length && <section aria-label={uiText("创建中")}>
           <div className="chapter-canvas-heading">
             <strong>{uiText("创建中")}</strong><span>{matches.length}</span>
@@ -537,7 +538,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
           </div>
         </section>}
       </ShootingPlanList>
-      <ChapterCanvasList draftIds={drafts.map(item => item.id).sort().join(',')} initialPage={canvasPage} onPage={setCanvasPage} key={q} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
+      <ChapterCanvasList plans={plans} open={setPlanId} refresh={planRefresh} onRenamed={() => setPlanRefresh(value => value + 1)}
+        draftIds={drafts.map(item => item.id).sort().join(',')} initialPage={canvasPage} onPage={setCanvasPage} key={q} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
     </div>
   </ResourceEditorFrame>
 }

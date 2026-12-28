@@ -26,11 +26,12 @@ from app.services.chapters.production_objects import arranged, check_batch, enum
 
 
 async def undelivered_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, int]:
-    """正式方案尚无交付路径。旧分镜交付后的回执不再是待办。"""
+    """首次成功后按画布计数，未交付范围不重复计为方案。"""
     if not chapter_ids:
         return {}
     rows = union_all(
-        select(ShootingPlan.chapter_id).where(ShootingPlan.chapter_id.in_(chapter_ids)),
+        select(ShootingPlan.chapter_id).where(ShootingPlan.chapter_id.in_(chapter_ids),
+                                              ShootingPlan.delivery_snapshot["receipt"]["canvas_id"].as_string().is_(None)),
         select(StoryboardDraft.chapter_id).where(StoryboardDraft.chapter_id.in_(chapter_ids),
                                                 StoryboardDraft.stage != "delivered"),
     ).subquery()
@@ -714,8 +715,17 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             if not same_order or not same_requirements:
                 raise HTTPException(409, "请先保存方案变化")
             reveal_target = await check_choice(db, chapter, plan, body.direction_task_id, direction, body.exclude_story_change)
-        plan.name = body.name
-        plan.revision += 1
+        if plan.first_delivery and plan.name != body.name:
+            from app.services.generation_canvas.store import CanvasStore
+            store = CanvasStore(db, chapter.project_id)
+            canvas = await store.get(plan.first_delivery["canvas_id"], lock=True)
+            fixed = canvas.document.get("fixed_source") or {}
+            if fixed.get("chapter_id") != chapter.id or fixed.get("shooting_plan_id") != plan.id:
+                raise HTTPException(409, "请核对方案与画布对应")
+            await store.rename(canvas.id, body.name, canvas.revision)
+        else:
+            plan.name = body.name
+            plan.revision += 1
     else:
         current = ChapterRead.model_validate(chapter)
         if body.revision or current.basis_version != body.basis_version:
@@ -849,6 +859,12 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.shot_timing = shot_timing(result)
     result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
     result.shot_issues = shot_issues(result)
+    if plan.delivery_snapshot and (revision := plan.delivery_snapshot.get("renamed_canvas_revision")):
+        # 与首次正式稿逐项核对，避免改名掩盖一并保存的设计变化。
+        ignored = {"name", "revision", "first_delivery"}
+        saved = PlanRead.model_validate(plan.delivery_snapshot["plan"])
+        if result.model_dump(exclude=ignored) == saved.model_dump(exclude=ignored):
+            result.renamed_canvas_revision = revision
     return result
 
 

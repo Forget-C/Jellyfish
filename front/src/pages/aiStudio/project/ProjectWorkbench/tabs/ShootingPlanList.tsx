@@ -7,12 +7,7 @@ import { useUiText } from '../../../../../uiText'
 import { PlanLossDetails, planBusy } from '../../../chapter/components/PlanLossDetails'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
 
-export function ShootingPlanList({ chapterId, refresh, open, onDeleted, q, draftCount, children }: {
-  onDeleted: () => void
-  q: string; draftCount: number; children: ReactNode
-  chapterId: string; refresh: number; open: (id: string) => void
-}) {
-  const t = useUiText()
+export function useShootingPlans(chapterId: string, refresh: number) {
   const [plans, setPlans] = useState<PlanSummary[]>([])
   const [error, setError] = useState('')
   useEffect(() => {
@@ -22,7 +17,16 @@ export function ShootingPlanList({ chapterId, refresh, open, onDeleted, q, draft
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [chapterId, refresh])
-  const matches = plans.filter(plan => plan.name.toLowerCase().includes(q.toLowerCase()))
+  return { plans, error }
+}
+
+export function ShootingPlanList({ chapterId, plans, error, open, onDeleted, q, draftCount, children }: {
+  onDeleted: () => void
+  q: string; draftCount: number; children: ReactNode
+  chapterId: string; plans: PlanSummary[]; error: string; open: (id: string) => void
+}) {
+  const t = useUiText()
+  const matches = plans.filter(plan => !plan.first_delivery && plan.name.toLowerCase().includes(q.toLowerCase()))
   if (!error && !matches.length && !draftCount) return null
   return <section className="chapter-canvas-drafts" aria-label={t('尚未交付')}>
     <div className="chapter-canvas-heading"><strong>{t('尚未交付')}</strong>{!error && <span>{matches.length + draftCount}</span>}</div>
@@ -50,7 +54,7 @@ const categories = {
   objects: '制作对象及适用形象',
 } as const
 
-function CopyPlan({ chapterId, plan, open }: {
+export function CopyPlan({ chapterId, plan, open }: {
   chapterId: string; plan: PlanSummary; open: (id: string) => void
 }) {
   const t = useUiText()
