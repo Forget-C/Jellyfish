@@ -4,7 +4,7 @@ from fastapi import HTTPException
 from app.core.integrations.video_capabilities import video_reference_mode
 from app.schemas.generation_canvas import ShotDesignCard, VideoModelCard
 from app.schemas.studio.shooting_plans import VideoConfigChange
-from app.services.chapters.plan_video import check_video
+from app.services.chapters.plan_video import check_video, same_segment
 from app.services.generation_canvas.model_options import get_video_planning_option
 
 _OUTPUTS = ("seconds", "resolution", "ratio", "audio")
@@ -75,7 +75,7 @@ def changes(document, plan, records):
         for original in basis.video_positions:
             position = original.position.position_id
             proposal = targets.get((original.shot_id, position))
-            if not proposal or original.approach_id != original.shot_id:
+            if not proposal or original.approach_id != original.shot_id or not same_segment(original, proposal):
                 continue
             key = owners.get((shot_id, position))
             record = records.get(key, {})

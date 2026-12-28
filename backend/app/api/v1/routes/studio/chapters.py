@@ -21,6 +21,8 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
+from app.schemas.studio.shooting_plans import PromptReplaceRequest, PromptReplaceReceipt
+from app.schemas.studio.shooting_plans import PromptFillRequest, PromptFillReview, PromptFillReceipt
 from app.schemas.studio.shooting_plans import VideoConfigReview, VideoConfigRequest, VideoConfigReceipt
 from app.schemas.studio.shooting_plans import FirstDeliveryRequest, FirstDeliveryReceipt, DesignUpdateRequest, DesignUpdateReceipt
 from app.services.chapters import plan_delivery
@@ -967,6 +969,39 @@ async def deliver_first_shot(
     await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")
     return success_response(await plan_delivery.deliver(db, chapter, str(plan_id), body))
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/fill-prompt", operation_id="review_prompt")
+async def review_prompt(
+    chapter_id: str, plan_id: UUID,
+    db: TenantAsyncSession = Depends(workbench_db("read", detail=True), scope="function"),
+) -> ApiResponse[PromptFillReview]:
+    """列出已采用正文和对应空白生成卡。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.review_prompt(db, chapter, str(plan_id)))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/replace-prompts", operation_id="replace_prompts")
+async def replace_prompts(
+    chapter_id: str, plan_id: UUID, body: PromptReplaceRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[PromptReplaceReceipt]:
+    """逐卡核对已有正文，一次确认选中的整份候选。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.replace_prompts(db, chapter, str(plan_id), body))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/fill-prompt", operation_id="apply_prompt")
+async def apply_prompt(
+    chapter_id: str, plan_id: UUID, body: PromptFillRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[PromptFillReceipt]:
+    """核对双方修订和实际引用，仅填入指定空白生成卡。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.apply_prompt(db, chapter, str(plan_id), body))
 
 
 @router.get("/{chapter_id}/shooting-plans/{plan_id}/video-config", operation_id="review_video_config")

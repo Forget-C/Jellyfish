@@ -1,5 +1,6 @@
 """方案内直配视频位置，不创建运行资源。"""
 from collections import Counter
+from uuid import uuid4
 
 from fastapi import HTTPException
 
@@ -190,6 +191,36 @@ async def validate_video(db, plan, positions, source_ids=None):
     return by_model
 
 
+def same_segment(a, b):
+    """制作配置可独立更新，位置对应还要核对时段、起止、交接和声画。"""
+    return (a.position, a.start_seconds, a.end_seconds, a.segment) == (b.position, b.start_seconds, b.end_seconds, b.segment)
+
+
+def _renew_positions(plan, primary, previous, alternatives):
+    """已交付片段改变承担范围时保留旧位置身份给原成果，不把旧正文带到新段。"""
+    snapshot = plan.delivery_snapshot or {}
+    shot = primary[0]["shot_id"]
+    receipts = [snapshot.get("receipt", {}), *snapshot.get("additions", [])]
+    delivered = {key for receipt in receipts for item in receipt.get("added", []) if item["shot_id"] == shot
+                 for key in item.get("position_ids") or []}
+    original = {item["position"]["position_id"]: item for item in previous if item["shot_id"] == shot}
+    changes = {}
+    for row in primary:
+        key = row["position"]["position_id"]
+        old = original.get(key)
+        if key not in delivered or not old:
+            continue
+        if all(old.get(field) == row.get(field) for field in ("position", "start_seconds", "end_seconds", "segment")):
+            continue
+        changes[key] = row["position"]["position_id"] = str(uuid4())
+        if notes := row.get("segment"):
+            notes["sources"] = list(dict.fromkeys([*notes["sources"], key]))
+            if (bridge := notes.get("bridge")) and bridge["kind"] == "last_frame":
+                bridge["position_id"] = changes[key]
+    return [dict(alt, source_ids=[changes.get(k, k) for k in alt["source_ids"]])
+            if alt["positions"][0]["shot_id"] == primary[0]["shot_id"] else alt for alt in alternatives]
+
+
 async def save_video(db, plan, positions, source_ids=None):
     await validate_video(db, plan, positions, source_ids)
     key = str(positions[0].shot_id)
@@ -206,7 +237,9 @@ async def save_video(db, plan, positions, source_ids=None):
                 parts[0]["start_seconds"], parts[-1]["end_seconds"]):
             raise HTTPException(422, "请先整理备选范围，不能改变替代区间")
     other = [row for row in saved.get("_video_positions", []) if row["shot_id"] != key]
-    plan.design_data = dict(saved, _video_positions=other + primary)
+    if plan.delivery_snapshot:
+        alternatives = _renew_positions(plan, primary, saved.get("_video_positions", []), alternatives)
+    plan.design_data = dict(saved, _video_positions=other + primary, _alternatives=alternatives)
 
 
 def choose_alternative(plan, choice):

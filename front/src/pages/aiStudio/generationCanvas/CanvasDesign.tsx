@@ -3,6 +3,7 @@ import { Flex, Input, Select } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import type { CanvasDocument, CanvasSnapshot, ImageModelCard, TextModelCard, VideoModelCard, PromptInstruction, PromptDocument, CanvasStoryboardScene, ShotDesignCard } from '../../../services/generated'
+import { describe, parts, statuses } from '../shotDesignText'
 import { useUiText } from '../../../uiText'
 
 export const OpenShotDesign = createContext<((cardId: string) => void) | undefined>(undefined)
@@ -93,6 +94,42 @@ function decide(doc: CanvasDocument, role: string, initial: string, decisions: M
   }) }
 }
 
+/** 仅按已交镜头的固定引用查阅，不按同名场地推断范围。 */
+function SharedBasis({ doc, cardId }: { doc: CanvasDocument; cardId?: string }) {
+  const t = useUiText()
+  const [selected, choose] = useState('')
+  const fixed = doc.fixed_source
+  if (!fixed?.shared_designs?.length) return null
+  const entries = shots(doc).flatMap(card => {
+    const basis = fixed.shot_basis?.[card.id]
+    if (!basis || (cardId && cardId !== card.id)) return []
+    return (basis.cross_scenes ?? [{ ...basis.scene, scene_number: basis.scene_number, item_ids: basis.shot.item_ids }])
+      .map(scene => ({ scene, basis, card }))
+  })
+  const names = new Map(entries.map(({ scene }) => [scene.id, t('第 {{count}} 场', { count: scene.scene_number })]))
+  return <section style={{ overflowWrap: 'anywhere', maxHeight: '25vh', overflowY: 'auto' }}>
+    <strong>{t('交付依据')}</strong>
+    {!cardId && <Flex wrap gap="small">
+      {[['', t('全部场次')], ...names].map(([id, label]) => <Button key={id} variant="quiet" aria-pressed={selected === id}
+        onClick={() => choose(id)}>{label}</Button>)}
+    </Flex>}
+    {entries.filter(({ scene }) => !selected || scene.id === selected).map(({ scene, basis, card }) =>
+      <div key={JSON.stringify([scene.id, card.id])}>
+        <b>{names.get(scene.id)} · {card.name}</b>
+        {basis.delivery_batch && <> · {t('第 {{number}} 批', { number: basis.delivery_batch })}</>}
+        {basis.designs.filter(row => row.target === scene.id || scene.item_ids.includes(row.target)).map(row => {
+          const shared = fixed.shared_designs?.[basis.shared_refs?.[row.source] ?? -1]
+          return <div key={row.source}>{[shared && t('共同设计'), t(parts[row.part]), describe(shared?.content ?? row.content),
+            row.status && t(statuses[row.status]), row.note].filter(Boolean).join(' · ')}</div>
+        })}
+        {scene.item_ids.map(id => <div key={id}>{basis.items[id]} {describe(basis.shot.source_ranges?.[id])}</div>)}
+        {Object.entries(card.design_exceptions ?? {}).map(([key, value]) => <div key={key}>
+          {t('局部例外优先生效')} · {t(departments[key as keyof typeof departments])} · {value}
+        </div>)}
+      </div>)}
+  </section>
+}
+
 export function CanvasDesign({ doc, disabled, onChange, outputs, start, dismiss }: {
   start: string; dismiss: () => void
   outputs?: CanvasSnapshot['current_outputs']
@@ -146,6 +183,7 @@ export function CanvasDesign({ doc, disabled, onChange, outputs, start, dismiss 
           {scopes.map(s => <Button key={s.key} aria-pressed={s === scope} variant={s === scope ? 'secondary' : 'quiet'}
             onClick={() => { reset(); select(s.key) }}>{s.title}</Button>)}
         </Flex>
+        <SharedBasis key={scope.key} doc={doc} cardId={'id' in scope.owner && !common ? scope.owner.id : undefined} />
         <Select aria-label={t('专业')} value={role} options={Object.entries(departments).map(([value, label]) => ({ value, label: t(label) }))}
           onChange={value => { reset(); setRole(value) }} />
         {common && !disabled && !preview && <>

@@ -9,10 +9,11 @@ from sqlalchemy import select
 from app.core.tenant_access import flush_request, request_initiator
 
 from app.core.contracts.generation_canvas import InputBinding, OutputIdentity, ReferenceDesignField
+from app.schemas.studio.shooting_plans import PromptFillReview, PromptFillTarget, PromptFillReceipt, PromptReplaceReceipt
 from app.schemas.studio.shooting_plans import DesignUpdateReceipt, VideoConfigReview, VideoConfigReceipt
 from app.models.studio_projects import PlanDeliveryReceipt, ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
-from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
+from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredSharedDesign, DeliveredShotBasis, ShotDesignCard
 from app.schemas.generation_canvas import ShotAlternative, validate_alternatives
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
 from app.schemas.generation_canvas import InitialContinuity, DeliveredSceneRange, GenerationCanvasEdge, ImageContentCard, ShotExternalSource
@@ -21,7 +22,7 @@ from app.services.studio.plan_references import player_images
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_appearances import appearance_cards
-from app.services.chapters.plan_video import check_video, check_video_images
+from app.services.chapters.plan_video import check_video, check_video_images, same_segment
 from app.services.generation_canvas.model_options import get_video_planning_option
 from app.services.chapters.plan_editor import require_editor
 from app.services.chapters.plan_still import IMAGE_PURPOSES, NOTE_PURPOSES
@@ -262,7 +263,7 @@ def _alternative_targets(plan, shot, card):
     return targets
 
 
-def _prompt(document, plan, shot, row, model):
+def _prompt(document, plan, shot, row, model, *, preview=False):
     """只还原正式采用的有序引用。视频复用已核定输入，不能借正文改变模式或添加素材。"""
     location = row.position.position_id
     matches = [p for p in plan.position_prompts if p.shot_id == shot.id and p.approach_id == row.approach_id
@@ -275,7 +276,8 @@ def _prompt(document, plan, shot, row, model):
         raise HTTPException(409, f"{location} · 正文不唯一或制作位置已变，请重新核对")
     if re.search(r"R[0-9a-fA-F]{32}|\{\{设计:", prompt.text):
         raise HTTPException(409, f"{location} · 正文含未解析的素材代号或设计引用")
-    model.prompt.segments.append(PromptText(id=uuid4().hex, kind="text", text=prompt.text))
+    if not preview:
+        model.prompt.segments.append(PromptText(id=uuid4().hex, kind="text", text=prompt.text))
     video = isinstance(model, VideoModelCard)
     interval = (row.start_seconds, row.end_seconds) if video else None
     choices = list(player_images([shot.model_dump(mode="json")], interval=interval))
@@ -294,10 +296,13 @@ def _prompt(document, plan, shot, row, model):
             if len(bindings) != 1:
                 raise HTTPException(409, error)
             binding = bindings[0]
+        elif preview:
+            continue
         else:
             _bind_image(document, model, ref.file_id, "image")
             binding = model.input_bindings[-1]
-        model.prompt.segments.append(PromptReference(id=uuid4().hex, kind="reference", binding_id=binding.id))
+        if not preview:
+            model.prompt.segments.append(PromptReference(id=uuid4().hex, kind="reference", binding_id=binding.id))
 
 
 def _videos(document, plan, shot, card, scene):
@@ -344,7 +349,26 @@ def _shot_card(plan, shot, scene, index):
     )
 
 
-def _shot_basis(plan, shot, scene):
+def _shared_designs(plan, shot, fixed):
+    """仅复用方案明确共用且作用范围与内容一致的决定。各镜采用状态及例外单独固定。"""
+    designs = plan.shot_designs.get(str(shot.id), [])
+    refs = {}
+    direction = plan.direction
+    if direction:
+        groups = {("spaces", key): group for group in direction.spaces for key in group.targets}
+        groups.update({("decisions", key): group for group in direction.shared for key in group.targets
+                       if key not in direction.decisions})
+        for row in designs:
+            group = groups.get((row.part, row.target))
+            if group and row.content:
+                shared = DeliveredSharedDesign(part=row.part, targets=sorted(group.targets), content=row.content)
+                if shared not in fixed.shared_designs:
+                    fixed.shared_designs.append(shared)
+                refs[row.source] = fixed.shared_designs.index(shared)
+    return refs, [row.model_copy(update={"content": {}}) if row.source in refs else row for row in designs]
+
+
+def _shot_basis(plan, shot, scene, fixed):
     """保留原决定供对照，只收录实际关联的位置。"""
     involved = _shot_scenes(plan, shot)
     targets = {s.id for s in involved} | set(shot.item_ids)
@@ -353,6 +377,7 @@ def _shot_basis(plan, shot, scene):
     if requirements:
         timings = {k: v for k, v in requirements.timings.items() if not k or k in targets}
         requirements = requirements.model_copy(update={"timings": timings})
+    refs, designs = _shared_designs(plan, shot, fixed)
     return DeliveredShotBasis(
         scene=ScriptHeader(**scene.model_dump(include=set(ScriptHeader.model_fields))),
         scene_number=plan.structured_script.scenes.index(scene) + 1,
@@ -364,7 +389,8 @@ def _shot_basis(plan, shot, scene):
         ) for s in involved] if len(involved) > 1 else [],
         items={item.id: item.text for s in involved for item in s.items if item.id in shot.item_ids},
         shot=shot, timing=plan.shot_timing.get(str(shot.id)), requirements=requirements,
-        designs=plan.shot_designs.get(str(shot.id), []),
+        delivery_batch=len(plan.additions) + 2 if plan.first_delivery else 1,
+        designs=designs, shared_refs=refs,
         continuity=[n for n in direction.continuity if n.edge.target in targets] if direction else [],
         still_positions=[row for row in plan.still_positions if row.shot_id == shot.id],
         video_positions=[row for row in plan.video_positions if row.shot_id == shot.id],
@@ -426,6 +452,8 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest, *, pair
 
 async def _first_delivery(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> FirstDeliveryReceipt:
     """调用方已锁章。先核对方案版本，再从原方案取整稿，不能读取后来替换的章节正文。"""
+    if body.resegment:
+        raise HTTPException(409, "请先核对原画布")
     row = await _locked_plan(db, chapter, plan_id, body, paired=False)
     original = detail(row)
     plan = _scope(original, body)
@@ -439,8 +467,8 @@ async def _first_delivery(db, chapter, plan_id: str, body: FirstDeliveryRequest)
     basis = CreativeBasisCard(id=uuid4().hex, text=text, selection_start=0, selection_end=len(text),
                               source_locator=plan.name)
     fixed = CanvasFixedSource(card_id=basis.id, chapter_id=chapter.id, whole_chapter=True,
-                               shot_basis={card.id: _shot_basis(plan, shot, scene) for scene, shot, card in selected},
                                chapter_version=sha256(text.encode()).hexdigest(), shooting_plan_id=plan_id)
+    fixed.shot_basis = {card.id: _shot_basis(plan, shot, scene, fixed) for scene, shot, card in selected}
     descriptions = appearance_cards(fixed, plan, selected)
     await _check_video_sources(db, selected, plan)
     await _check_images(db, chapter, fixed, selected)
@@ -496,6 +524,71 @@ def _supplements(document, plan, selected, history, body):
             basis.video_positions.extend(scope.video_positions)
             additions.append((scope, scene, basis.shot, card))
     return additions
+
+
+def _archive_segments(card, basis, proposal, lost, decision):
+    """旧卡、选片及位置身份一并保留。仅允许明确对应的连续区间成为备选。"""
+    places = {p.position_id: p for p in card.production_positions}
+    original = [r for r in basis.video_positions if r.position.position_id in lost]
+    original.sort(key=lambda r: r.start_seconds)
+    start, end = original[0].start_seconds, original[-1].end_seconds
+    replacement = [r for r in proposal if r.start_seconds >= start and r.end_seconds <= end]
+    if (not replacement or replacement[0].start_seconds != start or replacement[-1].end_seconds != end
+            or any(a.end_seconds != b.start_seconds for a, b in zip(original, original[1:]))):
+        raise HTTPException(409, "请核对原片段和新片段的连续范围")
+    for row in original:
+        place = places.get(row.position.position_id)
+        if not place or any(getattr(place, k) != v for k, v in row.position.model_dump().items()):
+            raise HTTPException(409, "画布原片段已变化，请核对制作位置")
+    key = uuid4()
+    replaces = "whole" if replacement == proposal else [r.position.position_id for r in replacement]
+    for alternate in card.alternatives:
+        if alternate.replaces != "whole" and set(alternate.replaces) == lost:
+            alternate.replaces = replaces
+    card.alternatives.append(ShotAlternative(
+        alternative_id=str(key), replaces=replaces,
+        production_positions=[places[r.position.position_id] for r in original]))
+    for row in original:
+        row.approach_id = key
+    card.production_positions = [p for p in card.production_positions if p.position_id not in lost]
+    if decision == "detach":
+        card.productions = [p for p in card.productions if p.position_id not in lost]
+
+
+def _check_segments(plan, canvas, document, history, body):
+    """以未裁剪的正式主拍法核对整镜，阻止普通补交只写入重分段的一部分。"""
+    order = {}
+    for item in [body, *body.additional]:
+        if item.shot_id not in history:
+            continue
+        _, receipt = history[item.shot_id]
+        basis = document.fixed_source.shot_basis.get(receipt.card_id)
+        proposal = [r for r in plan.video_positions if r.shot_id == item.shot_id]
+        current = {r.position.position_id: r for r in proposal}
+        if not basis or not set(current).intersection(item.position_ids or []):
+            continue
+        old = {r.position.position_id: r for r in basis.video_positions if r.approach_id == item.shot_id}
+        for key in old.keys() & current.keys():
+            if not same_segment(old[key], current[key]):
+                raise HTTPException(409, "片段范围已变，请重新核对视频安排")
+        lost = old.keys() - current.keys()
+        if not lost:
+            continue
+        if (not body.resegment or body.additional or body.reviewed_canvas_revision != canvas.revision
+                or list(current) != body.position_ids):
+            raise HTTPException(409, "请在设计差异中核对重新分段、选片及制作关系")
+        card = next((c for c in document.cards if isinstance(c, ShotDesignCard) and c.id == receipt.card_id), None)
+        if not card or card.shot_id != str(item.shot_id):
+            raise HTTPException(409, "请核对原镜头")
+        occupied = {p.position_id for group in [card, *card.alternatives] for p in group.production_positions}
+        if (current.keys() - old.keys()) & occupied or not (old.keys() & current.keys()).issubset(
+                p.position_id for p in card.production_positions):
+            raise HTTPException(409, "制作位置对应不明，请核对")
+        _archive_segments(card, basis, proposal, lost, body.resegment)
+        order = {key: i for i, key in enumerate(current)}
+    if body.resegment and not order:
+        raise HTTPException(409, "重新分段依据已变化，请重新核对")
+    return order
 
 
 def _check_structure(plan, canvas, document, history, body):
@@ -567,6 +660,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
     history = {item.shot_id: (batch, item) for batch in [first, *plan.additions]
                for item in batch.added or [batch]}
     _check_structure(plan, canvas, document, history, body)
+    order = _check_segments(plan, canvas, document, history, body)
     plan = _scope(plan, body, paired=True)
     selected = list(_selected(plan, body))
     new = [(scene, shot, card) for scene, shot, card in selected if shot.id not in history]
@@ -577,13 +671,16 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
     originals = {card.file_id: card for card in document.cards if isinstance(card, ImageContentCard)}
     for scene, shot, card in new:
         document.cards.append(card)
-        fixed.shot_basis[card.id] = _shot_basis(plan, shot, scene)
+        fixed.shot_basis[card.id] = _shot_basis(plan, shot, scene, fixed)
         additions.append((plan, scene, shot, card))
     records = dict(row.delivery_snapshot.get("video_cards", {}))
     for scope, scene, shot, card in additions:
         await _check_video_sources(db, [(scene, shot, card)], scope)
         document.cards.extend(_images(scope, shot, card, originals, document))
         videos = list(_videos(document, scope, shot, card, scene))
+        if order:
+            card.production_positions.sort(key=lambda p: order.get(p.position_id, -1))
+            fixed.shot_basis[card.id].video_positions.sort(key=lambda r: order.get(r.position.position_id, len(order)))
         plan_video_config.record_cards(records, card, videos)
         document.cards.extend(videos)
         added.append(_added(scope, scene, shot, card, body))
@@ -821,3 +918,172 @@ async def apply_video_config(db, chapter, plan_id, body):
     row.delivery_snapshot = dict(row.delivery_snapshot, video_cards=records)
     await db.flush()
     return VideoConfigReceipt(canvas_id=canvas.id, canvas_revision=result.revision, applied=applied)
+
+
+def _existing_prompt(card, cards, prompt):
+    """对照完整正文。仅复用相同原件和顺序的已绑定引用，不在正文确认中重配素材。"""
+    parts = card.prompt.segments
+    bindings = {b.id: getattr(cards.get(b.source.card_id), "file_id", None) for b in card.input_bindings}
+    current = "".join(p.text if isinstance(p, PromptText) else
+                      f"[{bindings.get(p.binding_id) or p.binding_id}]" if isinstance(p, PromptReference)
+                      else f"[{p.command if p.kind == 'instruction' else p.requirement_id}]" for p in parts)
+    files = [bindings.get(p.binding_id) for p in parts if isinstance(p, PromptReference)]
+    if (files != [r.file_id for r in prompt.references] or
+            any(not isinstance(p, (PromptText, PromptReference)) for p in parts) or
+            any(b.input_port == "text" for b in card.input_bindings)):
+        return current, "正文引用或指令已变化，请核对"
+    return current, None
+
+
+def _prompt_targets(document, plan, snapshot):
+    """只列已交付位置的实际制作卡。同位置多卡须逐卡指定，正文不唯一时拒绝写入。"""
+    cards = {card.id: card for card in document.cards}
+    for key, basis in document.fixed_source.shot_basis.items():
+        shot_id = basis.shot.id
+        owner = cards.get(key)
+        shot = next((s for s in plan.shots if s.id == shot_id), None)
+        if not isinstance(owner, ShotDesignCard) or owner.shot_id != str(shot_id) or not shot:
+            continue
+        for link in owner.productions:
+            card = cards.get(link.model_card_id)
+            if not isinstance(card, (ImageModelCard, VideoModelCard)):
+                continue
+            rows = plan.video_positions if isinstance(card, VideoModelCard) else plan.still_positions
+            matches = [r for r in rows if r.shot_id == shot_id and r.position.position_id == link.position_id]
+            if len(matches) != 1:
+                continue
+            row = matches[0]
+            original = basis.video_positions if isinstance(card, VideoModelCard) else basis.still_positions
+            if not any(r.approach_id == row.approach_id and r.position.position_id == link.position_id
+                       and r.position.purpose == row.position.purpose
+                       and (not isinstance(card, VideoModelCard) or same_segment(r, row)) for r in original):
+                continue
+            prompts = [p for p in plan.position_prompts if p.shot_id == shot_id and p.approach_id == row.approach_id
+                       and p.position_id == link.position_id and p.purpose == row.position.purpose]
+            if len(prompts) != 1:
+                continue
+            prompt = prompts[0]
+            current = None
+            blocked = snapshot.get("prompt_decisions", {}).get(card.id)
+            if card.prompt.segments:
+                current, blocked = _existing_prompt(card, cards, prompt)
+                if not blocked and current == prompt.text + "".join(f"[{r.file_id}]" for r in prompt.references):
+                    continue
+            if not blocked:
+                try:
+                    if current is None or isinstance(card, VideoModelCard):
+                        _check_prompt_inputs(card, cards, row)
+                    _prompt(document, plan, shot, row, card, preview=True)
+                    _prompt(document, plan, basis.shot, row, card, preview=True)
+                except HTTPException as error:
+                    blocked = error.detail
+            target = PromptFillTarget(current=current, shot_card_id=key, card_id=card.id, position_id=link.position_id,
+                                   text=prompt.text, references=prompt.references, blocked=blocked)
+            target.retained = snapshot.get("kept_prompts", {}).get(card.id) == target.model_dump(mode="json")
+            yield target, shot, row
+
+
+def _check_prompt_inputs(card, cards, row):
+    """视频按实际端口、主体、原件和顺序复用绑定。图片不覆盖已手调输入。"""
+    if (not card.prompt.segments and card.prompt_basis) or any(b.input_port == "text" for b in card.input_bindings):
+        raise HTTPException(409, "已有正文依据或文本输入，请核对")
+    if isinstance(card, ImageModelCard):
+        if card.input_bindings or row.source or row.file_id:
+            raise HTTPException(409, "图片来源已变化，请核对")
+        return
+    expected = [(plan_video_config.image_port(image), image.file_id) for image in row.image_inputs]
+    actual = [((b.input_port, b.subject_name), getattr(cards.get(b.source.card_id), "file_id", None))
+              for b in card.input_bindings]
+    if actual != expected or card.model_id != row.model_id:
+        raise HTTPException(409, "视频模型、素材用途或输入顺序已变化，请核对")
+
+
+async def review_prompt(db, chapter, plan_id):
+    """返回可补入的空白位置和已有正文的整份差异。"""
+    row = await read(db, chapter.id, plan_id)
+    plan = detail(row)
+    if not plan.first_delivery:
+        raise HTTPException(409, "请先交付画布")
+    canvas = await CanvasStore(db, chapter.project_id).get(plan.first_delivery.canvas_id)
+    document = _paired_document(canvas, chapter, plan_id)
+    targets = _prompt_targets(document, plan, row.delivery_snapshot)
+    return PromptFillReview(revision=row.revision, canvas_id=canvas.id, canvas_revision=canvas.revision,
+                            targets=[target for target, _, _ in targets])
+
+
+async def apply_prompt(db, chapter, plan_id, body):
+    """按双修订复核空白及正式采用内容，只填入选定的生成卡。"""
+    from app.services.studio.plan_references import require_plan_image
+
+    row = await _locked_plan(db, chapter, plan_id, body, paired=True)
+    plan = detail(row)
+    store = CanvasStore(db, chapter.project_id)
+    canvas = await store.get(plan.first_delivery.canvas_id, lock=True)
+    if canvas.revision != body.canvas_revision:
+        raise HTTPException(409, "画布已变化，请重新核对")
+    document = _paired_document(canvas, chapter, plan_id)
+    targets = _prompt_targets(document, plan, row.delivery_snapshot)
+    matches = [(t, shot, pos) for t, shot, pos in targets if t.card_id == body.card_id and t.position_id == body.position_id]
+    if len(matches) != 1 or matches[0][0].blocked or matches[0][0].current is not None:
+        raise HTTPException(409, "请核对正文、输入及生成卡归属")
+    target, shot, position = matches[0]
+    for ref in target.references:
+        await require_plan_image(db, chapter, ref.file_id)
+    card = next(c for c in document.cards if c.id == body.card_id)
+    _prompt(document, plan, shot, position, card)
+    result = await _save_prompts(store, canvas, document)
+    return PromptFillReceipt(canvas_id=canvas.id, canvas_revision=result.revision,
+                             card_id=card.id, position_id=body.position_id)
+
+
+async def _save_prompts(store, canvas, document):
+    command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
+                         document=document.model_dump(mode="json"))
+    return await store.save_scene_application(
+        canvas, command, store.command_digest(command.document), chapter_version=document.fixed_source.chapter_version,
+        evidence=StoryboardSaveEvidence(scene_sources=fixed_source_state(document)))
+
+
+async def replace_prompts(db, chapter, plan_id, body):
+    """同一画布修订原子确认。保留只记双方原文，采用整份替换且不沿用旧创作依据。"""
+    from app.services.studio.plan_references import require_plan_image
+
+    row = await _locked_plan(db, chapter, plan_id, body, paired=True)
+    plan = detail(row)
+    store = CanvasStore(db, chapter.project_id)
+    canvas = await store.get(plan.first_delivery.canvas_id, lock=True)
+    if canvas.revision != body.canvas_revision:
+        raise HTTPException(409, "画布已变化，请重新核对")
+    document = _paired_document(canvas, chapter, plan_id)
+    targets = [t for t, _, _ in _prompt_targets(document, plan, row.delivery_snapshot)]
+    records = dict(row.delivery_snapshot.get("kept_prompts", {}))
+    kept, applied = [], []
+    for choice in body.choices:
+        key = choice.card_id
+        matches = [t for t in targets if t.card_id == key]
+        if len(matches) != 1 or key in applied or key in kept:
+            raise HTTPException(409, "请核对生成卡归属和选择范围")
+        target = matches[0]
+        if target.position_id != choice.position_id or target.current is None:
+            raise HTTPException(409, "请核对正文和制作位置")
+        if choice.action == "keep":
+            records[key] = target.model_copy(update={"retained": False}).model_dump(mode="json")
+            kept.append(key)
+            continue
+        text = choice.text or target.text
+        if target.blocked or re.search(r"R[0-9a-fA-F]{32}|\{\{设计:", text):
+            raise HTTPException(409, "请核对正文、素材代号和设计引用")
+        for ref in target.references:
+            await require_plan_image(db, chapter, ref.file_id)
+        card = next(c for c in document.cards if c.id == key)
+        parts = card.prompt.segments
+        identity = next((p.id for p in parts if isinstance(p, PromptText)), uuid4().hex)
+        card.prompt.segments = [PromptText(id=identity, kind="text", text=text),
+                                *(p for p in parts if isinstance(p, PromptReference))]
+        card.prompt_basis = []
+        records.pop(key, None)
+        applied.append(key)
+    revision = (await _save_prompts(store, canvas, document)).revision if applied else canvas.revision
+    row.delivery_snapshot = dict(row.delivery_snapshot, kept_prompts=records)
+    await db.flush()
+    return PromptReplaceReceipt(canvas_id=canvas.id, canvas_revision=revision, applied=applied, kept=kept)

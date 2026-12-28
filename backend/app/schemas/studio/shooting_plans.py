@@ -532,7 +532,9 @@ class FirstDeliveryRequest(DeliverySelection):
     revision: int = Field(gt=0)
     edit_token: UUID
     basis_version: str = Field(min_length=64, max_length=64)
-    reviewed_canvas_revision: int | None = Field(None, gt=0, description="拆合整组确认时所见的原画布修订。保留原卡，只新增镜头设计。")
+    reviewed_canvas_revision: int | None = Field(None, gt=0, description="拆合或重分段时核对的原画布修订。")
+    resegment: Literal["keep", "detach"] | None = Field(
+        None, exclude_if=lambda v: v is None, description="重分段时将失配的原位置保留为备选，可同时解除原卡归属。")
     additional: list[DeliverySelection] = Field(default_factory=list, description="首镜之外明确纳入的文字镜头")
 
 
@@ -565,6 +567,7 @@ class PlanSummary(PlanIdentity):
     updated_at: datetime
     scene_count: int
     storyboard_scene_count: int = Field(0, description="正式分镜覆盖全部条目且规则核对通过的场次数")
+    delivered_scene_count: int = Field(0, description="完成分镜且全部正式镜头已加入画布的场次数")
     current_script: bool
 
 
@@ -618,6 +621,68 @@ class KeptDesign(BaseModel):
     proposed: str
     actual: str
     source: str | None = None
+
+
+class PromptFillRequest(BaseModel, extra="forbid"):
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    card_id: str = Field(min_length=1, max_length=64)
+    position_id: str = Field(min_length=1)
+
+
+class PromptFillReceipt(BaseModel):
+    canvas_id: str
+    canvas_revision: int
+    card_id: str
+    position_id: str
+
+
+class PromptReplacement(BaseModel, extra="forbid"):
+    card_id: str = Field(min_length=1, max_length=64)
+    position_id: str = Field(min_length=1)
+    action: Literal["keep", "adopt", "edit"]
+    text: str | None = Field(None, pattern=r"\S")
+
+    @model_validator(mode="after")
+    def check_edit(self):
+        if (self.action == "edit") != (self.text is not None):
+            raise ValueError("仅编辑候选时提交完整正文")
+        return self
+
+
+class PromptReplaceRequest(BaseModel, extra="forbid"):
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    choices: list[PromptReplacement] = Field(min_length=1)
+
+
+class PromptReplaceReceipt(BaseModel):
+    canvas_id: str
+    canvas_revision: int
+    applied: list[str]
+    kept: list[str]
+
+
+class PromptFillTarget(BaseModel):
+    current: str | None = None
+    retained: bool = False
+    shot_card_id: str
+    card_id: str
+    position_id: str
+    text: str
+    references: list[PositionPromptImage]
+    blocked: str | None
+
+
+class PromptFillReview(BaseModel):
+    revision: int
+    canvas_id: str
+    canvas_revision: int
+    targets: list[PromptFillTarget]
 
 
 class VideoConfigChange(BaseModel):

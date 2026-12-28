@@ -27,9 +27,13 @@ export type FirstDeliveryRequest = {
     edit_token: string;
     basis_version: string;
     /**
-     * 拆合整组确认时所见的原画布修订。保留原卡，只新增镜头设计。
+     * 拆合或重分段时核对的原画布修订。
      */
     reviewed_canvas_revision?: (number | null);
+    /**
+     * 重分段时将失配的原位置保留为备选，可同时解除原卡归属。
+     */
+    resegment?: ('keep' | 'detach' | null);
     /**
      * 首镜之外明确纳入的文字镜头
      */

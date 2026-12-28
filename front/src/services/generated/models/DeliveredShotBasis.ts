@@ -27,6 +27,14 @@ export type DeliveredShotBasis = {
     timing?: (ShotTiming | null);
     appearances?: Array<DeliveredAppearance>;
     requirements?: (PlanRequirements | null);
+    /**
+     * 本镜首次加入画布时的交付批次，首交为 1
+     */
+    delivery_batch?: (number | null);
+    /**
+     * 来源键对应固定共同设计下标，引用时逐镜 content 留空
+     */
+    shared_refs?: Record<string, number>;
     designs: Array<ShotDesign>;
     continuity: Array<ContinuityNote>;
     carry: Array<PlanCarry>;
