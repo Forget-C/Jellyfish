@@ -13,7 +13,7 @@ import pytest
     ("agent_execution/check.py", "from app.services.chat import laboratory as lab"),
 ])
 def test_core_rejects_external_dependencies(path, source):
-    assert violations(path, source) == [f"{path}:1 dependency"]
+    assert violations(path, source) == [f"{path}:1 dependency: {source}"]
 
 
 REVIEWED = Counter(Path(__file__).with_name("execution_sites.txt").read_text().splitlines())
@@ -22,10 +22,11 @@ REVIEWED = Counter(Path(__file__).with_name("execution_sites.txt").read_text().s
 def violations(path, source, approved=None):
     tree = ast.parse(source)
     errors = []
-    if path.startswith("agent_execution/"):
+    rules = path.startswith("agent_execution/")
+    if rules or path.startswith(("core/", "models/", "schemas/", "api/")):
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
-                if node.level == 1:
+                if rules and node.level == 1:
                     continue
                 modules = ["." * node.level + (node.module or "")]
             elif isinstance(node, ast.Import):
@@ -33,10 +34,19 @@ def violations(path, source, approved=None):
             else:
                 continue
             for module in modules:
-                if module.split(".")[0] not in {"collections", "typing", "dataclasses", "graphlib", "__future__"} and (
-                    module != "app.core.identity" and not module.startswith("app.agent_execution.")
-                ):
-                    errors.append(f"{path}:{node.lineno} dependency")
+                if rules:
+                    allowed = module.split(".")[0] in {
+                        "collections", "typing", "dataclasses", "graphlib", "__future__"
+                    } or module == "app.core.identity" or module.startswith("app.agent_execution.")
+                    forbidden = not allowed
+                else:
+                    target = module.lstrip(".")
+                    forbidden = target.removeprefix("app.").split(".")[0] in {"langgraph", "standard_workflows"}
+                    if target in {"app", ""} and isinstance(node, ast.ImportFrom):
+                        forbidden = any(item.name == "standard_workflows" for item in node.names)
+                if forbidden:
+                    errors.append(f"{path}:{node.lineno} dependency: {ast.unparse(node)}")
+                    break
     for node, _ in experiment_sites(tree):
         errors.append(f"{path}:{node.lineno} experiment")
     if path.startswith(("services/chapters/", "services/directing/")) and path != "services/directing/task_budget.py":
@@ -389,3 +399,31 @@ def test_reviewed_tool_cannot_dispatch_http_by_alias(setup, call):
     assert violations("services/tools.py", source, Counter(["services/tools.py lookup api"])) == [
         "services/tools.py:3 missing control"
     ]
+
+
+def test_execution_rules_cannot_import_workflow_orchestration():
+    path = "agent_execution/check.py"
+    assert violations(path, "from app.standard_workflows import assemble") == [
+        f"{path}:1 dependency: from app.standard_workflows import assemble"
+    ]
+
+
+@pytest.mark.parametrize("path,source", [
+    ("core/story.py", "from langgraph.graph import StateGraph as Graph"),
+    ("models/story.py", "import langgraph.types as types"),
+    ("schemas/story.py", "from langgraph import types"),
+    ("core/contracts/story.py", "from app.standard_workflows import Workflow"),
+    ("api/story.py", "from app import standard_workflows as flows"),
+])
+def test_graph_dependencies_stay_in_orchestration(path, source):
+    assert violations(path, f"if TYPE_CHECKING:\n    {source}") == [
+        f"{path}:2 dependency: {source}"
+    ]
+
+
+def test_business_orchestration_can_use_native_graph_and_shared_rules():
+    source = """from langgraph.graph import StateGraph
+from app.standard_workflows import assemble
+from app import agent_execution as ae
+"""
+    assert violations("services/story/workflow.py", source) == []
