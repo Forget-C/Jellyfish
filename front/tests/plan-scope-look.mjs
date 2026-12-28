@@ -10,14 +10,19 @@ export async function checkScope({ api, page, send, read, studio, controls, targ
     const response = await request
     assert.ok([403, 404].includes(response.status()), await response.text())
   }
-  const name = '借图样本'
+  const name = '借图样本甲'
+  const suggestion = id => actors + '/name/suggestion?project_id=' + id + '&name=' + encodeURIComponent(name)
   const create = project_id => send(actors, { id: crypto.randomUUID(), project_id, name })
   const project = () => send(studio + '/projects', { id: crypto.randomUUID(), name: '急诊', style: '真人都市' })
   const other = await project()
   const foreign = await create(other.id)
   const twin = await create(project_id)
+  const conflict = await read(suggestion(project_id))
+  assert.equal(conflict.conflict_id, twin.id)
+  assert.equal(conflict.suggestion, name + '（2）')
+  assert.equal((await read(actors + '/' + conflict.conflict_id)).name, name)
   const copy = await send(actors + '/image-source', {
-    id: crypto.randomUUID(), name, project_id, source_id: actor, expected_actor_fields: {},
+    id: crypto.randomUUID(), name: conflict.suggestion, project_id, source_id: actor, expected_actor_fields: {},
     expected_profile_images: reviewedPhotos(await read(images)),
   })
   const local = actors + '/' + copy.id
@@ -27,7 +32,7 @@ export async function checkScope({ api, page, send, read, studio, controls, targ
   const download = id => page.request.get(files + id + '/download')
   const bytes = await (await download(blue.file_id)).body()
   const checkLocal = async () => {
-    const rows = (await read(actors + '?project_id=' + project_id)).items.filter(row => row.name === name)
+    const rows = (await read(actors + '?project_id=' + project_id)).items.filter(row => [name, conflict.suggestion].includes(row.name))
     assert.deepEqual(rows.map(row => row.id).sort(), [twin.id, copy.id].sort())
     assert.deepEqual(await (await download(photo.file_id)).body(), bytes)
   }
@@ -49,7 +54,7 @@ export async function checkScope({ api, page, send, read, studio, controls, targ
   assert.ok(upload.ok(), await upload.text())
   const source = await send(origin + '/images', { file_id: (await upload.json()).data.id, view_angle: 'FRONT' })
   const published = await send(origin + '/publish-to-library', {
-    name: '独立库演员', expected_profile_images: reviewedPhotos(await read(origin + '/images')),
+    name, expected_profile_images: reviewedPhotos(await read(origin + '/images')),
   })
   assert.equal(published.source_id, foreign.id)
   const shared = actors + '/' + published.id
@@ -57,6 +62,10 @@ export async function checkScope({ api, page, send, read, studio, controls, targ
   assert.notEqual(independent.file_id, source.file_id)
   await control({ subject: artist, denied_projects: [other.id] })
   assert.equal((await read(shared)).source_id, null)
+  const restricted = await page.request.get(suggestion(other.id))
+  assert.equal(restricted.status(), 403)
+  for (const key of [foreign.id, name, 'suggestion']) assert.ok(!(await restricted.text()).includes(key))
+  assert.equal((await read(suggestion(project_id))).conflict_id, twin.id)
   await deny(download(source.file_id))
   assert.deepEqual(await (await download(independent.file_id)).body(), bytes)
   await deny(page.request.get(actors + '/' + foreign.id))
@@ -67,7 +76,12 @@ export async function checkScope({ api, page, send, read, studio, controls, targ
     await deny(page.request.get(path))
   }
   await control({ subject: ['another', 'admin'] })
-  await create((await project()).id)
+  const tenant = await create((await project()).id)
+  assert.equal((await read(suggestion(tenant.project_id))).conflict_id, tenant.id)
+  const library = await send(actors, { id: crypto.randomUUID(), name })
+  assert.equal((await read(actors + '/name/suggestion?name=' + encodeURIComponent(name))).conflict_id, library.id)
+  await deny(page.request.get(shared))
+  await deny(download(independent.file_id))
   for (const path of [target, local, images, files + blue.file_id + '/download']) await deny(page.request.get(path))
   await control({ subject, unavailable_projects: [project_id] })
   assert.equal((await page.request.get(target)).status(), 503)
@@ -112,12 +126,12 @@ export async function checkScope({ api, page, send, read, studio, controls, targ
   await control({ subject, pause_worker: true })
   const queued = await accept('银扣')
   await control({ subject, denied_task: queued, pause_worker: false })
-  const stopped = async id => {
+  const stopped = async (id, outputs = []) => {
     await wait(async () => (await result(id)).status === 'failed')
     const failure = await result(id)
     console.log(JSON.stringify({ failure }))
     assert.equal(failure.error_code, 'task_access_denied')
-    assert.deepEqual(failure.outputs, [])
+    assert.deepEqual(failure.outputs.map(row => row.file_id), outputs)
   }
   await stopped(queued)
   assert.deepEqual(await calls(), before.media_calls)
@@ -127,15 +141,31 @@ export async function checkScope({ api, page, send, read, studio, controls, targ
   await control({ subject, denied_task: late, media_hold: false })
   await stopped(late)
   assert.deepEqual((await read(looks))[0].images, look.images)
+  // 等到任务已登记原件且尚未向定妆套交付，撤销该任务执行权限。
+  await control({ pause_worker: true })
+  const archived = await accept('铁扣')
+  await control({ hold_execution: archived, allow_checks: 6, pause_worker: false })
+  await wait(async () => (await control()).execution_checks === 7)
+  const pending = await result(archived)
+  console.log('before delivery', pending)
+  assert.equal(pending.outputs.length, 1)
+  const file = pending.outputs[0].file_id
+  assert.ok(file)
+  assert.deepEqual((await read(looks))[0].images, look.images)
+  await control({ subject, denied_task: archived, hold_execution: null })
+  await stopped(archived, [file])
+  assert.deepEqual((await read(looks))[0].images, look.images)
+  assert.equal((await read(files + file)).visible_usage_count, 0)
   const allowed = await accept('金扣')
   await wait(async () => (await result(allowed)).status === 'succeeded')
   const delivered = await result(allowed)
   const [output] = delivered.outputs
   assert.equal(output.delivery_status, 'published')
   const actual = await calls()
-  assert.equal(actual.length, 2)
+  assert.equal(actual.length, 3)
   assert.equal(actual[0].body.prompt, (await result(late)).look_basis.execution_prompt)
-  assert.equal(actual[1].body.prompt, delivered.look_basis.execution_prompt)
+  assert.equal(actual[1].body.prompt, pending.look_basis.execution_prompt)
+  assert.equal(actual[2].body.prompt, delivered.look_basis.execution_prompt)
   const adopted = (await read(looks))[0].images.find(row => row.file_id === output.file_id)
   const data = structuredClone(body)
   Object.assign(data.look_photo.photo, { look_image_id: adopted.id, file_id: adopted.file_id })
@@ -143,7 +173,7 @@ export async function checkScope({ api, page, send, read, studio, controls, targ
   await deny(page.request.put(target, { data, headers }))
   const history = await read(looks + '?include_pending=true')
   assert.ok(history[0].tasks.every(row => !row.generation))
-  for (const id of [queued, late, allowed]) assert.equal((await result(id)).look_basis, undefined)
+  for (const id of [queued, late, archived, allowed]) assert.equal((await result(id)).look_basis, undefined)
   await control({ subject: artist, denied_projects: [project_id] })
   await deny(download(output.file_id))
   await deny(page.request.get(task(allowed)))
@@ -184,4 +214,27 @@ export async function checkScope({ api, page, send, read, studio, controls, targ
   await button('生成参数与提示词').waitFor()
   await capture('restored')
   assert.deepEqual(await read(target), (await receipt.json()).data)
+
+  // 冲突已返回后再撤权，点击查看必须重新核实该项目的资格。
+  await page.goto(new URL('/projects/' + other.id + '?tab=actors', page.url()).href)
+  await button('新建').first().click()
+  await page.getByRole('button', { name: /^填写设定/ }).click()
+  const field = page.getByRole('textbox', { name: '名称', exact: true })
+  await field.fill(name)
+  await button('保存设定').click()
+  const view = button('查看同名演员')
+  await view.click()
+  await page.getByText(foreign.id, { exact: true }).waitFor()
+  assert.equal(await field.inputValue(), name)
+  await capture('conflict-allowed')
+  await page.locator('.ant-alert').filter({ hasText: foreign.id }).getByRole('button', { name: /收\s*起/ }).click()
+  await control({ subject: artist, denied_projects: [other.id] })
+  const [blocked] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/entities/actor/' + foreign.id)),
+    view.click(),
+  ])
+  await deny(blocked)
+  await field.waitFor({ state: 'hidden' })
+  assert.equal(await page.getByText(foreign.id, { exact: true }).count(), 0)
+  await capture('conflict-denied')
 }
