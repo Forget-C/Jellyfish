@@ -1,6 +1,23 @@
 # 开发观测覆盖清单
 
-基线 `2b45e80eb`。入口名按 [API 路由](../../backend/app/api/v1/routes/) 的 text.py 及 studio 下同名模块定位。表中场景是各负责票的复核方法，只有附实收或导出证据的范围可用于下结论。接入归属与证据强度分别更新，公共行编号供专项引用。改动入口、模型适配、导出过滤或集成版本后由责任票重新核对，41～49 汇总同版证据。业务独立查公开回执、受控实收和正式重读。内存只能验证本进程，OTLP 接收只证明已检查的字段，Phoenix 界面留待 48。
+基线 `2b45e80eb`。入口名按 [API 路由](../../backend/app/api/v1/routes/) 的 text.py 及 studio 下同名模块定位。表中场景是各负责票的复核方法，只有附实收或导出证据的范围可用于下结论。接入归属与证据强度分别更新，公共行编号供专项引用。改动入口、模型适配、导出过滤或集成版本后由责任票重新核对，41～49 汇总同版证据。业务独立查公开回执、受控实收和正式重读。内存只能验证本进程，OTLP 接收只证明已检查的字段，Phoenix 界面以 48 的人工记录为准。
+
+## S01b 部分交付
+
+应用版本 `3d6650171`，人工记录 `566a469bd`。按 [49](issues/49-final-acceptance.md) 汇总，49 张票共 174 个验收项，173 项已勾选。[48](issues/48-phoenix-walkthrough.md) 第 2 项未通过。勾选数包含调查与交接，不能换算为路径覆盖率。以下按样本区分结论，较早实测保留原版本。
+
+| 范围 | 结论与复核依据 |
+| --- | --- |
+| 公共与存量 | [41](issues/41-version-scope.md) 在 `03064320e` 补齐批量、对象与分镜受理关联，P1～P7 与十一类业务按下表逐项取证。[43](issues/43-integrated-hosts.md) 在 `5410cc34a` 补后台工具名，Phoenix 收到 submit_analysis_task 与任务父子关系。标准流程仅核基础图。 |
+| 已合入增量 | [44](issues/44-integrated-media.md) 在应用 `03064320e` 核 S05b 场次补图、S09b 交付等。回环 OTLP 与实收、重读对照，交付零生成，另行画布提交才有图片实收。主动视频制作、多卡并发待验。S02f.2 新入口按文末功能票接手。 |
+| 跨进程接收与诊断 | [42](issues/42-integrated-diagnosis.md) 在 `fc144eb91` 核 Phoenix。80 重放两次受理、一次实收，HTTP 成功后 Reading 结构拒绝，原文定位未执行，完整缺端清单靠事后复核。F637 全文六次已收，尚余两次但无合法动作，另有限三次触限组。短稿恢复只查到末两次，前三次接收待验。章节负责人复现中断时核对接收与退出，不能推断未发。 |
+| 业务等价与修复 | [46](issues/46-failure-equivalence.md) 保留故障对照和首败。`3d6650171` 已复验 Chat、Responses 采集异常隔离、流中断与取消用量、分镜答复父级、工具重放身份及结算。章节草稿答复仅静态核对，随章节接续由负责人补实收。 |
+| 信息保护 | [45](issues/45-content-safety.md) 在 `86f69f899` 核受限样本与容量，超限可能仅余校验类型。修复后 46、49 复查获准单候选输出、嵌套参数省略、编号与内容限制。已查样本未见受限标记，未查接收器内部日志。 |
+| 资源与退出 | [47](issues/47-runtime-cost.md) 在 `a0c2da458` 比较单次、长章、工具、并行四类负载。不可达时精简 Worker 退出约 4.3 秒，队列饱和仍只实收一次。未测长期内存。修复涉及输出与流式采集，旧批量体积、耗时不能代表新版，S01b 维护者按 47 条件复测后再更新。 |
+| 人工可见性 | 48 部分可辨。用户找到受理与执行顺序、校验首错和修复后的模型输入输出。工具参数与结果未通过，工具样本早于修复。S01b 维护者在展示或消息映射调整后先复核保护与容量，保留人工缺口，未经另行授权不重复界面验收。 |
+| 开发使用 | 按[手动调试](../../deploy/phoenix/README.md#隔离环境手动调试)开关两端并查已有标识。49 复核 42、43、48 检索记录，撤销临时端点后隔离普通启动成功。业务与评测独立运行，以下观测联验仅按需执行，不加入默认测试或 CI。 |
+
+[历史质量结论](issues/39-chapter-diagnostics.md)不变。80 首轮失败，其余两轮与 81～84 未验证。F637 全文仅部分达成，完整事实与跨业务全程仍受阻。S02c 32、S06a 反例、S06f 27 部分通过及 34 原判保留。
 
 ## 独立精简对照
 
@@ -26,7 +43,7 @@
 | P6 旧入口与替代，原实验 variant、candidate_requests → 当前正式章默认分析与受限续办 | 对比旧参数拒绝和有效默认请求，旧角色图片生产转演员档案照及定妆照 | 旧实验已退出，正式分析已接入 | [旧实验退役](../agent-execution-cutover/evidence/11.md)按 HTTP 422 与当前任务回执、实收对照。有效任务同 P3，拒绝不保证有任务号。人物替代按 task.id、person.action 查，见 32 回环 OTLP | 18、19、32、41 复查实际可受理范围，不重开旧开关 |
 | P7 [标准流程](../../backend/app/standard_workflows/) assemble、completion.conclude | 直接执行确定性分支、合流、局部阻塞、复用和先查回执 | 基础图已接入，业务迁移另验 | 内存按同次 Trace 内 workflow.node、workflow.dependencies、workflow.received、workflow.recovery 查分支。无跨进程或持久回执证明 | 14、15 运行基础图，不虚构模型、库或 Worker。S02f.2、.3 接入后复查 |
 
-**补前对照**　正式章 POST `/api/v1/studio/chapters/{chapter_id}/analysis/tasks` 可提交并接续。[受理路由](../../backend/app/api/v1/routes/studio/chapters.py)与[导出筛选](../../backend/app/observability.py)比对，当前仅有精简、章节精简重试和草稿分析路由，任务筛选仅含精简及草稿分析。[Worker](../../backend/app/task_worker.py) 只给精简装配模型回调。静态确认缺口，未凭空白记录判定无调用。02 用同一正式章入口和[合成查证场景](../../backend/tests/agent_validation/test_feedback_search.py)核对实际交接。
+**补前对照（仅指 2b45e80eb）**　正式章 POST `/api/v1/studio/chapters/{chapter_id}/analysis/tasks` 可提交并接续。[受理路由](../../backend/app/api/v1/routes/studio/chapters.py)与[导出筛选](../../backend/app/observability.py)比对，当前仅有精简、章节精简重试和草稿分析路由，任务筛选仅含精简及草稿分析。[Worker](../../backend/app/task_worker.py) 只给精简装配模型回调。静态确认缺口，未凭空白记录判定无调用。02 用同一正式章入口和[合成查证场景](../../backend/tests/agent_validation/test_feedback_search.py)核对实际交接。
 
 ### 独立复现与首败定位
 
@@ -84,7 +101,7 @@ python -m pytest -q tests/model_tracing.py tests/usage_tracing.py tests/takeover
 
 在 `a2b7add37` 核对入口。仅由实际改变执行边界的功能票记录差异，其他票引用同一行。公共传播、采集限制与重复回调归 S01b，业务独有的结果和停因随功能补充。只改按钮文案或布局无需跟进。精简成功链路沿用 P1、P2 和 01 的用量证据，无需再包一层。剧本场界答复是否解除特定分段阻塞则需 S02f.3 对照已有校验结果，公共调用成功不足以判断。
 
-**退出示例 P6**　[旧参数检查](../../backend/tests/agent_validation/test_cutover_switches.py)与[联验入口](../../backend/tests/simplification_baseline.py)保留拒绝对照。旧实验分支不再装配专属回调。[Worker](../../backend/app/task_worker.py) 保留共享任务交接，线程观测仅用于精简，ScriptStopHandler 仍负责业务停止。02 按补前对照核默认分析和续办，19 对照实收与导出排查旧包装残留和重复回调。替代链路观测待核，旧结果仅供定位。
+**退出示例 P6**　[旧参数检查](../../backend/tests/agent_validation/test_cutover_switches.py)与[联验入口](../../backend/tests/simplification_baseline.py)保留拒绝对照。旧实验分支不再装配专属回调。[Worker](../../backend/app/task_worker.py) 保留共享任务交接，线程观测仅用于精简，ScriptStopHandler 仍负责业务停止。02 按补前对照核默认分析和续办，19 对照实收与导出排查旧包装残留和重复回调。替代链路见 P6 与 41，旧结果仅供定位。
 
 ### S02f.2 复现交接
 
