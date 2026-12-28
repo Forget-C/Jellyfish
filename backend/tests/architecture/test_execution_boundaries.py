@@ -67,6 +67,10 @@ def violations(path, source, approved=None):
     admitted = {owner for _, owner, _, symbol, _ in sites if symbol == "admit"}
     for node, owner, name, symbol, resolved in sites:
         scope = getattr(owner, "name", "<module>")
+        if symbol == "receive":
+            if not metered_delivery_allowed(owner, node, resolved):
+                errors.append(f"{path}:{node.lineno} missing control")
+            continue
         if symbol == "ExecutionContext" and owner not in admitted:
             errors.append(f"{path}:{node.lineno} missing admission")
         if not has_control(path, scope, node, symbol, resolved):
@@ -152,7 +156,7 @@ def guarded_sites(tree):
         resolved = resolve(node.func, current)
         symbol = resolved.split(".")[-1]
         if symbol not in {
-            "send", "post", "request", "aconnect_sse",
+            "receive", "send", "post", "request", "aconnect_sse",
             "reserve_request", "execute_turn_tool", "reserve_work",
             "admit", "ExecutionContext", "invoke", "ainvoke", "stream", "astream", "generate", "agenerate", "batch", "abatch",
             "create_agent", "create_deep_agent", "build_chat_agent", "ChatOpenAI", "OpenAI", "AsyncOpenAI",
@@ -259,8 +263,39 @@ def test_chapter_cannot_expand_running_budget(source):
     assert violations("services/chapters/run.py", source) == ["services/chapters/run.py:1 budget mutation"]
 
 
+def metered_delivery_allowed(owner, node, resolved):
+    """Check direct calls on typed Metered parameters, including local receiver aliases."""
+    if not isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return True
+    receiver = resolved.removesuffix(".receive")
+    if not any(arg.arg == receiver and arg.annotation and ast.unparse(arg.annotation).split(".")[-1] == "Metered"
+               for arg in (*owner.args.posonlyargs, *owner.args.args, *owner.args.kwonlyargs)):
+        return True
+    # Require an early exit on refusal for the same request, not a discarded decision.
+    for assignment in ast.walk(owner):
+        if not isinstance(assignment, ast.Assign) or not isinstance(assignment.value, ast.Call):
+            continue
+        call = assignment.value
+        if not isinstance(call.func, ast.Attribute) or call.func.attr != "decide":
+            continue
+        if not any(kw.arg == "work" and ast.unparse(kw.value) == f"{receiver}.work" for kw in call.keywords):
+            continue
+        result = ast.unparse(assignment.targets[0])
+        refused = {f"{result}.decision.action != 'continue'", f"{result}.decision.reason != 'reserved'"}
+        for guard in ast.walk(owner):
+            if not isinstance(guard, ast.If) or not assignment.lineno < guard.lineno < node.lineno:
+                continue
+            if (isinstance(guard.test, ast.BoolOp) and isinstance(guard.test.op, ast.Or)
+                    and refused <= {ast.unparse(term) for term in guard.test.values}
+                    and isinstance(guard.body[-1], (ast.Return, ast.Raise))):
+                return True
+    return False
+
+
 def has_control(path, scope, node, symbol, resolved):
     """Site review cannot turn a business tool into a transport or Agent factory."""
+    if path.startswith("standard_workflows/") and symbol in {"reserve_work", "reserve_request", "execute_turn_tool"}:
+        return False
     canvas = path.startswith("services/generation_canvas/")
     if canvas and not has_canvas_control(node, symbol):
         return False
@@ -427,3 +462,44 @@ from app.standard_workflows import assemble
 from app import agent_execution as ae
 """
     assert violations("services/story/workflow.py", source) == []
+
+
+@pytest.mark.parametrize("module,symbol,args", [
+    ("agent_execution", "reserve_work", "accepted, ledger, facts, work"),
+    ("services.llm.execution_ledger", "reserve_request", "state, accepted, body, caps, owner, claim"),
+    ("services.llm.execution_ledger", "execute_turn_tool", "state, accepted, claim, value='effect'"),
+])
+def test_workflow_cannot_bypass_shared_decision(module, symbol, args):
+    path = "standard_workflows/entry.py"
+    source = f"from app.{module} import {symbol} as invoke_directly\nsubmit = invoke_directly\n"
+    assert violations(path, source + f"submit({args})") == [f"{path}:3 missing control"]
+
+
+def test_workflow_may_request_shared_decision():
+    source = """from app.agent_execution import ExecutionRules
+from app.standard_workflows.metering import Metered
+def perform(action: Metered):
+    rules = ExecutionRules(accepted, operation.ledger(accepted))
+    result = rules.decide(facts, basis, feedback, work=action.work)
+    if result.decision.action != 'continue' or result.decision.reason != 'reserved':
+        return result.decision
+    updated = operation.apply(accepted, result.ledger)
+    return action.receive(action.work.ref)
+"""
+    assert violations("standard_workflows/entry.py", source) == []
+
+
+@pytest.mark.parametrize("attempt", [
+    "pass", "rules.check(work=item.work)", "rules.decide(facts, basis, feedback, work=other.work)",
+    "rules.decide(facts, basis, feedback, work=item.work)",
+])
+def test_workflow_cannot_deliver_metered_action_directly(attempt):
+    source = f"""from app.standard_workflows.metering import Metered
+def bypass(item: Metered):
+    {attempt}
+    deliver = item.receive
+    return deliver(item.work.ref)
+"""
+    assert violations("standard_workflows/entry.py", source) == [
+        "standard_workflows/entry.py:5 missing control"
+    ]
