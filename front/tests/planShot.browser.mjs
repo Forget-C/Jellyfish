@@ -801,16 +801,19 @@ async function run(layout, index) {
       assert.deepEqual(await read(detail), finalPlan)
       assert.deepEqual(await read(canvasUrl), finalCanvas)
     }
-    assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
-    const after = await send(controls)
-    for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], before[key])
     const summary = await read(path + '/canvases' + query)
     assert.equal(summary.pagination.total, 1)
     assert.equal((await page.request.post(endpoint, { data: body })).status(), 409)
-    assert.equal((await page.request.get(detail + '/discard-preview')).status(), 409)
+    const preview = await read(detail + '/discard-preview')
+    assert.equal(preview.canvas.id, canvas.id)
+    assert.equal((await page.request.delete(detail + '?token=' + preview.token)).status(), 409)
     const remove = path + '/canvases/' + canvas.id + query + '&expected_revision=' + currentRevision
     assert.equal((await page.request.delete(remove)).status(), 409)
     assert.equal((await read(path + '/canvases' + query)).pagination.total, 1)
+    assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
+    const after = await send(controls)
+    for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts', 'video_queries', 'video_downloads']) assert.deepEqual(after[key], before[key])
+    assert.deepEqual((await read(detail)).first_delivery, deliveryReceipt)
     if (pairedEntry) {
       const isolated = await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
       await page.goto(list)
