@@ -22,12 +22,14 @@ const dual = process.argv.includes('--dual')
 const increment = dual || oldScript || progress || placement || compare || separate || process.argv.includes('--increment')
 const pairDelete = process.argv.includes('--pair-delete')
 const naming = pairDelete || process.argv.includes('--naming')
-const copyPlan = process.argv.includes('--copy-delivered')
+const protectCopy = process.argv.includes('--protect-copy')
+const copyPlan = protectCopy || process.argv.includes('--copy-delivered')
 const partial = copyPlan || naming || increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
   ...(dual ? { prefix: 's09b55-', port: 39755, apiPort: 39855 } : {}),
   ...(copyPlan ? { prefix: 's09b51-', port: 39751, apiPort: 39851 } : {}),
+  ...(protectCopy ? { prefix: 's09b53-', port: 39753, apiPort: 39853 } : {}),
   ...(oldScript ? { prefix: 's09b10-', port: 39710, apiPort: 39810 } : {}),
   ...(naming ? { prefix: 's09b17-', port: 39717, apiPort: 39817 } : {}),
   ...(pairDelete ? { prefix: 's09b52-', port: 39752, apiPort: 39852 } : {}),
@@ -41,7 +43,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   ...(resolveDesign ? { prefix: 's09b34-', port: 39734, apiPort: 39834 } : updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
-  env: { ...(pairDelete ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+  env: { ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
@@ -104,6 +106,12 @@ journey: try {
   assert.ok(upload.ok(), await upload.text())
   const file_id = (await upload.json()).data.id
   const file = studio + '/files/' + file_id
+  const library = crypto.randomUUID()
+  if (protectCopy) {
+    await send(studio + '/projects', { id: library, name: '共享图库', style: '真人都市' })
+    const joined = await page.request.put(file + '/projects/' + library + '?request_id=' + crypto.randomUUID())
+    assert.ok(joined.ok(), await joined.text())
+  }
   const target = path + '/shooting-plans/' + crypto.randomUUID()
   const base = { edit_token: crypto.randomUUID(), name: '分批准备', basis_version: chapter.basis_version }
   let batch = await send(target, { ...base, revision: 0, direction: { carry: partial ? [] : [
@@ -1120,7 +1128,7 @@ journey: try {
       assert.deepEqual((await read(destination + '/runtime' + query)).runs, [])
       assert.deepEqual((await read(file)).canvas_locations.map(row => row.canvas_id).sort(), [receipt.canvas_id, next.canvas_id].sort())
       assert.deepEqual(await read(copiedPath), { ...copy, first_delivery: next })
-      for (const [plan, key, value] of [[copy, next.canvas_id, '缓慢推进'], [batch, receipt.canvas_id, '俯拍']]) {
+      const editCamera = async (plan, key, value) => {
         await page.goto(list)
         const row = page.getByRole('listitem').filter({ has: page.locator('a[href$="/canvases/' + key + '"]') })
         await row.getByRole('button', { name: '拍摄设计' }).click()
@@ -1133,6 +1141,8 @@ journey: try {
         assert.ok(response.ok(), await response.text())
         await click('返回画布列表')
       }
+      await editCamera(copy, next.canvas_id, '缓慢推进')
+      await editCamera(batch, receipt.canvas_id, '俯拍')
       for (const [endpoint, value] of [[target, '俯拍'], [copiedPath, '缓慢推进']]) {
         const detail = await read(endpoint)
         assert.equal(detail.direction.camera.s3.text, value)
@@ -1143,6 +1153,111 @@ journey: try {
       console.log(candidate, before.direction_calls.length)
       console.log(id, batch.id, batch.revision, receipt, copy.id, copy.revision, next, file_id, tasks.items.length, before.analysis_calls.length, before.media_calls.length)
       await verifyIdle()
+      if (protectCopy) {
+        const fresh = await device()
+        const { send: check } = storyboardRequests(fresh, controls)
+        const kept = await check(copiedPath)
+        const source = await check(target)
+        const loss = page.getByRole('dialog', { name: '删除整套作品' })
+        const inspect = async () => {
+          await page.goto(list)
+          const row = page.getByRole('listitem').filter({ has: page.locator('a[href$="/canvases/' + receipt.canvas_id + '"]') })
+          await row.getByRole('button', { name: /更多/ }).click()
+          await page.getByRole('menuitem', { name: '删除画布与方案' }).click()
+          await loss.getByText(/原画布手动补镜/).first().waitFor({ timeout: 5000 })
+          const text = await loss.innerText()
+          assert.ok(text.includes(file_id.slice(0, 8)), text)
+        }
+        await inspect()
+        const reuse = { id: 'reuse', type: 'content.image', file_id }
+        const trialPath = studio + '/generation-canvases/' + trial.id
+        const document = structuredClone(original.document)
+        document.cards.push(reuse, { id: 'sample', type: 'model.image', model_id: 'story-image-model',
+          config: { count: 1, target_ratio: '1:1', resolution_profile: 'standard' },
+          prompt: { segments: [{ id: 'body', kind: 'text', text: '仓库试拍' }] },
+          input_bindings: [{ id: 'use', input_port: 'image', source: { canvas_id: trial.id, card_id: reuse.id, port_id: 'image', position: 0 } }] })
+        document.edges.push({ id: 'link', source_card: reuse.id, source_port: 'image', target_card: 'sample', target_port: 'image' })
+        document.input_order.sample = { image: ['link'] }
+        await send(trialUrl, { request_id: crypto.randomUUID(), expected_revision: original.revision, document }, 'PUT')
+        const precheck = await send(trialPath + '/precheck' + query, { card_id: 'sample' })
+        assert.ok(precheck.preview_token, JSON.stringify(precheck.diagnostics))
+        const run = await send(trialPath + '/runs' + query, { request_id: crypto.randomUUID(), preview_token: precheck.preview_token })
+        const history = trialPath + '/runtime' + query
+        let record
+        for (let i = 0; i < 120; i++) {
+          record = (await check(history)).runs.find(r => r.id === run.run_id)
+          if (record?.lifecycle === 'finished') break
+          await page.waitForTimeout(250)
+        }
+        assert.equal(record?.nodes[0].status, 'succeeded', JSON.stringify(record))
+        const outputFile = studio + '/files/' + record.nodes[0].outputs[0].file_id
+        await send(trialUrl, { request_id: crypto.randomUUID(), expected_revision: (await check(trialUrl)).revision,
+          document: { ...original.document, cards: [...original.document.cards, reuse] } }, 'PUT')
+        const historical = await check(outputFile)
+        assert.equal(historical.usage_status, 'history')
+        before = await check(controls)
+        tasks = await check(api + '/api/v1/film/tasks')
+        console.log('独立试拍受控样本', run.run_id, historical.id, before.media_calls.length, tasks.items.length)
+        assert.equal(before.media_calls.length, 1)
+        const independent = await check(trialUrl)
+        const all = await check(file)
+        assert.deepEqual(all.canvas_locations.map(r => r.canvas_id).sort(), [trial.id, receipt.canvas_id, next.canvas_id].sort())
+        assert.deepEqual(all.plan_locations.map(r => r.plan_id).sort(), [batch.id, batch.id, copy.id, copy.id].sort())
+        assert.deepEqual(Object.keys(all.projects).sort(), ['canvas-project', library].sort())
+        assert.ok(all.task_locations.some(t => t.task_id === historical.generation_task_id && t.role === 'input' && t.state === 'history'))
+        await loss.getByRole('button', { name: /取\s*消/ }).click()
+        await loss.waitFor({ state: 'hidden' })
+        const unchanged = async () => {
+          assert.deepEqual(await check(target), source)
+          assert.deepEqual(await check(sourceUrl), sourceCanvas)
+          assert.deepEqual(await check(file), all)
+          await verifyIdle()
+        }
+        await unchanged()
+        const preview = await check(target + '/discard-preview')
+        const remove = target + '?token=' + preview.token + '&canvas_id=' + receipt.canvas_id
+        assert.equal((await page.request.delete(remove)).status(), 500)
+        await unchanged()
+        await inspect()
+        const deleted = page.waitForResponse(r => r.url().includes('/shooting-plans/' + batch.id + '?') && r.request().method() === 'DELETE')
+        await click('确认整套删除')
+        assert.ok((await deleted).ok(), await (await deleted).text())
+        for (const endpoint of [target, sourceUrl]) assert.equal((await fresh.request.get(endpoint)).status(), 404)
+        assert.deepEqual(await check(copiedPath), kept)
+        assert.deepEqual(await check(destination + query), other)
+        assert.deepEqual(await check(trialUrl), independent)
+        assert.deepEqual((await check(history)).runs, [record])
+        assert.deepEqual(await check(outputFile), historical)
+        assert.equal((await page.request.delete(outputFile + query)).status(), 409)
+        const remaining = await check(file)
+        assert.deepEqual(remaining.projects, all.projects)
+        assert.deepEqual(remaining.task_locations, all.task_locations)
+        assert.equal(remaining.usage_count, 4)
+        assert.deepEqual(remaining.plan_locations, all.plan_locations.filter(r => r.plan_id === copy.id))
+        assert.deepEqual(remaining.canvas_locations, all.canvas_locations.filter(r => r.canvas_id !== receipt.canvas_id))
+        assert.equal((await page.request.delete(file + query)).status(), 409)
+        assert.deepEqual(await check(file), remaining)
+        assert.deepEqual(await (await fresh.request.get(file + '/download')).body(), Buffer.from(image, 'base64'))
+        await fresh.goto(origin + '/projects/canvas-project?tab=files')
+        await fresh.getByRole('button', { name: /预览.*study/ }).waitFor({ timeout: 8000 })
+        await send(controls, { subject: ['default', 'artist'], denied_projects: ['canvas-project'] })
+        const restricted = await check(file)
+        assert.equal(restricted.usage_status, 'unknown')
+        assert.equal(restricted.visible_usage_count, 0)
+        assert.equal(restricted.usage_count, null)
+        assert.deepEqual(Object.keys(restricted.projects), [library])
+        assert.equal((await page.request.delete(file + '?project_id=' + library)).status(), 403)
+        await send(controls, { subject: ['default', 'admin'] })
+        assert.deepEqual(await check(file), remaining)
+        await editCamera(copy, next.canvas_id, '跟拍入库')
+        assert.equal((await check(copiedPath)).direction.camera.s3.text, '跟拍入库')
+        assert.deepEqual(await check(destination + query), other)
+        const afterTasks = await check(api + '/api/v1/film/tasks')
+        console.log('共享原件', preview.token, remaining.usage_count, tasks.items.map(t => t.task_id), afterTasks.items.map(t => t.task_id))
+        assert.deepEqual(afterTasks.items.map(t => t.task_id), tasks.items.map(t => t.task_id).filter(key => key !== candidate))
+        tasks = afterTasks
+        await verifyIdle()
+      }
       break journey
     }
     await click(single.name)
