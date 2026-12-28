@@ -9,3 +9,4 @@ export type ExperimentSessionCreate = {
     lab_type: 'chat' | 'text' | 'image' | 'video';
     title?: string;
 };
+

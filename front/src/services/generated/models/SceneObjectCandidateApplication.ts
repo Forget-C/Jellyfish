@@ -9,3 +9,4 @@ export type SceneObjectCandidateApplication = {
     expected_revision: number;
     preview_token: string;
 };
+

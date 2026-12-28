@@ -14,3 +14,4 @@ export type AssetPromptReference = {
     source_image_id?: (number | null);
     view_angle?: (AssetViewAngle | null);
 };
+

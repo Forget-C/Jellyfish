@@ -64,9 +64,35 @@ def _shot_scenes(plan, shot):
             if any(item.id in shot.item_ids for item in scene.items)]
 
 
+def _position_ids(plan, shot_id):
+    return [row.position.position_id for row in [*plan.still_positions, *plan.video_positions]
+            if row.shot_id == shot_id]
+
+
+def _scope(plan, body, *, paired=False):
+    """仅取明确选择的位置。旧首交默认全选，旧补镜请求不得隐式添加位置。"""
+    selected = set()
+    for item in [body, *body.additional]:
+        available = _position_ids(plan, item.shot_id)
+        ids = item.position_ids
+        if ids is None:
+            ids = [] if paired else available
+        if len(ids) != len(set(ids)) or any(available.count(key) != 1 for key in ids):
+            raise HTTPException(409, "请核对主拍法和制作位置")
+        selected.update((item.shot_id, key) for key in ids)
+    return _filter_positions(plan, selected)
+
+
+def _filter_positions(plan, selected):
+    return plan.model_copy(update={
+        field: [row for row in getattr(plan, field) if (row.shot_id, row.position.position_id) in selected]
+        for field in ("still_positions", "video_positions")
+    })
+
+
 def _added(plan, scene, shot, card, body):
     request = next(row for row in (body, *body.additional) if row.shot_id == shot.id)
-    return AddedPlanShot(image_choices=request.image_choices, scene_id=scene.id, shot_id=shot.id, card_id=card.id,
+    return AddedPlanShot(position_ids=_position_ids(plan, shot.id) or None, image_choices=request.image_choices, scene_id=scene.id, shot_id=shot.id, card_id=card.id,
                          other_scene_ids=[s.id for s in _shot_scenes(plan, shot)[1:]])
 
 
@@ -338,7 +364,8 @@ async def _check_images(db, chapter, fixed, selected):
 async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> FirstDeliveryReceipt:
     """调用方已锁章。先核对方案版本，再从原方案取整稿，不能读取后来替换的章节正文。"""
     row = await _locked_plan(db, chapter, plan_id, body, paired=False)
-    plan = detail(row)
+    original = detail(row)
+    plan = _scope(original, body)
     selected = list(_selected(plan, body))
     added = [_added(plan, scene, shot, card, body)
              for scene, shot, card in selected]
@@ -373,10 +400,35 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     )
     saved = receipt.model_dump(mode="json")
     await store.record_save_receipt(canvas.id, DELIVERY_RECEIPT, store.command_digest(saved), saved)
-    row.delivery_snapshot = {"receipt": saved, "plan": plan.model_dump(mode="json"),
+    row.delivery_snapshot = {"receipt": saved, "plan": original.model_dump(mode="json"),
                              "cards": [card.model_dump(mode="json") for _, _, card in selected]}
     await db.flush()
     return receipt
+
+
+def _supplements(document, plan, selected, history, body):
+    """已交镜头只追加缺少的位置，不覆盖已有生成卡、外部来源或镜头决定。"""
+    current = {card.id: card for card in document.cards if isinstance(card, ShotDesignCard)}
+    requests = {row.shot_id: row for row in [body, *body.additional]}
+    additions = []
+    for scene, shot, _ in selected:
+        if shot.id not in history:
+            continue
+        _, item = history[shot.id]
+        card = current.get(item.card_id)
+        basis = document.fixed_source.shot_basis.get(item.card_id)
+        if (not card or not basis or item.scene_id != scene.id or card.shot_id != str(shot.id)
+                or requests[shot.id].image_choices):
+            raise HTTPException(409, "请核对原画布与方案差异")
+        occupied = {pos.position_id for pos in card.production_positions}
+        occupied.update(row.position.position_id for row in [*basis.still_positions, *basis.video_positions])
+        missing = {(shot.id, key) for key in _position_ids(plan, shot.id) if key not in occupied}
+        if missing:
+            scope = _filter_positions(plan, missing)
+            basis.still_positions.extend(scope.still_positions)
+            basis.video_positions.extend(scope.video_positions)
+            additions.append((scope, scene, basis.shot, card))
+    return additions
 
 
 async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> FirstDeliveryReceipt:
@@ -392,26 +444,25 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
         raise HTTPException(409, "请核对原画布与方案差异")
     history = {item.shot_id: (batch, item) for batch in [first, *plan.additions]
                for item in batch.added or [batch]}
+    plan = _scope(plan, body, paired=True)
     selected = list(_selected(plan, body))
-    current = {card.id: card.shot_id for card in document.cards if isinstance(card, ShotDesignCard)}
-    for scene, shot, _ in selected:
-        if shot.id in history:
-            _, item = history[shot.id]
-            if item.scene_id != scene.id or current.get(item.card_id) != str(shot.id):
-                raise HTTPException(409, "请核对原画布与方案差异")
     new = [(scene, shot, card) for scene, shot, card in selected if shot.id not in history]
-    if not new:
+    additions = _supplements(document, plan, selected, history, body)
+    if not new and not additions:
         return history[body.shot_id][0]
-    planned = {pos.shot_id for pos in [*plan.still_positions, *plan.video_positions]}
-    if planned.intersection(shot.id for _, shot, _ in new):
-        raise HTTPException(409, "请重新核对本次交付的文字镜头和场次")
     added = []
+    originals = {card.file_id: card for card in document.cards if isinstance(card, ImageContentCard)}
     for scene, shot, card in new:
         document.cards.append(card)
         fixed.shot_basis[card.id] = _shot_basis(plan, shot, scene)
-        added.append(_added(plan, scene, shot, card, body))
+        additions.append((plan, scene, shot, card))
+    for scope, scene, shot, card in additions:
+        await _check_video_sources(db, [(scene, shot, card)], scope)
+        document.cards.extend(_images(scope, shot, card, originals, document))
+        document.cards.extend(_videos(document, scope, shot, card, scene))
+        added.append(_added(scope, scene, shot, card, body))
     document.cards.extend(appearance_cards(fixed, plan, new, document.cards))
-    await _check_images(db, chapter, fixed, new)
+    await _check_images(db, chapter, fixed, [(scene, shot, card) for _, scene, shot, card in additions])
     command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
                          document=document.model_dump(mode="json"))
     result = await store.save_scene_application(

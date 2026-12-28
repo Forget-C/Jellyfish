@@ -9,3 +9,4 @@ export type SceneObjectCandidateReceipt = {
     task_id: string;
     revision: number;
 };
+

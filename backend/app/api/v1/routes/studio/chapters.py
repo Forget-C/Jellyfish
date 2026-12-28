@@ -984,7 +984,7 @@ async def add_plan_shots(
     chapter_id: str, plan_id: UUID, body: FirstDeliveryRequest,
     db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
 ) -> ApiResponse[FirstDeliveryReceipt]:
-    """只向首交对应画布加入已选文字镜头及调度和指定参考图，重复镜头沿用原对应。"""
+    """向首交画布加入所选镜头或补入主拍法指定位置，复用已有镜头和来源。"""
     chapter = await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")
     return success_response(await plan_delivery.add_shots(db, chapter, str(plan_id), body))

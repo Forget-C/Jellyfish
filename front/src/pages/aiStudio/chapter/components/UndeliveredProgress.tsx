@@ -114,14 +114,14 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
   const selection = included.flatMap(({ shot, takes }) => {
     const [scene, ...others] = plan.structured_script.scenes.filter(row => row.items.some(item => shot.item_ids.includes(item.id)))
     const main = takes[0]
-    if (!scene || takes.length > 1 ||
-      (first && (main.stills.length || main.videos.length) && !delivered.has(shot.id))) return []
-    if (main.videos.some(row =>
-      !positions.has(positionKey(row)) || !plan.video_models?.[scene.id] || !videoSourceReady(row, shot, images[shot.id]) ||
+    if (!scene || takes.length > 1) return []
+    const videos = main.videos.filter(row => positions.has(positionKey(row)))
+    const stills = main.stills.filter(row => positions.has(positionKey(row)))
+    if (videos.some(row =>
+      !plan.video_models?.[scene.id] || !videoSourceReady(row, shot, images[shot.id]) ||
       row.segment?.bridge)) return []
-    if (main.stills.some(row =>
-      !positions.has(positionKey(row)))) return []
-    return [{ shot_id: shot.id, scene_id: scene.id, image_choices: images[shot.id], other_scene_ids: others.map(row => row.id) }]
+    return [{ shot_id: shot.id, scene_id: scene.id, image_choices: images[shot.id], other_scene_ids: others.map(row => row.id),
+      position_ids: [...stills, ...videos].map(row => row.position.position_id) }]
   })
   return <div aria-label={delivery ? undefined : heading} role={delivery ? undefined : 'region'}>
     {!delivery && <strong>{heading} · {t('整个方案')}</strong>}
