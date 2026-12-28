@@ -1,5 +1,5 @@
 import { arrangedPositions, positionText } from './ShotPositions'
-import { CanvasDesign } from './CanvasDesign'
+import { CanvasDesign, OpenShotDesign } from './CanvasDesign'
 import { useCurrentUser } from '../../../store/useCurrentUser'
 import type { AssistantLayoutEditor, AssistantLayoutOutcome } from './assistantLayoutEditor'
 import { useUiText } from '../../../uiText'
@@ -241,6 +241,7 @@ function OwnedCanvasWorkspace({
   const localVersion = editor.recovery?.document ?? document
   const serverVersion = (editor.conflict ? editor.conflictServer : current)?.document
   const pendingRecovery = editor.recovery?.pending
+  const [design, setDesign] = useState<{ scope: string; start: string }>()
   const [recoveryHidden, setRecoveryHidden] = useState(false)
   useEffect(() => setRecoveryHidden(false), [editor.recovery, editor.conflict, ownership.editable])
   const assistantApprovalRecovery = ownership.editable && !editor.unconfirmed && pendingRecovery?.assistantConfirmationText && pendingRecovery.assistantProposalId &&
@@ -337,7 +338,8 @@ function OwnedCanvasWorkspace({
         <TaskCenter workbench onCanvasHistory={document && !uncreated ? () => setHistoryPage({ canvasId: document.id }) : undefined} />
         <CanvasToolbarMenu label={uiText("更多操作")} icon={<MoreOutlined />} compact={!!renderCanvasManagement}>
           {focusMenu => {
-            const records = document && <CanvasDesign outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} key={document.id} doc={document} disabled={frameDisabled} onChange={change} />
+            const records = document && <Button variant="quiet" data-menu-close
+              onClick={() => setDesign({ scope, start: 'canvas' })}>{uiText('专业设计')}</Button>
             return <>
               {renderCanvasManagement ? renderCanvasManagement(management, focusMenu, records) : records}
               {!uncreated && <span role="status" aria-label={uiText("运行连接")}>{runtime.connection === 'denied' ? uiText("无法继续读取运行事件，请重新打开画布") : runtime.connection === 'connected' ? uiText("运行事件已连接") : runtime.connection === 'connecting' ? uiText("正在连接运行事件") : uiText("运行连接恢复中，保留已接收内容")}</span>}
@@ -350,6 +352,8 @@ function OwnedCanvasWorkspace({
           disabled={!ownership.editable || !!editor.recovery || editor.conflict} onSave={saveOutput} onCancel={runtime.cancel} cancelling={runtime.cancelling} />}
       </div>
     </header>
+    {document && design?.scope === scope && <CanvasDesign start={design.start} dismiss={() => setDesign(undefined)}
+      outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} doc={document} disabled={frameDisabled} onChange={change} />}
     <div className="generation-feedback">
     {document && !uncreated && <RunUpdates key={scope} canvasId={document.id} runs={runtime.snapshot.runs}
       show={() => setHistoryPage({ canvasId: document.id })} />}
@@ -407,6 +411,7 @@ function OwnedCanvasWorkspace({
       </WorkbenchModal>
     {!!promptEditors.size && <Alert type="info" message={uiText("提示词正在编辑，请保存修改或取消编辑后再离开、预检或生成。")} />}
     {!document || !current ? <Empty className="generation-empty" description={uiText("创建或选择一张画布")} /> : <div className="generation-stage">
+      <OpenShotDesign.Provider value={id => setDesign({ scope, start: 'shot:' + id })}>
       <CheckRepairContext.Provider value={(cardId, issue) => askRepair.current?.(cardId, issue)}>
       <WritePromptContext.Provider value={(...args) => writePrompt.current?.(...args) ?? false}><PromptBasisAnalysisContext.Provider value={(id, source) => basisAnalysis.current?.(id, source)}><PromptEditingContext.Provider value={reportPromptEditing}><PromptDraftContext.Provider value={reportPromptDraft}><PromptEditingActiveContext.Provider value={!!promptEditors.size}><GenerationCanvasGraph assistantLayout={assistantLayout}
         assistantHighlight={assistantHighlight?.hidden ? undefined : assistantHighlight}
@@ -437,6 +442,7 @@ function OwnedCanvasWorkspace({
         runtime={{ outputs: runtime.snapshot.current_outputs, outputsVerified: runtime.outputsVerified, runs: runtime.snapshot.runs, nodes: runtime.latestNodes, busyCards: runtime.busyCards, checking: runtime.checking,
           disabled: uncreated || runtime.storageBlocked || !!runtime.pending || !!runtime.checking || runtime.submitting || editor.conflict, precheck: cardId => { if (!promptEditors.size) void runtime.precheck(cardId) } }} /></PromptEditingActiveContext.Provider></PromptDraftContext.Provider></PromptEditingContext.Provider></PromptBasisAnalysisContext.Provider></WritePromptContext.Provider>
       </CheckRepairContext.Provider>
+      </OpenShotDesign.Provider>
       {canvasId && current.id === canvasId &&
         <CanvasAssistant key={scope} writePrompt={writePrompt} askRepair={askRepair} basisAnalysis={basisAnalysis} assistantUndone={editor.assistantUndone} document={document} highlight={assistantHighlight}
           onHighlight={value => { storeAssistantHighlight(scope, value); setAssistantMarks({ scope, value }) }}

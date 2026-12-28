@@ -1,3 +1,6 @@
+import { useNavigate } from 'react-router-dom'
+import { chapterLocation } from '../directing/chapterNavigation'
+import { OpenShotDesign } from './CanvasDesign'
 import { ShotBasis } from './ShotBasis'
 import { useContext, useEffect, useRef, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
@@ -21,11 +24,14 @@ import './designPresetEditor.css'
 
 const shotFields = ['visible_result', 'narrative_role', 'estimated_duration', 'sound']
 
-export function DesignCardEditor({ card: raw, documentPending, savedRevision, defaultModelId, defaultImageModelId, onCreateProductions, onLocateProduction, modelOutputs, document, onChange, disabled, editorOpen, onUndoDesign, onTransferProduction }: CardRendererProps) {
+export function DesignCardEditor({ card: raw, projectId, documentPending, savedRevision, defaultModelId, defaultImageModelId, onCreateProductions, onLocateProduction, modelOutputs, document, onChange, disabled, editorOpen, onUndoDesign, onTransferProduction }: CardRendererProps) {
   const uiText = useUiText()
   const { cardDefinitions } = useGraphRules()
   const card = raw as ShotDesignCard
-  const basis = document.fixed_source?.shot_basis?.[card.id]
+  const fixed = document.fixed_source
+  const basis = fixed?.shot_basis?.[card.id]
+  const openDesign = useContext(OpenShotDesign)
+  const navigate = useNavigate()
   const fields = Object.fromEntries(designFieldEntries(card))
   const sources = document.storyboard?.origins[card.id]?.sources || []
   const excerpts = [...new Set(sources.map(source => source.excerpt?.trim()).filter(Boolean))]
@@ -65,7 +71,16 @@ export function DesignCardEditor({ card: raw, documentPending, savedRevision, de
       value={card.name} disabled={disabled}
       onChange={name => onChange({ ...card, name })} />
     {card.source_locator?.trim() && <DesignMetadataLine items={[{ label: uiText('卡片原始来源'), text: card.source_locator }]} />}
-    {basis && <ShotBasis basis={basis} />}
+    {basis && <>
+      <div>
+        <WorkbenchButton onClick={() => openDesign?.(card.id)}>{uiText('当前画布设计')}</WorkbenchButton>
+        {fixed?.shooting_plan_id && <WorkbenchButton variant="quiet" disabled={documentPending}
+          onClick={() => navigate(chapterLocation(projectId, fixed.chapter_id) + '&prepare=' + fixed.shooting_plan_id)}>
+          {uiText('继续完善拍摄方案')}
+        </WorkbenchButton>}
+      </div>
+      <ShotBasis basis={basis} />
+    </>}
     {excerpts.length > 0 && <DesignMetadataLine items={[{ label: uiText('来源'), text: excerpts.join(' … ') }]} />}
     <section className="design-preset-advanced">
         <div className="design-preset-fields design-preset-fields-compact">

@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const increment = process.argv.includes('--increment')
+const separate = process.argv.includes('--separate')
+const increment = separate || process.argv.includes('--increment')
 const partial = increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
+  ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -252,6 +254,64 @@ try {
       console.log('补镜', second, third)
       await delivery.getByText(/打开对应镜头/).click()
       await page.waitForURL('**/canvases/' + one.canvas_id + '?card=' + third.card_id, { timeout: 5000 })
+      if (separate) {
+        const { openCanvasCard, closeCanvasDetails } = await import('./generationCanvasWorkbench.browser-helpers.mjs')
+        const before = await read(path)
+        const project = await read(studio + '/projects/canvas-project')
+        const detail = await openCanvasCard(page, third.card_id)
+        await detail.getByRole('button', { name: '当前画布设计' }).click({ timeout: 5000 })
+        const input = page.getByLabel('设计要求', { exact: true })
+        const originalCamera = '侧面跟拍\n平视'
+        assert.equal(await input.inputValue(), originalCamera)
+        const change = async value => {
+          await input.fill(value)
+          await click('预览影响')
+          await click('采用设计')
+        }
+        await change('手持低机位')
+        await click('画布共同要求')
+        await change('保留晨雾')
+        const name = final.document.cards.find(c => c.id === third.card_id).name
+        await click(name + ' · 局部例外')
+        await change('只拍车门')
+        const save = async () => {
+          await click('完成')
+          await closeCanvasDetails(page)
+          await click('保存画布')
+          await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+          return read(canvasPath)
+        }
+        const changed = await save()
+        const expected = structuredClone(final.document)
+        expected.design_requirements = { cinematography: '保留晨雾' }
+        const edited = expected.cards.find(c => c.id === third.card_id)
+        edited.design_requirements.cinematography = '手持低机位'
+        edited.design_exceptions = { cinematography: '只拍车门' }
+        assert.deepEqual(changed.document, expected)
+        await openCanvasCard(page, third.card_id)
+        await click('当前画布设计')
+        await click('取回交付拍法')
+        assert.equal(await input.inputValue(), originalCamera)
+        await click('取消预览')
+        assert.equal(await input.inputValue(), '手持低机位')
+        assert.deepEqual(await read(canvasPath), changed)
+        await click('取回交付拍法')
+        await click('采用设计')
+        const restored = await save()
+        edited.design_requirements.cinematography = originalCamera
+        assert.deepEqual(restored.document, expected)
+        assert.ok(restored.revision > changed.revision)
+        assert.deepEqual(await read(path), before)
+        assert.deepEqual(await read(studio + '/projects/canvas-project'), project)
+        assert.deepEqual(await read(singlePath), { ...designed, additions: [second, third] })
+        await openCanvasCard(page, third.card_id)
+        await click('继续完善拍摄方案')
+        await page.getByText(/正在编辑拍摄方案/).waitFor({ timeout: 8000 })
+        await click('当前画布设计')
+        await page.waitForURL('**/canvases/' + one.canvas_id)
+        assert.deepEqual(await read(canvasPath), restored)
+        console.log('取回前后', changed.revision, restored.revision)
+      }
     }
     scenes[4].items[0].text = '新稿开门'
     const updated = await send(path, { structured_script: { scenes, objects } }, 'PATCH')

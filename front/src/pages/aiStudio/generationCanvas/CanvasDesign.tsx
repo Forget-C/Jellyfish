@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { createContext, useState } from 'react'
 import { Flex, Input, Select } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import type { CanvasDocument, CanvasSnapshot, ImageModelCard, TextModelCard, VideoModelCard, PromptInstruction, PromptDocument, CanvasStoryboardScene, ShotDesignCard } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
+
+export const OpenShotDesign = createContext<((cardId: string) => void) | undefined>(undefined)
 
 export const departments = {
   cinematography: '摄影', direction: '导演', performance: '表演', staging: '调度', continuity: '连续性', prompt: '提示词',
@@ -91,20 +93,19 @@ function decide(doc: CanvasDocument, role: string, initial: string, decisions: M
   }) }
 }
 
-export function CanvasDesign({ doc, disabled, onChange, outputs }: {
+export function CanvasDesign({ doc, disabled, onChange, outputs, start, dismiss }: {
+  start: string; dismiss: () => void
   outputs?: CanvasSnapshot['current_outputs']
   doc: CanvasDocument; disabled: boolean; onChange: (doc: CanvasDocument) => void
 }) {
   const t = useUiText()
-  const [open, setOpen] = useState(false)
-  const [key, select] = useState('canvas')
+  const [key, select] = useState(start)
   const [role, setRole] = useState('cinematography')
   const [draft, setDraft] = useState<string>()
   const [preview, setPreview] = useState(false)
   const [choices, choose] = useState(new Map<PromptInstruction, Decision>())
   const [promoting, promote] = useState(false)
   const reset = () => { choose(new Map()); promote(false); setDraft(undefined); setPreview(false) }
-  const close = () => { reset(); setOpen(false) }
   const all = shots(doc)
   const title = (shot: ShotDesignCard) => shot.name || t('镜头') + ' ' + (all.indexOf(shot) + 1)
   const scopes: Scope[] = [
@@ -132,9 +133,14 @@ export function CanvasDesign({ doc, disabled, onChange, outputs }: {
     JSON.stringify(effective(doc, all[i], role, t)) !== JSON.stringify(effective(next, shot, role, t)) ? [all[i]] : []) : []
   const basis = models.filter(card => card.prompt_basis?.some(entry => changedShots.some(shot =>
     entry.card_id === shot.id)))
-  return <>
-    <Button variant="quiet" data-menu-close onClick={() => setOpen(true)}>{t('专业设计')}</Button>
-    <WorkbenchModal open={open} title={t('专业设计')} onCancel={close} footer={<Button onClick={close}>{t('完成')}</Button>}>
+  const shot = !scope.exception && 'shot_id' in scope.owner ? scope.owner : undefined
+  const delivered = shot && role === 'cinematography' && doc.fixed_source?.shot_basis?.[shot.id]
+  const camera = delivered && delivered.designs.find(row => row.part === 'camera' && row.target === delivered.scene.id)
+  const technique = delivered && [camera && (!camera.status || camera.status === 'here') && camera.content.text,
+    delivered.shot.technique].filter(Boolean).join('\n')
+  return (
+    <WorkbenchModal open title={t(doc.fixed_source?.shooting_plan_id ? '当前画布设计' : '专业设计')}
+      onCancel={dismiss} footer={<Button onClick={dismiss}>{t('完成')}</Button>}>
       <Flex vertical gap="small">
         <Flex gap="small" wrap>
           {scopes.map(s => <Button key={s.key} aria-pressed={s === scope} variant={s === scope ? 'secondary' : 'quiet'}
@@ -151,6 +157,14 @@ export function CanvasDesign({ doc, disabled, onChange, outputs }: {
             </Flex>) : t('暂无可提取的正文')}
           </Flex>}
         </>}
+        {doc.fixed_source?.shooting_plan_id && <strong>{scope.title} · {t('仅保存到当前画布')}</strong>}
+        {technique && <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          <div>{t('交付拍法')} · {technique}</div>
+          <div>{t('当前拍法')} · {initial || t('无')}</div>
+          {shot?.design_exceptions?.[role] && <div>{t('局部例外优先生效')} · {shot.design_exceptions[role]}</div>}
+          {!disabled && !preview && technique !== initial && <Button disabled={text !== initial}
+            onClick={() => { setDraft(technique); setPreview(true) }}>{t('取回交付拍法')}</Button>}
+        </div>}
         <Input.TextArea aria-label={t('设计要求')} rows={3} value={text} readOnly={disabled || preview}
           placeholder={t('清空后采用可解除此项要求')} onChange={e => setDraft(e.target.value)} />
         {!disabled && (preview ? <>
@@ -188,5 +202,5 @@ export function CanvasDesign({ doc, disabled, onChange, outputs }: {
         {shots(next).map((shot, i) => <div key={shot.id}>{title(all[i])}<Summary doc={next} shot={shot} /></div>)}
       </Flex>
     </WorkbenchModal>
-  </>
+  )
 }
