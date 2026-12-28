@@ -1,3 +1,4 @@
+import { DeliveryScopeImpact } from './DeliveryScopeImpact'
 import { useDeliveryRequest } from './useDeliveryRequest'
 import { PlanDesignComparison } from './PlanDesignComparison'
 import { ProductionImpact } from './ProductionImpact'
@@ -206,6 +207,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
     </details>}
     {plan && <p>{t('正在编辑拍摄方案，保存不会改动当前画布设计。试拍和画布修改也不会自动写回方案。')}</p>}
     {plan && request.notice}
+    {plan?.first_delivery && <DeliveryScopeImpact plan={plan} />}
     {plan?.first_delivery && <PlanDesignComparison deliver={request.deliver} recordAddition={recordAddition} editToken={ownership.editToken}
       disabled={request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
       key={[plan.id, plan.revision, plan.additions?.length].join('-')} plan={plan} projectId={chapter.project_id} />}
@@ -663,6 +665,7 @@ function ShootingScope({ adopt, locate, start, submitted, disabled, positions, w
       <p>{removal.tasks.length ? t('方案在途任务可能受影响，结果需重新核对。') + ' ' + removal.tasks.join('、') : t('方案暂无在途专业任务')}</p>
       {plan && !!removal.shots?.length && <ProductionImpact plan={plan} stages={removal.shots}
         exit={t('镜头、制作安排、正文和引用仍保存在方案中。重新纳入后可继续核对。')} />}
+      {plan && <DeliveryScopeImpact plan={plan} removing={removal.shots ?? []} />}
       {removal.lines.map((line, index) => <p key={index}>{line}</p>)}
     </Modal>}
     {scenes.map(({ id, heading, title }, index) => {

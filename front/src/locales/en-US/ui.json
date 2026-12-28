@@ -9951,5 +9951,9 @@
   "有效设计未变化": "Effective design unchanged",
   "实际生成输入变化": "Changes to generation inputs",
   "关联成果": "Linked output",
+  "累计交付 {{count}} 镜": "{{count}} shots delivered to date",
+  "停止后续交付 {{count}} 镜": "Further delivery stopped for {{count}} shots",
+  "保留画布内容、来源、补拍和选片，不取消已受理任务。": "Canvas content, sources, extra takes and selections stay intact. Accepted tasks continue.",
+  "查看受影响的交付记录": "View affected delivery records",
   "保留原文": "Keep original text"
 }

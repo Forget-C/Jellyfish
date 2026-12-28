@@ -6,7 +6,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const retry = process.argv.includes('--retry')
 const lost = process.argv.includes('--lost-receipt')
 const recover = lost || process.argv.includes('--recover')
-const restore = recover || retry || process.argv.includes('--restore')
+const shrink = process.argv.includes('--shrink')
+const restore = shrink || recover || retry || process.argv.includes('--restore')
 const pendingWork = process.argv.includes('--pending-work')
 const dynamic = process.argv.includes('--dynamic')
 const shared = dynamic || process.argv.includes('--shared')
@@ -30,12 +31,13 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
   ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
+  ...(shrink ? { prefix: 's09b48-', port: 39748, apiPort: 39848 } : {}),
   ...(recover ? { prefix: 's09b60-', port: 39760, apiPort: 39860 } : {}),
   ...(retry ? { prefix: 's09b59-', port: 39759, apiPort: 39859 } : {}),
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   ...(resolveDesign ? { prefix: 's09b34-', port: 39734, apiPort: 39834 } : updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
-  env: { ...(separate ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+  env: { ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
@@ -556,7 +558,7 @@ journey: try {
   }
   if (restore) {
     const select = (n, enabled = true) => page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).setChecked(enabled)
-    await select(1, false)
+    if (!shrink) await select(1, false)
     await select(3, false)
     await select(8)
     if (recover) {
@@ -662,6 +664,95 @@ journey: try {
     const shot = doc => doc.cards.find(c => c.id === receipt.card_id)
     const initial = await canvas()
     const model = initial.document.cards.find(c => c.type === 'model.image')
+    if (shrink) {
+      assert.equal(receipt.added.length, 2)
+      const document = structuredClone(initial.document)
+      const retained = receipt.added.find(row => row.scene_id === 's8')
+      const owner = document.cards.find(row => row.id === retained.card_id)
+      const position = owner.production_positions.find(row => row.external_sources?.length)
+      position.selection = { ...position.external_sources[0], modality: 'image' }
+      const note = { id: 'note', type: 'model.text', model_id: 'canvas-project-text',
+        prompt: { segments: [{ id: 'prompt', kind: 'text', text: '补拍记录' }] } }
+      document.cards.push(note)
+      document.cards.find(row => row.id === receipt.card_id).productions = [{ model_card_id: note.id, role: 'text' }]
+      const extra = crypto.randomUUID()
+      document.cards.push({ id: extra, type: 'model.image', prompt: { segments: [{ id: 'p', kind: 'text', text: '独立补拍' }] } })
+      owner.productions.push({ ...owner.productions[0], model_card_id: extra })
+      await send(canvasPath, { expected_revision: initial.revision, request_id: crypto.randomUUID(), document }, 'PUT')
+      await verifyIdle()
+      const endpoint = studio + '/generation-canvases/' + receipt.canvas_id
+      const preview = await send(endpoint + '/precheck' + query, { card_id: note.id })
+      assert.ok(preview.preview_token, JSON.stringify(preview.diagnostics))
+      await send(controls, { release: 2 })
+      const run = await send(endpoint + '/runs' + query, { request_id: crypto.randomUUID(), preview_token: preview.preview_token })
+      const history = async () => (await read(endpoint + '/runtime' + query)).runs
+      let runs
+      for (let i = 0; i < 120; i++) {
+        runs = await history()
+        if (runs[0]?.lifecycle === 'finished') break
+        await page.waitForTimeout(250)
+      }
+      assert.equal(runs[0].id, run.run_id)
+      assert.ok(runs[0].nodes[0].result_set_id)
+      const controlsAfter = await read(controls)
+      assert.equal(controlsAfter.calls.length, before.calls.length + 1)
+      assert.deepEqual(controlsAfter.media_calls, before.media_calls)
+      before = controlsAfter
+      tasks = await read(api + '/api/v1/film/tasks')
+      const prepared = await canvas()
+      const usage = await read(file)
+      const reopenPlan = async () => {
+        await page.goto(url + '&canvases=' + id)
+        await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: base.name, exact: true }) })
+          .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
+        await page.getByText('本窗口正在编辑', { exact: true }).waitFor({ timeout: 5000 })
+      }
+      await reopenPlan()
+      await page.getByLabel('纳入第 8 场', { exact: true }).click({ timeout: 5000 })
+      const modal = page.getByRole('dialog')
+      await modal.getByText(/停止后续交付/).waitFor({ timeout: 3000 })
+      assert.match(await modal.innerText(), /场景8/)
+      await click('移出并保留成果')
+      const write = async name => {
+        const response = page.waitForResponse(r => r.url() === target && r.request().method() === 'PUT')
+        await click(name)
+        const saved = await response
+        assert.ok(saved.ok(), await saved.text())
+        const plan = await read(target)
+        assert.deepEqual((await saved.json()).data, plan)
+        assert.deepEqual(plan.first_delivery, receipt)
+        assert.deepEqual(await canvas(), prepared)
+        assert.deepEqual(await read(file), usage)
+        return plan
+      }
+      const smaller = await write('保存方案')
+      assert.ok(!smaller.shooting_order.includes('s8'))
+      await page.getByText(/累计交付 2 镜.*停止后续交付 1 镜/).waitFor({ timeout: 4000 })
+      const first = page.getByRole('region', { name: '文字分镜' }).getByRole('article').first()
+      await first.getByRole('button', { name: '删除镜头', exact: true }).click({ timeout: 5000 })
+      assert.match(await first.innerText(), /停止后续交付/)
+      const deleted = await write('确认删除镜头')
+      assert.ok(!deleted.shots.some(row => row.id === receipt.shot_id))
+      await select(5)
+      const added = page.waitForResponse(r => r.url().includes('/add-shots?'))
+      await click('加入原画布')
+      const second = (await (await added).json()).data
+      assert.deepEqual(second.added.map(row => row.scene_id), ['s5'])
+      await click('返回画布列表')
+      await reopenPlan()
+      await page.getByText(/累计交付 3 镜.*停止后续交付 2 镜/).waitFor({ timeout: 4000 })
+      assert.equal(await page.getByLabel('拟交付第 8 场').count(), 0)
+      assert.deepEqual(await read(target), { ...deleted, additions: [second] })
+      const final = await canvas()
+      assert.equal(final.revision, prepared.revision + 1)
+      for (const card of prepared.document.cards) assert.deepEqual(final.document.cards.find(c => c.id === card.id), card)
+      assert.deepEqual(await read(file), usage)
+      assert.deepEqual(await read(trialUrl), original)
+      await verifyIdle()
+      assert.deepEqual(await history(), runs)
+      console.log(receipt, second, extra, run.run_id, file_id, tasks.items.length, before.analysis_calls.length, before.media_calls.length)
+      break journey
+    }
     const remove = async key => {
       const card = page.locator('article[data-card-id="' + key + '"]')
       await page.getByRole('button', { name: '画布成果', exact: true }).waitFor()
