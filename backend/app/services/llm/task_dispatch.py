@@ -166,6 +166,9 @@ async def settle_model(access, task_id, ref, response, *, assess=None):
     async with access.session() as db, db.begin():
         active, reason = await TaskService(db).record_model_response(task_id, ref, response, keep_text=assess is not None)
     if not active:
+        if not isinstance(response, str):
+            from app.output_tracing import late_receipt
+            late_receipt(ref.call_id)
         raise ProviderDataError("claim_expired")
     validation = failure = None
     if assess and reason == "stop":

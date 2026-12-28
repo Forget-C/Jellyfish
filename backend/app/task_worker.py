@@ -564,7 +564,16 @@ class TaskWorker:
 
     async def _recover_simplification(self, task: Task) -> None:
         access = await verify_execution(self, task)
-        result, validation = recover_simplification(task, access.principal)
+        if self.tracing:
+            from app.output_tracing import recovery
+        try:
+            result, validation = recover_simplification(task, access.principal)
+        except DispatchDenied as error:
+            if self.tracing and error.code == "dispatch_unknown":
+                recovery("dispatch_unknown", task.execution_progress)
+            raise
+        if self.tracing:
+            recovery("reused", task.execution_progress)
         basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
         active_editor_usage.set(EditorUsage(task.id, basis.provider_key, basis.model_name))
         deliver = deliver_simplification(result, self.worker_id, validation=validation, checkpoint=task.execution_progress)
