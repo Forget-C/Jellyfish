@@ -99,10 +99,10 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
     const alternatives = plan.alternatives?.filter(row => row.positions[0]?.shot_id === shot.id) ?? []
     const replaced = new Set(alternatives.filter(alt => alt.selected).flatMap(alt => alt.source_ids))
     const takes = [
-      { stills, videos: main, keys: [...stills, ...main.filter(row => !replaced.has(row.position.position_id))].map(positionKey) },
-      ...alternatives.map(alt => ({ stills: [], videos: alt.positions, keys: alt.selected ? alt.positions.map(positionKey) : [] })),
+      { stills, videos: main, selected: false, keys: [...stills, ...main].map(positionKey) },
+      ...alternatives.map(alt => ({ stills: [], videos: alt.positions, selected: alt.selected, keys: alt.positions.map(positionKey) })),
     ]
-    return [{ shot, index, truncated, missing, review, eligible, takes }]
+    return [{ shot, index, truncated, missing, review, eligible, takes, replaced }]
   })
   const included = shots.filter(({ eligible, shot }) => eligible && !excluded.has(shot.id))
   const positions = new Set(included.flatMap(({ takes }) => takes.flatMap(take => take.keys.filter(key => !excluded.has(key)))))
@@ -114,8 +114,8 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
   const selection = included.flatMap(({ shot, takes }) => {
     const [scene, ...others] = plan.structured_script.scenes.filter(row => row.items.some(item => shot.item_ids.includes(item.id)))
     const main = takes[0]
-    if (!scene || takes.length > 1) return []
-    const videos = main.videos.filter(row => positions.has(positionKey(row)))
+    if (!scene) return []
+    const videos = takes.flatMap(take => take.videos).filter(row => positions.has(positionKey(row)))
     const stills = main.stills.filter(row => positions.has(positionKey(row)))
     if (videos.some(row =>
       !plan.video_models?.[scene.id] || !videoSourceReady(row, shot, images[shot.id]) ||
@@ -143,7 +143,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
         <ScriptLink id={issue.target} plan={plan} locate={locate} />
       </div>
     })}
-    {shots.map(({ shot, index, truncated, missing, review, eligible, takes }) => {
+    {shots.map(({ shot, index, truncated, missing, review, eligible, takes, replaced }) => {
       if (truncated) return <p key={shot.id}>
         {t('跨场截断，暂不纳入。请缩小范围或另行授权扩大范围。')} · {t('第 {{count}} 镜', { count: index + 1 })}
         {shot.item_ids.map(id => <span key={id}> · {labels.get(id)} · {byItem.get(id)?.location} · {shot.source_ranges?.[id]?.scope}
@@ -197,9 +197,9 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
             ? <ExistingShot revision={plan.renamed_canvas_revision ?? receipt.canvas_revision} receipt={receipt} projectId={projectId} />
             : <strong>{t('请核对原画布与方案差异')}</strong>)}
         </div>}
-        {takes.map(({ stills, videos, keys }, take) => {
+        {takes.map(({ stills, videos, keys, selected: official }, take) => {
           if (!stills.length && !videos.length) return null
-          const label = take ? t(keys.length ? '正式采用备选' : '备选拍法') + ' ' + take : t('主拍法')
+          const label = take ? t(official ? '正式采用备选' : '备选拍法') + ' ' + take : t('主拍法')
           const count = keys.filter(key => positions.has(key)).length
           return <div key={take}>
             {delivery && keys.length > 0 && <Checkbox disabled={!checked} aria-label={t('纳入') + label}
@@ -219,11 +219,11 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
             {videos.map((row, i) => {
               const condition = bridgeCondition(plan, videos[i - 1])
               const key = positionKey(row)
-              const active = keys.includes(key)
+              const superseded = !take && replaced.has(row.position.position_id)
               return <div key={key}>
-                {delivery && active && <Checkbox disabled={!checked} aria-label={label + ' · ' + t('纳入视频位置 {{count}}', { count: i + 1 })}
+                {delivery && !take && <Checkbox disabled={!checked} aria-label={label + ' · ' + t('纳入视频位置 {{count}}', { count: i + 1 })}
                   checked={positions.has(key)} onChange={event => toggle([key], event.target.checked)} />}
-                {!take && !active ? t('主拍法，已由备选替代') : label} · {t(row.position.purpose === 'segment' ? '视频片段' : '整镜视频')} · {
+                {superseded ? t('主拍法，已由备选替代') : label} · {t(row.position.purpose === 'segment' ? '视频片段' : '整镜视频')} · {
                   row.start_seconds}–{row.end_seconds} {t('秒')} · {body(row)}
                 {condition && <> · {t(condition.bound ? '已指定素材' : '待素材')} · {t(condition.label)}</>}
                 {!!row.image_inputs?.length && <> · {t('视频图片输入')} {row.image_inputs.length}</>}

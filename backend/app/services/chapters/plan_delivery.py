@@ -10,6 +10,7 @@ from app.schemas.studio.shooting_plans import DesignUpdateReceipt
 from app.models.studio_projects import ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
+from app.schemas.generation_canvas import ShotAlternative, validate_alternatives
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
 from app.schemas.generation_canvas import InitialContinuity, DeliveredSceneRange, GenerationCanvasEdge, ImageContentCard, ShotExternalSource
 from app.schemas.generation_canvas import PromptReference, PromptText
@@ -71,6 +72,8 @@ def _position_ids(plan, shot_id):
 
 def _scope(plan, body, *, paired=False):
     """仅取明确选择的位置。旧首交默认全选，旧补镜请求不得隐式添加位置。"""
+    plan = plan.model_copy(update={"video_positions": [
+        *plan.video_positions, *(row for alt in plan.alternatives for row in alt.positions)]})
     selected = set()
     for item in [body, *body.additional]:
         available = _position_ids(plan, item.shot_id)
@@ -78,7 +81,7 @@ def _scope(plan, body, *, paired=False):
         if ids is None:
             ids = [] if paired else available
         if len(ids) != len(set(ids)) or any(available.count(key) != 1 for key in ids):
-            raise HTTPException(409, "请核对主拍法和制作位置")
+            raise HTTPException(409, "请核对拍法和制作位置")
         selected.update((item.shot_id, key) for key in ids)
     return _filter_positions(plan, selected)
 
@@ -129,7 +132,6 @@ def _selected(plan, body):
     requested = [body, *body.additional]
     scenes = {s.id: s for s in script.scenes if s.id in plan.shooting_order}
     shots = {s.id: (i, s) for i, s in enumerate(plan.shots, 1)}
-    planned = {row.shot_id for alt in plan.alternatives for row in alt.positions}
     if not script.identity_basis or script.identity_basis.status != "confirmed" or len({
             row.shot_id for row in requested}) != len(requested):
         raise HTTPException(409, "请重新核对本次交付的镜头和场次")
@@ -142,7 +144,7 @@ def _selected(plan, body):
         ids = [s.id for s in involved]
         allowed = (ids == [row.scene_id, *row.other_scene_ids] and set(ids).issubset(scenes)
                    and set(shot.item_ids).issubset({item.id for s in involved for item in s.items}))
-        if shot.id in planned or _blocked(plan, shot) or not allowed:
+        if _blocked(plan, shot) or not allowed:
             raise HTTPException(409, "请重新核对本次交付的镜头和场次")
         shot = _with_choices(plan, shot, row.image_choices)
         yield scene, shot, _shot_card(plan, shot, scene, index)
@@ -229,6 +231,28 @@ def _bind_image(document, model, file_id, port, subject=None):
         source=OutputIdentity(canvas_id=document.id, card_id=content.id, port_id="image", position=0)))
 
 
+def _alternative_targets(plan, shot, card):
+    """一次加入整套备选。只在原片段存在且仍连续时建立替代关系。"""
+    rows = [v for v in plan.video_positions if v.shot_id == shot.id]
+    targets = {shot.id: card.production_positions}
+    main = [*card.production_positions, *(v.position for v in rows if v.approach_id == shot.id)]
+    videos = [p.position_id for p in main if p.purpose in ("video", "segment")]
+    for alt in plan.alternatives:
+        approach = alt.positions[0].approach_id
+        chosen = [v for v in rows if v.approach_id == approach]
+        if not chosen:
+            continue
+        if chosen != alt.positions or not set(alt.source_ids).issubset(videos):
+            raise HTTPException(409, "请同时纳入完整备选和对应主拍法位置")
+        target = ShotAlternative(alternative_id=str(approach), is_official=alt.selected,
+                                 replaces="whole" if alt.source_ids == videos and
+                                 chosen[0].start_seconds == 0 and chosen[-1].end_seconds == shot.duration
+                                 else alt.source_ids)
+        card.alternatives.append(target)
+        targets[approach] = target.production_positions
+    return targets
+
+
 def _prompt(document, plan, shot, row, model):
     """只还原正式采用的有序引用。视频复用已核定输入，不能借正文改变模式或添加素材。"""
     location = row.position.position_id
@@ -269,16 +293,17 @@ def _prompt(document, plan, shot, row, model):
 
 def _videos(document, plan, shot, card, scene):
     """每段独立配置，使用范围只记录计划时长，不将生成余量计入剧情。"""
+    targets = _alternative_targets(plan, shot, card)
     for row in plan.video_positions:
         if row.shot_id != shot.id:
             continue
         position = row.position
-        if (not plan.video_models.get(scene.id) or row.approach_id != shot.id
+        if (not plan.video_models.get(scene.id) or row.approach_id not in targets
                 or (row.segment and row.segment.bridge)):
             raise HTTPException(409, "请重新核对视频位置的模型、来源与正文")
         config = VideoModelConfig(seconds=row.seconds, ratio=row.ratio, resolution=row.resolution, audio=row.audio)
         video = VideoModelCard(id=uuid4().hex, model_id=row.model_id, config=config)
-        card.production_positions.append(CanvasProductionPosition(
+        targets[row.approach_id].append(CanvasProductionPosition(
             **position.model_dump(), use_seconds=row.end_seconds - row.start_seconds))
         card.productions.append(ShotProduction(
             model_card_id=video.id, position_id=position.position_id, role="segment"))
@@ -286,6 +311,10 @@ def _videos(document, plan, shot, card, scene):
             _video_source(document, image, video)
         _prompt(document, plan, shot, row, video)
         yield video
+    try:
+        validate_alternatives(card.production_positions, card.alternatives)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
 
 
 def _shot_card(plan, shot, scene, index):
@@ -421,6 +450,7 @@ def _supplements(document, plan, selected, history, body):
                 or requests[shot.id].image_choices):
             raise HTTPException(409, "请核对原画布与方案差异")
         occupied = {pos.position_id for pos in card.production_positions}
+        occupied.update(pos.position_id for alt in card.alternatives for pos in alt.production_positions)
         occupied.update(row.position.position_id for row in [*basis.still_positions, *basis.video_positions])
         missing = {(shot.id, key) for key in _position_ids(plan, shot.id) if key not in occupied}
         if missing:
