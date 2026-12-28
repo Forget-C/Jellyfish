@@ -1385,7 +1385,7 @@ journey: try {
           card.prompt.segments[0].text = '手持追拍，不改正文'
           card.config.seed = 37
           document.cards.push({ type: 'model.video', id: trial, model_id: 'story-video-model',
-            config: { seconds: 5, resolution: '720p', ratio: '16:9' } })
+            config: { seconds: 5, resolution: '720p', ratio: resolveConfig ? '9:16' : '16:9' } })
         }
         if (resolveConfig && snapshot !== canvas) {
           const links = document.cards.find(c => c.id === receipt.card_id).productions
@@ -1455,10 +1455,12 @@ journey: try {
           assert.ok(response.ok(), await response.text())
           const data = (await response.json()).data
           console.log(data)
+          assert.equal((await page.request.post(reviewUrl, { data: response.request().postDataJSON() })).status(), 409)
           return data
         }
         const kept = await decide('keep')
         assert.equal(kept.kept.card_id, id)
+        assert.equal((await read(reviewUrl)).changes.find(c => c.card_id === id).kept, true)
         assert.ok(!kept.applied)
         assert.deepEqual(await read(canvasUrl), manual)
         await page.getByText('已保留当前配置', { exact: false }).first().waitFor()
@@ -1478,6 +1480,32 @@ journey: try {
         assert.deepEqual((await read(canvasUrl)).document, expected)
         assert.deepEqual(await read(detail), latest)
         assert.deepEqual((await read(fileUrl)).canvas_locations, locations)
+        await click('收起设计差异')
+        const secondPlan = await propose(8)
+        await click('查看设计差异')
+        await target.selectOption(trial)
+        const switched = await decide('adopt')
+        assert.equal(switched.applied.card_id, trial)
+        assert.equal(switched.applied.actual.mode, 'text_to_video')
+        assert.equal(switched.applied.actual.ratio, '9:16')
+        assert.equal(switched.applied.previous.model_id, '未自动应用')
+        assert.equal(switched.applied.proposed.mode, 'reference_images')
+        const final = await read(canvasUrl)
+        assert.equal(final.document.cards.length, expected.cards.length, '复用同一原图卡')
+        assert.equal((await read(fileUrl)).canvas_locations.length, locations.length + 1)
+        const selected = final.document.cards.find(c => c.id === trial)
+        assert.equal(selected.model_id, 'other-video')
+        assert.equal(selected.config.ratio, '16:9')
+        assert.equal(selected.config.seconds, 8)
+        assert.equal(selected.input_bindings.length, 1)
+        const binding = selected.input_bindings[0]
+        assert.equal(binding.input_port, 'reference_image')
+        assert.equal(final.document.cards.find(c => c.id === binding.source.card_id).file_id, stuntFile.id)
+        for (const card of expected.cards.filter(c => c.id !== trial)) assert.deepEqual(final.document.cards.find(c => c.id === card.id), card)
+        assert.deepEqual(await read(detail), secondPlan)
+        assert.deepEqual((await read(reviewUrl)).changes, [])
+        assert.deepEqual((await read(studio + '/generation-canvases/' + receipt.canvas_id + '/runtime' + query)).runs, [])
+        console.log('方案', secondPlan.id, secondPlan.revision, '使用', (await read(fileUrl)).canvas_locations.length)
         assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
         const after = await send(controls)
         for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])

@@ -3,6 +3,8 @@
 /* tslint:disable */
 /* eslint-disable */
 export type VideoConfigRequest = {
+    action?: 'update' | 'keep' | 'adopt';
+    decision_revision?: number;
     revision: number;
     edit_token: string;
     basis_version: string;

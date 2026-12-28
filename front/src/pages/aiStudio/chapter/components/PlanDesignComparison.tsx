@@ -14,7 +14,49 @@ type Selected = DesignUpdateRequest['selected']
 type Key = Selected[string][number]
 type Choices = NonNullable<DesignUpdateRequest["choices"]>
 type Snapshot = { plan: PlanRead; canvas: CanvasRead; configs: VideoConfigChange[] }
-const configLabels: Record<string, string> = { model_id: '模型', seconds: '生成时长（秒）', resolution: '分辨率', ratio: '画幅', audio: '声音开关' }
+const configLabels: Record<string, string> = { model_id: '模型', seconds: '生成时长（秒）', resolution: '分辨率', ratio: '画幅', audio: '声音开关', mode: '模式', references: '规划参考' }
+
+type ConfigAction = 'update' | 'keep' | 'adopt'
+
+function ConfigReview({ items, disabled, save }: {
+  items: VideoConfigChange[]
+  disabled: boolean
+  save: (item: VideoConfigChange, action: ConfigAction) => void
+}) {
+  const t = useUiText()
+  const kept = items.find(item => item.kept)
+  const [target, setTarget] = useState(kept?.card_id ?? '')
+  const [action, setAction] = useState<ConfigAction>()
+  const [review, setReview] = useState(false)
+  const item = items.length === 1 ? items[0] : items.find(candidate => candidate.card_id === target)
+  const describeConfig = (values: Record<string, string>) => Object.entries(values)
+    .map(([key, value]) => t(configLabels[key] ?? key) + ' · ' + (value || t('无'))).join('\n')
+  if (kept && !review) return <p>{t('已保留当前配置')} · {kept.card_id}
+    <Button onClick={() => setReview(true)}>{t('查看配置差异')}</Button></p>
+  return <>
+    {items.length > 1 && <select aria-label={t('本次制作目标')} disabled={disabled} value={target}
+      onChange={e => { setTarget(e.target.value); setAction(undefined) }}>
+      <option value="">{t('请选择本次制作目标')}</option>
+      {items.map(candidate => <option key={candidate.card_id} value={candidate.card_id ?? ''}>{candidate.card_id}</option>)}
+    </select>}
+    {item && <>
+      <p style={{ whiteSpace: 'pre-wrap' }}>{t('上次实际应用')} · {describeConfig(item.previous)}</p>
+      <TextComparison compact title={t('生成卡配置')} beforeLabel={t('当前画布')} afterLabel={t('当前方案')}
+        state={{ before: describeConfig(item.actual), after: describeConfig(item.proposed) }} />
+      {item.reason && <p>{t(item.reason)}</p>}
+      {item.selectable ? <>
+        <select aria-label={t('整卡取舍')} disabled={disabled} value={action ?? ''}
+          onChange={e => setAction(e.target.value === 'keep' ? 'keep' : e.target.value === 'adopt' ? 'adopt' : undefined)}>
+          <option value="">{t('暂缓')}</option>
+          <option value="keep">{t('保留当前配置')}</option>
+          <option value="adopt">{t('采用新配置')}</option>
+        </select>
+        {action && <p style={{ whiteSpace: 'pre-wrap' }}>{t('最终预览')} · {describeConfig(action === 'keep' ? item.actual : item.proposed)}</p>}
+        <Button disabled={disabled || !action} onClick={() => action && save(item, action)}>{t('确认整卡取舍')}</Button>
+      </> : !item.reason && <Button disabled={disabled} onClick={() => save(item, 'update')}>{t('更新生成卡配置')}</Button>}
+    </>}
+  </>
+}
 
 function fieldValue(field: ReferenceDesignField | undefined, t: Translate) {
   const value = field?.document?.segments?.map(segment => {
@@ -176,10 +218,17 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
     batches.filter(batch => chosen(batch[0].id)).length
   const pending = decisions.filter(({ group, row }) => !row.retained && row.key && !fields[group.id]?.includes(row.key)).length +
     batches.filter(batch => !chosen(batch[0].id)).length
-  const configs = data ? data.configs : []
-  const shownConfigs = configs.filter(item => (!part || part === 'config') &&
+  const positions = new Map<string, VideoConfigChange[]>()
+  for (const item of data ? data.configs : []) {
+    const key = item.shot_card_id + '/' + item.position_id
+    positions.set(key, [...(positions.get(key) ?? []), item])
+  }
+  const configs = [...positions.values()]
+  const shownConfigs = configs.filter(([item]) => (!part || part === 'config') &&
     groups.some(group => group.id === item.shot_card_id && matches(group)))
-  const updateConfig = async (cardId: string) => {
+  const updateConfig = async (item: VideoConfigChange, action: ConfigAction) => {
+    const cardId = item.card_id
+    if (!cardId) return
     if (!data || disabled || saving || count) return
     setSaving(true)
     setFeedback('')
@@ -187,10 +236,11 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
       const { data: receipt } = await StudioChaptersService.applyVideoConfig({
         chapterId: plan.chapter_id, projectId, planId: plan.id,
         requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
-          canvas_revision: data.canvas.revision, card_id: cardId },
+          canvas_revision: data.canvas.revision, card_id: cardId, action, decision_revision: item.decision_revision },
       })
-      if (!receipt || receipt.canvas_id !== data.canvas.id || receipt.applied.card_id !== cardId) throw new Error()
-      setFeedback(t('已更新生成卡配置') + ' · ' + receipt.applied.position_id)
+      const result = action === 'keep' ? receipt?.kept : receipt?.applied
+      if (!receipt || receipt.canvas_id !== data.canvas.id || result?.card_id !== cardId) throw new Error()
+      setFeedback(t(action === 'keep' ? '已保存取舍' : '已更新生成卡配置') + ' · ' + result.position_id)
       await load()
     } catch {
       setFeedback(t('未能确认更新结果，请重新查看设计差异'))
@@ -252,14 +302,10 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
         <option value="">{t('全部镜头')}</option>
         {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
       </select>
-      <p>{t('总计')} {decisions.length + batches.length + configs.length} · {t('筛选结果')} {filtered} · {t('已选')} {count} · {t('未决')} {pending + configs.length}</p>
-      {shownConfigs.map(item => <article key={item.shot_card_id + '/' + item.position_id}>
-        <strong>{groups.find(group => group.id === item.shot_card_id)?.name} · {t('生成卡配置')} · {item.position_id}</strong>
-        {Object.entries(item.proposed).map(([key, value]) => <p key={key}>
-          {t(configLabels[key] ?? key)} · {t('上次实际应用')} {item.previous[key]} · {t('当前画布')} {item.actual[key] ?? '—'} · {t('当前方案')} {value}
-        </p>)}
-        {item.reason ? <p>{t(item.reason)}</p> : <Button disabled={disabled || saving || !!count}
-          onClick={() => item.card_id && updateConfig(item.card_id)}>{t('更新生成卡配置')}</Button>}
+      <p>{t('总计')} {decisions.length + batches.length + configs.length} · {t('筛选结果')} {filtered} · {t('已选')} {count} · {t('未决')} {pending + configs.filter(items => !items.some(item => item.kept)).length}</p>
+      {shownConfigs.map(items => <article key={items[0].shot_card_id + '/' + items[0].position_id}>
+        <strong>{groups.find(group => group.id === items[0].shot_card_id)?.name} · {t('生成卡配置')} · {items[0].position_id}</strong>
+        <ConfigReview items={items} disabled={disabled || saving || !!count} save={updateConfig} />
       </article>)}
       {visible.map(batch => <article key={batch[0].id}>
         <strong>{t('配套声画')} · {batch.map(item => item.name).join('、')}</strong>

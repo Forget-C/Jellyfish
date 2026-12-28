@@ -13,4 +13,7 @@ export type VideoConfigChange = {
     previous: Record<string, string>;
     actual: Record<string, string>;
     proposed: Record<string, string>;
+    selectable?: boolean;
+    kept?: boolean;
+    decision_revision?: number;
 };
