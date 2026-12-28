@@ -3,7 +3,11 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { FixedActorPhoto } from './FixedActorPhoto';
+import type { FixedLookPhoto } from './FixedLookPhoto';
 export type ProductionUse = {
+    look_photo?: (FixedLookPhoto | null);
+    look_photo_name?: (string | null);
+    look_photo_unavailable?: boolean;
     actor_photo?: (FixedActorPhoto | null);
     photo_unavailable?: boolean;
     character_id?: (string | null);

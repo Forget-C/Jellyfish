@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t02\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|16)\w*$/)
 const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -16,7 +16,7 @@ const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRu
   prefix: 's05b-role-', port: 31202, apiPort: 31302,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
-try {
+async function run() {
   const page = await device()
   const controls = api + '/test/runtime-controls'
   const { send, headers } = storyboardRequests(page, controls)
@@ -109,6 +109,10 @@ try {
   }
   assert.deepEqual(detail, expected)
   assert.deepEqual((await read(people)).items, [])
+  if (process.argv.includes('--look-photo')) {
+    const { checkLookPhoto } = await import('./plan-look-photo.mjs')
+    return checkLookPhoto({ page, send, read, studio, controls, target, detail, role, button, output, writes })
+  }
   const identity = await send(people, {
     request_id: crypto.randomUUID(), expected_revision: 0,
     attributes: { display_name: '阿青', identification: '同名无关人员', kind: 'person' },
@@ -164,4 +168,5 @@ try {
   assert.equal(await calls(), count)
   console.log({ chapter: chapter.id, role, revision: current.revision, selected: selected(current) })
   console.log(plan.id, detail.revision, output)
-} finally { await cleanup() }
+}
+try { await run() } finally { await cleanup() }

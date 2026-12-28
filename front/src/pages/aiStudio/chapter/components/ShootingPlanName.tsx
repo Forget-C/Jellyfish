@@ -91,17 +91,17 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     persist(changed ? { revision: plan.revision, name, order: shootingOrder, requirements } : undefined)
     if (!changed) setReviewing(false)
   }, [outdated, plan, changed, name, shootingOrder, requirements, persist, ownership.paused, writable])
-  const save = async ({ planCast, actorPhoto, sceneCharacter, application, video, shot, check, addition, direction, taskId, excludeStoryChange, arrangement, design, look, decision, review }: {
-    planCast?: PlanSave['plan_cast']; actorPhoto?: ActorPhotoChoice; sceneCharacter?: PlanSave['scene_character']; application?: ApplyDesign; video?: PlanVideoSelection; shot?: ShotChange; check?: ObjectReview; look?: SharedLook; decision?: ObjectDecision; design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; excludeStoryChange?: boolean; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
+  const save = async ({ planCast, lookPhoto, actorPhoto, sceneCharacter, application, video, shot, check, addition, direction, taskId, excludeStoryChange, arrangement, design, look, decision, review }: {
+    planCast?: PlanSave['plan_cast']; lookPhoto?: PlanSave["look_photo"]; actorPhoto?: ActorPhotoChoice; sceneCharacter?: PlanSave['scene_character']; application?: ApplyDesign; video?: PlanVideoSelection; shot?: ShotChange; check?: ObjectReview; look?: SharedLook; decision?: ObjectDecision; design?: ObjectDesign; addition?: ManualObject; direction?: PlanDirection; taskId?: string; excludeStoryChange?: boolean; arrangement?: ParticipantArrangement; review?: { value: PlanRequirements; latest: PlanRequirements }
   } = {}, revision = plan?.revision ?? 0) => {
-    if (((planCast || sceneCharacter || actorPhoto) && (changed || reviewing)) || !writable || busy || !name.trim() || (reviewing && (application || shot || check || addition || direction || arrangement || design || look || decision))) return false
+    if (((planCast || sceneCharacter || actorPhoto || lookPhoto) && (changed || reviewing)) || !writable || busy || !name.trim() || (reviewing && (application || shot || check || addition || direction || arrangement || design || look || decision))) return false
     setBusy(true)
     setError('')
     const scope = { chapterId, planId }
     const videoSelection = plan ? video : initialVideo
     const requestBody = { plan_cast: planCast, scene_character: sceneCharacter, video_selection: videoSelection, edit_token: editToken, name: name.trim(), revision, basis_version: version, shooting_order: shootingOrder,
       // 旧方案可能没有要求。单独选模、核对对象或保存镜头不能顺带采用项目预填值。
-      requirements: actorPhoto || planCast || sceneCharacter || application || shot || video || check ? plan?.requirements : review?.value ?? requirements, expected_project_requirements: review?.latest, ...shot, apply_design: application, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, actor_photo: actorPhoto, arrangement }
+      requirements: actorPhoto || planCast || lookPhoto || sceneCharacter || application || shot || video || check ? plan?.requirements : review?.value ?? requirements, expected_project_requirements: review?.latest, ...shot, apply_design: application, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, look_photo: lookPhoto, actor_photo: actorPhoto, arrangement }
     try {
       const { data } = await StudioChaptersService.saveShootingPlan({ ...scope, requestBody }).catch(async cause => {
         if (check) throw cause
@@ -111,7 +111,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
           receipt.data.revision !== requestBody.revision + 1) throw cause
         return receipt
       })
-      if (!data || (actorPhoto || planCast || sceneCharacter || application || shot || video || check ? decisionText(data.requirements) !== decisionText(plan?.requirements)
+      if (!data || (actorPhoto || planCast || lookPhoto || sceneCharacter || application || shot || video || check ? decisionText(data.requirements) !== decisionText(plan?.requirements)
         : !data.requirements || !matches(data.requirements, review?.value ?? requirements))) throw new Error(t('保存失败'))
       if (application) {
         const row = data.shot_designs?.[application.shot_id]?.find(item => item.source === application.source)
@@ -185,6 +185,14 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
         (!videoSelection.scene_id || videoSelection.scene_id === scene.id) &&
         data.video_models?.[scene.id] !== videoSelection.model_id)) throw new Error(t('保存失败'))
       if (addition && !data.production_objects?.some(obj => obj.source === 'manual' && obj.source_id === addition.id)) {
+        throw new Error(t('保存失败'))
+      }
+      if (lookPhoto && !data.production_objects?.some(obj => obj.uses.some(use =>
+        use.scene_id === lookPhoto.scene_id && use.item_id === lookPhoto.item_id &&
+        use.participant_id === lookPhoto.participant_id && !use.look_photo_unavailable &&
+        use.look_photo?.character_id === lookPhoto.photo?.character_id && use.look_photo?.look_id === lookPhoto.photo?.look_id &&
+        use.look_photo?.look_image_id === lookPhoto.photo?.look_image_id && use.look_photo?.file_id === lookPhoto.photo?.file_id &&
+        use.look_photo?.purpose === lookPhoto.photo?.purpose && use.look_photo?.order === lookPhoto.photo?.order))) {
         throw new Error(t('保存失败'))
       }
       if (planCast && (data.revision !== revision + 1 ||
@@ -296,6 +304,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     ownership,
     saveLook: (look: SharedLook) => save({ look }),
     saveDesign: (design: ObjectDesign) => save({ design }),
+    saveLookPhoto: (lookPhoto: PlanSave['look_photo']) => save({ lookPhoto }),
     saveCast: (planCast: NonNullable<PlanSave['plan_cast']>) => save({ planCast }),
     savePhoto: (actorPhoto: ActorPhotoChoice) => save({ actorPhoto }),
     saveCharacter: (sceneCharacter: NonNullable<PlanSave['scene_character']>) => save({ sceneCharacter }),

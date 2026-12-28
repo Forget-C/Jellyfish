@@ -6,6 +6,7 @@ import type { ActorPhotoChoice } from './ActorPhotoChoice';
 import type { AlternativeChoice } from './AlternativeChoice';
 import type { ApplyDesign } from './ApplyDesign';
 import type { CorrectionChoice } from './CorrectionChoice';
+import type { LookPhotoChoice } from './LookPhotoChoice';
 import type { ManualObject } from './ManualObject';
 import type { MergeShots } from './MergeShots';
 import type { ObjectDecision } from './ObjectDecision';
@@ -25,6 +26,7 @@ import type { StillPosition } from './StillPosition';
 import type { VideoAlternative } from './VideoAlternative';
 import type { VideoPosition } from './VideoPosition';
 export type PlanSave = {
+    look_photo?: (LookPhotoChoice | null);
     actor_photo?: (ActorPhotoChoice | null);
     write_prompt?: (PositionPrompt | null);
     corrections?: (CorrectionChoice | null);

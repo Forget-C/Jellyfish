@@ -282,6 +282,10 @@ def map_script(plan, current: ChapterRead, report: PlanSyncResult):
         data["_actor_photos"] = [row for row in photos if mapping.keep(
             row["item_id"], "本次档案照", row["purpose"],
             row["participant_id"] in mapping.safe and row["item_id"] in mapping.safe)]
+    if photos := (plan.design_data or {}).get("_look_photos"):
+        data["_look_photos"] = [row for row in photos if mapping.keep(
+            row["item_id"], "本次定妆照", row["purpose"],
+            row["participant_id"] in mapping.safe and row["item_id"] in mapping.safe)]
     retired = list((plan.design_data or {}).get("_retired_shots", []))
     if cast := (plan.design_data or {}).get("_plan_cast"):
         data["_plan_cast"] = cast

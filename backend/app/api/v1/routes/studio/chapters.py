@@ -22,7 +22,7 @@ from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
 from app.schemas.studio.shooting_plans import PlanCopy, PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
-from app.services.chapters.plan_actor_photos import show_photos
+from app.services.chapters.plan_look_photos import show_photos
 from app.services.chapters import plan_copy, plan_deletion, shooting_plans, plan_editor, plan_sync
 from app.services.chapters.plan_direction import DirectionRequest, submit_direction
 from app.schemas.studio.production_objects import ProductionObject

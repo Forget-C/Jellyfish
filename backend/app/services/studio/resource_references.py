@@ -123,6 +123,12 @@ async def require_no_saved_references(db, match, *, label, within_project=None):
     from app.models.character_looks import CharacterLook
     from app.models.studio import Character, Project
 
+    if match.get("source_kind") == "character" and "source_image_id" not in match:
+        from app.models.studio_projects import ShootingPlan
+        used = saved_reference_matches(db, ShootingPlan, {"character_id": match["source_id"]},
+                                       column=ShootingPlan.design_data["_look_photos"])
+        if await db.scalar(select(ShootingPlan.id).where(used).limit(1)):
+            raise HTTPException(409, "定妆照仍被拍摄方案使用，请先解除引用")
     if match.get("source_kind") == "actor":
         from app.models.studio_projects import ShootingPlan
         source = {"actor_id": match["source_id"]}

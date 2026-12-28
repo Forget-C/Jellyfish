@@ -1,6 +1,6 @@
 """定妆照成员校正、移除与同套补选。"""
 from fastapi import HTTPException
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 
 from app.core.tenant_access import TenantAsyncSession
 from app.models.character_looks import BorrowedLookImage, CharacterLookImage, CharacterLook
@@ -114,6 +114,13 @@ async def remove_look_image(db: TenantAsyncSession, character_id: str, look_id: 
 
 async def _check_borrowers(db, project_id, image_ids):
     """锁定具体借用。只有本项目角色可披露名称和用途。"""
+    from app.models.studio_projects import ShootingPlan
+    from app.services.studio.resource_references import saved_reference_matches
+    if image_ids:
+        used = or_(*(saved_reference_matches(db, ShootingPlan, {"look_image_id": image_id},
+                                             column=ShootingPlan.design_data["_look_photos"]) for image_id in image_ids))
+        if await db.scalar(select(ShootingPlan.id).where(used).limit(1)):
+            raise HTTPException(409, "定妆照仍被拍摄方案使用，请先解除引用")
     rows = (await db.execute(select(BorrowedLookImage, Character)
         .outerjoin(Character, Character.id == BorrowedLookImage.character_id)
         .where(BorrowedLookImage.image_id.in_(image_ids)).with_for_update())).all()

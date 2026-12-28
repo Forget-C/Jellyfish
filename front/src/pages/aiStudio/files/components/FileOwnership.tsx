@@ -83,9 +83,9 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
     <p>{summary}</p>
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />
-    {detail.plan_locations?.map(row => <p key={JSON.stringify([row.chapter_id, row.plan_id, row.scene_id, row.object_id, row.shot_id, row.participant_id, row.item_id, row.actor_id, row.image_id, row.span_id, row.position_id, row.purpose])}
+    {detail.plan_locations?.map(row => <p key={JSON.stringify([row.chapter_id, row.plan_id, row.scene_id, row.object_id, row.shot_id, row.participant_id, row.item_id, row.actor_id, row.image_id, row.character_id, row.look_id, row.look_image_id, row.order, row.span_id, row.position_id, row.purpose])}
       style={{ overflowWrap: 'anywhere' }}>
-      {[uiText('拍摄方案'), detail.projects?.[row.project_id], row.chapter_title, row.plan_name, row.scene_id, row.object_id, row.shot_id, row.participant_id, row.item_id, row.actor_id, row.image_id, row.span_id, row.position_id, row.purpose].filter(Boolean).join(' · ')}
+      {[uiText('拍摄方案'), detail.projects?.[row.project_id], row.chapter_title, row.plan_name, row.scene_id, row.object_id, row.shot_id, row.participant_id, row.item_id, row.actor_id, row.image_id, row.character_id, row.look_id, row.look_image_id, row.order, row.span_id, row.position_id, row.purpose].filter(Boolean).join(' · ')}
     </p>)}
     <FileFixedLocations detail={detail} />
     <FileTaskLocations key={fileId} detail={detail} />

@@ -60,7 +60,27 @@ class ActorPhotoChoice(BaseModel, extra="forbid"):
     photo: FixedActorPhoto | None = Field(description="仅解除本次出镜时明确传 null")
 
 
+class FixedLookPhoto(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """一处明确选用一张套内图片，顺序独立于套内展示顺序。"""
+    character_id: str = Field(min_length=1, max_length=64)
+    look_id: str = Field(min_length=1, max_length=36)
+    look_image_id: str = Field(min_length=1, max_length=36)
+    file_id: str = Field(min_length=1, max_length=64)
+    purpose: str = Field(min_length=1, max_length=128)
+    order: int = Field(strict=True, ge=1, le=1)
+
+
+class LookPhotoChoice(BaseModel, extra="forbid"):
+    scene_id: str
+    participant_id: str
+    item_id: str
+    photo: FixedLookPhoto | None
+
+
 class ProductionUse(BaseModel):
+    look_photo: FixedLookPhoto | None = Field(None, exclude_if=lambda v: v is None)
+    look_photo_name: str | None = Field(None, exclude_if=lambda v: v is None)
+    look_photo_unavailable: bool = Field(False, exclude_if=lambda v: not v)
     actor_photo: FixedActorPhoto | None = Field(None, exclude_if=lambda v: v is None)
     photo_unavailable: bool = Field(False, exclude_if=lambda v: not v)
     character_id: str | None = None
