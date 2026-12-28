@@ -9,6 +9,10 @@ import { LookPerformers } from '../../assets/components/LookPerformers'
 import { angleLabels } from '../../assets/components/ResourceReferencePage'
 import { buildFileDownloadUrl } from '../../assets/utils'
 
+function revealError(element: HTMLDivElement | null) {
+  element?.scrollIntoView({ block: 'nearest' })
+}
+
 /** 仅显式勾选的成员参与保存，推荐信息只供浏览。 */
 export function LookPhotoPicker({ context, projectId, actor, place, use, visual, disabled, save }: {
   context: LookContext; projectId: string; actor?: PlanActor
@@ -21,6 +25,8 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
   const [looks, setLooks] = useState<CharacterLookRead[]>()
   const [selected, setSelected] = useState<string>()
   const [purpose, setPurpose] = useState('')
+  const [order, setOrder] = useState('1')
+  const validOrder = Number.isInteger(Number(order)) && Number(order) >= 1 && Number(order) <= 2147483647
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
   const onSaved = (look: CharacterLookRead) => {
@@ -45,6 +51,7 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
   const browse = () => {
     setBring(undefined)
     setPurpose(current?.purpose ?? '')
+    setOrder(String(current?.order ?? 1))
     setSelected(current?.look_image_id)
     setOpen(true)
     void refresh()
@@ -64,12 +71,13 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
   const submit = async (photo: LookPhotoChoice['photo']) => {
     if (!use.participant_id || !use.item_id) return
     if (await save({ scene_id: use.scene_id, participant_id: use.participant_id, item_id: use.item_id, photo, retain: photo ? retain : undefined, bring: photo ? bring : undefined })) setOpen(false)
-    else setError(t('保存未确认，请核对正式稿'))
+    else setError(photo ? t('项目定妆照已保存，本次出镜选用未确认。请重开方案，核对原位置和图片。若尚未选用，只需重新选图保存。')
+      : t('保存未确认，请核对正式稿'))
   }
   return <>
     {current && <Space wrap>
       <Image width={48} alt={use.look_photo_name ?? ''} src={buildFileDownloadUrl(current.file_id)} />
-      {use.look_photo_name} · {current.purpose}
+      {use.look_photo_name} · {current.purpose} · {t('参考顺序')} {current.order}
       {use.look_actor ? t('实际演员 · {{name}}', { name: use.look_actor.name }) : t('实际演员未记录')}
       {cast && use.look_actor && cast.id !== use.look_actor.id &&
         <Tag color={use.look_retained ? 'default' : 'warning'}>{t(use.look_retained ? '已保留此图' : '选角差异')}</Tag>}
@@ -92,15 +100,15 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
         <Space wrap>
         <Button className="min-h-9" onClick={() => setOpen(false)}>{t('取消')}</Button>
         {(current || use.look_photo_unavailable) && <Button className="min-h-9" disabled={disabled} onClick={() => void submit(null)}>{t('解除引用')}</Button>}
-        <Button className="min-h-9" type="primary" disabled={disabled || !!incomplete || !image || !purpose.trim()} onClick={() => {
+        <Button className="min-h-9" type="primary" disabled={disabled || !!incomplete || !image || !purpose.trim() || !validOrder} onClick={() => {
           if (characterId && image) void submit({ character_id: characterId, look_id: image.look_id,
-            look_image_id: image.id, file_id: image.file_id, purpose: purpose.trim(), order: 1 })
+            look_image_id: image.id, file_id: image.file_id, purpose: purpose.trim(), order: Number(order) })
         }}>{t(retain ? '保留此图用于当前选角' : '保存到本次出镜')}</Button>
       </Space></>}>
       <Space direction="vertical" className="w-full">
         <strong>{t('本场制作角色 · {{name}}', { name: use.character_name })}</strong>
         {retained && <Tag>{t('已保留此图')}</Tag>}
-        {error && <Alert type="error" message={error} />}
+        {error && <div ref={revealError}><Alert type="error" message={error} /></div>}
         {!looks && !error && visual && characterId && <Spin />}
         {looks && characterId && <SceneLookEditor characterId={characterId} disabled={disabled} onSaved={onSaved} />}
         {saved && <Alert type="success" message={[t('定妆照已保存到项目角色'), use.character_name, saved].join(' · ')} />}
@@ -137,6 +145,8 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
         </Radio.Group>
         <label>{t('参考用途')}<Input value={purpose} maxLength={128} disabled={disabled}
           onChange={event => setPurpose(event.target.value)} /></label>
+        <label>{t('参考顺序')}<Input type="number" min={1} max={2147483647} step={1} value={order}
+          disabled={disabled} aria-invalid={!validOrder} onChange={event => setOrder(event.target.value)} /></label>
         {source && <BringPlanLook context={context} source={source} value={bring} change={setBring} disabled={disabled} />}
       </Space>
     </Modal>
