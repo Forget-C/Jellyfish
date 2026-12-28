@@ -205,7 +205,9 @@ def _divide_chapter(llm: BaseChatModel, inputs: DivisionTaskInput) -> DivisionRe
     if inputs.storyboard_division and inputs.understanding is not None:
         from app.services.chapters.analysis import supplement_division
         args['understanding'] = supplement_division(llm, inputs)
-    return generate_directing_result("directing_divide", llm, args)
+    from app.output_tracing import division_generation
+    with division_generation():
+        return generate_directing_result("directing_divide", llm, args)
 
 
 def _check_chapter_shooting(llm: BaseChatModel, inputs: ShootingCheckInput) -> ShootingCheckReport:

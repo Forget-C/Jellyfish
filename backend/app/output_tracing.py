@@ -223,6 +223,12 @@ def script_step(step):
         span.set_attribute('script.' + step, True)
 
 
+def canvas_review(results):
+    """只标记解析出的建议，不推断用户采用。"""
+    if span := context.get_value(_EXECUTION):
+        span.set_attribute("canvas.suggestion", any(item.suggestion for item in results.values()))
+
+
 def design_result(scope, result):
     """单项专业核对只看本次文字依据和既有裁定，不读取图片或重算依赖。"""
     span = context.get_value(_EXECUTION)
@@ -284,3 +290,27 @@ def storyboard_replan(change):
             span.set_attribute('output.outcome', 'failed')
             raise
         span.set_attribute('output.outcome', 'valid')
+
+
+def division_analysis(outcome):
+    """只标记进入划分前实际取得的理解来源。"""
+    if span := context.get_value(_EXECUTION):
+        span.set_attribute('division.analysis', outcome)
+
+
+@contextmanager
+def division_generation():
+    """仅覆盖划分请求与返回解析，候选仍需后续业务核对。"""
+    tracer = context.get_value(_TRACER)
+    if not tracer:
+        yield
+        return
+    with tracer.start_as_current_span('division.generate', attributes={'openinference.span.kind': 'CHAIN'},
+                                      record_exception=False, set_status_on_exception=False) as span:
+        try:
+            yield
+        except Exception:
+            span.set_attribute('division.outcome', 'failed')
+            raise
+        else:
+            span.set_attribute('division.outcome', 'returned')

@@ -2020,6 +2020,9 @@ class TaskWorker:
         async with access.session() as db:
             await TaskService(db).finish(task.id, result=result, deliver=require_check_inputs)
             await db.commit()
+        if self.tracing and category in (VISUAL_PRODUCT_CHECK, VIDEO_PRODUCT_CHECK):
+            from app.output_tracing import canvas_review
+            canvas_review(results)
 
     async def _canvas_reference_check(self, task: Task, observation: dict):
         """Read only the associated image and report whether any pixels were supplied."""
@@ -2167,7 +2170,7 @@ class TaskWorker:
             args = {**args, 'structure_checkpoint': checkpoint}
         work = (execute, llm, args) if execute else (generate_script_result, task.kind, llm, args)
         options = {}
-        if self.tracing and task.kind in ("chapter_idea", "script_simplify", "chapter_analysis", "shooting_direction", "directing_storyboard"):
+        if self.tracing and task.kind in ("chapter_idea", "script_simplify", "chapter_analysis", "shooting_direction", "directing_storyboard", "directing_divide"):
             if task.kind == "directing_storyboard":
                 options["storyboard_stage"] = {
                     None: "draft", draft_storyboard: "draft",

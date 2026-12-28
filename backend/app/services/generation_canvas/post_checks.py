@@ -1,4 +1,5 @@
 """Manual checks of one retained output and its frozen generation basis."""
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -158,6 +159,9 @@ def _visual_capability_reasons(model, unavailable, modality):
     if modality == 'video' and not sequence and not supports_check_video(model):
         sequence = '所选检查模型未接入视频序列读取能力，无法判断动作过程'
     return image, sequence
+
+
+trace_review = None
 
 
 class CanvasPostChecks:
@@ -419,11 +423,12 @@ class CanvasPostChecks:
             if edge == VIDEO_SEQUENCE:
                 category, title = VIDEO_PRODUCT_CHECK, VIDEO_PRODUCT_LABEL
                 observation['sampling_fps'] = VIDEO_SAMPLE_FPS
-            task = await TaskService(self.db).submit(kind='canvas_check', project_id=self.project_id,
-                target_type=CHECK_REPORT_TARGET, target_id=report.id, title=title,
-                provider_id=model.provider_id, expected_target_version=revision, snapshot={
-                    'check_category': category, 'execution_config': model.model_dump(mode='json'),
-                    'observation': observation,
-                }, inputs=inputs)
+            with trace_review(report, product) if trace_review else nullcontext():
+                task = await TaskService(self.db).submit(kind='canvas_check', project_id=self.project_id,
+                    target_type=CHECK_REPORT_TARGET, target_id=report.id, title=title,
+                    provider_id=model.provider_id, expected_target_version=revision, snapshot={
+                        'check_category': category, 'execution_config': model.model_dump(mode='json'),
+                        'observation': observation,
+                    }, inputs=inputs)
             tasks.update((row['item_id'], task.id) for row in requirements)
         return tasks

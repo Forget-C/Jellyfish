@@ -838,7 +838,9 @@ def supplement_division(llm, inputs):
             or budget.division_input != inputs.model_dump(mode="json")):
         raise DirectingOutputError("补分析未取得原划分任务的冻结输入授权")
     llm.verify_execution()
+    from app.output_tracing import division_analysis
     if completed := (budget.analysis or {}).get('completed'):
+        division_analysis('checkpoint')
         return completed
     reading = inputs.understanding
     text = inputs.script_text
@@ -852,6 +854,7 @@ def supplement_division(llm, inputs):
             end -= 1
         spans.append([start, end])
     if not spans:
+        division_analysis("reused")
         return reading
     request = AnalysisInput(raw_text=text, explanations=inputs.source_explanations,
                             classifications=rows, identities=[], decisions=[], classification_only=True, authorized=spans)
@@ -860,5 +863,6 @@ def supplement_division(llm, inputs):
     if remaining := list(gaps(text, combined['classifications'], spans)):
         raise DirectingOutputError(f'补分析仍缺分类 {remaining}，无法继续划分')
     llm.checkpoint_division(combined)
+    division_analysis('supplemented')
     budget.source_spans = ()
     return combined
