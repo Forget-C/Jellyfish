@@ -130,6 +130,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
       position_ids: [...stills, ...videos].map(row => row.position.position_id) }]
   })
   return <div aria-label={delivery ? undefined : heading} role={delivery ? undefined : 'region'}>
+    {delivery && <p>{t('只交付正式镜头。候选、待答和在途任务留在方案，可在设计进度中继续处理。任务完成后不会自动加入画布。')}</p>}
     {delivery && [...plan.direction?.shared ?? [], ...plan.direction?.spaces ?? []].map((group, index) => {
       const scope = group.targets.filter(id => !('text' in group && plan.direction?.decisions?.[id]))
       const chosen = scope.filter(id => targets.has(id))
