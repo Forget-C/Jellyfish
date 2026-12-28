@@ -12,6 +12,7 @@ import type { ObjectDecision } from './ObjectDecision';
 import type { ObjectDesign } from './ObjectDesign';
 import type { ObjectReview } from './ObjectReview';
 import type { ParticipantArrangement } from './ParticipantArrangement';
+import type { PlanCast } from './PlanCast';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
@@ -84,6 +85,7 @@ export type PlanSave = {
     object_decision?: (ObjectDecision | null);
     shared_look?: (SharedLook | null);
     object_design?: (ObjectDesign | null);
+    plan_cast?: (PlanCast | null);
     scene_character?: (SceneCharacter | null);
     arrangement?: (ParticipantArrangement | null);
     object_review?: (ObjectReview | null);

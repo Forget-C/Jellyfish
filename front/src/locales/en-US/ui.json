@@ -1,4 +1,12 @@
 {
+  "本方案演员": "Actor in this plan",
+  "方案选角": "Cast for plan",
+  "保存失败，请重新打开核对选角。": "Save failed. Reopen to review casting.",
+  "确认解除选角": "Confirm removal",
+  "确认方案选角": "Confirm casting",
+  "项目默认演员": "Project default actor",
+  "应用于本方案该角色的全部出镜。保留项目默认、其他方案、已有定妆照和任务。": "Applies to all appearances of this character in this plan. The project default, other plans, existing looks, and tasks stay unchanged.",
+  "解除后本方案暂不选角。": "The character will be uncast in this plan.",
   "分镜对话": "Storyboard conversation",
   "收起对话": "Collapse conversation",
   "手动剧本": "Manual script",

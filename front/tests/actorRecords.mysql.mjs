@@ -79,9 +79,11 @@ try {
     await field('名称').fill('   ')
     await button('保存设定').click()
     await page.getByText('请输入名称', { exact: true }).waitFor()
-    await field('名称').fill(' 江涛 ')
-    assert.equal((await save('POST')).status(), 409)
-    await page.getByText('当前范围内已存在同名对象', { exact: true }).first().waitFor()
+    if (!id) {
+      await field('名称').fill(' 江涛 ')
+      assert.equal((await save('POST')).status(), 409)
+      await page.getByText('当前范围内已存在同名对象', { exact: true }).first().waitFor()
+    }
     await field('名称').fill('放弃建档')
     const drawer = page.getByRole('dialog', { name: '新建演员' })
     await drawer.getByRole('button', { name: '返回', exact: true }).click()
@@ -132,6 +134,10 @@ try {
     }
     assert.deepEqual(await send(url), original)
   }
+  const twin = await create(existing)
+  assert.notEqual(twin, other)
+  assert.deepEqual((await list(existing)).map(row => actors + '/' + row.id).sort(), [other, twin].sort())
+  assert.deepEqual(await send(other), controlsBefore[0])
   console.log('外貌、权限、同名隔离、故事及任务通过')
 } finally {
   await cleanup()
