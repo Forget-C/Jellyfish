@@ -71,19 +71,48 @@ export function ShootingObjects({ saveCharacter, planChanged, projectId, draftKe
     if (await add({ id, name: name.trim(), scene_id: sceneId, mode })) {
       if (submitted === edits.current) setName('')
       setId(crypto.randomUUID())
+      setSceneFilter('')
+      setQuery('')
     }
   }
   const [review, setReview] = useState<{ scene: string; id?: string }>()
   useEffect(() => { if (!writable) setReview(undefined) }, [writable])
   const objects = plan?.production_objects ?? preview
+  const [sceneFilter, setSceneFilter] = useState('')
+  const [query, setQuery] = useState('')
+  const term = query.trim().toLowerCase()
+  const filtering = !!sceneFilter || !!term
+  const locked = busy || dirty || !!edit || !!review
+  // 筛选仅影响所见位置。编辑用途、引用关系和保存仍使用完整对象。
+  const visible = objects?.map(obj => ({
+    obj,
+    uses: obj.uses.filter(use => {
+      if (sceneFilter && use.scene_id !== sceneFilter) return false
+      if (!term || obj.name.toLowerCase().includes(term)) return true
+      const scene = script.scenes.find(row => row.id === use.scene_id)
+      return scene?.participants?.some(p => p.id === use.participant_id && p.name.toLowerCase().includes(term))
+    }),
+  })).filter(row => row.uses.length)
   const sceneLabel = (index: number) => t('第 {{count}} 场', { count: index + 1 })
   return <section aria-label={t('制作对象')}>
     <h4>{t('制作对象')}</h4>
+    <p>{t('可只用文字准备形象和本场差异，无需演员或图片。')}</p>
+    <Space wrap>
+      <select aria-label={t('按剧本场次筛选')} disabled={locked} value={sceneFilter}
+        onChange={event => setSceneFilter(event.target.value)}>
+        <option value="">{t('全部场次')}</option>
+        {script.scenes.map((scene, n) => <option key={scene.id} value={scene.id}>{sceneLabel(n)}</option>)}
+      </select>
+      <Input allowClear aria-label={t('按对象或剧本称呼筛选')} placeholder={t('按对象或剧本称呼筛选')}
+        disabled={locked} value={query} onChange={event => setQuery(event.target.value)} />
+    </Space>
+    {filtering && !visible?.length && objects && <p role="status">{t('没有匹配的制作对象')}</p>}
     {dirty && <small role="status">{!plan || failed ? t('制作对象输入无法恢复，请及时保存或复制')
       : t('制作对象输入已暂存到本机，尚未保存')}</small>}
     {!plan && error && <Alert type="error" message={error} />}
     {!objects && !error && t('加载中…')}
     {script.scenes.map((scene, index) => {
+      if (!review && (term || (sceneFilter && sceneFilter !== scene.id))) return null
       const pending = objects?.filter(obj => obj.uses.some(use => use.scene_id === scene.id && use.review_reason)
         && !plan?.object_designs?.some(row => row.scene_id === scene.id && row.object_id === obj.id))
       const selected = review?.scene === scene.id && review.id
@@ -99,12 +128,12 @@ export function ShootingObjects({ saveCharacter, planChanged, projectId, draftKe
           busy={busy} save={decide} close={() => setReview(undefined)} />}
       </div>
     })}
-    {objects?.map(obj => {
+    {objects && visible?.map(({ obj, uses }) => {
       const looks = plan?.shared_looks?.filter(row => row.object_id === obj.id) ?? []
       return <div key={obj.id}>
       <strong>{obj.name}</strong> · {obj.source === 'manual' && obj.uses[0]?.item_id
         ? t('模型补充 · 人工选用') : <>{obj.source !== 'manual' && t('系统列入') + ' · '}{t(sources[obj.source])}</>}
-      {obj.uses.map((use, index) => {
+      {uses.map((use, index) => {
         const n = script.scenes.findIndex(scene => scene.id === use.scene_id)
         const scene = script.scenes[n]
         const i = scene.items.findIndex(item => item.id === use.item_id)
@@ -173,7 +202,7 @@ export function ShootingObjects({ saveCharacter, planChanged, projectId, draftKe
             </Space>}
         </div>
       })}
-      {Array.from(new Set(obj.uses.map(u => u.scene_id))).map(scene =>
+      {Array.from(new Set(uses.map(u => u.scene_id))).map(scene =>
         <div key={scene}>
           <Button size="small" type="link" disabled={busy || !!review || dirty} onClick={() => setReview({ scene, id: obj.id })}
             aria-label={sceneLabel(script.scenes.findIndex(s => s.id === scene)) + ' · ' + obj.name + t('制作取舍')}>
