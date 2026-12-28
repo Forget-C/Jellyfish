@@ -6,5 +6,6 @@ import type { VideoConfigChange } from './VideoConfigChange';
 export type VideoConfigReceipt = {
     canvas_id: string;
     canvas_revision: number;
-    applied: VideoConfigChange;
+    applied?: (VideoConfigChange | null);
+    kept?: (VideoConfigChange | null);
 };

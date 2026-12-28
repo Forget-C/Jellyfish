@@ -628,6 +628,9 @@ class VideoConfigChange(BaseModel):
     previous: dict[str, str]
     actual: dict[str, str]
     proposed: dict[str, str]
+    selectable: bool = False
+    kept: bool = False
+    decision_revision: int = 0
 
 
 class VideoConfigReview(BaseModel):
@@ -638,6 +641,8 @@ class VideoConfigReview(BaseModel):
 
 
 class VideoConfigRequest(BaseModel, extra="forbid"):
+    action: Literal["update", "keep", "adopt"] = "update"
+    decision_revision: int = Field(default=0, ge=0)
     revision: int = Field(gt=0)
     edit_token: UUID
     basis_version: str = Field(min_length=64, max_length=64)
@@ -648,7 +653,8 @@ class VideoConfigRequest(BaseModel, extra="forbid"):
 class VideoConfigReceipt(BaseModel):
     canvas_id: str
     canvas_revision: int
-    applied: VideoConfigChange
+    applied: VideoConfigChange | None = None
+    kept: VideoConfigChange | None = None
 
 
 class DesignUpdateRequest(BaseModel, extra="forbid"):

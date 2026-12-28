@@ -212,21 +212,26 @@ async def _check_video_sources(db, selected, plan):
 
 def _video_source(document, image, video):
     """一项已核定处理对应一次绑定，参与者指向按相同顺序保存在交付依据。"""
-    port = {"reference": "reference_image", "subject": "subject_image", "start_frame": "first_frame",
-            "end_frame": "last_frame", "key_frame": "key_frame"}[image.role]
-    subject = None
-    if image.role == "subject":
-        subject = "、".join(sorted({source.participant_id for source in image.sources}))
+    port, subject = plan_video_config.image_port(image)
     _bind_image(document, video, image.file_id, port, subject)
 
 
-def _bind_image(document, model, file_id, port, subject=None):
-    content = ImageContentCard(id=uuid4().hex, file_id=file_id)
-    edge = GenerationCanvasEdge(id=uuid4().hex, source_card=content.id, source_port="image",
-                                target_card=model.id, target_port=port)
-    document.cards.append(content)
-    document.edges.append(edge)
-    document.input_order.setdefault(model.id, {}).setdefault(port, []).append(edge.id)
+def _bind_image(document, model, file_id, port, subject=None, *, reuse=False):
+    content = None
+    if reuse:
+        # 更新只复用本画布同一原图，不删除未采用的候选连接，也不折叠同一端口的多次输入。
+        used = {binding.source.card_id for binding in model.input_bindings if binding.input_port == port}
+        content = next((card for card in document.cards if isinstance(card, ImageContentCard)
+                        and card.file_id == file_id and not card.uploading and card.id not in used), None)
+    if content is None:
+        content = ImageContentCard(id=uuid4().hex, file_id=file_id)
+        document.cards.append(content)
+    if not any(edge.source_card == content.id and edge.target_card == model.id and edge.target_port == port
+               for edge in document.edges):
+        edge = GenerationCanvasEdge(id=uuid4().hex, source_card=content.id, source_port="image",
+                                    target_card=model.id, target_port=port)
+        document.edges.append(edge)
+        document.input_order.setdefault(model.id, {}).setdefault(port, []).append(edge.id)
     model.input_bindings.append(InputBinding(
         id=uuid4().hex, input_port=port, subject_name=subject,
         source=OutputIdentity(canvas_id=document.id, card_id=content.id, port_id="image", position=0)))
@@ -744,6 +749,25 @@ async def review_video_config(db, chapter, plan_id):
                              changes=[item for item, _, _ in plan_video_config.changes(document, plan, records)])
 
 
+async def _replace_video_inputs(db, chapter, document, plan, proposal, card_id):
+    """只替换本次明确采用的规划参考。正文已有的指向、历史及原件不可静默改写。"""
+    from app.services.studio.plan_references import require_plan_image
+
+    shot = next(shot for shot in plan.shots if shot.id == proposal.shot_id)
+    await _check_video_sources(db, [(None, shot, None)], plan.model_copy(update={"video_positions": [proposal]}))
+    card = next(card for card in document.cards if card.id == card_id)
+    inputs = [binding for binding in card.input_bindings if binding.input_port != "text"]
+    ids = {binding.id for binding in inputs}
+    if (card.design_media_uses or card.video_intent == "edit" or
+            any(isinstance(segment, PromptReference) and segment.binding_id in ids for segment in card.prompt.segments)):
+        raise HTTPException(409, "参考涉及正文、设计素材或编辑原片，请先在画布核对")
+    for image in proposal.image_inputs:
+        await require_plan_image(db, chapter, image.file_id)
+    card.input_bindings = [binding for binding in card.input_bindings if binding.id not in ids]
+    for image in proposal.image_inputs:
+        _bind_image(document, card, image.file_id, *plan_video_config.image_port(image), reuse=True)
+
+
 async def apply_video_config(db, chapter, plan_id, body):
     """生成卡与逐项依据同事务落盘，原交付快照不动。"""
     row = await _locked_plan(db, chapter, plan_id, body, paired=True)
@@ -754,7 +778,13 @@ async def apply_video_config(db, chapter, plan_id, body):
         raise HTTPException(409, "画布已变化，请重新核对")
     document = _paired_document(canvas, chapter, plan_id)
     records = dict(row.delivery_snapshot.get("video_cards", {}))
-    applied = await plan_video_config.apply_change(db, document, plan, records, body.card_id)
+    applied, proposal = await plan_video_config.apply_change(db, document, plan, records, body)
+    if body.action == "keep":
+        row.delivery_snapshot = dict(row.delivery_snapshot, video_cards=records)
+        await db.flush()
+        return VideoConfigReceipt(canvas_id=canvas.id, canvas_revision=canvas.revision, kept=applied)
+    if applied.actual.get("references") != applied.proposed.get("references"):
+        await _replace_video_inputs(db, chapter, document, plan, proposal, body.card_id)
     command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
                          document=document.model_dump(mode="json"))
     result = await store.save_scene_application(
