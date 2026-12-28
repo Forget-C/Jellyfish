@@ -23,8 +23,9 @@ function CanvasEditor({ canvasId }: { canvasId?: string }) {
   const navigate = useNavigate()
   const { state } = useLocation()
   const [openedAsDraft] = useState(!projectId && state?.canvasDraft === true)
+  const origin = chapterId && state?.planOrigin?.canvasId === canvasId ? state?.planOrigin : undefined
   const listSearch = typeof state?.canvasListSearch === 'string' ? state.canvasListSearch : ''
-  const listLocation = chapterId ? chapterLocation(projectId) + '&canvases=' + encodeURIComponent(chapterId) + '&focusCanvas=' + encodeURIComponent(canvasId ?? '')
+  const listLocation = chapterId ? (state?.dashboard ? `/projects/${encodeURIComponent(projectId)}?tab=dashboard` : chapterLocation(projectId)) + '&canvases=' + encodeURIComponent(chapterId) + '&focusCanvas=' + encodeURIComponent(canvasId ?? '')
     + (listSearch ? '&canvasSearch=' + encodeURIComponent(listSearch) : '') : { pathname: '/canvases', search: listSearch }
   const [search, setSearch] = useSearchParams()
   const [choosing, setChoosing] = useState(false)
@@ -41,7 +42,10 @@ function CanvasEditor({ canvasId }: { canvasId?: string }) {
         }
       }
     }}
-    back={{ label: chapterId ? uiText("返回章节画布") : uiText("返回画布列表"), onClick: () => navigate(listLocation) }} hostError={error}
+    back={origin && chapterId ? { label: uiText('返回拍摄准备'), onClick: () => navigate(
+      chapterLocation(projectId, chapterId) + '&prepare=' + encodeURIComponent(origin.id),
+      { state: { returnPlan: origin.id, scope: origin.scope, designFocus: origin.designFocus } },
+    ) } : { label: chapterId ? uiText("返回章节画布") : uiText("返回画布列表"), onClick: () => navigate(listLocation, { state: { scriptReturn: state?.scriptReturn } }) }} hostError={error}
     chapterId={chapterId} openCanvasDesign={!!chapterId && state?.openCanvasDesign === true}
     renderFeedback={current => chapterId && current?.source_changed && <Alert type="warning" message={uiText("章节原文已变化，画布仍使用创建时的原文。")} />}
     targetCard={search.get('card')} targetRun={search.get('run')} targetNode={search.get('node')} targetCheck={null} targetReport={null}

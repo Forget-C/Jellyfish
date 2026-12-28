@@ -11,7 +11,7 @@ import { useUiText } from '../../../../uiText'
 /** 只提交预览所见的正式镜头身份，首交后打开画布，补镜后留在原处并提供定位。 */
 export function FirstPlanDelivery({ plan, selection, projectId, deliver, disabled, recordAddition, open }: {
   plan: PlanRead; selection: DeliverySelection[]; projectId: string; deliver: Deliver
-  disabled: boolean; open: (id: string, card?: string) => void
+  disabled: boolean; open: (id: string, card?: string, shot?: string) => void
   recordAddition: (receipt: FirstDeliveryReceipt) => void
 }) {
   const t = useUiText()
@@ -51,7 +51,7 @@ export function FirstPlanDelivery({ plan, selection, projectId, deliver, disable
     {paired && <DeliveryRecovery key={paired.canvas_id + existing.length} plan={plan} selection={selection} projectId={projectId} disabled={disabled || sending} />}
     {paired && selection.map(row => {
       const item = existing.find(entry => entry.shot_id === row.shot_id)
-      return item && <Button key={item.card_id} onClick={() => open(paired.canvas_id, item.card_id)}>
+      return item && <Button key={item.card_id} onClick={() => open(paired.canvas_id, item.card_id, row.shot_id)}>
         {t('打开对应镜头')} · {t('第 {{count}} 镜', { count: (plan.shots ?? []).findIndex(shot => shot.id === row.shot_id) + 1 })}
       </Button>
     })}

@@ -710,7 +710,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     connectionLayout.setSides(previous => ({ ...previous, ...Object.fromEntries(missing.map(edge => [edge.id, defaultSides(layout.view.positions[edge.source_card] || { x: 0, y: 0 }, layout.view.positions[edge.target_card] || { x: 0, y: 0 })])) }))
   }, [edges, layout, connectionLayout])
   const transform = layout.view.transform
-  const [productionReturn, setProductionReturn] = useState<{ transform: typeof transform; selected: string[] }>()
+  const [productionReturn, setProductionReturn] = useState<{ transform: typeof transform; selected: string[]; source: string }>()
   const [reportReturn, setReportReturn] = useState<{ check: string; target: string; trigger: HTMLElement; view: typeof transform }>()
   useEffect(() => {
     if (reportReturn && detailId !== reportReturn.target) setReportReturn(undefined)
@@ -1665,7 +1665,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
         {/* 只读文本仍可聚焦选取；写入由正文readOnly和导入禁用保护。 */}
         {DetailRenderer && <ConfigProvider componentDisabled={detailReadonly}><fieldset disabled={detailReadonly && !(detailCard.type === 'review.check' || detailCard.type === 'content.text' || !!source && detailCard.type === 'content.basis' || detailCard.type?.startsWith('model.') || isReferenceDesign(detailCard))} className="generation-card-body" data-canvas-details={document.id} data-card-details={detailCard.id}><DesignReferenceBoundary onChange={updateCard} onDisconnect={id => { const edge = latest.current.edges?.find(item => item.id === id); if (edge) removeEdge(edge) }} onLocateDesign={(cardId, fieldId) => { setDesignFieldTarget({ cardId, fieldId, serial: Date.now() }); navigateInspection.current(cardId) }} targetField={targetField} card={detailCard} document={document} savedRevision={savedRevision} modelOutputs={runtime?.outputs} sourceActions={sourceStack ? undefined : modelSources(detailCard)} disabled={detailReadonly} editorOpen={detailId === detailCard.id}>
           <DetailRenderer productionAssociation={!sourceStack && productionRoles[detailCard.type || ''] && <ModelProduction key={detailCard.id} document={document}
-            target={detailCard.id} disabled={!!detailReadonly} onSelect={id => setProduction({ source: id, target: detailCard.id })} />}
+            target={detailCard.id} onLocate={id => navigateInspection.current(id)} disabled={!!detailReadonly} onSelect={id => setProduction({ source: id, target: detailCard.id })} />}
             defaultImageModelId={modelDefaults?.default_image_model_id}
             smartRequest={diagnosticTarget?.writePrompt === 'smart'}
             promptRequest={diagnosticTarget?.writePrompt && diagnosticTarget.cardId === detailCard.id ? diagnosticTarget.serial : undefined}
@@ -1674,7 +1674,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
                 navigateInspection.current(id, { cardId: id, serial: Date.now(), writePrompt: write })
                 return
               }
-              if (document.fixed_source?.shooting_plan_id) setProductionReturn({ transform, selected })
+              if (document.fixed_source?.shooting_plan_id) setProductionReturn({ transform, selected, source: detailCard.id })
               clearSelection()
               setSelected([id])
               locateCardFromPanel.current?.(id)
@@ -1831,6 +1831,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
       {productionReturn && <Button variant="quiet" onClick={() => {
         layout.setView(previous => ({ ...previous, transform: productionReturn.transform }))
         setSelected(productionReturn.selected.filter(isCardVisible))
+        container.current?.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(productionReturn.source)}"]`)?.focus({ preventScroll: true })
         setProductionReturn(undefined)
       }}>{uiText('返回定位处')}</Button>}
       <Button variant="quiet" onClick={fitVisibleCards}>{uiText("适应全部")}</Button>

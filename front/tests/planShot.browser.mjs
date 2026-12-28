@@ -9,7 +9,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const basisCheck = process.argv.includes('--shot-basis')
 const sources = process.argv.includes('--deliver-sources')
-const placement = process.argv.includes('--placement')
+const navigation = process.argv.includes('--navigation')
+const placement = navigation || process.argv.includes('--placement')
 const supplement = placement || process.argv.includes('--supplement')
 const subjects = process.argv.includes('--deliver-subjects')
 const swap = process.argv.includes('--swap-stunt')
@@ -89,7 +90,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(hiddenFace ? { port: 37120, apiPort: 38120 } : {}),
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
   ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
-  ...(placement ? { port: 37531, apiPort: 38531 } : {}),
+  ...(navigation ? { prefix: 's09b65-', port: 37565, apiPort: 38565 } : placement ? { port: 37531, apiPort: 38531 } : {}),
   ...(swap ? { port: 37543, apiPort: 38543 } : {}),
   ...(impact ? { port: 37540, apiPort: 38540 } : {}),
   ...(basisCheck ? { port: 37511, apiPort: 38511 } : {}),
@@ -1350,6 +1351,15 @@ journey: try {
         assert.equal(usage.length, 3)
         const replay = await page.request.post(request.url(), { data: request.postDataJSON() })
         assert.deepEqual((await replay.json()).data, second)
+        if (navigation) {
+          await page.getByRole('button', { name: /^打开对应镜头/ }).first().click({ timeout: 5000 })
+          await page.getByRole('button', { name: '继续完善拍摄方案' }).waitFor({ timeout: 8000 })
+          await closeCanvasDetails(page)
+          await click('返回拍摄准备')
+          await chosen.waitFor({ timeout: 8000 })
+          assert.equal(await chosen.isChecked(), true)
+          await page.locator('#plan-shot-' + first.shot_id + ':focus').waitFor({ timeout: 5000 })
+        }
         await page.goto(targetUrl)
         const ids = shot(partial).productions.map(p => p.model_card_id)
         assert.equal(ids.length, 2)
@@ -1374,6 +1384,66 @@ journey: try {
         assert.notEqual(await view(), beforeLocate)
         await page.getByRole('button', { name: '返回定位处' }).click({ timeout: 4000 })
         assert.equal(await view(), beforeLocate)
+        if (navigation) {
+          await page.locator('article[data-card-id="' + first.card_id + '"][data-selected="true"]:focus').waitFor({ timeout: 4000 })
+          const current = structuredClone(script)
+          current.scenes[0].items[0].text = '夜幕降临，工厂灯光亮起。'
+          await send(path, { structured_script: current }, 'PATCH')
+          for (let i = 0; i < 10; i++) {
+            await send(path + '/canvases?project_id=canvas-project&request_id=' + crypto.randomUUID(), undefined, 'POST')
+          }
+          const chapter = await read(path)
+          const adopted = await read(detail)
+          const model = await openCanvasCard(page, ids[0])
+          await model.getByRole('button', { name: '定位镜头', exact: true }).click({ timeout: 5000 })
+          await page.getByRole('button', { name: '继续完善拍摄方案' }).waitFor()
+          const leaving = await view()
+          console.log('切换前视口', leaving)
+          await click('继续完善拍摄方案')
+          const shotId = partial.document.fixed_source.shot_basis[first.card_id].shot.id
+          await page.locator('#plan-shot-' + shotId + ':focus').waitFor({ timeout: 6000 })
+          await page.getByText('核对剧本差异', { exact: true }).click()
+          const changes = await page.getByRole('region', { name: '剧本变化' }).innerText()
+          for (const text of ['方案留存稿', '当前正式剧本', script.scenes[0].items[0].text, current.scenes[0].items[0].text]) assert.ok(changes.includes(text), changes)
+          await click('返回画布')
+          await page.waitForURL(targetUrl)
+          assert.equal(await view(), leaving)
+          // 概览和剧本都通往该配对，逐层返回仍须回各自入口。
+          const dashboard = origin + '/projects/canvas-project?tab=dashboard'
+          await page.goto(dashboard)
+          await page.getByRole('group', { name: '选择章节' }).getByRole('button', { name: '清晨' }).click()
+          await click('画布')
+          const drawer = page.getByRole('dialog').filter({ hasText: '新建画布' })
+          const openPair = async (search = '') => {
+            if (search) await drawer.getByRole('textbox', { name: '搜索画布名称' }).fill(search)
+            else await drawer.getByTitle('2', { exact: true }).click({ timeout: 8000 })
+            const link = drawer.getByRole('link', { name: result.name, exact: true })
+            await link.click({ timeout: 8000 })
+            await page.waitForURL(targetUrl)
+            await click('返回章节画布')
+            await link.and(page.locator(':focus')).waitFor({ timeout: 8000 })
+            assert.equal(await drawer.getByRole('textbox', { name: '搜索画布名称' }).inputValue(), search)
+            if (!search) assert.equal(await drawer.locator('.ant-pagination-item-active').innerText(), '2')
+            await drawer.getByRole('button', { name: '返回', exact: true }).click()
+          }
+          await openPair()
+          await page.waitForURL(dashboard, { timeout: 5000 })
+          await page.goto(url)
+          const queryField = page.getByLabel('搜索章节', { exact: true })
+          await queryField.fill('清晨')
+          await click(/清晨 · 编辑章节/)
+          await click('剧本')
+          const action = page.getByRole('textbox', { name: '动作', exact: true }).first()
+          await action.press('Home')
+          await action.press('ArrowRight')
+          await click('查看画布')
+          await openPair(result.name)
+          await action.and(page.locator(':focus')).waitFor({ timeout: 6000 })
+          assert.equal(await action.evaluate(el => el.selectionStart), 1)
+          assert.equal(await queryField.inputValue(), '清晨')
+          assert.deepEqual(await read(detail), adopted)
+          assert.deepEqual(await read(path), chapter)
+        }
         assert.deepEqual(await readCanvas(), partial)
         assert.deepEqual((await read(fileUrl)).canvas_locations, usage)
         assert.deepEqual((await read(detail)).additions, [second])
