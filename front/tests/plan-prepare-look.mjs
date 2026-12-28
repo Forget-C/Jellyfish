@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 
-export async function checkPrepareLook({ script, device, assignment, page, read, send, controls, target, detail, role, button, output, writes, character, original, studio }) {
+export async function checkPrepareLook({ script, otherChapter, device, assignment, page, read, send, controls, target, detail, role, button, output, writes, character, original, studio }) {
   const retry = process.argv.includes('--retry-look')
   const record = (event, value) => appendFileSync(output + '/receipts.jsonl', JSON.stringify({ event, value }) + '\n')
   const mutations = []
@@ -161,12 +161,32 @@ export async function checkPrepareLook({ script, device, assignment, page, read,
     return saved
   }
   const first = await apply('递水立绘')
-  await button('返回画布列表').click()
-  await button(first.name).click()
-  await page.getByText(/递水立绘/).first().waitFor({ state: 'attached' })
+  if (otherChapter) {
+    const busy = await read(target + '/discard-preview')
+    record('editing', busy)
+    assert.ok(busy.plan.editor)
+    const rejected = await page.request.fetch(target + '?token=' + busy.token, { method: 'DELETE' })
+    assert.equal(rejected.status(), 409)
+    assert.deepEqual(await read(target), first)
+  }
+  if (otherChapter) {
+    const released = page.waitForResponse(r => r.url().endsWith('/' + first.id + '/editor') && r.request().postDataJSON().action === 'release')
+    await button('返回画布列表').click()
+    assert.ok((await released).ok())
+  } else {
+    await button('返回画布列表').click()
+    await button(first.name).click()
+    await page.getByText(/递水立绘/).first().waitFor({ state: 'attached' })
+    await button('返回画布列表').click()
+  }
   await page.setViewportSize({ width: 1280, height: 860 })
-  await button('返回画布列表').click()
+  if (otherChapter) {
+    const other = new URL(page.url())
+    other.searchParams.set('canvases', otherChapter.id)
+    await page.goto(other.href)
+  }
   await button('新建拍摄方案').click()
+  await button('保存方案').waitFor()
   const draft = put()
   await button('保存方案').click()
   assert.ok((await draft).ok())
@@ -186,6 +206,24 @@ export async function checkPrepareLook({ script, device, assignment, page, read,
     const { checkExitLook } = await import('./plan-exit-look.mjs')
     await checkExitLook({ script, first, second, page, button, read, send, target, file, look, url, buffer,
       projectView, put, capture, select, action })
+  }
+  if (otherChapter) {
+    const { discardSource } = await import('./plan-discard-look.mjs')
+    await discardSource({ page, read, target, first, second, file, capture, button, record })
+    assert.deepEqual(await read(url), [look])
+    assert.deepEqual(await (await page.request.get(file + '/download')).body(), buffer)
+    const project = await device({ viewport: { width: 1280, height: 860 } })
+    await projectView(project)
+    await project.screenshot({ path: output + '/retained.png' })
+    await open()
+    const release = put()
+    await action('解除引用').click()
+    const removed = await release
+    assert.ok(removed.ok(), await removed.text())
+    assert.deepEqual(await read(removed.url()), (await removed.json()).data)
+    assert.deepEqual((await read(file)).plan_locations, [])
+    assert.equal((await apply('跨章重选')).id, second.id)
+    assert.deepEqual((await read(file)).plan_locations.map(row => row.plan_id), [second.id])
   }
   await projectView(page)
   record('file', await read(file))
