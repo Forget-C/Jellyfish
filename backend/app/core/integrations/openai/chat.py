@@ -44,6 +44,7 @@ class OpenAIConnection:
 
     endpoint: str
     observe_call = None
+    observe_stream = None
 
     def __init__(
         self,
@@ -111,6 +112,17 @@ class OpenAIConnection:
         with (self.observe_call(self.endpoint) if self.observe_call else nullcontext()) as observe:
             return await self._invoke(messages, options, observe)
 
+    def stream(
+        self, messages: list[ProviderChatMessage], *, options: dict[str, Any] | None = None,
+    ) -> AsyncGenerator[ProviderChatEvent, None]:
+        """按消费者拉取节奏执行，未启用观测时直接返回原生成器。"""
+        if self.observe_stream:
+            return self.observe_stream(self.endpoint, self._stream, messages, options)
+        return self._stream(messages, options, None)
+
+    async def _stream(self, messages, options, observe):
+        raise NotImplementedError
+
     async def _invoke(self, messages, options, observe):
         raise NotImplementedError
 
@@ -172,9 +184,7 @@ class OpenAICompatibleChat(OpenAIConnection):
             await receipt(result)
         return result
 
-    async def stream(
-        self, messages: list[ProviderChatMessage], *, options: dict[str, Any] | None = None,
-    ) -> AsyncGenerator[ProviderChatEvent, None]:
+    async def _stream(self, messages, options, observe):
         finished: dict[int, str | None] = {}
         seen: set[int] = set()
         declares_finish = False
@@ -182,6 +192,8 @@ class OpenAICompatibleChat(OpenAIConnection):
         parts = []
         calls = {}
         body = self._payload(messages, options, stream=True)
+        if observe:
+            observe(body=body)
         receipt = await self._authorize(body) if self._authorize else None
 
         async def settle_interruption(reason):
@@ -252,7 +264,9 @@ class OpenAICompatibleChat(OpenAIConnection):
             if receipt and failure in ("sent", "partial"):
                 await settle_cancelled(settle_interruption, failure, cancelled)
             raise
-        except (httpx.HTTPError, httpx.InvalidURL, SSEError, ValueError, TypeError, AttributeError):
+        except (httpx.HTTPError, httpx.InvalidURL, SSEError, ValueError, TypeError, AttributeError) as exc:
+            if observe and isinstance(exc, httpx.TimeoutException):
+                observe(timeout=True)
             if receipt:
                 await settle_interruption(failure)
             yield ProviderChatEvent(kind="error", error="Provider stream could not be read", http_status=status)

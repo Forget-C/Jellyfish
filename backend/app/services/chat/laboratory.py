@@ -20,6 +20,7 @@ from langchain_core.messages.utils import get_buffer_string
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.turn_context import reply_turn
 from app.core.contracts.model_capabilities import EffectiveModelCapabilities, ModelCapabilityProfile
 from app.core.contracts.model_execution import ModelExecutionBasis
 from app.core.contracts.model_provider import UnsupportedModelInput
@@ -919,7 +920,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                                   for a in artifacts], ensure_ascii=False)
             conversation.append(HumanMessage(content='本会话此前归档的产物（仅元数据）：' + catalog))
         conversation.append(HumanMessage(content=content))
-        async with turn_recovery.heartbeat(sessions, session_id, body.request_id, owner):
+        async with reply_turn(body.request_id), turn_recovery.heartbeat(sessions, session_id, body.request_id, owner):
             media = LaboratoryMediaTools(sessions,
                                         session_id, body.request_id, choices, body.file_ids,
                                         owner, generation, references, artifacts)

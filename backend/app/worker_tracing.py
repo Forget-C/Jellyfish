@@ -1,11 +1,13 @@
 """Observe text adapter calls and existing synchronous callbacks."""
 
-from contextlib import contextmanager, nullcontext
+from contextlib import aclosing, contextmanager, nullcontext
 from contextvars import ContextVar
 from functools import partial
+import asyncio
 import json
 import math
 import re
+from time import monotonic_ns
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers.context import register_configure_hook
@@ -13,6 +15,7 @@ from opentelemetry import context, trace
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.threading import ThreadingInstrumentor
 
+from app.turn_context import current_turn
 from app.model_inputs import adapted_inputs, approved_prose, framework_inputs
 
 _handler = ContextVar("worker_model_handler", default=None)
@@ -46,8 +49,16 @@ def _model(span, key, value):
         span.set_attribute(key, value)
 
 
+_FINISH_REASONS = (
+    "stop", "length", "tool_calls", "content_filter", "refusal", "failed", "cancelled", "incomplete",
+)
+
+
 def _observe(span, *, body=None, response=None, result=None):
     if body is not None:
+        turn = current_turn.get()
+        if isinstance(turn, str) and re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", turn):
+            span.set_attribute("turn.id", turn)
         adapted_inputs(span, body)
         _model(span, "llm.model_name", body.get("model"))
         params = {"stream": body["stream"] is True}
@@ -61,18 +72,23 @@ def _observe(span, *, body=None, response=None, result=None):
     if result is not None:
         _model(span, "gen_ai.response.model", response.get("model"))
         reasons = [choice.finish_reason for choice in result.choices[:16]]
-        if reasons and all(reason in ("stop", "length", "tool_calls", "content_filter", "refusal",
-                                      "failed", "cancelled", "incomplete") for reason in reasons):
+        if reasons and all(reason in _FINISH_REASONS for reason in reasons):
             span.set_attribute("gen_ai.response.finish_reasons", reasons)
+
+
+def _callback_span():
+    current = trace.get_current_span()
+    handler = _handler.get()
+    if handler and any(span is current for span, _ in tuple(handler.calls.values())):
+        return current
+    return None
 
 
 @contextmanager
 def observe_call(tracer, endpoint):
     """Reuse the synchronous callback only when its span is current in this context."""
-    current = trace.get_current_span()
-    handler = _handler.get()
-    reuse = handler and any(span is current for span, _ in tuple(handler.calls.values()))
-    scope = nullcontext(current) if reuse else tracer.start_as_current_span(
+    current = _callback_span()
+    scope = nullcontext(current) if current else tracer.start_as_current_span(
         "model.invoke", attributes={"openinference.span.kind": "LLM"},
         record_exception=False, set_status_on_exception=False,
     )
@@ -86,6 +102,59 @@ def observe_call(tracer, endpoint):
             raise
         finally:
             _active.reset(token)
+
+
+async def observe_stream(tracer, endpoint, stream, messages, options):
+    """Only activate the model during a pull. The consumer can resume in a different task."""
+    started = monotonic_ns()
+    current = _callback_span()
+    span = current or tracer.start_span("model.invoke", attributes={"openinference.span.kind": "LLM"})
+    span.set_attribute("model.protocol", endpoint)
+    outcome = None
+
+    def report(*, body=None, timeout=False):
+        nonlocal outcome
+        if timeout:
+            outcome = "timeout"
+        else:
+            _observe(span, body=body)
+
+    observe = report if span.is_recording() else None
+    first_text = first_tool = False
+    try:
+        async with aclosing(stream(messages, options, observe)) as events:
+            while True:
+                parent = context.attach(trace.set_span_in_context(span))
+                token = _active.set(True)
+                try:
+                    event = await anext(events, None)
+                finally:
+                    _active.reset(token)
+                    context.detach(parent)
+                if event is None:
+                    break
+                if event.kind == "completed":
+                    outcome = "completed"
+                elif event.kind == "error":
+                    outcome = outcome or "interrupted"
+                if event.text and not first_text:
+                    first_text = True
+                    span.set_attribute("stream.first_text_ms", (monotonic_ns() - started) / 1e6)
+                if event.tool_calls and not first_tool:
+                    first_tool = True
+                    span.set_attribute("stream.first_tool_ms", (monotonic_ns() - started) / 1e6)
+                if event.kind == "completed" and event.finish_reason in _FINISH_REASONS:
+                    span.set_attribute("gen_ai.response.finish_reasons", [event.finish_reason])
+                yield event
+    except (asyncio.CancelledError, GeneratorExit):
+        outcome = outcome or "cancelled"
+        raise
+    finally:
+        span.set_attribute("stream.outcome", outcome or "interrupted")
+        if outcome != "completed":
+            span.set_status(trace.StatusCode.ERROR)
+        if current is None:
+            span.end()
 
 
 class ModelCalls(BaseCallbackHandler):
@@ -154,6 +223,7 @@ def install_hooks(provider):
     install(provider)
     ScriptSimplifierAgent.observe_render = staticmethod(_render)
     OpenAIConnection.observe_call = staticmethod(partial(observe_call, provider.get_tracer(__name__)))
+    OpenAIConnection.observe_stream = staticmethod(partial(observe_stream, provider.get_tracer(__name__)))
     register_configure_hook(_handler, inheritable=True)
     ThreadingInstrumentor().instrument()
     HTTPXClientInstrumentor().instrument(tracer_provider=provider)

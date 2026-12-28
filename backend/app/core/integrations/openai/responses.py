@@ -161,8 +161,10 @@ class OpenAIResponses(OpenAIConnection):
             raise ValueError("Responses request did not produce a result")
         return result
 
-    async def stream(self, messages, *, options=None):
+    async def _stream(self, messages, options, observe):
         body = self._payload(messages, options, stream=True)
+        if observe:
+            observe(body=body)
         has_calls = refused = False
         parts = []
         calls = {}
@@ -212,7 +214,9 @@ class OpenAIResponses(OpenAIConnection):
             if receipt:
                 await settle_cancelled(receipt, "partial" if parts or has_calls else "sent", cancelled)
             raise
-        except (httpx.HTTPError, SSEError, KeyError, TypeError, ValueError):
+        except (httpx.HTTPError, SSEError, KeyError, TypeError, ValueError) as exc:
+            if observe and isinstance(exc, httpx.TimeoutException):
+                observe(timeout=True)
             if receipt:
                 await receipt("partial" if parts or has_calls else "sent")
             yield ProviderChatEvent("error", error="Provider Responses stream could not be read")
