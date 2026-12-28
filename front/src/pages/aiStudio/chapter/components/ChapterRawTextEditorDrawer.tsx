@@ -2767,7 +2767,7 @@ function ChapterEditor({
         message.warning(uiText('原位置已变化，请在剧本中重新选择。'))
         return
       }
-      field.focus()
+      field.focus({ preventScroll: true })
       if (cursor && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) field.setSelectionRange(cursor.start, cursor.end)
     })
     return () => cancelAnimationFrame(frame)
